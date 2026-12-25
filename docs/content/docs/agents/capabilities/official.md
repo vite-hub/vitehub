@@ -91,9 +91,11 @@ Quotas passes the Invoker ID to `plan(userId)`. Keep it equal to the Auth user I
 
 After input checks, the Agent reserves one run and the token estimate together before it starts the Driver. If either meter is full, HTTP and web chat return `429` with `QUOTAS_EXCEEDED`, `details.resetAt` and a `Retry-After` header. The estimate does not cap generation. Use [`budget()`](/docs/agents/capabilities/budget) for that.
 
-A successful Invocation counts one run. A failure, abort or early stream close frees the run. In each case the Agent counts reported tokens, even above the estimate. It uses the total or the sum of input and output. If usage is incomplete, it counts at least the estimate.
+A successful Invocation counts one run. A failure, abort or early stream close frees the run. The Agent counts the reported token total or the sum of input and output, even above the estimate. If the provider reports only input or only output, the Agent counts at least the estimate.
 
-Each Driver attempt reserves separately. A retry of a completed Workflow skips the Driver and the charge. A child Agent needs its own Capability to meter its Invocation. A [hold](/docs/quotas/server-api) stops blocking other runs after 15 minutes. A late commit still counts in the original window while the hold row exists. If the process stops before it can settle, the hold expires.
+If the provider reports no usage, a failed Invocation frees the token hold. A successful Invocation, an abort or an early stream close counts the estimate.
+
+Each Driver attempt reserves separately. A retry of a completed Workflow skips the Driver and the charge. A child Agent needs its own Capability to meter its Invocation. A [hold](/docs/quotas/server-api) stops blocking other runs after 15 minutes. A late commit still counts in the original window while the hold row exists. If settlement fails, the Agent logs a warning, keeps the original result or error and lets the hold expire.
 
 ## Next steps
 

@@ -91,7 +91,7 @@ type ResolvedAgentOutputRenderer = ((result: unknown, extensions?: AgentOutputEx
 }
 export const workspacePersistencePathsSymbol: unique symbol = Symbol("vitehub.agent.workspacePersistencePaths")
 export const workspaceMaterializationPathsSymbol: unique symbol = Symbol("vitehub.agent.workspaceMaterializationPaths")
-export type SettleAgentQuota = (completed: boolean, usage?: AgentUsage) => Promise<void>
+export type SettleAgentQuota = (status: "completed" | "failed" | "cancelled", usage?: AgentUsage) => Promise<void>
 export const capabilityQuotaSymbol: unique symbol = Symbol.for("vitehub.agent.quota")
 export const capabilityInvocationStartSymbol: unique symbol = Symbol("vitehub.agent.capabilityInvocationStart")
 const trustedGitHubPullRequestWorkspaceCapabilities = new WeakSet<object>()

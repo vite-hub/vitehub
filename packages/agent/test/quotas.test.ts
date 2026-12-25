@@ -18,8 +18,10 @@ const runtime = { memo: vi.fn(), runtime: "unknown" as const, runtimeConfig: {},
 const input = { context: { invoker: { id: "alice", kind: "authUser" } } }
 const limits = { runs: "agentRuns", tokens: { meter: "agentTokens", reserve: 100 } }
 
+let client: ReturnType<typeof createClient>
+
 beforeEach(async () => {
-  const client = createClient({ url: ":memory:" })
+  client = createClient({ url: ":memory:" })
   await client.executeMultiple(quotasTables.join(";"))
   const db = drizzle({ client })
   installQuotas(defineQuotas({
@@ -54,12 +56,51 @@ it("rejects ambiguous meters and invalid estimates", () => {
   expect(() => quotas({ tokens: { ...limits.tokens, reserve: 0 } })).toThrow()
 })
 
-it("frees a runs-only hold after a failure and counts missing token usage conservatively", async () => {
+it("releases both meters when the provider fails without reporting usage", async () => {
   const run = () => { throw new Error("failed") }
   for (const capability of [quotas({ runs: limits.runs }), quotas(limits)]) {
     const agent = defineAgent({ capabilities: [capability], driver: { run } })
     await expect(runAgentWithContext(agent, runtime, input)).rejects.toThrow("failed")
   }
+  expect(await counts()).toEqual([0, 0])
+})
+
+it.each(["completed", "failed"])("keeps the %s Invocation when the Database refuses the quota commit", async (status) => {
+  await client.execute("CREATE TRIGGER refuse_commit BEFORE INSERT ON vitehub_quota_usage BEGIN SELECT RAISE(ABORT, 'alice'); END")
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+  const agent = defineAgent({
+    capabilities: [quotas(limits)],
+    driver: { run: () => ({ text: "ok", usage: { totalTokens: 7 } }) },
+    hooks: { "agent:finish"() { if (status === "failed") throw new Error("finish failed") } },
+    invocations,
+    name: "metered",
+    runtime: false,
+  })
+  try {
+    const result = runAgentWithContext(agent, { ...runtime, run: { runId: "commit" } }, input)
+    if (status === "failed") await expect(result).rejects.toThrow("finish failed")
+    else await expect(result).resolves.toMatchObject({ text: "ok" })
+    expect((await invocations.list()).invocations).toMatchObject([{ status }])
+    expect(warn.mock.calls).toEqual([["[vitehub] Could not settle the Agent quota. The hold will expire."]])
+    expect((await client.execute("SELECT id FROM vitehub_quota_holds")).rows).toHaveLength(1)
+  }
+  finally {
+    warn.mockRestore()
+    await client.execute("DELETE FROM vitehub_quota_holds")
+  }
+})
+
+it("charges the estimate on abort without reported usage", async () => {
+  const controller = new AbortController()
+  const agent = defineAgent({
+    capabilities: [quotas(limits)],
+    driver: { run() {
+      controller.abort()
+      throw controller.signal.reason
+    } },
+  })
+  await expect(runAgentWithContext(agent, runtime, { ...input, abortSignal: controller.signal })).rejects.toThrow()
   expect(await counts()).toEqual([0, 100])
 })
 
@@ -124,18 +165,18 @@ it.each(["error", "abort", "finish"])("releases the run but counts reported toke
   expect(await counts()).toEqual([0, 14])
 })
 
-it("settles the usage received before the caller closes the stream", async () => {
+it.each([true, false])("settles an early stream close with usage reported: %s", async (reported) => {
   const agent = defineAgent({
     capabilities: [quotas(limits)],
     driver: { async *run() {
-      yield { type: "usage", usageRecord: { usage: { totalTokens: 7 } } }
+      if (reported) yield { type: "usage", usageRecord: { usage: { totalTokens: 7 } } }
       yield { type: "text", text: "more" }
     } },
   })
   const stream = await runAgentWithContext(agent, runtime, input)
   if (!isAsyncIterable(stream)) throw new Error("Expected an Agent stream")
   for await (const _chunk of stream) break
-  expect(await counts()).toEqual([0, 7])
+  expect(await counts()).toEqual([0, reported ? 7 : limits.tokens.reserve])
 })
 
 it("commits actual usage above the estimate after the hold expires", async () => {

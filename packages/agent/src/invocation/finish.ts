@@ -268,13 +268,18 @@ export async function finishAgentInvocation<
   let result = outcome.status === "error" ? undefined : outcome.result
   let usage = outcome.status === "error" ? undefined : outcome.usage
   const usageResolved = outcome.status !== "error" && outcome.usageResolved
-  const settleQuota = async (completed: boolean) => {
+  const settleQuota = async (status: "completed" | "failed" | "cancelled") => {
     const settle = context.settleQuota
     if (!settle) return
     context.settleQuota = undefined
-    const reported = usage ?? invocationUsageWithAuxiliaryCalls(context.context,
-      outcome.usage ?? immediateAgentUsageRecord(outcome.result, context.run) ?? immediateAgentUsageRecord(error, context.run))
-    await settle(completed && !context.input.abortSignal?.aborted, reported?.usage)
+    try {
+      const reported = usage ?? invocationUsageWithAuxiliaryCalls(context.context,
+        outcome.usage ?? immediateAgentUsageRecord(outcome.result, context.run) ?? immediateAgentUsageRecord(error, context.run))
+      await settle(context.input.abortSignal?.aborted ? "cancelled" : status, reported?.usage)
+    }
+    catch {
+      console.warn("[vitehub] Could not settle the Agent quota. The hold will expire.")
+    }
   }
   let runResult = failed || result === undefined ? undefined : toAgentRunResult(result)
   let text = runResult?.text
@@ -512,7 +517,7 @@ export async function finishAgentInvocation<
     }
     await traceAgentInvocationChildFinish(context, status, durationMs, failed ? error : undefined)
     await context.activity?.update(status, error, text)
-    await settleQuota(status === "completed")
+    await settleQuota(status)
     await context.invocationJournal?.finish(status, error)
     if (closeError !== undefined) {
       throwingCloseError = true
@@ -520,7 +525,6 @@ export async function finishAgentInvocation<
     }
   }
   catch (finishError) {
-    await settleQuota(false)
     if (outcomeFailed) await traceFinishError(error, "outcome")
     if (closeError !== undefined) await traceFinishError(closeError, "teardown", teardownActivity)
     if (!throwingCloseError) await traceFinishError(finishError, "finish", finishFailureActivity)
@@ -534,6 +538,7 @@ export async function finishAgentInvocation<
     }
     await traceAgentInvocationChildFinish(context, status, durationMs, failed ? error : finishError)
     await context.activity?.update(status, failed ? error : finishError)
+    await settleQuota(status)
     await context.invocationJournal?.finish(status, failed ? error : finishError)
     if (closeError !== undefined && !throwingCloseError) {
       throw new AggregateError([closeError, finishError], "[vitehub] Capability cleanup and Agent finish lifecycle both failed.")
