@@ -241,6 +241,7 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
       claimToken: token,
       claimedUntil: now + claimMs,
       attempts: sql`${t.attempts} + 1`,
+      lastError: sql`case when ${t.attempts} > 0 then ${t.lastError} end`,
       updatedAt: now,
     }).where(and(where, or(isNull(t.claimedUntil), lte(t.claimedUntil, now)))).returning()
     return rows[0] ? { ...toRecord(rows[0]), hadFailure: rows[0].lastError !== null } : undefined
