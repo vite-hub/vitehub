@@ -13,7 +13,7 @@
  */
 import { dirname, join, resolve } from "node:path"
 
-import { isRecord } from "@vite-hub/internal/object"
+import { isRecord, readSourceOrigin } from "@vite-hub/internal/object"
 import { isSafeRelativePath, readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
 import { normalizeWorkspaceSourceMetadata } from "@vite-hub/workspace/source-metadata"
 
@@ -59,7 +59,7 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
 }
 
-const localSourceNames = new Set<string | undefined>(["file", "files", "glob"])
+const localSourceNames = new Set(["file", "files", "glob"])
 
 /** Check the source of the plugin `key` and throw `AGENT_PLUGIN_SOURCE_UNPINNED` for a remote that can change. */
 export function resolvePluginSource(key: string, input: AgentPluginSource): ResolvedPluginSource {
@@ -71,8 +71,10 @@ export function resolvePluginSource(key: string, input: AgentPluginSource): Reso
     return { kind: "archive", digest, url: input.url }
   }
   const { source } = normalizeWorkspaceSourceMetadata(key, input)
-  const ref = isRecord(source.fingerprint) ? source.fingerprint.ref : undefined
-  const pinned = source.name === "github" ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref) : localSourceNames.has(source.name)
+  const origin = readSourceOrigin(source)
+  const kind = origin?.kind
+  const ref = origin?.ref
+  const pinned = kind === "github" ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref) : typeof kind === "string" && localSourceNames.has(kind)
   if (!pinned) throw agentDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
   return { kind: "source", source }
 }

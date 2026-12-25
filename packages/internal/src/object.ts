@@ -42,3 +42,17 @@ export function isPlainArray(value: unknown): value is unknown[] {
 export function cloneRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {}
 }
+
+const sourceOrigin = Symbol.for("vitehub.source.origin")
+
+/** Preserve the Source constructor and its configured revision across Workspace binding copies. */
+export function sourceOriginFields(kind: string, ref?: string) {
+  return { [sourceOrigin]: { kind, ref } }
+}
+
+/** Read the constructor metadata independently of the public Source name and fingerprint. */
+export function readSourceOrigin(source: object) {
+  if (!(sourceOrigin in source) || !Object.hasOwn(source, sourceOrigin)) return
+  const origin = source[sourceOrigin]
+  if (isRecord(origin)) return origin
+}

@@ -1,3 +1,4 @@
+import { sourceOriginFields } from "@vite-hub/internal/object"
 import { sourceError } from "../../core/errors.ts"
 import { normalizeSafeSourcePath, normalizeSourcePath } from "../../core/path.ts"
 import { createPathMatcher } from "../path.ts"
@@ -288,6 +289,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
       repo: options.repo,
       root,
     },
+    ...sourceOriginFields("github", configuredRef),
     name: "github",
     async authenticated() {
       return Boolean(await resolveAuth())

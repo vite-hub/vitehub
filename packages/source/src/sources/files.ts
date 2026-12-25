@@ -1,3 +1,4 @@
+import { sourceOriginFields } from "@vite-hub/internal/object"
 import { lookup } from "mrmime"
 
 import { filesSourceCapabilities } from "../capabilities.ts"
@@ -36,6 +37,7 @@ export function files(entries: Record<string, FilesSourceEntry>, options: FilesS
   const prefix = normalizeSafeSourcePath(options.prefix || "", { allowEmpty: true })
 
   return {
+    ...sourceOriginFields("files"),
     name: "files",
     capabilities: filesSourceCapabilities,
     async getKeys() {

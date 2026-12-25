@@ -1,3 +1,4 @@
+import { sourceOriginFields } from "@vite-hub/internal/object"
 import { glob as tinyglobby } from "tinyglobby"
 
 import { globSourceCapabilities } from "../capabilities.ts"
@@ -152,6 +153,7 @@ export function glob(input: GlobInput): FileSource<string> {
   }
 
   const source: FileSource<string> = {
+    ...sourceOriginFields("glob"),
     name: "glob",
     capabilities: globSourceCapabilities,
     async prepare(ctx: SourceContext) {
