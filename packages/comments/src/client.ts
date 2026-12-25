@@ -23,7 +23,7 @@ import type { CommentsClientFiles, CommentsOutbox, CommentsOutboxOptions } from 
 
 export { commentsAgentPrompt, commentsAgentPrompt as commentsPagePrompt } from "./agent-prompt.ts"
 export type { CommentsAgentAccess, CommentsAgentPromptInput, CommentsAgentPromptThread } from "./agent-prompt.ts"
-export { anchorRange, createAnchor, resolveAnchor, selectorFor } from "./client-anchor.ts"
+export { anchorRange, createAnchor, resolveAnchor, resolveAnchors, selectorFor } from "./client-anchor.ts"
 export type {
   AnchorPoint,
   AnchorPosition,
