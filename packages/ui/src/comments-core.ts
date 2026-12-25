@@ -5,6 +5,7 @@ export * from "./internal/comment-attachments-core.ts";
 export * from "./internal/comment-composer-core.ts";
 export * from "./internal/comment-image-stack-core.ts";
 export * from "./internal/comment-mentions.ts";
+export * from "./internal/comment-panel-core.ts";
 export * from "./internal/comment-parts-core.ts";
 export * from "./internal/comment-thread-core.ts";
 export * from "./internal/comments-core.ts";

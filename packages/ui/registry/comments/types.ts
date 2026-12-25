@@ -283,3 +283,57 @@ export interface CommentCardComposerEmits {
   submit: [sent: CommentComposerSubmit];
   cancel: [];
 }
+
+export type CommentPanelVariant = "docked" | "floating";
+
+/** The scope of the `group-header` slot: the label that `group` gave, and the threads under it. */
+export interface CommentGroupSlotScope {
+  group: string;
+  threads: CommentThread[];
+}
+
+/** Puts a thread under a heading of the list, such as `"From earlier versions"`. `undefined` keeps it in the first, unnamed group. */
+export type CommentGroup = (thread: CommentThread) => string | undefined;
+
+/** A place that comments come from, such as an app or a service. The panel shows it as a chip that turns on and off. */
+export interface CommentSource<Icon = never> {
+  id: string;
+  label: string;
+  /** An icon name, or a component that draws the icon. */
+  icon?: string | Icon;
+}
+
+export interface CommentPanelProps<Icon = never> {
+  variant?: CommentPanelVariant;
+  thread?: string | null;
+  status?: CommentStatus;
+  title?: string;
+  heading?: boolean;
+  composer?: boolean;
+  readOnly?: boolean;
+  upload?: (files: File[]) => Promise<string[]>;
+  queueFiles?: boolean;
+  accept?: string;
+  attachmentUrl?: CommentAttachmentUrl;
+  allowEmpty?: boolean;
+  people?: CommentUser[];
+  can?: CommentCan;
+  group?: CommentGroup;
+  inline?: boolean;
+  unnumbered?: boolean;
+  sources?: CommentSource<Icon>[];
+  activeSources?: string[];
+  defaultActiveSources?: string[];
+}
+
+export interface CommentPanelEmits {
+  "update:thread": [id: string | null];
+  "update:status": [status: CommentStatus];
+  "update:activeSources": [ids: string[]];
+  select: [thread: CommentThread];
+}
+
+export type CommentPanelSlots<Children = unknown> = CommentThreadSlots<Children> & CommentRowSlots<Children> & {
+  "group-header"?: (scope: CommentGroupSlotScope) => Children;
+  "list-actions"?: () => Children;
+};
