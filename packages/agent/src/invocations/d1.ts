@@ -273,7 +273,9 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         const row = selected.results[0]
         if (!row || (sequence !== undefined && sequence !== row.sequence)) return undefined
         sequence = row.sequence
-        const updated = applyAgentInvocationStoreUpdate(record(row), input)
+        const current = record(row)
+        const updated = applyAgentInvocationStoreUpdate(current, input)
+        if (updated === current) return current
         const { cursor: _cursor, ...inputRecord } = updated
         const { values } = fitRecord(inputRecord, input.appendObservation !== undefined)
         const result = await db.batch<RecordRow>([

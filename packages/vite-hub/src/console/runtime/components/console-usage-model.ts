@@ -172,6 +172,30 @@ export interface ConsoleUsageModelTotals extends ConsoleUsageEvidence {
   reasoningTokensAvailable: boolean;
 }
 
+/** One Agent of the overview: its totals, the models its sessions used, and how many of them failed. */
+export interface ConsoleUsageAgentRow extends ConsoleUsageEvidence {
+  agent: string;
+  errors: number;
+  models: string[];
+}
+
+/** Uses loaded sessions only for servers without per-Agent model and failure totals. Busiest Agent first. */
+export function consoleUsageAgentOverview(
+  agents: readonly (ConsoleUsageEvidence & { agent: string; errors?: number; models?: string[] })[],
+  sessions: readonly { agent: string; models: readonly string[]; status: string }[],
+): ConsoleUsageAgentRow[] {
+  return agents
+    .map((row) => {
+      const own = sessions.filter((session) => session.agent === row.agent);
+      return {
+        ...row,
+        errors: row.errors ?? own.filter((session) => session.status === "failed").length,
+        models: row.models ?? [...new Set(own.flatMap((session) => session.models))].sort(),
+      };
+    })
+    .sort((left, right) => right.invocations - left.invocations || left.agent.localeCompare(right.agent));
+}
+
 export function formatConsoleUsageTokens(value: number): string {
   return new Intl.NumberFormat("en", {
     maximumFractionDigits: 1,
