@@ -2,10 +2,9 @@
  * Registers the Agent Invocation records of an Auth user with Auth account deletion (`deleteAccount`).
  * Deletion goes to the app-wide journal and to the journal of each registered Agent, each journal once.
  * A record belongs to a user through its `authUserId`. Records without it stay.
+ * The server loads this module at startup, so the Agent runtime loads only when an account is deleted.
  */
 import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
-import { resolveRegistryModule } from "../invocation/runtime-context.ts"
-import { resolveFallbackAgentInvocations } from "./app.ts"
 import type { AgentInvocations } from "../invocations.ts"
 import type { AgentRegistry } from "../types.ts"
 
@@ -14,6 +13,10 @@ export function registerAgentUserData(app: unknown, registry: AgentRegistry): vo
     owner: "agent",
     tables: ["vitehub_agent_invocations"],
     async delete(userId) {
+      const [{ resolveRegistryModule }, { resolveFallbackAgentInvocations }] = await Promise.all([
+        import("../invocation/runtime-context.ts"),
+        import("./app.ts"),
+      ])
       const journals = new Set<AgentInvocations>()
       const fallback = resolveFallbackAgentInvocations()
       if (fallback) journals.add(fallback)

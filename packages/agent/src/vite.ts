@@ -166,6 +166,7 @@ export type AgentRuntimeModule =
   | "internal/workspace/internal/runtime/hosted"
   | "internal/workspace/internal/runtime/hosted-vercel-blob"
   | "internal/workspace/runtime"
+  | "invocations/user-data"
   | "operations"
   | "runtime/invocations-dev"
   | "runtime/recovery-leases"
@@ -3035,7 +3036,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     else {
       await writeFileIfChanged(userDataPlugin, [
         `import registry from ${JSON.stringify(agentRegistryId)}`,
-        `import { registerAgentUserData } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
+        `import { registerAgentUserData } from ${JSON.stringify(agentRuntimeModule("invocations/user-data"))}`,
         "",
         "export default function viteHubAgentUserDataPlugin(nitroApp) {",
         "  registerAgentUserData(nitroApp, registry)",

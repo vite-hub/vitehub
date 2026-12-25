@@ -8,7 +8,7 @@ import { defineAgent } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { defineAgentInvocations } from "../src/invocations.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
-import { registerAgentUserData } from "../src/server/internal.ts"
+import { registerAgentUserData } from "../src/invocations/user-data.ts"
 import { tempDir } from "./support/temp-dir-g.ts"
 
 import type { AgentInvoker } from "../src/index.ts"
