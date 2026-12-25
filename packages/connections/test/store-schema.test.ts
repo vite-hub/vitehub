@@ -15,7 +15,7 @@ const envSchema = ["vitehub_env_activity", "vitehub_env_activity_key", "vitehub_
 
 describe("Connection store schema on D1", () => {
   let worker: Miniflare
-  let d1: D1Database
+  let d1: Awaited<ReturnType<Miniflare["getD1Database"]>>
   beforeEach(async () => {
     worker = createD1Worker()
     d1 = await worker.getD1Database("DB")
