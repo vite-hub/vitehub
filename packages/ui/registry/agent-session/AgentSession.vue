@@ -72,7 +72,10 @@ onMounted(() => {
       writeLayout(key, { detailsOpen: detailsOpen.value, maximized: maximized.value });
     }));
   }, { immediate: true });
-  unmount = card.mount();
+  watch(body, () => {
+    unmount?.();
+    unmount = card.mount();
+  }, { immediate: true, flush: "post" });
 });
 onBeforeUnmount(() => unmount?.());
 
@@ -116,6 +119,7 @@ const detailsPressed = computed(() => (detailsInline.value ? detailsOpen.value :
     :data-details="$slots.details && showDetails ? (detailsInline ? 'inline' : 'popover') : undefined"
   >
     <Workbench
+      :key="storageKey"
       ref="bench"
       :surfaces="surfaces"
       :surface="surface"

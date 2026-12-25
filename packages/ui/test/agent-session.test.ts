@@ -90,6 +90,22 @@ it("moves between surface tabs with the keyboard and labels the active panel", a
   }
 });
 
+it("restores the destination panel, tabs and width when switching storage keys", async () => {
+  const first = { panelOpen: false, tabs: ["workspace"], active: "workspace", width: 410 };
+  const second = { panelOpen: true, tabs: ["trace"], active: "trace", width: 520 };
+  localStorage.setItem("first", JSON.stringify(first));
+  localStorage.setItem("second", JSON.stringify(second));
+  const wrapper = session({ storageKey: "first" });
+  await flushPromises();
+  expect(wrapper.find("[data-slot='workbench-panel']").exists()).toBe(false);
+  await wrapper.setProps({ storageKey: "second" });
+  await flushPromises();
+  expect(wrapper.get("[role='tab'][aria-selected='true']").text()).toBe("Trace");
+  expect(wrapper.get("[data-slot='workbench-resizer']").attributes("aria-valuenow")).toBe("520");
+  expect(JSON.parse(localStorage.getItem("second") ?? "{}")).toMatchObject(second);
+  wrapper.unmount();
+});
+
 it("keeps uncontrolled user changes in stored layout", async () => {
   let wrapper = session({ storageKey: "session-layout", defaultSurface: "workspace" });
   await wrapper.get("[data-slot='agent-session-panel-toggle']").trigger("click");
