@@ -17,7 +17,7 @@ import { EditorSuggestionMenu } from "./editor-suggestion-menu.tsx";
 import { EditorToolbar } from "./editor-toolbar.tsx";
 import type { MarkdownEditorEmits, MarkdownEditorProps as MarkdownEditorContract, MarkdownEditorSlots } from "./types.ts";
 
-export type MarkdownEditorProps = ReactProps<MarkdownEditorContract, MarkdownEditorEmits, MarkdownEditorSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children" | "defaultValue">;
+export type MarkdownEditorProps = ReactProps<MarkdownEditorContract, MarkdownEditorEmits, MarkdownEditorSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children" | "defaultValue" | "onError">;
 
 type Shell = Omit<MarkdownEditorProps, "value" | "defaultValue" | "editor" | "onValueChange" | "plugins" | "components" | "field" | "extensions">;
 
