@@ -93,7 +93,8 @@ describe("published gateways package", () => {
       .map(file => ({ file: file.replace(/-[\w-]{8}\.js$/, ".js"), source: readFileSync(new URL(file, dist), "utf8") }))
 
     expect(sources.filter(({ source }) => /^(?:import|export) [^;]*from "ai"/m.test(source)).map(({ file }) => file)).toEqual([])
-    const sdk = sources.find(({ file }) => file === "ask-sdk.js")
-    expect(await bundleWithoutPeers(sdk!.source, ["ai"])).toContain('await import("ai")')
+    const loaders = sources.filter(({ source }) => source.includes('import("ai")'))
+    expect(loaders).not.toEqual([])
+    for (const { source } of loaders) expect(await bundleWithoutPeers(source, ["ai"])).toContain('await import("ai")')
   })
 })

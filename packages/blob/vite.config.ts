@@ -51,9 +51,11 @@ export default defineConfig({
     plugins: [{
       name: "blob-provider-sdks-on-load",
       renderChunk(code, chunk) {
-        const dynamic = chunk.isEntry ? code : code.replace(namedProviderImport, (_statement, names: string, id: string) =>
-          `const {${names.replaceAll(" as ", ": ")}} = await import("${id}");`);
-        const loaded = dynamic.replace(dynamicProviderImport, "$&.catch(error => { throw error; })");
+        const dynamic = code.replace(dynamicProviderImport, "$&.catch(error => { throw error; })");
+        const loaded = chunk.isEntry ? dynamic : dynamic.replace(namedProviderImport, (_statement, list: string, id: string) => {
+          const names = list.split(",").map(name => name.trim().split(" as ")).map(([name, local = name]) => ({ local, name }));
+          return `let ${names.map(({ local }) => local).join(", ")};\ntry {\n  const sdk = await import("${id}");\n${names.map(({ local, name }) => `  ${local} = sdk.${name};`).join("\n")}\n} catch (error) {\n  throw error;\n}`;
+        });
         return loaded === code ? null : { code: loaded, map: null };
       },
     }, {
