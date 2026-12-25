@@ -14,6 +14,7 @@
  * The core changes `busy` and `error` of the draft in place, so the record must give a draft that the framework
  * observes deeply. It renders nothing and reads `window` and `document` only in an action or in `connect()`.
  */
+// doctor-disable-next-line vitehub/prefer-vite-hub-imports -- @vite-hub/ui is an owner package, so it imports the sibling owner package directly.
 import {
   appCommentsBase,
   commentsApiCan,

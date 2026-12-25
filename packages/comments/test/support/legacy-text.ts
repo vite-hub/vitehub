@@ -1,4 +1,3 @@
-/** The quote search before it indexed text once per pass. Tests compare the current one with it. */
 import type { TextAnchor } from "../../src/client-types.ts"
 
 type Quote = Pick<TextAnchor, "exact" | "prefix" | "suffix">
@@ -9,7 +8,6 @@ interface SearchOptions {
   fallback?: Element
 }
 
-/** Captures and resolves quotes, including in an isolated frame with its own document. */
 export function createLegacyCommentText() {
   function isText(node: Node): node is Text {
     return node.nodeType === 3
@@ -106,7 +104,6 @@ export function createLegacyCommentText() {
 
   const plain = (value: string) => value.normalize("NFKC").replace(/\s+/g, "")
 
-  /** Rendered MathML can turn k into 𝑘. A plain k in nearby prose must never take its place. */
   function renderedMatch(nodes: Text[], anchor: Quote) {
     const required = new Map<number, string>()
     let exact = ""
