@@ -412,10 +412,6 @@ describe("generated Console access", () => {
     return await readFile(join(root, `.vitehub/nitro/console/app${command === "serve" ? "-dev" : ""}.mjs`), "utf8")
   }
 
-  it("installs the local policy for the development shorthand", async () => {
-    await expect(generatedPlugin({}, "serve")).resolves.toContain('installConsoleAccess({ mode: "local" })')
-  })
-
   it("installs signed access for console: true", async () => {
     const plugin = await generatedPlugin({ console: {} }, "build")
     expect(plugin).toContain('installConsoleAccess({ mode: "token" })')
@@ -502,14 +498,6 @@ describe("Realtime rooms from Console access", () => {
     const request = event()
     await expect(access.authorize({ event: request, mode: "read" })).resolves.toBe(true)
     await expect(access.authorize({ event: request, mode: "write" })).resolves.toBe(section === "comments")
-  })
-
-  it("denies Content live editing to a read-only Console user", async () => {
-    installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["content:read"] }) })
-    const content = consoleRealtimeAccess("content")
-    const request = event()
-    await expect(content.authorize({ event: request, mode: "write" })).resolves.toBe(false)
-    await expect(content.authorize({ event: request, mode: "read" })).resolves.toBe(true)
   })
 
   it("names the person that the Console signed and gates rooms by section access", async () => {

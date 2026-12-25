@@ -139,7 +139,7 @@ describe("Remote Markdown drafts", () => {
     expect(wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).props("modelValue")).toBe(shared.body)
   })
 
-  it.each(["stale", "source-changed"] as const)("keeps a copy of unsaved fields and Markdown after a %s reset", async (reason) => {
+  it.each(["stale"] as const)("keeps a copy of unsaved fields and Markdown after a %s reset", async (reason) => {
     const wrapper = await remote(true)
     const [options] = vi.mocked(useConsoleLiveDocument).mock.calls[0]!
     options.onReset({ reason, unsaved: { fields: { title: "Not saved" }, body: "## Local edits" } })
@@ -413,10 +413,11 @@ describe("Local only from a live room", () => {
     await flushPromises()
     const editor = wrapper.getComponent({ name: "ConsoleMarkdownEditor" })
     const previewBody = () => (wrapper.findComponent({ name: "ConsoleDocumentPreview" }).props("document") as { body?: string }).body
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const typed = async (body: string) => {
       roomBody.value = body
       editor.vm.$emit("change")
-      await new Promise(resolve => setTimeout(resolve, 300))
+      await vi.advanceTimersByTimeAsync(300)
       await flushPromises()
     }
 

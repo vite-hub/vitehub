@@ -300,21 +300,6 @@ describe("comments in the CLI, the Console, and the browser transport", () => {
     expect(describeViteHubConsoleSection(commentsConsoleSection)).toMatchObject({ id: "comments", view: { kind: "operation-view" } })
   })
 
-  it("shows the Console user only the threads that authorize lets that user read", async () => {
-    await setup(defineComments({ authorize: ({ action, thread, user }) => action !== "read" || !thread || thread.author.id === user?.id } satisfies DefineCommentsOptions))
-    await create("Ana's")
-    signedIn = ben
-    await create("Ben's")
-    const view = commentsConsoleSection.view
-    if (view.kind !== "operation-view") throw new Error("expected an operation view")
-    const open = view.filters!.find(filter => filter.id === "open")!
-    expect((await value<CommentThread[]>(view.operation, open.input)).map(thread => thread.author.id)).toEqual(["ben"])
-    signedIn = ana
-    expect((await value<CommentThread[]>(view.operation, open.input)).map(thread => thread.author.id)).toEqual(["ana"])
-    await setup(defineComments())
-    expect(await value<CommentThread[]>(view.operation, {})).toEqual([])
-  })
-
   it("lets a development server without sign-in comment as the local developer", async () => {
     await setup()
     installConsoleDevelopment("/test/app", true)

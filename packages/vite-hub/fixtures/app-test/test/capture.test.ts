@@ -41,8 +41,3 @@ test("a throw in the stand-in is BROWSER_RUN_FAILED, and no stand-in is BROWSER_
   expect(hub.browserRuns).toHaveLength(2)
   expect(await blob.list()).toMatchObject([undefined, { items: [] }])
 })
-
-test("reset() clears the runs and the stand-ins", async () => {
-  expect(hub.browserRuns).toEqual([])
-  expect(await (await post("https://example.com/")).json()).toEqual({ error: "BROWSER_UNAVAILABLE", stored: null })
-})

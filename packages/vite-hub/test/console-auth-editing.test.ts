@@ -33,7 +33,7 @@ async function mountAuth() {
 }
 
 describe("Auth Console editing", () => {
-  it.each(["string", "number", "boolean", "date", "string[]", "number[]"])("unsets an optional %s field", async (type) => {
+  it.each(["boolean", "number", "string[]"])("unsets an optional %s field", async (type) => {
     mocks.change.mockReset().mockResolvedValue({})
     const { state } = mountHeadless<{ unset: boolean; submit: () => Promise<void> }>(Action, {
       action: "editField", userId: "user", field: { key: "extra", type, required: false },

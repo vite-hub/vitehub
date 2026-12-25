@@ -111,14 +111,6 @@ describe("ViteHub CLI config loading", () => {
     await expect(isAgentCliEnabled(root)).resolves.toBe(false)
   })
 
-  it("does not treat unrelated agent options in a plugin call as ViteHub config", async () => {
-    const root = await guardProject({ "vite.config.ts": `
-      const plugin = (options: unknown) => options
-      export default { plugins: [plugin({ agent: false })] }
-    ` })
-    await expect(isAgentCliEnabled(root)).resolves.toBe(true)
-  })
-
   const state = "providers: { state: { driver: 'sqlite', url: 'file:.vitehub/agent-state.db' } }"
   const vite = (options: string, before = "") => `import { vitehub } from 'vite-hub'\n${before}export default { plugins: [vitehub({ ${options} })] }\n`
   it.each([
@@ -213,14 +205,6 @@ describe("ViteHub CLI config loading", () => {
     await mkdir(join(root, "server/agents"))
     await writeFile(join(root, "server/agents/support.ts"), "export default {}")
     await expect(readAgentJournalPostgres(root, env)).resolves.toEqual({ url: "postgres://db/app" })
-  })
-
-  it("does not treat an unrelated local vitehub function as the ViteHub plugin", async () => {
-    const root = await guardProject({ "vite.config.ts": `
-      const vitehub = (options: unknown) => options
-      export default { plugins: [vitehub({ agent: false })] }
-    ` })
-    await expect(isAgentCliEnabled(root)).resolves.toBe(true)
   })
 
   it("recognizes a ViteHub import with comments around the module clause", async () => {

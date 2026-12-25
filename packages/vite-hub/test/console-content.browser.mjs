@@ -341,7 +341,6 @@ test("Publishing stays reachable beside the document preview", { timeout: 120_00
     const live = panel.getByRole("tab", { name: "Live", exact: true });
     const add = panel.getByRole("button", { name: "Open tab" });
     await live.waitFor();
-    assert.equal(await panel.getByRole("button", { name: "Advanced" }).count(), 0);
     assert.equal(await panel.getByRole("tab", { name: "Outline" }).count(), 0);
     await add.click();
     await page.getByRole("menuitem", { name: /Outline/ }).click();

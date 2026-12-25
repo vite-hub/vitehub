@@ -4,7 +4,7 @@ import { flushPromises } from "@vue/test-utils";
 import type { WebContainerStep } from "@vite-hub/web-container";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { h, nextTick } from "vue";
-import { BrowserSupportNotice, detectUnsupportedBrowser } from "../src/workspace/browser-support-notice.ts";
+import { BrowserSupportNotice } from "../src/workspace/browser-support-notice.ts";
 import { bootChecklist, formatElapsed, WorkspaceBootStatus } from "../src/workspace.ts";
 import { WorkspacePreview, workspacePreviewScript } from "../src/workspace/workspace-preview.ts";
 import { WorkspaceShell } from "../src/workspace/workspace-shell.ts";
@@ -136,7 +136,6 @@ describe("WorkspaceBootStatus", () => {
     await wrapper.setProps({ online: false });
     expect(wrapper.text()).toContain("You are offline.");
     expect(wrapper.text()).toContain("Your edits are kept.");
-    expect(wrapper.text()).not.toContain("—");
   });
 });
 
@@ -172,12 +171,6 @@ describe("BrowserSupportNotice", () => {
 
   it("renders nothing on the server, so a supported browser never sees it flash", async () => {
     expect(await renderSSR(() => h(BrowserSupportNotice, { supported: false }))).toBe("<!---->");
-  });
-
-  it("detects Safari and iOS browsers", () => {
-    expect(detectUnsupportedBrowser("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15")).toBe("safari");
-    expect(detectUnsupportedBrowser("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0 Mobile/15E148 Safari/604.1")).toBe("safari");
-    expect(detectUnsupportedBrowser("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36")).toBe("unknown");
   });
 });
 

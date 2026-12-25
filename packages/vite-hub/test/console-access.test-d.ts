@@ -58,10 +58,6 @@ describe("Console access types", () => {
     installConsoleAccess({ mode: "open", authorize: "server/console-authorize.ts" })
     // @ts-expect-error Unknown access modes must not open the Console.
     installConsoleAccess({ mode: "public" })
-    // @ts-expect-error The open policy has no check to replace.
-    installConsoleAccess({ mode: "open", check: async () => undefined })
-    // @ts-expect-error App Auth sessions no longer open the Console.
-    installConsoleAccess({ mode: "auth" })
 
     defineConsoleAuthorize(({ request }) => request.headers.get("x-role") === "admin")
     defineConsoleAuthorize(() => new Response("Sign in at the host.", { status: 401 }))

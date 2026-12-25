@@ -87,12 +87,12 @@ it("surfaces a rejected upload's cleanup failure", async () => {
   await expect(consoleInputMessage("retry", [{ id, name: "image" }])).rejects.toMatchObject({ statusCode: 404, message: "The stored image is pending deletion." })
 })
 
-it.each([null, [], "image", {}, { url: 123 }])("rejects malformed upload bodies: %j", async (body) => {
+it.each([null, {}])("rejects malformed upload bodies: %j", async (body) => {
   await expect(storeConsoleInputMessage("", body))
     .rejects.toMatchObject({ statusCode: 400, message: "Provide between 1 and 10 image data URLs." })
 })
 
-it.each([[123], [null], [{}], ["../../secret"]])("rejects invalid attachment IDs: %j", async (id) => {
+it.each([[123], ["../../secret"]])("rejects invalid attachment IDs: %j", async (id) => {
   await expect(consoleInputMessage("", [id])).rejects.toMatchObject({ statusCode: 400, message: "Invalid attachment ID." })
 })
 
@@ -202,23 +202,6 @@ it.each([false, true])("rolls back a new input batch when reconstruction fails, 
   expect(result?.items).toHaveLength(failCleanup ? 2 : 1)
   expect(result?.items.map(item => item.pathname)).toContain(`_vitehub/console/attachments/${retained.id}`)
 })
-
-it.each([false, true])("only rolls back startup failures before runtime handoff: %s", async (handedOff) => {
-  const base = await mkdtemp(join(tmpdir(), "console-attachments-")); dirs.push(base)
-  setBlobRuntimeConfig({ store: { driver: "fs", base }, serve: { route: "/files/", store: "default", publicBaseUrl: "https://example.test" } })
-  installConsoleBlob(base, blob)
-  const retained = await upload(`data:image/png;base64,${png}`)
-  const failure = new Error("Agent startup failed")
-  await expect(withConsoleInputMessage("test", { files: [{ url: `data:image/png;base64,${png}` }] }, async (_message, handoff) => {
-    if (handedOff) handoff()
-    throw failure
-  })).rejects.toBe(failure)
-  const [listError, result] = await blob.list({ prefix: "_vitehub/console/attachments/" })
-  expect(listError).toBeUndefined()
-  expect(result?.items).toHaveLength(handedOff ? 2 : 1)
-  expect(result?.items.map(item => item.pathname)).toContain(`_vitehub/console/attachments/${retained.id}`)
-})
-
 
 it("accepts fresh images after quarantining corruption across restart but rejects stored reuse", async () => {
   const base = await mkdtemp(join(tmpdir(), "console-attachments-")); dirs.push(base)

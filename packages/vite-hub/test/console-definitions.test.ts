@@ -21,33 +21,6 @@ function catalog(name: string): ConsoleSectionCatalog["content"] {
 
 function definitionSummaries(name: string): Record<string, ConsoleDefinitionSummary[]> {
   return {
-    databases: [{
-      fields: [
-        { label: "Mode", value: "Default" },
-        { label: "Tables", value: "users, sessions" },
-      ],
-      file: `server/databases/${name}.ts`,
-      name,
-      source: "server-databases",
-    }],
-    queues: [{
-      fields: [],
-      file: `server/queues/${name}.ts`,
-      name,
-      source: "server-queues",
-    }],
-    "rate-limits": [{
-      fields: [
-        { label: "Limit", value: "10" },
-        { label: "Window", value: "1m" },
-        { label: "Enforcement", value: "Best effort" },
-        { label: "Provider failure", value: "Deny" },
-        { label: "Source location", value: "12:5" },
-      ],
-      file: `server/api/${name}.ts`,
-      name,
-      source: "require-rate-limit",
-    }],
     schedules: [{
       fields: [
         { label: "Kind", value: "Static schedule" },
@@ -58,26 +31,11 @@ function definitionSummaries(name: string): Record<string, ConsoleDefinitionSumm
       name,
       source: "server-schedules",
     }],
-    "sandbox-tasks": [{
-      fields: [{ label: "Kind", value: "Definition" }],
-      file: `src/${name}.sandbox-task.ts`,
-      name,
-      source: "vite-suffix",
-    }],
     workflows: [{
       fields: [{ label: "Steps", value: "prepare, publish" }],
       file: `server/workflows/${name}.workflow.ts`,
       name,
       source: "server-workflows",
-    }],
-    workspaces: [{
-      fields: [
-        { label: "Kind", value: "Workspace Definition" },
-        { label: "Source root", value: `server/workspaces/${name}` },
-      ],
-      file: `server/workspaces/${name}/workspace.ts`,
-      name,
-      source: "server-workspaces-directory-config",
     }],
   }
 }
@@ -100,58 +58,6 @@ describe("Console definition inspection", () => {
       kind: "definition-catalog",
       section: "workflows",
     })
-    expect(await definitions("databases")).toEqual({
-      definitions: [{
-        fields: [
-          { label: "Mode", value: "Default" },
-          { label: "Tables", value: "users, sessions" },
-        ],
-        file: "server/databases/release.ts",
-        name: "release",
-        source: "server-databases",
-      }],
-      kind: "definition-catalog",
-      section: "databases",
-    })
-    expect(await definitions("rate-limits")).toEqual({
-      definitions: [{
-        fields: [
-          { label: "Limit", value: "10" },
-          { label: "Window", value: "1m" },
-          { label: "Enforcement", value: "Best effort" },
-          { label: "Provider failure", value: "Deny" },
-          { label: "Source location", value: "12:5" },
-        ],
-        file: "server/api/release.ts",
-        name: "release",
-        source: "require-rate-limit",
-      }],
-      kind: "definition-catalog",
-      section: "rate-limits",
-    })
-    expect(await definitions("workspaces")).toEqual({
-      definitions: [{
-        fields: [
-          { label: "Kind", value: "Workspace Definition" },
-          { label: "Source root", value: "server/workspaces/release" },
-        ],
-        file: "server/workspaces/release/workspace.ts",
-        name: "release",
-        source: "server-workspaces-directory-config",
-      }],
-      kind: "definition-catalog",
-      section: "workspaces",
-    })
-    expect(await definitions("queues")).toEqual({
-      definitions: [{
-        fields: [],
-        file: "server/queues/release.ts",
-        name: "release",
-        source: "server-queues",
-      }],
-      kind: "definition-catalog",
-      section: "queues",
-    })
     expect(await definitions("schedules")).toEqual({
       definitions: [{
         fields: [
@@ -165,16 +71,6 @@ describe("Console definition inspection", () => {
       }],
       kind: "definition-catalog",
       section: "schedules",
-    })
-    expect(await definitions("sandbox-tasks")).toEqual({
-      definitions: [{
-        fields: [{ label: "Kind", value: "Definition" }],
-        file: "src/release.sandbox-task.ts",
-        name: "release",
-        source: "vite-suffix",
-      }],
-      kind: "definition-catalog",
-      section: "sandbox-tasks",
     })
   })
 

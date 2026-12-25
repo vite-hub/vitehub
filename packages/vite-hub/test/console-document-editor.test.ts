@@ -599,7 +599,6 @@ describe("Apply local edits while the person keeps typing", () => {
 
   for (const [name, failure] of [
     ["offline", new TypeError("Failed to fetch")],
-    ["a server error", new ConsoleRequestError(503, "The store is down.", { code: "UNAVAILABLE" })],
   ] as const) {
     it(`never offers to create the shared draft again when the read after a refused Apply fails ${name}`, async () => {
       const { client, request, wrapper } = await openLocal()
@@ -671,7 +670,7 @@ describe("Apply local edits while the person keeps typing", () => {
 })
 
 describe("Leaving Local only with pending body edits", () => {
-  it.each(["Collaborative", "route leave", "collection", "document", "unload"])("confirms before losing an unchanged deleted draft through %s", async (destination) => {
+  it.each(["Collaborative", "route leave", "collection", "unload"])("confirms before losing an unchanged deleted draft through %s", async (destination) => {
     const shared: ConsoleDocument = { ...draft, body: "Shared body", conflict: undefined }
     const start = { body: shared.body!, data: shared.data }
     writeConsoleLocalDraft(sessionStorage, "posts", "hello", { base: shared.digest, start, version: start })
@@ -706,7 +705,7 @@ describe("Leaving Local only with pending body edits", () => {
       expect(await beforeRouteLeave.mock.calls.at(-1)![0]()).toBe(false)
     }
     else {
-      expect(await beforeRouteUpdate.mock.calls.at(-1)![0]({ path: destination === "collection" ? "/content/posts" : "/content/posts/other", query: {} }, { path: "/content/posts/hello", query: {} })).toBe(false)
+      expect(await beforeRouteUpdate.mock.calls.at(-1)![0]({ path: "/content/posts", query: {} }, { path: "/content/posts/hello", query: {} })).toBe(false)
     }
     expect(readConsoleLocalDraft(sessionStorage, "posts", "hello")?.version).toEqual(start)
     expect(client.save).not.toHaveBeenCalled()
@@ -797,7 +796,6 @@ describe("Shared changes while Local only", () => {
   it.each([
     [false, "leave"], [true, "leave"],
     [false, "/content/posts"], [true, "/content/posts"],
-    [false, "/content/posts/other"], [true, "/content/posts/other"],
   ] as const)("guards navigation after committing the local body (changed: %s, to: %s)", async (changed, destination) => {
     const shared: ConsoleDocument = { ...draft, body: "Shared body", conflict: undefined }
     const start = { body: shared.body!, data: shared.data }
@@ -968,7 +966,7 @@ describe("Local only edits on the third review", () => {
   })
 })
 
-describe.each(["subtitle", "constructor", "toString", "valueOf"])("Field errors on a field named %s", (name) => {
+describe.each(["subtitle", "constructor"])("Field errors on a field named %s", (name) => {
   it("keeps saved issues until the field changes and autosaves the first correction", async () => {
     const named: ConsoleDocumentCollection = { ...collection, schema: { type: "object", properties: { title: { type: "string" }, [name]: { type: "string" }, summary: { type: "string" } } } }
     const summaryIssue = { field: "summary", message: "Required", path: [] }

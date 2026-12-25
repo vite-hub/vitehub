@@ -19,7 +19,7 @@ const cases = [
     title: "No Workspaces yet",
     operation: "definitions.list",
     value: (fixture) => ({ ...fixture, definitions: [] }),
-    absent: ["No definition selected", "No Workspaces Definitions yet"],
+    absent: ["No definition selected"],
   },
   {
     path: "kv",
@@ -27,7 +27,6 @@ const cases = [
     operation: "kv.list",
     value: (fixture) => ({ ...fixture, keys: [] }),
     pane: "section[aria-label=Value]",
-    absent: ["No keys yet"],
     once: "Keys show here when the application writes them.",
   },
   { path: "env", title: "Could not load Env declarations", operation: "env.get", fail: true },

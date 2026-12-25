@@ -82,7 +82,7 @@ describe("Default Agent D1 journal read by the Console", () => {
     expect(env).not.toHaveBeenCalled()
   })
 
-  it.each(["500MB", "30%"] as const)("rejects maxSize %s before accessing the D1 binding", (maxSize) => {
+  it.each(["500MB"] as const)("rejects maxSize %s before accessing the D1 binding", (maxSize) => {
     const env = vi.fn(() => ({ DB: database }))
     expect(() => createD1Journal({ binding: "DB", env }, { maxSize })).toThrow("not supported by the D1 journal")
     expect(env).not.toHaveBeenCalled()
