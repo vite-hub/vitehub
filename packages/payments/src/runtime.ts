@@ -193,10 +193,9 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
       await onPaid({ ...publicPayment(row), paidAmount: row.paidAmount ?? row.amount })
     }
     catch (error) {
-      await store.release(row.order, token, error instanceof Error ? error.message : String(error), now())
+      const released = await store.release(row.order, token, error instanceof Error ? error.message : String(error), now())
       logFailure({ error, field: "payments", fields: { order: row.order, attempt: row.attempts }, message: "onPaid failed. Stripe sends the event again." }, () => console.error("[vitehub] payments: onPaid failed for an order. Stripe sends the event again.", error))
-      const earlierRunsOnlyCrashed = row.lastError === null && row.forgottenAt === null
-      if (row.attempts === 1 || earlierRunsOnlyCrashed) {
+      if (released && (row.attempts === 1 || !row.hadFailure)) {
         const code = getViteHubErrorShape(error)?.code
         const alertError = code && /^[A-Z][A-Z0-9_]*$/.test(code) ? { code, message: alertMessage } : { message: alertMessage }
         await emitRunFailed({ event: "payment.failed", order: row.order, error: alertError, failedAt: new Date(now()).toISOString() })
@@ -338,7 +337,7 @@ function retryRefusal(row: PaymentRecord): string {
 }
 
 function publicPayment(row: PaymentRecord): Payment {
-  const { checkoutAttempt: _attempt, sessionUrl: _url, sessionExpiresAt: _expires, claimToken: _token, claimedUntil: _until, forgottenAt: _forgotten, ...payment } = row
+  const { checkoutAttempt: _attempt, sessionUrl: _url, sessionExpiresAt: _expires, claimToken: _token, claimedUntil: _until, forgottenAt: _forgotten, hadFailure: _failure, ...payment } = row
   return payment
 }
 

@@ -115,6 +115,15 @@ describe("events to a webhook of the app", () => {
     expect(listener?.matches("workflow.failed")).toBe(false)
   })
 
+  it.each(["payment.failed", "queue.failed"])("still delivers an app event named %s", async (name) => {
+    install([name])
+    expect(hubEventListener("@webhooks")?.matches(name)).toBe(true)
+    await emit(event({ name }))
+    for (const wake of wakes.slice()) await deliverWebhookWake(wake)
+    expect(posts).toHaveLength(1)
+    expect(JSON.parse(posts[0]!.body)).toMatchObject({ event: name, id: "evt_1", data: { submission: "s-1" } })
+  })
+
   it("sends one signed post per event id, even when the fan-out runs twice", async () => {
     install(["forms.submit"])
     await emit(event({ name: "forms.submit" }))

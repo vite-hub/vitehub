@@ -12,7 +12,7 @@
 import { registerHubEventListener } from "@vite-hub/runtime/internal/hub-events"
 
 import { subscriptionAgent } from "./database.ts"
-import { isRunFailedEvent } from "./define.ts"
+import { isExclusiveFailureEvent } from "./define.ts"
 import { jsonStringify, webhooksErrors } from "./errors.ts"
 import { sendToMemberEndpoint, toMemberEndpoint } from "./members.ts"
 import { memberBodyLabel, unsealWebhooksText } from "./sealing.ts"
@@ -179,6 +179,9 @@ async function deliverToWebhooks(installed: InstalledWebhooks, event: HubPackage
   const text = JSON.stringify(eventBody(event))
   for (const [name, definition] of installed.webhooks) {
     if (!definition.events.includes(event.name)) continue
+    if (event.name === "queue.failed" || event.name === "payment.failed") {
+      console.warn(`[vitehub] Webhook ${name} receives both app events and failure alerts named ${event.name}. Rename the app event to separate them.`)
+    }
     try {
       const now = Date.now()
       const recorded = await installed.store.recordOnce({ id: createDeliveryId(), webhook: name, key: event.id, keepTerminal: true, event: event.name, body: text, dueAt: now, now })
@@ -222,7 +225,7 @@ async function handleHubEvent(event: HubPackageEvent): Promise<void> {
 }
 
 function takesEvent(name: string): boolean {
-  if (isRunFailedEvent(name)) return false
+  if (isExclusiveFailureEvent(name)) return false
   for (const definition of installedWebhooks()?.webhooks.values() ?? []) if (definition.events.includes(name)) return true
   return memberSubscriptionPolicy()?.events?.matches(name) === true
 }

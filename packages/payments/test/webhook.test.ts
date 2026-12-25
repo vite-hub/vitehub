@@ -386,11 +386,34 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     expect(events).toHaveLength(1)
   })
 
-  it("sends payment.failed for the first run that throws after a run that crashed", async () => {
+  it.each([true, false])("ignores an expired claim that throws after its replacement (failed: %s)", async (failed) => {
     const events = failureEvents()
-    const { runtime: dead, db, session, clock } = await opened(() => new Promise(() => {}))
-    void dead.fetch(await signedRequest(completed(session)))
+    const gate = deferred()
+    const { runtime, db, session, clock } = await opened(async () => {
+      await gate.promise
+      throw new Error("late failure")
+    })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const first = runtime.fetch(await signedRequest(completed(session)))
+    await vi.waitFor(async () => expect((await runtime.get("order-1"))[1]).toMatchObject({ attempts: 1 }), { timeout: 20_000 })
+    clock.now += 5 * 60_000
+    const next = makeRuntime(db, () => {
+      if (failed) throw new Error("replacement failed")
+    }, { clock })
+    await next.runtime.retry("order-1")
+    gate.resolve()
+    await first
+    expect(events).toHaveLength(failed ? 1 : 0)
+  })
+
+  it.each([true, false])("sends payment.failed after a crash (user deleted: %s)", async (deleted) => {
+    const events = failureEvents()
+    const db = await open()
+    const { runtime: dead, clock } = makeRuntime(db, () => new Promise(() => {}))
+    const [, checkout] = await dead.checkout({ ...order(), user: "user-1" })
+    void dead.fetch(await signedRequest(completed(checkout!.session)))
     await vi.waitFor(async () => expect((await dead.get("order-1"))[1]).toMatchObject({ attempts: 1, status: "paid" }), { timeout: 20_000 })
+    if (deleted) await deleteUser(dead, "user-1")
     clock.now += 5 * 60_000
     const { runtime: next } = makeRuntime(db, () => { throw new Error("mail server down") }, { clock })
     vi.spyOn(console, "error").mockImplementation(() => {})

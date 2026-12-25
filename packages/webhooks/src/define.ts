@@ -44,7 +44,7 @@ export interface WebhookOptions {
   debounce?: Duration
   /**
    * Events that ViteHub sends to this webhook by itself. A failed run, `"invocation.failed"`, `"workflow.failed"`,
-   * `"schedule.failed"`, `"queue.failed"`, or `"payment.failed"`, is sent once, when the run has no retry left. Any other
+   * `"schedule.failed"`, `"queue.failed"`, or `"payment.failed"`, is sent once, on the first payment failure or when no retry is left. Any other
    * name is an event of `vite-hub/events`, such as `"forms.submit"` or one that the app declares: each is sent once,
    * signed, with `x-vitehub-event` set to its name, and needs no file in `server/events/`.
    */
@@ -71,9 +71,9 @@ const variableName = /^[A-Z_][A-Z0-9_]*$/i
 
 const eventName = /^[a-z0-9][a-z0-9._:-]{0,127}$/
 
-/** Whether `name` is a failed run, which `onRunFailed()` sends and Events does not. */
-export function isRunFailedEvent(name: string): name is WebhookEvent {
-  return runFailedEventNames.some(failed => failed === name)
+/** Queue and payment failure names can also name app events. Only the original three names are reserved. */
+export function isExclusiveFailureEvent(name: string): name is WebhookEvent {
+  return name !== "queue.failed" && name !== "payment.failed" && runFailedEventNames.some(failed => failed === name)
 }
 
 function invalid(message: string): Error {
