@@ -50,7 +50,7 @@ describe("service tests", () => {
     const shards = ["1/3", "2/3", "3/3"].map(shard => [...shardPackages(groups, shard).keys()])
 
     expect(shards).toEqual([["packages/agent", "packages/kv"], ["packages/blob", "packages/queue"], ["packages/database"]])
-    expect(() => shardPackages(groups, "4/3")).toThrow("--shard must look like 1/3")
+    for (const shard of ["4/3", "0/3", "1.5/3", "1"]) expect(() => shardPackages(groups, shard), shard).toThrow("--shard must look like 1/3")
   })
 
   it("finds nothing when no test reads a service variable", async () => {

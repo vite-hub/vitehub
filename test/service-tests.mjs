@@ -35,7 +35,7 @@ export function groupByPackage(files) {
 
 export function shardPackages(groups, shard) {
   const [index, count] = shard.split("/").map(Number)
-  if (!(index >= 1 && index <= count)) throw new Error(`--shard must look like 1/3, not ${shard}.`)
+  if (!/^\d+\/\d+$/.test(shard) || index < 1 || index > count) throw new Error(`--shard must look like 1/3, not ${shard}.`)
   return new Map([...groups].filter((_, position) => position % count === index - 1))
 }
 
