@@ -1,5 +1,4 @@
 import { createClient } from "@libsql/client"
-import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 import { drizzle } from "drizzle-orm/libsql"
 import { SQLiteDialect } from "drizzle-orm/sqlite-core"
 import { Miniflare } from "miniflare"
@@ -39,22 +38,6 @@ export function createD1Worker(): Miniflare {
     modules: true,
     script: "export default { fetch() { return new Response('ok') } }",
   })
-}
-
-export async function openD1Store(options: {
-  activityRetention?: ConnectionActivityRetention | false
-  encryptionKeys?: Uint8Array[]
-} = {}) {
-  const worker = createD1Worker()
-  onTestFinished(() => worker.dispose())
-  const d1 = await worker.getD1Database("DB")
-  const db = drizzleD1(d1)
-  const store = createDatabaseConnectionStore({
-    ...(options.activityRetention !== undefined ? { activityRetention: options.activityRetention } : {}),
-    db,
-    encryptionKeys: options.encryptionKeys ?? [TEST_KEY],
-  })
-  return { d1, db, store, worker }
 }
 
 let activityCounter = 0

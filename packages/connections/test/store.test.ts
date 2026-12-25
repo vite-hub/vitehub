@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { openD1Store, openSqliteStore, pendingApproval } from "./support/store.ts"
+import { openSqliteStore, pendingApproval } from "./support/store.ts"
 
 it("reads safe bigint expiries without rounding out-of-range values", async () => {
   const { db, store } = openSqliteStore({ intMode: "bigint" })
@@ -37,20 +37,6 @@ it("gives the Connections bridge no standing administrator access", async () => 
 })
 
 describe("approval execution leases", () => {
-  it("reports matched and lost leases through the D1 Drizzle adapter", async () => {
-    const { store } = await openD1Store()
-    await store.approvals.create(pendingApproval({ action: "mail.write", id: "d1" }))
-    expect(await store.approvals.renew("d1", "2026-09-30T00:10:00.000Z")).toBe(false)
-    expect(await store.approvals.transition("d1", "pending", "approved", { executionExpiresAt: "2026-09-30T00:05:00.000Z" })).toMatchObject({ status: "approved" })
-    expect(await store.approvals.renew("d1", "2026-09-30T00:10:00.000Z")).toBe(true)
-    await store.approvals.recover("2026-09-30T00:06:00.000Z")
-    expect(await store.approvals.get("d1")).toMatchObject({ status: "approved" })
-    await store.approvals.recover("2026-09-30T00:10:00.000Z")
-    expect(await store.approvals.renew("d1", "2026-09-30T00:20:00.000Z")).toBe(false)
-    expect(await store.approvals.transition("d1", "approved", "executed")).toBeUndefined()
-    expect(await store.approvals.renew("missing", "2026-09-30T00:20:00.000Z")).toBe(false)
-  }, 30_000)
-
   it("only renews active executions", async () => {
     const { db, store } = openSqliteStore()
     await store.approvals.create(pendingApproval({ action: "mail.write", id: "a1" }))

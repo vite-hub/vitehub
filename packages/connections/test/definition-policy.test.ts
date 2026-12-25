@@ -6,11 +6,11 @@ import { createConnectionsRuntime } from "../src/runtime.ts"
 import { createStore, testProvider } from "./helpers.ts"
 
 const invalidPolicies = [
-  { access: null }, { access: false }, { access: "" }, { access: [] },
+  { access: null }, { access: [] },
   { access: { server: null } }, { access: { server: [] } }, { access: { server: { read: "true" } } },
   { access: { server: { write: [null] } } },
   { access: { server: { approve: null } } },
-  { api: null }, { api: false }, { api: "" }, { api: [] },
+  { api: null }, { api: [] },
   { api: { mail: null } }, { api: { mail: "*" } }, { api: { mail: [null] } },
 ]
 

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { createDatabaseConnectionStore } from "../src/store.ts"
 import { createTestRuntime, mailConnection } from "./helpers.ts"
-import { activityEvent, createD1Worker, recordSqlitePrunes } from "./support/store.ts"
+import { activityEvent, createD1Worker, pendingApproval, recordSqlitePrunes } from "./support/store.ts"
 
 import type { EnvDatabase } from "@vite-hub/env/database"
 import type { Miniflare } from "miniflare"
@@ -56,6 +56,31 @@ describe("Connections store on D1", () => {
     await expect(test.runtime.complete({ actor: "user:owner", code: "code", state: "expired" })).rejects.toMatchObject({ code: "CONNECTIONS_AUTHORIZATION_EXPIRED" })
     expect(test.provider.calls).toEqual([])
     expect(await store.authorizations.take("expired")).toBeUndefined()
+  })
+
+  it("guards Connection metadata atomically against the D1 token revision", async () => {
+    const state = { name: "mail", scopes: ["mail.read"], status: "connected" as const, updatedAt: "2026-09-30T00:00:00Z" }
+    expect(await store.state.putForToken(state, null)).toBe(true)
+    const first = await store.secrets.replace({ key: "connection/mail", value: "token-one", expectedRevision: null })
+    expect(await store.state.putForToken(state, null)).toBe(false)
+    expect(await store.state.putForToken(state, first.revision)).toBe(true)
+    const second = await store.secrets.replace({ key: "connection/mail", value: "token-two", expectedRevision: first.revision })
+    expect(await store.state.putForToken({ ...state, status: "revoked" }, second.revision)).toBe(true)
+    expect(await store.state.putForToken(state, first.revision)).toBe(false)
+    expect(await store.state.get("mail")).toMatchObject({ status: "revoked" })
+  })
+
+  it("reports matched and lost leases through the D1 Drizzle adapter", async () => {
+    await store.approvals.create(pendingApproval({ action: "mail.write", id: "d1" }))
+    expect(await store.approvals.renew("d1", "2026-09-30T00:10:00.000Z")).toBe(false)
+    expect(await store.approvals.transition("d1", "pending", "approved", { executionExpiresAt: "2026-09-30T00:05:00.000Z" })).toMatchObject({ status: "approved" })
+    expect(await store.approvals.renew("d1", "2026-09-30T00:10:00.000Z")).toBe(true)
+    await store.approvals.recover("2026-09-30T00:06:00.000Z")
+    expect(await store.approvals.get("d1")).toMatchObject({ status: "approved" })
+    await store.approvals.recover("2026-09-30T00:10:00.000Z")
+    expect(await store.approvals.renew("d1", "2026-09-30T00:20:00.000Z")).toBe(false)
+    expect(await store.approvals.transition("d1", "approved", "executed")).toBeUndefined()
+    expect(await store.approvals.renew("missing", "2026-09-30T00:20:00.000Z")).toBe(false)
   })
 
   it("prunes activity with one D1 DELETE", async () => {

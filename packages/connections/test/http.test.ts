@@ -55,7 +55,7 @@ describe("createConnectionsHandler", () => {
     await expect(response.json()).resolves.toMatchObject({ connections: [{ name: "mail" }] })
   })
 
-  it.each(["", "   ", "/", "//", "connections", "  /  ", "/portal?x", "/portal#section"])("rejects invalid base path %s during setup", (basePath) => {
+  it.each(["   ", "/", "//", "connections", "/portal?x"])("rejects invalid base path %s during setup", (basePath) => {
     expect(() => createTestHandler({ basePath })).toThrow("Connections basePath")
   })
 

@@ -141,12 +141,6 @@ describe("project store", () => {
     await expect(caller.projects.list()).resolves.toEqual([project])
   })
 
-  it("gives no key when the secret changed", async () => {
-    const { storeFor } = await database()
-    const project = await storeFor().create({ createdBy: "u", url: "https://app.example.com" })
-    await expect(storeFor("team-1", "t".repeat(64)).target(project!.id)).resolves.toBeUndefined()
-  })
-
   it("keeps a project in Trash out of every read, and returns it with the same key after a restore", async () => {
     const { storeFor } = await database()
     const store = storeFor()

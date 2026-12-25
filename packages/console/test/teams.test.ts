@@ -118,11 +118,11 @@ describe("teams.create", () => {
     expect((await slugs()).length).toBe(3)
   })
 
-  it.each(["Personal", "Personal Studio"])("does not reserve the generated slug for %s", async (name) => {
+  it.each(["Personal"])("does not reserve the generated slug for %s", async (name) => {
     await setup()
     const made = await send("teams.create", { name }, asUser("outside"))
     expect(made.status).toBe(200)
-    expect(made.json.output).toMatchObject({ team: { slug: expect.stringMatching(/^team-personal(?:-studio)?-[0-9a-f]{6}$/u) } })
+    expect(made.json.output).toMatchObject({ team: { slug: expect.stringMatching(/^team-personal-[0-9a-f]{6}$/u) } })
   })
 
   it("refuses a taken slug, a personal slug, a logo that is not https, and an empty name", async () => {

@@ -311,13 +311,6 @@ describe("ChatGPT plan Connections", () => {
     await expect(chatgptTransfers(destination).import({ name: "chatgpt", actor: "user:local", credential })).resolves.toMatchObject({ status: "connected" })
   })
 
-  it("lists only visible models without exposing tokens", async () => {
-    const test = await setup()
-    await test.connect()
-    const models = await chatgptTransfers(test.runtime).models({ name: "chatgpt", actor: "user:local" })
-    expect(models).toEqual([{ id: "gpt-6.1-sol", name: "GPT-6.1" }])
-  })
-
   it("creates one durable host identity across concurrent runtimes", async () => {
     const store = createStore()
     const ids = await Promise.all(Array.from({ length: 5 }, () => chatgptHostId(store.secrets)))

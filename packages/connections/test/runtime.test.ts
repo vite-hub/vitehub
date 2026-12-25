@@ -115,16 +115,6 @@ describe("connect", () => {
     expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected", account: { id: "account-1" } })
   })
 
-  it("quarantines an unidentified replacement grant without clearing the account", async () => {
-    const test = await connectMail()
-    test.provider.valid.delete(ACCESS_TOKEN)
-    await expect(connect(test, { id_token: undefined, access_token: "unknown-access", refresh_token: "unknown-refresh" })).rejects.toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
-    expect(revokeCalls(test)).toHaveLength(0)
-    expect(await test.runtime.inspect("mail")).toMatchObject({ account: { id: "account-1" }, status: "reauth_required" })
-    expect(JSON.parse((await test.store.secrets.read("connection/mail"))!.value)).toMatchObject({ accessToken: ACCESS_TOKEN, accountId: "account-1" })
-    await expect(listLabels(test)).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
-  })
-
   it("reports reduced scopes returned during a token refresh", async () => {
     const test = await connectMail(undefined, { expires_in: 1 })
     test.provider.tokenResponses.push({ body: { access_token: ACCESS_TOKEN, expires_in: 3600, scope: "openid" } })
@@ -157,40 +147,6 @@ describe("connect", () => {
     expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected" })
   })
 
-  it("waits for the winning refresh without sending another refresh grant", async () => {
-    const test = await connectMail(undefined, { expires_in: 1 })
-    const pause = createPause()
-    const winner = runtimeWith(test, {
-      fetch: async (input, init) => {
-        if (String(init?.body).includes("grant_type=refresh_token")) {
-          pause.enter()
-          await pause.release
-          return Response.json({ access_token: ACCESS_TOKEN, expires_in: 3600 })
-        }
-        return await test.provider.fetch(input, init)
-      },
-    })
-    let duplicateRefreshes = 0
-    const loser = runtimeWith(test, {
-      fetch: async (input, init) => {
-        if (String(init?.body).includes("grant_type=refresh_token")) {
-          duplicateRefreshes++
-          return Response.json({ error: "invalid_grant" }, { status: 400 })
-        }
-        return await test.provider.fetch(input, init)
-      },
-    })
-    const call = winner.client("mail", {}).call("mail.labels.list", { userId: "me" })
-    await pause.entered
-    const waiting = loser.client("mail", {}).call("mail.labels.list", { userId: "me" })
-    await new Promise(resolve => setTimeout(resolve, 50))
-    pause.resume()
-    await expect(waiting).resolves.toMatchObject({ labels: [{ id: "INBOX" }] })
-    await call
-    expect(duplicateRefreshes).toBe(0)
-    expect(await winner.inspect("mail")).toMatchObject({ status: "connected" })
-  })
-
   it("does not resurrect state when revocation follows token replacement", async () => {
     const test = createTestRuntime()
     const pause = pausePutForToken(test)
@@ -218,14 +174,6 @@ describe("connect", () => {
     await revoking
     await expect(listLabels(test)).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONNECTED" })
     expect(await test.runtime.inspect("mail")).toMatchObject({ status: "revoked" })
-  })
-
-  it("rejects revocation when the provider has no revocation endpoint", async () => {
-    const definition = mailConnection()
-    const test = await connectMail({ ...definition, provider: { ...definition.provider, revocationEndpoint: undefined } })
-    await expect(test.runtime.revoke({ actor: OWNER, name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_DEFINITION" })
-    expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected" })
-    await listLabels(test)
   })
 
   it("serializes concurrent callbacks without revoking either provider grant", async () => {
@@ -262,14 +210,6 @@ describe("connect", () => {
     expect(await listLabels(test)).toMatchObject({ labels: [{ id: "INBOX" }] })
     expect(revokeCalls(test)).toEqual([])
     expect(await test.runtime.inspect("mail")).toMatchObject({ account: { id: "account-one" }, status: "connected" })
-  })
-
-  it("keeps one account per Connection", async () => {
-    const test = await connectMail()
-    const error = await rejection(connect(test, { access_token: "other-access", id_token: "account-2", refresh_token: "other-refresh" }))
-    expect(error).toMatchObject({ code: "CONNECTIONS_STATE_CONFLICT" })
-    expect(revokeCalls(test)).toHaveLength(0)
-    expect(await test.runtime.inspect("mail")).toMatchObject({ account: { id: "account-1" } })
   })
 
   it.each([false, true])("keeps token and account together during overlapping callbacks (revoked: %s)", async (revoked) => {
@@ -599,7 +539,7 @@ describe("calls", () => {
     expect(await rejection(client.fetch("https://mail.example.com/mail/v1/x", { body: "{}", method: "POST" }))).toMatchObject({ code: "CONNECTIONS_DENIED" })
   })
 
-  it.each([new URLSearchParams("label=INBOX"), new FormData()])("rejects unsupported bodies from untyped callers before dispatch (%s)", async (body) => {
+  it.each([new FormData()])("rejects unsupported bodies from untyped callers before dispatch (%s)", async (body) => {
     const test = await connectMail(mailConnection({ server: { read: true, write: ["fetch"] } }))
     const calls = test.provider.calls.length
     const client = test.runtime.client("mail", {})

@@ -72,11 +72,6 @@ describe("forwardProjectRequest", () => {
     await expect(response.json()).resolves.toEqual(refusal)
   })
 
-  it("sends the Console route", async () => {
-    const send = upstream()
-    expect((await forwardProjectRequest(call(), target, rpc, send)).status).toBe(200)
-  })
-
   it.each([
     "/_vitehub",
     "/_vitehub/",

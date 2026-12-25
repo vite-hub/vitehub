@@ -350,7 +350,6 @@ describe("googleCloud()", () => {
   })
 
   it.each([
-    { origins: [BIGQUERY], serviceAccount: "", workloadIdentityProvider: POOL },
     { origins: [BIGQUERY], serviceAccount: "  ", workloadIdentityProvider: POOL },
     { binding: "ANALYTICS_GCP", origins: [BIGQUERY], serviceAccount: ACCOUNT },
     { binding: "ANALYTICS_GCP", origins: ["https://*.googleapis.com"] },

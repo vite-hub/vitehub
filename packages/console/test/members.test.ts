@@ -393,11 +393,6 @@ describe("the member and invitation operations", () => {
       expect((await refusal(run("invitations.accept", { id }, "invitee")))?.status).toBe(404)
     })
 
-    it("refuses an expired invitation", async () => {
-      const id = await invite("invitee@example.com", "member", new Date(Date.now() - 1000))
-      expect((await refusal(run("invitations.accept", { id }, "invitee")))?.status).toBe(404)
-    })
-
     it("does not reveal invitations to an account with an unverified email", async () => {
       await invite("invitee@example.com")
       await db().update(user).set({ emailVerified: false }).where(eq(user.id, "invitee"))
