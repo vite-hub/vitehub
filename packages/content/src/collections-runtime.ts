@@ -634,6 +634,8 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
    * A tenant's names the merged revision of its own head and the base, which reads take as `revision`.
    */
   head(ref: ContentRef): Promise<string | null>
+  /** A published document as `get()` reads it, without `nodes`: a Markdown copy needs the fields and the body only. */
+  published(collection: string, id: string, locale?: string): Promise<IndexedDocument | null>
   /** The published documents of collections with `tenants: "override"`, for tenant runtimes. */
   readonly base: ContentBaseReader
   /** Whether the collection is defined with `tenants: "override"`, so a tenant reads base documents in it. */
@@ -1555,7 +1557,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return isolated(await readShared(id, options))
     }
 
-    async function readShared(id: string, options: ContentReadOptions): Promise<IndexedDocument | null> {
+    async function readShared(id: string, options: ContentReadOptions, nodes = true): Promise<IndexedDocument | null> {
       const locale = localeOf(options.locale)
       const path = pathFor(id, locale)
       const target = framed(options)
@@ -1564,9 +1566,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (!opened) return null
       const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale, options.canReadDocument)
       if (historical === undefined) return null
-      if (opened.files.has(pathFor(historical, locale))) return await withLocales(await read(opened, historical, locale), opened)
+      if (opened.files.has(pathFor(historical, locale))) return await withLocales(await read(opened, historical, locale, nodes), opened)
       if (locale === sourceLocale) return null
-      const source = await read(opened, historical, sourceLocale)
+      const source = await read(opened, historical, sourceLocale, nodes)
       return await withLocales(source && fallbackOf(source, locale), opened)
     }
 
@@ -1605,7 +1607,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return document
     }
 
-    async function read(opened: OpenedRevision, id: string, locale: string | undefined): Promise<IndexedDocument | null> {
+    async function read(opened: OpenedRevision, id: string, locale: string | undefined, nodes: boolean): Promise<IndexedDocument | null> {
       const path = pathFor(id, locale)
       const digest = opened.files.get(path)
       if (digest === undefined) return null
@@ -1613,7 +1615,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const parsed = await parseEntry(opened, entry)
       if (parsed.malformed || (parsed.issues && opened.revision.ref === "published")) throw contentInvalid(name, id, path, parsed.issues)
       const document = documentOf(id, entry, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
-      return await addNodes(document, () => readText(opened, path))
+      return nodes ? await addNodes(document, () => readText(opened, path)) : document
     }
 
     async function raw(id: string, options: ContentReadOptions = {}): Promise<ContentRawDocument | null> {
@@ -2172,7 +2174,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
     }
 
-    return { name, single, compiled, comarkSchema, collection, entries, idFor, index, locales, localeOf, parseEntry, parseText, pathFor, resolveFrame, routes: single ? undefined : routes, sessionCollection, overridable }
+    return { name, single, compiled, comarkSchema, collection, entries, idFor, index, locales, localeOf, parseEntry, parseText, pathFor, readShared, resolveFrame, routes: single ? undefined : routes, sessionCollection, overridable }
   }
 
   for (const [name, definition] of Object.entries(options.collections)) {
@@ -2668,6 +2670,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     comarkSource: name => comarkSource(name),
     events: options.base ? withBasePublishes(events, options.base) : events,
     head: async ref => options.base ? (await refState(ref)).opened?.key ?? null : await headId(ref),
+    published: async (name, id, locale) => isolated(await requireCollection(name).readShared(id, { ref: "published", ...(locale === undefined ? {} : { locale }) }, false)),
     base,
     overrides: name => collections.get(name)?.overridable === true,
     async checkDocuments(name, revision, canRead) {

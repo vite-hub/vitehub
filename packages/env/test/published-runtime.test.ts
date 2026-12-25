@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises"
+
 import { describe, expect, it } from "vitest"
 import manifest from "../package.json" with { type: "json" }
 
@@ -15,5 +17,12 @@ describe("published Env runtime", () => {
     expect(server.resolveServerEnv({})).toEqual({})
     await expect(server.loadServerEnv({})).resolves.toEqual({})
     expect(() => env.useServerEnv()).toThrow(expect.objectContaining({ code: "ENV_NOT_GENERATED" }))
+  })
+
+  it.each([["database.js", "drizzle-orm"], ["vite.js", "vite"]])("names no import in %s from the optional %s peer, so an app without it can bundle the file", async (file, peer) => {
+    const source = await readFile(new URL(`../dist/${file}`, import.meta.url), "utf8")
+
+    expect(source).not.toMatch(new RegExp(`^import (?:\\w+, )?\\{[^}]*\\} from "${peer}"`, "m"))
+    expect(source).toMatch(new RegExp(`^import \\* as \\w+ from "${peer}"`, "m"))
   })
 })

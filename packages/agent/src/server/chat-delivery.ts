@@ -20,6 +20,7 @@
  *
  * This module does not start Invocations, admit messages, read the webhook queue, or resolve Chat State.
  */
+import { hasNonAssistantContent } from "../internal/output-content.ts"
 import { formatChannelCitationMessage, formatChannelCitationStream, formatChannelCitationText, transformChannelTextStream } from "../internal/channel-citations.ts"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { StreamingPlan, convertEmojiPlaceholders } from "chat"
@@ -91,7 +92,7 @@ export async function collectAgentOutput(
   if (result && typeof result === "object" && !isAsyncIterable(result) && !hasTraceableStreamResult(result)) {
     const descriptor = Object.getOwnPropertyDescriptor(result, "text")
     const text = descriptor && "value" in descriptor ? descriptor.value : undefined
-    if (typeof text === "string") return text.trim()
+    if (typeof text === "string" && !hasNonAssistantContent(result)) return text.trim()
   }
 
   let explicitPhaseSeen = false
@@ -100,7 +101,7 @@ export async function collectAgentOutput(
   let unphasedText = ""
   for await (const event of streamAgentOutputToEvents(result)) {
     onProgress?.(event)
-    if (event.type === "text-delta") {
+    if (event.type === "text-delta" && (event.role ?? "assistant") === "assistant") {
       if (event.phase === undefined) {
         if (!explicitPhaseSeen) unphasedText += event.text
       } else {
@@ -155,6 +156,7 @@ export function createManualDeliveryProgressUpdater(
   const textFromEvent = (event: unknown): string | undefined => {
     if (options?.updates === "commentary") {
       const progress = isRuntimeRecord(event) && typeof event.text === "string"
+        && (event.role ?? "assistant") === "assistant"
         && ((event.type === "text-delta" && event.phase === "commentary") || event.type === "reasoning-delta")
       if (!progress) return
       if (event.id !== undefined) {
@@ -400,7 +402,7 @@ export function streamAgentOutputToChatText(result: Promise<unknown>, onToolResu
             toolName: event.name,
           })
         }
-        if (event.type === "text-delta") {
+        if (event.type === "text-delta" && (event.role ?? "assistant") === "assistant") {
           collected += event.text
           yield event.text
         }
@@ -454,7 +456,7 @@ export function streamAgentOutputToChatReplies(
           })
         }
         if (event.type === "error") throw agentDiagnostics.AGENT_R0786({ message: event.error })
-        if (event.type !== "text-delta" || !event.text) continue
+        if (event.type !== "text-delta" || !event.text || ("role" in event && (event.role ?? "assistant") !== "assistant")) continue
         if (event.phase === undefined) {
           if (!explicitPhaseSeen) unphasedText.push(event.text)
           continue

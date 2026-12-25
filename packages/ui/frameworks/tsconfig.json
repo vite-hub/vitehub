@@ -8,8 +8,10 @@
     "noEmit": true,
     "noUncheckedIndexedAccess": true,
     "paths": {
+      "@vite-hub/ui/comments/core": ["../src/comments-core.ts"],
       "@vite-hub/ui/diffs": ["../src/diffs.ts"],
       "@vite-hub/ui/diffs/core": ["../src/diffs-core.ts"],
+      "@vite-hub/ui/editor/core": ["../src/editor-core.ts"],
       "@vite-hub/ui/file-tree": ["../src/file-tree.ts"],
       "@vite-hub/ui/file-tree/core": ["../src/file-tree-core.ts"],
       "@vite-hub/ui/highlight/core": ["../src/highlight-core.ts"],
