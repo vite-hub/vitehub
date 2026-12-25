@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, rm } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { channelEnv } from "@vite-hub/channels/server";
@@ -24,6 +24,7 @@ import { createWebhookIntake, createWebhookMonitor } from "./webhooks.ts";
 import { createWebhookRedelivery } from "./webhook-redelivery.ts";
 import { createBabysitterAdmission, resolveBabysitterAdmissionLimits, type BabysitterAdmissionOptions } from "./admission.ts";
 import { createPullRequestWorkspaces, type BabysitterWarmWorkspaces, type PullRequestWorkspaceStatus } from "./pr-workspaces.ts";
+import { removeTree } from "./remove-tree.ts";
 
 declare const __VITEHUB_PRESETS_BUILD_REVISION__: string;
 
@@ -91,7 +92,7 @@ export async function sweepBabysitterWorkspaces(root = tmpdir(), startedAt = per
     const path = join(root, entry.name);
     const info = await lstat(path).catch(() => undefined);
     if (!info || info.mtimeMs >= startedAt) continue;
-    await rm(path, { force: true, recursive: true, maxRetries: 3 }).then(() => removed++, () => {});
+    await removeTree(path).then(() => removed++, () => {});
   }
   return removed;
 }
