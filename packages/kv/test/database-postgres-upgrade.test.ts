@@ -62,7 +62,25 @@ describe.skipIf(!url)("database KV on a Postgres table from an earlier version",
   })
 })
 
-describe.skipIf(!url)("database KV on a Postgres database that sorts with ICU", { timeout: 60_000 }, () => {
+describe.skipIf(!url)("database KV with Postgres database locales and encodings", { timeout: 60_000 }, () => {
+  it("keeps unrelated WIN1252 keys between the Unicode prefix bounds", async (context) => {
+    const name = `kv_win1252_${randomUUID().replaceAll("-", "")}`
+    try {
+      await admin!.unsafe(`create database ${name} template template0 encoding 'WIN1252' locale 'C' locale_provider libc`)
+    }
+    catch {
+      context.skip()
+    }
+    onTestFinished(async () => { await admin!.unsafe(`drop database ${name} with (force)`) })
+    const address = new URL(url!)
+    address.pathname = `/${name}`
+    const driver = open(connect(address.href))
+    await driver.setItems!([{ key: "Œx", value: "1" }, { key: "“x", value: "2" }], {})
+    expect((await driver.listKeys({ limit: 10, prefix: "Œ" })).keys).toEqual(["Œx"])
+    await driver.clear!("Œ", {})
+    expect(await driver.getKeys("", {})).toEqual(["“x"])
+  })
+
   it("pages keys in the order of the database even when its libc locale is C.UTF-8", async (context) => {
     const name = `kv_icu_${randomUUID().replaceAll("-", "")}`
     try {

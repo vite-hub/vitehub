@@ -161,7 +161,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   let sweptAt = 0
   let sweeping = false
   let sweepFailing = false
-  let sqliteUtf8: boolean | undefined
+  let utf8: boolean | undefined
   let keyOrder = `"key"`
 
   /**
@@ -170,7 +170,9 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
    */
   async function preparePostgres(client: KVSqlClient): Promise<void> {
     const name = `${table}_key_bytes`
-    const [state] = await client.query(`select to_regclass('${name}') as found, to_jsonb(d)->>'datlocprovider' as provider, d.datcollate as collation from pg_database d where d.datname = current_database()`, [])
+    const [state] = await client.query(`select to_regclass('${name}') as found, pg_encoding_to_char(d.encoding) as encoding, to_jsonb(d)->>'datlocprovider' as provider, d.datcollate as collation from pg_database d where d.datname = current_database()`, [])
+    utf8 = state?.encoding === "UTF8"
+    if (!utf8) return
     const provider = state?.provider ?? "c"
     if (provider === "b" || (provider === "c" && /^(?:C|POSIX|C\.UTF-?8)$/i.test(String(state?.collation)))) keyOrder = `"key" collate "C"`
     if (state?.found) return
@@ -257,10 +259,8 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     const client = await ready()
     const postgresql = client.dialect === "postgresql"
     if (!prefix) return ["", []]
-    if (!postgresql) {
-      sqliteUtf8 ??= (await client.query("select length(cast('a' as blob)) as bytes", []))[0]?.bytes === 1
-      if (!sqliteUtf8) return [` and substr("key", 1, ?) = ?`, [[...prefix].length, prefix]]
-    }
+    utf8 ??= (await client.query("select length(cast('a' as blob)) as bytes", []))[0]?.bytes === 1
+    if (!utf8) return [` and substr("key", 1, ?) = ?`, [[...prefix].length, prefix]]
     const column = postgresql ? `"key" collate "C"` : `"key"`
     const end = prefixEnd(prefix)
     const upper: [string, KVSqlParam[]] = end === undefined ? ["", []] : [` and ${column} < ?`, [end]]
