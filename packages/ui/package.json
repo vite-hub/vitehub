@@ -250,7 +250,7 @@
     "vue-component-meta": "3.4.1",
     "vue-tsc": "catalog:tooling",
     "@types/markdown-it": "^14.2.0",
-    "comark-ui": "catalog:markdown-ui",
+    "comark-ui": "^0.19.4",
     "@vite-hub/content": "workspace:*",
     "playwright-core": "catalog:browser",
     "@tiptap/core": "catalog:realtime",

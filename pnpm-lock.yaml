@@ -5114,8 +5114,8 @@ importers:
         specifier: 7.1.4
         version: 7.1.4(zod@4.6.7)
       comark-ui:
-        specifier: catalog:markdown-ui
-        version: 0.19.3(368ad95ae37b7e1866e25577a742cf0a)
+        specifier: ^0.19.4
+        version: 0.19.4(368ad95ae37b7e1866e25577a742cf0a)
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4
@@ -9370,8 +9370,8 @@ packages:
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
 
-  '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c':
-    resolution: {integrity: sha512-rJvziZx9i9qnX9J/Ow/foZdlRGlkwHV47mmVMOyHh3F2fCbK1e7kgb1BoZD3X10Ow+B9FmfLTW5r4xNhLSfUdA==}
+  '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2':
+    resolution: {integrity: sha512-1zECLhe30rE8t3hudKAEoMpjIBLwZJsxn0tXY5LVXk6ZLxKH6EhULbeax3BGdQ6tN5NW05bktmpMrMq7Eqaxdw==}
     engines: {node: ^22.21.0 || ^24.11.0 || >=26.0.0}
     hasBin: true
     peerDependencies:
@@ -14685,8 +14685,39 @@ packages:
       '@napi-rs/canvas':
         optional: true
 
+  comark-annotate@0.19.4:
+    resolution: {integrity: sha512-yN0qswHtNpgscfb8UuUQlkxwvdqaOxaAAiSnVPQijWJmA2IG21p40Coml6B30y9k8+34XMZVLLv5xCqv7/jZrg==}
+    engines: {node: '>=22.12.0'}
+    hasBin: true
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      '@napi-rs/canvas': '>=1.1.0'
+      comark: ^0.10.0
+    peerDependenciesMeta:
+      '@napi-rs/canvas':
+        optional: true
+
   comark-badge@0.19.3:
     resolution: {integrity: sha512-N4QCCrUFz14fVOXsg4ZEE9NxVGvMjqduwGwRL5WJV3/c3JXCMv+jX9SIVPdakc5H8jB6RUvN2tAD6y6i5hDnfA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-badge@0.19.4:
+    resolution: {integrity: sha512-9GG7T8cCybBlSPNhQs0BMmDB8yPs73nT/ww3YzPyMxZZ8JVat72JV9Xm3u9z+L8lH8GnsEkNeKlk8TIkPxZTdQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14711,8 +14742,34 @@ packages:
       comark: ^0.10.0
       markshape: ^0.3.0
 
+  comark-blocks@0.19.4:
+    resolution: {integrity: sha512-sZtpt7GSc2A73RARXOvRER1cCcVvouLPlOlCc3JMJwfkic8rTpTPtCuAsUAAYB4AtasHDsN5WNx0g3vKc5Rr4g==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+      markshape: ^0.3.0
+
   comark-bundle@0.19.3:
     resolution: {integrity: sha512-csbwQvqVBojwTaJ4v+FSujxOddiC94jqdyqUUy0u61QoPXYOs6+6dLxG1grIE57c20I77MbRbe9f5FZW+zXWEA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-bundle@0.19.4:
+    resolution: {integrity: sha512-Ne5qEdVGr9UMEsohga5mh2JWR0wqhlZuNza8VYebzhRHBrYKleUVIBfBi6bEg1hsz+CUgS1ngWA1T5DAFc4K9g==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14740,8 +14797,37 @@ packages:
       '@comark/html':
         optional: true
 
+  comark-calendar@0.19.4:
+    resolution: {integrity: sha512-RskswgB4fDrH5tSGysOSJYaq1+JYXs6A8DW3y66m9q9k3U1fKDN2WmSvtaAaNDazDmEy859TfjzsR2am0nrwnA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+
   comark-cards@0.19.3:
     resolution: {integrity: sha512-FY5eoFICkMWkAXoo289ID83tnSc5mk++O1MqyhrOCcvvVB65XZrOrFbcdFYn4v8mKJli4jxQ4HTGdFPHSceMwQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-cards@0.19.4:
+    resolution: {integrity: sha512-HDfRtERadg+B7tKSr91YYHlg4plrkklQcyRLnNiNdYj3+ePahI6fwg+NXh/wSpdZjEmfcTHk9/FIDZhMKLd6Ug==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14778,6 +14864,25 @@ packages:
       vue:
         optional: true
 
+  comark-carousel@0.19.4:
+    resolution: {integrity: sha512-OKzbdWjJQ3/nYfz9r0ZmjowvxRA9It6WE3/6zdphz63YeIyjK/+M50WYxJBpcTCHkQiEtKvmZfU9645SxxDUtA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-cast@0.19.3:
     resolution: {integrity: sha512-qHxc85eYMQ2NHdEx10qeCZ/Kmb1jqZbS6ExDkWsEqyPsgc+WTT+YVlStB/oZyguumjjnfAxeEXaD+B1KA7NlMQ==}
     engines: {node: '>=22.12.0'}
@@ -14797,8 +14902,46 @@ packages:
       vue:
         optional: true
 
+  comark-cast@0.19.4:
+    resolution: {integrity: sha512-xf90MvSRVrNYtp2y4Fb0tJmARNNkwiBlhD6G8kg9tSnxErZNi01L58OJN+pzUfWaE3MQ+wvb146sXq7YzcDqcw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-charts@0.19.3:
     resolution: {integrity: sha512-9bOr7LWEvT8T9FOEjv41YFOASeKFAK8+YNs2SusfdJMwKJ10XALTBYYvn7B0GxfffmcmFdeupxiST0V12EBsKg==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-charts@0.19.4:
+    resolution: {integrity: sha512-0D/KecKh2BfKIza3eIHuL7Iopqe/zPCBQbtu/rn2DinsMDeHYUfTMKLWP9tJRN7IVQTTecQyvelS6BZSo71kQQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14841,8 +14984,52 @@ packages:
       vue:
         optional: true
 
+  comark-chat@0.19.4:
+    resolution: {integrity: sha512-bNb/TqZxR9LE1w0uUbOQXd9l6H5WU8B70xoV7c/U95MFQ5LXhvHb2MAcFR4yxBRqFsviBMWs12MOAnc3I5WZyQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/react': ^0.10.0
+      '@comark/svelte': ^0.10.0
+      '@comark/vue': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/react':
+        optional: true
+      '@comark/svelte':
+        optional: true
+      '@comark/vue':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-chips@0.19.3:
     resolution: {integrity: sha512-wYHcpYnwSWvz/JbTly/S93uPnlR5RsTo+SPUNqzxeRCQkOpwebyN4w72iPxI4NN9mY28+/REvLg30QBtnI6LpA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-chips@0.19.4:
+    resolution: {integrity: sha512-AzcmkSrCoeCEIUITCowde67aYzkwqDKl8LASywYfqljuGeHZU5cfc1jVCannLC8YZZa82aJlDOtWd3YGOv0/Dw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14866,8 +15053,33 @@ packages:
     peerDependencies:
       comark: ^0.10.0
 
+  comark-cjk@0.19.4:
+    resolution: {integrity: sha512-tfBVnsaVEWtnD1jNZzbbvkACf/9NdSYVyGccTQBDafnGGnGt/Jspf2Ag1Iv5bjLfliqUtpRrBnbobMdtuV5XpQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
   comark-code-notes@0.19.3:
     resolution: {integrity: sha512-m7SuuLKK32ho8rsKJhcNhozIGcMl7G5d8OL0wyAyYrkDUIUVVrwuTj0B/lgnUXsdLjpwh/Lb17DaQAmPLCOk1A==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-code-notes@0.19.4:
+    resolution: {integrity: sha512-np6kG/iJkYlwXohdV7E9Ku2pcoGRaHlZ8lcrOjQ5Lv/Wi1H/X1Ukqwh30Q+/quqHWb6TP/BYFHwdNHmDGLaAIQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14904,8 +15116,46 @@ packages:
       vue:
         optional: true
 
+  comark-code@0.19.4:
+    resolution: {integrity: sha512-n+hPMTSY3zkSBcuNDvIyN2qXuWYcTDwP7cT+IcWwdu4F9hLiImvZp///yS3yz9FrbQATpo2TXitCwtr9CyAJ6g==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5.20'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-colors@0.19.3:
     resolution: {integrity: sha512-ygajL66RDXXGnckvC4IxNqKhM9oBARnSBMLMokaE0rNhKsqlACKg5GPFdaDSolewifl98a21fKk1r0pZsL18FQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-colors@0.19.4:
+    resolution: {integrity: sha512-pH5WMfxBRN+KSjuV/CTmUdir3oL4MxAy2C/4kwsO34qpAoCD1QckPCR0Vkrgk0404xDWwxOzgRqcZ2TFL8fmeA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14933,6 +15183,16 @@ packages:
       '@comark/html':
         optional: true
 
+  comark-comments@0.19.4:
+    resolution: {integrity: sha512-NBvO8EeYNKzkwT5s1aurd9Ay4tbql4nOoP4qe9ecu5Nnf3KOpTIsiSPztpngmDMOHZj7s2aanqTDUJ0wmWMibQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+
   comark-content@0.7.0:
     resolution: {integrity: sha512-byyxV/8WnLuk+VlTZxgLCq8qqiz3lAgmemdiUdQCxGCJJaURlki92kJqsNsZrDNZhrwlkWQBDtphC065iiFKsg==}
     hasBin: true
@@ -14951,14 +15211,45 @@ packages:
     peerDependencies:
       comark: ^0.10.0
 
+  comark-critic@0.19.4:
+    resolution: {integrity: sha512-CqXhpIE9NfpKCr3k6SGiZDl32PmPah4Yt20+yIgG8U1to6MD10r+224AsAfF0LHez+YmA7q3gcMSxGuqS2GebQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
   comark-deflist@0.19.3:
     resolution: {integrity: sha512-zbh34fmjCRoO/mkoaYY2TtXejbCloBsGLrYP369eH531ssHy5JYT7zb+wXnO+4wpre0Upx0EmtsgdnDsuQIitQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
 
+  comark-deflist@0.19.4:
+    resolution: {integrity: sha512-AOSKZEp0docE3GmPs4yH3nh7uy2WiXS/Zn+thYMlVxKKwxrsA33HRzWMwAykXRBvj682dmZrOsBQ0ogQNF/FgA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
   comark-details@0.19.3:
     resolution: {integrity: sha512-zfJ9a1ltFYF+ElM/qPtcR/vZb1T9nOxzNgPfrhY1/v5NKQeC1FlWfB9Lz5bvAZXhxqttp9czTlV/bINpwGPH0A==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-details@0.19.4:
+    resolution: {integrity: sha512-jE1HmegE8GH3iUu/2hGLzXoXiTTmoUovgyJ3mt7rU3o56Mqj69e7w0RRkmw5Wmh2qUtBtOnXdyBObQnE5LFpJw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -14995,6 +15286,25 @@ packages:
       vue:
         optional: true
 
+  comark-diagrams@0.19.4:
+    resolution: {integrity: sha512-2dtC9hYGA3rzfDpwABwYeEoXcaJRQVSVzM2PDwaK+6Y+5tG/H/WjAFr6MqpTRDqV54Bj6sVRRzVGP7PenXBqPA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-diff@0.19.3:
     resolution: {integrity: sha512-YFdkmpN8rvRk6KMz5Q1V/NT0A1QpF1SS0LfWfKGIYEpB9Ab5/VEwjoddi6VObZ3/ac+uXI6xOoUwOKTbCCTv/g==}
     engines: {node: '>=22.12.0'}
@@ -15005,8 +15315,37 @@ packages:
       '@comark/html':
         optional: true
 
+  comark-diff@0.19.4:
+    resolution: {integrity: sha512-BBmFH9KUjeYqpfJac3PgusUICYd0sNJxREXPPmN8a8LnEeGQfSKYM38FyfbPTshajLXyp+vIVkdcSCrmmrvczw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+
   comark-embed@0.19.3:
     resolution: {integrity: sha512-KnlycCo/rRYVx7KK0AXYYitsoNa91FTgYNiKwgTOsxdJhJZI2DUaN0UW0O2ft7dCnlHc6aA9rbwNM15BYMBvmw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-embed@0.19.4:
+    resolution: {integrity: sha512-adojH17FUcjqNuobPywosAwvzHNFIWKpvFAxna/K0bR8wfDp1TOJLPJNBfj+y8sKlnJP+xDL6fwpMYdXpaqz3w==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15043,14 +15382,58 @@ packages:
       vue:
         optional: true
 
+  comark-fields@0.19.4:
+    resolution: {integrity: sha512-vEuZSRjwFfVujBCRI6WJfksoK4F4DTtnGoepdyx/d+wJFkMtD8QIIVF4i4JPVhstIEfdcMZwuwCmk58pEe22vw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-figure@0.19.3:
     resolution: {integrity: sha512-LFnP6GbWct4QfqALlDb9NfaxbyuCqgCOBEsDTczFMiOk8AXprqbZBgUVWmZ3qsz+ZYtbFe9BD8lGG6m7ZkkQ3A==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
 
+  comark-figure@0.19.4:
+    resolution: {integrity: sha512-NSvDfOHMi5Cto4vs00rkyOwS+7ASCogv17J80mpNANZZvwAi5X0LpP4NlWlKBRlt2e+LXGy+DyY/X8komkpXcw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
   comark-file-tree@0.19.3:
     resolution: {integrity: sha512-tAlSThGcrrH6ogBwhUC7TBQsveUpV2XqZENOS74a69e7P43gyjjKYD2/090PLzKI97n2sdhueEV83uvGnFUZug==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-file-tree@0.19.4:
+    resolution: {integrity: sha512-xKoRwgTWPox2Hxh339bfBjl6f0YnW1dPq2gfb5VV37fbzre4F1PC2IlyMXe6XYPTQoBJhQzNWvITDq12AZxSUA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15087,14 +15470,58 @@ packages:
       vue:
         optional: true
 
+  comark-files@0.19.4:
+    resolution: {integrity: sha512-cCQmdolUN8/FmF1JBYPLguZKijv4/SCxpuNFI2AGprc0Ew0vUG31gi2oTJXMMt9FCkEUB7BntJ+XCyLjWcw0+Q==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5.20'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-footnotes@0.19.3:
     resolution: {integrity: sha512-RqhgCoZ0+yL8au5kV6/bA8wR6sLC78iVVzIBJUraE4/tZiTrj0maZZJ8nBJ/b21pn2e25gJVxzyon7RZBRkNIg==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
 
+  comark-footnotes@0.19.4:
+    resolution: {integrity: sha512-Nvplm5Z2Svr9Hvcjm6VJ5NQ+K2LAQfbUVpLWsEWLg8HaXYuuGAFDSoUG5+v0APdpZ+3uYFugnwh9M7yfYUvijw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
   comark-git-graph@0.19.3:
     resolution: {integrity: sha512-jEdzZZqd9xnZWnyWZjxBlzcX8McliCXoIodNy9/PSqPWPAekqWuWAVGPC8U9XqwxfGFIaVeAvseRc9aYNRJtqA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-git-graph@0.19.4:
+    resolution: {integrity: sha512-zvfFkj99VwfKKhjrxco+uGTDncjcsZe9V7rXniQzqK3BsyYaZYx1agE0HsMVJtJJSlo3vBLjeI4j+eBNJWZ+Hg==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15131,8 +15558,46 @@ packages:
       vue:
         optional: true
 
+  comark-github@0.19.4:
+    resolution: {integrity: sha512-4AkMf6yatPBupAza2yGDyHvmPh2P43P4PYo21lSh0I3vZz4wfCSwB802NNbHHbhdgNR1arSNTF9F200Y4cWaow==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-icon@0.19.3:
     resolution: {integrity: sha512-+TYLiDKzHIeQkqsUdLxdZsfVF8QsVtHRqUoaHdeUdxPWYmxPqtWHP2+uh6VErTw6EAU4DrVLxSWFHL/iTPJgAQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-icon@0.19.4:
+    resolution: {integrity: sha512-IZyMKJHv9Qxu6y7axbR8kw5X3XrQqs5UdKEVBEY9obrmrDw7nFfJEPg7YgPgP4tCaEgDqfzsxFx3YnjO3FlYrw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15156,14 +15621,45 @@ packages:
     peerDependencies:
       comark: ^0.10.0
 
+  comark-include@0.19.4:
+    resolution: {integrity: sha512-lwxdc6MdzaqoJl5EPHjt0XIGQ5KnX9kawBeSxXdYD5AJsOiIhK2DWxJm8vYdIiTMWiQ6yMme4qIuKFZpBr1ReQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
   comark-keys@0.19.3:
     resolution: {integrity: sha512-VsQ7tOju6cx7sNJUvr5kVSl32R52SHesIHO+xxE1Tm79QC/vp9M5p+pvUPNHDOdUxODGnRxqntX8dA4XVcOZXg==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
 
+  comark-keys@0.19.4:
+    resolution: {integrity: sha512-COmTrHttSJQrBaoAE7q2C12cVszSE1+jm6w5eSbXVDhEsY/LrQ8VLwBt+xklaFVZ2Uqk4dp7xFVXTlGxJ1Cc0Q==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
   comark-links@0.19.3:
     resolution: {integrity: sha512-p4WUVHC6+m3WyDPEygeTeTFXmIsVyPHpUS4IY5xWAOKsoFGjo87ERJMRVt/JOoARZocsxk1sgybkGA/pXuDQyw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-links@0.19.4:
+    resolution: {integrity: sha512-JzPH/GZ8SMA7nMpXDNLuayA1yjS/Pb0mlFNt9iM3hMLunaMjkUk8Se/LGmXSSFD5DvKK28QlKIvCoIFaBdurOA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15200,8 +15696,46 @@ packages:
       vue:
         optional: true
 
+  comark-magic-move@0.19.4:
+    resolution: {integrity: sha512-oUjzpLMe987NB0ikcZjckZlSNH1y3T3EzP7AbBkxy/MWWEsyE9KkLwW17gSLOJDnYkzJoqysHBMmrpTTSzVIwg==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-mark@0.19.3:
     resolution: {integrity: sha512-M26MdmwaoqC/4I0WnBvGLJ34aIO9q1QMiA8HiMlYFXufRC0LGAOd1pchl2XQ+enBAL7DX2iQrul0BgpMJaaAKw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-mark@0.19.4:
+    resolution: {integrity: sha512-tKmT/MaPkbw+Ra4HolDKPhOe7HTsrX3UtvKk+7mJgwR1xzWjpnu6yOwuOuky3E1T2OS6wIJg11diDr47HOqVWQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15241,8 +15775,49 @@ packages:
       vue:
         optional: true
 
+  comark-mathml@0.19.4:
+    resolution: {integrity: sha512-Va+uPPcvTWBe6+C4E2PtCgEDbatx7j5pexLpn+1hI8uPrdG8dc6irN1tL14BxsO2FnaDHHq8k0K+1DSd8mgkrg==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      katex: '>=0.16.0'
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      katex:
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-media@0.19.3:
     resolution: {integrity: sha512-azY8sOmzkKFwzKs/+jBqPLyHAm2zO04xyJTRhosDOZ5W70N/2I2ed5wkCHxrVtF4YqZNrcmbScdSVGH2+jfSSw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-media@0.19.4:
+    resolution: {integrity: sha512-0iW5i9ZGyLfs+kpSkCiL8lUg/RLwzWBRl2IO82h04Lvo0ZQKMluJTDZ1EqsUgeinh4QFSRlNLV6iYQc/NsmzUA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15279,8 +15854,46 @@ packages:
       vue:
         optional: true
 
+  comark-metrics@0.19.4:
+    resolution: {integrity: sha512-YfKcgHlB2diGFZpEK/7YPve3v5ytQua1x6OEIG8a1zhewZz3J58dNbssQ7bg2Ep/gxYu+nxRZaICFmkbfB2/rw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-motion@0.19.3:
     resolution: {integrity: sha512-Svtfri3N8G+b3pYX/iX7yZzadETx9ARThkMYSOfOtUcCl2SspPBgTp9ntHFwgV1tkbBIPIzbBxbPcft/TFuplA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-motion@0.19.4:
+    resolution: {integrity: sha512-wLxWOcvvr+qbMqrbDfHEHuHphz7GZ+F1T4Noq/yYyPju8rtI5+Gzp7RghDY/+QQRFPGdfY0zUTPjqMv4eA8xFQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15317,8 +15930,46 @@ packages:
       vue:
         optional: true
 
+  comark-outline@0.19.4:
+    resolution: {integrity: sha512-fIMAo+XfL1Wmxt1mXGPv8pHox/stvewlj9pRtg2icJy+eMjA75EzMip/6h1HEpHBR3sB7/Pch2l2XSe3QEFewA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-properties@0.19.3:
     resolution: {integrity: sha512-kqfmWU7DRoBf6yByKDeTcy+O3SXbEHA9kXFP5/jRtfFa4tAVJIhVjdH0/eEBduoHUSt8Kr13BDrav1EJvo2euw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-properties@0.19.4:
+    resolution: {integrity: sha512-vI1UyVubKxR4Gi5Irha+bbs8ntEkoyN/PcDCrNZ7hoGezSdardzHaCBaDqz/ycuSugP7P3JC+QPQ/FdycCfsoA==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15355,8 +16006,37 @@ packages:
       vue:
         optional: true
 
+  comark-qr@0.19.4:
+    resolution: {integrity: sha512-kXHEp8e7hCfW70rv4QnlK+Q/hQL+Em+si5Z1PYirnBokoKDGeXeT/4AMYBzHQ08DvtUrZHFNSYXIEIQWmpHHWw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-quiz@0.19.3:
     resolution: {integrity: sha512-SoEvRLjEHS6k3CtSQk7RvKagLS2rVBhngnFlHNLb92tvRCU/EBcyFrV/J4XngS+3WvUGAZ1zjnEBeRDyMvioCw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+
+  comark-quiz@0.19.4:
+    resolution: {integrity: sha512-X8xNBeysZ1W6Hk1QsQtYG0Yq3LZhuXbBPU01eslAy4aElNaFsI+jr93L4lqfy8McyDRrM0iSsEU2RtVWPQr2sQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15371,8 +16051,33 @@ packages:
     peerDependencies:
       comark: ^0.10.0
 
+  comark-reading-time@0.19.4:
+    resolution: {integrity: sha512-0/tQn0quuCaCVT/d+86nf0DVw8OvycY/EP1TYOG4U8AbGcHG6UAlfzVWDQTqTP8J9ESqHjE79LNNBHMOxM1i9Q==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
   comark-social@0.19.3:
     resolution: {integrity: sha512-LK10Q+6+LKeU3RxgRilBg+dSsUOCsoQMqmnkPjFnYCbc6Yze0cCUDp7aYwGswT3Gp1yvV66pufivDNcftc4hYg==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-social@0.19.4:
+    resolution: {integrity: sha512-EmwfsDOeGly/PFDzQadJWSikF9vzCB3Y6dvWQWUk7bR73T9Do5RhvaJN0JWFCyrSUZJdotrOYLJyeBhLLaGx2Q==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15409,8 +16114,46 @@ packages:
       vue:
         optional: true
 
+  comark-sources@0.19.4:
+    resolution: {integrity: sha512-FI9aDQiMnDhHNW4nGfdOkjKOQVRpC3zqIComoNwCkSC10TN6guHbbjKng3Q4ndugPVjyi7qqgtDIcsedTkJgmw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-steps@0.19.3:
     resolution: {integrity: sha512-GMJkurkahcEslMC4aMLhtexBL1uodxEqoTAUiOnDPjOYfbhPpxiAMOtrct2VaksXG/5oNgkssgwG4Q3rgR1gag==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-steps@0.19.4:
+    resolution: {integrity: sha512-c+SVDrHpycpT2n0O5xmzb+Zxbt3SCyd7tU05Ni34rWcFUQYpst3ASaWwQaNaFZX4M4LJf8RUniXbbw52wi+5tQ==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15447,8 +16190,46 @@ packages:
       vue:
         optional: true
 
+  comark-table@0.19.4:
+    resolution: {integrity: sha512-DggLIZzTK6NPUEg9RDMcCyBjhp5Bi3TlYkxz9PgMXpYwAE+hADqf0S9YD7+TyXas33Jq6nM+LfVFXig37FM00g==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-tabs@0.19.3:
     resolution: {integrity: sha512-qM57ySg3fkkao0M87N92+/uzzUaDTo1degRVK9zeQMXr+j7SiC8hmGV6PINKyymnoJ8ngVDjf0U23/mlNjqPGg==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5.20'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-tabs@0.19.4:
+    resolution: {integrity: sha512-CbZ6z/eS7PJhEQlPnVX/OUQwMsJsM0F8GNFQKo4S81njx8y6sJTxUdTjsKh7vnD6imbmg6zQmlJ1knxzvKv0Aw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15485,8 +16266,46 @@ packages:
       vue:
         optional: true
 
+  comark-tests@0.19.4:
+    resolution: {integrity: sha512-ln3dKtQXkSUoPOLadxJIE4fs5H9nKiiITquL+vcd6wQz47Qm0PSu1jrxPM4S/25fuvlhVoUAyQDoQlF9K6ML8Q==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-time@0.19.3:
     resolution: {integrity: sha512-hXcytJlhduHT33Ijh3/9NTmJpAxK1pM2L34P6pZKUPzrCNHm5xZ3PvG2m/d2A3zbM99M7ndQjbTJnr+tEZRacw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-time@0.19.4:
+    resolution: {integrity: sha512-HVcoldvoQAVsVL85ytYvMdoMK8r3baBf0QMSOyZVRAwo9IJmOcWipcuoUgTmQbdZAyL8ihbE6V3EQbyc1Aay7g==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -15551,14 +16370,86 @@ packages:
       vue:
         optional: true
 
+  comark-ui@0.19.4:
+    resolution: {integrity: sha512-rvVYRCwM9WJBK+0U+NSbtfufTsTAzaZIXQcDAziolOMYsWQ6XcAsopNQ7ynYfqZYkwtZ/PLlb4Z4Dbs4NzUy6A==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      '@tiptap/core': ^3.31.0
+      '@tiptap/extension-image': ^3.31.0
+      '@tiptap/extension-list': ^3.31.0
+      '@tiptap/extension-table': ^3.31.0
+      '@tiptap/pm': ^3.31.0
+      '@tiptap/react': ^3.31.0
+      '@tiptap/starter-kit': ^3.31.0
+      '@tiptap/vue-3': ^3.31.0
+      comark: ^0.10.0
+      markshape: ^0.3.0
+      react: '>=18'
+      shiki: ^3.0.0 || ^4.0.0
+      svelte: '>=5.20'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      '@tiptap/core':
+        optional: true
+      '@tiptap/extension-image':
+        optional: true
+      '@tiptap/extension-list':
+        optional: true
+      '@tiptap/extension-table':
+        optional: true
+      '@tiptap/pm':
+        optional: true
+      '@tiptap/react':
+        optional: true
+      '@tiptap/starter-kit':
+        optional: true
+      '@tiptap/vue-3':
+        optional: true
+      react:
+        optional: true
+      shiki:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
   comark-xref@0.19.3:
     resolution: {integrity: sha512-tp00KFBJ8B5xtHdkzxEQ8hily+dQe7OOT+t5W9GkfxoRmMH0D3yo4Xfym6mVAYmb8S9r+dkW94mp4Tdw2jIq8A==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       comark: ^0.10.0
 
+  comark-xref@0.19.4:
+    resolution: {integrity: sha512-ejIu915+pU4scWBmozf6o9B6bjTkkf5IYW6MRVooGtJi9PMuKxd7Nn9H+t5ZG5HOnbiTfHNUiyuG19ZDQwpTCw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
   comark-zoom@0.19.3:
     resolution: {integrity: sha512-qR2eqXuvTqiI8DXgFsu+taicOXnrxiNv2rjIq0+QD86yWabLHtYlI0+X90KNk+OWQGcQJE+RDgf4ktI4urgAmQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: 3.5.47
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-zoom@0.19.4:
+    resolution: {integrity: sha512-RdOt0a461J34/CQy3RXRGoWwsITonH8UVxFDp9onj6DU2hH0RrLJPdyIgPcDg03T7QbfzmZu3VpDVzwv02V1Rw==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
       '@comark/html': ^0.10.0
@@ -25119,7 +26010,7 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.3
 
-  '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)':
+  '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)':
     dependencies:
       '@clack/prompts': 1.9.0
       args-tokenizer: 0.3.0
@@ -25152,7 +26043,7 @@ snapshots:
     transitivePeerDependencies:
       - vite
 
-  '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.153.0)(rolldown@1.2.19)':
+  '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.153.0)(rolldown@1.2.19)':
     dependencies:
       '@clack/prompts': 1.9.0
       args-tokenizer: 0.3.0
@@ -25185,7 +26076,7 @@ snapshots:
     transitivePeerDependencies:
       - vite
 
-  '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.160.0)(rolldown@1.2.19)':
+  '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.160.0)(rolldown@1.2.19)':
     dependencies:
       '@clack/prompts': 1.9.0
       args-tokenizer: 0.3.0
@@ -25218,7 +26109,7 @@ snapshots:
     transitivePeerDependencies:
       - vite
 
-  '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)':
+  '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)':
     dependencies:
       '@clack/prompts': 1.9.0
       args-tokenizer: 0.3.0
@@ -37769,7 +38660,27 @@ snapshots:
       - svelte
       - vue
 
+  comark-annotate@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      '@comark/html': 0.10.1
+      comark: 0.10.1
+      comark-carousel: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-zoom: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+    transitivePeerDependencies:
+      - react
+      - svelte
+      - vue
+
   comark-badge@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-badge@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37788,11 +38699,6 @@ snapshots:
       comark: 0.10.1
       markshape: 0.3.1(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vite-doctor@0.3.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(b3113173c258c65f5e4851aab71157f2))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)(tsrs@7.1.0-beta.tsrs4))(vue@3.5.47(typescript@6.0.3))
 
-  comark-blocks@0.19.3(comark@0.10.1)(markshape@0.3.1(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vite-doctor@0.3.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(6adf5608e474f12b191d32befa246b21))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)(tsrs@7.1.0-beta.tsrs4))(vue@3.5.47(typescript@6.0.3))):
-    dependencies:
-      comark: 0.10.1
-      markshape: 0.3.1(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vite-doctor@0.3.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(6adf5608e474f12b191d32befa246b21))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)(tsrs@7.1.0-beta.tsrs4))(vue@3.5.47(typescript@6.0.3))
-
   comark-blocks@0.19.3(comark@0.10.1)(markshape@0.3.1(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vite-doctor@0.3.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(b52319814bc38eb3c7e67e11f432867a))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)(tsrs@7.1.0-beta.tsrs4))(vue@3.5.47(typescript@6.0.3))):
     dependencies:
       comark: 0.10.1
@@ -37803,7 +38709,21 @@ snapshots:
       comark: 0.10.1
       markshape: 0.3.1(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vite-doctor@0.3.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(f62b314430b7651a13273480d5b0e05f))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)(tsrs@7.1.0-beta.tsrs4))(vue@3.5.47(typescript@6.0.3))
 
+  comark-blocks@0.19.4(comark@0.10.1)(markshape@0.3.1(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vite-doctor@0.3.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(6adf5608e474f12b191d32befa246b21))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)(tsrs@7.1.0-beta.tsrs4))(vue@3.5.47(typescript@6.0.3))):
+    dependencies:
+      comark: 0.10.1
+      markshape: 0.3.1(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vite-doctor@0.3.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(6adf5608e474f12b191d32befa246b21))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)(tsrs@7.1.0-beta.tsrs4))(vue@3.5.47(typescript@6.0.3))
+
   comark-bundle@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-bundle@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37818,10 +38738,26 @@ snapshots:
     optionalDependencies:
       '@comark/html': 0.10.1
 
+  comark-calendar@0.19.4(@comark/html@0.10.1)(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+
   comark-cards@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
       comark-icon: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-cards@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.3.1
@@ -37838,7 +38774,26 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-carousel@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-zoom: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-cast@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-cast@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37859,20 +38814,23 @@ snapshots:
     transitivePeerDependencies:
       - '@napi-rs/canvas'
 
+  comark-charts@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-annotate: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+    transitivePeerDependencies:
+      - '@napi-rs/canvas'
+
   comark-chat@0.19.3(@comark/vue@0.10.1(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
       '@comark/vue': 0.10.1(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3))
-      react: 19.3.1
-      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
-      vue: 3.5.47(typescript@6.0.3)
-
-  comark-chat@0.19.3(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
-    dependencies:
-      comark: 0.10.1
-    optionalDependencies:
-      '@comark/vue': 0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3))
       react: 19.3.1
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
@@ -37895,7 +38853,25 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-chat@0.19.4(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/vue': 0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3))
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-chips@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-chips@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37908,7 +38884,20 @@ snapshots:
     dependencies:
       comark: 0.10.1
 
+  comark-cjk@0.19.4(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
   comark-code-notes@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-code-notes@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37927,6 +38916,16 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-code@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-colors@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
@@ -37936,7 +38935,22 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-colors@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-comments@0.19.3(@comark/html@0.10.1)(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+
+  comark-comments@0.19.4(@comark/html@0.10.1)(comark@0.10.1):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -37967,7 +38981,15 @@ snapshots:
     dependencies:
       comark: 0.10.1
 
+  comark-critic@0.19.4(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
   comark-deflist@0.19.3(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-deflist@0.19.4(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
@@ -37975,6 +38997,16 @@ snapshots:
     dependencies:
       comark: 0.10.1
       comark-icon: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-details@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.3.1
@@ -37990,13 +39022,37 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-diagrams@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-diff@0.19.3(@comark/html@0.10.1)(comark@0.10.1):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
       '@comark/html': 0.10.1
 
+  comark-diff@0.19.4(@comark/html@0.10.1)(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+
   comark-embed@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-embed@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -38014,7 +39070,20 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-fields@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-figure@0.19.3(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-figure@0.19.4(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
@@ -38022,6 +39091,16 @@ snapshots:
     dependencies:
       comark: 0.10.1
       comark-icon: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-file-tree@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
       react: 19.3.1
@@ -38038,7 +39117,21 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-files@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-footnotes@0.19.3(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-footnotes@0.19.4(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
@@ -38051,7 +39144,25 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-git-graph@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-github@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-github@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -38070,7 +39181,21 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-icon@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      '@iconify/types': 2.0.0
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-include@0.19.3(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-include@0.19.4(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
@@ -38078,7 +39203,20 @@ snapshots:
     dependencies:
       comark: 0.10.1
 
+  comark-keys@0.19.4(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
   comark-links@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-links@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -38096,7 +39234,25 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-magic-move@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-mark@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-mark@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -38115,7 +39271,26 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-mathml@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      katex: 0.19.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-media@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-media@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -38133,6 +39308,15 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-metrics@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-motion@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
@@ -38142,7 +39326,25 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-motion@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-outline@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-outline@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -38161,7 +39363,26 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-properties@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-time: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-qr@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-qr@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -38176,7 +39397,17 @@ snapshots:
     optionalDependencies:
       '@comark/html': 0.10.1
 
+  comark-quiz@0.19.4(@comark/html@0.10.1)(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+
   comark-reading-time@0.19.3(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-reading-time@0.19.4(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
@@ -38190,7 +39421,26 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-social@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-time: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-sources@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-sources@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -38208,7 +39458,25 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-steps@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-table@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-table@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -38227,7 +39495,26 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
+  comark-tabs@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
   comark-tests@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-tests@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -38245,82 +39532,14 @@ snapshots:
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-ui@0.19.3(368ad95ae37b7e1866e25577a742cf0a):
+  comark-time@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
-      comark-annotate: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-badge: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-blocks: 0.19.3(comark@0.10.1)(markshape@0.3.1(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vite-doctor@0.3.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(6adf5608e474f12b191d32befa246b21))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)(tsrs@7.1.0-beta.tsrs4))(vue@3.5.47(typescript@6.0.3)))
-      comark-bundle: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-calendar: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)
-      comark-cards: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-carousel: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-cast: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-charts: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-chat: 0.19.3(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-chips: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-cjk: 0.19.3(comark@0.10.1)
-      comark-code: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-code-notes: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-colors: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-comments: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)
-      comark-critic: 0.19.3(comark@0.10.1)
-      comark-deflist: 0.19.3(comark@0.10.1)
-      comark-details: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-diagrams: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-diff: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)
-      comark-embed: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-fields: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-figure: 0.19.3(comark@0.10.1)
-      comark-file-tree: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-files: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-footnotes: 0.19.3(comark@0.10.1)
-      comark-git-graph: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-github: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-icon: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-include: 0.19.3(comark@0.10.1)
-      comark-keys: 0.19.3(comark@0.10.1)
-      comark-links: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-magic-move: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-mark: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-mathml: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-media: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-metrics: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-motion: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-outline: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-properties: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-qr: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-quiz: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)
-      comark-reading-time: 0.19.3(comark@0.10.1)
-      comark-social: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-sources: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-steps: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-table: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-tabs: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-tests: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-time: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      comark-xref: 0.19.3(comark@0.10.1)
-      comark-zoom: 0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
-      markshape: 0.3.1(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vite-doctor@0.3.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(6adf5608e474f12b191d32befa246b21))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)(tsrs@7.1.0-beta.tsrs4))(vue@3.5.47(typescript@6.0.3))
     optionalDependencies:
       '@comark/html': 0.10.1
-      '@tiptap/core': 3.35.0(@tiptap/pm@3.35.0)
-      '@tiptap/extension-image': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))
-      '@tiptap/extension-list': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
-      '@tiptap/extension-table': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
-      '@tiptap/pm': 3.35.0
-      '@tiptap/starter-kit': 3.35.0
-      '@tiptap/vue-3': 3.35.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(vue@3.5.47(typescript@6.0.3))
       react: 19.3.1
-      shiki: 4.6.0
       svelte: 5.63.0(@typescript-eslint/types@8.77.0)
       vue: 3.5.47(typescript@6.0.3)
-    transitivePeerDependencies:
-      - '@comark/react'
-      - '@comark/svelte'
-      - '@comark/vue'
-      - '@napi-rs/canvas'
-      - katex
 
   comark-ui@0.19.3(51cf84c387f77eba39c2439f8b263ee5):
     dependencies:
@@ -38630,11 +39849,101 @@ snapshots:
       - '@napi-rs/canvas'
       - katex
 
+  comark-ui@0.19.4(368ad95ae37b7e1866e25577a742cf0a):
+    dependencies:
+      comark: 0.10.1
+      comark-annotate: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-badge: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-blocks: 0.19.4(comark@0.10.1)(markshape@0.3.1(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vite-doctor@0.3.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(6adf5608e474f12b191d32befa246b21))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)(tsrs@7.1.0-beta.tsrs4))(vue@3.5.47(typescript@6.0.3)))
+      comark-bundle: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-calendar: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)
+      comark-cards: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-carousel: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-cast: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-charts: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-chat: 0.19.4(@comark/vue@0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.6.4)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-chips: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-cjk: 0.19.4(comark@0.10.1)
+      comark-code: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-code-notes: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-colors: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-comments: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)
+      comark-critic: 0.19.4(comark@0.10.1)
+      comark-deflist: 0.19.4(comark@0.10.1)
+      comark-details: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-diagrams: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-diff: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)
+      comark-embed: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-fields: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-figure: 0.19.4(comark@0.10.1)
+      comark-file-tree: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-files: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-footnotes: 0.19.4(comark@0.10.1)
+      comark-git-graph: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-github: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-icon: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-include: 0.19.4(comark@0.10.1)
+      comark-keys: 0.19.4(comark@0.10.1)
+      comark-links: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-magic-move: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-mark: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-mathml: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(katex@0.19.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-media: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-metrics: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-motion: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-outline: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-properties: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-qr: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-quiz: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)
+      comark-reading-time: 0.19.4(comark@0.10.1)
+      comark-social: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-sources: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-steps: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-table: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-tabs: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-tests: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-time: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      comark-xref: 0.19.4(comark@0.10.1)
+      comark-zoom: 0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3))
+      markshape: 0.3.1(comark@0.10.1)(react@19.3.1)(supports-color@8.1.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vite-doctor@0.3.3(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(magicast@0.5.5)(nuxt-nightly@5.0.0-2611222336-0ed8910(6adf5608e474f12b191d32befa246b21))(rolldown@1.2.19)(rollup@4.70.2)(supports-color@8.1.1)(tsrs@7.1.0-beta.tsrs4))(vue@3.5.47(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      '@tiptap/core': 3.35.0(@tiptap/pm@3.35.0)
+      '@tiptap/extension-image': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))
+      '@tiptap/extension-list': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
+      '@tiptap/extension-table': 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
+      '@tiptap/pm': 3.35.0
+      '@tiptap/starter-kit': 3.35.0
+      '@tiptap/vue-3': 3.35.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(vue@3.5.47(typescript@6.0.3))
+      react: 19.3.1
+      shiki: 4.6.0
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+    transitivePeerDependencies:
+      - '@comark/react'
+      - '@comark/svelte'
+      - '@comark/vue'
+      - '@napi-rs/canvas'
+      - katex
+
   comark-xref@0.19.3(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 
+  comark-xref@0.19.4(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
   comark-zoom@0.19.3(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0(@typescript-eslint/types@8.77.0)
+      vue: 3.5.47(typescript@6.0.3)
+
+  comark-zoom@0.19.4(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       comark: 0.10.1
     optionalDependencies:
@@ -44132,7 +45441,7 @@ snapshots:
     dependencies:
       '@dxup/nuxt': 0.5.11(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(rollup@4.70.2)
       '@jridgewell/trace-mapping': 0.3.31
-      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
+      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
       '@nuxt/devtools-onboard': 4.2.2(@nuxt/devtools@3.4.4(350c77eb39446107b5e6fd1c719d2e92))(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))
       '@nuxt/kit': '@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))'
       '@nuxt/nitro-server': '@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910(@babel/plugin-proposal-decorators@8.0.2(@babel/core@8.1.3))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7(supports-color@8.1.1)))(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@oxc-project/types@0.162.0)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(lightningcss@1.33.0)(mlly@1.8.2)(nuxt-nightly@5.0.0-2611222336-0ed8910(4e0083015f2b9ee9445b14e6a5e7fce9))(oxc-parser@0.162.0)(rollup@4.70.2)(vue@3.5.47(typescript@6.0.3))'
@@ -44258,7 +45567,7 @@ snapshots:
     dependencies:
       '@dxup/nuxt': 0.5.11(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(rollup@4.70.2)
       '@jridgewell/trace-mapping': 0.3.31
-      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
+      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
       '@nuxt/devtools-onboard': 4.2.2(@nuxt/devtools@3.4.4(41fe38ce8b44f3e410157f802547fae9))(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))
       '@nuxt/kit': '@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))'
       '@nuxt/nitro-server': '@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910(@babel/plugin-proposal-decorators@8.0.2(@babel/core@8.1.3))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7(supports-color@8.1.1)))(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@oxc-project/types@0.162.0)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(lightningcss@1.33.0)(mlly@1.8.2)(nuxt-nightly@5.0.0-2611222336-0ed8910(58a28237eeabfd004d10c9c3512cc6e2))(oxc-parser@0.162.0)(rollup@4.70.2)(vue@3.5.47(typescript@6.0.3))'
@@ -44384,7 +45693,7 @@ snapshots:
     dependencies:
       '@dxup/nuxt': 0.5.11(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(rollup@4.70.2)
       '@jridgewell/trace-mapping': 0.3.31
-      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
+      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
       '@nuxt/devtools-onboard': 4.2.2(@nuxt/devtools@3.4.4(ff7b1f5afc13eaf8cbf7d59884581ad3))(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))
       '@nuxt/kit': '@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))'
       '@nuxt/nitro-server': '@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910(@babel/plugin-proposal-decorators@8.0.2(@babel/core@8.1.3))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7(supports-color@8.1.1)))(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@oxc-project/types@0.162.0)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(lightningcss@1.33.0)(mlly@1.8.2)(nuxt-nightly@5.0.0-2611222336-0ed8910(5fb5229c5c27362a85ae36972d309d92))(oxc-parser@0.162.0)(rollup@4.70.2)(vue@3.5.47(typescript@6.0.3))'
@@ -44510,7 +45819,7 @@ snapshots:
     dependencies:
       '@dxup/nuxt': 0.5.11(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(rollup@4.70.2)
       '@jridgewell/trace-mapping': 0.3.31
-      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
+      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
       '@nuxt/devtools-onboard': 4.2.2(@nuxt/devtools@3.4.4(ff7b1f5afc13eaf8cbf7d59884581ad3))(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))
       '@nuxt/kit': '@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))'
       '@nuxt/nitro-server': '@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910(@babel/plugin-proposal-decorators@8.0.2(@babel/core@8.1.3))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7(supports-color@8.1.1)))(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@oxc-project/types@0.162.0)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(lightningcss@1.33.0)(mlly@1.8.2)(nuxt-nightly@5.0.0-2611222336-0ed8910(6adf5608e474f12b191d32befa246b21))(oxc-parser@0.162.0)(rollup@4.70.2)(vue@3.5.47(typescript@6.0.3))'
@@ -44636,7 +45945,7 @@ snapshots:
     dependencies:
       '@dxup/nuxt': 0.5.11(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(rollup@4.70.2)
       '@jridgewell/trace-mapping': 0.3.31
-      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
+      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
       '@nuxt/devtools-onboard': 4.2.2(@nuxt/devtools@3.4.4(ece9b6645fd4d705010be04fa5200f3e))(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))
       '@nuxt/kit': '@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))'
       '@nuxt/nitro-server': '@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910(@babel/plugin-proposal-decorators@8.0.2(@babel/core@8.1.3))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7(supports-color@8.1.1)))(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@oxc-project/types@0.162.0)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(lightningcss@1.33.0)(mlly@1.8.2)(nuxt-nightly@5.0.0-2611222336-0ed8910(aa80448c794b2ff9482f63d6aef9854a))(oxc-parser@0.162.0)(rollup@4.70.2)(vue@3.5.47(typescript@6.0.3))'
@@ -44762,7 +46071,7 @@ snapshots:
     dependencies:
       '@dxup/nuxt': 0.5.11(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(rollup@4.70.2)
       '@jridgewell/trace-mapping': 0.3.31
-      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
+      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
       '@nuxt/devtools-onboard': 4.2.2(@nuxt/devtools@3.4.4(41678de65cf8a31a2fa635193e4f9147))(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))
       '@nuxt/kit': '@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))'
       '@nuxt/nitro-server': '@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910(@babel/plugin-proposal-decorators@8.0.2(@babel/core@8.1.3))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7(supports-color@8.1.1)))(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@oxc-project/types@0.162.0)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(lightningcss@1.33.0)(mlly@1.8.2)(nuxt-nightly@5.0.0-2611222336-0ed8910(adc664b4742a968a5f29b5b3899ead4b))(oxc-parser@0.162.0)(rollup@4.70.2)(vue@3.5.47(typescript@6.0.3))'
@@ -44888,7 +46197,7 @@ snapshots:
     dependencies:
       '@dxup/nuxt': 0.5.11(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(rollup@4.70.2)
       '@jridgewell/trace-mapping': 0.3.31
-      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
+      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.162.0)(rolldown@1.2.19)'
       '@nuxt/devtools-onboard': 4.2.2(@nuxt/devtools@3.4.4(7db4713d98a1ecc7735f5e22353bc1f4))(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))
       '@nuxt/kit': '@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))'
       '@nuxt/nitro-server': '@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910(@babel/plugin-proposal-decorators@8.0.2(@babel/core@8.1.3))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7(supports-color@8.1.1)))(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@oxc-project/types@0.162.0)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.2)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(lightningcss@1.33.0)(mlly@1.8.2)(nuxt-nightly@5.0.0-2611222336-0ed8910(b3113173c258c65f5e4851aab71157f2))(oxc-parser@0.162.0)(rollup@4.70.2)(vue@3.5.47(typescript@6.0.3))'
@@ -45014,7 +46323,7 @@ snapshots:
     dependencies:
       '@dxup/nuxt': 0.5.11(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(rollup@4.70.2)
       '@jridgewell/trace-mapping': 0.3.31
-      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.153.0)(rolldown@1.2.19)'
+      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.153.0)(rolldown@1.2.19)'
       '@nuxt/devtools-onboard': 4.2.2(@nuxt/devtools@3.4.4(6466f2df10b84a3bb2c6359423b22057))(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))
       '@nuxt/kit': '@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))'
       '@nuxt/nitro-server': '@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910(@babel/plugin-proposal-decorators@8.0.2(@babel/core@8.1.3))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7(supports-color@8.1.1)))(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@oxc-project/types@0.156.0)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(lightningcss@1.33.0)(mlly@1.8.2)(nuxt-nightly@5.0.0-2611222336-0ed8910(b52319814bc38eb3c7e67e11f432867a))(oxc-parser@0.153.0)(rollup@4.70.2)(vue@3.5.47(typescript@6.0.3))'
@@ -45140,7 +46449,7 @@ snapshots:
     dependencies:
       '@dxup/nuxt': 0.5.11(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(rollup@4.70.2)
       '@jridgewell/trace-mapping': 0.3.31
-      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612151721-5d6d73c(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.160.0)(rolldown@1.2.19)'
+      '@nuxt/cli': '@nuxt/cli-nightly@4.2.0-2612241450-ff175b2(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(jiti@2.7.0)(oxc-parser@0.160.0)(rolldown@1.2.19)'
       '@nuxt/devtools-onboard': 4.2.2(@nuxt/devtools@3.4.4(8533eccf4cc4a8a2d5eb5ba6f9ec76fa))(@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))
       '@nuxt/kit': '@nuxt/kit-nightly@5.0.0-2611222336-0ed8910(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))'
       '@nuxt/nitro-server': '@nuxt/nitro-server-nightly@5.0.0-2611222336-0ed8910(@babel/plugin-proposal-decorators@8.0.2(@babel/core@8.1.3))(@babel/plugin-syntax-typescript@7.29.7(@babel/core@7.29.7(supports-color@8.1.1)))(@nuxt/schema-nightly@5.0.0-2611222336-0ed8910)(@oxc-project/types@0.156.0)(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(acorn@8.19.0)(confbox@0.3.2)(dotenv@17.4.2)(esbuild@0.28.2)(giget@3.3.1)(jiti@2.7.0)(lightningcss@1.33.0)(mlly@1.8.2)(nuxt-nightly@5.0.0-2611222336-0ed8910(f62b314430b7651a13273480d5b0e05f))(oxc-parser@0.160.0)(rollup@4.70.2)(vue@3.5.47(typescript@6.0.3))'
