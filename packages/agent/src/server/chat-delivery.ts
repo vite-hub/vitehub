@@ -100,7 +100,7 @@ export async function collectAgentOutput(
   let unphasedText = ""
   for await (const event of streamAgentOutputToEvents(result)) {
     onProgress?.(event)
-    if (event.type === "text-delta") {
+    if (event.type === "text-delta" && (event.role ?? "assistant") === "assistant") {
       if (event.phase === undefined) {
         if (!explicitPhaseSeen) unphasedText += event.text
       } else {
@@ -400,7 +400,7 @@ export function streamAgentOutputToChatText(result: Promise<unknown>, onToolResu
             toolName: event.name,
           })
         }
-        if (event.type === "text-delta") {
+        if (event.type === "text-delta" && (event.role ?? "assistant") === "assistant") {
           collected += event.text
           yield event.text
         }
@@ -454,7 +454,7 @@ export function streamAgentOutputToChatReplies(
           })
         }
         if (event.type === "error") throw agentDiagnostics.AGENT_R0786({ message: event.error })
-        if (event.type !== "text-delta" || !event.text) continue
+        if (event.type !== "text-delta" || !event.text || ("role" in event && (event.role ?? "assistant") !== "assistant")) continue
         if (event.phase === undefined) {
           if (!explicitPhaseSeen) unphasedText.push(event.text)
           continue

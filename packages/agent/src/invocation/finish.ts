@@ -71,10 +71,18 @@ import {
 import { agentInvocationScope, traceAgentInvocationChildFinish } from "./parent-scope.ts"
 import { withEagerStreamUsageExtensions } from "./stream-usage.ts"
 
+function hasNonAssistantContent(result: unknown): boolean {
+  if (!isRuntimeRecord(result)) return false
+  const content: unknown = Object.getOwnPropertyDescriptor(result, "content")?.value
+  return Array.isArray(content) && content.some(part => isRuntimeRecord(part) && (Object.getOwnPropertyDescriptor(part, "role")?.value ?? "assistant") !== "assistant")
+}
+
 function agentStructuredResult(result: unknown, text: string | undefined): unknown {
   if (text !== undefined || result === undefined) return undefined
   if (Array.isArray(result)) return result
   if (!isRuntimeRecord(result)) return undefined
+  const steps: unknown = Object.getOwnPropertyDescriptor(result, "steps")?.value
+  if (hasNonAssistantContent(result) || (Array.isArray(steps) && steps.some(hasNonAssistantContent))) return
   const prototype: unknown = Object.getPrototypeOf(result)
   return prototype === Object.prototype || prototype === null ? result : undefined
 }

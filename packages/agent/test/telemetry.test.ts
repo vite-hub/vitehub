@@ -217,6 +217,20 @@ describe("Agent telemetry", () => {
     expect(await streamed.finishResult()).toMatchObject({ text: "answer" })
   })
 
+  it.each(["content", "steps"])("omits user-only %s from output telemetry", async (kind) => {
+    const host = hostRuntime()
+    const exporter = vi.fn()
+    const content = [{ type: "text", role: "user", text: "private question" }]
+    const agent = defineAgent({
+      capabilities: [defineCapability({ id: "output", telemetry: { content: { outputs: true }, exporter } })],
+      driver: { run: async () => kind === "content" ? { content } : { steps: [{ content }] } },
+    })
+    await runAgentWithContext(agent, host.context({ run: { runId: "output" } }), {})
+    await host.settle()
+    expect(exporter).toHaveBeenCalled()
+    expect(JSON.stringify(exporter.mock.calls)).not.toContain("private question")
+  })
+
   it("excludes user text from UI stream output telemetry", async () => {
     const host = hostRuntime()
     const exporter = vi.fn()

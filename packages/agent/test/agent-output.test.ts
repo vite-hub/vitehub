@@ -1074,17 +1074,32 @@ describe("agent output helpers", () => {
   })
 
   it.each([undefined, "final"])("keeps the assistant fallback after user text with phase %s", async (phase) => {
-    const output = {
+    const output = () => ({
       fullStream: (async function* () {
         yield { phase, role: "user", text: "question", type: "text-delta" }
       })(),
       textStream: (async function* () {
         yield "answer"
       })(),
-    }
+    })
     const events = []
-    for await (const event of streamAgentOutputToEvents(output)) events.push(event)
+    for await (const event of streamAgentOutputToEvents(output())) events.push(event)
     expect(events).toContainEqual({ text: "answer", type: "text-delta" })
+    const { collectAgentOutput, streamAgentOutputToChatText, streamAgentOutputToChatReplies } = await import("../src/server/chat-delivery.ts")
+    async function readReply(stream: AsyncIterable<string>) {
+      const chunks = []
+      for await (const chunk of stream) chunks.push(chunk)
+      return chunks
+    }
+    expect.soft(await collectAgentOutput(output())).toBe("answer")
+    expect.soft(await readReply(streamAgentOutputToChatText(Promise.resolve(output())))).toEqual(["answer"])
+    const replies: Promise<string[]>[] = []
+    await streamAgentOutputToChatReplies(Promise.resolve(output()), {
+      commentary: "hidden",
+      onCommentary: () => {},
+      onFinal: stream => replies.push(readReply(stream)),
+    }).completion
+    expect(await Promise.all(replies)).toEqual([["answer"]])
   })
 
   it("does not fall back to textStream after explicitly hidden phased text", async () => {
