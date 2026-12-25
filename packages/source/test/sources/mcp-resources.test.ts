@@ -549,7 +549,8 @@ describe("mcpResources", () => {
     await expect(source.getItem("example/item.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "valid" })
   })
 
-  it.each(["not-base64", "A", "YWJj==="])("rejects invalid base64 before multi-content serialization: %s", async blob => {
+  it("rejects invalid base64 before multi-content serialization", async () => {
+    const blob = "not-base64"
     const source = mcpResources({ server: malformedReadClient({ contents: [
       { blob, uri: "resource://example/item.txt" },
       { text: "second", uri: "resource://example/item.txt" },

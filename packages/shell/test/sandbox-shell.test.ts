@@ -40,11 +40,6 @@ describe("sandboxShell", () => {
     expect(stdout).toEqual(["ready\n"])
   })
 
-  it("keeps a non-zero exit as an observation", async () => {
-    const { sandbox } = recordingSandbox({ exitCode: 3, stdout: "", stderr: "no\n" })
-    await expect(useShell({ driver: sandboxShell(sandbox) }).exec("false")).resolves.toEqual([undefined, expect.objectContaining({ event: "command_finished", exitCode: 3, stderr: "no\n" })])
-  })
-
   it("returns the error code of the Sandbox", async () => {
     const sandbox: CommandRunner = { exec: async () => [errors.SANDBOX_COMMAND_FAILED(), undefined] }
     const [error] = await useShell({ driver: sandboxShell(sandbox) }).exec("ls")

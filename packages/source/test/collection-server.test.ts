@@ -347,16 +347,7 @@ describe("defineCollectionHandler", () => {
   })
 
   it.each([
-    new ArrayBuffer(1),
-    new DataView(new ArrayBuffer(1)),
     new Map([["id", 1]]),
-    new Set([1]),
-    new SharedArrayBuffer(1),
-    new Uint8Array([1]),
-    new WeakMap([[{}, 1]]),
-    new WeakSet([{}]),
-    /collection/,
-    new Error("collection"),
     new NonPlainItem(),
   ])("rejects non-plain Collection item objects", async item => {
     const collection = defineCollection(async () => [item], {

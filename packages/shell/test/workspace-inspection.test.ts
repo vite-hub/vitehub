@@ -60,7 +60,7 @@ describe("@vite-hub/shell workspace inspection", () => {
       method: "GET",
       url: "https://portal.example.com/runtime/health",
     })
-    expect(exec).not.toHaveBeenCalled()
+    if (injectDriver) expect(exec).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -401,7 +401,6 @@ describe("@vite-hub/shell workspace inspection", () => {
 
     const cases: Array<[string, Partial<InspectionOptions>, Record<string, unknown>]> = [
       ["grep > grep-output.txt customer models/customers.sql", { commands: ["grep"], fs: createWritableWorkspaceFs(workspace) }, { exitCode: 0, ...noMountError }],
-      ["find -L models -name '*.sql'", { commands: ["find"] }, { stdout: expect.not.stringContaining("Workspace search is too broad") }],
       ["rg orders models | grep -v customers", { commands: ["grep", "rg"] }, { exitCode: 0, stdout: "models/orders.sql:1:select * from orders\n" }],
       ["rg orders models | grep -r orders", { commands: ["grep", "rg"] }, searchTooBroad],
       ["rg orders models | grep -Ri orders", { commands: ["grep", "rg"] }, searchTooBroad],

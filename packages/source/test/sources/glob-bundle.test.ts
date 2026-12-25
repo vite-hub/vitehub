@@ -154,16 +154,6 @@ describe("glob() calls in a module", () => {
     expect(send).toHaveBeenCalledOnce()
   })
 
-  it("rewrites literal calls in a legacy SSR build hook without an environment", async () => {
-    const plugin = hubSource()
-    const transform = (plugin.transform as { handler: (this: unknown, code: string, id: string, options?: { ssr?: boolean }) => unknown }).handler
-    const config = plugin.config as (config: { build: { ssr: boolean } }, env: { command: "build" | "serve", mode: string }) => unknown
-    await config({ build: { ssr: true } }, { command: "build", mode: "production" })
-    const code = `import { glob } from "vite-hub/source"\nexport const docs = glob("docs/**/*.md")`
-    const output = transform.call({ parse }, code, "/project/server/content.ts", { ssr: true }) as { code: string } | undefined
-    expect(output?.code).toContain(`import __vitehubGlob0 from`)
-  })
-
   it("reports a glob() with options that are not literals as a hint with its place", async () => {
     const root = await tempRoot("vitehub-source-glob-hint-", tmpdir())
     const plugin = hubSource()

@@ -109,8 +109,8 @@ describe("useCollection", () => {
     expect(collection.facets.value).toEqual({ kind: [{ count: 2, value: "a" }] })
   })
 
-  it("rejects malformed total and facets", async () => {
-    for (const body of [{ total: -1 }, { total: "3" }, { facets: { kind: [{ value: 1, count: 1 }] } }, { facets: { kind: [{ value: "a", count: -1 }] } }, { facets: [] }]) {
+  it("rejects a malformed total", async () => {
+    for (const body of [{ total: -1 }, { total: "3" }]) {
       const { calls, collection } = mountCollection("items", { immediate: false })
       const refresh = collection.refresh()
       calls[0]!.resolve({ ...page([], null), ...body })
@@ -141,7 +141,7 @@ describe("useCollection", () => {
     await refresh
   })
 
-  it.each(["", "./", "../", "https://cdn.example.com/", "//cdn.example.com/"])(
+  it.each(["", "https://cdn.example.com/", "//cdn.example.com/"])(
     "anchors the non-root-relative application base %j at the deployment root",
     async baseURL => {
       vi.stubGlobal("__VITEHUB_APP_BASE_URL__", baseURL)

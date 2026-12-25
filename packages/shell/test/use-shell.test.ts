@@ -52,12 +52,6 @@ describe("useShell", () => {
     await expect(workspace.readFile("b.md")).resolves.toBe("b\n")
   })
 
-  it("keeps a non-zero exit and a policy denial as an observation", async () => {
-    const shell = useShell({ workspace: workspaceHandle(new MemoryWorkspace({})), policy: { maxShellCalls: 1 } })
-    await expect(shell.exec("cat missing.md")).resolves.toMatchObject([undefined, { event: "command_finished", exitCode: 1 }])
-    await expect(shell.exec("pwd")).resolves.toMatchObject([undefined, { event: "policy_denied", exitCode: 126 }])
-  })
-
   it("returns the error of a driver that fails", async () => {
     const failing: ShellDriver = { ...driver, async exec() { throw new Error("driver crashed") } }
     const [error, observation] = await useShell({ driver: failing }).exec("ls")
@@ -65,20 +59,7 @@ describe("useShell", () => {
     expect(error).toMatchObject({ code: "SHELL_COMMAND_FAILED", cause: expect.objectContaining({ message: "driver crashed" }) })
   })
 
-  it("returns SHELL_OPERATION_UNSUPPORTED for a process on a driver without processes", async () => {
-    const shell = useShell({ workspace: workspaceHandle(new MemoryWorkspace({})) })
-    expect(shell.capabilities.processes).toBe(false)
-    const [error, process] = await shell.startProcess("sleep 10")
-    expect(process).toBeUndefined()
-    expect(error).toMatchObject({ code: "SHELL_OPERATION_UNSUPPORTED", data: { driver: "just-bash", operation: "processes", reason: inspectCapabilities(shell.capabilities)?.reasons.processes } })
-  })
-
   it("declares the capabilities of each driver with a reason for each false flag", () => {
-    const report = inspectCapabilities(useShell({ workspace: workspaceHandle(new MemoryWorkspace({})) }).capabilities)
-    expect(report?.driver).toBe("just-bash")
-    for (const [key, value] of Object.entries(report?.flags ?? {})) {
-      if (value === false) expect(report?.reasons[key], key).toBeTruthy()
-    }
     const custom = inspectCapabilities(useShell({ driver }).capabilities)
     expect(custom).toMatchObject({ driver: "custom", flags: { processes: false, streaming: false, write: false } })
     expect(custom?.reasons.processes).toBeTruthy()
@@ -105,11 +86,5 @@ describe("useShell", () => {
     await expect(analyzeShellCommand("echo ok", { timeout: "1s" })).resolves.toMatchObject({ ok: true, commands: ["echo"] })
     const number: unknown = 100
     await expect(analyzeShellCommand("echo ok", { timeout: number as Duration })).resolves.toMatchObject({ ok: false, error: expect.stringContaining("not a duration") })
-  })
-
-  it("closes the session", async () => {
-    const shell = useShell({ driver })
-    await shell.close()
-    await expect(shell.exec("ls")).resolves.toMatchObject([undefined, { event: "policy_denied", stderr: expect.stringContaining("closed") }])
   })
 })

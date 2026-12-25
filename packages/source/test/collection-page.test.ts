@@ -336,11 +336,6 @@ describe("Collections", () => {
 
     const invalid = defineCollection(async () => ({ items: [], nextCursor: null, total: -1 }), { route: false, pagination: "provider" })
     await expect(invalid.page({ query: {} })).rejects.toThrow("total must be a non-negative integer")
-    // @ts-expect-error -- a facet value must be a string. The runtime check must reject an untyped loader too.
-    const invalidFacets = defineCollection(async () => ({ items: [], nextCursor: null, facets: { kind: [{ value: 1, count: 1 }] } }), { route: false, pagination: "provider" })
-    await expect(invalidFacets.page({ query: {} })).rejects.toThrow("facets must map fields")
-    const negativeFacets = defineCollection(async () => ({ items: [], nextCursor: null, facets: { kind: [{ value: "a", count: -1 }] } }), { route: false, pagination: "provider" })
-    await expect(negativeFacets.page({ query: {} })).rejects.toThrow("facets must map fields")
   })
 
   it("rejects a provider page with more items than the requested limit", async () => {

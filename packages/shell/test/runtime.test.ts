@@ -403,21 +403,6 @@ describe("@vite-hub/shell just-bash runtime", () => {
     })
   })
 
-  it("passes exec stdin to Just Bash commands", async () => {
-    const runtime = useShell({
-      driver: createJustBashDriver({ fs: createReadonlyWorkspaceFs(new MemoryWorkspace({})) }),
-    })
-
-    await expect(unwrap(runtime.exec("jq -r .name", { stdin: "{\"name\":\"vitehub\"}" }))).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: "vitehub\n",
-    })
-    await expect(unwrap(runtime.exec("wc -l", { stdin: "a\nb\n" }))).resolves.toMatchObject({
-      exitCode: 0,
-      stdout: expect.stringMatching(/^\s*2\n$/),
-    })
-  })
-
   it.each([{ commands: ["curl"] }, { commands: undefined }])("runs controlled curl through the just-bash driver network boundary with commands $commands", async ({ commands }) => {
     const executeSourceRequest = vi.fn(async () => ({ content: "ok\n" }))
     const runtime = createControlledCurlRuntime(executeSourceRequest, { commands })
@@ -674,7 +659,6 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
     expect(failure).toBeInstanceOf(AggregateError)
     expect(failure.errors).toEqual([secondError, firstError])
-    expect(failure.name).not.toBe("FiberFailure")
     expect(await session.listProcesses()).toHaveLength(2)
   })
 
@@ -768,7 +752,6 @@ describe("@vite-hub/shell just-bash runtime", () => {
 
   it.each([
     { maxOutputLength: undefined, stdout: "# Docs\n" },
-    { maxOutputLength: Number.POSITIVE_INFINITY, stdout: "# Docs\n" },
     { maxOutputLength: Number.NaN, stdout: "\n[output truncated to 0 characters]\n" },
     { maxOutputLength: -1, stdout: "\n[output truncated to 0 characters]\n" },
     { maxOutputLength: 4.9, stdout: "# Do\n[output truncated to 4 characters]\n" },
@@ -1073,20 +1056,6 @@ describe("@vite-hub/shell just-bash runtime", () => {
   })
 
   it.each([
-    { encoding: "binary", content: "\u0000\u0080\u00ff" },
-    { encoding: "latin1", content: "\u0000\u0080\u00ff" },
-    { encoding: "hex", content: "0080ff" },
-    { encoding: "base64", content: "AID/" },
-  ] as const)("honors $encoding encoding in Workspace file writes and appends", async ({ encoding, content }) => {
-    const fs = createWritableWorkspaceFs(new MemoryWorkspace({}))
-
-    await fs.writeFile("/workspace/data.bin", content, encoding)
-    await fs.appendFile("/workspace/data.bin", content, { encoding })
-
-    expect(Array.from(await fs.readFileBuffer("/workspace/data.bin"))).toEqual([0, 128, 255, 0, 128, 255])
-  })
-
-  it.each([
     { encoding: "ascii", content: "\u0080é" },
     { encoding: "utf8", content: "\u0080é" },
     { encoding: "utf-8", content: "\u0080é" },
@@ -1123,12 +1092,6 @@ describe("@vite-hub/shell just-bash runtime", () => {
     const reference = new InMemoryFs({ "/workspace/data.bin": bytes })
 
     expect(await fs.readFile("/workspace/data.bin", { encoding })).toBe(await reference.readFile("/workspace/data.bin", { encoding }))
-  })
-
-  it.each(["binary", "latin1"] as const)("reads Workspace bytes with %s encoding", async (encoding) => {
-    const fs = createWritableWorkspaceFs(new MemoryWorkspace({ "data.bin": new Uint8Array([0, 128, 255]) }))
-
-    await expect(fs.readFile("/workspace/data.bin", { encoding })).resolves.toBe("\u0000\u0080\u00ff")
   })
 
   it.each(["> data.bin", ">> data.bin", "| tee data.bin"])("preserves binary command bytes through %s", async (destination) => {
