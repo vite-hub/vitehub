@@ -182,7 +182,9 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=https://app.example.com/_vitehub/otlp
 export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $VITEHUB_OTLP_INGEST_TOKEN"
 ```
 
-For the AI SDK, turn on `experimental_telemetry: { isEnabled: true }` on each call and start the OpenTelemetry Node SDK with the `@opentelemetry/exporter-trace-otlp-http` exporter. It reads the same variables and sends JSON. The `http/json` protocol is required because the route does not read protobuf. Other GenAI exporters work the same way.
+For AI SDK 7, start the OpenTelemetry Node SDK with the `@opentelemetry/exporter-trace-otlp-http` exporter. It reads the same `OTEL_*` variables and sends the JSON that the route requires.
+
+Install `@ai-sdk/otel` so the AI SDK produces spans. Import `OpenTelemetry` from `@ai-sdk/otel` and `registerTelemetry` from `ai`. Call `registerTelemetry(new OpenTelemetry())` once at startup before the first AI SDK call.
 
 Ingest drops prompts and tool arguments unless `content` keeps them. Set only the [categories](/docs/agents/capabilities/otlp) you can store:
 
