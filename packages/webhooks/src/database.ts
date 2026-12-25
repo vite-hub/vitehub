@@ -270,7 +270,8 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
 
 /**
  * Deliveries in a Drizzle SQLite Database. Pass a function when the Database connects per request, as D1 does on
- * Cloudflare.
+ * Cloudflare. A delivery is claimed only at or after its due time, so a sent or dead delivery is never due after its
+ * last change. `prune` uses this to find old ones through the `(state, due_at)` index.
  */
 export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => WebhooksDatabase)): WebhookDeliveryStore {
   const db = typeof database === "function" ? database : () => database
@@ -406,19 +407,23 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     due: (id, now) => updatePending(id, "flush a delivery", { dueAt: now, updatedAt: now }),
     cancel: (id, now) => updatePending(id, "cancel a delivery", { state: "cancelled", updatedAt: now }),
     prune: ({ sentBefore, deadBefore, limit }) => guarded("prune old deliveries", async () => {
-      const finished = or(
-        sentBefore === null ? undefined : and(inArray(t.state, ["sent", "cancelled"]), lt(t.updatedAt, sentBefore)),
-        deadBefore === null ? undefined : and(eq(t.state, "dead"), lt(t.updatedAt, deadBefore)),
-      )
-      if (!finished) return 0
+      const claimedBefore = (state: "sent" | "dead", before: number | null) => before === null ? undefined : and(eq(t.state, state), lt(t.dueAt, before), lt(t.updatedAt, before))
+      const sent = claimedBefore("sent", sentBefore)
+      const dead = claimedBefore("dead", deadBefore)
+      if (!sent && !dead) return 0
       const connection = db()
-      const keepResult = sql`${t.state} = 'sent' AND ${t.key} IS NOT NULL AND ${t.webhook} LIKE '@%'`
-      const expired = and(finished, ne(t.body, expiredBody))
+      const keepResult = sql`${t.key} IS NOT NULL AND ${t.webhook} LIKE '@%'`
+      const live = ne(t.body, expiredBody)
       const retained = sentBefore === null ? [] : await connection.update(t).set({ body: expiredBody }).where(inArray(t.id,
-        connection.select({ id: t.id }).from(t).where(and(expired, keepResult)).limit(limit),
+        connection.select({ id: t.id }).from(t).where(and(sent, live, keepResult)).limit(limit),
       )).returning({ id: t.id })
       if (retained.length === limit) return limit
-      const old = connection.select({ id: t.id }).from(t).where(and(expired, not(keepResult))).limit(limit - retained.length)
+      const finished = or(
+        sent && and(sent, not(keepResult)),
+        sentBefore === null ? undefined : and(eq(t.state, "cancelled"), lt(t.updatedAt, sentBefore)),
+        dead,
+      )
+      const old = connection.select({ id: t.id }).from(t).where(and(finished, live)).limit(limit - retained.length)
       const rows = await connection.delete(t).where(inArray(t.id, old)).returning({ id: t.id })
       return retained.length + rows.length
     }),
