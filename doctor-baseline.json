@@ -19153,12 +19153,6 @@
     {
       "code": "TS0008",
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/ui/registry/agent-session/AgentSession.vue",
-      "fingerprint": "12de7f85201314e5c8af03bb49ec177aa9b0d61f966897a712db3b69100f77c9"
-    },
-    {
-      "code": "TS0008",
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/ui/registry/agent-session/AgentSessionWorkGroup.vue",
       "fingerprint": "72087ea5f2591e48a80c261fadef8000b5ba7eb08aceff7234d67b373cfa9b3b"
     },

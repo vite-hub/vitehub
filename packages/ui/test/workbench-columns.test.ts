@@ -256,6 +256,17 @@ it("narrow: collapses the columns to one tab strip and restores them when it wid
   expect(body("diff")).toBe(diff);
 });
 
+it("keeps a partial layout intact when synchronizing a controlled column", async () => {
+  const saved = JSON.stringify({ columns: [{ tabs: ["preview", "doc"], active: "preview" }] });
+  localStorage.setItem("controlled", saved);
+  const wrapper = mountColumns({ storageKey: "controlled", surface: "doc" });
+  await wrapper.setProps({ surfaces: [...surfaces] });
+  await settle();
+  expect(wrapper.get('[data-slot="workbench-column-header"] [aria-selected="true"]').text()).toBe("Doc");
+  expect(localStorage.getItem("controlled")).toBe(saved);
+  wrapper.unmount();
+});
+
 it("persistence: restores columns and the panel from storageKey", async () => {
   const first = mountColumns({ storageKey: "columns" });
   first.vm.putSurface("diff", { kind: "split" });
