@@ -22,6 +22,7 @@ function open(client: KVSqlClient) {
 async function prefixStatements(client: KVSqlClient) {
   const { driver, statements } = open(client)
   await driver.setItems!([...rare, "rare.3"].map(key => ({ key, value: "1" })), {})
+  if (client.dialect === "sqlite") await driver.getKeys("rare-", {})
   statements.length = 0
   expect((await driver.listKeys({ limit: 100, prefix: "rare-" })).keys).toEqual(rare)
   expect(await driver.getKeys("rare-", {})).toEqual(rare)
@@ -29,6 +30,17 @@ async function prefixStatements(client: KVSqlClient) {
   expect(await driver.getKeys("rare", {})).toEqual(["rare.3"])
   return statements.slice(0, 3)
 }
+
+it("keeps unrelated keys when listing and clearing a UTF-16LE SQLite prefix", async () => {
+  const libsql = createClient({ url: ":memory:" })
+  onTestFinished(() => libsql.close())
+  await libsql.execute("pragma encoding = 'UTF-16le'")
+  const { driver } = open({ dialect: "sqlite", query: async (sql, args) => (await libsql.execute({ sql, args })).rows })
+  await driver.setItems!([{ key: "ax", value: "1" }, { key: "šx", value: "2" }], {})
+  expect((await driver.listKeys({ limit: 10, prefix: "a" })).keys).toEqual(["ax"])
+  await driver.clear!("a", {})
+  expect(await driver.getKeys("", {})).toEqual(["šx"])
+})
 
 it("reads only the rows of a prefix without a trailing colon on SQLite", async () => {
   const libsql = createClient({ url: ":memory:" })

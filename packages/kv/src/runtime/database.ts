@@ -161,6 +161,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   let sweptAt = 0
   let sweeping = false
   let sweepFailing = false
+  let sqliteUtf8: boolean | undefined
   let keyOrder = `"key"`
 
   /**
@@ -253,8 +254,13 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   }
 
   async function prefixFilter(prefix: string | undefined, after?: string): Promise<[string, KVSqlParam[]]> {
-    const postgresql = (await ready()).dialect === "postgresql"
+    const client = await ready()
+    const postgresql = client.dialect === "postgresql"
     if (!prefix) return ["", []]
+    if (!postgresql) {
+      sqliteUtf8 ??= (await client.query("select length(cast('a' as blob)) as bytes", []))[0]?.bytes === 1
+      if (!sqliteUtf8) return [` and substr("key", 1, ?) = ?`, [[...prefix].length, prefix]]
+    }
     const column = postgresql ? `"key" collate "C"` : `"key"`
     const end = prefixEnd(prefix)
     const upper: [string, KVSqlParam[]] = end === undefined ? ["", []] : [` and ${column} < ?`, [end]]
