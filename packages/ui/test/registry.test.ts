@@ -82,7 +82,7 @@ describe("@vitehub registry", () => {
     expect(dependenciesOf("mixed", ['import "@vite-hub/ui/motion"; import("@vite-hub/ui/diffs");'], {}).packages).toEqual([ui]);
     expect(item("markdown")?.registryDependencies).toEqual(["@vitehub/code-block", "@vitehub/core"]);
     expect(item("markdown")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`, ui]);
-    expect(item("markdown-editor")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/markdown"]);
+    expect(item("markdown-editor")?.registryDependencies).toEqual(["@vitehub/button", "@vitehub/core", "@vitehub/markdown"]);
     expect(item("markdown-editor")?.dependencies).toEqual(expect.arrayContaining(["@tiptap/vue-3", "@floating-ui/dom", ui]));
     expect(item("trace")?.registryDependencies).toEqual(["@vitehub/core"]);
     expect(item("trace")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`]);

@@ -1,7 +1,7 @@
 import { createEnvBridge } from "@vite-hub/env/bridge"
 import { createDatabaseEnvStore, envSqlRunner } from "@vite-hub/env/database"
 import type { EnvStoreRotation } from "@vite-hub/env/database"
-import { sql } from "drizzle-orm"
+import * as drizzle from "drizzle-orm"
 import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -10,6 +10,8 @@ import { resolveActivityRetention, type ResolvedActivityRetention } from "./inte
 import type { EnvAccessStore, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
 import type { EnvStoreDatabase } from "@vite-hub/env/database"
 import type { ConnectionActivityRetention, ConnectionApproval, ConnectionApprovalPage, ConnectionApprovalStatus } from "./types.ts"
+
+const sql = drizzle.sql
 
 export interface ConnectionState {
   chatgpt?: { clientId: string, expiresAt?: number }
@@ -176,11 +178,10 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   const envStore = createDatabaseEnvStore({ db: options.db, encryptionKeys: options.encryptionKeys, namespace: "connections" })
   const retention = resolveActivityRetention(options.activityRetention)
   let activityIndexes: Promise<void> | undefined
-  const createActivityIndexes = async () => {
-    await db.run(sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_sequence ON vitehub_env_activity (namespace, sequence) WHERE namespace = 'connections'`)
-    if (db.postgres) return
-    await db.run(sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_time ON vitehub_env_activity (namespace, json_extract(payload, '$.timestamp')) WHERE namespace = 'connections' AND json_valid(payload)`)
-  }
+  const createActivityIndexes = () => db.define(
+    sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_sequence ON vitehub_env_activity (namespace, sequence) WHERE namespace = 'connections'`,
+    ...db.postgres ? [] : [sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_time ON vitehub_env_activity (namespace, json_extract(payload, '$.timestamp')) WHERE namespace = 'connections' AND json_valid(payload)`],
+  )
   async function pruneActivity(limits: ResolvedActivityRetention): Promise<void> {
     await (activityIndexes ??= createActivityIndexes().catch((error: unknown) => {
       activityIndexes = undefined
@@ -214,14 +215,15 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   let ready: Promise<void> | undefined
   const initialize = () =>
     (ready ??= (async () => {
-      const define = db.postgres ? db.define : db.run
       const integer = sql.raw(db.postgres ? "BIGINT" : "INTEGER")
       const sequence = sql.raw(db.postgres ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT")
-      await define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_state (name TEXT PRIMARY KEY, status TEXT NOT NULL, account_id TEXT, account_email TEXT, scopes TEXT NOT NULL, connected_at TEXT, refreshed_at TEXT, updated_at TEXT NOT NULL, chatgpt TEXT)`)
-      await define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_authorizations (state TEXT PRIMARY KEY, name TEXT NOT NULL, actor TEXT NOT NULL, verifier TEXT NOT NULL, redirect_uri TEXT NOT NULL, expires_at ${integer} NOT NULL, chatgpt TEXT, client TEXT, url TEXT)`)
-      await define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_approvals (sequence ${sequence}, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, input TEXT NOT NULL, status TEXT NOT NULL, trace_id TEXT, invocation_id TEXT, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, error TEXT, execution_expires_at TEXT)`)
-      await define(sql`CREATE TABLE IF NOT EXISTS vitehub_connection_refresh_leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, revision TEXT NOT NULL, expires_at ${integer} NOT NULL)`)
-      await define(sql`CREATE INDEX IF NOT EXISTS vitehub_connection_approvals_status ON vitehub_connection_approvals (status, sequence)`)
+      await db.define(
+        sql`CREATE TABLE IF NOT EXISTS vitehub_connection_state (name TEXT PRIMARY KEY, status TEXT NOT NULL, account_id TEXT, account_email TEXT, scopes TEXT NOT NULL, connected_at TEXT, refreshed_at TEXT, updated_at TEXT NOT NULL, chatgpt TEXT)`,
+        sql`CREATE TABLE IF NOT EXISTS vitehub_connection_authorizations (state TEXT PRIMARY KEY, name TEXT NOT NULL, actor TEXT NOT NULL, verifier TEXT NOT NULL, redirect_uri TEXT NOT NULL, expires_at ${integer} NOT NULL, chatgpt TEXT, client TEXT, url TEXT)`,
+        sql`CREATE TABLE IF NOT EXISTS vitehub_connection_approvals (sequence ${sequence}, id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, input TEXT NOT NULL, status TEXT NOT NULL, trace_id TEXT, invocation_id TEXT, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT, error TEXT, execution_expires_at TEXT)`,
+        sql`CREATE TABLE IF NOT EXISTS vitehub_connection_refresh_leases (name TEXT PRIMARY KEY, owner TEXT NOT NULL, revision TEXT NOT NULL, expires_at ${integer} NOT NULL)`,
+        sql`CREATE INDEX IF NOT EXISTS vitehub_connection_approvals_status ON vitehub_connection_approvals (status, sequence)`,
+      )
     })().catch((error: unknown) => {
       ready = undefined
       throw error

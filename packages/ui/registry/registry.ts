@@ -22,6 +22,7 @@ export interface RegistryItem {
   name: string;
   type: string;
   dependencies?: string[];
+  portDependencies?: Partial<Record<Port, string[]>>;
   registryDependencies?: string[];
   files?: RegistryFile[];
   cssVars?: Partial<CssVars>;
@@ -70,7 +71,7 @@ export type Framework = keyof typeof frameworks;
 export type Port = Exclude<Framework, "vue">;
 export const ports: readonly Port[] = ["react", "svelte"];
 
-const vueOnly = /(?:^|[/@])vue(?:$|[/-])|\.vue$|^@vite-hub\/ui\/headless$/;
+const vueOnly = /(?:^|[/@-])vue(?:$|[/-])|\.vue$|^@vite-hub\/ui\/headless$/;
 const sharedTypes = new Set(["registry:base", "registry:theme", "registry:file"]);
 
 export const unfinishedPorts = new Set(["comments"]);
@@ -127,7 +128,7 @@ export function importsOf(content: string): string[] {
 
 const selfName = "@vite-hub/ui";
 const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`, `${selfName}/message-parts`]);
-const coreImports = new Set([`${selfName}/comments/core`, `${selfName}/diffs/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
+const coreImports = new Set([`${selfName}/comments/core`, `${selfName}/diffs/core`, `${selfName}/editor/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
 const uiRanges = ["^0.6.1", ">=0.6.2 <1.0.0", ">0.17.1 <1.0.0"];
 const rangeThatFitsNextToCoreEntries = ">=0.6.1 <1.0.0";
 
@@ -231,9 +232,11 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
     if (twice) throw invariantError(`The ${framework} item "${item.name}" has two files that install to "${twice.path}". Rename one.`);
     const derived = dependenciesOf(item.name, files.filter((file) => !file.target).map((file) => file.content ?? ""), versions, frameworks[framework].implicit);
     const registryDependencies = [...new Set([...(item.registryDependencies ?? []), ...derived.registry])];
-    const dependencies = [...new Set([...(item.dependencies ?? []), ...derived.packages])];
+    const explicit = port ? [...(item.dependencies ?? []).filter((name) => !vueOnly.test(name)), ...(item.portDependencies?.[port] ?? [])] : (item.dependencies ?? []);
+    const dependencies = [...new Set([...explicit, ...derived.packages])];
+    const { portDependencies: _portDependencies, ...published } = item;
     items.push({
-      ...item,
+      ...published,
       ...(dependencies.length ? { dependencies } : {}),
       ...(registryDependencies.length ? { registryDependencies } : {}),
       ...(item.type === "registry:theme" ? { cssVars: tokensToCssVars(tokens) } : {}),
