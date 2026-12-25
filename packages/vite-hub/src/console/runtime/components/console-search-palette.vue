@@ -26,7 +26,7 @@ import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDet
 import type { ConsoleNavigation } from "../client/sections"
 import { recentTimestamp } from "../client/format"
 import { useConsoleToast } from "../client/toast"
-import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route"
+import { encodeAgentRouteParam, resolveConsoleRouteName, routableAgentName } from "../console-route"
 import { parseConsoleSectionContent } from "../definitions"
 import { consoleOverviewShortcut, consoleSectionDetails, consoleSectionPageRouteName, consoleSectionRouteName, consoleSectionShortcut, groupConsoleSections } from "../sections"
 import ConsoleState from "./console-state.vue";
@@ -165,7 +165,6 @@ const sessionItems = computed<ConsoleCommand[]>(() =>
     ? []
     : sessionSearch.items.value.map((item) => ({
         description: itemDescription(item),
-        disabled: !item.agentName,
         icon: "i-lucide-message-square-text",
         label: item.excerpt || (item.agentName ? `${item.agentName} session` : "Agent Invocation"),
         onSelect: () => selectSession(item),
@@ -699,13 +698,13 @@ async function selectKVKey(item: ConsoleKVSearchItem): Promise<void> {
 }
 
 async function selectSession(item: ConsoleSearchItem): Promise<void> {
-  if (!item.agentName) return;
+  const agent = routableAgentName(item.agentName);
   open.value = false;
   emit("selectSession");
-  await router.push({
+  await router.push(agent ? {
     name: resolveConsoleRouteName(route.name, "vitehub-console-invocation"),
-    params: { agent: encodeAgentRouteParam(item.agentName), invocation: item.id },
-  });
+    params: { agent: encodeAgentRouteParam(agent), invocation: item.id },
+  } : { name: resolveConsoleRouteName(route.name, "vitehub-console-agents"), query: { invocation: item.id } });
 }
 
 watch(searchTerm, (value) => {

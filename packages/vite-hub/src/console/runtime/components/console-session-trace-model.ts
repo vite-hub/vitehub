@@ -152,6 +152,7 @@ export function invocationSpanStatus(
 export function invocationOutcomeTimestamp(
   status: "cancelled" | "completed" | "failed" | "pending" | "running",
   timestamps: {
+    origin?: string;
     cancelledAt?: string;
     completedAt?: string;
     failedAt?: string;
@@ -160,6 +161,7 @@ export function invocationOutcomeTimestamp(
 ): string | undefined {
   if (status === "cancelled") return timestamps.cancelledAt ?? timestamps.updatedAt;
   if (status === "completed") return timestamps.completedAt ?? timestamps.updatedAt;
+  if (status === "failed" && timestamps.origin === "otlp" && timestamps.completedAt) return timestamps.completedAt;
   if (status === "failed") return timestamps.failedAt ?? timestamps.updatedAt;
   return timestamps.updatedAt;
 }

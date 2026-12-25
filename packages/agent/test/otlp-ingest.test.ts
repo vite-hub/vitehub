@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
+import { applyAgentInvocationStoreUpdate } from "../src/invocations.ts"
 import { ingestOtlpTraces } from "../src/index.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
+import { agentTraceSummary } from "../src/traces.ts"
+import { agentUsageRow, invocationUsage } from "../src/usage.ts"
 
 const capture = readFileSync(new URL("./fixtures/otlp/claude-code.jsonl", import.meta.url), "utf8").split("\n").filter(Boolean)
 const traceId = "0af7651916cd43dd8448eb211c80319c"
@@ -74,6 +77,11 @@ describe("ingestOtlpTraces", () => {
     const again = await Promise.all(runIds.map(id => readRun(store, id)))
     expect(again.map(record => record.observations.length)).toEqual(counts)
 
+    const split = again.find(record => record.id.startsWith("otlp_94f8f2"))
+    if (!split) throw new Error("Missing split trace")
+    expect(invocationUsage(split)?.calls).toHaveLength(3)
+    expect(invocationUsage(split)?.inputTokens).toBe(59597)
+
     const stored = JSON.stringify(again)
     for (const forbidden of ["user.email", "user.id", "user.account_uuid", "organization.id", "user_prompt", "full_command"]) {
       expect(stored).not.toContain(forbidden)
@@ -83,14 +91,92 @@ describe("ingestOtlpTraces", () => {
   it("merges the time range and a failed root when the child arrives first", async () => {
     const store = createMemoryAgentInvocationStore()
     const root = "00000000000000a1"
-    const child = span({ name: "chat", parent: root, spanId: "00000000000000a2" })
+    const child = span({ end: 6000, name: "chat", parent: root, spanId: "00000000000000a2" })
     expect(await ingestOtlpTraces(store, payload([child]))).toMatchObject({ addedRuns: 1, addedSpans: 1 })
-    const parent = span({ attributes: { "gen_ai.operation.name": "invoke_agent" }, end: 5000, name: "invoke_agent support", spanId: root, start: 500, status: { code: 2 } })
+    const parent = span({ attributes: { "gen_ai.operation.name": "invoke_agent", "gen_ai.conversation.id": "root-session" }, end: 5000, name: "invoke_agent support", spanId: root, start: 500, status: { code: 2 } })
     expect(await ingestOtlpTraces(store, payload([child, parent], { "service.name": "root-service" }))).toMatchObject({ acceptedSpans: 2, addedRuns: 0, addedSpans: 1 })
     const run = await readRun(store, `otlp_${traceId}`)
     expect(run.status).toBe("failed")
     expect(run.agentName).toBe("root-service")
-    expect(Date.parse(run.completedAt!) - Date.parse(run.startedAt!)).toBe(4500)
+    expect(run.threadId).toBe("root-session")
+    expect(Date.parse(run.completedAt!) - Date.parse(run.startedAt!)).toBe(5500)
+    expect(agentTraceSummary(run, []).durationMs).toBe(5500)
+  })
+
+  it("reads legacy model attributes before and after replay", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const batch = payload([span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b2", attributes: { "ai.model.id": "small", "ai.usage.inputTokens": 12, "ai.usage.outputTokens": 5 } })])
+    await ingestOtlpTraces(store, batch)
+    const { cursor: _cursor, ...record } = await readRun(store, `otlp_${traceId}`)
+    for (const event of record.observations) delete event.attributes?.["usage.record"]
+    const legacy = createMemoryAgentInvocationStore()
+    await legacy.create(record)
+    expect(invocationUsage(record)?.totalTokens).toBe(17)
+    await ingestOtlpTraces(legacy, batch)
+    expect(invocationUsage(await readRun(legacy, record.id))).toMatchObject({ totalTokens: 17, calls: [{ model: "small" }] })
+  })
+
+  it.each([true, false])("uses the full trace interval and keeps partial calls with root first: %s", async (rootFirst) => {
+    const store = createMemoryAgentInvocationStore()
+    const root = payload([span({ name: "ai.generateText", spanId: "00000000000000b1", start: 0, end: 5000 })], { "service.name": " writer " })
+    const calls = payload([
+      span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b2", attributes: { "ai.usage.inputTokens": 12, "ai.usage.outputTokens": 5 } }),
+      span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b3", attributes: { "ai.model.id": "small", "ai.usage.inputTokens": 7 } }),
+    ])
+    for (const batch of rootFirst ? [root, calls] : [calls, root]) await ingestOtlpTraces(store, batch)
+    const record = await readRun(store, `otlp_${traceId}`)
+    expect(record.agentName).toBe("writer")
+    expect(record.startedAt).toBe(new Date(1_700_000_000_000).toISOString())
+    expect(record.completedAt).toBe(new Date(1_700_000_005_000).toISOString())
+    const row = agentUsageRow(record)
+    expect(row.incomplete).toBe(true)
+    expect(row.usage?.inputTokens).toBe(19)
+    expect(row.usage?.totalTokens).toBeUndefined()
+    expect(row.usage?.calls?.some(call => call.model === "small")).toBe(true)
+  })
+
+  it.each([true, false])("uses the root name for the pi fallback when root arrives first: %s", async (rootFirst) => {
+    const store = createMemoryAgentInvocationStore()
+    const root = payload([span({ name: "invoke_agent writer", spanId: "00000000000000b1", attributes: { "gen_ai.operation.name": "invoke_agent" } })], { "service.name": " writer " })
+    const child = payload([span({ name: "chat", spanId: "00000000000000b2", attributes: { "gen_ai.operation.name": "chat" } })], { "service.name": "pi" })
+    for (const batch of rootFirst ? [root, child] : [child, root]) await ingestOtlpTraces(store, batch)
+    expect(await readRun(store, `otlp_${traceId}`)).toMatchObject({ agentName: "writer", annotations: { "otlp.harness": "otlp" } })
+  })
+
+  it("fills an unnamed root from a later model export", async () => {
+    const store = createMemoryAgentInvocationStore()
+    await ingestOtlpTraces(store, payload([span({ name: "ai.generateText", spanId: "00000000000000b1" })], {}))
+    await ingestOtlpTraces(store, payload([span({ name: "ai.generateText.doGenerate", spanId: "00000000000000b2", attributes: { "session.id": "later" } })]))
+    expect(await readRun(store, `otlp_${traceId}`)).toMatchObject({ agentName: "demo", threadId: "later" })
+  })
+
+  it.each([true, false])("keeps known usage when a failed root arrives first: %s", async (rootFirst) => {
+    const store = createMemoryAgentInvocationStore()
+    const root = payload([span({ name: "ai.generateText", attributes: { "gen_ai.agent.name": " writer " }, spanId: "00000000000000b1", status: { code: 2 } })])
+    const chat = payload([span({
+      attributes: { "ai.usage.inputTokens": 12, "ai.usage.outputTokens": 5 },
+      name: "ai.generateText.doGenerate",
+      spanId: "00000000000000b2",
+    })])
+    if (rootFirst) await ingestOtlpTraces(store, root)
+    await ingestOtlpTraces(store, chat)
+    const read = async () => agentUsageRow(await readRun(store, `otlp_${traceId}`))
+    expect((await read()).usage?.totalTokens).toBe(17)
+    if (!rootFirst) await ingestOtlpTraces(store, root)
+    await ingestOtlpTraces(store, chat)
+    expect(await read()).toMatchObject({ agentName: "writer", status: "failed", incomplete: true, usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } })
+
+    const legacy = createMemoryAgentInvocationStore()
+    const record = await readRun(store, `otlp_${traceId}`)
+    for (const appendObservation of record.observations) {
+      expect(applyAgentInvocationStoreUpdate(record, { appendObservation, otlpHarness: "ai-sdk", timestamp: appendObservation.timestamp })).toBe(record)
+    }
+    await legacy.create({ ...record, agentName: "demo", annotations: {}, status: "completed", updatedAt: "2099-01-01T00:00:00.000Z" })
+    expect(await ingestOtlpTraces(legacy, root)).toMatchObject({ addedRuns: 0, addedSpans: 0 })
+    const replay = await readRun(legacy, record.id)
+    expect(replay).toMatchObject({ agentName: "writer", annotations: { "otlp.harness": "ai-sdk" }, status: "failed" })
+    expect(replay.completedAt).toBe(record.completedAt)
+    expect(replay.observations).toHaveLength(record.observations.length)
   })
 
   it("normalizes GenAI semantic convention spans", async () => {
@@ -130,6 +216,24 @@ describe("ingestOtlpTraces", () => {
       "gen_ai.usage.output_tokens": 4,
     })
     expect(record.observations.find(item => item.name === "agent.tool.finish")?.attributes).toMatchObject({ "gen_ai.tool.call.id": "call-1", "gen_ai.tool.name": "lookup" })
+    expect(record.annotations).toEqual({ "otlp.harness": "otlp" })
+    expect(invocationUsage(record)).toMatchObject({ cachedInputTokens: 3, calls: [{ model: "gpt-x" }], inputTokens: 10, outputTokens: 4, totalTokens: 14 })
+  })
+
+  it("names the harness from span names and the Agent name", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const harness = async (id: string, name: string, attributes: Record<string, string> = {}) => {
+      await ingestOtlpTraces(store, JSON.stringify(payload([span({ attributes, name, spanId: name === "ai.streamText" ? "00000000000000b2" : "00000000000000b1", traceId: id })], { "service.name": attributes["gen_ai.agent.name"] ?? "demo" })))
+      return (await readRun(store, `otlp_${id}`)).annotations?.["otlp.harness"]
+    }
+    expect(await harness("1".repeat(32), "claude_code.interaction")).toBe("claude-code")
+    expect(await harness("5".repeat(32), "invoke_agent")).toBe("otlp")
+    expect(await harness("5".repeat(32), "ai.streamText")).toBe("ai-sdk")
+    expect(await harness("5".repeat(32), "invoke_agent")).toBe("ai-sdk")
+    expect(await harness("2".repeat(32), "ai.streamText")).toBe("ai-sdk")
+    expect(await harness("2".repeat(32), "invoke_agent")).toBe("ai-sdk")
+    expect(await harness("3".repeat(32), "invoke_agent pi", { "gen_ai.agent.name": "pi", "gen_ai.operation.name": "invoke_agent" })).toBe("pi")
+    expect(await harness("4".repeat(32), "invoke_agent", { "gen_ai.operation.name": "invoke_agent" })).toBe("otlp")
   })
 
   it("normalizes AI SDK spans and keeps unknown spans as other steps", async () => {

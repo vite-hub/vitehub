@@ -6,7 +6,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 
 import * as v from "valibot";
 
 import { useRoute, useRouter } from "vue-router";
-import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
+import { encodeAgentRouteParam, resolveConsoleRouteName, routableAgentName } from "../console-route";
 import { requestConsole, requestConsoleUsage } from "../client/request";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -19,6 +19,7 @@ import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import {
+  consoleUsageAgentOverview,
   consoleUsageCacheHitRate,
   consoleUsageMetricValue,
   consoleUsageModelShare,
@@ -135,7 +136,7 @@ const providerStatusSchema = v.object({
 const usageSummarySchema = v.object({
   available: v.boolean(),
   costSupported: v.boolean(),
-  agents: v.array(v.object({ ...usageTotalsEntries, agent: v.string() })),
+  agents: v.array(v.object({ ...usageTotalsEntries, agent: v.string(), errors: v.optional(v.number()), models: v.optional(v.array(v.string())) })),
   sessions: v.array(usageSessionSchema),
   sessionCount: v.number(),
   runs: v.array(usageRunSchema),
@@ -200,10 +201,10 @@ const summaryWindow = ref<UsageWindow>(window.value);
 const keptSummary = ref(false);
 const loading = ref(true);
 const error = ref<unknown>();
-const agent = computed(() => String(route.query.agent || ""));
+const agent = computed(() => typeof route.query.agent === "string" ? route.query.agent : undefined);
 const selectedAgent = computed({
-  get: () => agent.value ? `agent:${agent.value}` : "all",
-  set: (value: string) => setFilter("agent", value.startsWith("agent:") ? value.slice(6) : ""),
+  get: () => agent.value !== undefined ? `agent:${agent.value}` : "all",
+  set: (value: string) => void router.replace({ query: { ...route.query, agent: value.startsWith("agent:") ? value.slice(6) : undefined } }),
 });
 const status = computed({
   get: () => {
@@ -213,7 +214,7 @@ const status = computed({
   set: (value: string) => setFilter("status", value === "all" ? "" : value),
 });
 const search = computed(() => String(route.query.search || "").trim());
-const activeFilters = computed(() => [agent.value, search.value, status.value !== "all"].filter(Boolean).length);
+const activeFilters = computed(() => [agent.value !== undefined, search.value, status.value !== "all"].filter(Boolean).length);
 const filtered = computed(() => activeFilters.value > 0);
 const narrow = useMediaQuery("(max-width: 64rem)");
 const filtersOpen = ref(false);
@@ -263,7 +264,7 @@ const accounts = computed(() => {
     const current = !previous || status.readiness === "unavailable" || (status.readiness === previous.readiness && status.checkedAt > previous.checkedAt) ? status : previous;
     groups.set(id, { ...current, agents: [...(previous?.agents || []), status.agent] });
   }
-  return [...groups.values()].filter(status => !agent.value || status.agents.includes(agent.value));
+  return [...groups.values()].filter(status => agent.value === undefined || status.agents.includes(agent.value));
 });
 const statusError = ref<string>();
 const runCursor = ref<string>();
@@ -301,6 +302,7 @@ const agentOptions = computed(() => [
     .map((value) => ({ label: value, value: `agent:${value}` })),
 ]);
 function runRoute(run: { id: string; agent: string }) {
+  if (!routableAgentName(run.agent)) return { name: resolveConsoleRouteName(route.name, "vitehub-console-agents"), query: { invocation: run.id } };
   try {
     return { name: resolveConsoleRouteName(route.name, "vitehub-console-invocation"), params: { agent: encodeAgentRouteParam(run.agent), invocation: run.id } };
   } catch { return undefined; }
@@ -359,6 +361,7 @@ const modelSegments = computed(() => breakdownModels.value
   .map((model, index) => ({ color: shareColors[Math.min(index, shareColors.length - 1)]!, key: model.model, label: model.model, value: consoleUsageMetricValue(model, metric.value) }))
   .filter(segment => segment.value > 0));
 const updatedAt = computed(() => summary.value ? formatTimestamp(summary.value.generatedAt) : undefined);
+const agentOverview = computed(() => consoleUsageAgentOverview(summary.value?.agents ?? [], summary.value?.sessions ?? []));
 const agentRows = computed(() => (summary.value?.agents ?? []).map(row => ({ agent: row.agent, count: row.invocations })));
 const breakdownOptions = computed<Array<{ label: string; value: UsageBreakdown }>>(() => [
   { label: "Model", value: "model" },
@@ -395,7 +398,7 @@ const tokenTypeStats = computed(() => {
   ];
 });
 const averageRows = computed(() => [
-  ...(summary.value?.agents ?? []).map(row => ({ ...row, key: `agent:${row.agent}`, kind: "Agent", label: row.agent })),
+  ...(summary.value?.agents ?? []).map(row => ({ ...row, key: `agent:${row.agent}`, kind: "Agent", label: row.agent || "Unknown agent" })),
   ...(summary.value?.models ?? []).map(row => ({ ...row, key: `model:${row.model}`, kind: "Model", label: row.model })),
 ]);
 const tokenSegments = computed(() => summary.value ? consoleUsageTokenSegments(summary.value.totals) : undefined);
@@ -452,7 +455,7 @@ async function loadPage(page: { cursor: string | undefined; previous: Array<stri
       await requestConsoleUsage(props.base, {
         query: {
           window: requestedWindow,
-          ...(agent.value ? { agent: agent.value } : {}),
+          ...(agent.value !== undefined ? { agent: agent.value } : {}),
           ...(status.value !== "all" ? { status: status.value } : {}),
           ...(search.value ? { search: search.value } : {}),
           ...(page.cursor ? { cursor: page.cursor } : {}),
@@ -614,6 +617,35 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                 </ol>
               </section>
 
+              <section v-if="agentOverview.length" class="shrink-0 overflow-x-auto" aria-labelledby="usage-agents-heading">
+                <h2 id="usage-agents-heading" class="mb-3 text-sm font-semibold">Agents</h2>
+                <table class="w-full min-w-2xl table-fixed text-xs" data-slot="agents-overview">
+                  <thead class="text-left text-dimmed">
+                    <tr>
+                      <th class="h-9 w-1/5 px-3 font-medium" scope="col">Agent</th>
+                      <th class="h-9 w-1/4 px-3 font-medium" scope="col">Models</th>
+                      <th class="h-9 px-3 text-right font-medium" scope="col">Sessions</th>
+                      <th class="h-9 px-3 text-right font-medium" scope="col">Input</th>
+                      <th class="h-9 px-3 text-right font-medium" scope="col">Output</th>
+                      <th class="h-9 px-3 text-right font-medium" scope="col">Cached</th>
+                      <th class="h-9 px-3 text-right font-medium" scope="col">Errors</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in agentOverview" :key="row.agent" class="border-t border-default hover:bg-elevated/40">
+                      <td class="px-3 py-2.5 align-top font-medium text-highlighted"><span class="block truncate" :title="row.agent">{{ row.agent || 'Unknown agent' }}</span></td>
+                      <td class="px-3 py-2.5 align-top text-muted"><span class="block truncate" :title="row.models.join(', ')">{{ row.models.length ? row.models.join(', ') : 'Unavailable' }}</span></td>
+                      <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.invocations, row.invocationsAvailable) }}</td>
+                      <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.inputTokens, row.inputTokensAvailable) }}</td>
+                      <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.outputTokens, row.outputTokensAvailable) }}</td>
+                      <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.cachedInputTokens, row.cachedInputTokensAvailable) }}</td>
+                      <td class="px-3 py-2.5 text-right align-top tabular-nums" :class="row.errors ? 'text-error' : 'text-muted'">{{ row.errors }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p v-if="summary.agents.some(row => !row.models)" class="mt-2 text-xs text-muted">Models and errors cover the loaded sessions only.</p>
+              </section>
+
               <section v-if="tokenSegments?.segments.length && summary.totals.totalTokens > 0" aria-label="Tokens by type">
                 <ConsoleUsageShareBar
                   label="Tokens by type"
@@ -639,8 +671,8 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                   <li v-for="(run, index) in summary.expensive" :key="run.id">
                     <span class="usage-ranked__rank">{{ index + 1 }}</span>
                     <span class="usage-ranked__name">
-                      <RouterLink v-if="runRoute(run)" :to="runRoute(run)!" :title="run.id">{{ run.usage?.model || run.agent }}</RouterLink>
-                      <span v-else :title="run.id">{{ run.usage?.model || run.agent }}</span>
+                      <RouterLink v-if="runRoute(run)" :to="runRoute(run)!" :title="run.id">{{ run.usage?.model || run.agent || run.id }}</RouterLink>
+                      <span v-else :title="run.id">{{ run.usage?.model || run.agent || run.id }}</span>
                       <small><time :datetime="run.at" :title="formatDateTime(run.at)">{{ formatTimestamp(run.at) }}</time> · {{ run.agent }}</small>
                     </span>
                     <span class="capitalize">{{ run.status }}</span>
@@ -808,7 +840,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                 </li>
                 <li v-for="row in agentRows" :key="row.agent">
                   <button type="button" :aria-pressed="selectedAgent === `agent:${row.agent}`" @click="selectedAgent = `agent:${row.agent}`">
-                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name" :title="row.agent">{{ row.agent }}</span>
+                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name" :title="row.agent">{{ row.agent || 'Unknown agent' }}</span>
                     <span class="usage-filters__count">{{ keptSummary ? "" : row.count }}</span>
                   </button>
                 </li>
