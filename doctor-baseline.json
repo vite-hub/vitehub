@@ -44923,12 +44923,6 @@
     {
       "code": "VHUB0036",
       "ruleId": "vitehub/prefer-vite-hub-imports",
-      "file": "packages/vite-hub/src/connections/azure.ts",
-      "fingerprint": "ff1b7a35dd52fd84846ca822ce8b5fe3f7d7eca2e2ef1a03666762918d885e92"
-    },
-    {
-      "code": "VHUB0036",
-      "ruleId": "vitehub/prefer-vite-hub-imports",
       "file": "packages/vite-hub/src/connections/bluesky.ts",
       "fingerprint": "244890fc9be487b3964323f119e0612ebd3b33d79fe697e6066e3b3c179172b0"
     },

@@ -31,9 +31,8 @@ interface OidcTokenBinding {
   getToken: () => Promise<string>
 }
 
-function requestBinding<T>(binding: string): T {
-  // SAFETY: Wrangler gives each binding type its shape, and the caller names the type.
-  const value = ownValue(getActiveCloudflareEnv(), binding) as T | undefined
+function requestBinding(binding: string): unknown {
+  const value = ownValue(getActiveCloudflareEnv(), binding)
   if (!value) throw connectionsErrorDiagnostics.CONNECTIONS_FEDERATED_BINDING_MISSING({ binding })
   return value
 }
@@ -81,7 +80,8 @@ export function workerBinding(binding: string, trust: string): FederatedHost {
     identity: `Worker binding ${binding}`,
     revokeAt: `Remove \`${binding}\` from \`federated_credentials\` in the Wrangler config and deploy, or remove the Worker from ${trust}.`,
     connect: async () => {
-      const credentials = requestBinding<FederatedCredentialBinding>(binding)
+      // SAFETY: Wrangler gives a `federated_credentials` binding this shape.
+      const credentials = requestBinding(binding) as FederatedCredentialBinding
       return async (url, init) => await credentials.fetch(new Request(url, init))
     },
   }
@@ -105,9 +105,13 @@ export function workerExchangeOptions(request: typeof fetch, binding: string): O
   return {
     ...options,
     shareExchange: false,
-    token: async () => await requestBinding<OidcTokenBinding>(binding).getToken().catch(() => {
-      throw options.fail(`Cloudflare issued no OIDC token for \`${binding}\`.`)
-    }),
+    token: async () => {
+      // SAFETY: Wrangler gives an `oidc_tokens` binding this shape.
+      const credentials = requestBinding(binding) as OidcTokenBinding
+      return await credentials.getToken().catch(() => {
+        throw options.fail(`Cloudflare issued no OIDC token for \`${binding}\`.`)
+      })
+    },
   }
 }
 
