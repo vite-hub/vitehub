@@ -18,10 +18,6 @@ export type StoredKeys = Omit<WebPushSchema["webPushKeys"]["$inferSelect"], "id"
 
 const keyId = "vapid"
 
-function isPostgresDatabase(db: WebPushDatabase): boolean {
-  return typeof Reflect.get(db, "execute") === "function"
-}
-
 export function isMissingWebPushTable(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth++) {
     // provider-message-match: SQLite, D1 and Postgres error codes do not identify which Web Push table is missing.
@@ -33,8 +29,9 @@ export function isMissingWebPushTable(error: unknown): boolean {
 export function createWebPushStore(connect: () => WebPushDatabase) {
   async function open(): Promise<{ db: WebPushSqliteDatabase, keys: WebPushSchema["webPushKeys"], subscriptions: WebPushSchema["webPushSubscriptions"] }> {
     const connected = connect()
+    const isPostgres = typeof Reflect.get(connected, "execute") === "function"
     // SAFETY: The tables of both dialects have the same columns and query builder methods, so one store serves both.
-    const schema = isPostgresDatabase(connected) ? (await import("./database-postgres.ts")).webPushPostgresSchema as unknown as WebPushSchema : webPushSchema
+    const schema = isPostgres ? (await import("./database-postgres.ts")).webPushPostgresSchema as unknown as WebPushSchema : webPushSchema
     // SAFETY: The Database of a dialect runs the builder calls of the tables of the same dialect.
     return { db: connected as WebPushSqliteDatabase, keys: schema.webPushKeys, subscriptions: schema.webPushSubscriptions }
   }
@@ -52,11 +49,11 @@ export function createWebPushStore(connect: () => WebPushDatabase) {
     async has(endpoint: string, user: string, session: string): Promise<boolean> {
       const { db, subscriptions } = await open()
       const ownSession = or(isNull(subscriptions.session), eq(subscriptions.session, session))
-      return (await db.select({ endpoint: subscriptions.endpoint }).from(subscriptions).where(and(eq(subscriptions.endpoint, endpoint), eq(subscriptions.user, user), ownSession))).length > 0
+      return await db.$count(subscriptions, and(eq(subscriptions.endpoint, endpoint), eq(subscriptions.user, user), ownSession)) > 0
     },
-    async save({ endpoint, ...values }: StoredSubscription): Promise<void> {
+    async save(row: StoredSubscription): Promise<void> {
       const { db, subscriptions } = await open()
-      await db.insert(subscriptions).values({ endpoint, ...values }).onConflictDoUpdate({ target: subscriptions.endpoint, set: values })
+      await db.insert(subscriptions).values(row).onConflictDoUpdate({ target: subscriptions.endpoint, set: row })
     },
     async remove(target: WebPushTarget): Promise<void> {
       const { db, subscriptions } = await open()
@@ -65,6 +62,11 @@ export function createWebPushStore(connect: () => WebPushDatabase) {
     async removeEndpoint(endpoint: string, user: string): Promise<void> {
       const { db, subscriptions } = await open()
       await db.delete(subscriptions).where(and(eq(subscriptions.endpoint, endpoint), eq(subscriptions.user, user)))
+    },
+    async removeUnchanged({ createdAt, endpoint, session, user }: StoredSubscription): Promise<void> {
+      const { db, subscriptions } = await open()
+      const sameSession = session === null ? isNull(subscriptions.session) : eq(subscriptions.session, session)
+      await db.delete(subscriptions).where(and(eq(subscriptions.endpoint, endpoint), eq(subscriptions.user, user), eq(subscriptions.createdAt, createdAt), sameSession))
     },
     async readKeys(): Promise<StoredKeys | undefined> {
       const { db, keys } = await open()
