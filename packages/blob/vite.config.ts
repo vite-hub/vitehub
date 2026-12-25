@@ -19,6 +19,8 @@ const privateEntries = new Set(["./config", "./drivers/vercel-bundled", "./error
 
 const filesSdkProviderPeers = [...new Set(Object.values(filesSdkDriverPeers).flat())].sort();
 
+const namedProviderImport = new RegExp(`^import \\{([^}]+)\\} from "(${filesSdkProviderPeers.join("|")})";$`, "gm");
+
 const vercelOidcTokenReader = fileURLToPath(new URL(
   "get-vercel-oidc-token-with-refresh.js",
   pathToFileURL(createRequire(import.meta.resolve("@vercel/blob")).resolve("@vercel/oidc")),
@@ -46,6 +48,14 @@ export default defineConfig({
       onlyBundle: false,
     },
     plugins: [{
+      name: "blob-provider-sdks-on-load",
+      renderChunk(code, chunk) {
+        if (chunk.isEntry) return null;
+        const loaded = code.replace(namedProviderImport, (_statement, names: string, id: string) =>
+          `const {${names.replaceAll(" as ", ": ")}} = await import("${id}");`);
+        return loaded === code ? null : { code: loaded, map: null };
+      },
+    }, {
       name: "blob-virtual-declarations",
       generateBundle(_options, bundle) {
         const chunk = bundle["virtual.d.ts"]
