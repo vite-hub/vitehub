@@ -13,6 +13,12 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### Node.js
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/queue/vitest.config.ts` | `test.execArgv` | [V8 WebAssembly compilation](https://v8.dev/docs/wasm-compilation-pipeline) | Supported Node.js versions can tier up PGlite without the `jit_page.has_value()` crash in the Cloudflare idempotency tests. |
+
 ### Vite+
 
 | File | Symbol | Upstream | Remove when |
