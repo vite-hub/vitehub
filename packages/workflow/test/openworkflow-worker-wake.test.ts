@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { defineWorkflow, useWorkflow } from "../src/index.ts"
 import { getOpenWorkflowRuntime, resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
-import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
+import { createOpenWorkflowWorker, startOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { unwrap } from "./unwrap.ts"
 
@@ -196,6 +196,20 @@ it("waits for sibling claims when one slot fails", async () => {
   expect(await next).toBe(0)
   expect(claim).toHaveBeenCalledTimes(4)
   await stopWorker(worker)
+})
+
+it("cancels a queued wake when the public worker stops", async () => {
+  freezeWorkerLoop()
+  const worker = await startOpenWorkflowWorker({ signals: false })
+  await settle()
+  const claims = await countClaims()
+  const { wakeWorkers } = await getOpenWorkflowRuntime(config)
+  expect(wakeWorkers.size).toBe(1)
+  for (const wake of wakeWorkers) wake()
+  const stopping = worker.stop()
+  thaw()
+  await stopping
+  expect(claims()).toBe(0)
 })
 
 it("waits in stop() for a run that a wake is still claiming", async () => {

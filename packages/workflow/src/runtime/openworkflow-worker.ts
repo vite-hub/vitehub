@@ -213,8 +213,7 @@ export async function startOpenWorkflowWorker(options: StartOpenWorkflowWorkerOp
 
   const stop = (): Promise<void> => {
     removeListeners()
-    stopTask ??= Promise.resolve()
-      .then(() => originalStop())
+    stopTask ??= originalStop()
       .catch((cause) => {
         throw createWorkflowError({
           cause,
@@ -379,11 +378,11 @@ export function installOpenWorkflow(app: OpenWorkflowWorkerApp, options: Install
   let started: Promise<boolean> = Promise.resolve(false)
   const release = async (): Promise<void> => {
     closing.abort()
-    await started
+    if (!worker) await started
     if (!worker) return
     const current = worker
     worker = undefined
-    stopped = Promise.resolve().then(() => current.stop()).catch(report)
+    stopped = current.stop().catch(report)
   }
   const finished = () => stopped
   const previous = replaceActiveInstall({ detachRuntimes: detachOpenWorkflowRuntimes, finished, release })
