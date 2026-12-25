@@ -54,6 +54,7 @@ Optional `title` and `icon` are display only. The model never sees them, and the
 | --- | --- |
 | `title` | Short past-tense label, such as `Searched tickets`. Traces record it as `tool.title` when the driver event has none. The Console shows it instead of the tool name. |
 | `icon` | Iconify name, such as `i-lucide-ticket`. The Console has the [Lucide](https://lucide.dev/icons/) set and shows it on each call and in the tool list. |
+| `pluginProfile` | Optional portable tool profile (`"file.read"`, `"file.modify"`, `"shell"`, `"web.fetch"`, or `"web.search"`) for [Agent Plugins hooks](/docs/agents/capabilities/plugins#tool-profiles). |
 
 Optional `replay` tells the retry of an interrupted turn what to do with a call that an interrupted attempt started and did not finish. With `replay: 'safe'` the call runs again, so set it only on a tool for which a second run with the same input does no harm, such as a read. The default, `'never'`, gives the model `AGENT_TOOL_CALL_INTERRUPTED` in place of a second run. It applies when the journal sets [`stepLog`](/docs/agents/invocation-storage#continue-an-interrupted-workflow-turn). With another value, a turn of a model Driver stops with the error `AGENT_R0696` before the model runs.
 

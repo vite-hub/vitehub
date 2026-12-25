@@ -16,6 +16,7 @@ import { asUnknownBoundary, isRuntimeObject, isRuntimeRecord } from "./internal/
 import agentRegistry, { loadAgentHost } from "#vitehub/agent/registry"
 import { acquireAgentCapacity, agentCapacityScope, inspectAgentCapacity } from "./internal/agent-capacity.ts"
 import { channelDriverSourceSymbol, setChannelDriverAgentDeriver } from "./internal/channel-driver.ts"
+import { hasRecordedDriverUsage } from "./internal/auxiliary-usage.ts"
 import { normalizeAgentDriver } from "./internal/agent-driver.ts"
 import { agentOutputEventObserverContextKey, progressSummaryOutputContextKey } from "./internal/agent-output-events.ts"
 import { openAgentInvocationLifecycle } from "./internal/invocation-lifecycle.ts"
@@ -31,8 +32,7 @@ import {
   startLiveAgentInvocation,
 } from "./agent-invocation.ts"
 import { agentInvocationInputSupport, sendAgentInvocationInput } from "./internal/agent-invocation-control.ts"
-import { agentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
-import type { AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
+import { agentInvocationCancellationDriver, type AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
 import { withAgentInvocationResponseOwner } from "./internal/agent-invocation-response-owner.ts"
 import { inlineChatTurn, type InlineChatTurnContext } from "./internal/inline-chat-step-log.ts"
 import { channelItemRetryFailure, installAgentChannelItemReservation, type RetryableChannelItemContext } from "./internal/channel-item-reservation.ts"
@@ -50,7 +50,7 @@ import { agentTelemetryWorkspaceSources, getAgentTelemetryConfiguration, observe
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
-import { finalTextFromAgentOutput, hasTraceableStreamResult, isAsyncIterable, resolveAgentUsageRecord, streamAgentOutputToEvents, toAgentRunResult, usageRecordFromStreamChunk } from "./agent-output.ts"
+import { finalTextFromAgentOutput, hasTraceableStreamResult, isAsyncIterable, resolveAgentUsageRecord, selectFinalChannelOutput, streamAgentOutputToEvents, toAgentRunResult, usageRecordFromStreamChunk } from "./agent-output.ts"
 import { durableChatErrorFallbackTimeout, getChatCapabilityOptions, resolveChatMessageContextInstructions, resolveChatMessageRunMetadata } from "./chat-trigger.ts"
 import { agentWorkflowExecutionContextKey, agentWorkflowLastAttemptContextKey } from "./internal/workflow-execution.ts"
 import { consumeParsedAgentWorkflowInput, transferParsedAgentWorkflowInput } from "./internal/workflow-parsed-input.ts"
@@ -63,15 +63,14 @@ import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal,
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
 import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, sharedChatInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
-import { type Message } from "./messages.ts"
+import type { Message, StreamEvent } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
   agentInvokerInputReplayProvenance,
   hasResolvedAgentInvokerInput,
   resolveAgentInvoker,
 } from "./invoker.ts"
-import { finalChannelOutputContextKey, finalChannelOutputSelectedSymbol, hasOnlyPortableAgentWorkflowCapabilities, requireAgentWorkflowContextKey, responseTitleFallbackContextKey } from "./internal/final-channel-output.ts"
-import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
+import { finalChannelOutputContextKey, hasOnlyPortableAgentWorkflowCapabilities, requireAgentWorkflowContextKey, responseTitleFallbackContextKey } from "./internal/final-channel-output.ts"
 import {
   colocatedAgentSkillsContextKey,
   colocatedAgentSkillsSymbol,
@@ -90,7 +89,7 @@ import {
   withResponseCleanup,
 } from "./capability-runtime.ts"
 import type { CapabilityCleanupOutcome } from "./capability-runtime.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { readProviderStatusError } from "./internal/provider-status-error.ts"
 import { isResponse } from "./internal/response.ts"
 import { cancellableAsyncIterableSource, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
@@ -162,7 +161,6 @@ import type {
   AgentInvocationSnapshot,
   BackedAgentInvocationOptions,
 } from "./agent-invocation.ts"
-import type { StreamEvent } from "./messages.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ResolvedAgentTriggerInvocation, ResolvedAgentTriggerInvocationResult } from "./trigger-runtime.ts"
 import type {
@@ -278,7 +276,7 @@ import { linkAgentInvocationParent, agentInvocationScope } from "./invocation/pa
 import { traceUiMessageStream, maybeTraceAgentStream, maybeTraceUiMessageStreamOutput } from "./invocation/stream-tracing.ts"
 import { withEagerStreamUsageExtensions, withEagerUiMessageStreamUsageExtensions } from "./invocation/stream-usage.ts"
 import {
-  resultWithPreservedProperties,
+  includeReminderUsage, resultWithPreservedProperties,
   appendAgentToolResult,
   withStreamedResult,
   resultWithStreamedTextAndUsage,
@@ -307,8 +305,7 @@ import type { AgentInvocationExecutionOptions, AgentInvocationFinishOutcome } fr
 
 export { agentInvocationId } from "./invocations.ts"
 export { agentInvocationRerunInput } from "./invocation-rerun.ts"
-export { invocationPageChanges } from "./invocations/page-changes.ts"
-export type { InvocationPageApproval, InvocationPageChange } from "./invocations/page-changes.ts"
+export { invocationPageChanges, type InvocationPageApproval, type InvocationPageChange } from "./invocations/page-changes.ts"
 
 export type {
   AgentInvocationAnnotationValue,
@@ -330,6 +327,8 @@ export type {
 } from "./invocations.ts"
 export type { AgentRetentionDuration, AgentRetentionDurationUnit, AgentRetentionPolicy, AgentRetentionSize, AgentRetentionSizeUnit } from "./retention.ts"
 export { getAgentInvocations } from "./invocations/app.ts"
+export { ingestOtlpTraces, type OtlpIngestOptions, type OtlpIngestResult } from "./otlp/index.ts"
+export { agentTraceObservationNames, agentTraceSpans, agentTraceSummary, type AgentTraceSpan, type AgentTraceSpanKind, type AgentTraceSummary } from "./traces.ts"
 export type { AgentInvocationsDefault, AgentInvocationsDefaultJournal, AgentInvocationsSetting, AgentInvocationsStoreName, AgentInvocationsStoreOptions } from "./invocations/app.ts"
 
 export type {
@@ -586,6 +585,7 @@ export type {
   AgentShutdownOptions,
   AgentSourceProvenance,
   AgentToolDefinition,
+  AgentToolPluginProfile,
   AgentToolSchema,
   AgentToolStandardSchema,
   AgentToolTransform,
@@ -629,6 +629,7 @@ export type {
   AgentProviderSealedCredential,
   AgentProviderWorkingDirectoryResolver,
   ClaudeCodeDriverOptions,
+  ClaudeCodeReasoningEffort,
   CodexDriverOptions,
   CodexReasoningEffort,
   GeminiDriverOptions,
@@ -2308,7 +2309,8 @@ async function createAgentInvocationContext<
       ? await resolveWorkspaceAgentDefaultInstructions(workspaceOptions, activeWorkspace as ReadonlyWorkspaceFacade)
       : undefined
     const channelInstructions = resolveChatMessageContextInstructions(invocationContext, invoker, capabilities.messages)
-    const instructions = [workspaceInstructions, channelInstructions].filter(value => value !== undefined).join("\n\n") || undefined
+    const literal = capabilities.registries.instructions.join("\n\n")
+    const instructions = [workspaceInstructions, literal || undefined, channelInstructions].filter(value => value !== undefined).join("\n\n") || undefined
     const workspaceInstructionBindings = activeWorkspaceDefinition
       // SAFETY: activeWorkspace conforms to ReadonlyWorkspaceFacade when present for instruction bindings.
       ? await resolveWorkspaceInstructionBindings(activeWorkspaceDefinition, activeWorkspace as ReadonlyWorkspaceFacade | undefined)
@@ -2418,6 +2420,7 @@ async function createAgentInvocationContext<
       // SAFETY: Invocation context stores the capability-resolved input with the caller's CALL_OPTIONS generic.
       input: capabilities.input as AgentRunInput<CALL_OPTIONS>,
       instructions,
+      instructionParts: literal ? { template: [workspaceInstructions, channelInstructions].filter(Boolean).join("\n\n"), literal } : undefined,
       invoker,
       invocationJournal,
       messages: capabilities.messages,
@@ -2629,6 +2632,7 @@ async function executeAgentInvocationWithCapacityLease<
           const reminder = provider.next(invocation.context)
           if (!reminder) break
           invocation.input.abortSignal?.throwIfAborted()
+          const previousUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(result)
           const previousText = finalTextFromAgentOutput(result)?.trim() || undefined
           reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
           await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
@@ -2662,6 +2666,7 @@ async function executeAgentInvocationWithCapacityLease<
             if (options.kind === "run" && !options.renderOutput) reminderContext.nativeStructuredOutput = false
             result = await runInAgentInvocationScope(agentInvocationScope(invocation), () => adapter!.generate(reminderContext as never))
           }
+          if (!hasRecordedDriverUsage(invocation.context) && isSettledAgentResult(result)) result = await includeReminderUsage(previousUsage, result)
         }
       }
     }
@@ -2682,6 +2687,7 @@ async function executeAgentInvocationWithCapacityLease<
           firstReminder = false
           reminderResultSettled = false
           invocation.input.abortSignal?.throwIfAborted()
+          const previousUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(nextResult)
           const previousText = finalTextFromAgentOutput(nextResult)?.trim() || undefined
           reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
           await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
@@ -2713,6 +2719,7 @@ async function executeAgentInvocationWithCapacityLease<
             nextResult = settled.result
             reminderResultSettled = true
           }
+          if (!hasRecordedDriverUsage(invocation.context)) nextResult = await includeReminderUsage(previousUsage, nextResult)
         }
       }
       return nextResult
@@ -2757,12 +2764,7 @@ async function executeAgentInvocationWithCapacityLease<
     && !hasTraceableStreamResult(result)) {
     const text = finalTextFromAgentOutput(result)
     if (text !== undefined && !(result instanceof Response)) {
-      const synthesizedRaw = typeof result === "object" && result !== null
-        && Object.getOwnPropertyDescriptor(result, synthesizedAgentOutputSymbol)?.value === true
-        ? Object.getOwnPropertyDescriptor(result, "raw")?.value
-        : undefined
-      result = { raw: synthesizedRaw ?? result, text }
-      Object.defineProperty(result, finalChannelOutputSelectedSymbol, { enumerable: true, value: true })
+      result = selectFinalChannelOutput(result, text)
     }
   }
 

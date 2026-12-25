@@ -946,6 +946,34 @@ describe("hubWorkspace", () => {
     expect(pluginSource).toContain('"driver": "local"')
   })
 
+  it("checks the effective Workspace Store when building for AWS Lambda", async () => {
+    vi.stubEnv("BLOB_STORE_ID", "")
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "")
+    const root = await createViteRoot()
+    const build = () => nitroConfigHook(hubWorkspace())({ nitro: { preset: "aws-lambda" }, root }, { command: "build", mode: "production" })
+    await expect(build()).rejects.toThrow(/AWS Lambda/)
+    await writeFile(join(root, "src/docs.workspace.ts"), 'export default { store: { driver: "memory" } }\n')
+    await expect(build()).resolves.toHaveProperty("nitro")
+    vi.stubEnv("BLOB_STORE_ID", "store_123")
+    await writeFile(join(root, "src/docs.workspace.ts"), 'export default { store: {} }\n')
+    await expect(build()).resolves.toHaveProperty("nitro")
+  })
+
+  it("rejects the default local Store without Definitions on AWS Lambda", async () => {
+    const root = await tempRoot("vitehub-workspace-lambda-")
+    await expect(createWorkspaceNitroConfig({ command: "build", hosting: "aws-lambda", viteRoot: root })).rejects.toThrow(/AWS Lambda/)
+    await expect(nitroConfigHook(hubWorkspace())({ nitro: { preset: "aws-lambda" }, root }, { command: "build", mode: "production" })).rejects.toThrow(/AWS Lambda/)
+  })
+
+  it("rejects a local Store when Nitro selects AWS Lambda after Vite config", async () => {
+    const root = await createViteRoot()
+    const plugin = hubWorkspace()
+    await nitroConfigHook(plugin)({ nitro: {}, root }, { command: "build", mode: "production" })
+    const nitro = { options: { preset: "aws-lambda", devServer: {} } }
+    plugin.nitro?.setup(nitro)
+    await expect((plugin.configResolved as (config: Record<string, unknown>) => Promise<void>)({ command: "build", logger: { warn: vi.fn() }, root })).rejects.toThrow(/AWS Lambda/)
+  })
+
   it("imports Workspace runtime files by path in the Nitro plugin", async () => {
     const root = await createViteRoot()
     const plugin = hubWorkspace()
@@ -984,7 +1012,17 @@ describe("hubWorkspace", () => {
     { label: "warns for a literal Definition that only Vite can load", options: { assets: false, hosting: "cloudflare-module" }, definition: "{ rootDir }", notice: true },
     { label: "does not warn when the app chose the memory Store", options: { hosting: "cloudflare-module", store: { driver: "memory" } }, notice: false },
     { label: "does not warn for a Node build", options: { hosting: "node-server" }, notice: false },
-  ])("$label", async ({ definition, options, preset, notice }) => {
+    { label: "warns when a Vercel build without Blob keeps written files in function memory", options: { hosting: "vercel" }, notice: "vercel" },
+    { label: "does not warn for Nitro's late Vercel preset, which keeps the local default", options: {}, preset: "vercel", notice: false },
+    { label: "warns for empty Definition Store options on Vercel", options: { hosting: "vercel", store: { driver: "memory" } }, definition: "{ store: {} }", notice: "vercel" },
+    { label: "does not warn when a Vercel build has a Blob store", options: { hosting: "vercel" }, env: { BLOB_STORE_ID: "store_123" }, notice: false },
+    { label: "does not warn for Nitro's resolved Vercel preset with a Blob token", options: {}, preset: "vercel", env: { BLOB_READ_WRITE_TOKEN: "token" }, notice: false },
+    { label: "does not warn for empty Definition Store options on Vercel with a Blob store", options: { hosting: "vercel", store: { driver: "memory" } }, definition: "{ store: {} }", env: { BLOB_STORE_ID: "store_123" }, notice: false },
+    { label: "does not warn when the app chose the memory Store on Vercel", options: { hosting: "vercel", store: { driver: "memory" } }, notice: false },
+  ] as Array<{ label: string, options: Record<string, unknown>, preset?: string, definition?: string, env?: Record<string, string>, notice: boolean | "vercel" }>)("$label", async ({ definition, env, options, preset, notice }) => {
+    vi.stubEnv("BLOB_STORE_ID", "")
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "")
+    for (const [name, value] of Object.entries(env ?? {})) vi.stubEnv(name, value)
     const root = await createViteRoot()
     if (definition) {
       const imports = options.assets === false ? 'import rootDir from "virtual:root-dir"\n' : ""
@@ -1004,7 +1042,7 @@ describe("hubWorkspace", () => {
 
     const hints = JSON.parse(await readFile(join(root, ".vitehub", "hints.json"), "utf8")) as { hints: Array<{ code: string }> }
     if (notice) {
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining("keeps the files that the app writes in the memory of the Worker isolate"))
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(notice === "vercel" ? "in the memory of the Vercel Function instance" : "keeps the files that the app writes in the memory of the Worker isolate"))
       expect(hints.hints).toEqual([expect.objectContaining({ code: "WORKSPACE_STORE_IN_WORKER_MEMORY" })])
     }
     else {
@@ -1025,6 +1063,27 @@ describe("hubWorkspace", () => {
     await config({ __vitehubNuxtHints: deferHint, nitro: {}, root }, { command: "build", mode: "production" })
 
     expect(deferHint).toHaveBeenCalledWith(expect.objectContaining({ code: "WORKSPACE_STORE_IN_WORKER_MEMORY" }))
+  })
+
+  it.each([
+    { label: "defers the Vercel memory notice to Nuxt", env: {}, notice: true },
+    { label: "does not defer a memory notice to Nuxt for Vercel with a Blob store", env: { BLOB_STORE_ID: "store_123" }, notice: false },
+  ])("$label", async ({ env, notice }) => {
+    vi.stubEnv("BLOB_STORE_ID", "")
+    vi.stubEnv("BLOB_READ_WRITE_TOKEN", "")
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
+    const root = await createViteRoot()
+    const plugin = hubWorkspace({ hosting: "vercel" } as never)
+    const config = mergedConfigHook(plugin.config) as (
+      config: Record<string, unknown>,
+      env: { command: "build", mode: string },
+    ) => Promise<unknown>
+    const deferHint = vi.fn()
+
+    await config({ __vitehubNuxtHints: deferHint, nitro: {}, root }, { command: "build", mode: "production" })
+
+    if (notice) expect(deferHint).toHaveBeenCalledWith(expect.objectContaining({ code: "WORKSPACE_STORE_IN_WORKER_MEMORY", why: expect.stringContaining("Vercel Function instance") }))
+    else expect(deferHint).not.toHaveBeenCalled()
   })
 
   it.each(["netlify", "node-server"])("keeps the inferred local store implicit for %s hosting", async (hosting) => {

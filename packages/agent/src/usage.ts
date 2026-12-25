@@ -1,7 +1,8 @@
 import * as v from "valibot"
 
 import { invariantError } from "@vite-hub/internal/invariant"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { journalDiagnostics } from "./journal-diagnostics.ts"
+import { otlpModelUsage } from "./otlp/dialects.ts"
 
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { agentUsageCostParts, agentUsageFractionDigits, agentUsageMetrics, agentUsageStatement, usageIdBindings } from "./invocations/usage-sql.ts"
@@ -25,14 +26,13 @@ export interface AgentInvocationUsage {
   totalTokens?: number
 }
 
-export interface AgentUsageTotal {
+interface AgentUsageTotalFields {
   cacheWriteTokensAvailable: boolean
   cacheWriteTokens: number
   cachedInputTokensAvailable: boolean
   cachedInputTokens: number
   costAvailable: boolean
   costEstimated: boolean
-  cost: AgentUsageDecimal
   inputTokensAvailable: boolean
   inputTokens: number
   invocations: number
@@ -43,6 +43,10 @@ export interface AgentUsageTotal {
   reasoningTokens: number
   totalTokensAvailable: boolean
   totalTokens: number
+}
+
+export interface AgentUsageTotal extends AgentUsageTotalFields {
+  cost: AgentUsageDecimal
 }
 
 export interface AgentUsageDecimal {
@@ -50,26 +54,10 @@ export interface AgentUsageDecimal {
   units: bigint
 }
 
-export interface AgentUsageTotals {
-  cacheWriteTokensAvailable: boolean
-  cacheWriteTokens: number
-  cachedInputTokensAvailable: boolean
-  cachedInputTokens: number
-  costAvailable: boolean
-  costEstimated: boolean
+export interface AgentUsageTotals extends AgentUsageTotalFields {
   costUsd: string
   averageCostUsd?: string
-  inputTokensAvailable: boolean
-  inputTokens: number
   invocationsAvailable: boolean
-  invocations: number
-  pricedInvocations: number
-  outputTokensAvailable: boolean
-  outputTokens: number
-  reasoningTokensAvailable: boolean
-  reasoningTokens: number
-  totalTokensAvailable: boolean
-  totalTokens: number
 }
 
 export type AgentUsageWindowName = "24h" | "7d" | "14d" | "30d" | "90d"
@@ -77,6 +65,7 @@ export type AgentUsageWindowName = "24h" | "7d" | "14d" | "30d" | "90d"
 export type AgentUsageStatus = "completed" | "failed" | "cancelled"
 
 export interface AgentUsageQuery {
+  /** An empty string selects unnamed sessions. Omit to include every Agent. */
   agentName?: string
   cursor?: string
   now?: Date | number | string
@@ -130,7 +119,7 @@ export interface AgentUsageSummary {
   sessions: AgentUsageSession[]
   sessionCount: number
   costSupported: boolean
-  agents: Array<AgentUsageTotals & { agent: string }>
+  agents: Array<AgentUsageTotals & { agent: string, errors?: number, models?: string[] }>
   runs: AgentUsageRun[]
   cursor?: string
   expensive: AgentUsageRun[]
@@ -156,6 +145,7 @@ export interface AgentUsageObservation {
  * An `AgentInvocationRecord` is a source. A source without `observations` is a row whose record could not be read.
  */
 export interface AgentUsageSource {
+  origin?: string
   id: string
   agentName?: string
   title?: string
@@ -497,12 +487,26 @@ function configuredModelOf(source: Pick<AgentUsageSource, "annotations">): strin
 
 function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage?: AgentInvocationUsage } {
   const observations = source.observations ?? []
+  if (source.origin === "otlp") {
+    const calls = observations.flatMap(({ name, attributes }) => {
+      if (name !== "agent.model.call.finish" && name !== "agent.model.call.error") return []
+      return [object(attributes?.["usage.record"]) ?? otlpModelUsage(attributes ?? {})]
+    })
+    const usage = withRecordedCost(usageNode({ calls }), observations)
+    const incomplete = observations.some(event => event.name === "agent.invocation.error") || (calls.length > 0 && usage?.totalTokens === undefined)
+    return { incomplete, usage }
+  }
   for (let index = observations.length - 1; index >= 0; index--) {
     const observation = observations[index]
     if (!observation) continue
+    if (observation.name === "otlp.usage") {
+      const usage = withRecordedCost(usageNode(observation.attributes?.["usage.record"]), observations)
+      return { incomplete: observation.attributes?.["usage.partial"] === true || Boolean(usage?.calls?.length && usage.totalTokens === undefined), usage }
+    }
     const partial = (observation.name === "agent.invocation.cancelled" || observation.name === "agent.invocation.error")
       && observation.attributes?.["usage.partial"] === true
-    if (!partial && observation.name !== "agent.invocation.finish") continue
+    const importedError = observation.name === "agent.invocation.error" && observation.attributes?.["runtime.name"] === "import"
+    if (!partial && !importedError && observation.name !== "agent.invocation.finish") continue
     const incomplete = partial || observation.attributes?.["vitehub.observation.truncated"] === true
     const usage = finishUsage(observation.attributes?.["usage.record"], incomplete, configuredModelOf(source))
     return { incomplete, usage: partial ? usage : withRecordedCost(usage, observations) }
@@ -510,7 +514,7 @@ function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage
   return { incomplete: false }
 }
 
-/** The usage of one Invocation record, from its last terminal usage observation. */
+/** The usage of one Invocation record, from its OTLP model calls or last terminal usage observation. */
 export function invocationUsage(source: AgentUsageSource): AgentInvocationUsage | undefined {
   return usageProjection(source).usage
 }
@@ -691,7 +695,7 @@ export function matchesAgentUsageQuery(row: Pick<AgentUsageRow, "id" | "agentNam
   const timestamp = Date.parse(row.at)
   return agentUsageStatuses.some(status => status === row.status)
     && (!options.status || row.status === options.status)
-    && (!options.agentName || row.agentName === options.agentName)
+    && (options.agentName === undefined || row.agentName === options.agentName)
     && matchesUsageSearch(row, options.search)
     && timestamp >= Date.parse(period.from)
     && timestamp <= period.now.valueOf()
@@ -701,7 +705,17 @@ function usageRun(row: AgentUsageRow): AgentUsageRun {
   return { id: row.id, agent: row.agentName, status: row.status, at: row.at, ...(row.usage ? { usage: row.usage } : {}) }
 }
 
+function agentEvidence() {
+  const values = new Map<string, { errors: number, models: Set<string> }>()
+  return (agent: string) => {
+    const entry = values.get(agent) ?? { errors: 0, models: new Set<string>() }
+    values.set(agent, entry)
+    return entry
+  }
+}
+
 interface UsageParts {
+  evidence: ReturnType<typeof agentEvidence>
   agents: Map<string, AgentUsageTotal>
   bucketModels: Map<string, Map<string, AgentUsageTotal>>
   buckets: Map<string, AgentUsageTotal>
@@ -727,7 +741,7 @@ function usageSummary(parts: UsageParts, options: AgentUsageQuery, period: Agent
     sessions: sessions.map(rowSession),
     sessionCount: parts.sessionCount,
     costSupported: totals.pricedInvocations > 0,
-    agents: [...parts.agents].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([agent, total]) => ({ agent, ...publicUsageTotals(total) })),
+    agents: [...parts.agents].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([agent, total]) => ({ agent, errors: parts.evidence(agent).errors, models: [...parts.evidence(agent).models].sort(), ...publicUsageTotals(total) })),
     runs: sessions.filter(row => !row.missing).map(usageRun),
     ...(page.length > 50 && last ? { cursor: agentUsageCursor(options, to, last) } : {}),
     expensive: parts.expensive,
@@ -756,6 +770,7 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
   const buckets = new Map<string, AgentUsageTotal>()
   const bucketModels = new Map<string, Map<string, AgentUsageTotal>>()
   const models = new Map<string, AgentUsageTotal>()
+  const evidence = agentEvidence()
   const agents = new Map<string, AgentUsageTotal>()
   const selected: AgentUsageRow[] = []
   let partial = false
@@ -768,6 +783,9 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
 
   for (const row of rows) {
     if (!matchesAgentUsageQuery(row, options, period)) continue
+    const entry = evidence(row.agentName)
+    if (row.status === "failed") entry.errors++
+    if (!row.usage && row.configuredModel) entry.models.add(row.configuredModel)
     const bucket = bucketStart(row.at, period.window.bucket)
     if (row.missing) {
       if (bucket) {
@@ -793,6 +811,7 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
     addUsage(totals, usage)
     add(buckets, bucket, usage)
     for (const [model, call] of modelUsage(usage)) {
+      entry.models.add(model)
       add(models, model, call)
       const periodModels = bucketModels.get(bucket) ?? new Map<string, AgentUsageTotal>()
       add(periodModels, model, call)
@@ -804,6 +823,7 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
   const { after } = period
   return usageSummary({
     agents,
+    evidence,
     bucketModels,
     buckets,
     expensive: selected
@@ -900,7 +920,7 @@ export async function readAgentUsage(
   settings: { table?: string } = {},
 ): Promise<AgentUsageSummary> {
   const table = settings.table ?? "vitehub_agent_invocations"
-  if (!/^[A-Za-z_]\w*$/.test(table)) throw agentDiagnostics.AGENT_INVOCATIONS_TABLE_PREFIX_INVALID()
+  if (!/^[A-Za-z_]\w*$/.test(table)) throw journalDiagnostics.AGENT_INVOCATIONS_TABLE_PREFIX_INVALID()
   const idBindings = options.search === undefined ? undefined : usageIdBindings(await searchedUsageIds(client, table, options, period))
   const readEvidence = async () => {
     const exact = await client.execute(agentUsageStatement(table, options, period, idBindings, "exact"))
@@ -912,6 +932,7 @@ export async function readAgentUsage(
   let partial = false
   const buckets = new Map<string, AgentUsageTotal>()
   const bucketModels = new Map<string, Map<string, AgentUsageTotal>>()
+  const evidence = agentEvidence()
   const agents = new Map<string, AgentUsageTotal>()
   const models = new Map<string, AgentUsageTotal>()
   const page: AgentUsageRow[] = []
@@ -926,11 +947,19 @@ export async function readAgentUsage(
       partial = Number(data.partial ?? 0) === 1
     }
     else if (row.kind === "bucket") buckets.set(key, sqlUsageTotal(data))
-    else if (row.kind === "agent") agents.set(key, sqlUsageTotal(data))
-    else if (row.kind === "model") models.set(model, sqlUsageTotal(data))
+    else if (row.kind === "agent") {
+      agents.set(key, sqlUsageTotal(data))
+      const entry = evidence(key)
+      entry.errors = Number(data.errors ?? 0)
+      if (Array.isArray(data.configuredModels)) for (const name of data.configuredModels) entry.models.add(name)
+    }
+    else if (row.kind === "model") {
+      models.set(model, sqlUsageTotal(data))
+      if (Array.isArray(data.agents)) for (const agent of data.agents) evidence(agent).models.add(model)
+    }
     else if (row.kind === "bucketModel") bucketModels.set(key, (bucketModels.get(key) ?? new Map()).set(model, sqlUsageTotal(data)))
     else if (row.kind === "page") page.push(sqlUsageRow(data))
     else if (row.kind === "expensive") expensive.push(usageRun(sqlUsageRow(data)))
   }
-  return usageSummary({ agents, bucketModels, buckets, expensive, models, page, partial, sessionCount: totals.invocations, totals }, options, period)
+  return usageSummary({ agents, evidence, bucketModels, buckets, expensive, models, page, partial, sessionCount: totals.invocations, totals }, options, period)
 }

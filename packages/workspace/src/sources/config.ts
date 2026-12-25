@@ -32,7 +32,7 @@ import type {
   WorkspaceValidateMode,
 } from "../core/types.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
-import { isRecord as isPlainRecord } from "@vite-hub/internal/object"
+import { isRecord as isPlainRecord, markSourceOrigin } from "@vite-hub/internal/object"
 
 type WorkspaceSourceFamily = "fetch" | "file" | "github" | "glob" | "mcpResources"
 
@@ -154,6 +154,12 @@ export function normalizeWorkspaceSourcesMetadata(sources: WorkspaceDefinition["
 
 export function normalizeWorkspaceSourceMetadata(key: string, input: WorkspaceSourceInput): WorkspaceSourceMetadata {
   return toWorkspaceSourceMetadata(normalizeWorkspaceSource(key, input))
+}
+
+export async function listWorkspaceSourceKeys(definition: WorkspaceDefinition, source: Pick<WorkspaceSourceMetadata, "key" | "mountPath" | "source">): Promise<string[]> {
+  const ctx = createSourceContext(definition, source)
+  await prepareWorkspaceSource(source.source, ctx)
+  return await source.source.getKeys(ctx)
 }
 
 export function workspaceSourceGrantPaths(key: string, input: WorkspaceSourceInput): string[] {
@@ -290,7 +296,8 @@ function createInferredFetchSource(input: WorkspaceSourceInput): WorkspaceSource
   return urlSource({ ...input, workspacePath } as never)
 }
 
-function createInferredWorkspaceSource(family: WorkspaceSourceFamily, input: WorkspaceSourceInput): WorkspaceSource {
+function createInferredWorkspaceSource(family: WorkspaceSourceFamily, original: WorkspaceSourceInput): WorkspaceSource {
+  const input: WorkspaceSourceInput = family === "github" && typeof original === "object" ? { ...original } : original
   let sourcePromise: Promise<WorkspaceSource> | undefined
   const livePaths = inferredLivePaths(family, input)
 
@@ -342,6 +349,7 @@ function createInferredWorkspaceSource(family: WorkspaceSourceFamily, input: Wor
     },
   }
 
+  markSourceOrigin(source, family, family === "github" && isPlainRecord(input) && "ref" in input && typeof input.ref === "string" ? input.ref : undefined)
   return livePaths ? markLiveWorkspaceSource(source, livePaths) : source
 }
 

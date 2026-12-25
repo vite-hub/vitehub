@@ -105,6 +105,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   readonly partitions?: WorkspaceStorePartitions
   #ready?: Promise<string>
   #draft?: Promise<{ store: WorkspaceStore, head: WorkspaceRevision | null }>
+  #loaded?: WorkspaceStore
   #dirty = false
   #activeCheck?: Promise<void>
   #baseline?: WorkspaceSnapshot
@@ -611,8 +612,11 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     if (this.partitions) {
       for (const partition of await this.#storedPartitions(index)) await this.partitions.open(partition).delete()
     }
-    for (const key of await index.objects(workspace)) {
-      await this.#removeObject(`${workspace}/sha256/${key}`)
+    const batchSize = 100
+    const objects = await index.objects(workspace)
+    for (let offset = 0; offset < objects.length; offset += batchSize) {
+      const [error] = await blob.delete(objects.slice(offset, offset + batchSize).map(key => `${workspace}/sha256/${key}`))
+      if (error && error.code !== "BLOB_NOT_FOUND") throw error
     }
     let cursor: string | undefined
     const cursors = new Set<string>()
@@ -625,12 +629,13 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
       if (cursor && cursors.has(cursor)) throw workspaceError("[vitehub] History cleanup received an invalid Blob cursor.")
       if (cursor) cursors.add(cursor)
     } while (cursor)
-    for (let offset = 0; offset < remaining.length; offset += 1000) {
-      const [error] = await blob.delete(remaining.slice(offset, offset + 1000))
+    for (let offset = 0; offset < remaining.length; offset += batchSize) {
+      const [error] = await blob.delete(remaining.slice(offset, offset + batchSize))
       if (error) throw error
     }
     await index.purge(workspace)
     this.#draft = undefined
+    this.#loaded = undefined
     this.#dirty = false
   }
 
@@ -640,13 +645,29 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     if (this.#draft && !this.#dirty && (await this.#draft).head?.id !== head?.id) this.#draft = undefined
     this.#draft ??= (async () => {
       const store = createMemoryWorkspaceStore()
+      const previous = this.#loaded
       if (head) {
         const view = await this.history.open(head.id)
-        for (const entry of await view.list("", { recursive: true })) {
-          if (entry.type === "file") await store.writeFile(entry.path, { path: entry.path, content: await view.readFile(entry.path, { encoding: "binary" }), mediaType: entry.mediaType, metadata: entry.metadata })
+        const files = (await view.list("", { recursive: true })).filter(entry => entry.type === "file")
+        const batchSize = 64
+        for (let offset = 0; offset < files.length; offset += batchSize) {
+          const batch = files.slice(offset, offset + batchSize)
+          const held = new Map<string, WorkspaceFile>()
+          for (const { path, digest } of batch) {
+            if (!previous || (await previous.stat(path))?.digest !== digest) continue
+            const file = await previous.readFile(path)
+            if (file) held.set(path, file)
+          }
+          await view.preload?.(batch.filter(file => !held.has(file.path)).map(file => file.path))
+          for (const { path, mediaType, metadata } of batch) {
+            const file = held.get(path)
+            const content = file ? contentToBytes(file.content) : await view.readFile(path, { encoding: "binary" })
+            await store.writeFile(path, { path, content, mediaType, metadata })
+          }
         }
       }
       await store.snapshot()
+      this.#loaded = store
       return { store, head }
     })().catch(error => { this.#draft = undefined; throw error })
     return await this.#draft
@@ -696,6 +717,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
       const revision = await this.#commit({ ifHead: draft.head?.id ?? null, files, message: options.name, ...(options.author ? { metadata: { author: options.author } } : {}) })
       this.#dirty = false
       this.#draft = undefined
+      this.#loaded = draft.store
       this.#baseline = undefined
       const view = await this.#open(revision.id)
       const snapshot = await createSnapshotFromEntries(await view.list("", { recursive: true }), options.name)

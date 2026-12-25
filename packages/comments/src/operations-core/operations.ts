@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { defineOperation, operationAccessAllows } from "@vite-hub/internal/operations"
 import { clientAddressKey, createClientRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -229,18 +230,6 @@ async function load(who: CommentsCaller, threadIdValue: string): Promise<Comment
   return found
 }
 
-async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = Array.from({ length: items.length })
-  let next = 0
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++
-      results[index] = await run(items[index]!)
-    }
-  }))
-  return results
-}
-
 function cursorOf(thread: CommentThread): CommentListCursor {
   return { id: thread.id, updatedAt: thread.updatedAt }
 }
@@ -306,7 +295,7 @@ async function readableThreads(input: CommentListQuery, who: CommentsCaller): Pr
   let before = input.before
   while (readable.length < limit) {
     const threads = await who.runtime.store.list({ ...input, limit, ...(before ? { before } : {}), ...(who.user ? { userId: who.user.id, authorIds: who.user.authorIds } : {}) })
-    const allowed = await mapLimit(threads, authorizeConcurrency, thread => permitted(who, "read", { thread }).catch(() => false))
+    const allowed = await mapWithLimit(threads, authorizeConcurrency, thread => permitted(who, "read", { thread }).catch(() => false))
     for (const [index, thread] of threads.entries()) {
       if (readable.length === limit) break
       if (allowed[index]) readable.push(thread)
@@ -403,7 +392,7 @@ export const commentActions = {
 
   async edit(input: CommentEditInput, who: CommentsCaller): Promise<CommentThread> {
     const found = await load(who, input.threadId)
-    if (who.actor) await allow(who, "write", { thread: found })
+    await allow(who, "write", { thread: found })
     const target = found.messages.find(entry => entry.id === input.messageId)
     if (!target) throw fail(commentsErrorDiagnostics.COMMENTS_R0003({ messageId: input.messageId }), 404)
     if (!who.user || who.user.guest === true || target.author.guest || target.author.id !== who.user.id) throw fail(commentsErrorDiagnostics.COMMENTS_R0004(), 403)
@@ -621,7 +610,7 @@ const reopen = defineOperation({
 })
 
 const users = defineOperation({
-  description: "Find people to mention by name. Needs at least two characters, and the right to write.",
+  description: "Find people to mention by name or username. Needs at least two characters and the right to write. Use @username when one is set. Send the selected ids in mentions.",
   input: usersInput,
   kind: "read",
   mcp: { catalog: true },
@@ -681,7 +670,7 @@ const session = defineOperation({
         capabilities: {
           delete: found.messages.filter((message, index) => index === 0 ? deleteThread : signedIn && deletes && (owns(message) ? write : remove)).map(message => message.id),
           deleteThread,
-          edit: signedIn && writes && (!who.actor || write) ? found.messages.filter(message => !message.author.guest && message.author.id === userId).map(message => message.id) : [],
+          edit: signedIn && writes && write ? found.messages.filter(message => !message.author.guest && message.author.id === userId).map(message => message.id) : [],
           reply: writes && write,
           resolve: writes && resolve,
         },

@@ -1,4 +1,5 @@
-import { test, vi, type TestContext } from "vitest";
+import { test, type TestContext } from "vitest";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -47,6 +48,26 @@ test('a confirmed merge has a Merged notice before a close webhook', async t => 
   const [delivery] = await restored.pendingStatusDeliveries()
   assert.equal(snapshot.pr?.state, 'open')
   assert.equal(babysitterActivity(delivery!, snapshot).notice.title, 'Merged')
+})
+
+for (const current of [true, false]) test(`restart ${current ? 'publishes a current' : 'discards a stale'} legacy merge result`, async t => {
+  const { inbox, claim, open } = await fixture(t)
+  await inbox.finish(claim, { text: 'Merged directly.', terminal: true, mergedHead: head })
+  const [delivery] = await inbox.pendingStatusDeliveries()
+  assert.ok(delivery)
+  const generation = current ? delivery.generation : delivery.generation - 1
+  const contentKey = createHash('sha256').update(JSON.stringify([head, generation, 'terminal', delivery.text, null, null, null, head])).digest('hex')
+  const target = `${repository}#${pr.number}`
+  await inbox.setMeta(`status-outbox:v1:${target}`, {
+    ...delivery, generation, contentKey, activity: { ...delivery.activity, runId: `saved:${target}:${contentKey}` },
+  })
+  await inbox.close()
+  const restored = open()
+  t.onTestFinished(() => restored.close())
+  const published: string[] = []
+  await createBabysitterStatusRecovery({ inbox: restored, revision: 'release-2', publish: async pending => { published.push(pending.text) } }).flush()
+  assert.deepEqual(published, current ? [delivery.text] : [])
+  assert.deepEqual(await restored.pendingStatusDeliveries(), [])
 })
 
 test('status retries after restart and reconciles a comment accepted before a connection failure', async t => {
@@ -605,16 +626,14 @@ test('lease replacement corrects a late GitHub write through the real activity c
   const barrier = new Promise<void>(resolve => { release = resolve })
   const began = new Promise<void>(resolve => { started = resolve })
   let delayOldWrite = true
-  const publisher = async (token: string) => {
-    vi.resetModules()
-    const { github: processGitHub } = await import("@vite-hub/channels/adapters")
-    const { agentForgeChannel: processAgentChannel } = await import("@vite-hub/agent/channels")
-    const channel = processAgentChannel(processGitHub({ activity: true, app: { token, identity: { login: 'expiry-worker[bot]' }, fetch: async (_input, init) => {
+  const publisher = (worker: string) => {
+    const apiBaseUrl = `https://${worker}.github.test`
+    const channel = github({ activity: true, app: { apiBaseUrl, token: `${worker}-expiry-token`, identity: { login: 'expiry-worker[bot]' }, fetch: async (_input, init) => {
       const method = init?.method ?? 'GET'
       if (method === 'GET') return Response.json(comments)
       const body = JSON.parse(String(init?.body)).body as string
       if (method === 'POST') {
-        if (token === 'old-expiry-token' && delayOldWrite) { delayOldWrite = false; started(); await barrier }
+        if (worker === 'old' && delayOldWrite) { delayOldWrite = false; started(); await barrier }
         const comment = { id: comments.length + 1, body, user: { login: 'expiry-worker[bot]' }, updated_at: new Date(++writeTime).toISOString() }
         comments.push(comment)
         return Response.json(comment)
@@ -624,32 +643,32 @@ test('lease replacement corrects a late GitHub write through the real activity c
       comment.body = body
       comment.updated_at = new Date(++writeTime).toISOString()
       return Response.json(comment)
-    } } }))
-    if (!channel) throw new Error("github() returns a forge Channel")
+    } } })
     return (pending: StatusDelivery, abortSignal: AbortSignal) =>
       publishAgentActivity({ name: 'expiry-correction-worker', channels: { github: channel } }, {
         channelId: 'github', target: { repository, issue: 239 }, activity: pending.activity, abortSignal,
       })
   }
-  const oldPublish = await publisher('old-expiry-token')
+  const oldPublish = publisher('old')
   const first = createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: oldPublish }).flush()
-  const next = createBabysitterStatusRecovery({ inbox: other, revision: 'release-1', publish: await publisher('new-expiry-token') })
+  let next: ReturnType<typeof createBabysitterStatusRecovery>
   try {
     await began
+    next = createBabysitterStatusRecovery({ inbox: other, revision: 'release-1', publish: publisher('new') })
     const entry = (await inbox.metaEntries('status-outbox:v1:'))[0]![1] as { leaseUntil: number }
     setClock(entry.leaseUntil + 1)
     await inbox.wake((await inbox.get(repository, 239))!, 'new-feedback')
     await inbox.finish((await inbox.claim(1))[0]!, blocked('New result'))
     await next.flush()
   } finally { release(); await first }
-  const stalePublish = await publisher('restarted-old-expiry-token')
+  const stalePublish = publisher('restarted-old')
   await stalePublish(oldDelivery, new AbortController().signal)
   assert.ok(comments[0]!.body.includes('New result'), 'a second stale publication cannot promote its late duplicate')
   await next.flush()
   assert.ok(comments[0]!.body.includes('New result'), 'the original managed comment receives the correction')
   assert.ok(comments[1]!.body.includes('Old result'), 'a late duplicate remains historical instead of causing another write')
   assert.deepEqual(await inbox.pendingStatusDeliveries(), [])
-  const restarted = createBabysitterStatusRecovery({ inbox: other, revision: 'release-1', publish: await publisher('restarted-expiry-token') })
+  const restarted = createBabysitterStatusRecovery({ inbox: other, revision: 'release-1', publish: publisher('restarted') })
   await restarted.recover()
   await restarted.flush()
   assert.deepEqual(await inbox.pendingStatusDeliveries(), [], 'the correction acknowledgement must survive restart')
@@ -804,6 +823,11 @@ test('acknowledging an unchanged wait preserves its pending publication', async 
   const current = (await inbox.get(repository, pr.number))!
   assert.ok(current.generation > current.handled)
   assert.equal(await inbox.acknowledgeWait(current), true)
+  await recovery.flush()
+  assert.deepEqual(published, ['Waiting for remaining checks'])
+  await inbox.ingest('another-check', 'check_run', { repository: { full_name: repository }, action: 'completed',
+    check_run: { id: 2, name: 'another', head_sha: head, status: 'completed', conclusion: 'success', pull_requests: [{ number: pr.number }] } })
+  assert.equal(await inbox.acknowledgeWait((await inbox.get(repository, pr.number))!), true)
   await recovery.flush()
   assert.deepEqual(published, ['Waiting for remaining checks'])
 })

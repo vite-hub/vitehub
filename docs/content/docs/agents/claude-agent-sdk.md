@@ -85,6 +85,7 @@ The Agent name `coder` comes from the file path. `runtime: false` runs the Agent
 | `permissions` | `'ask'` (default), `'allow-edits'`, `'allow-edits-unattended'`, or `'allow-all'`. `'allow-edits-unattended'` allows file edits and denies other requests without a prompt. |
 | `requirements` | Commands Claude Code needs. `agent.status()` reports the ones missing on the host. |
 | `model` | Optional. A model ID that Claude Code and the gateway accept. |
+| `reasoningEffort` | Optional. `'low'`, `'medium'`, `'high'`, `'xhigh'`, or `'max'`, the same as `effort` in the Agent SDK. |
 
 [Agent Drivers](/docs/agents/agent-drivers#use-a-provider-backed-driver) lists all options, such as `env`, `launch`, `cwd`, `toolchain`, `sessionStorePath`, `output`, and `capacity`.
 
@@ -221,6 +222,7 @@ On Cloudflare Workers, use a model-backed Driver with an Anthropic model instead
 ## Related pages
 
 - [Agent Drivers](/docs/agents/agent-drivers): all provider Driver options.
+- [Agent Plugins](/docs/agents/capabilities/plugins#run-plugins-natively-in-codex-or-claude-code): opt `claudeCodeDriver({ plugins })` into native Skills, MCP servers, and hooks.
 - [AI gateways](/docs/gateways): presets, variables, and custom gateways.
 - [Run the Codex SDK with ViteHub](/docs/agents/codex-sdk): the same setup for OpenAI Codex.
 - [Sandboxes](/docs/agents/sandboxes) and [Compare AI sandbox providers](/docs/sandbox/providers).

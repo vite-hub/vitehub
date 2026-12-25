@@ -6,6 +6,7 @@ import { publishedTemplates, templateCommand } from "./app/data/examples.ts";
 import { docsIcons } from "./app/utils/docs-sidebar-icons.ts";
 import { capabilityReferences, expandCapabilityTools } from "./modules/vitehub-docs/capability-references.ts";
 import { expandLandingDemos } from "./modules/vitehub-docs/landing-demo-markdown.ts";
+import { iconSourceFiles, usedIconCollection } from "./modules/vitehub-docs/used-icons.ts";
 import { releases } from "./modules/vitehub-docs/release-data.ts";
 
 import type { ModuleOptions as IconOptions } from "@nuxt/icon";
@@ -43,8 +44,12 @@ export async function docsWorkerFirst(publicDir: string) {
 export default defineNuxtConfig({
   modules: [
     (_options, nuxt) => {
-      if (!nuxt.options.nitro.static) return;
       const options = nuxt.options as typeof nuxt.options & { icon?: IconOptions };
+      if (!nuxt.options.dev) {
+        const files = iconSourceFiles();
+        options.icon = { ...options.icon, serverBundle: { collections: ["lucide", usedIconCollection("simple-icons", files), usedIconCollection("vscode-icons", files)] } };
+      }
+      if (!nuxt.options.nitro.static) return;
       options.icon = {
         ...options.icon,
         clientBundle: {

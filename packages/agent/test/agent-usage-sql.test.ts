@@ -1,18 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { agentUsagePeriod, agentUsageRow, readAgentUsage, summarizeAgentUsage } from "../src/usage.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { AgentUsageQuery, AgentUsageSqlClient } from "../src/usage.ts"
-
-const directories: string[] = []
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, maxRetries: 5, recursive: true })))
-})
 
 const hour = 3_600_000
 const now = Date.parse("2026-11-20T12:30:00.000Z")
@@ -60,8 +54,7 @@ const fixtures: Array<{ id: string, agentName: string, hours: number, status?: "
 ]
 
 async function journal() {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-usage-sql-"))
-  directories.push(directory)
+  const directory = await tempDir("vitehub-usage-sql-")
   const url = `file:${join(directory, "journal.sqlite")}`
   const store = createLibsqlAgentInvocationStore({ maxAge: false, maxRecords: false, url })
   for (const fixture of fixtures) {
@@ -112,6 +105,44 @@ function withoutTime<T extends { generatedAt: string }>(value: T): Omit<T, "gene
 }
 
 describe("readAgentUsage()", { timeout: 60_000 }, () => {
+  it("filters unnamed sessions separately from all Agents in memory and SQL", async () => {
+    const { client, store } = await journal()
+    const time = at(1)
+    await store.create({
+      completedAt: time, createdAt: time, id: "unnamed", origin: "otlp", observations: [],
+      status: "completed", traceId: "unnamed", updatedAt: time,
+    })
+    const query = { now, agentName: "" }
+    const { period, summary } = await expected(store, query)
+    expect(summary.sessions.map(session => session.id)).toEqual(["unnamed"])
+    const result = await readAgentUsage(client, query, period)
+    expect(result.sessions.map(session => session.id)).toEqual(["unnamed"])
+    client.close()
+  })
+
+  it("counts OTLP calls on both sides of a failed root and marks the session partial", async () => {
+    const { client, store } = await journal()
+    const time = at(1)
+    const call = (inputTokens: number) => ({
+      attributes: { "usage.record": { model: "small", usage: { inputTokens, outputTokens: 1 } } },
+      name: "agent.model.call.finish",
+    })
+    await store.create({
+      agentName: "import", completedAt: time, createdAt: time, id: "split-trace", origin: "otlp",
+      observations: [call(12), recorded("0.25"), { attributes: { "usage.partial": true }, name: "agent.invocation.error" }, { name: "agent.model.call.finish", attributes: { "gen_ai.request.model": "small", "gen_ai.usage.input_tokens": 7, "gen_ai.usage.output_tokens": 1 } }]
+        .map((event, index) => ({ ...event, sequence: index + 1, timestamp: time, type: "run" as const })),
+      status: "failed", traceId: "split-trace", updatedAt: time,
+    })
+    const query = { now, search: "split-trace" }
+    const { period, summary } = await expected(store, query)
+    const result = await readAgentUsage(client, query, period)
+    expect(result.agents).toMatchObject([{ errors: 1, models: ["small"] }])
+    expect(result.sessions).toMatchObject([{ partial: true, totals: { costUsd: "0.25", inputTokens: 19, outputTokens: 2, totalTokens: 21 } }])
+    expect(result.partial).toBe(true)
+    expect(withoutTime(result)).toEqual(withoutTime(summary))
+    client.close()
+  })
+
   it("counts the last interrupted provider snapshot once and keeps its totals partial", async () => {
     const { client, store } = await journal()
     const query = { now, search: "partial-usage" }

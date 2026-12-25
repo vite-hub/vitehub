@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { readSetupProject, setupStatus } from "@vite-hub/cli/setup"
-import { discoverDaemons } from "@vite-hub/internal/definition-catalog"
+import { discoverDaemons } from "@vite-hub/internal/build/suffix-definitions"
 import { resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import { featureHosts, featureIds, features, featureSupport } from "@vite-hub/internal/features"
 
@@ -16,10 +16,14 @@ import { findCommentsEntry } from "../../comments/src/entry.ts"
 import { usesComments } from "../../comments/src/operations-core/vite.ts"
 import { discoverConnectionDefinitions } from "../../connections/src/discovery.ts"
 import { discoverDatabaseDefinitions, resolveDBViteConfig } from "../../database/src/config.ts"
+import { findFlagsFile } from "../../flags/src/vite.ts"
 import { discoverForms } from "../../forms/src/vite.ts"
+import { findPaymentsEntry } from "../../payments/src/vite.ts"
 import { discoverQueueDefinitions } from "../../queue/src/discovery.ts"
+import { findQuotasFile } from "../../quotas/src/vite.ts"
 import { discoverRealtimeDefinitions } from "../../realtime/src/discovery.ts"
 import { discoverScheduleDefinitions } from "../../schedule/src/discovery.ts"
+import { discoverSearchIndexes } from "../../search/src/vite.ts"
 import { discoverSources } from "../../source/src/internal/source-discovery.ts"
 import { findContentEntry } from "../../source/src/vite.ts"
 import { discoverSync } from "../../sync/src/vite.ts"
@@ -40,7 +44,7 @@ describe("feature catalog parity with owner resolution", () => {
     const hosting = resolveDeploymentPlan(host).nitroPreset
     const support = featureSupport("workflow", host)
     if (support.level === "explicit") {
-      expect(() => normalizeWorkflowOptions({}, { hosting })).toThrow(/workflow.driver/)
+      expect(() => normalizeWorkflowOptions({}, { hosting })).toThrow(host === "aws-lambda" ? /AWS Lambda cannot persist Workflow runs/ : /workflow.driver/)
       return
     }
     expect(support.level).toBe("native")
@@ -136,10 +140,14 @@ const owners: Record<string, (root: string, dir: string) => unknown> = {
   content: (root, dir) => findContentEntry({ projectRoot: root, serverDirs: [dir] }),
   daemon: (root, dir) => discoverDaemons({ rootDir: root, serverDirs: [dir] }).length,
   database: (root, dir) => discoverDatabaseDefinitions(root, { serverDirs: [join(root, dir)] }).length,
+  flags: (root, dir) => findFlagsFile(root, [dir]),
   forms: (root, dir) => discoverForms(root, [dir]).length,
+  payments: (root, dir) => findPaymentsEntry(root, [dir]),
+  quotas: (root, dir) => findQuotasFile(root, [dir]),
   queue: (root, dir) => discoverQueueDefinitions({ mode: "server-queues", scanDirs: [join(root, dir)] }).length,
   realtime: (root, dir) => discoverRealtimeDefinitions(root, [join(root, dir)]).length,
   schedule: (root, dir) => discoverScheduleDefinitions({ mode: "server-schedules", scanDirs: [join(root, dir)] }).length,
+  search: (root, dir) => discoverSearchIndexes(root, [dir]).length,
   source: async (root, dir) => (await discoverSources({ projectRoot: root, serverDirs: [dir] })).length,
   sync: (root, dir) => discoverSync(root, [dir]).length,
   webhooks: (root, dir) => discoverWebhooks(root, [dir]).length,
@@ -190,7 +198,10 @@ describe("feature discovery parity between `vitehub status` and owner readers", 
     ["daemon", "src/demo.daemon"],
     ["daemon", "{dir}/daemons/demo"],
     ["comments", "{dir}/comments"],
+    ["flags", "{dir}/flags"],
     ["forms", "{dir}/forms/contact"],
+    ["payments", "{dir}/payments"],
+    ["search", "{dir}/search/posts"],
     ["sync", "{dir}/sync/todos"],
     ["webhooks", "{dir}/webhooks/notify"],
   ] as const

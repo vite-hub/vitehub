@@ -49,6 +49,7 @@ describe("driver edges", () => {
     expect(await driver.consume({ ...request, cost: 7 })).toMatchObject([undefined, { allowed: false, retryAfter: 60, used: 8 }])
     clock = 61_000
     expect(await driver.peek(request)).toEqual([undefined, { remaining: 6, resetAt: 63_000, used: 4 }])
+    expect(await driver.consume({ ...request, cost: 7 })).toMatchObject([undefined, { allowed: false, resetAt: 63_000, retryAfter: 2, used: 4 }])
     expect(await driver.consume(request)).toMatchObject([undefined, { allowed: true, remaining: 2, used: 8 }])
     clock = 63_000
     expect(await driver.consume(request)).toMatchObject([undefined, { allowed: true, resetAt: 121_000, used: 8 }])
@@ -105,5 +106,20 @@ describe("driver edges", () => {
     await driver.consume({ ...request, cost: 4 })
     await driver.consume({ ...request, cost: 2 })
     expect(await driver.peek(request)).toMatchObject([undefined, { remaining: 1 }])
+  })
+
+  it("keeps sliding-window counts exact across compaction and distinct name/key splits", async () => {
+    let clock = 10_000
+    const driver = memoryRateLimitDriver({ now: () => clock })
+    const request = input({ algorithm: "sliding-window", limit: 100, windowMs: 1_000 })
+    for (let i = 0; i < 200; i++) {
+      clock += 10
+      const [, result] = await driver.consume(request)
+      expect(result?.allowed).toBe(true)
+    }
+    expect(await driver.peek(request)).toMatchObject([undefined, { used: 100, remaining: 0 }])
+    await driver.consume(input({ name: "a:b", key: "c", limit: 1 }))
+    const [, distinct] = await driver.consume(input({ name: "a", key: "b:c", limit: 1 }))
+    expect(distinct?.allowed).toBe(true)
   })
 })

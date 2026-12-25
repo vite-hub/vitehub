@@ -3,30 +3,22 @@ import "../core/vitehub.css";
 import "./agent-session.css";
 import { Bot, Maximize2, Minimize2, PanelRight, SquareMenu } from "@lucide/vue";
 import { Workbench, type WorkbenchExposed } from "../workbench/index.ts";
-import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch, type PropType } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch, type Component } from "vue";
 import AgentSessionTitle from "./AgentSessionTitle.vue";
-import { DETAILS_WIDTH, LANE_MAX_WIDTH, readLayout, writeLayout } from "./layout.ts";
+import { createDetailsCard, detailsFitInline, popoverOpened, surfaceForShortcut } from "./core.ts";
+import { readLayout, writeLayout } from "./layout.ts";
 import { agentSessionProviderLabel, providerLogo } from "./providers.ts";
 import type { AgentSessionEmits, AgentSessionExposed, AgentSessionProps, AgentSessionSlots } from "./types.ts";
 
 defineOptions({ name: "AgentSession", inheritAttrs: false });
-const { title, subtitle, provider, surfaces, storageKey, surface, defaultSurface, panelOpen: panelOpenProp, defaultPanelOpen, maximized: maximizedProp, defaultMaximized, defaultDetailsClosed, defaultWidth } = defineProps({
-  title: { type: String, required: true },
-  subtitle: String,
-  provider: String,
-  surfaces: { type: Array as PropType<AgentSessionProps["surfaces"]>, default: () => [] },
-  storageKey: String,
-  surface: { type: [String, null] as PropType<AgentSessionProps["surface"]> },
-  defaultSurface: { type: [String, null] as PropType<AgentSessionProps["defaultSurface"]>, default: null },
-  panelOpen: { type: Boolean, default: undefined },
-  defaultPanelOpen: { type: Boolean, default: false },
-  maximized: { type: Boolean, default: undefined },
-  defaultMaximized: { type: Boolean, default: false },
-  defaultDetailsClosed: { type: Boolean, default: false },
-  defaultWidth: { type: Number, default: 560 },
-});
+const {
+  title, subtitle, provider, surfaces = [], storageKey, surface, defaultSurface = null,
+  panelOpen: panelOpenProp = undefined, defaultPanelOpen = false,
+  maximized: maximizedProp = undefined, defaultMaximized = false,
+  defaultDetailsClosed = false, defaultWidth = 560,
+} = defineProps<AgentSessionProps<Component>>();
 const emit = defineEmits<AgentSessionEmits>();
-defineSlots<AgentSessionSlots>();
+defineSlots<AgentSessionSlots<Component>>();
 
 const bench = useTemplateRef<WorkbenchExposed>("bench");
 const localPanelOpen = ref(defaultPanelOpen);
@@ -53,83 +45,35 @@ const detailsId = useId();
 const body = useTemplateRef<HTMLElement>("body");
 const details = useTemplateRef<HTMLElement>("details");
 const bodyWidth = ref(0);
-const detailsInline = computed(() => bodyWidth.value >= LANE_MAX_WIDTH + DETAILS_WIDTH + 72);
+const card = createDetailsCard({
+  body: () => body.value,
+  card: () => details.value,
+  measured: (width) => { bodyWidth.value = width; },
+});
+const detailsInline = computed(() => detailsFitInline(bodyWidth.value));
 watch(detailsInline, (inline) => {
   if (inline) popoverOpen.value = false;
-  stopFollowing();
+  card.stop();
 });
-
-let following = false;
-let followFrame = 0;
-const detailsInset = () => 0.75 * (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
-function detailsPlace() {
-  const card = details.value;
-  const box = body.value?.getBoundingClientRect();
-  if (!card || !box) return;
-  const end = getComputedStyle(card).direction === "rtl" ? box.left : document.documentElement.clientWidth - box.right;
-  Object.assign(card.style, {
-    insetBlockEnd: "auto",
-    insetBlockStart: `${box.top}px`,
-    insetInlineEnd: `${end + detailsInset()}px`,
-    insetInlineStart: "auto",
-    margin: "0",
-    maxHeight: `${box.height - detailsInset()}px`,
-  });
-}
-function followSoon() {
-  if (!followFrame) followFrame = requestAnimationFrame(() => {
-    followFrame = 0;
-    detailsPlace();
-  });
-}
-function stopFollowing() {
-  if (!following) return;
-  following = false;
-  cancelAnimationFrame(followFrame);
-  followFrame = 0;
-  window.removeEventListener("scroll", followSoon, true);
-  window.removeEventListener("resize", followSoon);
-  for (const name of ["inset-block-end", "inset-block-start", "inset-inline-end", "inset-inline-start", "margin", "max-height"]) details.value?.style.removeProperty(name);
-}
-function checkDetailsPlace() {
-  const card = details.value;
-  const box = body.value?.getBoundingClientRect();
-  if (following || !card || !box || !card.matches(":popover-open")) return;
-  const at = card.getBoundingClientRect();
-  const endGap = getComputedStyle(card).direction === "rtl" ? at.left - box.left : box.right - at.right;
-  if (Math.abs(at.top - box.top) < 1 && Math.abs(endGap - detailsInset()) < 1) return;
-  following = true;
-  detailsPlace();
-  window.addEventListener("scroll", followSoon, { capture: true, passive: true });
-  window.addEventListener("resize", followSoon, { passive: true });
-}
 function detailsToggled(event: Event) {
-  const state = (event as ToggleEvent).newState;
-  popoverOpen.value = state === "open";
-  if (state === "open") requestAnimationFrame(checkDetailsPlace);
-  else stopFollowing();
+  const open = popoverOpened(event);
+  popoverOpen.value = open;
+  card.toggled(open);
 }
 
 watch([detailsOpen, maximized], () => {
   writeLayout(storageKey, { detailsOpen: detailsOpen.value, maximized: maximized.value });
 });
 
-let observer: ResizeObserver | undefined;
+let unmount: (() => void) | undefined;
 onMounted(() => {
   const stored = readLayout(storageKey);
   localPanelOpen.value = stored.panelOpen ?? localPanelOpen.value;
   detailsOpen.value = stored.detailsOpen ?? detailsOpen.value;
   localMaximized.value = stored.maximized ?? localMaximized.value;
-  observer = new ResizeObserver(() => {
-    bodyWidth.value = body.value?.clientWidth ?? 0;
-    if (following) followSoon();
-  });
-  if (body.value) observer.observe(body.value);
+  unmount = card.mount();
 });
-onBeforeUnmount(() => {
-  observer?.disconnect();
-  stopFollowing();
-});
+onBeforeUnmount(() => unmount?.());
 
 function openSurface(id: string) {
   bench.value?.openSurface(id);
@@ -148,7 +92,7 @@ function togglePanel() {
 defineExpose<AgentSessionExposed>({ openSurface, closeSurface, togglePanel });
 
 function launcherKeys(event: KeyboardEvent) {
-  const match = surfaces.find((item) => item.shortcut?.toLowerCase() === event.key.toLowerCase());
+  const match = surfaceForShortcut(surfaces, event.key);
   if (!match) return;
   event.preventDefault();
   openSurface(match.id);

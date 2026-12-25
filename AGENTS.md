@@ -68,8 +68,17 @@ Use an existing library API first. When a bug reproduces outside this app in a l
 
 Read the nearest package README. Trace a contract change from configuration through generated output, runtime behavior, and consumers, on every affected host, provider, and configuration form. Pick focused checks with [CONTRIBUTING.md](CONTRIBUTING.md#verify-the-changed-behavior); run the repository-wide `vp run verify` only when the task needs it. CI must not be the first check of your change.
 
-- Run `corepack pnpm exec vp check --no-fmt <changed files>` on lintable files, and the `typecheck` and `test` scripts of each changed package. They build their workspace dependencies first.
-- Run Doctor on the lines your branch changes: `git fetch origin main && corepack pnpm exec vp run doctor:typescript`. The `doctor` CI job fails on any finding. A finding on a line you changed is yours to fix. Fix it in the code. Suppress one only when the code is correct, with `doctor-disable-next-line <rule-id> -- <reason>` and a reason true for that line only.
+Before every push, run all four and read the results. The first commit of a one-line fix is no exception:
+
+```sh
+corepack pnpm exec vp check --no-fmt <changed files>
+corepack pnpm --filter <each changed package> typecheck
+corepack pnpm --filter <each changed package> test
+git fetch origin main && corepack pnpm exec vp run doctor:typescript
+```
+
+- `typecheck` and `test` build the workspace dependencies first.
+- Doctor checks the lines your branch changes, and its CI job fails on any finding. A finding on a line you changed is yours to fix. Fix it in the code. Suppress one only when the code is correct, with `doctor-disable-next-line <rule-id> -- <reason>` and a reason true for that line only.
 
 ## Pull requests
 
@@ -77,6 +86,7 @@ Read the nearest package README. Trace a contract change from configuration thro
 - Use a conventional title. Keep the body to a few plain paragraphs that say what a user saw and what changes. See [Write the body](CONTRIBUTING.md#write-the-body).
 - Push each fix to the branch of the open pull request for that change. Open a new pull request only for a new concern.
 - The Babysitter (`vite-hub[bot]`) merges a pull request once a maintainer approves it. Do not merge, force push, or deploy yourself without explicit authorization.
+- A draft is not a hold. The Babysitter marks a reviewed draft from a trusted author ready for review, and then it can merge. To hold a pull request, add the `babysitter:skip` label and remove it when the hold ends.
 
 ## Review guidelines
 

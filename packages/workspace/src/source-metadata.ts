@@ -18,11 +18,18 @@ export async function listMaterializedWorkspaceSourceEntries(
   if (!metadata?.list || metadata.workspaceName === undefined) return
   const snapshot = await readCurrentSourceSnapshot(metadata, metadata.workspaceName, source)
   if (!snapshot) return []
-  const ownedPaths = new Set(Object.keys(snapshot.items || {}))
-  return (await metadata.list("", { recursive: true })).filter((entry) => {
-    if (entry.type === "file") return ownedPaths.has(entry.path)
-    return [...ownedPaths].some(path => path.startsWith(`${entry.path}/`))
-  })
+  const items = snapshot.items ?? {}
+  const directories = new Set<string>()
+  for (const path of Object.keys(items)) {
+    for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
+      const parent = path.slice(0, end)
+      if (directories.has(parent)) break
+      directories.add(parent)
+    }
+  }
+  return (await metadata.list("", { recursive: true })).filter(entry =>
+    entry.type === "file" ? Object.hasOwn(items, entry.path) : directories.has(entry.path),
+  )
 }
 
 export {

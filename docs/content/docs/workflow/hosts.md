@@ -48,6 +48,7 @@ ViteHub picks the `cloudflare` driver on the `cloudflare` host. The build writes
 - `concurrency` uses the `ViteHubWorkflowConcurrency` Durable Object, bound as `VITEHUB_WORKFLOW_CONCURRENCY`. The build adds it.
 - A deployed Worker without the Workflow binding fails with `WORKFLOW_R0036`. Only `vite dev` runs the Workflow inline without it.
 - Set `binding` and `name` only to use an existing Cloudflare Workflow, in an app with one Workflow.
+- Cloudflare Workflow names are per account. When two apps deploy to one account, set [`namePrefix`](/docs/workflow/configure#share-a-cloudflare-account) in each.
 
 Local dev on workerd keeps a sleeping run in `running`, and a run that fails with `NonRetryableError` loses the error name and message. A deployed Worker reports both.
 :::

@@ -228,7 +228,7 @@ defineChannelTrigger({
 })
 ```
 
-`serialize: key` equals `concurrencyKey: key` with `concurrencyLimit: 1`, so it needs a state provider (the storage for the queue). The limit counts deliveries of one `concurrencyGroup`, so other keys in the same group also wait. ViteHub throws a `TypeError` when a result sets `serialize` with either of the others.
+`serialize: key` equals `concurrencyKey: key` with `concurrencyLimit: 1`, so it needs a [state provider with a webhook queue](/docs/agents/chat-history-sessions#partition-transcripts): SQLite, libSQL, or Postgres. With the default State on Cloudflare, the webhook answers `503`. The limit counts deliveries of one `concurrencyGroup`, so other keys in the same group also wait. ViteHub throws a `TypeError` when a result sets `serialize` with either of the others.
 
 ### Identify a webhook delivery
 
@@ -313,7 +313,7 @@ defineChannelTrigger({
 })
 ```
 
-With the webhook queue, ViteHub stores the task key, the task Agent's name, and the accepted JSON input before `prepare`, then runs `prepare` and the task on every attempt. After a restart, it reads the task from the current Trigger definition without calling `invoke` again. So the input and `run` metadata must be JSON-serializable, a task Agent needs a stable `name`, and an attempt fails when its stored task is gone or now runs another Agent.
+With the webhook queue, ViteHub stores the task key, the task Agent's name, and the accepted JSON input before `prepare`, then runs `prepare` and the task on every attempt. After a restart, it reads the task from the current Trigger definition without calling `invoke` again. So the input and `run` metadata must be JSON-serializable, a task Agent needs a stable `name` or a discovered file name, and an attempt fails when its stored task is gone or now runs another Agent.
 
 A task's own `prepare` replaces the Trigger's, which runs only for results without a task. `prepare` returns new input, nothing to keep the input, or a handled `Response`. In the queue, `ignored()` and other 2xx or 4xx answers, including a `Response` from a task's `run`, settle the delivery without an Invocation. A 5xx answer retries it.
 
@@ -352,7 +352,7 @@ if (cancelError) throw cancelError
 
 A later enqueue with the same `key` replaces a queued task of that Trigger that has not started. `cancelChannelTask()` drops queued tasks with the `key` and returns the count. Started tasks keep running, so check live state in `prepare` and return `ignored()` when work is no longer needed.
 
-Tasks with the same name run one at a time. The Channel needs a declared webhook and a queue-capable state provider, such as SQLite or libSQL. When more than one trigger of the Channel declares the task, pass `trigger`. Both functions return a `Result` from `vite-hub/runtime`: `[error, undefined]` or `[undefined, result]`. The receipt has the queue `deliveryId`, the Invocation `runId` and the `notBefore` time. `error.code` is one of these:
+Tasks with the same name run one at a time. The Channel needs a declared webhook and a state provider with a webhook queue: SQLite, libSQL, or Postgres. When more than one trigger of the Channel declares the task, pass `trigger`. Both functions return a `Result` from `vite-hub/runtime`: `[error, undefined]` or `[undefined, result]`. The receipt has the queue `deliveryId`, the Invocation `runId` and the `notBefore` time. `error.code` is one of these:
 
 #### CHANNEL_TASK_FAILED
 

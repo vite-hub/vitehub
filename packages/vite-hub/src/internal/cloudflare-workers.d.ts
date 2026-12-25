@@ -4,4 +4,5 @@ declare module "cloudflare:workers" {
     protected env: Env
     constructor(ctx: unknown, env: Env)
   }
+  export function waitUntil(promise: Promise<unknown>): void
 }

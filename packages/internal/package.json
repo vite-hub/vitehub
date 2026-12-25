@@ -98,6 +98,11 @@
       "import": "./dist/ast.js",
       "default": "./dist/ast.js"
     },
+    "./concurrency": {
+      "types": "./dist/concurrency.d.ts",
+      "import": "./dist/concurrency.js",
+      "default": "./dist/concurrency.js"
+    },
     "./config-edit": {
       "types": "./dist/config-edit.d.ts",
       "import": "./dist/config-edit.js",
@@ -132,6 +137,11 @@
       "types": "./dist/strings.d.ts",
       "import": "./dist/strings.js",
       "default": "./dist/strings.js"
+    },
+    "./supabase": {
+      "types": "./dist/supabase.d.ts",
+      "import": "./dist/supabase.js",
+      "default": "./dist/supabase.js"
     },
     "./deployment": {
       "types": "./dist/deployment.d.ts",
@@ -348,10 +358,20 @@
       "import": "./dist/invariant.js",
       "default": "./dist/invariant.js"
     },
+    "./loopback": {
+      "types": "./dist/loopback.d.ts",
+      "import": "./dist/loopback.js",
+      "default": "./dist/loopback.js"
+    },
     "./runtime/random": {
       "types": "./dist/runtime/random.d.ts",
       "import": "./dist/runtime/random.js",
       "default": "./dist/runtime/random.js"
+    },
+    "./runtime/bounded-body": {
+      "types": "./dist/runtime/bounded-body.d.ts",
+      "import": "./dist/runtime/bounded-body.js",
+      "default": "./dist/runtime/bounded-body.js"
     },
     "./runtime/cache-bypass": {
       "types": "./dist/runtime/cache-bypass.d.ts",
@@ -403,6 +423,11 @@
       "import": "./dist/runtime/client-rate-limit.js",
       "default": "./dist/runtime/client-rate-limit.js"
     },
+    "./runtime/primitive-analytics": {
+      "types": "./dist/runtime/primitive-analytics.d.ts",
+      "import": "./dist/runtime/primitive-analytics.js",
+      "default": "./dist/runtime/primitive-analytics.js"
+    },
     "./runtime/request-log": {
       "types": "./dist/runtime/request-log.d.ts",
       "import": "./dist/runtime/request-log.js",
@@ -433,10 +458,20 @@
       "import": "./dist/secret.js",
       "default": "./dist/secret.js"
     },
+    "./shell-quote": {
+      "types": "./dist/shell-quote.d.ts",
+      "import": "./dist/shell-quote.js",
+      "default": "./dist/shell-quote.js"
+    },
     "./runtime/user-agent": {
       "types": "./dist/runtime/user-agent.d.ts",
       "import": "./dist/runtime/user-agent.js",
       "default": "./dist/runtime/user-agent.js"
+    },
+    "./content-host": {
+      "types": "./dist/content-host.d.ts",
+      "import": "./dist/content-host.js",
+      "default": "./dist/content-host.js"
     },
     "./sitemap": {
       "types": "./dist/sitemap.d.ts",
@@ -527,6 +562,11 @@
       "types": "./dist/build/scan-module.d.ts",
       "import": "./dist/build/scan-module.js",
       "default": "./dist/build/scan-module.js"
+    },
+    "./build/suffix-definitions": {
+      "types": "./dist/build/suffix-definitions.d.ts",
+      "import": "./dist/build/suffix-definitions.js",
+      "default": "./dist/build/suffix-definitions.js"
     },
     "./build/provider-output-sources": {
       "types": "./dist/build/provider-output-sources.d.ts",

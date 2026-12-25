@@ -46,6 +46,7 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | Feature | Add these packages |
 | --- | --- |
 | `agent` | `@vite-hub/agent` |
+| `analytics` | `@vite-hub/analytics` |
 | `auth` | `@vite-hub/auth better-auth @better-auth/drizzle-adapter drizzle-orm@1.0.0-rc.6` |
 | `blob` | `@vite-hub/blob` |
 | `browser` | `@vite-hub/browser` |
@@ -62,18 +63,23 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `vite-hub/device` | `@vite-hub/device` |
 | `email` | `@vite-hub/email` |
 | `vite-hub/forge` | `@vite-hub/forge` |
+| `server/flags.ts` | `@vite-hub/flags @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | Forms | `@vite-hub/forms @vite-hub/database drizzle-orm@1.0.0-rc.6 valibot` |
+| `server/quotas.ts` | `@vite-hub/quotas @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/gateways` | `@vite-hub/gateways` |
 | `i18n` | `@vite-hub/i18n` |
 | `kv`, and `cache: { driver: "kv" }` | `@vite-hub/kv` |
 | `.template.md` imports | `@vite-hub/markdown-template` |
 | `mcp` | `@vite-hub/mcp`, and with `auth` also `@better-auth/oauth-provider` |
+| `server/payments.ts` | `@vite-hub/payments @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/presets/*` | `@vite-hub/presets @vite-hub/agent` |
+| `webPush` | `@vite-hub/web-push` |
 | `queue` | `@vite-hub/queue` |
 | `rateLimit` | `@vite-hub/rate-limit` |
 | `realtime` | `@vite-hub/realtime` |
 | `sandbox` | `@vite-hub/sandbox` |
 | `schedule` | `@vite-hub/schedule` |
+| `server/search/` | `@vite-hub/search @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | Sync | `@vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/ui` | `@vite-hub/ui` |
 | `vite-hub/web-container` | `@vite-hub/web-container` |

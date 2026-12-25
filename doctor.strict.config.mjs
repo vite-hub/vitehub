@@ -2,31 +2,43 @@ import vitehub from "vite-hub/doctor";
 
 import changedLines from "./doctor.config.json" with { type: "json" };
 
+const portsCopyTheStylesAndImportsOfTheirVueItemForTheParityCheck = {
+  files: ["packages/ui/registry/*/{react,svelte}/**"],
+  rules: {
+    "design-system/no-inline-styles": "off",
+    "design-system/no-dynamic-inline-styles": "off",
+    "design-system/no-unknown-classes": "off",
+    "vite/imports/no-barrel-files": "off",
+  },
+};
+
 export default {
   ...changedLines,
   extensions: [vitehub],
-  extends: [
-    "vite/strict",
-    "typescript/strict",
-    "mcp/strict",
-    "vue/strict",
-    "nitro/strict",
-    "h3/strict",
-    "nuxt/strict",
-    "design-system/recommended",
-  ],
+  extends: "strict",
   exclude: [
     "docs/**",
     "packages/codemods/examples/nuxt-safe-runtime-config/**",
+    "packages/flags/examples/nuxt/**",
+    "packages/agent/frameworks/**",
+    "packages/ui/frameworks/**",
     "packages/docs/playground/**",
+    "playground/chatgpt/**",
     "playground/docs/**",
+    "playground/vite/**",
+    "scripts/console-weight/fixture/**",
     "templates/nuxt/**",
   ],
   overrides: [
     ...changedLines.overrides,
+    portsCopyTheStylesAndImportsOfTheirVueItemForTheParityCheck,
     {
-      files: ["playground/_shared/**"],
-      extends: ["vitehub/recommended"],
+      files: ["packages/*/src/**", "packages/*/test/**"],
+      rules: { "vitehub/no-internal-imports": "off" },
+    },
+    {
+      files: ["packages/agent/examples/vite/server/**", "playground/content/server/**"],
+      rules: { "vitehub/definition-location": "off" },
     },
   ],
 };

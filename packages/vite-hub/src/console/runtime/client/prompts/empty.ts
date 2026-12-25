@@ -1,3 +1,4 @@
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { agentPrompt, agentPromptProblems } from "@vite-hub/ui"
 
 import { consoleDocsBase } from "../../sections"
@@ -12,6 +13,7 @@ const ask = (task: string, page: string): ConsoleAsk => ({ docs: `${consoleDocsB
 export const consoleEmptyAsks = {
   agents: ask("Add a local greeting Agent to this app without a model key.", "getting-started/first-agent#enable-agents"),
   logs: ask("Enable ViteHub Logs in this app.", "logs/configure#turn-on-logs"),
+  analytics: ask("Record a custom event with ViteHub Analytics in this app.", "analytics/get-started"),
   webhooks: ask("Add a webhook to this app.", "webhooks/get-started#define-the-webhook"),
   skills: ask("Bundle a skill with one of this app’s agents.", "agents/capabilities/skills#bundle-skills-with-one-agent"),
   channels: ask("Connect a channel to an agent in this app.", "channels/agent-channels#add-a-channel"),
@@ -66,10 +68,6 @@ export function consoleLoginPrompt(origin: string): string {
       : "Ask for my Console URL, run `vitehub login --console <url>` and show me the approval code.",
     docs: loginDocs,
   })
-}
-
-function shellArgument(value: string): string {
-  return /^[\w:/.-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
 }
 
 export function consoleEnvPullCommand(project: string, stage: string, origin: string): string {

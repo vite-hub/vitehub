@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": false,
+    "paths": {
+      "@vite-hub/ui/diffs": ["./.generated/motion-types/src/diffs-core.d.ts"],
+      "@vite-hub/ui/diffs/core": ["./.generated/motion-types/src/diffs-core.d.ts"],
+      "@vite-hub/ui/file-tree": ["./.generated/motion-types/src/file-tree-core.d.ts"],
+      "@vite-hub/ui/file-tree/core": ["./.generated/motion-types/src/file-tree-core.d.ts"],
+      "@vite-hub/ui/highlight/core": ["./.generated/motion-types/src/highlight-core.d.ts"],
+      "@vite-hub/ui/markdown/core": ["./.generated/motion-types/src/markdown-core.d.ts"],
+      "@vite-hub/ui/markdown/string-core": ["./.generated/motion-types/src/markdown-string-core.d.ts"],
+      "@vite-hub/ui/message-parts": ["./.generated/motion-types/src/message-parts.d.ts"],
+      "@vite-hub/ui/motion": ["./.generated/motion-types/src/motion.d.ts"]
+    }
+  },
+  "include": [".generated/react"]
+}

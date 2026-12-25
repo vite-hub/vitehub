@@ -520,6 +520,12 @@
       "description": "A menu with a group, icons, a shortcut, a checkbox, radio items, a submenu, and a destructive item."
     },
     {
+      "name": "example-workbench",
+      "type": "registry:block",
+      "title": "Workbench example",
+      "description": "Main content beside a panel with three tabs."
+    },
+    {
       "name": "example-tabs",
       "type": "registry:block",
       "title": "Tabs example",
@@ -885,6 +891,12 @@
       "type": "registry:component",
       "title": "Activity timeline",
       "description": "Events from several sources in one list, merged by time and grouped by day."
+    },
+    {
+      "name": "line-chart",
+      "type": "registry:component",
+      "title": "Line chart",
+      "description": "Lines over time with a tooltip, projections, shaded ranges and markers."
     },
     {
       "name": "workbench",

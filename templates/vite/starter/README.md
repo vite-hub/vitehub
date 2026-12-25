@@ -12,15 +12,6 @@ cd my-app
 pnpm dev
 ```
 
-Or copy the template folder directly:
-
-```sh
-pnpm dlx giget@latest gh:vite-hub/vitehub/templates/vite/starter my-app
-cd my-app
-pnpm install
-pnpm dev
-```
-
 ## Scripts
 
 - `pnpm dev`: start the Vite dev server on port 3000.

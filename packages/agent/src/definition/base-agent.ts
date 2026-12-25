@@ -24,7 +24,7 @@ import {
   baseAgentCapabilitiesResolver,
   resolveStaticCapabilityTools,
 } from "../capability-runtime.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { prepareAgentTools } from "../tool-runtime.ts"
 import { withAgentToolJsonSchema } from "../tool-schema.ts"
 import type {
@@ -255,6 +255,7 @@ export function defineBaseAgent<
             gateway: driver.gateway,
             instructions: driver.instructions,
             isolated: driver.isolated,
+            plugins: driver.plugins,
             onFallback: driver.onFallback,
             launch: driver.launch,
             model: driver.model,

@@ -21,7 +21,7 @@ function pricedUsageAgents(names: readonly string[]): string[] {
 function usageQuery(event: ConsoleRequestEvent) {
   assertConsoleRequest(event);
   const query = consoleRequestURL(event).searchParams;
-  const agentName = query.get("agent")?.trim() || undefined;
+  const agentName = query.get("agent")?.trim();
   if (agentName && agentName.length > 512) {
     throw consoleHttpError(400, viteHubErrorDiagnostics.VITE_HUB_R0070({ message: "Invalid Agent name" }));
   }
@@ -40,7 +40,7 @@ function usageQuery(event: ConsoleRequestEvent) {
     throw consoleHttpError(400, viteHubErrorDiagnostics.VITE_HUB_R0072({ message: "Invalid usage search" }));
   }
   const cursor = query.get("cursor") ?? undefined;
-  const costConfigured = pricedUsageAgents(agentName ? [agentName] : getConsoleAgents()).length > 0;
+  const costConfigured = pricedUsageAgents(agentName === undefined ? getConsoleAgents() : [agentName].filter(Boolean)).length > 0;
   return { costConfigured, options: { agentName, cursor, window, status, search } };
 }
 

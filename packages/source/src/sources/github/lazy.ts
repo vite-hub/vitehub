@@ -1,3 +1,5 @@
+import { markSourceOrigin } from "@vite-hub/internal/object"
+
 import { githubSourceCapabilities } from "../../capabilities.ts"
 import { normalizeGitHubRoot } from "./root.ts"
 
@@ -7,14 +9,15 @@ import type { GitHubSource, GitHubSourceOptions } from "./types.ts"
  * github() as the Source root exports it. The loader imports Node built-ins, ocache, and the forge client, so it loads
  * on the first read. A bundle that imports the root and never calls github() keeps none of them.
  */
-export function github(options: GitHubSourceOptions): GitHubSource {
+export function github(input: GitHubSourceOptions): GitHubSource {
+  const options = { ...input }
   const root = normalizeGitHubRoot(options.root || "")
   let loader: Promise<GitHubSource> | undefined
   const load = () => loader ??= import("./index.ts").then(module => module.github(options)).catch((error: unknown) => {
     loader = undefined
     throw error
   })
-  return {
+  const source: GitHubSource = {
     cache: options.cache,
     fingerprint: {
       ignore: options.ignore,
@@ -39,4 +42,5 @@ export function github(options: GitHubSourceOptions): GitHubSource {
     getMeta: async (key, ctx) => await (await load()).getMeta(key, ctx),
     getItem: async (key, ctx) => await (await load()).getItem(key, ctx),
   }
+  return markSourceOrigin(source, "github", options.ref)
 }

@@ -1933,7 +1933,7 @@ const menuItems = computed(() => [[
 
 <template>
   <!-- On phones, keep a compact top bar for section navigation. Desktop opens straight into the document header. -->
-  <ConsolePageHeader class="sm:hidden" :title="title" :back="back" :trail="[]" />
+  <ConsolePageHeader class="sm:hidden" :data-export-omit="!single && titleField ? true : undefined" :title="title" :back="back" :trail="[]" />
 
   <p class="sr-only" role="status">{{ loading ? 'Loading document…' : '' }}</p>
   <ConsoleLoading v-if="loading" label="Loading document…" />
@@ -2094,7 +2094,7 @@ const menuItems = computed(() => [[
           </template>
 
           <template #title>
-            <h1 v-if="single || mode === 'source'" data-slot="document-header-title">{{ single ? collection.label : title }}</h1>
+            <h1 v-if="single || mode === 'source'" data-slot="document-header-title" :data-export-omit="!single && titleField ? true : undefined">{{ single ? collection.label : title }}</h1>
             <div v-else-if="titleField">
               <label :for="`field-${titleField.name}`" class="sr-only">{{ titleField.label }}</label>
               <textarea
@@ -2214,7 +2214,7 @@ const menuItems = computed(() => [[
                 :aria-describedby="idError ? 'field-id-error' : 'field-id-hint'"
                 @update:model-value="idEdited = true"
               />
-              <p id="field-id-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
+              <p id="field-id-hint" data-export-omit class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
             </ConsolePropertyRow>
 
             <ConsoleSchemaForm
@@ -2326,7 +2326,7 @@ const menuItems = computed(() => [[
                 <ConsoleTabs v-model="pageTab" segmented :items="[{ value: 'content', label: 'Content' }, { value: 'seo', label: 'SEO' }]" aria-label="Page editor" class="mb-5 w-fit" />
                 <section v-if="pageTab === 'seo'" class="vitehub-document-seo" aria-label="Page SEO">
                   <p class="mb-4 text-sm text-muted">Leave a field empty to use the page default.</p>
-                  <ConsoleSeoPanel v-bind="seoPanel" embedded @update:model-value="updateSeo" />
+                  <ConsoleSeoPanel v-bind="seoPanel" data-export-omit embedded @update:model-value="updateSeo" />
                 </section>
               </template>
               <ConsoleSchemaForm
@@ -2398,6 +2398,7 @@ const menuItems = computed(() => [[
             <pre
               v-if="hasBody && mode === 'source' && liveActive"
               class="min-h-80 overflow-x-auto font-mono text-[13px] leading-6 whitespace-pre-wrap text-muted select-text"
+              :data-export-omit="sourceParts?.body == null ? true : undefined"
               aria-label="Markdown body as last saved, read-only"
             >{{ sourceParts?.body ?? draft.body }}</pre>
             <ConsoleTextarea
@@ -2460,11 +2461,11 @@ const menuItems = computed(() => [[
     </template>
 
     <template #surface-social>
-      <ConsoleSeoPanel v-if="seoPanel" v-bind="seoPanel" social />
+      <ConsoleSeoPanel v-if="seoPanel" v-bind="seoPanel" data-export-omit social />
     </template>
 
     <template #surface-outline>
-      <ConsoleDocumentOutline :outline="outline" @select="showOutlineEntry" />
+      <ConsoleDocumentOutline data-export-omit :outline="outline" @select="showOutlineEntry" />
     </template>
 
     <template #surface-history>

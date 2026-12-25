@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 
 export const modes = ["node-build", "node-dev", "cloudflare-build", "cloudflare-dev"] as const
 export type Mode = (typeof modes)[number]
@@ -100,7 +101,7 @@ export async function expectJson(response: Response, expected: unknown) {
   const body = await response.text()
   if (!response.ok) throw new Error(`${response.url} answered ${response.status}: ${body.slice(0, 2000)}`)
   const value: unknown = JSON.parse(body)
-  if (JSON.stringify(value) !== JSON.stringify(expected)) {
+  if (!isDeepStrictEqual(value, expected)) {
     throw new Error(`${response.url} answered ${body}, expected ${JSON.stringify(expected)}`)
   }
 }

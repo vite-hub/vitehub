@@ -12,9 +12,9 @@ import { agentInvocationRecoveryTasks } from "../internal/invocation-recovery.ts
 import { bindAgentInvocations, inheritedAgentInvocationClaim } from "../invocations.ts"
 import { bytesToBase64 } from "../internal/base64.ts"
 import { cloneWorkflowJsonValue } from "../internal/workflow-portability.ts"
-import { agentInvokerInputReplayProvenance, restoreResolvedAgentInvokerInput } from "../invoker.ts"
+import { restoreResolvedAgentInvokerInput } from "../invoker.ts"
 import { hasParsedAgentMessageMeta, restoreParsedAgentMessageMeta } from "../internal/message-meta.ts"
-import type { ParsedAgentMessageMetaState } from "../internal/message-meta.ts"
+import type { AgentWorkflowPayloadFields } from "../invocation/workflow-binding.ts"
 import { toAgentRunResult } from "../agent-output.ts"
 import { readAgentErrorProperty, toAgentPublicError } from "../agent-error.ts"
 import {
@@ -34,7 +34,6 @@ import type {
   AgentHostIdentity,
   AgentInput,
   AgentRunInput,
-  AgentRunMetadata,
   AgentRunResult,
   AgentRuntimeConfig,
   AgentRuntimeContext,
@@ -44,36 +43,16 @@ import type {
 
 import type { WorkflowDuration, WorkflowDriver, WorkflowStep } from "@vite-hub/workflow"
 import { invariant } from "@vite-hub/internal/invariant"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 export { workspaceAgentWithSourceRoot }
 
 export function agentWithColocatedSkills<Agent>(agent: Agent, sources: Parameters<typeof decodeColocatedAgentSkills>[0]): Agent {
   return withColocatedAgentSkills(agent, decodeColocatedAgentSkills(sources))
 }
 
-export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> {
-  journalAgentName?: string
-  invocationClaimToken?: string
+export interface AgentWorkflowInvocationPayload<CALL_OPTIONS = unknown> extends AgentWorkflowPayloadFields<CALL_OPTIONS> {
   agentIdentity?: AgentHostIdentity
-  capabilities?: Record<string, boolean>
-  input?: AgentRunInput<CALL_OPTIONS>
-  /** Whether the caller passed an abortSignal. A recovery payload leaves it out. */
-  callerAbortSignal?: boolean
-  invocationRecovery?: {
-    agentName?: string
-    runId: string
-    sourceRunId: string
-    workflowName: string
-  }
-  requestUrl?: string
-  parsedInputData?: boolean
-  parsedMessageMeta?: ParsedAgentMessageMetaState
-  /** Set when the input had a resolved Invoker. */
-  resolvedInvokerReplay?: ReturnType<typeof agentInvokerInputReplayProvenance>
-  run?: Partial<AgentRunMetadata>
-  trace?: AgentRuntimeContext["trace"]
   runtime?: AgentRuntimeName
-  runtimeConfig?: AgentRuntimeConfig
 }
 
 type AgentWorkflowDriver = WorkflowDriver | "netlify"

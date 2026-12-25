@@ -1,7 +1,7 @@
 import type { App, Component, ComputedRef, Directive, InjectionKey, MaybeRefOrGetter, Plugin } from "vue";
 import { computed, inject, toValue } from "vue";
 import { vRing } from "./components/motion.ts";
-import { buttonLinkKey } from "../registry/button/types.ts";
+import { buttonLinkKey } from "../registry/button/link.ts";
 import { iconComponentKey } from "./internal/icon-component.ts";
 import { setMotionPressMode, type MotionPressMode } from "./motion/effects/press.ts";
 import { installMotion } from "./motion/install.ts";
@@ -90,8 +90,8 @@ export interface ViteHubUIOptions {
   motion?: boolean | ViteHubUIMotionOptions;
 }
 
-const iconsKey: InjectionKey<MaybeRefOrGetter<ViteHubUIIconOptions | undefined>> = Symbol("ViteHubUIIcons");
-const motionEnabledKey: InjectionKey<boolean> = Symbol("ViteHubUIMotionEnabled");
+const iconsKey: InjectionKey<MaybeRefOrGetter<ViteHubUIIconOptions | undefined>> = Symbol.for("ViteHubUIIcons");
+const motionEnabledKey: InjectionKey<boolean> = Symbol.for("ViteHubUIMotionEnabled");
 
 const defaultIcons: Required<ViteHubUIIconOptions> = {
   arrowLeft: "i-lucide-arrow-left",
