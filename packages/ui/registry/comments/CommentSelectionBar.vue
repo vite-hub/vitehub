@@ -5,10 +5,10 @@ import { Pencil } from "@lucide/vue";
 import { commentSelectionActions } from "@vite-hub/ui/comments/core";
 import { type Component, computed, type FunctionalComponent } from "vue";
 import { CommentIcon } from "./comment-icon.ts";
-import type { CommentSelectionBarEmits, CommentSelectionBarProps, CommentSelectionBarSlots } from "./types.ts";
+import type { CommentSelectionBarEmits, CommentSelectionBarProps, CommentSelectionBarSlots, CommentSelectionHintProps } from "./types.ts";
 
 defineOptions({ name: "CommentSelectionBar" });
-const { suggest = false, side = "top", tooltip } = defineProps<CommentSelectionBarProps & { tooltip?: Component }>();
+const { suggest = false, side = "top", tooltip } = defineProps<CommentSelectionBarProps & { tooltip?: Component<CommentSelectionHintProps> }>();
 const emit = defineEmits<CommentSelectionBarEmits>();
 defineSlots<CommentSelectionBarSlots>();
 const NativeHint: FunctionalComponent = (_props, { slots }) => slots.default?.();

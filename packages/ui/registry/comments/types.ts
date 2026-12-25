@@ -28,6 +28,12 @@ export interface CommentSelectionBarEmits {
   suggest: [];
 }
 
+export interface CommentSelectionHintProps {
+  side: CommentSelectionBarSide;
+  hint: string;
+  shortcut: string;
+}
+
 export interface CommentSelectionBarSlots {
   "comment-icon"?: () => unknown;
   "suggest-icon"?: () => unknown;

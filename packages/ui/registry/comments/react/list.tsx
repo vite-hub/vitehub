@@ -6,8 +6,8 @@ import "../comments.css";
 import type { CommentThread } from "@vite-hub/comments/client";
 import { commentFilterItems, commentListEmpty, commentPinLabel, commentScopes, commentSelectionActions, commentTriggerName, createPinHover, selectCommentRow } from "@vite-hub/ui/comments/core";
 import { List, Pencil, SquarePen } from "lucide-react";
-import { createElement, useRef, useState } from "react";
-import type { ComponentProps, MouseEvent, ReactNode, Ref } from "react";
+import { createElement, Fragment, useRef, useState } from "react";
+import type { ComponentProps, ComponentType, MouseEvent, ReactNode, Ref } from "react";
 import { AvatarStack } from "../../avatar-stack/react/index.ts";
 import type { AvatarStackPerson } from "../../avatar-stack/types.ts";
 import type { NoEmits } from "../../core/contract.ts";
@@ -25,6 +25,7 @@ import type {
   CommentSelectionBarEmits,
   CommentSelectionBarProps as CommentSelectionBarContract,
   CommentSelectionBarSlots,
+  CommentSelectionHintProps,
   CommentToolbarSlots,
   CommentTriggerProps as CommentTriggerContract,
   CommentTriggerSlots,
@@ -64,9 +65,12 @@ export function CommentPin({ number, author, status = "open", excerpt, active = 
 
 type TriggerAttributes = Omit<ComponentProps<"button">, "children" | "ref" | "type">;
 
-export type CommentTriggerProps = ReactProps<CommentTriggerContract, NoEmits, Omit<CommentTriggerSlots, "count">> & TriggerAttributes & { ref?: Ref<HTMLElement> };
+export type CommentTriggerProps = ReactProps<CommentTriggerContract, NoEmits, Omit<CommentTriggerSlots, "count">> & TriggerAttributes & {
+  countBadge?: ReactNode | ((scope: { count: number }) => ReactNode);
+  ref?: Ref<HTMLElement>;
+};
 
-export function CommentTrigger({ active, count, unseen, iconOnly, href, icon, children, ref, ...rest }: CommentTriggerProps) {
+export function CommentTrigger({ active, count, unseen, iconOnly, href, icon, children, countBadge, ref, ...rest }: CommentTriggerProps) {
   const { fresh, name } = commentTriggerName({ active, count, unseen });
   return createElement(
     href ? "a" : "button",
@@ -83,32 +87,36 @@ export function CommentTrigger({ active, count, unseen, iconOnly, href, icon, ch
     },
     icon ?? <CommentIcon active={active} leading={!!href} />,
     iconOnly ? null : (children ?? <span data-slot="label">Comments</span>),
-    count ? <span className="count" data-slot="comment-count">{count}</span> : null,
+    count ? (countBadge === undefined ? <span className="count" data-slot="comment-count">{count}</span> : renderSlot(countBadge, { count })) : null,
     fresh ? <span data-slot="comment-count" data-unseen="">{`${fresh} new`}</span> : null,
   );
 }
 
-export type CommentSelectionBarProps = ReactProps<CommentSelectionBarContract, CommentSelectionBarEmits, CommentSelectionBarSlots>;
+export type CommentSelectionBarProps = ReactProps<CommentSelectionBarContract, CommentSelectionBarEmits, CommentSelectionBarSlots> & {
+  tooltip?: ComponentType<CommentSelectionHintProps & { children: ReactNode }>;
+};
 
-export function CommentSelectionBar({ suggest = false, side = "top", onComment, onSuggest, "comment-icon": commentIcon, "suggest-icon": suggestIcon }: CommentSelectionBarProps) {
+export function CommentSelectionBar({ suggest = false, side = "top", tooltip: Tooltip, onComment, onSuggest, "comment-icon": commentIcon, "suggest-icon": suggestIcon }: CommentSelectionBarProps) {
   return (
     <div aria-label="Selected text" data-side={side} data-slot="comment-selection-bar" onMouseDown={(event) => event.preventDefault()} role="group">
-      {commentSelectionActions(suggest).map((action) => (
-        <button
-          aria-keyshortcuts={action.key}
-          data-action={action.name}
-          data-slot="comment-selection-bar-action"
-          key={action.name}
-          onClick={() => (action.name === "comment" ? onComment?.() : onSuggest?.())}
-          title={`${action.hint} (${action.key})`}
-          type="button"
-        >
-          {action.name === "comment"
-            ? (commentIcon ?? <CommentIcon />)
-            : (suggestIcon ?? <Pencil aria-hidden="true" data-slot="comment-icon" />)}
-          {action.label}
-        </button>
-      ))}
+      {commentSelectionActions(suggest).map((action) => {
+        const button = (
+          <button
+            aria-keyshortcuts={action.key}
+            data-action={action.name}
+            data-slot="comment-selection-bar-action"
+            onClick={() => (action.name === "comment" ? onComment?.() : onSuggest?.())}
+            title={Tooltip ? undefined : `${action.hint} (${action.key})`}
+            type="button"
+          >
+            {action.name === "comment"
+              ? (commentIcon ?? <CommentIcon />)
+              : (suggestIcon ?? <Pencil aria-hidden="true" data-slot="comment-icon" />)}
+            {action.label}
+          </button>
+        );
+        return Tooltip ? <Tooltip hint={action.hint} key={action.name} shortcut={action.key} side={side}>{button}</Tooltip> : <Fragment key={action.name}>{button}</Fragment>;
+      })}
     </div>
   );
 }
