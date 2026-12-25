@@ -14,15 +14,17 @@ export function EditorDragHandle({ editor }: { editor: Editor }) {
     const host = editor.view.dom.parentElement;
     if (!host) return;
     let stop: (() => void) | undefined;
+    const observer = new MutationObserver(() => attach());
     const attach = () => {
+      if (stop) return;
       const root = host.querySelector<HTMLElement>('[data-part="editor-drag-handle-button"]')?.parentElement;
-      if (!root || stop) return;
+      if (!root) return;
       root.setAttribute("data-slot", "editor-drag-handle");
       stop = followPlace(root);
+      observer.disconnect();
     };
     attach();
-    const observer = new MutationObserver(attach);
-    observer.observe(host, { childList: true, subtree: true });
+    if (!stop) observer.observe(host, { childList: true, subtree: true });
     return () => {
       observer.disconnect();
       stop?.();
