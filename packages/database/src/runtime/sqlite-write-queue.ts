@@ -193,11 +193,39 @@ export function withSqliteWriteQueue(client: Client, url: string, beforeWrite?: 
   const transactions = new Set<Transaction>()
   let generation = 0
 
-  async function inWriteQueue<T>(run: () => Promise<T>): Promise<T> {
-    return inQueue(queue, async () => {
-      await beforeWrite?.()
+  const readsInFlight = new Set<Promise<unknown>>()
+  let preparing: Promise<void> | undefined
+
+  async function read<T>(run: () => Promise<T>): Promise<T> {
+    if (!beforeWrite) return run()
+    while (preparing) await preparing
+    const result = run()
+    readsInFlight.add(result)
+    try {
+      return await result
+    }
+    finally {
+      readsInFlight.delete(result)
+    }
+  }
+
+  async function startWrite<T>(run: () => Promise<T>): Promise<T> {
+    if (!beforeWrite) return run()
+    const ready = Promise.withResolvers<void>()
+    preparing = ready.promise
+    try {
+      if (readsInFlight.size) await Promise.allSettled(readsInFlight)
+      await beforeWrite()
       return run()
-    })
+    }
+    finally {
+      preparing = undefined
+      ready.resolve()
+    }
+  }
+
+  function inWriteQueue<T>(run: () => Promise<T>): Promise<T> {
+    return inQueue(queue, () => startWrite(run))
   }
 
   function closeTransactions() {
@@ -208,7 +236,7 @@ export function withSqliteWriteQueue(client: Client, url: string, beforeWrite?: 
   return {
     batch: (statements: Array<InStatement | [string, InArgs?]>, mode?: TransactionMode) => {
       const reads = mode !== "write" && statements.every(statement => isSqliteRead(Array.isArray(statement) ? statement[0] : statementSql(statement)))
-      return reads ? client.batch(statements, mode) : inWriteQueue(() => client.batch(statements, mode))
+      return reads ? read(() => client.batch(statements, mode)) : inWriteQueue(() => client.batch(statements, mode))
     },
     close() {
       try {
@@ -223,7 +251,7 @@ export function withSqliteWriteQueue(client: Client, url: string, beforeWrite?: 
     },
     execute: (statement: InStatement | string, args?: InArgs) => {
       const run = () => typeof statement === "string" ? client.execute(statement, args) : client.execute(statement)
-      return isSqliteRead(statementSql(statement)) ? run() : inWriteQueue(run)
+      return isSqliteRead(statementSql(statement)) ? read(run) : inWriteQueue(run)
     },
     executeMultiple: (sql: string) => inWriteQueue(() => client.executeMultiple(sql)),
     migrate: (statements: InStatement[]) => inWriteQueue(() => client.migrate(statements)),
@@ -240,8 +268,7 @@ export function withSqliteWriteQueue(client: Client, url: string, beforeWrite?: 
       const started = generation
       let transaction: Transaction
       try {
-        await beforeWrite?.()
-        transaction = await client.transaction(mode)
+        transaction = await startWrite(() => client.transaction(mode))
       }
       catch (error) {
         lease.release()

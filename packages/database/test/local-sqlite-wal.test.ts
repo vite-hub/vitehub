@@ -7,6 +7,7 @@ import { createClient } from "@libsql/client"
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 
 import { createLocalSqliteClient } from "../src/runtime/local-client.ts"
+import { withSqliteWriteQueue } from "../src/runtime/sqlite-write-queue.ts"
 
 const roots: string[] = []
 const closers: Array<() => void> = []
@@ -61,6 +62,25 @@ describe("local SQLite journal mode", () => {
     const transaction = await client.transaction("write")
     expect(await pragma(transaction, "synchronous")).toBe(1)
     await transaction.rollback()
+  })
+
+  it("keeps NORMAL when a read overlaps the writer checkout", async () => {
+    const url = `file:${await tempFile()}`
+    const sqlite = createClient({ url })
+    closers.push(() => sqlite.close())
+    await sqlite.execute("PRAGMA journal_mode = WAL")
+    const client = withSqliteWriteQueue(sqlite, url, () => sqlite.execute("PRAGMA synchronous = NORMAL"))
+    const [transaction] = await Promise.all([
+      client.transaction("write"),
+      Promise.resolve().then(() => client.execute("select 1")),
+    ])
+    try {
+      expect(await pragma(transaction, "synchronous")).toBe(1)
+      expect((await client.execute("select 1")).rows[0]![0]).toBe(1)
+    }
+    finally {
+      await transaction.rollback()
+    }
   })
 
   it("keeps the journal mode and the full flush of a file that cannot switch to WAL", async () => {
