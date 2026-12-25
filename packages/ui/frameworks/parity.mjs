@@ -126,7 +126,7 @@ async function settle(page) {
 }
 
 function readPage() {
-  const references = new Set(["id", "for", "aria-controls", "aria-labelledby", "aria-describedby", "aria-owns", "aria-activedescendant"])
+  const references = new Set(["id", "for", "aria-controls", "aria-labelledby", "aria-describedby", "aria-owns", "aria-activedescendant", "popovertarget"])
   const ids = new Map()
   const token = (id) => {
     if (!ids.has(id)) ids.set(id, `id-${ids.size + 1}`)

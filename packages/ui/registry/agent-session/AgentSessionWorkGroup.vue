@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Brain, ChevronDown, CircleX, FileText, FilePenLine, Globe, ListChecks, Plug, Search, Sparkles, Terminal, Wrench } from "@lucide/vue";
 import { Comment, Fragment, computed, isVNode, ref, type Component, type PropType, type VNode, type VNodeArrayChildren } from "vue";
+import { failedSteps, stepsLabel, toggled } from "./core.ts";
 import type { AgentSessionWorkEntry, AgentSessionWorkGroupProps, AgentSessionWorkGroupSlots, AgentSessionWorkKind } from "./types.ts";
 
 defineOptions({ name: "AgentSessionWorkGroup" });
@@ -27,14 +28,10 @@ const icons: Record<AgentSessionWorkKind, Component> = {
 const open = ref(defaultOpen);
 const openRows = ref(new Set<string>());
 function toggleRow(id: string) {
-  const next = new Set(openRows.value);
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
-  openRows.value = next;
+  openRows.value = toggled(openRows.value, id);
 }
 
-const steps = (count: number) => `${count} ${count === 1 ? "step" : "steps"}`;
-const failed = computed(() => entries.filter((entry) => entry.status === "error").length);
+const failed = computed(() => failedSteps(entries));
 
 function hasContent(nodes: VNodeArrayChildren): boolean {
   return nodes.some((node) => {
@@ -53,8 +50,8 @@ function customDetail(entry: AgentSessionWorkEntry): boolean {
 <template>
   <div data-slot="agent-session-work" :data-open="open ? '' : undefined">
     <button type="button" data-slot="agent-session-work-summary" :aria-expanded="open ? 'true' : 'false'" @click="open = !open">
-      <span>{{ label ?? steps(entries.length) }}</span>
-      <span v-if="label" data-slot="agent-session-work-count">{{ steps(entries.length) }}</span>
+      <span>{{ label ?? stepsLabel(entries.length) }}</span>
+      <span v-if="label" data-slot="agent-session-work-count">{{ stepsLabel(entries.length) }}</span>
       <span v-if="failed" data-slot="agent-session-work-failed">{{ failed }} failed</span>
       <ChevronDown data-slot="agent-session-work-chevron" aria-hidden="true" />
     </button>
