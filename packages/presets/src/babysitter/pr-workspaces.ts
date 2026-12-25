@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { invariantError } from "@vite-hub/internal/invariant";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
+import { removeTree } from "./remove-tree.ts";
 
 const exec = promisify(execFile);
 
@@ -278,7 +279,6 @@ export function createPullRequestWorkspaces(options: {
     await rename(directory, trash);
     return trash;
   };
-  const deleteTrash = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 3 });
 
   return {
     root,
@@ -362,7 +362,7 @@ export function createPullRequestWorkspaces(options: {
             if (!result.trash) { entry.dropped = true; continue; }
             entry.evicted = true;
             removed.push({ name: entry.name, reason: "low-disk" });
-            await deleteTrash(result.trash);
+            await removeTree(result.trash);
             await deleteSession(result.record);
           }
           return false;
@@ -422,8 +422,8 @@ export function createPullRequestWorkspaces(options: {
             }
           });
         } finally {
-          await mapWithLimit(staleTrash, sweepIoConcurrency, path => deleteTrash(path).catch(() => undefined));
-          await mapWithLimit(pendingTrash, sweepIoConcurrency, deleteTrash);
+          await mapWithLimit(staleTrash, sweepIoConcurrency, path => removeTree(path).catch(() => undefined));
+          await mapWithLimit(pendingTrash, sweepIoConcurrency, removeTree);
         }
         candidates.sort((left, right) => left.usedAt - right.usedAt);
         const checkedNotLowDisk = await evictLowDisk(candidates);
@@ -479,7 +479,7 @@ export function createPullRequestWorkspaces(options: {
               await deleteSession(result.record);
             }
           } finally {
-            await mapWithLimit(budgetTrash, sweepIoConcurrency, deleteTrash);
+            await mapWithLimit(budgetTrash, sweepIoConcurrency, removeTree);
           }
         }
         if (!checkedNotLowDisk || measuredAny || budgetTrash.length > 0) await evictLowDisk(surviving);
