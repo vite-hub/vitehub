@@ -132,6 +132,10 @@ describe("vitehub plugin validate", () => {
       expect(run.json.executables).toEqual(["bin/stop"])
       expect(run.exitCode).toBe(1)
       expect(run.json.reports).toContainEqual(expect.objectContaining({ code: "hooks.command-not-executable" }))
+      const emit = await runSetup<PluginValidation>(["plugin", "emit", "--from", source, "--out", "out", "--json"], cwd)
+      expect(emit.exitCode).toBe(1)
+      expect(emit.json.reports).toContainEqual(expect.objectContaining({ code: "hooks.command-not-executable" }))
+      await expect(stat(join(cwd, "out"))).rejects.toMatchObject({ code: "ENOENT" })
     }
   })
 

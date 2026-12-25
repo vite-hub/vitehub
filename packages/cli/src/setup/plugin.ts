@@ -267,7 +267,7 @@ export async function readPluginPackage(source: string, context: Pick<ViteHubCli
  */
 export async function emitPlugin(files: PluginPackageFiles, directory: string, extra: readonly PluginPackageReport[] = [], modes?: ReadonlyMap<string, number>): Promise<PluginValidation> {
   const entries = new Map<string, Uint8Array>(pluginFileMap(files))
-  const validation = validatePluginPackage(entries, extra)
+  const validation = validatePluginPackage(entries, extra, modes)
   if (!validation.valid) return validation
   const existing = await readdir(directory).catch((error: unknown) => {
     if (types.isNativeError(error) && "code" in error && error.code === "ENOENT") return []
