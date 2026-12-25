@@ -8,6 +8,7 @@ const text = (page, name) => page.textContent(prose(name)).then(value => value.t
 const until = (page, check, argument) => page.waitForFunction(check, argument, { timeout: 10_000 })
 const typeAtEnd = async (page, name, content) => {
   await page.click(`${prose(name)} p:last-of-type, ${prose(name)} h1:last-child`)
+  await page.waitForTimeout(500)
   await page.keyboard.press("ControlOrMeta+End")
   await page.keyboard.type(content)
 }
@@ -110,14 +111,10 @@ export default quiet([
       const moved = () => document.querySelector('[data-slot="example-drag-value"]').textContent.startsWith('"Second')
       for (let attempt = 0; attempt < 4 && !(await page.evaluate(moved)); attempt++) {
         await page.hover(`${prose("drag")} p:first-child`)
-        await until(page, selector => getComputedStyle(document.querySelector(selector)).visibility === "visible", handle)
-        const from = await page.locator(`${handle} button`).boundingBox()
-        const to = await page.locator(`${prose("drag")} p:last-child`).boundingBox()
-        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
-        await page.mouse.down()
-        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 4, { steps: 3 })
-        await page.mouse.move(to.x + 20, to.y + to.height - 2, { steps: 12 })
-        await page.mouse.up()
+        await page.hover(`${prose("drag")} p:last-child`)
+        const shown = await page.waitForFunction(selector => getComputedStyle(document.querySelector(selector)).visibility === "visible", handle, { timeout: 3_000 }).catch(() => undefined)
+        if (!shown) continue
+        await page.locator(handle).dragTo(page.locator(`${prose("drag")} p:first-child`), { targetPosition: { x: 10, y: 2 } })
         await page.waitForFunction(moved, undefined, { timeout: 4_000 }).catch(() => undefined)
       }
       await until(page, moved)
@@ -151,7 +148,7 @@ export default quiet([
       await paste(page, "upload")
       await until(page, () => document.querySelector('[data-slot="example-upload-value"]').textContent.includes("data:image/png"))
       assert.equal(await page.locator(`${prose("upload")} .cue-upload`).count(), 0)
-      assert.equal(await page.locator(`${prose("upload")} img`).count(), 1)
+      assert.equal(await page.locator(`${prose("upload")} img:not(.ProseMirror-separator)`).count(), 1)
       assert.deepEqual(await output(page, "upload").then(value => value.includes("![")), true)
     },
   },

@@ -6,7 +6,7 @@
   import { Toolbar, ToolbarGroup, ToolbarSeparator } from "@ui-sdk/svelte/toolbar";
   import { bubbleOptions, isItemActive, isItemDisabled, itemContent, itemName, runItem } from "@vite-hub/ui/editor/core";
   import type { EditorHandlers, EditorToolbarItem } from "@vite-hub/ui/editor/core";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import EditorIcon from "./EditorIcon.svelte";
 
   let { editor, handlers, items }: { editor: Editor; handlers: EditorHandlers; items: EditorToolbarItem[][] } = $props();
@@ -17,19 +17,24 @@
   let version = $state(0);
 
   $effect(() => {
-    if (!element || editor.isDestroyed) return;
-    element.style.visibility = "hidden";
-    element.style.position = "absolute";
-    const options = bubbleOptions({
-      editor,
-      pluginKey,
-      visible: next => { visible = next; },
-      afterRender: run => { void tick().then(run); },
+    const host = element;
+    if (!host) return;
+    return untrack(() => {
+      if (editor.isDestroyed) return;
+      host.style.visibility = "hidden";
+      host.style.position = "absolute";
+      const options = bubbleOptions({
+        editor,
+        pluginKey,
+        visible: next => { visible = next; },
+        afterRender: run => { void tick().then(run); },
+      });
+      editor.registerPlugin(BubbleMenuPlugin({ editor, element: host, pluginKey, options }));
+      host.remove();
+      return () => {
+        if (!editor.isDestroyed) editor.unregisterPlugin(pluginKey);
+      };
     });
-    editor.registerPlugin(BubbleMenuPlugin({ editor, element, pluginKey, options }));
-    return () => {
-      if (!editor.isDestroyed) editor.unregisterPlugin(pluginKey);
-    };
   });
 
   $effect(() => {

@@ -3,9 +3,9 @@
 import { DragHandle } from "@tiptap/extension-drag-handle-react";
 import type { Editor } from "@tiptap/react";
 import { dragHandleClass, dragHandlePosition, followPlace, selectBlock } from "@vite-hub/ui/editor/core";
-import { GripVertical } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Button } from "../../button/react/index.ts";
+import { EditorIcon } from "./icons.tsx";
 
 export function EditorDragHandle({ editor }: { editor: Editor }) {
   const current = useRef<number>(undefined);
@@ -37,7 +37,7 @@ export function EditorDragHandle({ editor }: { editor: Editor }) {
         size="sm"
         variant="ghost"
         className={dragHandleClass(undefined)}
-        icon={<GripVertical aria-hidden="true" data-slot="icon" width="1em" height="1em" />}
+        icon={<EditorIcon name="i-lucide-grip-vertical" bare />}
         onClick={() => selectBlock(editor, current.current)}
       />
     </DragHandle>

@@ -222,22 +222,22 @@
     "framework": "vue",
     "field": "unmount",
     "match": "media query listeners: 2",
-    "example": "markdown-states",
-    "reason": "markdown-states holds two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "example": ["markdown-states", "markdown-editor-states"],
+    "reason": "markdown-states and markdown-editor-states hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",
     "field": "unmount",
     "match": "media query listeners: 2",
-    "example": "markdown-states",
-    "reason": "markdown-states holds two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "example": ["markdown-states", "markdown-editor-states"],
+    "reason": "markdown-states and markdown-editor-states hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "svelte",
     "field": "unmount",
     "match": "media query listeners: 2",
-    "example": "markdown-states",
-    "reason": "markdown-states holds two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "example": ["markdown-states", "markdown-editor-states"],
+    "reason": "markdown-states and markdown-editor-states hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",

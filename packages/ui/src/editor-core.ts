@@ -8,3 +8,5 @@ export { choosable, runSuggestion, suggestionGroups, suggestionTrigger, tiptapAd
 export type { EditorSuggestionMenuItem, SuggestionMenuOptions } from "./editor/suggestions.ts";
 export { dragHandleClass, dragHandlePosition, followPlace, nodeAt, selectBlock } from "./editor/drag-handle.ts";
 export type { EditorDragHandleNode } from "./editor/drag-handle.ts";
+export { drawnEditorIcon } from "./editor/icons.ts";
+export type { DrawnEditorIcon } from "./editor/icons.ts";
