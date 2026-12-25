@@ -54,7 +54,7 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 | `@vite-hub/lock` | Coordinate Node.js processes with `lock()` on a local SQLite file | `@vite-hub/lock` |
 | `@vite-hub/markdown-template` | [Markdown templates](/docs/markdown-template) with data bindings, conditions, and fragments | `@vite-hub/markdown-template` |
 | `@vite-hub/mcp` | [MCP server](/docs/mcp) for your app, tool Definitions, Standard Schema validation, and MCP OAuth integration | `@vite-hub/mcp`, `@vite-hub/mcp/vite` |
-| `@vite-hub/payments` | [Payments](/docs/payments): `definePayments()` in `server/payments.ts`, Stripe Checkout with `payments.checkout()`, a signed webhook, `onPaid` that runs once for each paid order, and orders in Database | `@vite-hub/payments`, `@vite-hub/payments/database` |
+| `@vite-hub/payments` | [Payments](/docs/payments): `definePayments()` in `server/payments.ts`, Stripe Checkout or your own provider with `payments.checkout()`, a signed webhook, `onPaid` that runs once for each paid order, and orders in Database | `@vite-hub/payments`, `@vite-hub/payments/database` |
 | `@vite-hub/presets` | [Agent presets](/docs/presets): ready-made Agents such as Babysitter, the Workspace preset, and the Gmail Labeller | `@vite-hub/presets/babysitter`, `@vite-hub/presets/labeller`, `@vite-hub/presets/workspace` |
 | `@vite-hub/web-push` | [Web Push](/docs/web-push): notifications to the browsers and native apps of a user, with the subscriptions and keys in Database | `@vite-hub/web-push`, `@vite-hub/web-push/client`, `@vite-hub/web-push/vite` |
 | `@vite-hub/queue` | Queue Definitions, dispatch helpers, provider queue output | `@vite-hub/queue`, `@vite-hub/queue/vite` |
