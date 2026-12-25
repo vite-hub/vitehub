@@ -129,10 +129,11 @@ export interface PaymentRecord extends Payment {
   sessionExpiresAt: number | null
   claimToken: string | null
   claimedUntil: number | null
+  forgottenAt: number | null
 }
 
 function toRecord(row: Row): PaymentRecord {
-  return { ...toPayment(row), checkoutAttempt: row.checkoutAttempt, sessionUrl: row.sessionUrl, sessionExpiresAt: row.sessionExpiresAt, claimToken: row.claimToken, claimedUntil: row.claimedUntil }
+  return { ...toPayment(row), checkoutAttempt: row.checkoutAttempt, sessionUrl: row.sessionUrl, sessionExpiresAt: row.sessionExpiresAt, claimToken: row.claimToken, claimedUntil: row.claimedUntil, forgottenAt: row.forgottenAt }
 }
 
 export interface CheckoutPayer {

@@ -11,8 +11,8 @@ import type { RunFailedEventName } from "@vite-hub/runtime/internal/run-failed"
 export type WebhookSignature = "github" | "stripe"
 
 /**
- * An event that ViteHub sends by itself, with no `sendWebhook()` call: an Agent Invocation, a Workflow run, or a Schedule
- * run that ended in failure with no retry left.
+ * An event that ViteHub sends by itself, with no `sendWebhook()` call: an Agent Invocation, a Workflow run, a Schedule run,
+ * or a Queue job that ended in failure with no retry left, or an `onPaid` of Payments that threw.
  */
 export type WebhookEvent = RunFailedEventName
 
@@ -43,10 +43,10 @@ export interface WebhookOptions {
    */
   debounce?: Duration
   /**
-   * Events that ViteHub sends to this webhook by itself. A failed run, `"invocation.failed"`, `"workflow.failed"`, or
-   * `"schedule.failed"`, is sent once, when the run has no retry left. Any other name is an event of `vite-hub/events`,
-   * such as `"forms.submit"` or one that the app declares: each is sent once, signed, with `x-vitehub-event` set to its
-   * name, and needs no file in `server/events/`.
+   * Events that ViteHub sends to this webhook by itself. A failed run, `"invocation.failed"`, `"workflow.failed"`,
+   * `"schedule.failed"`, `"queue.failed"`, or `"payment.failed"`, is sent once, when the run has no retry left. Any other
+   * name is an event of `vite-hub/events`, such as `"forms.submit"` or one that the app declares: each is sent once,
+   * signed, with `x-vitehub-event` set to its name, and needs no file in `server/events/`.
    */
   events?: readonly WebhookEventName[]
 }

@@ -25,6 +25,8 @@ icon: i-lucide-circle-alert
 
 ## When Stripe stops sending an event
 
+To know at once that `onPaid` failed, list `payment.failed` in a webhook. ViteHub sends it for the first failed run of an order. See [Failure alerts](/docs/webhooks/failure-alerts#payments).
+
 In live mode, Stripe retries a webhook for up to 3 days. In a sandbox, it retries 3 more times over a few hours. After that:
 
 - If `onPaid` failed each time, the order stays `paid`. `vitehub payments list --status paid` shows it. Fix the cause, then run `vitehub payments retry <order>` to run `onPaid` again. `payments.retry` returns a `fulfilled` order unchanged and returns [`PAYMENTS_RETRY_REFUSED`](/docs/payments/diagnostics/payments_retry_refused) with the reason when the order is `open`, `failed`, `refunded`, or held by another run.

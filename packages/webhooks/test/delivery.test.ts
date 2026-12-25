@@ -8,6 +8,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { verifyWebhook } from "@vite-hub/env"
+import { ViteHubError } from "@vite-hub/runtime"
 import { emitRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
 import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../../queue/src/drivers/local.ts"
@@ -39,6 +40,7 @@ declare module "../src/index.ts" {
     "unset": WebhookDefinition
     "alerts": WebhookDefinition
     "alerts-digest": WebhookDefinition
+    "failures": WebhookDefinition
   }
 }
 
@@ -98,6 +100,7 @@ beforeAll(async () => {
       unset: defineWebhook({ url: "WEBHOOK_UNSET_URL", secret: "WEBHOOK_TEST_SECRET" }),
       "alerts": defineWebhook({ ...target, events: ["workflow.failed", "invocation.failed"] }),
       "alerts-digest": defineWebhook({ ...target, debounce: "300ms", events: ["schedule.failed"] }),
+      "failures": defineWebhook({ ...target, debounce: "300ms", events: ["queue.failed", "payment.failed"] }),
     },
     store: createDrizzleWebhookStore(drizzle({ client })),
     wake: (wake, options) => queue.send(wake, options),
@@ -329,6 +332,50 @@ describe("failure events", () => {
     const nightly = received.find(entry => JSON.parse(entry.body).schedule === "nightly-sync")!
     expect(nightly.headers["x-vitehub-events"]).toBe("3")
     expect(JSON.parse(nightly.body)).toMatchObject({ event: "schedule.failed", runId: "srun_3", text: "The Schedule run srun_3 of \"nightly-sync\" failed: failed srun_3" })
+  })
+
+  it("sends queue.failed when a job of a real local Queue fails for good", async () => {
+    const jobs = await mkdtemp(join(tmpdir(), "vitehub-webhooks-jobs-"))
+    const failing = createLocalQueueEngine({
+      base: jobs,
+      load: async () => ({ retries: { limit: 0 }, run: async () => { throw new ViteHubError("SMTP_DOWN", "SMTP down.") } }),
+      missing: name => new Error(`No Queue ${name}.`),
+    })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      await failing.enqueue("welcome-email", [{ id: "job-1", payload: {} }])
+      await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 20_000 })
+    }
+    finally {
+      failing.close()
+      vi.restoreAllMocks()
+      await rm(jobs, { force: true, recursive: true })
+    }
+    expect(received[0]!.headers["x-vitehub-event"]).toBe("queue.failed")
+    expect(JSON.parse(received[0]!.body)).toEqual({
+      event: "queue.failed",
+      queue: "welcome-email",
+      jobId: "job-1",
+      error: { message: "SMTP down.", code: "SMTP_DOWN" },
+      failedAt: expect.any(String),
+      text: "The Queue job job-1 of \"welcome-email\" failed: SMTP down.",
+    })
+  })
+
+  it("collapses failures per Queue and for all payments in the debounce", async () => {
+    for (const jobId of ["job-1", "job-2"]) await emitRunFailed({ event: "queue.failed", queue: "welcome-email", jobId, error: { message: "boom" }, failedAt: "2026-11-18T03:00:00.000Z" })
+    await emitRunFailed({ event: "queue.failed", queue: "invoices", jobId: "job-3", error: { message: "boom" }, failedAt: "2026-11-18T03:00:00.000Z" })
+    for (const order of ["order-1", "order-2"]) await emitRunFailed({ event: "payment.failed", order, error: { message: "mail server down" }, failedAt: "2026-11-18T03:00:00.000Z" })
+    await vi.waitFor(() => expect(received).toHaveLength(3), { timeout: 5_000 })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    expect(received.map(entry => [JSON.parse(entry.body).queue ?? "payments", entry.headers["x-vitehub-events"]]).sort()).toEqual([["invoices", "1"], ["payments", "2"], ["welcome-email", "2"]])
+    expect(JSON.parse(received.find(entry => entry.headers["x-vitehub-event"] === "payment.failed")!.body)).toMatchObject({ order: "order-2", text: "The onPaid run of the order \"order-2\" failed: mail server down" })
+  })
+
+  it("sends no queue.failed for its own delivery Queue, so a failing receiver does not start a loop", async () => {
+    await emitRunFailed({ event: "queue.failed", queue: webhooksQueueName, jobId: "job-1", error: { message: "WEBHOOKS_DELIVERY_FAILED" }, failedAt: "2026-11-18T03:00:00.000Z" })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    expect(received).toEqual([])
   })
 })
 

@@ -27,7 +27,7 @@ The built-in events are `forms.submit`, `comments.comment`, `auth.event`, `blob.
 - Each event id is one delivery per webhook. A retry of the fan-out finds the same delivery and posts nothing twice.
 - Webhooks is the ledger of the attempts: `listWebhookDeliveries()`, the Console, the CLI, and MCP show them and can redeliver them.
 - `debounce` does not apply to these events.
-- `invocation.failed`, `workflow.failed`, and `schedule.failed` keep their own channel, so a failed run is never sent twice. See [Failure alerts](/docs/webhooks/failure-alerts).
+- `invocation.failed`, `workflow.failed`, `schedule.failed`, `queue.failed`, and `payment.failed` keep their own channel, so a failed run is never sent twice. See [Failure alerts](/docs/webhooks/failure-alerts).
 
 To send to the members of your app, with the app deciding who may receive what, see [Member subscriptions](/docs/webhooks/member-endpoints#member-subscriptions).
 

@@ -5,6 +5,7 @@ import { runInNewContext } from "node:vm"
 
 import { clearActiveCloudflareEnv, getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { ViteHubError } from "@vite-hub/runtime"
+import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Headers as ForeignHeaders, Request as ForeignRequest } from "undici"
 
@@ -23,6 +24,7 @@ import { createVercelQueueRuntimeClient } from "../src/internal/runtime/vercel-c
 import { resolveVercelQueueRegion } from "../src/internal/vercel-region.ts"
 import { getQueueRuntimeClientFactory, getQueueRuntimeEvent, loadQueueDefinition, missingQueueDefinitionError, runWithQueueRequestEvent, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 
+import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
 import type { QueueDefinition, QueueJob, VercelQueueCallbackOptions, VercelQueueSDK } from "../src/types.ts"
 
 
@@ -1385,4 +1387,90 @@ it("falls back to Vercel ID when a request has no queue-region header", () => {
     headers: { "x-vercel-id": "iad1::request" },
   })
   expect(runWithQueueRuntimeEvent({ request }, () => resolveVercelQueueRegion(undefined))).toMatchObject({ region: "iad1" })
+})
+
+describe("hosted queue.failed", () => {
+  let events: RunFailedEvent[] = []
+  let stop = () => {}
+  const listen = () => {
+    events = []
+    stop = onRunFailed(event => { events.push(event) })
+  }
+  afterEach(() => stop())
+
+  const failing = (error: unknown) => createCloudflareQueueBatchHandler({ onMessage: async () => { throw error } })
+  const envelope = { id: "job-1", payload: {}, vitehubQueue: 1 }
+
+  it("sends queue.failed for a Cloudflare message on its last attempt, and not before", async () => {
+    silenceErrors()
+    listen()
+    const handler = createCloudflareQueueBatchHandler({ onMessage: async () => { throw new Error("SMTP down") }, retries: { limit: 2 } })
+
+    await handler(queueBatch([queueMessage(envelope, "m-1", 2)], "queue--77656c636f6d65"))
+    expect(events).toEqual([])
+    await handler(queueBatch([queueMessage(envelope, "m-1", 3)], "queue--77656c636f6d65"))
+    expect(events).toEqual([{ error: { message: "[vitehub] Queue Delivery failed." }, event: "queue.failed", failedAt: expect.any(String), jobId: "job-1", queue: "welcome" }])
+  })
+
+  it("sends queue.failed when Cloudflare acknowledges a non-retryable error, unless onError chose ack", async () => {
+    silenceErrors()
+    listen()
+    const nonRetryable = Object.assign(new Error("bad payload"), { isRetryable: false })
+
+    await failing(nonRetryable)(queueBatch([queueMessage(envelope)]))
+    expect(events).toHaveLength(1)
+    await createCloudflareQueueBatchHandler({ onError: () => "ack", onMessage: async () => { throw new Error("handled") } })(queueBatch([queueMessage(envelope, "1", 9)]))
+    expect(events).toHaveLength(1)
+  })
+
+  it("sends no queue.failed on Cloudflare when a dead letter Queue runs the message next", async () => {
+    silenceErrors()
+    listen()
+    const handler = createCloudflareQueueBatchHandler({ deadLetter: "welcome-failed", onMessage: async () => { throw new Error("SMTP down") }, retries: { limit: 0 } })
+
+    await handler(queueBatch([queueMessage(envelope)]))
+
+    expect(events).toEqual([])
+  })
+
+  it.each([
+    { definition: { retries: { limit: 3 }, run: async () => { throw new Error("SMTP down") } }, deliveryCount: 4 },
+    { definition: { run: async () => { throw Object.assign(new Error("bad payload"), { isRetryable: false }) } }, deliveryCount: 1 },
+  ])("sends queue.failed when Vercel acknowledges a failed delivery for good (delivery $deliveryCount)", async ({ definition, deliveryCount }) => {
+    silenceErrors()
+    listen()
+    handleCallbackWithRetry({ deliveryCount, messageId: "message-1" })
+    installVercelDefinition(definition)
+
+    expect(await (await handleHostedVercelQueueCallback(new Request("https://example.com"), "welcome", definition)).json()).toEqual({ acknowledge: true })
+    await Promise.all(vercelFunctionsMock.waitUntil.mock.calls.map(([promise]) => promise))
+
+    expect(events).toEqual([{ error: { message: "[vitehub] Queue Delivery failed." }, event: "queue.failed", failedAt: expect.any(String), jobId: "message-1", queue: "welcome" }])
+  })
+
+  it("sends no queue.failed for a Vercel delivery that runs again", async () => {
+    silenceErrors()
+    listen()
+    const definition = { retries: { limit: 3 }, run: async () => { throw new Error("SMTP down") } }
+    handleCallbackWithRetry({ deliveryCount: 3, messageId: "message-1" })
+    installVercelDefinition(definition)
+
+    expect(await (await handleHostedVercelQueueCallback(new Request("https://example.com"), "welcome", definition)).json()).toMatchObject({ afterSeconds: expect.any(Number) })
+
+    expect(vercelFunctionsMock.waitUntil).not.toHaveBeenCalled()
+    expect(events).toEqual([])
+  })
+
+  it("sends queue.failed when Vercel delivers again after the process stopped during the last attempt", async () => {
+    listen()
+    const run = vi.fn(async () => {})
+    const definition = { retries: { limit: 1 }, run }
+    handleCallbackWithRetry({ deliveryCount: 3, messageId: "message-1" })
+    installVercelDefinition(definition)
+
+    await handleHostedVercelQueueCallback(new Request("https://example.com"), "welcome", definition)
+
+    expect(run).not.toHaveBeenCalled()
+    expect(events).toMatchObject([{ error: { message: "[vitehub] The process stopped during the last attempt of this job." }, jobId: "message-1" }])
+  })
 })

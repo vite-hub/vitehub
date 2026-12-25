@@ -67,6 +67,11 @@ export type CloudflareQueueBatchErrorAction =
 
 export interface CloudflareQueueBatchHandlerOptions<T = unknown> {
   concurrency?: number
+  /**
+   * The Queue Definition that takes a message after its last retry, as `deadLetter` of `defineQueue()`. With it, a message
+   * that has no retry left sends no `queue.failed`, because that Queue runs it next.
+   */
+  deadLetter?: string
   onError?: (error: unknown, message: CloudflareQueueMessage<T>, batch: CloudflareQueueMessageBatch<T>) => CloudflareQueueBatchErrorAction | void | Promise<CloudflareQueueBatchErrorAction | void>
   onMessage: (message: CloudflareQueueMessage<T>, batch: CloudflareQueueMessageBatch<T>) => unknown | Promise<unknown>
   /** The Queue Definition name in delivery error reports. Defaults to the name that `batch.queue` encodes. */

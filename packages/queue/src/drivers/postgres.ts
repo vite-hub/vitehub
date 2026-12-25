@@ -10,7 +10,7 @@ import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/capabilities.ts"
 import { isQueueError, queueBatchOptionsError, queueDedupeError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
-import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
+import { createQueueDeliveryErrorReport, emitQueueFailed, isNonRetryableQueueError, lastAttemptStoppedError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { openPostgresQueueDriver, postgresQueueDriver } from "../internal/postgres-driver.ts"
 import { normalizeQueueConcurrency, queueEnqueueReceipts, resolveQueueRetryPolicy } from "../internal/retries.ts"
@@ -362,6 +362,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       locked_until = null, updated_at = now() ${claimFence(row)}`)
     if (!count) return
     console.error(`[vitehub:queue] The postgres provider stopped delivery of a "${row.queue}" job ${reason}. The job stays in ${base}.`)
+    await emitQueueFailed(row.queue, row.message_id, error)
   }
 
   const retryPolicy = (definition: QueueDefinition | undefined) => resolveQueueRetryPolicy(definition, options.retryDelayMs)
@@ -369,7 +370,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   async function deliver(row: JobRow, claimedAt: number) {
     const retries = await options.load(row.queue).then(retryPolicy).catch(() => retryPolicy(undefined))
     if (row.attempts > retries.limit + 1) {
-      await markDead(row, { message: "[vitehub] The process stopped during the last attempt of this job.", name: "Error" }, `after ${row.attempts - 1} attempts`)
+      await markDead(row, lastAttemptStoppedError, `after ${row.attempts - 1} attempts`)
         .catch((error: unknown) => console.error(`[vitehub:queue] The postgres provider cannot update a job in ${base}.`, error))
       return
     }

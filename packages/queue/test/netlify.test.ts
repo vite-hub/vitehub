@@ -2,6 +2,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { isRecord } from "@vite-hub/internal/object"
+import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { normalizeQueueOptions } from "../src/config.ts"
@@ -13,6 +14,7 @@ import { handleHostedNetlifyQueueRequest, isNetlifyQueueDeliveryAuthorized } fro
 import { hubQueue } from "../src/vite.ts"
 import { tempDir } from "./support/temp.ts"
 
+import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
 import type { NetlifyAsyncWorkloadsSDK, QueueJob } from "../src/types.ts"
 
 afterEach(() => {
@@ -138,6 +140,25 @@ describe("netlify delivery route", () => {
     expect(await run(1, "throw")).toEqual({ message: "[vitehub] Queue Delivery failed.", outcome: "fail" })
     expect(error).toHaveBeenCalled()
     error.mockRestore()
+  })
+
+  it("sends queue.failed only for the outcome fail", async () => {
+    vi.stubEnv("AWL_API_KEY", "key-a")
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const events: RunFailedEvent[] = []
+    const stop = onRunFailed(event => { events.push(event) })
+    setQueueRuntimeRegistry({ welcome: async () => ({ default: { retries: { limit: 1 }, run: async () => { throw new Error("SMTP down") } } }) })
+
+    try {
+      await handleHostedNetlifyQueueRequest(delivery({ attempt: 0, id: "event-1", queue: "welcome" }))
+      expect(events).toEqual([])
+      await handleHostedNetlifyQueueRequest(delivery({ attempt: 1, id: "event-1", queue: "welcome" }))
+      expect(events).toEqual([{ error: { message: "[vitehub] Queue Delivery failed." }, event: "queue.failed", failedAt: expect.any(String), jobId: "event-1", queue: "welcome" }])
+    }
+    finally {
+      stop()
+      vi.restoreAllMocks()
+    }
   })
 })
 

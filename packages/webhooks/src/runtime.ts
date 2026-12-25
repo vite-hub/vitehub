@@ -4,6 +4,7 @@ import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
 import { jsonStringify, tryStore, webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
+import { webhooksQueueName } from "./queue-name.ts"
 import { readTrimmedString, serverEnv } from "./server-env.ts"
 import { subscriptionAgent } from "./database.ts"
 import { gateMemberClaim, memberSubscriptionPolicy, registerWebhooksEventListener } from "./subscriptions.ts"
@@ -132,22 +133,33 @@ const listenerKey = Symbol.for("vitehub.webhooks.runFailedListener")
 export type WebhookEventBody = RunFailedEvent & { text: string }
 
 function failedSubject(event: RunFailedEvent): string {
-  if (event.event === "invocation.failed") return event.agent ?? event.invocationId
-  return event.event === "workflow.failed" ? event.workflow : event.schedule
+  switch (event.event) {
+    case "invocation.failed": return event.agent ?? event.invocationId
+    case "workflow.failed": return event.workflow
+    case "schedule.failed": return event.schedule
+    case "queue.failed": return event.queue
+    case "payment.failed": return "payments"
+  }
+}
+
+function failedLine(event: RunFailedEvent): string {
+  switch (event.event) {
+    case "invocation.failed": return `The Agent Invocation ${event.invocationId}${event.agent ? ` of ${JSON.stringify(event.agent)}` : ""}`
+    case "workflow.failed": return `The Workflow run ${event.runId} of ${JSON.stringify(event.workflow)}`
+    case "schedule.failed": return `The Schedule run ${event.runId} of ${JSON.stringify(event.schedule)}`
+    case "queue.failed": return `The Queue job ${event.jobId} of ${JSON.stringify(event.queue)}`
+    case "payment.failed": return `The onPaid run of the order ${JSON.stringify(event.order)}`
+  }
 }
 
 function toWebhookEventBody(event: RunFailedEvent): WebhookEventBody {
-  const subject = event.event === "invocation.failed"
-    ? `The Agent Invocation ${event.invocationId}${event.agent ? ` of ${JSON.stringify(event.agent)}` : ""}`
-    : event.event === "workflow.failed"
-      ? `The Workflow run ${event.runId} of ${JSON.stringify(event.workflow)}`
-      : `The Schedule run ${event.runId} of ${JSON.stringify(event.schedule)}`
-  return { ...event, text: `${subject} failed: ${event.error.message}` }
+  return { ...event, text: `${failedLine(event)} failed: ${event.error.message}` }
 }
 
 async function sendRunFailed(event: RunFailedEvent): Promise<void> {
   const installed = installedWebhooks()
   if (!installed) return
+  if (event.event === "queue.failed" && event.queue === webhooksQueueName) return
   const body = toWebhookEventBody(event)
   for (const [name, definition] of installed.webhooks) {
     if (!definition.events.includes(event.event)) continue

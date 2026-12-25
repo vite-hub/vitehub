@@ -21,7 +21,7 @@ export default defineWebhook({
 | `secret` | The name of the server variable that holds the signing secret. |
 | `signature` | `"github"` (default) sends `x-hub-signature-256: sha256=<hex>`. `"stripe"` sends `stripe-signature: t=<time>,v1=<hex>`. `verifyWebhook()` from `@vite-hub/env` checks both. |
 | `debounce` | Optional. Waits this long after the last send, then delivers once. A duration such as `"30 minutes"` or `"10s"`, at most 24 hours, the longest delay of Cloudflare Queues. |
-| `events` | Optional. Events that ViteHub sends by itself: `"invocation.failed"`, `"workflow.failed"`, and `"schedule.failed"`. See [Failure alerts](#failure-alerts). |
+| `events` | Optional. Events that ViteHub sends by itself: `"invocation.failed"`, `"workflow.failed"`, `"schedule.failed"`, `"queue.failed"`, and `"payment.failed"`. See [Failure alerts](#failure-alerts). |
 
 The build declares each variable in Server Env as `env.server.webhooks.<name>.url` and `.secret`, optional and secret, so the Console Env section, `inspectServerEnv()` and `vitehub env push` list them. The group key is the file name without its extension, including any dashes. The build reads the names only when they are string literals in the default webhook definition.
 
@@ -91,12 +91,12 @@ import { defineWebhook } from "@vite-hub/webhooks"
 export default defineWebhook({
   url: "ALERTS_WEBHOOK_URL",
   secret: "ALERTS_WEBHOOK_SECRET",
-  events: ["invocation.failed", "workflow.failed", "schedule.failed"],
+  events: ["invocation.failed", "workflow.failed", "schedule.failed", "queue.failed", "payment.failed"],
   debounce: "10 minutes",
 })
 ```
 
-Agent, Workflow, and Schedule send the event when a run fails with no retry left. The body has the `event`, the Agent, Workflow, or Schedule name, the run or Invocation id, `error: { message, code? }`, `failedAt`, and `text`, one line that a Slack incoming webhook shows as the message. With `debounce`, failures of the same Agent, Workflow, or Schedule collapse into one delivery. The run must execute in a process that loads the app's Webhooks. Standalone cron entries, such as `Deno.cron` and `providerOutput: 'standalone'` output, and Vercel Workflow DevKit (`native`) runs do not send these events.
+Agent, Workflow, Schedule, and Queue send the event when a run or job fails with no retry left. Payments sends `payment.failed` when `onPaid` throws in the first run for an order. The body has the `event`, the Agent, Workflow, Schedule, or Queue name or the order, the run, Invocation, or job id, `error: { message, code? }`, `failedAt`, and `text`, one line that a Slack incoming webhook shows as the message. With `debounce`, failures of the same Agent, Workflow, Schedule, or Queue collapse into one delivery, and all `payment.failed` events share one. The run must execute in a process that loads the app's Webhooks. Standalone cron entries, such as `Deno.cron` and `providerOutput: 'standalone'` output, and Vercel Workflow DevKit (`native`) runs do not send these events.
 
 ## How a delivery works
 
