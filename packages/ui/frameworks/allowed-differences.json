@@ -211,5 +211,21 @@
     "match": "media query listeners: 2",
     "example": "markdown-states",
     "reason": "markdown-states holds two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+  },
+  {
+    "framework": "react",
+    "field": "tree",
+    "example": "workbench-states",
+    "reference": "data-activation-direction=\"left\"",
+    "port": "data-activation-direction=\"none\"",
+    "reason": "After a tab closes or moves, @ui-sdk/vue marks the tab list and panel data-activation-direction=\"left\" and @ui-sdk/react keeps \"none\", because React removes the old tab before the SDK measures where the selection came from. Only the tabs indicator styles read the attribute (registry/tabs/tabs.css), and Workbench renders no indicator, so nothing on screen changes."
+  },
+  {
+    "framework": "react",
+    "field": "tree",
+    "example": "workbench-states",
+    "reference": "data-activation-direction=\"right\"",
+    "port": "data-activation-direction=\"none\"",
+    "reason": "After a tab closes or moves, @ui-sdk/vue marks the tab list and panel data-activation-direction=\"right\" and @ui-sdk/react keeps \"none\", because React removes the old tab before the SDK measures where the selection came from. Only the tabs indicator styles read the attribute (registry/tabs/tabs.css), and Workbench renders no indicator, so nothing on screen changes."
   }
 ]
