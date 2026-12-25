@@ -16,6 +16,7 @@ import type {
   AuthBetterAuthRuntimeOptions,
   AuthDefinition,
   AuthFor,
+  AuthRuntimeOptions,
   RegisteredAuth,
   ViteHubAuth,
 } from "./types.ts"
@@ -77,6 +78,14 @@ function cachedAuth<TAuth>(definition: AuthDefinition): TAuth {
 
 const maxRequestProviders = 16
 
+function requestProviders(definition: AuthDefinition) {
+  const state = getAuthRuntimeState()
+  state.providers ??= new WeakMap()
+  let providers = state.providers.get(definition)
+  if (!providers) state.providers.set(definition, providers = { options: new Map(), ready: new Map(), pending: new WeakMap() })
+  return providers
+}
+
 /**
  * The instance for these resolved options. Requests with an equal key share it once its context has resolved. Until
  * then only the request that started it gets it, because a Worker settles a promise only in the request that created
@@ -89,11 +98,7 @@ export function requestProvider(
 ): ViteHubAuth {
   const key = resolved.providerKey
   if (key === undefined) return createAuthenticationProvider(resolved.providerOptions)
-  const state = getAuthRuntimeState()
-  state.providers ??= new WeakMap()
-  let providers = state.providers.get(definition)
-  if (!providers) state.providers.set(definition, providers = { ready: new Map(), pending: new WeakMap() })
-  const { ready, pending } = providers
+  const { ready, pending } = requestProviders(definition)
   const cached = ready.get(key)
   if (cached) {
     ready.delete(key)
@@ -134,17 +139,43 @@ export function authForRequest(
       get providerOptions() { return createBetterAuthOptions(definition) },
     }, request) as RegisteredAuth
   }
-  if (definition.cacheByInput && typeof definition.options === "function") {
-    const env = envResolverFor(definition)?.(event) ?? {}
-    const providerKey = authRequestInputKey({ env, event, request })
-    const resolve = () => resolveAuthOptions(definition, { request, event, env: () => env })
-    const resolved = providerKey === undefined ? resolve() : {
-      providerKey,
-      get providerOptions() { return resolve().providerOptions },
-    }
-    // SAFETY: Both paths construct the registered provider from the same Auth Definition.
-    return requestProvider(definition, resolved, request) as RegisteredAuth
+  // SAFETY: resolveRequestAuthOptions uses the same registered Definition that supplies the provider type.
+  return requestProvider(definition, resolveRequestAuthOptions(definition, request, event), request) as RegisteredAuth
+}
+
+interface RequestAuthOptions {
+  readonly options: AuthRuntimeOptions & Record<string, unknown>
+  readonly providerKey: string | undefined
+  readonly providerOptions: AuthBetterAuthRuntimeOptions
+}
+
+/**
+ * The options of one request, for `requestProvider()` and for the code that reads them. A `cacheByInput` Definition
+ * runs its callback once per input key, so equal inputs share one options object. A request without a key, such as
+ * one whose forwarded origin differs from its own, always gets fresh options.
+ */
+export function resolveRequestAuthOptions(
+  definition: AuthDefinition,
+  request: Pick<Request, "headers" | "url">,
+  event?: ViteHubContext,
+): RequestAuthOptions {
+  if (!definition.cacheByInput || typeof definition.options !== "function") {
+    return resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
   }
-  // SAFETY: resolveAuthOptions uses the same registered Definition that supplies the provider type.
-  return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) }), request) as RegisteredAuth
+  const env = envResolverFor(definition)?.(event) ?? {}
+  const resolve = () => resolveAuthOptions(definition, { request, event, env: () => env })
+  const providerKey = authRequestInputKey({ env, event, request })
+  if (providerKey === undefined) return resolve()
+  const { options } = requestProviders(definition)
+  let resolved: ReturnType<typeof resolve> | undefined
+  let cached = options.get(providerKey)
+  if (cached) options.delete(providerKey)
+  else cached = (resolved = resolve()).options
+  options.set(providerKey, cached)
+  if (options.size > maxRequestProviders) options.delete(options.keys().next().value!)
+  return {
+    options: cached,
+    providerKey,
+    get providerOptions() { return (resolved ?? resolve()).providerOptions },
+  }
 }

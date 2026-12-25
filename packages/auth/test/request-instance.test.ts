@@ -142,6 +142,51 @@ describe("Auth request instances", () => {
     }
   })
 
+  it("runs a cacheByInput callback once for the guards and the Auth route of equal inputs", async () => {
+    const resolver = vi.fn(({ env, requestOrigin }: { env: Record<string, unknown>, requestOrigin: string }) => ({
+      appName: String(env.TENANT),
+      baseURL: requestOrigin,
+      plugins: [admin()],
+      access: { routes: [{ route: "/private/**", authorize: () => true }] },
+    }))
+    const definition = defineAuth(resolver, { cacheByInput: true })
+    let currentEnv: Record<string, unknown> = { TENANT: "first" }
+    setAuthRuntimeEnvResolver(() => currentEnv, definition)
+    const guard = withAuth(() => "ok", definition)
+    const route = (url: string, headers?: Record<string, string>) => handleAuthRequest(definition, new Request(url, { headers: { cookie: "session=1", ...headers } }))
+
+    try {
+      expect(await guard(request("https://app.example/one"))).toBe("ok")
+      expect(await guard(request("https://app.example/two"))).toBe("ok")
+      expect((await route("https://app.example/api/auth/ok")).status).toBe(200)
+      expect((await route("https://app.example/api/auth/get-session")).status).toBe(200)
+      expect(resolver).toHaveBeenCalledOnce()
+      expect(provider.betterAuth).toHaveBeenCalledOnce()
+
+      currentEnv = { TENANT: "second" }
+      expect((await route("https://app.example/api/auth/ok")).status).toBe(200)
+      expect((await route("https://other.example/api/auth/ok")).status).toBe(200)
+      expect(await guard(request("https://other.example/one"))).toBe("ok")
+      expect(resolver.mock.calls.map(([context]) => [context.env.TENANT, context.requestOrigin])).toEqual([
+        ["first", "https://app.example"],
+        ["second", "https://app.example"],
+        ["second", "https://other.example"],
+      ])
+      expect(provider.betterAuth.mock.calls.map(([options]) => [options.appName, options.baseURL])).toEqual([
+        ["first", "https://app.example"],
+        ["second", "https://app.example"],
+        ["second", "https://other.example"],
+      ])
+
+      await route("https://app.example/api/auth/ok", { "x-forwarded-host": "evil.example" })
+      await route("https://app.example/api/auth/ok", { "x-forwarded-host": "evil.example" })
+      expect(resolver).toHaveBeenCalledTimes(5)
+    }
+    finally {
+      setAuthRuntimeEnvResolver(undefined, definition)
+    }
+  })
+
   it("disables proxy trust when the forwarded origin rejects it after a direct cache hit", async () => {
     const definition = defineAuth(({ requestOrigin }) => ({
       appName: "ViteHub",
