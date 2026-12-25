@@ -624,10 +624,12 @@ jobs:
     strategy:
       matrix:
         shard:
-          - 1/4
-          - 2/4
-          - 3/4
-          - 4/4
+          - 1/6
+          - 2/6
+          - 3/6
+          - 4/6
+          - 5/6
+          - 6/6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -642,7 +644,7 @@ jobs:
       - name: Install Chromium
         run: ./packages/ui/frameworks/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
       - name: Typecheck the ports
-        if: ${{ matrix.shard == '1/4' }}
+        if: ${{ matrix.shard == '1/6' }}
         working-directory: packages/ui/frameworks
         run: corepack pnpm run typecheck
       - name: Compare the ports with Vue

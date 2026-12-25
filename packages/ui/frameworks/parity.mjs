@@ -29,7 +29,7 @@ const serverRendered = {
 const ported = generate()
 const { positionals: named, values: { shard } } = parseArgs({ allowPositionals: true, options: { shard: { type: "string", default: "1/1" } } })
 const [shardIndex, shardCount] = shard.split("/").map(Number)
-assert.ok(shardIndex >= 1 && shardIndex <= shardCount, `--shard must look like 1/4, not ${shard}.`)
+assert.ok(/^\d+\/\d+$/.test(shard) && shardIndex >= 1 && shardIndex <= shardCount, `--shard must look like 1/6, not ${shard}.`)
 const known = [...new Set(Object.values(ported).flat())].sort()
 const unknown = named.filter(name => !known.includes(name))
 assert.ok(!unknown.length, `No port has the example ${unknown.join(", ")}. The ported examples are: ${known.join(", ")}.`)
