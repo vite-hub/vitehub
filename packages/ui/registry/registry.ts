@@ -93,6 +93,8 @@ const installedImports: Record<string, string> = {
   "src/motion/spring.ts": "./frame.ts",
 };
 
+const requiredPeers: Record<string, string[]> = { "comark-blocks": ["markshape"], "comark-ui": ["markshape"] };
+
 const themeTokens = new Set(["font-sans", "font-mono"]);
 
 function declarations(block: string): Record<string, string> {
@@ -152,7 +154,7 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
     else if (name === selfName) {
       uiLevel = Math.max(uiLevel, coreImports.has(specifier) ? 2 : engineImports.has(specifier) ? 1 : 0);
     }
-    else packages.add(name);
+    else for (const dependency of [name, ...(requiredPeers[name] ?? [])]) packages.add(dependency);
   }
   if (uiLevel >= 0) packages.add(`${selfName}@${uiLevel === 0 && implicit !== frameworks.vue.implicit ? rangeThatFitsNextToCoreEntries : uiRanges[uiLevel]}`);
   return { registry: [...registry].sort(), packages: [...packages].sort() };
@@ -194,6 +196,8 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
   if (!isRegistry(registry)) throw invariantError("registry/registry.json does not match the shadcn-vue registry schema.");
   const versions = { ...(port ? packageVersions(read, "frameworks/package.json") : {}), ...packageVersions(read, "package.json") };
   const tokens = read("../kit/src/styles/tokens.css");
+  const layerOrder = /^@layer [\w, ]+;$/m.exec(read("registry/core/vitehub.css"))?.[0];
+  if (!layerOrder) throw invariantError("registry/core/vitehub.css has no @layer order statement.");
   const items: RegistryItem[] = [];
   for (const item of registry.items) {
     const directory = `registry/${item.name}/`;
@@ -219,6 +223,7 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
           content = content.replaceAll(`"${specifier}"`, `"${target.startsWith(".") ? target : `./${target}`}"`);
         }
       }
+      if (source.endsWith(".css") && content.includes("@layer") && !content.includes(layerOrder)) content = `${layerOrder}\n\n${content}`;
       return { path: `${componentRoot}/${item.name}/${posix.basename(source)}`, type: "registry:component", content };
     };
     const files: RegistryFile[] = item.files?.map((file) => ({ ...file, content: read(`registry/${file.path}`) })) ?? sources.map(componentFile);
