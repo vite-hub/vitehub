@@ -11,21 +11,24 @@ import type { PluginReport } from "@vite-hub/internal/agent-plugins"
 
 /** The hooks of `plugins`, or `undefined` when no plugin has a hook handler. */
 export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: PluginHooks["report"]): PluginHooks | undefined {
-  const byKey = new Map(plugins.filter(plugin => plugin.hooks).map(plugin => [plugin.key, plugin]))
+  const byKey = new Map(plugins.filter(plugin => plugin.hooks && !plugin.native).map(plugin => [plugin.key, plugin]))
   if (!byKey.size) return
-  let sessionStarted = false
+  const started = new Map<string, string[]>()
   let host: ReturnType<typeof openPluginHostSession> | undefined
   const report = async (plugin: string, entry: PluginReport) => {
     byKey.get(plugin)?.reports.push(entry)
     await publish(plugin, entry).catch(error => console.warn("[vitehub] Could not update plugin inspection.", error))
   }
   return {
-    async run(event, fields, signal) {
-      if (event === "SessionStart") {
-        if (sessionStarted) return
-        sessionStarted = true
-      }
+    hasStop: native => [...byKey.values()].some(plugin => !native?.includes(plugin.key) && !!plugin.hooks?.hooks.Stop?.length),
+    sessionContext: native => [...byKey.keys()].flatMap(key => native?.includes(key) ? [] : started.get(key) ?? []),
+    async run(event, fields, signal, nativePlugins) {
       const targets = [...byKey.values()].flatMap((plugin) => {
+        if (nativePlugins?.includes(plugin.key)) return []
+        if (event === "SessionStart") {
+          if (started.has(plugin.key)) return []
+          started.set(plugin.key, [])
+        }
         const handlers = Object.hasOwn(plugin.hooks!.hooks, event) ? plugin.hooks!.hooks[event] : undefined
         return handlers?.length ? [{ handlers, plugin }] : []
       })
@@ -46,6 +49,9 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: Plu
           signal,
         })
         for (const handler of run.handlers) {
+          if (event === "SessionStart" && handler.outcome.kind === "output" && "additional_context" in handler.outcome.output) {
+            started.get(handler.plugin)?.push(handler.outcome.output.additional_context)
+          }
           if (handler.outcome.kind === "failed" || handler.outcome.kind === "skipped") for (const entry of handler.outcome.reports) await report(handler.plugin, entry)
         }
         return run

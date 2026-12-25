@@ -1,6 +1,6 @@
 /*
- * Applies the hooks of loaded plugins in the AI SDK model Driver (Agent Plugins specification 1.1.0, sections 7.3.4
- * to 7.3.8).
+ * Applies the hooks of loaded plugins in the AI SDK model Driver and in provider Drivers (Agent Plugins specification
+ * 1.1.0, sections 7.3.4 to 7.3.8).
  *
  * `agentPlugins()` creates one `PluginHooks` for each Invocation whose plugins have hook handlers and closes it with
  * the Invocation. The Driver opens one `PluginHookTurn` for each model run of the root Agent, with one `session_id`:
@@ -14,18 +14,30 @@
  *   `maxContinuations` in a row. A stream cannot grow after it ends, so a streamed run does not run `Stop`; section 7.3.8
  *   limits the event to the modes where the client implements continuation.
  * A handler that fails gives no decision and no context and adds a report to its plugin. It never stops the turn.
+ *
+ * A provider Driver runs a harness such as Codex or Claude Code, so it runs only the events that ViteHub mediates:
+ * - Mediated: `SessionStart` and `UserPromptSubmit` before ViteHub sends the prompt or steering text, with their context
+ *   in that text; `PreToolUse` and `PostToolUse` around the Agent tools that ViteHub serves to the harness over MCP,
+ *   with the `PostToolUse` context in the tool result; `Stop` when a turn completes, as a new turn with the reasons.
+ * - Unavailable: `PreToolUse` and `PostToolUse` for the tools of the harness itself, such as its shell and file edits.
+ *   ViteHub neither sees nor stops these calls, so `agentPlugins()` reports `AGENT_PLUGIN_HOOKS_UNMEDIATED`.
+ * - Native: the harness runs every hook of a plugin that the Driver loads natively (`plugins` of `codexDriver()` or
+ *   `claudeCodeDriver()`), so ViteHub runs none of them.
  */
+import { agentInvocationControlId } from "./agent-invocation-control.ts"
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { projectPluginToolProfile, projectPluginToolResultProfile } from "./plugin-tool-profile.ts"
 
 import type { ModelMessage, PrepareStepFunction, ToolSet } from "ai"
-import type { AgentToolExecutionContext, AgentToolSet } from "../types.ts"
+import type { AgentAdapterRunContext, AgentToolExecutionContext, AgentToolSet } from "../types.ts"
 import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
 
 export interface PluginHooks {
+  hasStop?: (nativePlugins?: readonly string[]) => boolean
+  sessionContext?: (nativePlugins?: readonly string[]) => string[]
   /** Run one event occurrence. `undefined` when no handler runs, which is no opinion. */
-  run: <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name">, signal?: AbortSignal) => Promise<PluginHookEventRun<TEvent> | undefined>
+  run: <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name">, signal?: AbortSignal, nativePlugins?: readonly string[]) => Promise<PluginHookEventRun<TEvent> | undefined>
   report: (plugin: string, report: PluginReport) => Promise<void>
   close: () => Promise<void>
 }
@@ -45,10 +57,12 @@ export interface PluginHookTurn {
   pendingContext: string[]
   reviewedPrompt: (texts: string[]) => void
   fallbackPrompt: () => string
-  submit: (prompt: string) => Promise<void>
+  /** Returns the context for the request, which `addContext` also receives. */
+  submit: (prompt: string, resumed?: boolean) => Promise<string[]>
   review: (prompt: string) => Promise<PluginPromptReview>
   beforeTool: (call: PluginToolCall) => Promise<void>
-  afterTool: (call: PluginToolCall & ({ output: unknown } | { error: unknown })) => Promise<void>
+  /** Returns the context for the next step, which `addContext` also receives. */
+  afterTool: (call: PluginToolCall & ({ output: unknown } | { error: unknown })) => Promise<string[]>
   stop: () => Promise<string[] | undefined>
 }
 
@@ -88,27 +102,34 @@ function changedUserTexts(previous: ReturnType<typeof promptSnapshot>, current: 
   return current.slice(retained).flatMap(message => message.text === undefined ? [] : [message.text])
 }
 
+/** The `session_id` of the hooks of a run: the chat session, else the Invocation. */
+export function pluginHookSessionId(context: Pick<AgentAdapterRunContext, "context" | "runtime">): string {
+  return context.context.get("chat.sessionId") ?? agentInvocationControlId(context.runtime) ?? crypto.randomUUID()
+}
+
 export interface PluginHookTurnOptions {
   /** Absolute working directory of the Agent. */
   cwd: string
   /** Whether this run starts its session. */
   newSession: boolean
+  nativePlugins?: readonly string[]
   sessionId: string
   signal?: AbortSignal
-  /** Give text to the next model request. */
-  addContext: (texts: string[]) => void
+  /** Give text to the next model request. A provider Driver sends the returned context itself. */
+  addContext?: (texts: string[]) => void
 }
 
 export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOptions): PluginHookTurn {
   const common = { cwd: options.cwd, session_id: options.sessionId }
   const run = <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name" | "cwd" | "session_id">) =>
     // SAFETY: `fields` and `common` together are the fields of `event` other than `hook_event_name`.
-    hooks.run(event, { ...common, ...fields } as Omit<PluginHookInput<TEvent>, "hook_event_name">, options.signal)
+    hooks.run(event, { ...common, ...fields } as Omit<PluginHookInput<TEvent>, "hook_event_name">, options.signal, options.nativePlugins)
   let fallback: string[] = []
   const pendingContext: string[] = []
   function addContext(texts: string[]) {
-    pendingContext.push(...texts)
-    options.addContext(texts)
+    if (options.addContext) pendingContext.push(...texts)
+    options.addContext?.(texts)
+    return texts
   }
   let continuations = 0
   const review = async (prompt: string): Promise<PluginPromptReview> => {
@@ -120,11 +141,13 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
     pendingContext,
     reviewedPrompt(texts) { fallback = texts },
     fallbackPrompt: () => [...fallback, ...pendingContext].join("\n\n"),
-    async submit(prompt) {
-      const started = options.newSession ? (await run("SessionStart", {}))?.result ?? [] : []
+    async submit(prompt, resumed = false) {
+      const newSession = options.newSession && !resumed
+      const start = newSession ? await run("SessionStart", {}) : undefined
+      const started = newSession ? hooks.sessionContext?.(options.nativePlugins) ?? start?.result ?? [] : []
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
-      addContext([...started, ...reviewed.context])
+      return addContext([...started, ...reviewed.context])
     },
     review,
     async beforeTool(call) {
@@ -147,7 +170,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
         tool_result: "output" in call ? call.output ?? null : { error: call.error instanceof Error ? call.error.message : String(call.error) },
         tool_use_id: call.id,
       }))?.result
-      addContext(result ?? [])
+      return addContext(result ?? [])
     },
     async stop() {
       const stopped = await run("Stop", { continuation_active: continuations > 0 })

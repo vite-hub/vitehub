@@ -6,7 +6,7 @@ import { preparedPluginTools } from "../src/internal/plugin-prepared-tools.ts"
 import { isAsyncIterable } from "../src/internal/stream-result.ts"
 
 it("reviews the prepared prompt once and wraps only changed tools on every call", async () => {
-  const submit = vi.fn(async () => {})
+  const submit = vi.fn(async () => [])
   const unchanged = { name: "lookup", execute: async () => "same" }
   const replacement = { name: "lookup", execute: async () => "new" }
   const guarded = { name: "lookup", execute: async () => "denied" }
@@ -69,7 +69,7 @@ it("reviews the prepared prompt once and wraps only changed tools on every call"
 })
 
 it.each([true, false])("streams prepared tools and posts only the completion (fails: %s)", async (fails) => {
-  const afterTool = vi.fn(async () => {})
+  const afterTool = vi.fn(async () => [])
   const failure = new Error("failed")
   async function* progress() {
     yield "first"
@@ -95,7 +95,7 @@ it.each([true, false])("streams prepared tools and posts only the completion (fa
 })
 
 it("returns a single final result for an ordinary prepared tool", async () => {
-  const afterTool = vi.fn(async () => {})
+  const afterTool = vi.fn(async () => [])
   const tools = preparedPluginTools({ lookup: { name: "lookup", execute: async () => "done" } }, { beforeTool: async () => {}, afterTool })
   expect(await tools.lookup!.execute!({})).toBe("done")
   expect(afterTool).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ output: "done" }))

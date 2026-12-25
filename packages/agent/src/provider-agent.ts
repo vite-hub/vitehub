@@ -14,6 +14,7 @@ import { protectGeneratedProviderGitFiles, unmergedProviderGitFiles } from "./in
 import { preparedProviderCheckoutHead } from "./internal/prepared-provider-checkout.ts"
 import { installCodexPlugins } from "./internal/codex-plugins.ts"
 import { getLoadedPlugins } from "./internal/plugin-loader.ts"
+import { getPluginHooks, openPluginHookTurn, pluginHookSessionId } from "./internal/plugin-hooks.ts"
 import { pluginDiagnostics } from "./plugin-diagnostics.ts"
 import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, parseCodexArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
 import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment } from "./internal/agent-gateway.ts"
@@ -46,7 +47,7 @@ import { driverCommand, driverHarness } from "./internal/driver-harness.ts"
 
 import { trustedWorkspaceAccessScope } from "./access-runtime.ts"
 import { setActiveAgentWorkspaceCommands, setActiveAgentWorkspaceFiles } from "./agent-workspace-runtime.ts"
-import { appendLatestFinalText, streamAgentOutputToEvents } from "./agent-output.ts"
+import { appendLatestFinalText, combineCallRecords, sumCallUsage, streamAgentOutputToEvents } from "./agent-output.ts"
 import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
 import { colocatedAgentSkillsContextKey } from "./internal/colocated-agent-skills.ts"
@@ -68,7 +69,7 @@ import { isAuxiliaryAgentAdapterContext, markAuxiliaryMessageChannelInstructionC
 import { attachmentStringBytes, currentInputAttachments, isArrayBufferValue, isAttachmentBlob, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "./messages.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
-import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget } from "./tool-runtime.ts"
+import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget, withPluginToolHooks } from "./tool-runtime.ts"
 import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, rememberProviderUsage, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
 import { attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
 import type { InputAttachmentOrigin, InputAttachmentsReport } from "./internal/input-attachments.ts"
@@ -1498,9 +1499,12 @@ async function validateToolInputUntilCanceled(tool: AgentToolDefinition, input: 
   }
 }
 
+function toolText(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value) ?? String(value)
+}
+
 function toolResult(value: unknown) {
-  const text = typeof value === "string" ? value : JSON.stringify(value) ?? String(value)
-  return { content: [{ text, type: "text" as const }] }
+  return { content: [{ text: toolText(value), type: "text" as const }] }
 }
 
 async function startToolServer(
@@ -1583,7 +1587,10 @@ async function startToolServer(
             }
           }
         }
-        return { content: [{ text: formatRuntimeDiagnosticError(toolError), type: "text" }], isError: true }
+        const text = pluginDiagnostics.AGENT_PLUGIN_TOOL_FAILED.is(toolError)
+          ? [formatRuntimeDiagnosticError(toolError.cause), ...toolError.data.context].join("\n\n")
+          : formatRuntimeDiagnosticError(toolError)
+        return { content: [{ text, type: "text" }], isError: true }
       }
     })()
     activeExecutions.add(execution)
@@ -1985,6 +1992,15 @@ function providerPrompt(messages: Message[], resumed: boolean, prompt?: string, 
   return content || prompt?.trim() || undefined
 }
 
+function providerSubmittedPrompt(messages: Message[], prompt: string | undefined, replayAttachments: boolean, resumed: boolean): string {
+  const selected = resumed ? latestUserMessages(messages) : messages
+  const lastAssistant = selected.findLastIndex(message => message.role === "assistant")
+  return selected.slice(lastAssistant + 1)
+    .filter(message => message.role === "user")
+    .map(message => providerMessageContent(message, replayAttachments && selected.length > 1).trim())
+    .filter(Boolean).join("\n\n") || prompt?.trim() || ""
+}
+
 function providerMessageContent(message: Message, includeAttachments: boolean): string {
   return message.parts.flatMap((part) => {
     if (part.type === "text") return part.text
@@ -2151,6 +2167,7 @@ interface ProviderInvocationUsageAccumulator {
   lastCallIdentity?: string
   outputTokens: number
   partitionComplete: boolean
+  cumulativeBaseline?: number
   previousTotalProcessedTokens?: number
   lastUsageEvent?: object
   reasoningOutputTokens: number
@@ -2162,7 +2179,6 @@ function usageEvent(event: Extract<HarnessEvent, { type: "usage" }>, options: {
   accumulator: ProviderInvocationUsageAccumulator
   model?: string
   provider: ProviderHarness
-  resumed: boolean
   transport?: "gateway"
 }): StreamEvent {
   const partitionedUsage = event.scope === "response"
@@ -2290,16 +2306,24 @@ function usageEvent(event: Extract<HarnessEvent, { type: "usage" }>, options: {
     options.accumulator.cachedInputTokens = calls.reduce((total, call) => total + (typeof call.usage?.details?.cachedInputTokens === "number" ? call.usage.details.cachedInputTokens : 0), 0)
     options.accumulator.reasoningOutputTokens = calls.reduce((total, call) => total + (typeof call.usage?.details?.reasoningOutputTokens === "number" ? call.usage.details.reasoningOutputTokens : 0), 0)
   }
+  if (cumulative !== undefined && cumulative < (options.accumulator.previousTotalProcessedTokens ?? options.accumulator.cumulativeBaseline ?? 0)) {
+    options.accumulator.cumulativeBaseline = 0
+  }
   options.accumulator.previousTotalProcessedTokens = cumulative
   options.accumulator.lastSignature = signature
   options.accumulator.lastResponseIdentity = responseIdentity
   options.accumulator.lastUsageEvent = event
   const accumulatedPartition = partitionedUsage && options.accumulator.observedPartition && options.accumulator.partitionComplete && !options.accumulator.identityAmbiguous
+  const baseline = options.accumulator.cumulativeBaseline
+  const cumulativeTurnTokens = cumulative !== undefined && baseline !== undefined && cumulative >= baseline ? cumulative - baseline : undefined
   const totalTokens = accumulatedPartition
     ? options.accumulator.inputTokens + options.accumulator.outputTokens
     : partitionedUsage && options.accumulator.observedPartition
       ? undefined
-      : partitionTotal ?? usedTokens ?? (options.resumed ? undefined : cumulative)
+      : partitionTotal ?? usedTokens ?? cumulativeTurnTokens
+  if (baseline === undefined && cumulative !== undefined && totalTokens !== undefined && cumulative >= totalTokens) {
+    options.accumulator.cumulativeBaseline = cumulative - totalTokens
+  }
   const includePartition = partitionedUsage ? accumulatedPartition : partitionTotal !== undefined
   const normalizedInputTokens = partitionedUsage ? options.accumulator.inputTokens : inputTokens
   const normalizedOutputTokens = partitionedUsage ? options.accumulator.outputTokens : outputTokens
@@ -2369,7 +2393,6 @@ function providerEvent(event: HarnessEvent, tools: AgentToolSet | undefined, opt
   accumulator: ProviderInvocationUsageAccumulator
   model?: string
   provider: ProviderHarness
-  resumed: boolean
   transport?: "gateway"
   toolTitles: Map<string, string>
 }): StreamEvent[] {
@@ -2576,7 +2599,7 @@ async function* runProvider<
   let unregister: (() => void) | undefined
   try {
     const started = await startProviderDriver(state, { auxiliary, capabilityApprovalIds, capabilityApprovals, chatgptExpiry, context, emitToolEvent, emulated, keyAttempt, options, resumeInstructions: memoryResumeState?.instructions, sessionLog, threadId })
-    const { attachmentReport, attachments, gateway, prompt, resumed, session, turnInstructions } = started
+    const { attachmentReport, attachments, gateway, plugins, prompt, promptContext, resumed, session, turnInstructions } = started
     const invocationId = ownedAgentInvocationControlId(context.runtime)
     let activeTurn: Turn | undefined
     let drainingSteering = false
@@ -2591,9 +2614,13 @@ async function* runProvider<
             if (!acceptingSteering || drainingSteering || !activeTurn || !session.capabilities.steer) return "unsupported"
             let finishSteering!: () => void
             const pending = new Promise<void>((resolve) => { finishSteering = resolve })
-            pendingSteering.add(pending)
+            const target = activeTurn
             try {
-              const result = await activeTurn.steer(text)
+              const reviewed = plugins ? await plugins.review(text) : { context: [] }
+              if (target !== activeTurn || !acceptingSteering || drainingSteering || effectiveSignal?.aborted) return "unavailable"
+              if ("denied" in reviewed) return { outcome: "unsupported", reason: reviewed.denied }
+              pendingSteering.add(pending)
+              const result = await target.steer([text, ...reviewed.context].join("\n\n"))
               if (result !== "accepted") return result
               if (!acceptingSteering) return "unavailable"
               const id = crypto.randomUUID()
@@ -2618,14 +2645,18 @@ async function* runProvider<
         get support() { return { respond: true, steer: session.capabilities.steer && activeTurn !== undefined && acceptingSteering && !drainingSteering } },
       })
     }
-    const turn = await waitForProviderOperation(
-      session.start({ attachments, text: turnInstructions ? `${turnInstructions}\n\n${prompt}` : prompt }),
-      effectiveSignal,
-      lateTurn => finalizeDeferredRuntime(state, lateTurn),
-      cleanup => deferRuntimeCleanup(state, cleanup),
-      () => finalizeDeferredRuntime(state),
-    )
-    activeTurn = turn
+    const startTurn = async (input: Parameters<Session["start"]>[0]) => {
+      effectiveSignal?.throwIfAborted()
+      activeTurn = await waitForProviderOperation(
+        session.start(input),
+        effectiveSignal,
+        lateTurn => finalizeDeferredRuntime(state, lateTurn),
+        cleanup => deferRuntimeCleanup(state, cleanup),
+        () => finalizeDeferredRuntime(state),
+      )
+      return activeTurn
+    }
+    let turn = await startTurn({ attachments, text: [turnInstructions, prompt, ...promptContext].filter(Boolean).join("\n\n") })
     let rejectAbort: ((reason: unknown) => void) | undefined
     const aborted = new Promise<never>((_resolve, reject) => {
       rejectAbort = reject
@@ -2635,7 +2666,11 @@ async function* runProvider<
       rejectAbort?.(effectiveSignal?.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError"))
     }
     const toolTitles = new Map<string, string>()
-    const usageAccumulator: ProviderInvocationUsageAccumulator = {
+    const pendingAnswer: StreamEvent[] = []
+    const completedUsage: AgentUsageRecord[] = []
+    let turnUsage: AgentUsageRecord | undefined
+    const newAccumulator = (cumulativeBaseline: number | undefined): ProviderInvocationUsageAccumulator => ({
+      cumulativeBaseline,
       cachedInputTokens: 0,
       cachedInputTokensComplete: true,
       calls: [],
@@ -2645,7 +2680,8 @@ async function* runProvider<
       reasoningOutputTokens: 0,
       reasoningOutputTokensComplete: true,
       observedPartition: false,
-    }
+    })
+    let usageAccumulator = newAccumulator(resumed ? undefined : 0)
     if (effectiveSignal?.aborted) abort()
     else effectiveSignal?.addEventListener("abort", abort, { once: true })
     await Promise.race([traceAgentInputAttachments({
@@ -2656,7 +2692,7 @@ async function* runProvider<
       run: context.runtime.run,
       runtime: context.runtime,
     }, attachmentReport), aborted])
-    const events = turn.events[Symbol.asyncIterator]()
+    let events = turn.events[Symbol.asyncIterator]()
     let nextEvent = events.next()
     for (;;) {
       if (pendingToolEvents.length) {
@@ -2689,14 +2725,40 @@ async function* runProvider<
         accumulator: usageAccumulator,
         model: options.model,
         provider: options.provider,
-        resumed,
         transport: gateway ? "gateway" : undefined,
         toolTitles,
       }).map(event => event.type === "usage" && gateway?.keyLabel
         ? { ...event, usageRecord: { ...event.usageRecord, credentialSource: { label: gateway.keyLabel, source: "explicit" } } }
         : event)
-      if (!auxiliary) for (const event of normalized) {
-        if (event.type === "usage") rememberProviderUsage(context.context, event.usageRecord)
+      if (completedUsage.some(record => record.usage) && current.value.type === "terminal" && !turnUsage && !normalized.some(event => event.type === "usage")) {
+        normalized.unshift({ type: "usage", usageRecord: { model: options.model, provider: options.provider } })
+      }
+      for (const event of normalized) {
+        if (event.type !== "usage") continue
+        turnUsage = event.usageRecord
+        if (completedUsage.length) {
+          const records = [...completedUsage, turnUsage]
+          const combined = combineCallRecords(records, sumCallUsage(records.map(record => record.usage)))!
+          if (!combined.usage) continue
+          const details = { ...combined.usage.details }
+          const complete = records.every(record => record.usage?.inputTokens !== undefined && record.usage.outputTokens !== undefined)
+          for (const key of ["cachedInputTokens", "reasoningOutputTokens"]) {
+            if (!complete || records.some(record => typeof record.usage?.details?.[key] !== "number")) delete details[key]
+          }
+          for (const group of ["inputTokenDetails", "outputTokenDetails"] as const) {
+            if (!combined.usage[group]) continue
+            const counts = { ...combined.usage[group] }
+            combined.usage[group] = counts
+            for (const key of Object.keys(counts)) {
+              if (records.some(record => record.usage?.[group]?.[key] === undefined)) delete counts[key]
+            }
+          }
+          if (!complete || records.some(record => record.usage?.totalTokens === undefined || record.usage.details?.usageStatus === "partial")) details.usageStatus = "partial"
+          if (records.some(record => record.usage?.details?.hasSubagents)) details.hasSubagents = true
+          const usage = complete ? combined.usage : { totalTokens: combined.usage.totalTokens }
+          event.usageRecord = { ...combined, usage: { ...usage, details } }
+        }
+        if (!auxiliary) rememberProviderUsage(context.context, event.usageRecord)
       }
       const failure = normalized.find(event => event.type === "error" && !event.recoverable)
       if (failure?.type === "error") {
@@ -2725,7 +2787,6 @@ async function* runProvider<
       }
       while (pendingToolEvents.length) yield pendingToolEvents.shift()!
       if (current.value.type === "terminal" && !state.caught) {
-        state.completed = true
         state.pendingResumeCursor = session.cursor
         drainingSteering = true
         let timeout: ReturnType<typeof setTimeout> | undefined
@@ -2746,13 +2807,47 @@ async function* runProvider<
         while (pendingToolEvents.length) yield pendingToolEvents.shift()!
       }
       if (chatgptExpiry && state.caught) throw state.caught
-      for (const event of normalized) yield event
+      const continuation = current.value.type === "terminal" && current.value.outcome === "completed" && !state.caught ? await plugins?.stop() : undefined
+      if (current.value.type === "terminal") {
+        effectiveSignal?.throwIfAborted()
+        state.completed = !continuation && !state.caught
+        if (state.completed) yield* pendingAnswer
+        pendingAnswer.length = 0
+      }
+      for (const event of normalized) {
+        if (started.hasStop && event.type === "text-delta" && event.phase !== "commentary") {
+          if (!pendingAnswer.length) yield { type: "text-delta", text: "" }
+          pendingAnswer.push(event)
+        }
+        else if (!continuation || event.type !== "finish") yield event
+      }
       if (state.caught) throw state.caught
-      if (current.value.type === "terminal") break
+      if (continuation) {
+        completedUsage.push(turnUsage ?? { model: options.model, provider: options.provider })
+        const baseline = usageAccumulator.cumulativeBaseline
+        const measured = turnUsage?.usage?.totalTokens
+        const snapshot = usageAccumulator.previousTotalProcessedTokens
+        const nextBaseline = baseline !== undefined && measured !== undefined
+          ? Math.max(snapshot ?? 0, baseline + measured)
+          : snapshot
+        usageAccumulator = newAccumulator(nextBaseline)
+        turnUsage = undefined
+        state.completed = false
+        await events.return?.()
+        turn = await startTurn({ text: continuation.join("\n\n") })
+        events = turn.events[Symbol.asyncIterator]()
+        acceptingSteering = true
+        drainingSteering = false
+      }
+      else if (current.value.type === "terminal") break
       nextEvent = events.next()
     }
   }
   catch (error) {
+    if (pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED.is(error)) {
+      state.caught = error
+      throw error
+    }
     const launchFailure = await providerLaunchFailure(
       state.providerLaunchDiagnosticPath,
       state.providerRuntimeEnvironment,
@@ -3052,7 +3147,20 @@ async function startProviderDriver<
     claudePluginArgs = staged.launchArgs
   }
   if (emulatedCodexHome) state.providerRuntimeEnvironment.CODEX_HOME = emulatedCodexHome
-  const providerAgentTools = withAgentToolExecutionBudget(context.tools ?? {}, context.executionBudget)
+  const hooks = auxiliary ? undefined : getPluginHooks(context.context)
+  const plugins = hooks && openPluginHookTurn(hooks, {
+    nativePlugins: options.plugins,
+    cwd: state.providerCwd,
+    newSession: !context.messages.some(message => message.role === "assistant"),
+    sessionId: pluginHookSessionId(context),
+    signal: effectiveSignal,
+  })
+  const providerAgentTools = withPluginToolHooks(
+    withAgentToolExecutionBudget(context.tools ?? {}, context.executionBudget),
+    plugins,
+    effectiveSignal,
+    (output, added) => [toolText(output), ...added].join("\n\n"),
+  )
   const toolNames = Object.keys(providerAgentTools)
   const nativeUnattendedTools = options.provider === "codex" && options.permissions === "allow-edits-unattended" && toolNames.length > 0
   if (nativeUnattendedTools) {
@@ -3464,11 +3572,13 @@ async function startProviderDriver<
   const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? `Inspect the attached ${attachments.some(item => item.type === "file") ? "file" : "image"}.` : undefined)
   if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or attachment." })
   effectiveSignal?.throwIfAborted()
+  const promptContext = await plugins?.submit(providerSubmittedPrompt(context.messages, context.prompt, replayAttachments, resumed), resumed) ?? []
+  effectiveSignal?.throwIfAborted()
   if (state.sessionStore && session.cursor !== undefined && context.runtime.run?.messageId) {
     await state.sessionStore.begin({ cursor: session.cursor, instructions: state.developerInstructionsDigest }, context.runtime.run.messageId)
     state.sessionBegun = true
   }
-  return { attachmentReport, attachments, gateway, prompt, resumed, session, turnInstructions }
+  return { attachmentReport, attachments, gateway, hasStop: hooks?.hasStop?.(options.plugins), plugins, prompt, promptContext, resumed, session, turnInstructions }
 }
 
 function shellArgTokens(input: string): string[] {

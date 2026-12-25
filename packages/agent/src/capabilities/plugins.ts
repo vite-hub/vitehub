@@ -4,7 +4,7 @@
  * Each entry of `plugins` is a source: a local directory, a Workspace Source such as `github()`, or `pluginArchive()`.
  * For each Invocation the Capability opens each source, loads the plugin, and gives the Skills of the plugin to the
  * Agent under `.agents/skills/<name>/`, the same location that `mcp()` uses for the Skills of an MCP server. It keeps
- * the loaded plugins (`getLoadedPlugins`) and their hooks, which the model Driver runs (`getPluginHooks`), connects the
+ * the loaded plugins (`getLoadedPlugins`) and their hooks, which the Driver runs (`getPluginHooks`), connects the
  * MCP servers of the plugins and adds their tools, records the reports of each part that it ignored or could not
  * connect (`getPluginReports`), and sets the inspection state. It closes the MCP clients, server processes and hook
  * host when the Invocation ends.
@@ -24,6 +24,7 @@ import { getPluginHooks, setPluginHooks } from "../internal/plugin-hooks.ts"
 import { getLoadedPlugins, loadPlugin, setLoadedPlugins } from "../internal/plugin-loader.ts"
 import { definePluginMcp } from "../internal/plugin-mcp.ts"
 import { openPluginSource, pluginArchiveKind, resolvePluginSource } from "../internal/plugin-source.ts"
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 
 import type { LoadedPlugin, PluginComponentSwitches } from "../internal/plugin-loader.ts"
 import type { PluginMcpServerOptions } from "../internal/plugin-mcp.ts"
@@ -80,6 +81,16 @@ export function getPluginReports(input: AgentRunInput): AgentPluginReport[] {
 
 function nativePluginKeys(driver: unknown): ReadonlySet<string> {
   return new Set(isRecord(driver) && driver.kind === "provider" && driver.provider === "claude-code" && Array.isArray(driver.plugins) ? driver.plugins : [])
+}
+
+function reportUnmediatedHooks(plugin: LoadedPlugin, driver: unknown): void {
+  if (!plugin.hooks || plugin.native || !isRecord(driver) || driver.kind !== "provider") return
+  if (driver.provider === "codex" && Array.isArray(driver.plugins) && driver.plugins.includes(plugin.key)) return
+  for (const event of ["PreToolUse", "PostToolUse"] as const) {
+    if (!Object.hasOwn(plugin.hooks.hooks, event)) continue
+    const { message } = pluginDiagnostics.AGENT_PLUGIN_HOOKS_UNMEDIATED({ event, plugin: plugin.key, provider: String(driver.provider) })
+    plugin.reports.push({ code: "hooks.unmediated", message, path: ["hooks", event] })
+  }
 }
 
 function isPluginOptions(entry: AgentPluginSource | AgentPluginOptions): entry is AgentPluginOptions {
@@ -139,6 +150,11 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
         }
         return { ...await loadPlugin({ ...await pending, components, key }), native: native.has(key) }
       }))
+      const driver = context.agentDriver
+      const drivers = isRecord(driver) && Array.isArray(driver.fallbacks) ? [driver, ...driver.fallbacks] : [driver]
+      for (const plugin of plugins) {
+        for (const candidate of drivers) reportUnmediatedHooks(plugin, candidate)
+      }
       setLoadedPlugins(context.context, plugins)
       await mcp.resolve(context)
 

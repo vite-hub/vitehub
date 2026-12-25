@@ -48,6 +48,10 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin }: { plugin: string }) => `[vitehub] Plugin "${plugin}" has a hooks.json, but this host cannot start the hook processes.`,
       fix: "Run the Agent on a host that can start processes, or set `components: { hooks: false }` for this plugin in `agentPlugins()`.",
     },
+    AGENT_PLUGIN_HOOKS_UNMEDIATED: {
+      why: ({ event, plugin, provider }: { event: string, plugin: string, provider: string }) => `[vitehub] The ${event} hooks of plugin "${plugin}" run only for the Agent tools that ViteHub serves to ${provider}, not for the tools of ${provider} itself, such as its shell and file edits.`,
+      fix: "Run the Agent with a model Driver. For Codex or local Claude Code, you can also name the plugin in the Driver’s `plugins` option.",
+    },
     AGENT_PLUGIN_MANIFEST_INVALID: {
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] The plugin.json of plugin "${plugin}" is not valid: ${problem}`,
       fix: "Fix the root `plugin.json` of the plugin so it matches the Agent Plugins manifest schema that its `$schema` names.",
@@ -91,6 +95,11 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_PLUGIN_TOOL_DENIED: {
       why: ({ reasons, tool }: { reasons: string, tool: string }) => `[vitehub] A plugin hook denied the call of tool "${tool}": ${reasons}`,
       fix: "Do not call the tool this way again. Follow the reason, or answer without the tool.",
+    },
+    AGENT_PLUGIN_TOOL_FAILED: {
+      why: "An Agent tool failed and a PostToolUse hook returned additional context.",
+      fix: "Check the tool error and the context returned by the hook before retrying the call.",
+      data: ({ context }: { context: string[] }) => ({ context }),
     },
     AGENT_PLUGIN_VERSION_UNSUPPORTED: {
       why: ({ plugin }: { plugin: string }) => `[vitehub] The plugin.json of plugin "${plugin}" names an Agent Plugins schema version that ViteHub does not support.`,
