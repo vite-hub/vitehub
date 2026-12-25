@@ -254,5 +254,29 @@
     "reference": "data-activation-direction=\"right\"",
     "port": "data-activation-direction=\"none\"",
     "reason": "After a tab closes or moves, @ui-sdk/vue marks the tab list and panel data-activation-direction=\"right\" and @ui-sdk/react keeps \"none\", because React removes the old tab before the SDK measures where the selection came from. Only the tabs indicator styles read the attribute (registry/tabs/tabs.css), and Workbench renders no indicator, so nothing on screen changes."
+  },
+  {
+    "example": "document-editor",
+    "framework": "react",
+    "field": "tree",
+    "reference": " spellcheck=\"false\" value=\"Typed\">",
+    "port": " spellcheck=\"false\" value=\"Fixed\">",
+    "reason": "When the parent refuses an edit in the Markdown text area, Vue leaves the typed text in the field because the component does not render again, and the parent's value stays as it was. React writes the parent's value back into its controlled textarea. The parent's value is the same in both."
+  },
+  {
+    "example": "document-editor",
+    "framework": "react",
+    "field": "accessibility",
+    "reference": "textbox \"Markdown\": Typed",
+    "port": "textbox \"Markdown\": Fixed",
+    "reason": "When the parent refuses an edit in the Markdown text area, Vue leaves the typed text in the field because the component does not render again, and the parent's value stays as it was. React writes the parent's value back into its controlled textarea. The parent's value is the same in both."
+  },
+  {
+    "example": "document-editor",
+    "framework": "react",
+    "field": "focus",
+    "reference": " spellcheck=\"false\" value=\"Typed\">",
+    "port": " spellcheck=\"false\" value=\"Fixed\">",
+    "reason": "When the parent refuses an edit in the Markdown text area, Vue leaves the typed text in the field because the component does not render again, and the parent's value stays as it was. React writes the parent's value back into its controlled textarea. The parent's value is the same in both."
   }
 ]
