@@ -304,6 +304,7 @@ When a user deletes the account, this happens in order:
 
 | Owner | Rows that Auth deletes |
 | --- | --- |
+| [Agent](/docs/agents/invocation-storage#delete-the-records-of-a-user) | The Invocation records of each journal, with their claims and step logs, when the Invoker is the user. A running Invocation of the user stops. Records written before ViteHub stored the user ID stay. The app deletes its own memory stores. |
 | [Comments](/docs/comments) | The messages of the user. A thread with no message left goes too. A thread that the user started keeps the replies of other people, without the user's name and image. A thread that the user resolved forgets who resolved it. |
 | [Forms](/docs/forms/protect#what-is-stored-about-the-sender) | The submissions that the user sent while signed in. |
 | Auth | Each row of a Better Auth table with a field that references the user, and matching `apikey` rows in `deleteAccount.userApiKeyConfigIds`. An organization and its API keys stay, also when the user was its last member. |

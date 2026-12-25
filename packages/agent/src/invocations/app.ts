@@ -144,6 +144,11 @@ function deferredDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Ag
       if (!target.delete) throw invariantError("createD1AgentInvocationStore() returns a store with delete()")
       return await target.delete(id)
     },
+    deleteUser: async (userId) => {
+      const target = await store()
+      if (!target.deleteUser) throw invariantError("createD1AgentInvocationStore() returns a store with deleteUser()")
+      return await target.deleteUser(userId)
+    },
     get: async (...args) => await (await store()).get(...args),
     getClaimToken: async id => await (await store()).getClaimToken(id),
     getSteps: async id => await (await store()).getSteps?.(id) ?? [],

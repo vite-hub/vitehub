@@ -66,6 +66,7 @@ import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocatio
 import type { Message, StreamEvent } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
+  agentInvokerAuthUserId,
   agentInvokerInputReplayProvenance,
   hasResolvedAgentInvokerInput,
   resolveAgentInvoker,
@@ -1961,6 +1962,8 @@ async function createAgentInvocationContext<
       input,
       context.run,
     )
+    const authUserId = agentInvokerAuthUserId(invoker)
+    if (authUserId) await invocationJournal?.setAuthUserId(authUserId)
     if (context.run && invocationContext.get("agent.trigger")?.id === "chat.message") {
       const run = resolveChatMessageRunMetadata(context.run, invoker, input.messages || [])
       await invocationJournal?.setAnnotations(run.annotations)

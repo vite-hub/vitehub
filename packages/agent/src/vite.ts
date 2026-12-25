@@ -219,6 +219,7 @@ const generatedAgentEmailRuntime = "agent/email-runtime.js"
 const generatedAgentRegistry = "agent/registry.mjs"
 const generatedAgentRegistryCatalog = "agent/registry-agents.mjs"
 const generatedAgentRegistryDevPlugin = "agent/registry-dev-plugin.ts"
+const generatedAgentUserDataPlugin = "agent/user-data-plugin.mjs"
 const agentRegistryId = "#vitehub/agent/registry"
 const netlifyAgentFunctionName = "vitehub-agent"
 const optionalAskDriverPeer = "advocaat"
@@ -3029,6 +3030,17 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     await writeAgentRuntimeRegistry(generatedRoot, registryDefinitions, {
       agentHost: outboundOnly ? generatedOutboundChannelInventory : normalized && hasHostedAgents && normalized.runtime !== "deno" ? generatedAgentHttpRoute : undefined,
     })
+    if (normalized) {
+      await writeFileIfChanged(join(generatedRoot, generatedAgentUserDataPlugin), [
+        `import registry from ${JSON.stringify(agentRegistryId)}`,
+        `import { registerAgentUserData } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
+        "",
+        "export default function viteHubAgentUserDataPlugin(nitroApp) {",
+        "  registerAgentUserData(nitroApp, registry)",
+        "}",
+        "",
+      ].join("\n"))
+    }
     await writeFileIfChanged(resolve(viteHubProjectRoot(config), generatedAgentNameTypes), renderAgentNameTypes(registryDefinitions, inlineAgentChannelNames(registryDefinitions, discoverHostedChannels(config, definitionServerDirs))))
     if (normalized && config.command === "serve") {
       const registryEntry = agentRuntimeModule("server/registry")
@@ -3581,6 +3593,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         guardAgentDevelopmentRoutes(mergeNitroHandlers(nitro, [...nitroHandlers, ...devNitroHandlers]), devNitroHandlers),
         [
           ...(installPreparation ? [join(generatedRoot, generatedAgentPreparationPlugin)] : []),
+          ...(hasAgentDefinitions ? [join(generatedRoot, generatedAgentUserDataPlugin)] : []),
           ...(installWebhookQueue || installRecoverySweep ? [join(generatedRoot, generatedAgentWebhookQueuePlugin)] : []),
           ...(installProcessDiscordGateway ? [join(generatedRoot, generatedAgentDiscordGatewayPlugin)] : []),
           ...(processHostAgents.length ? [join(generatedRoot, generatedAgentProcessHostsPlugin)] : []),

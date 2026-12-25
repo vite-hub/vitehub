@@ -119,6 +119,11 @@ export interface AgentInvocationRecord {
   executionMode?: "inline" | "workflow"
   agentName?: string
   annotations?: Record<string, AgentInvocationAnnotationValue>
+  /**
+   * The Auth user that the Invoker stands for: `invoker.meta.authUserId`, or the `id` of an `authUser` Invoker.
+   * Auth `deleteAccount` deletes the records of this user with `deleteUser()`.
+   */
+  authUserId?: string
   /** Capability IDs observed during this Invocation, including uses omitted from a truncated trace. */
   capabilityIds?: readonly string[]
   cancelledAt?: string
@@ -218,6 +223,7 @@ export interface AgentInvocationStoreUpdateInput {
   /** Append with a stable observation identity and a sequence assigned atomically by the store. */
   appendObservation?: Omit<TraceEventLogEntry, "sequence">
   annotations?: AgentInvocationRecord["annotations"]
+  authUserId?: string
   /** Current Driver that cannot enforce cancellation. `null` clears a previous Driver's marker. */
   cancelNotEnforcedBy?: string | null
   /** Whether custom Driver dispatch is unverified. `false` clears the pending state. */
@@ -276,6 +282,11 @@ export interface AgentInvocationStore {
   release(id: string, claimId: string): MaybePromise<void>
   /** Deletes one terminal record and the claim the store keeps for it. Pending and running records remain. */
   delete?(id: string): MaybePromise<AgentInvocationDeleteOutcome>
+  /**
+   * Deletes every record of one Auth user (`authUserId`), also pending and running records, with their claims and
+   * steps. Returns the deleted record IDs. A user without records is not an error.
+   */
+  deleteUser?(userId: string): MaybePromise<readonly string[]>
   /** Deletes terminal records selected by `updatedBefore`, or by the store's configured retention when it is omitted. */
   prune?(options: AgentInvocationStorePruneOptions): MaybePromise<AgentInvocationPruneResult>
   /**
@@ -411,6 +422,11 @@ export interface AgentInvocations {
   readonly supportsDelete: boolean
   /** Deletes a terminal record. Rejects when the store does not implement deletion. */
   delete(id: string): Promise<AgentInvocationDeleteOutcome>
+  /**
+   * Deletes all records of one Auth user and stops the runs of these records in this process. A run in another
+   * process stops at its next claim renewal. Rejects when the store does not implement `deleteUser()`.
+   */
+  deleteUser(userId: string): Promise<readonly string[]>
   get(id: string, options?: AgentInvocationGetOptions): Promise<AgentInvocationRecord | undefined>
   getByRunId(runId: string, agentName?: string): Promise<AgentInvocationRecord | undefined>
   /** Reads invocation metadata without observation payloads. */
@@ -524,6 +540,8 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   /** Records the Driver dispatch boundary without delaying execution. */
   driverStarted(): boolean
   setAnnotations(annotations: AgentRunMetadata["annotations"]): Promise<void>
+  /** Records the Auth user of the resolved Invoker, so that `deleteUser()` finds the record. */
+  setAuthUserId(userId: string): Promise<void>
   /** Persist resolved run metadata while this journal owns the execution claim. */
   setRunMetadata(run: AgentRunMetadata): Promise<boolean>
   /** Registers this run and checks durable cancellation before setup or dispatch consumes {@link abortSignal}. */
@@ -1836,7 +1854,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   }
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending
-  for (const field of ["channelId", "origin", "threadId"] as const) {
+  for (const field of ["authUserId", "channelId", "origin", "threadId"] as const) {
     if (!Object.hasOwn(input, field)) continue
     const value = input[field]
     if (value) updated[field] = boundedString(value)
@@ -1996,6 +2014,11 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       if (!terminalStatus(record.status)) return "not-terminal"
       remove(id)
       return "deleted"
+    },
+    deleteUser(userId) {
+      const ids = [...records.values()].filter(record => record.authUserId === userId).map(record => record.id)
+      for (const id of ids) remove(id)
+      return ids
     },
     prune(options) {
       const ids = options.updatedBefore === undefined
@@ -3099,6 +3122,10 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           if (finished || finishing) return
           await update({ annotations: normalizeAnnotations(annotations), timestamp: new Date().toISOString() })
         },
+        async setAuthUserId(userId) {
+          if (finished || finishing) return
+          await update({ authUserId: userId, timestamp: new Date().toISOString() })
+        },
         async setRunMetadata(run) {
           if (finished || finishing) return false
           return await update({
@@ -3158,6 +3185,14 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         throw agentDiagnostics.AGENT_R0932({ message: "[vitehub] This Agent Invocation store does not support deletion. Implement store.delete() or use a ViteHub store." })
       }
       return await publicStore(() => store.delete!(id))
+    },
+    async deleteUser(userId) {
+      if (!store.deleteUser) {
+        throw agentDiagnostics.AGENT_R0932({ message: "[vitehub] This Agent Invocation store cannot delete the records of a user. Implement store.deleteUser() or use a ViteHub store." })
+      }
+      const ids = await publicStore(() => store.deleteUser!(userId))
+      for (const id of ids) abortLocalAgentInvocation(store, id, createAgentInvocationCancellationError(id))
+      return ids
     },
     async prune(pruneOptions = {}) {
       if (!store.prune) {

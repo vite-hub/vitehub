@@ -2446,7 +2446,7 @@ describe("agent Vite plugin", () => {
     expect(result.nitro.handlers.filter((handler: unknown) => handler === middleware)).toHaveLength(1)
     expect(result.nitro.modules.filter((module: unknown) => module === "existing")).toHaveLength(1)
     expect(result.nitro.noExternals.filter((entry: unknown) => entry === "existing")).toHaveLength(1)
-    expect(result.nitro.plugins).toEqual(["/app/plugin.ts"])
+    expect(result.nitro.plugins).toEqual(["/app/plugin.ts", expect.stringMatching(/agent\/user-data-plugin\.mjs$/)])
   })
 
   it.each([undefined, "/app/pkce-worker-shim.ts"])("preserves the configured Nitro pkce alias %s with the Worker fallback", async (pkceAlias) => {

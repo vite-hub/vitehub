@@ -214,6 +214,11 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       if (results[0]!.meta.changes > 0) return "deleted"
       return results[1]!.results.length ? "not-terminal" : "not-found"
     },
+    async deleteUser(userId) {
+      const db = await database()
+      const result = await db.prepare(`DELETE FROM ${table} WHERE json_extract(summary, '$.authUserId') = ? RETURNING id`).bind(userId).all<{ id: string }>()
+      return result.results.map(row => row.id)
+    },
     async prune(pruneOptions) {
       const dryRun = pruneOptions.dryRun === true
       const selections = pruneSelections(true, pruneOptions.updatedBefore)

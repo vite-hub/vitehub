@@ -137,6 +137,11 @@ export function normalizeAgentInvoker(value: unknown, label = "Agent Invoker"): 
   return invoker
 }
 
+/** The Auth user that an Invoker stands for: `meta.authUserId`, else the `id` of an `authUser` Invoker. */
+export function agentInvokerAuthUserId(invoker: AgentInvoker): string | undefined {
+  return stringValue(invoker.meta?.authUserId) || (invoker.kind === "authUser" ? stringValue(invoker.id) : undefined)
+}
+
 export function agentInvokerLabel(invoker: AgentInvoker): string | undefined {
   return stringValue(invoker.label) || stringValue(invoker.meta?.name)
 }

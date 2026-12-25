@@ -83,6 +83,7 @@ const traceEventLogEntrySchema = v.object({
 const storedSummaryEntries = {
   agentName: v.optional(v.string()),
   annotations: v.optional(dictionarySchema(annotationValueSchema)),
+  authUserId: v.optional(v.string()),
   cancelNotEnforcedBy: v.optional(v.string()),
   cancelRequestedAt: v.optional(v.string()),
   cancelWarningOwnerId: v.optional(v.string()),

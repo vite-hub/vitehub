@@ -337,7 +337,7 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_R0957: withFix("Remove driver.credentials and driver.credentialProfile, and write the provider credentials with sandbox.home.files or sandbox.env."),
     AGENT_R0958: withFix("Remove the Workspace from an Agent with a sandbox, and use sandbox.checkout or sandbox.cwd for the working tree."),
     AGENT_R0959: withFix("Run an Agent with a sandbox on a Node.js host, not on Workers or Deno."),
-    AGENT_R0932: withFix("Configure Agent Invocations or the Console, or pass force to the replay. Use an Agent Invocation store that has delete() and prune(), such as a ViteHub store."),
+    AGENT_R0932: withFix("Configure Agent Invocations or the Console, or pass force to the replay. Use an Agent Invocation store that has delete(), deleteUser(), and prune(), such as a ViteHub store."),
     AGENT_R0933: withFix("Pass the history trigger when the Channel has more than one trigger, and give the value that the message names a non-empty string of at most 512 characters."),
     AGENT_R0929: withFix("Rename the Channel message method that the message names, because channel, data, and kind are reserved, or pass prune({ olderThanMs }) a non-negative safe integer."),
     AGENT_R0938: withFix("Set defineAgent({ driver: { cwd } }) to the path or resolver of an existing directory. For a Gmail response, check the Gmail API scopes of the OAuth client and run again."),
