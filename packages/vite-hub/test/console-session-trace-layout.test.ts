@@ -87,6 +87,22 @@ describe("Console session trace layout", () => {
     expect(partial.split("</button>").find(row => row.includes("invoke_agent research-lead"))).toContain("14.2s");
   });
 
+  it("shows the full failed OTLP interval when a child ends after the root", async () => {
+    const invocation: AgentInvocationView = {
+      createdAt: "2026-11-30T10:00:00.500Z",
+      failedAt: "2026-11-30T10:00:05.000Z",
+      completedAt: "2026-11-30T10:00:06.000Z",
+      id: "otlp_split",
+      observations: [],
+      origin: "otlp",
+      status: "failed",
+      traceId: "split",
+      updatedAt: "2026-11-30T10:00:06.000Z",
+    };
+    const html = await renderToString(createSSRApp({ render: () => h(Trace, { invocation }) }));
+    expect(html).toContain("5.5s");
+  });
+
   it("renders the waterfall and detail panels with a vertical handle", async () => {
     const invocation: AgentInvocationView = {
       agentName: "support",

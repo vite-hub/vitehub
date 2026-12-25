@@ -22,7 +22,8 @@ describe("Console routes", () => {
     expect(resolveUsageSessionsAgent({}, "writer")).toBe("writer")
     expect(resolveUsageSessionsAgent({ returnAgent: "writer" })).toBe("writer")
     expect(resolveUsageSessionsAgent({})).toBeUndefined()
-    for (const agent of [null, ["support", "writer"], "", " ", "x".repeat(513)]) {
+    expect(resolveUsageSessionsAgent({ agent: "", returnAgent: "writer" }, "writer")).toBe("")
+    for (const agent of [null, ["support", "writer"], " ", "x".repeat(513)]) {
       expect(resolveUsageSessionsAgent({ agent, returnAgent: "writer" })).toBe("writer")
     }
     expect(resolveUsageSessionsAgent({ agent: " support " })).toBe("support")

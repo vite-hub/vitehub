@@ -44,6 +44,7 @@ export function resolveUsageSessionsAgent(
   query: { agent?: string | null | (string | null)[]; returnAgent?: string | null | (string | null)[] },
   selectedAgent?: string,
 ): string | undefined {
+  if (query.agent === "") return ""
   for (const value of [query.agent, selectedAgent, query.returnAgent]) {
     if (typeof value !== "string") continue
     const name = value.trim()

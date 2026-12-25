@@ -39,6 +39,7 @@ function capabilityLabel(id: string): string {
 }
 
 export function sessionAgentScope(agent: string | undefined, scope: unknown) {
+  if (scope === "unnamed") return "";
   return scope === "all" ? undefined : agent || undefined;
 }
 

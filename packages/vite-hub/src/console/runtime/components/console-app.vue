@@ -130,7 +130,7 @@ function currentSessionQuery() {
     q: sessionSearch.value,
     tab: inspectorTab.value,
     triggeredBy: selectedTriggeredBy.value,
-  }, { ...route.query, scope: sessionScope.value ? undefined : "all" });
+  }, { ...route.query, scope: sessionScopeQuery.value });
 }
 function keptSessionQuery(options: { closeDetails?: boolean } = {}) {
   return writeConsoleQuery(sessionQuery, {
@@ -139,7 +139,7 @@ function keptSessionQuery(options: { closeDetails?: boolean } = {}) {
     q: sessionSearch.value,
     triggeredBy: selectedTriggeredBy.value,
     ...(options.closeDetails ? {} : { details: detailsView.value, tab: inspectorTab.value }),
-  }, sessionScope.value ? {} : { scope: "all" });
+  }, { scope: sessionScopeQuery.value });
 }
 const filterOpen = ref(false);
 const capabilityIds = ref<string[]>([]);
@@ -214,20 +214,18 @@ const isUsageRoute = computed(
 
 async function openSessionsFromUsage(): Promise<void> {
   const agent = resolveUsageSessionsAgent(route.query, selectedAgentName.value);
-  if (agent) {
-    await router.push({
-      name: resolveConsoleRouteName(route.name, "vitehub-console-agent"),
-      params: { agent: encodeAgentRouteParam(agent) },
-      query: { sessions: "open" },
-    });
-    sessionsOpen.value = true;
-    return;
-  }
-  await router.push({ name: resolveConsoleRouteName(route.name, "vitehub-console-agents"), query: { sessions: "open" } });
+  if (agent === "") selectedAgentName.value = undefined;
+  await router.push({
+    name: resolveConsoleRouteName(route.name, agent ? "vitehub-console-agent" : "vitehub-console-agents"),
+    ...(agent ? { params: { agent: encodeAgentRouteParam(agent) } } : {}),
+    query: { sessions: "open", scope: agent === "" ? "unnamed" : undefined },
+  });
   sessionsOpen.value = true;
 }
 
 const sessionScope = computed(() => sessionAgentScope(decodeAgentRouteParam(route.params.agent), route.query.scope));
+const sessionScopeQuery = computed(() => sessionScope.value === "" ? "unnamed" : sessionScope.value ? undefined : "all");
+const matchesSessionAgent = (name?: string) => sessionScope.value === undefined || (name ?? "") === sessionScope.value;
 watch(sessionScope, scheduleInvocationListRefresh);
 const list = useAgentInvocations({
   baseURL: props.apiBase,
@@ -250,13 +248,13 @@ const selectedSummary = computed(() =>
 const deletedInvocations = createConsoleInvocationDeletion();
 const matchesOrigin = (origin?: string) => !selectedOrigin.value || selectedOrigin.value === (origin === "otlp" ? "otlp" : "native");
 const firstMatchingInvocation = computed(() => {
-  const first = list.invocations.value.find(item => (!sessionScope.value || item.agentName === sessionScope.value) && matchesOrigin(item.origin) && !deletedInvocations.has(item.id) && matchesSessionSearch({ id: item.id, title: agentInvocationTitle(item) }));
+  const first = list.invocations.value.find(item => matchesSessionAgent(item.agentName) && matchesOrigin(item.origin) && !deletedInvocations.has(item.id) && matchesSessionSearch({ id: item.id, title: agentInvocationTitle(item) }));
   return first?.origin === "otlp" && !routableAgentName(first.agentName) ? { ...first, agentName: undefined } : first;
 });
 const unscopedInvocation = computed(() => !route.params.agent && typeof route.query.invocation === "string" ? route.query.invocation : undefined);
 const bootstrapNames = computed(() => {
   const first = firstMatchingInvocation.value;
-  return unscopedInvocation.value || (!route.params.agent && !selectedAgentName.value && first?.origin === "otlp" && !first.agentName)
+  return sessionScope.value === "" || unscopedInvocation.value || (!route.params.agent && !selectedAgentName.value && first?.origin === "otlp" && !first.agentName)
     ? [] : sessionAgentNames.value;
 });
 const { selectAgentName } = useConsoleSessionBootstrap({
@@ -340,7 +338,7 @@ const invocationItems = computed<AgentInvocationListItem[]>(() =>
     status: invocation.status,
     title: agentInvocationTitle(invocation),
     updatedAt: invocation.updatedAt || invocation.startedAt || invocation.createdAt,
-  })).filter(item => (!sessionScope.value || item.agent === sessionScope.value) && matchesSessionSearch(item) && matchesOrigin(item.origin)),
+  })).filter(item => matchesSessionAgent(item.agent) && matchesSessionSearch(item) && matchesOrigin(item.origin)),
 );
 function matchesSessionSearch(item: Pick<AgentInvocationListItem, "id" | "title">): boolean {
   const query = sessionSearch.value.trim().toLowerCase();
@@ -1223,7 +1221,7 @@ onBeforeUnmount(() => {
         </section>
         <h2 v-if="!connectionUnavailable || invocationItems.length" class="vitehub-console__section-label vitehub-console__sessions-label m-0 shrink-0">
           <span>Sessions</span>
-          <button v-if="sessionScope" type="button" class="vitehub-console__sessions-agent" title="Show all agents" @click="router.push({ query: { ...route.query, scope: 'all' } })">{{ sessionScope }} ×</button>
+          <button v-if="sessionScope !== undefined" type="button" class="vitehub-console__sessions-agent" title="Show all agents" @click="router.push({ query: { ...route.query, scope: 'all' } })">{{ sessionScope || 'Unknown agent' }} ×</button>
           <span v-else class="vitehub-console__sessions-agent">All agents</span>
           <span v-if="activeFilterCount" class="vitehub-console__section-count">{{
             activeFilterCount === 1 ? "1 filter" : `${activeFilterCount} filters`
