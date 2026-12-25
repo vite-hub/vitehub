@@ -81,6 +81,7 @@
       "code-block",
       "copy-button",
       "drop-field",
+      "editor-preview-states",
       "hold-to-delete",
       "inline-edit",
       "markdown",
@@ -92,7 +93,7 @@
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, editor-preview, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
   },
   {
     "framework": "react",
@@ -109,6 +110,7 @@
       "code-block",
       "copy-button",
       "drop-field",
+      "editor-preview-states",
       "hold-to-delete",
       "inline-edit",
       "markdown",
@@ -120,7 +122,7 @@
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, editor-preview, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
   },
   {
     "framework": "svelte",
@@ -137,6 +139,7 @@
       "code-block",
       "copy-button",
       "drop-field",
+      "editor-preview-states",
       "hold-to-delete",
       "inline-edit",
       "markdown",
@@ -148,7 +151,7 @@
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, editor-preview, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
   },
   {
     "framework": "react",
