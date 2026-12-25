@@ -185,6 +185,7 @@ export default quiet([
   {
     name: "restoring a partial layout leaves missing fields unset",
     run: async (view) => {
+      await view.setViewportSize({ width: 1440, height: 700 })
       const seeded = JSON.stringify({ detailsOpen: true })
       await view.evaluate(([key, value]) => localStorage.setItem(key, value), ["agent-session-states-b", seeded])
       await view.click(slot("storage", "example-switch"))
@@ -193,6 +194,7 @@ export default quiet([
       const { detailsOpen, maximized } = JSON.parse(await read(view, "agent-session-states-b"))
       assert.equal(detailsOpen, true)
       assert.equal(maximized, undefined)
+      await view.waitForSelector(`${session("storage")}[data-details="inline"]`)
       await view.waitForSelector(slot("storage", "example-storage-value"))
     },
   },
@@ -206,6 +208,7 @@ export default quiet([
       const layout = JSON.parse(await read(view, "agent-session-states-c") ?? "{}")
       assert.equal(layout.detailsOpen, undefined)
       assert.equal(layout.maximized, undefined)
+      await view.setViewportSize({ width: 1000, height: 700 })
     },
   },
   {

@@ -107,7 +107,7 @@ const detailed: AgentSessionItem[] = [
       <button type="button" data-slot="example-switch" @click="storage = storage.endsWith('a') ? 'agent-session-states-b' : 'agent-session-states-c'">Switch</button>
       <p data-slot="example-storage-log">{{ `Key ${storage.slice(-1)}` }}</p>
       <div :style="frame">
-        <AgentSession :key="storage" title="Storage session" :storage-key="storage" default-details-closed>
+        <AgentSession title="Storage session" :storage-key="storage" default-details-closed>
           <AgentSessionTimeline :items="hello" />
           <template #details>
             <AgentSessionDetailsSection title="Storage details">
