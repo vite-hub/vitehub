@@ -7,6 +7,7 @@ import { parseAst } from "vite"
 import { describe, expect, it, vi } from "vitest"
 import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
 import { features } from "@vite-hub/internal/features"
+import { readSourceOrigin } from "@vite-hub/internal/object"
 import { startViteHubHints, VITEHUB_NUXT_HINTS } from "@vite-hub/internal/hints"
 
 import { tempRoot } from "../support/temp-root.ts"
@@ -116,6 +117,7 @@ describe("glob() bundled by the build", () => {
     const body = code.split("\n").slice(1).join("\n").replace("export default ", "return ")
     const fromDisk = await served(glob("content/docs/**/*"), root)
     const source = new Function("files", body)(files) as FileSource<string>
+    expect(readSourceOrigin(source)?.kind).toBe("files")
     expect(await served(source, "/no-file-system")).toEqual(fromDisk)
     const getBuiltinModule = vi.spyOn(process, "getBuiltinModule").mockReturnValue(undefined)
     const withoutZlib = new Function("files", body)(files) as FileSource<string>
