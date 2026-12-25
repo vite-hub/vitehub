@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
-import { findServiceTests, groupByPackage, packageBuilds } from "./service-tests.mjs"
+import { findServiceTests, groupByPackage, packageBuilds, shardPackages } from "./service-tests.mjs"
 
 const roots: string[] = []
 
@@ -43,6 +43,14 @@ describe("service tests", () => {
       ["packages/kv", ["test/conformance/upstash.conformance.test.ts", "test/shared-drivers.test.ts"]],
       ["packages/runtime", ["test/lease/sql.test.ts"]],
     ])
+  })
+
+  it("gives each package to exactly one shard", () => {
+    const groups = groupByPackage(["agent", "blob", "database", "kv", "queue"].map(name => `packages/${name}/test/service.test.ts`))
+    const shards = ["1/3", "2/3", "3/3"].map(shard => [...shardPackages(groups, shard).keys()])
+
+    expect(shards).toEqual([["packages/agent", "packages/kv"], ["packages/blob", "packages/queue"], ["packages/database"]])
+    for (const shard of ["4/3", "0/3", "1.5/3", "1"]) expect(() => shardPackages(groups, shard), shard).toThrow("--shard must look like 1/3")
   })
 
   it("finds nothing when no test reads a service variable", async () => {
