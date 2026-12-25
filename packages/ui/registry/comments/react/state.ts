@@ -311,7 +311,7 @@ export function useComments(options: UseCommentsOptions): CommentsState {
     openThreads: tally.openThreads,
     counts: tally.counts,
     positions: view.positions,
-    draft: view.draft ? { ...plain(view.draft) } : null,
+    draft: view.draft,
     openId: view.openId,
     hoverId: view.hoverId,
     opened,

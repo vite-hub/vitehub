@@ -114,6 +114,20 @@ describe("vitehub/prefer-vite-hub-imports", () => {
     })).toEqual([])
   })
 
+  it("reads the name of the workspace package that owns the file", async () => {
+    const diagnostics = (await reportRule(preferViteHubImports, {
+      "package.json": manifest({ name: "workspace", private: true, devDependencies: { "vite-hub": "workspace:*" } }),
+      "pnpm-workspace.yaml": "packages:\n  - packages/*\n  - playground\n",
+      "packages/vite-hub/package.json": manifest({ name: "vite-hub", dependencies: { "@vite-hub/blob": "workspace:*" } }),
+      "packages/vite-hub/src/blob.ts": "export * from \"@vite-hub/blob\"\n",
+      "packages/agent/package.json": manifest({ name: "@vite-hub/agent", dependencies: { "@vite-hub/kv": "workspace:*" } }),
+      "packages/agent/src/memory.ts": "import { kv } from \"@vite-hub/kv\"\nexport { kv }\n",
+      "playground/package.json": manifest({ name: "playground", dependencies: { "vite-hub": "workspace:*" } }),
+      "playground/server/api/upload.post.ts": "import { blob } from \"@vite-hub/blob\"\nexport { blob }\n",
+    })).filter(diagnostic => diagnostic.ruleId === preferViteHubImports.meta.id)
+    expect(diagnostics.map(diagnostic => diagnostic.file)).toEqual(["playground/server/api/upload.post.ts"])
+  })
+
   it("accepts the source of vite-hub and its owner packages", async () => {
     expect(await report({
       "package.json": manifest({ name: "vite-hub", dependencies: { "@vite-hub/runtime": "*" } }),
