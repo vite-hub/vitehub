@@ -302,6 +302,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
       - uses: ./.github/actions/setup-deno
 
       - run: vp run build
@@ -334,6 +336,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
       - uses: ./.github/actions/setup-deno
 
       # Published packages come from a fresh build, not task cache
@@ -383,6 +387,8 @@ jobs:
             echo "exclude=test/docs-host-fixtures.test.ts" >> "$GITHUB_OUTPUT"
           fi
       - uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
       - uses: ./.github/actions/setup-deno
       - if: ${{ steps.scope.outputs.exclude == '' }}
         run: vp run test:contracts
@@ -749,6 +755,8 @@ jobs:
           echo "found=${files:+true}" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.find.outputs.found == 'true' }}
         uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
       - name: Start MinIO
         if: ${{ steps.find.outputs.found == 'true' }}
         run: |
@@ -842,6 +850,8 @@ jobs:
           persist-credentials: false
       - &consumer-setup
         uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
       - uses: ./.github/actions/setup-deno
       - &consumer-task-image
         name: Pull the Sandbox Task image
@@ -1685,6 +1695,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
 
       - name: Cloudflare output contract
         run: vp run test:output:cloudflare

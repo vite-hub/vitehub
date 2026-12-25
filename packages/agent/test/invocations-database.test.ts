@@ -18,6 +18,27 @@ const input: AgentInvocationStoreCreateInput = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 }
 
+const probe = "SELECT 1 AS vitehub_probe"
+const probes = (queries: string[]) => queries.filter(query => query === probe).length
+
+function createDatabase(client: object, beforeQuery?: (text: string) => Promise<void>) {
+  const dialect = new SQLiteDialect()
+  const queries: string[] = []
+  return {
+    $client: client,
+    all: vi.fn(async (query) => {
+      const text = dialect.sqlToQuery(query).sql
+      queries.push(text)
+      await beforeQuery?.(text)
+      if (/^INSERT\b/i.test(text)) return [{ vitehub_changed: 1 }]
+      if (/^SELECT sequence, record, revision/i.test(text)) return [{ sequence: 1, record: JSON.stringify(input), revision: 0 }]
+      return []
+    }),
+    batch: vi.fn(async (statements: Promise<unknown>[]) => Promise.all(statements)),
+    queries,
+  }
+}
+
 describe("createDatabaseAgentInvocationStore", () => {
   beforeEach(() => {
     vi.resetModules()
@@ -50,11 +71,11 @@ describe("createDatabaseAgentInvocationStore", () => {
     await expect(store.create(input)).resolves.toMatchObject({ created: true, record: { id: input.id, cursor: "1" } })
     expect(useDatabase).toHaveBeenCalledWith("journal")
     expect(queries).toHaveLength(13)
-    expect(queries[0]).toBe("SELECT 1 AS vitehub_probe")
+    expect(queries[0]).toBe(probe)
     expect(queries.slice(1, 6).every(query => /^CREATE (?:TABLE|INDEX)/i.test(query))).toBe(true)
   })
 
-  it("rejects a proxy driver that returns row matrices for named rows, before schema creation or writes", async () => {
+  it("rejects a proxy driver that returns row matrices for named rows on every operation, before schema creation or writes", async () => {
     const { drizzle } = await import("drizzle-orm/sqlite-proxy")
     const all = vi.fn(async () => [[1]])
     const batch = vi.fn(async (queries: unknown[]) => queries.map(() => [[1]]))
@@ -63,10 +84,9 @@ describe("createDatabaseAgentInvocationStore", () => {
     const store = createDatabaseAgentInvocationStore({ maxAge: false, maxRecords: false })
 
     await expect(store.create(input)).rejects.toThrow("Cloudflare D1 HTTP driver is not supported")
+    await expect(store.create(input)).rejects.toThrow("Cloudflare D1 HTTP driver is not supported")
     expect(all).not.toHaveBeenCalled()
-    expect(batch).toHaveBeenCalledExactlyOnceWith([
-      { method: "all", params: [], rowMode: "object", sql: "SELECT 1 AS vitehub_probe" },
-    ])
+    expect(batch.mock.calls).toEqual([1, 2].map(() => [[{ method: "all", params: [], rowMode: "object", sql: probe }]]))
   })
 
   it("persists records through the async SQLite Drizzle adapter", async () => {
@@ -104,23 +124,6 @@ describe("createDatabaseAgentInvocationStore", () => {
   })
 
   it("reinitializes when a runtime proxy switches its database client", async () => {
-    const dialect = new SQLiteDialect()
-    const createDatabase = (client: object) => {
-      const queries: string[] = []
-      const db = {
-        $client: client,
-        all: vi.fn(async (query) => {
-          const text = dialect.sqlToQuery(query).sql
-          queries.push(text)
-          if (/^INSERT\b/i.test(text)) return [{ vitehub_changed: 1 }]
-          if (/^SELECT sequence, record, revision/i.test(text)) return [{ sequence: 1, record: JSON.stringify(input), revision: 0 }]
-          return []
-        }),
-        batch: vi.fn(async (statements: Promise<unknown>[]) => Promise.all(statements)),
-        queries,
-      }
-      return db
-    }
     const clients = [{}, {}]
     const databases = [createDatabase(clients[0]), createDatabase(clients[1])]
     let active = 0
@@ -136,8 +139,59 @@ describe("createDatabaseAgentInvocationStore", () => {
     await expect(store.create(input)).resolves.toMatchObject({ created: true })
     active = 1
     await expect(store.create({ ...input, id: "invocation-2" })).resolves.toMatchObject({ created: true })
+    active = 0
+    await expect(store.getSummary(input.id)).resolves.toBeUndefined()
     expect(databases[0].queries.filter(query => /^CREATE TABLE/i.test(query))).toHaveLength(3)
     expect(databases[1].queries.filter(query => /^CREATE TABLE/i.test(query))).toHaveLength(3)
+    expect(databases.map(database => probes(database.queries))).toEqual([1, 1])
+  })
+
+  it("probes a database client once, not before every journal operation", async () => {
+    const database = createDatabase({})
+    useDatabase.mockReturnValue({ db: database })
+    const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
+    const store = createDatabaseAgentInvocationStore({ maxAge: false, maxRecords: false })
+
+    await store.create(input)
+    await store.getSummary(input.id)
+    await store.claim(input.id, "claim-1", 60_000)
+    await store.getSummary(input.id)
+
+    expect(probes(database.queries)).toBe(1)
+    expect(database.queries[0]).toBe(probe)
+  })
+
+  it("probes again after a database that was down recovers", async () => {
+    let down = true
+    const database = createDatabase({}, async () => {
+      if (down) throw new Error("database unavailable")
+    })
+    useDatabase.mockReturnValue({ db: database })
+    const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
+    const store = createDatabaseAgentInvocationStore({ maxAge: false, maxRecords: false })
+
+    await expect(store.create(input)).rejects.toThrow("database unavailable")
+    await expect(store.create(input)).rejects.toThrow("database unavailable")
+    expect(database.queries).toEqual([probe, probe])
+    down = false
+    await expect(store.create(input)).resolves.toMatchObject({ created: true })
+    await store.getSummary(input.id)
+    expect(probes(database.queries)).toBe(3)
+  })
+
+  it("serves concurrent first operations on a slow database, then stops probing", async () => {
+    const database = createDatabase({}, () => new Promise<void>(resolve => setTimeout(resolve, 20)))
+    useDatabase.mockReturnValue({ db: database })
+    const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
+    const store = createDatabaseAgentInvocationStore({ maxAge: false, maxRecords: false })
+
+    const created = await Promise.all([1, 2, 3, 4].map(index => store.create({ ...input, id: `invocation-${index}` })))
+    expect(created.every(result => result.created)).toBe(true)
+    const afterStart = probes(database.queries)
+    expect(afterStart).toBeLessThanOrEqual(4)
+
+    await Promise.all([store.getSummary(input.id), store.getSummary(input.id), store.claim(input.id, "claim-1", 60_000)])
+    expect(probes(database.queries)).toBe(afterStart)
   })
 
   it("persists records through the native D1 Drizzle adapter", async () => {
