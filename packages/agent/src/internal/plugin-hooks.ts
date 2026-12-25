@@ -34,6 +34,9 @@ import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
 
 export interface PluginHooks {
+  releaseStartup?: () => void
+  root?: boolean
+  sessionScope?: string
   hasStop?: (nativePlugins?: readonly string[]) => boolean
   sessionContext?: (nativePlugins?: readonly string[]) => string[]
   /** Run one event occurrence. `undefined` when no handler runs, which is no opinion. */
@@ -54,6 +57,7 @@ export interface PluginToolCall {
 export type PluginPromptReview = { denied: string } | { context: string[] }
 
 export interface PluginHookTurn {
+  confirmStartup?: () => void
   pendingContext: string[]
   reviewedPrompt: (texts: string[]) => void
   fallbackPrompt: () => string
@@ -119,11 +123,36 @@ export interface PluginHookTurnOptions {
   addContext?: (texts: string[]) => void
 }
 
+const sessionStarts = new Map<string, { context: Promise<string[]>, delivered: boolean }>()
+const maxSessionStarts = 1000
+const invocationStarts = new WeakMap<PluginHooks, Map<string, string[]>>()
+
 export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOptions): PluginHookTurn {
   const common = { cwd: options.cwd, session_id: options.sessionId }
   const run = <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name" | "cwd" | "session_id">) =>
     // SAFETY: `fields` and `common` together are the fields of `event` other than `hook_event_name`.
     hooks.run(event, { ...common, ...fields } as Omit<PluginHookInput<TEvent>, "hook_event_name">, options.signal, options.nativePlugins)
+  let submitted = false
+  const key = JSON.stringify([hooks.sessionScope, options.sessionId, options.nativePlugins])
+  function sessionStart(resumed: boolean) {
+    if (submitted || hooks.root === false || !options.newSession || resumed) return
+    submitted = true
+    const recovered = invocationStarts.get(hooks)?.get(key)
+    if (recovered) return { context: Promise.resolve(recovered), delivered: false }
+    let state = hooks.sessionScope ? sessionStarts.get(key) : undefined
+    if (!state) {
+      const context = run("SessionStart", {}).then(start => hooks.sessionContext?.(options.nativePlugins) ?? start?.result ?? [])
+      state = { context, delivered: false }
+      if (hooks.sessionScope) {
+        sessionStarts.set(key, state)
+        if (sessionStarts.size > maxSessionStarts) sessionStarts.delete(sessionStarts.keys().next().value!)
+      }
+    }
+    else if (state.delivered && hooks.sessionContext) {
+      return { context: Promise.resolve(hooks.sessionContext(options.nativePlugins)), delivered: false }
+    }
+    return state
+  }
   let fallback: string[] = []
   const pendingContext: string[] = []
   function addContext(texts: string[]) {
@@ -139,15 +168,25 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
   }
   return {
     pendingContext,
+    confirmStartup() { hooks.releaseStartup = undefined },
     reviewedPrompt(texts) { fallback = texts },
     fallbackPrompt: () => [...fallback, ...pendingContext].join("\n\n"),
     async submit(prompt, resumed = false) {
-      const newSession = options.newSession && !resumed
-      const start = newSession ? await run("SessionStart", {}) : undefined
-      const started = newSession ? hooks.sessionContext?.(options.nativePlugins) ?? start?.result ?? [] : []
+      const state = sessionStart(resumed)
+      const started = await state?.context ?? []
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
-      return addContext([...started, ...reviewed.context])
+      const context = state?.delivered ? reviewed.context : [...started, ...reviewed.context]
+      if (state && !state.delivered) {
+        state.delivered = true
+        if (sessionStarts.get(key) === state) hooks.releaseStartup = () => { state.delivered = false }
+        if (hooks.sessionContext) {
+          const starts = invocationStarts.get(hooks) ?? new Map<string, string[]>()
+          starts.set(key, started)
+          invocationStarts.set(hooks, starts)
+        }
+      }
+      return addContext(context)
     },
     review,
     async beforeTool(call) {
@@ -173,6 +212,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       return addContext(result ?? [])
     },
     async stop() {
+      if (hooks.root === false) return
       const stopped = await run("Stop", { continuation_active: continuations > 0 })
       if (stopped?.result.decision !== "continue") {
         continuations = 0
@@ -205,7 +245,7 @@ export function pluginReminderMessages(transcript: object, messages: ModelMessag
 }
 
 /** Review the effective messages before steering adds context and wrap tools added by prepareCall. */
-export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "reviewedPrompt">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet, context: object, steer: PrepareStepFunction<ToolSet>, {
+export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "reviewedPrompt" | "confirmStartup">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet, context: object, steer: PrepareStepFunction<ToolSet>, {
   initialMessages = [], setup, pendingContext = [],
 }: { initialMessages?: ModelMessage[], setup?: () => Promise<void>, pendingContext?: string[] } = {}) {
   const lastUser = initialMessages.findLastIndex(message => message.role === "user")
@@ -249,6 +289,7 @@ export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "rev
     }
   }
   function completeStep(response: ModelMessage[] = []) {
+    plugins.confirmStartup?.()
     if (!reviewedInput.messages || !response.some(message => message.role === "tool")) return
     const extra = pendingContext.map<ModelMessage>(content => ({ role: "user", content }))
     reviewedHistory.set(context, [...reviewedInput.messages, ...response, ...extra])

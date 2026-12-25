@@ -2657,6 +2657,7 @@ async function* runProvider<
       return activeTurn
     }
     let turn = await startTurn({ attachments, text: [turnInstructions, prompt, ...promptContext].filter(Boolean).join("\n\n") })
+    plugins?.confirmStartup?.()
     let rejectAbort: ((reason: unknown) => void) | undefined
     const aborted = new Promise<never>((_resolve, reject) => {
       rejectAbort = reject

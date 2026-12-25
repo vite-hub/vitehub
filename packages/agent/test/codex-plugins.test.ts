@@ -7,7 +7,8 @@ import { promisify } from "node:util"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { codexDriver, defineAgent, defineCapability, runAgent } from "../src/index.ts"
-import { codexHookShim, codexNativeHooks, installCodexPlugins } from "../src/internal/codex-plugins.ts"
+import { nativePluginShim, nativePluginShimFile } from "../src/internal/native-plugin-shim.ts"
+import { codexNativeHooks, installCodexPlugins } from "../src/internal/codex-plugins.ts"
 import { driverCommand } from "../src/internal/driver-harness.ts"
 import { loadPlugin, setLoadedPlugins } from "../src/internal/plugin-loader.ts"
 import { openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
@@ -65,6 +66,7 @@ else if (args[0] === "plugin" && args[1] === "add") appendFileSync(config, "[plu
 else if (args.length === 1 && args[0] === "app-server") {
   for await (const line of createInterface({ input: process.stdin })) {
     if (JSON.parse(line).method !== "hooks/list") continue
+    console.log("starting hook discovery")
     const hook = (event, pluginId) => ({ key: pluginId + ":hooks/hooks.json:" + event + ":0:0", pluginId, currentHash: "sha256:" + event + "/sha256:manifest" })
     console.log(JSON.stringify({ id: 2, result: { data: [{ hooks: [hook("session_start", "demo@vitehub"), hook("pre_tool_use", "demo@vitehub"), hook("pre_tool_use", "host@other")] }] } }))
   }
@@ -123,9 +125,10 @@ describe("codexDriver({ plugins })", () => {
     expect(existsSync(join(staged, ".vitehub/root/bin/hook.mjs"))).toBe(true)
     expect(existsSync(join(staged, ".vitehub/root/skills/hello/scripts/check.sh"))).toBe(true)
     expect(existsSync(join(snapshot, "plugins/other"))).toBe(false)
-    expect(await readJson(join(staged, "hooks/hooks.json"))).toEqual(codexNativeHooks(plugins[0]!.hooks!))
-    expect(await readJson(join(staged, ".vitehub/codex-hooks.json"))).toEqual({ data: plugins[0]!.data, hooks: plugins[0]!.hooks!.hooks })
-    await expect(readFile(join(staged, ".vitehub/codex-hook-shim.mjs"), "utf8")).resolves.toBe(codexHookShim)
+    const native = codexNativeHooks(plugins[0]!)
+    expect(await readJson(join(staged, "hooks/hooks.json"))).toEqual({ hooks: native.hooks })
+    expect(await readJson(join(staged, ".vitehub/processes.json"))).toEqual(native.shim)
+    await expect(readFile(join(staged, `.vitehub/${nativePluginShimFile}`), "utf8")).resolves.toBe(nativePluginShim)
 
     expect(await readFile(join(directory, "config.toml"), "utf8")).toBe([
       "[plugins.\"demo@vitehub\"]\nenabled = true\n",
@@ -199,25 +202,26 @@ describe("codexDriver({ plugins })", () => {
 })
 
 describe("the Codex hook shim", () => {
-  async function shim(event: string, stdout: string, exitCode = 0) {
+  async function shim(event: string, stdout: string, exitCode = 0, options: { handler?: string, timeout?: number } = {}) {
     const directory = await mkdtemp(join(scratch, "shim-"))
     const root = join(directory, ".vitehub/root")
     const data = join(directory, "data")
     await mkdir(root, { recursive: true })
     await mkdir(join(root, "bin"))
-    await writeFile(join(directory, ".vitehub/codex-hook-shim.mjs"), codexHookShim)
+    await writeFile(join(directory, ".vitehub", nativePluginShimFile), nativePluginShim)
     await writeFile(join(root, "bin/handler.mjs"), `#!${process.execPath}
 import { writeFileSync } from "node:fs"
 let input = ""
 for await (const chunk of process.stdin.setEncoding("utf8")) input += chunk
 writeFileSync(process.argv[2], JSON.stringify({ input: JSON.parse(input), env: process.env, cwd: process.cwd() }))
+${options.handler ?? ""}
 process.stdout.write(${JSON.stringify(stdout)})
 process.exitCode = ${exitCode}
 `, { mode: 0o755 })
     const hooks = { [event]: [{ command: "./bin/handler.mjs", args: ["${PLUGIN_DATA}/seen.json"] }] }
-    await writeFile(join(directory, ".vitehub/codex-hooks.json"), JSON.stringify({ data, hooks }))
-    const native = codexNativeHooks({ specVersion: "1.1.0", hooks })
-    const command = (native.hooks[event]![0] as { hooks: Array<{ command: string }> }).hooks[0]!.command.replace("${PLUGIN_ROOT}", directory)
+    const native = codexNativeHooks({ data, hooks: { specVersion: "1.1.0", hooks } })
+    await writeFile(join(directory, ".vitehub/processes.json"), JSON.stringify({ ...native.shim, timeout: options.timeout }))
+    const command = (native.hooks[event]![0] as { hooks: Array<{ command: string }> }).hooks[0]!.command.replaceAll("${PLUGIN_ROOT}", directory)
     return { command, data, root }
   }
 
@@ -251,6 +255,26 @@ process.exitCode = ${exitCode}
   ])("maps %s output %s", async (event, stdout, expected) => {
     const { command } = await shim(event, stdout)
     await expect(runHook(command, { ...nativeInput, hook_event_name: event, prompt: "p", stop_hook_active: true })).resolves.toEqual({ code: 0, stdout: JSON.stringify(expected) })
+  })
+
+  posix("gives Stop continuation_active false and UserPromptSubmit an empty prompt when Codex leaves them out", async () => {
+    const stop = await shim("Stop", "")
+    await runHook(stop.command, { session_id: "s1", cwd: "/work" })
+    expect((await readJson(join(stop.data, "seen.json")) as { input: unknown }).input).toEqual({ hook_event_name: "Stop", session_id: "s1", cwd: "/work", continuation_active: false })
+    const prompt = await shim("UserPromptSubmit", "")
+    await runHook(prompt.command, { session_id: "s1", cwd: "/work" })
+    expect((await readJson(join(prompt.data, "seen.json")) as { input: unknown }).input).toEqual({ hook_event_name: "UserPromptSubmit", session_id: "s1", cwd: "/work", prompt: "" })
+  })
+
+  posix("stops a handler that exceeds its timeout", async () => {
+    const { command } = await shim("SessionStart", "", 0, { handler: "(await import('node:child_process')).spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: 'inherit' })", timeout: 500 })
+    await expect(runHook(command, nativeInput)).resolves.toEqual({ code: 1, stdout: "" })
+  })
+
+  posix("rejects invalid UTF-8 inside a JSON string", async () => {
+    const handler = `process.stdout.write(Buffer.concat([Buffer.from('{"additional_context":"'), Buffer.from([255]), Buffer.from('"}')]))`
+    const { command } = await shim("SessionStart", "", 0, { handler })
+    await expect(runHook(command, nativeInput)).resolves.toEqual({ code: 1, stdout: "" })
   })
 
   posix("rejects valid JSON over one MiB in UTF-8", async () => {
@@ -319,5 +343,5 @@ realCodex("installs the plugin in a real Codex with only that plugin enabled and
   child.kill()
   const hooks = (JSON.parse(output.split("\n").find(line => line.includes("\"id\":2"))!) as { result: { data: Array<{ hooks: Array<{ eventName: string, trustStatus: string, command: string }> }> } }).result.data[0]!.hooks
   expect(hooks.map(hook => [hook.eventName, hook.trustStatus]).sort()).toEqual([["preToolUse", "trusted"], ["sessionStart", "trusted"]])
-  expect(hooks.every(hook => hook.command.includes(join(".codex", "plugins", "cache", "vitehub", "demo", "1.2.3", ".vitehub", "codex-hook-shim.mjs")))).toBe(true)
+  expect(hooks.every(hook => hook.command.includes(join(".codex", "plugins", "cache", "vitehub", "demo", "1.2.3", ".vitehub", nativePluginShimFile)))).toBe(true)
 }, 60_000)

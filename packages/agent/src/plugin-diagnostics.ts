@@ -32,10 +32,6 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] codexDriver({ plugins }) requires an array of non-empty string keys.",
       fix: "Pass an array of plugin keys from `agentPlugins()`.",
     },
-    AGENT_PLUGIN_COMMAND_INVALID: {
-      why: "[vitehub] The plugin command contains `=`, so `env` would read it as an environment variable assignment.",
-      fix: "Remove `=` from the executable name and its resolved path. Put command arguments in `args`.",
-    },
     AGENT_PLUGIN_DRIVER_UNKNOWN: {
       why: ({ driver, plugin }: { driver: string, plugin: string }) => `[vitehub] ${driver}({ plugins }) names plugin "${plugin}", but no agentPlugins() Capability of the Agent loaded a plugin with that key.`,
       fix: "Add the plugin to `agentPlugins({ plugins })` of the same Agent under that key, or remove the name from the `plugins` of the Driver.",

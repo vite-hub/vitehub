@@ -19,6 +19,7 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { defineCapability, workspaceMaterializationPathsSymbol } from "../capability-runtime.ts"
 import { colocatedAgentSkillsContextKey } from "../internal/colocated-agent-skills.ts"
 import { mcpSkillsRoot, mcpSkillsWorkspaceContribution } from "../internal/mcp-skills.ts"
+import { activeAgentInvocationScope } from "../internal/invocation-scope.ts"
 import { createPluginHooks } from "../internal/plugin-hook-host.ts"
 import { getPluginHooks, setPluginHooks } from "../internal/plugin-hooks.ts"
 import { getLoadedPlugins, loadPlugin, setLoadedPlugins } from "../internal/plugin-loader.ts"
@@ -100,6 +101,7 @@ function isPluginOptions(entry: AgentPluginSource | AgentPluginOptions): entry i
 
 /** Load Agent Plugins packages into the Agent: their Skills, and the parsed `mcp.json` and `hooks.json`. */
 export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapabilityDefinition {
+  const capabilityId = crypto.randomUUID()
   const entries = Object.entries(options.plugins).map(([key, entry]) => {
     if (!/^[\w-][\w.-]*$/.test(key)) {
       throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The key can contain only letters, digits, `_`, `-`, and `.`, and cannot start with `.`." })
@@ -137,6 +139,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     ...(usesConnections ? { requires: [{ primitive: "connections" }] } : {}),
     async resolve(context) {
       const agent = context.agentIdentity?.name ?? "agent"
+      const root = activeAgentInvocationScope() === undefined
       const native = nativePluginKeys(context.agentDriver)
       const plugins: LoadedPlugin[] = await Promise.all(entries.map(async ({ components, key, mcp: servers, source }) => {
         if (native.has(key) && servers && Object.values(servers).some(server => server.connection !== undefined)) {
@@ -149,7 +152,12 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
           opened.set(cacheKey, pending)
           pending.catch(() => opened.delete(cacheKey))
         }
-        return { ...await loadPlugin({ ...await pending, components, key }), native: native.has(key) }
+        const plugin = await loadPlugin({ ...await pending, components, key })
+        if (!root && plugin.hooks) {
+          delete plugin.hooks.hooks.SessionStart
+          delete plugin.hooks.hooks.Stop
+        }
+        return { ...plugin, native: native.has(key) }
       }))
       const driver = context.agentDriver
       const drivers = isRecord(driver) && Array.isArray(driver.fallbacks) ? [driver, ...driver.fallbacks] : [driver]
@@ -181,7 +189,11 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
         published.push({ ...report, plugin })
         await refreshInspection()
       })
-      if (hooks) setPluginHooks(context.context, hooks)
+      if (hooks) {
+        hooks.root = root
+        hooks.sessionScope = JSON.stringify([capabilityId, agent, context.run?.origin, context.invoker.kind, context.invoker.id])
+        setPluginHooks(context.context, hooks)
+      }
       const nativePlugins = plugins.filter(plugin => plugin.native)
       for (const plugin of nativePlugins) {
         plugin.publishReport = async (report) => {
@@ -199,7 +211,9 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       return await mcpSkillsWorkspaceContribution(servers, context.workspaceDefinition, context.workspaceMaterializationPaths, context.context.get(colocatedAgentSkillsContextKey), "plugin.skills")
     },
     async close(context) {
-      await Promise.all([mcp.close(context), getPluginHooks(context.context)?.close()])
+      const hooks = getPluginHooks(context.context)
+      hooks?.releaseStartup?.()
+      await Promise.all([mcp.close(context), hooks?.close()])
     },
   })
   return Object.assign(capability, { [workspaceMaterializationPathsSymbol]: [mcpSkillsRoot] })
