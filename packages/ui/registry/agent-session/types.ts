@@ -1,9 +1,7 @@
-import type { Component } from "vue";
-
-export interface AgentSessionSurface {
+export interface AgentSessionSurface<Icon = unknown> {
   id: string;
   label: string;
-  icon: Component;
+  icon: Icon;
   shortcut?: string;
 }
 
@@ -29,11 +27,11 @@ export interface AgentSessionWorkDetailScope {
   entry: AgentSessionWorkEntry;
 }
 
-export interface AgentSessionProps {
+export interface AgentSessionProps<Icon = unknown> {
   title: string;
   subtitle?: string;
   provider?: string;
-  surfaces?: AgentSessionSurface[];
+  surfaces?: AgentSessionSurface<Icon>[];
   storageKey?: string;
   surface?: string | null;
   defaultSurface?: string | null;
@@ -51,14 +49,14 @@ export interface AgentSessionEmits {
   "update:maximized": [maximized: boolean];
 }
 
-export interface AgentSessionSlots {
+export interface AgentSessionSlots<Icon = unknown> {
   default?: () => unknown;
   heading?: () => unknown;
   actions?: () => unknown;
   details?: () => unknown;
   body?: () => unknown;
-  surface?: (props: { surface: AgentSessionSurface }) => unknown;
-  [slot: `surface-${string}`]: ((props: { surface: AgentSessionSurface }) => unknown) | undefined;
+  surface?: (props: { surface: AgentSessionSurface<Icon> }) => unknown;
+  [slot: `surface-${string}`]: ((props: { surface: AgentSessionSurface<Icon> }) => unknown) | undefined;
 }
 
 export interface AgentSessionExposed {
