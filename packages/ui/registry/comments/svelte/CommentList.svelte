@@ -62,6 +62,7 @@
     <MotionList>
       {#snippet render({ props: list, children })}<ol {...list} data-slot="comment-list-items">{@render children?.()}</ol>{/snippet}
       {#each rows as thread (thread.id)}
+        {#snippet threadPreview()}{@render preview?.(rowSlotScope(thread))}{/snippet}
         <li>
           <a
             aria-current={comments.openId === thread.id ? "true" : undefined}
@@ -74,7 +75,7 @@
             onclick={(event) => select(thread, event)}
           >
             {#if row}{@render row(rowSlotScope(thread))}{:else}
-              <CommentRow detached={detachedOf(thread)} preview={preview ? () => preview(rowSlotScope(thread)) : undefined} site={comments.scope === "site"} {thread} />
+              <CommentRow detached={detachedOf(thread)} preview={preview ? threadPreview : undefined} site={comments.scope === "site"} {thread} />
             {/if}
           </a>
         </li>
