@@ -1,7 +1,7 @@
-import { sql } from "drizzle-orm"
-
 import type { BlobDatabaseWorkspaceStoreTarget } from "@vite-hub/workspace/blob-database"
 import type { SQL } from "drizzle-orm"
+
+const { sql } = await import("drizzle-orm")
 
 export interface SessionTimeouts {
   presence: number

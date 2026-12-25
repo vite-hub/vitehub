@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
@@ -82,5 +82,15 @@ describe("published gateways package", () => {
     const links = [...readme.matchAll(/\]\(([^)]+)\)/g)].map(match => match[1]!)
     expect(links.filter(link => !/^(?:https:\/\/|#)/.test(link))).toEqual([])
     for (const heading of ["## Presets", "## Credentials", "## Cloudflare AI Gateway", "## Custom gateways", "## Errors"]) expect(readme).toContain(heading)
+  })
+
+  it("loads the ai package with a dynamic import, so an app without it can bundle the built files", () => {
+    const dist = new URL("../dist/", import.meta.url)
+    const sources = readdirSync(dist, { recursive: true, encoding: "utf8" })
+      .filter(file => file.endsWith(".js"))
+      .map(file => ({ file: file.replace(/-[\w-]{8}\.js$/, ".js"), source: readFileSync(new URL(file, dist), "utf8") }))
+
+    expect(sources.filter(({ source }) => /^(?:import|export) [^;]*from "ai"/m.test(source)).map(({ file }) => file)).toEqual([])
+    expect(sources.filter(({ source }) => source.includes('await import("ai")')).map(({ file }) => file)).toEqual(["ask-sdk.js"])
   })
 })

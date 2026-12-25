@@ -142,4 +142,13 @@ describe("@vite-hub/content package contract", () => {
       await rm(app, { recursive: true, force: true })
     }
   })
+
+  it("loads Drizzle with a dynamic import in the sessions store, so an app without it can bundle the built files", async () => {
+    const files = (await readdir(dist)).filter(file => /^sessions-store-[\w-]+\.js$/.test(file))
+    expect(files).toHaveLength(1)
+    const source = await readFile(new URL(files[0]!, dist), "utf8")
+
+    expect(source).not.toMatch(/^import [^;]*from "drizzle-orm"/m)
+    expect(source).toContain('await import("drizzle-orm")')
+  })
 })
