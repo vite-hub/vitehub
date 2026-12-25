@@ -1,11 +1,11 @@
 import { HTTPError } from "h3"
-import { consoleOAuthScopes } from "@vite-hub/internal/console-operations"
 import { isPromptFreeMcpWrite } from "@vite-hub/internal/operations"
 import { defineMcpTool } from "vite-hub/mcp"
 import { toolOf } from "whocalls/mcp"
 import { z } from "zod"
 
 import { ConsoleOperationProblem, consoleOperationMember, problemOf, runConsoleOperation } from "../console-operations/index.ts"
+import { consoleMcpScopes } from "../../src/mcp-instructions.ts"
 import { callProjectOperation, consoleCallerUser, consoleKeyHolder, projectNotFound } from "./console.ts"
 
 import type { ConsoleOperation } from "@vite-hub/internal/console-operations"
@@ -38,8 +38,7 @@ export async function mcpApiKeyCaller(request: Request): Promise<McpToolCaller |
     if (status === 401) return undefined
     throw new HTTPError({ message, status })
   }
-  // The operations check the limits of the key, so a tool with a scope gives the same refusal as the HTTP API.
-  const caller: McpToolCaller = { clientId: `api-key:${key.keyId}`, clientName: "API key", scopes: Object.keys(consoleOAuthScopes), user: { ...consoleCallerUser(key.user) } }
+  const caller: McpToolCaller = { clientId: `api-key:${key.keyId}`, clientName: "API key", scopes: consoleMcpScopes, user: { ...consoleCallerUser(key.user) } }
   apiKeys.set(caller, key)
   return caller
 }
