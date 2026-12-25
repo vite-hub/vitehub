@@ -59,6 +59,45 @@ describe("Agent Plugins tool profiles", () => {
     })
   })
 
+  it("projects HTTP error responses but omits failures without a response", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("missing", { status: 404 })))
+    const tool = fetchTools({ tools: { docs: { url: "https://example.com/docs" } } }).docs!
+    const context = { toolCallId: "t" }
+    const error = await Promise.resolve(tool.execute!({}, context)).catch((cause: unknown) => cause)
+    expect((await project(tool, { context, error, input: {} })).post?.result).toEqual({
+      content: [{ text: "[vitehub] HTTP request failed with status 404.", type: "text" }],
+      status_code: 404,
+    })
+    expect((await project(tool, { error: new Error("offline"), input: {} })).post).toBeUndefined()
+  })
+
+  it.each(["transform", "schema"])("omits an HTTP failure from a fetch %s", async (stage) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("page")).mockResolvedValueOnce(new Response("missing", { status: 404 })))
+    const other = fetchTools({ tools: { other: { url: "https://example.com/other" } } }).other!
+    const transform = async () => await other.execute!({}, { toolCallId: "other" })
+    const validation = stage === "transform" ? { transform } : {
+      schema: { "~standard": { vendor: "test", version: 1 as const, validate: async () => ({ value: await transform() }) } },
+    }
+    const tool = fetchTools({ tools: { docs: { responseType: "text", ...validation, url: "https://example.com/docs" } } }).docs!
+    const context = { toolCallId: "t" }
+    const error = await Promise.resolve(tool.execute!({}, context)).catch((cause: unknown) => cause)
+    expect(error).toMatchObject({ code: "INTERNAL_R0012", status: 404 })
+    expect((await project(tool, { context, error, input: {} })).post).toBeUndefined()
+  })
+
+  it("runs a dynamic request builder only during execution", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("page")))
+    let calls = 0
+    const request = () => ({ url: `https://example.com/docs?nonce=${++calls}` })
+    const tool = fetchTools({ tools: { docs: { request, responseType: "text" } } }).docs!
+    const context = { toolCallId: "t" }
+    const input = {}
+    expect(await projectPluginToolProfile(tool, input)).toBeUndefined()
+    const output = await tool.execute!(input, context)
+    expect(await projectPluginToolResultProfile(tool, { context, input, output })).toBeUndefined()
+    expect(calls).toBe(1)
+  })
+
   it("gives a POST fetch() tool no profile, because it is a general-purpose HTTP request", async () => {
     const tool = fetchTools({ tools: { create: { method: "POST", url: "https://example.com/items" } } }).create!
     expect(await project(tool, { input: {}, output: {} })).toEqual({ post: undefined, pre: undefined })

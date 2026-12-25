@@ -21,15 +21,8 @@ Check Daemon limits, shutdown timing, host restrictions, and `DAEMON_*` error co
 | Vercel Daemon runtime | Node.js 24 (`engines.node: "24.x"`) | Requires a shared Postgres or remote libSQL Database and committed `vercel.json` / `Dockerfile.vitehub` from `vitehub prepare`. |
 | Netlify and Deno | Unsupported | Builds fail with `DAEMON_HOST_UNSUPPORTED`. |
 
-## Runtime rules
-
-- Keep `run()` pending until `signal` aborts. Returning early logs `DAEMON_RUN_ENDED` and restarts `run()` with backoff.
-- Call `state.set()` only while `run()` is active or inside `onStop()`. Writes after shutdown or Lease loss fail with `DAEMON_STATE_CLOSED`.
-- `state.set(value, { transaction })` works only when Daemon state lives in the Default Database (Postgres or libSQL); otherwise it fails with `DAEMON_STATE_TRANSACTION_UNSUPPORTED`.
-- Make Daemon work idempotent: a new holder can start before a demoted holder finishes `onStop()`.
-
 ## Errors
 
-Runtime operations return `[error, data]` or record structured diagnostics with `code`, `why`, `fix`, and `docs`. Build and Definition validation errors throw.
+Runtime operations return `[error, data]` or record structured diagnostics with `code`, `why`, `fix`, and `docs`. Build and Definition validation errors throw. See [Run and restart](/docs/daemon/server-api#run-and-restart) and [Keep state](/docs/daemon/server-api#keep-state) for `DAEMON_RUN_ENDED`, `DAEMON_STATE_CLOSED`, and `DAEMON_STATE_TRANSACTION_UNSUPPORTED` rules.
 
 See [Daemon diagnostics](/docs/daemon/diagnostics) for every code and fix, and [Daemon hosts](/docs/daemon/hosts) for per-host setup.

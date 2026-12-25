@@ -170,30 +170,11 @@ Each field reads its canonical name first, then vendor names. The canonical name
 teams({ adapter: { userName: 'Support' } })
 ```
 
-For Telegram, ViteHub can own the verified webhook route and register it after deploy:
+For Telegram, pass `allowedUserIds` to restrict senders, and register the verified webhook route after deploy with [CLI channel synchronization](/docs/cli/agents#synchronize-channel-webhooks) (`--agent` and `--channel` filter one Channel; the command is a dry run until you pass `--apply` and `--confirm-origin`):
 
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { telegram } from 'vite-hub/channels/adapters'
-
-export default defineAgent({
-  channels: {
-    telegram: telegram({ allowedUserIds: ['123'] }),
-  },
-  driver: { run: () => 'Hello from ViteHub.' },
-})
+```ts [server/agents/support.ts] fragment
+telegram({ allowedUserIds: ['123'] })
 ```
-
-```bash [Terminal]
-pnpm vitehub channels sync \
-  --stage staging \
-  --url https://staging.example.com \
-  --agent support \
-  --channel telegram \
-  --json
-```
-
-The command is a dry run by default. Apply a reviewed plan with `--apply` and the exact `--confirm-origin`. See [CLI channel synchronization](/docs/cli/agents#synchronize-channel-webhooks) for the safeguards on deletion and secrets.
 
 ## Scope abilities to one Channel
 
@@ -226,17 +207,9 @@ Channel Capabilities select abilities, not identity. Authenticate and resolve th
 
 Channel `instructions` apply only to Invocations that the Channel starts. They come after the Agent instructions and after built-in formatting rules, such as those of `teams()` and `telegram()`.
 
-```ts [server/agents/support.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { github } from 'vite-hub/channels/adapters'
-
-export default defineAgent({
-  channels: {
-    github: github({
-      instructions: 'Review only the files that the pull request changes. Link each finding to its line.',
-    }),
-  },
-  driver: { model: 'openai/gpt-5.1-mini' },
+```ts [server/agents/support.ts] fragment
+github({
+  instructions: 'Review only the files that the pull request changes. Link each finding to its line.',
 })
 ```
 
@@ -297,42 +270,4 @@ Use verified Channel metadata to identify the Agent Invoker, choose a Capability
 
 To send an application message without an Agent, use the [Channels Server Primitive](/docs/channels).
 
-## Next steps
-
-::card-group
-:::card{title="Web chat" icon="i-lucide-messages-square" to="/docs/ui/web-chat"}
-Connect and resume a browser chat.
-:::
-
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages"}
-Admission, steering, and custody.
-:::
-
-:::card{title="Conversations" icon="i-lucide-scroll-text" to="/docs/channels/conversations"}
-Export and keep transcripts.
-:::
-
-:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/channels/webhooks"}
-Paths, signatures, and slow webhooks.
-:::
-
-:::card{title="Hooks and dispatch" icon="i-lucide-workflow" to="/docs/channels/hooks"}
-Hooks, dispatch, and change logs.
-:::
-
-:::card{title="Replay history" icon="i-lucide-history" to="/docs/channels/replay"}
-Replay without duplicate runs.
-:::
-
-:::card{title="GitHub pull requests" icon="i-lucide-git-branch" to="/docs/agents/github-pull-requests"}
-Reconcile pull requests and hosted CI.
-:::
-
-:::card{title="Pull request triggers" icon="i-lucide-clipboard-check" to="/docs/agents/pull-request-triggers"}
-Act on comments and reviews.
-:::
-
-:::card{title="Attachments and forms" icon="i-lucide-paperclip" to="/docs/channels/attachments-and-forms"}
-Files, images, and forms.
-:::
-::
+For pull request workflows, see [GitHub pull requests](/docs/agents/github-pull-requests) and [Pull request triggers](/docs/agents/pull-request-triggers).

@@ -5,6 +5,7 @@ import {
   urlWithQuery,
 } from "@vite-hub/internal/http-request"
 import { defineCapability } from "../capability-runtime.ts"
+import { recordPluginFetchFailure } from "../internal/plugin-tool-profile.ts"
 import { defineInternalTool } from "./internal.ts"
 
 import type {
@@ -83,10 +84,10 @@ function createFetchTool(name: string, options: FetchCapabilityToolOptions): Age
   return defineInternalTool({
     description: options.description || `Fetch ${name}.`,
     inputSchema: options.inputSchema,
-    pluginProfile: {
+    pluginProfile: typeof options.request === "function" ? undefined : {
       name: "web.fetch",
-      async input(input) {
-        const request = normalizeHttpRequest(await resolveFetchToolRequest(options, await parseInput(input)))
+      async input() {
+        const request = normalizeHttpRequest(await resolveFetchToolRequest(options, undefined))
         const url = urlWithQuery(request)
         if (request.method === "GET" && request.body === undefined && (url.protocol === "http:" || url.protocol === "https:")) return { url: url.href }
       },
@@ -101,14 +102,24 @@ function createFetchTool(name: string, options: FetchCapabilityToolOptions): Age
     async execute(input, context) {
       const parsedInput = await parseInput(input)
       const request = await resolveFetchToolRequest(options, parsedInput)
+      let failedResponse = false
       const result = await executeHttpRequest(request, {
+        async fetch(url, init) {
+          failedResponse = false
+          const response = await globalThis.fetch(url, init)
+          failedResponse = !response.ok
+          return response
+        },
         responseType: normalizeFetchResponseType(options.responseType),
         schema: options.schema,
         signal: context?.abortSignal,
+      }).catch((error: unknown) => {
+        if (context && failedResponse) recordPluginFetchFailure(context, error)
+        throw error
       })
       if (context) responseStatusByCall.set(context, result.status)
       return options.transform
-        ? await options.transform(result.data as never, parsedInput as never)
+        ? await options.transform(result.data, parsedInput)
         : result.data
     },
   })

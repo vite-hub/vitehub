@@ -63,6 +63,7 @@ function remoteObservation(server: string, message: string | undefined) {
 
 describe("plugin MCP servers", () => {
   it("passes every MCP case of the Agent Plugins conformance suite", { timeout: 60_000 }, async () => {
+    vi.stubEnv("USER", "vitehub-control-user")
     vi.stubEnv("PATH", `${join(process.execPath, "..")}:/usr/bin:/bin`)
     const capability = agentPlugins({
       dataDir: join(scratch, "data"),
@@ -131,7 +132,7 @@ describe("pluginRemoteFetch", () => {
       requests.push({ body: init?.body === undefined ? null : String(init.body), contentType: request.headers.get("content-type"), method: request.method, url: request.url })
       return requests.length === 1 ? new Response(null, { headers: { location: "/next" }, status }) : new Response("ok")
     })
-    return { fetch: pluginRemoteFetch("https://mcp.example.com/mcp", {}, fetch as typeof globalThis.fetch), requests }
+    return { fetch: pluginRemoteFetch("https://mcp.example.com/mcp", {}, fetch as typeof globalThis.fetch, new AbortController().signal), requests }
   }
   const post = { body: "{}", headers: { "content-type": "application/json" }, method: "POST" }
 

@@ -4,9 +4,12 @@ import { describe, expect, it } from "vitest"
 import { env } from "../src/index.ts"
 import { resolveServerEnv } from "../src/server.ts"
 import { envSourceFailed } from "../src/core/errors.ts"
-import { createRuntimeRegistry, createSourceContext, resolveEnvEntries, validateEnvConfigShape } from "../src/core/resolve.ts"
+import { createRuntimeRegistry, createSourceContext, validateEnvConfigShape } from "../src/core/resolve.ts"
 import { parseSchema } from "../src/schema.ts"
 import { cloudflareRequest } from "./cloudflare-request.ts"
+import { captureError, resolvePublicEnv } from "./support/env.ts"
+
+const capture = (run: () => unknown) => captureError<ViteHubError>(run)
 
 describe("Env errors", () => {
   it("publishes a closed code, message, and details contract", () => {
@@ -104,10 +107,7 @@ describe("Env errors", () => {
       name: "ViteHubError",
     })
 
-    const buildError = await resolveEnvEntries({ siteUrl: env({ source: env.source("SITE_URL") }) }, {
-      context: createSourceContext({ env: {}, mode: "build", rootDir: "/app" }),
-      exposure: "build public",
-      section: "env.public",
+    const buildError = await resolvePublicEnv({ siteUrl: env({ source: env.source("SITE_URL") }) }, {}, {
       timing: "build",
     }).then(() => undefined, error => error as ViteHubError)
     expect(buildError?.toJSON()).toEqual({
@@ -148,20 +148,15 @@ describe("Env errors", () => {
 
   it("normalizes built-in source failures without exposing source paths", async () => {
     const context = createSourceContext({ env: {}, mode: "build", rootDir: "/app" })
-    const input = {
-      context,
-      exposure: "build public" as const,
-      section: "env.public" as const,
-      timing: "build",
-    }
+    const input = { context, timing: "build" }
     const gitCause = new Error("git credential leaked")
     context.git.branch = async () => {
       throw gitCause
     }
 
-    const gitError = await resolveEnvEntries({
+    const gitError = await resolvePublicEnv({
       branch: env({ source: env.gitBranch() }),
-    }, input).then(() => undefined, error => error)
+    }, {}, input).then(() => undefined, error => error)
 
     expect(gitError).toMatchObject({
       cause: gitCause,
@@ -175,9 +170,9 @@ describe("Env errors", () => {
       throw packageCause
     }
     const hostilePath = "https://user:token@example.com/private/package.json"
-    const packageError = await resolveEnvEntries({
+    const packageError = await resolvePublicEnv({
       name: env({ source: env.packageJson(hostilePath) }),
-    }, input).then(() => undefined, error => error)
+    }, {}, input).then(() => undefined, error => error)
 
     expect(packageError).toMatchObject({
       cause: packageCause,
@@ -190,36 +185,31 @@ describe("Env errors", () => {
 
   it("preserves cancellation, existing Env errors, and custom resolver errors exactly", async () => {
     const context = createSourceContext({ env: {}, mode: "build", rootDir: "/app" })
-    const input = {
-      context,
-      exposure: "build public" as const,
-      section: "env.public" as const,
-      timing: "build",
-    }
+    const input = { context, timing: "build" }
     const abort = Object.assign(new Error("cancelled"), { name: "AbortError" })
     context.git.branch = async () => {
       throw abort
     }
-    await expect(resolveEnvEntries({
+    await expect(resolvePublicEnv({
       branch: env({ source: env.gitBranch() }),
-    }, input)).rejects.toBe(abort)
+    }, {}, input)).rejects.toBe(abort)
 
     const existing = new ViteHubError("ENV_SOURCE_FAILED", "Custom Env source failure.", { details: { source: "git:branch" } })
     context.git.branch = async () => {
       throw existing
     }
-    await expect(resolveEnvEntries({
+    await expect(resolvePublicEnv({
       branch: env({ source: env.gitBranch() }),
-    }, input)).rejects.toBe(existing)
+    }, {}, input)).rejects.toBe(existing)
 
     const custom = new Error("application-owned custom resolver failure")
-    await expect(resolveEnvEntries({
+    await expect(resolvePublicEnv({
       custom: env({ source: env.custom("private:vault", () => Promise.reject(custom)) }),
-    }, input)).rejects.toBe(custom)
+    }, {}, input)).rejects.toBe(custom)
 
-    const missingCustom = await resolveEnvEntries({
+    const missingCustom = await resolvePublicEnv({
       custom: env({ source: env.custom("git:branch", () => undefined) }),
-    }, input).then(() => undefined, error => error)
+    }, {}, input).then(() => undefined, error => error)
     expect(missingCustom).toMatchObject({
       code: "ENV_REQUIRED_MISSING",
       details: { path: "env.public.custom", source: "custom" },
@@ -241,13 +231,3 @@ describe("Env errors", () => {
     expect(JSON.stringify(error)).not.toContain("example.com")
   })
 })
-
-function capture(run: () => unknown): ViteHubError {
-  try {
-    run()
-  }
-  catch (error) {
-    return error as ViteHubError
-  }
-  throw new Error("Expected operation to throw.")
-}

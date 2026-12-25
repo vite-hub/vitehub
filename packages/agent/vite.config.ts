@@ -83,6 +83,7 @@ export default defineConfig({
       "src/observability/host.ts",
       "src/observability/posthog.ts",
       "src/operations.ts",
+      "src/pack.ts",
       "src/page.ts",
       "src/invocations/index.ts",
       "src/internal/agent-emulator-cli.ts",
@@ -112,12 +113,15 @@ export default defineConfig({
       "src/ui/vue.ts",
       "src/usage.ts",
       "src/vue.ts",
+      "src/react.ts",
+      "src/svelte.svelte.ts",
       "src/vite.ts",
     ],
     exports: {
       customExports(exports) {
         return normalizePackageExports(Object.fromEntries(
-          Object.entries(exports).filter(([key]) => !privateEntryExports.has(key)).map(([key, value]) => {
+          Object.entries(exports).filter(([key]) => !privateEntryExports.has(key)).map(([entry, value]) => {
+            const key = entry.replace(/\.svelte$/, "");
             if (typeof value !== "string" || !value.endsWith(".js")) {
               return [key, value];
             }

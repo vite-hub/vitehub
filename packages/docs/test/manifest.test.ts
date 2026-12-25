@@ -1,119 +1,90 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
 import { github, glob } from "@vite-hub/source"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { createDocsContent, createDocsManifest, readDocsContent } from "../src/manifest.ts"
 import { docsManifestPages, findDocsPage } from "../src/navigation.ts"
+import { tempDirSync } from "./support/temp.ts"
 
 import type { DocsManifest } from "../src/types.ts"
 
-async function withContent(files: Record<string, string>, run: (dir: string) => Promise<void>): Promise<void> {
-  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "vitehub-docs-manifest-"))
-  try {
-    for (const [file, contents] of Object.entries(files)) {
-      mkdirSync(dirname(join(dir, file)), { recursive: true })
-      writeFileSync(join(dir, file), contents)
-    }
-    await run(dir)
-  }
-  finally {
-    rmSync(dir, { force: true, recursive: true })
-  }
-}
-
-async function manifestOf(files: Record<string, string>, base = "/docs"): Promise<DocsManifest> {
-  let manifest: DocsManifest | undefined
-  await withContent(files, async (dir) => {
-    manifest = await createDocsManifest({ dir, base })
-  })
-  return manifest!
-}
+const contentDir = (files: Record<string, string>) => tempDirSync("vitehub-docs-manifest-", files)
+const manifestOf = (files: Record<string, string>, base = "/docs"): Promise<DocsManifest> => createDocsManifest({ dir: contentDir(files), base })
 
 describe("createDocsManifest", () => {
   it("mounts independent sources, excludes partials, adapts metadata and preserves physical file paths", async () => {
-    await withContent(
-      {
-        "pages/index.md": "---\ntitle: Home\n---\n",
-        "pages/guide/install.md": "---\ntitle: Install\n---\n",
-        "package/index.md": "---\ntitle: Zoom\ncredits: Built on Vue\nkeywords: [image]\n---\n",
-        "package/partials/example.md": "---\ntitle: Partial\n---\n",
-        "package/usage.md": "---\ntitle: Usage\n---\n",
-      },
-      async (dir) => {
-        const manifest = await createDocsManifest({
-          dir,
-          base: "/",
-          sources: [
-            join(dir, "pages"),
-            {
-              source: join(dir, "package"),
-              mount: "/zoom",
-              exclude: ["partials/**"],
-              frontmatter: (data, page) => ({
-                ...data,
-                title: page.file === "usage.md" ? "Mapped usage" : data.title,
-              }),
-            },
-          ],
-          sections: { zoom: { category: "Blocks", order: -1 } },
-        });
-        expect(manifest.root).toMatchObject({ path: "/", source: "docs-0", file: "index.md" });
-        expect(manifest.sections[0]).toMatchObject({ id: "zoom", category: "Blocks" });
-        expect(findDocsPage(manifest, "/zoom")?.page).toMatchObject({
-          file: "index.md",
-          source: "docs-1",
-          credits: "Built on Vue",
-          keywords: ["image"],
-        });
-        expect(findDocsPage(manifest, "/zoom/usage")?.page.title).toBe("Mapped usage");
-        expect(docsManifestPages(manifest).map((page) => page.path)).not.toContain(
-          "/zoom/partials/example",
-        );
-      },
-    );
-  });
+    const dir = contentDir({
+      "pages/index.md": "---\ntitle: Home\n---\n",
+      "pages/guide/install.md": "---\ntitle: Install\n---\n",
+      "package/index.md": "---\ntitle: Zoom\ncredits: Built on Vue\nkeywords: [image]\n---\n",
+      "package/partials/example.md": "---\ntitle: Partial\n---\n",
+      "package/usage.md": "---\ntitle: Usage\n---\n",
+    })
+    const manifest = await createDocsManifest({
+      dir,
+      base: "/",
+      sources: [
+        join(dir, "pages"),
+        {
+          source: join(dir, "package"),
+          mount: "/zoom",
+          exclude: ["partials/**"],
+          frontmatter: (data, page) => ({
+            ...data,
+            title: page.file === "usage.md" ? "Mapped usage" : data.title,
+          }),
+        },
+      ],
+      sections: { zoom: { category: "Blocks", order: -1 } },
+    })
+    expect(manifest.root).toMatchObject({ path: "/", source: "docs-0", file: "index.md" })
+    expect(manifest.sections[0]).toMatchObject({ id: "zoom", category: "Blocks" })
+    expect(findDocsPage(manifest, "/zoom")?.page).toMatchObject({
+      file: "index.md",
+      source: "docs-1",
+      credits: "Built on Vue",
+      keywords: ["image"],
+    })
+    expect(findDocsPage(manifest, "/zoom/usage")?.page.title).toBe("Mapped usage")
+    expect(docsManifestPages(manifest).map(page => page.path)).not.toContain("/zoom/partials/example")
+  })
 
   it("reads a glob() Source with a mount, excludes, and a frontmatter adapter", async () => {
-    await withContent(
-      {
-        "pages/index.md": "---\ntitle: Home\n---\n",
-        "zoom/docs/index.md": "---\ntitle: Zoom\n---\n",
-        "zoom/docs/guide/.navigation.yml": "title: Zoom guides\n",
-        "zoom/docs/guide/install.md": "---\ntitle: Install\n---\n# Install",
-        "zoom/docs/partials/note.md": "---\ntitle: Partial\n---\n",
-        "zoom/docs/notes.txt": "not a page",
-      },
-      async (dir) => {
-        const { manifest, files } = await readDocsContent({
-          dir,
-          base: "/zoom",
-          rootDir: dir,
-          sources: [
-            "pages",
-            {
-              source: glob({ cwd: "zoom/docs", include: ["**/*.md", "**/.navigation.yml"] }),
-              mount: "/zoom",
-              exclude: ["partials/**"],
-              frontmatter: (data, page) => ({ ...data, description: `From ${page.file} at ${page.path}` }),
-            },
-          ],
-        })
-        expect(manifest.sections.map(section => [section.id, section.title])).toEqual([["guide", "Zoom guides"]])
-        expect(findDocsPage(manifest, "/zoom/guide/install")?.page).toMatchObject({
-          file: "guide/install.md",
-          source: "docs-1",
-          description: "From guide/install.md at /zoom/guide/install",
-        })
-        expect(findDocsPage(manifest, "/")?.page).toMatchObject({ file: "index.md", source: "docs-0" })
-        expect(docsManifestPages(manifest).map(page => page.path)).not.toContain("/zoom/partials/note")
-        expect(files.map(file => [file.source, file.file])).toEqual([["docs-1", "guide/install.md"], ["docs-1", "index.md"]])
-        expect(files[0]!.markdown).toBe("---\ntitle: Install\n---\n# Install")
-      },
-    )
+    const dir = contentDir({
+      "pages/index.md": "---\ntitle: Home\n---\n",
+      "zoom/docs/index.md": "---\ntitle: Zoom\n---\n",
+      "zoom/docs/guide/.navigation.yml": "title: Zoom guides\n",
+      "zoom/docs/guide/install.md": "---\ntitle: Install\n---\n# Install",
+      "zoom/docs/partials/note.md": "---\ntitle: Partial\n---\n",
+      "zoom/docs/notes.txt": "not a page",
+    })
+    const { manifest, files } = await readDocsContent({
+      dir,
+      base: "/zoom",
+      rootDir: dir,
+      sources: [
+        "pages",
+        {
+          source: glob({ cwd: "zoom/docs", include: ["**/*.md", "**/.navigation.yml"] }),
+          mount: "/zoom",
+          exclude: ["partials/**"],
+          frontmatter: (data, page) => ({ ...data, description: `From ${page.file} at ${page.path}` }),
+        },
+      ],
+    })
+    expect(manifest.sections.map(section => [section.id, section.title])).toEqual([["guide", "Zoom guides"]])
+    expect(findDocsPage(manifest, "/zoom/guide/install")?.page).toMatchObject({
+      file: "guide/install.md",
+      source: "docs-1",
+      description: "From guide/install.md at /zoom/guide/install",
+    })
+    expect(findDocsPage(manifest, "/")?.page).toMatchObject({ file: "index.md", source: "docs-0" })
+    expect(docsManifestPages(manifest).map(page => page.path)).not.toContain("/zoom/partials/note")
+    expect(files.map(file => [file.source, file.file])).toEqual([["docs-1", "guide/install.md"], ["docs-1", "index.md"]])
+    expect(files[0]!.markdown).toBe("---\ntitle: Install\n---\n# Install")
   })
 
   it("reads a github() Source", async () => {
@@ -121,50 +92,43 @@ describe("createDocsManifest", () => {
     vi.stubGlobal("fetch", vi.fn(fake.fetch))
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
     vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-    try {
-      fake.commit("main", {
-        "README.md": "# Not a page",
-        "content/docs/index.md": "---\ntitle: Remote docs\n---\n",
-        "content/docs/kv/.navigation.yml": "title: Key-value\nicon: i-lucide-database\n",
-        "content/docs/kv/index.md": "---\ntitle: KV overview\n---\n# KV",
-        "content/docs/kv/get.md": "---\ntitle: Get\nnavigation.order: 1\n---\n",
-      })
-      const { manifest, files } = await readDocsContent({
-        dir: "unused",
-        base: "/docs",
-        sources: [github({ repo: "acme/docs", ref: "main", root: "content", include: "**/*.{md,yml}" })],
-      })
-      expect(manifest.root).toMatchObject({ title: "Remote docs", file: "docs/index.md", source: "docs-0" })
-      expect(manifest.sections).toMatchObject([{ id: "kv", title: "Key-value", icon: "i-lucide-database", pages: [{ id: "index", title: "KV overview" }, { id: "get", title: "Get" }] }])
-      expect(files.find(file => file.file === "docs/kv/index.md")?.markdown).toBe("---\ntitle: KV overview\n---\n# KV")
-      expect(fake.requests.some(request => request.path.startsWith("/repos/acme/docs/"))).toBe(true)
-    }
-    finally {
+    onTestFinished(() => {
       vi.unstubAllGlobals()
       vi.unstubAllEnvs()
-    }
+    })
+    fake.commit("main", {
+      "README.md": "# Not a page",
+      "content/docs/index.md": "---\ntitle: Remote docs\n---\n",
+      "content/docs/kv/.navigation.yml": "title: Key-value\nicon: i-lucide-database\n",
+      "content/docs/kv/index.md": "---\ntitle: KV overview\n---\n# KV",
+      "content/docs/kv/get.md": "---\ntitle: Get\nnavigation.order: 1\n---\n",
+    })
+    const { manifest, files } = await readDocsContent({
+      dir: "unused",
+      base: "/docs",
+      sources: [github({ repo: "acme/docs", ref: "main", root: "content", include: "**/*.{md,yml}" })],
+    })
+    expect(manifest.root).toMatchObject({ title: "Remote docs", file: "docs/index.md", source: "docs-0" })
+    expect(manifest.sections).toMatchObject([{ id: "kv", title: "Key-value", icon: "i-lucide-database", pages: [{ id: "index", title: "KV overview" }, { id: "get", title: "Get" }] }])
+    expect(files.find(file => file.file === "docs/kv/index.md")?.markdown).toBe("---\ntitle: KV overview\n---\n# KV")
+    expect(fake.requests.some(request => request.path.startsWith("/repos/acme/docs/"))).toBe(true)
   })
 
   it("names the Source path of an invalid page from a Content Source", async () => {
-    await withContent({ "pages/bad.md": "---\ntitel: Bad\n---\n" }, async (dir) => {
-      await expect(createDocsManifest({ dir, base: "/", rootDir: dir, sources: [glob("pages")] })).rejects.toThrow(/Invalid docs frontmatter in bad\.md/)
-    })
+    const dir = contentDir({ "pages/bad.md": "---\ntitel: Bad\n---\n" })
+    await expect(createDocsManifest({ dir, base: "/", rootDir: dir, sources: [glob("pages")] })).rejects.toThrow(/Invalid docs frontmatter in bad\.md/)
   })
 
   it("rejects routes produced by different source files", async () => {
-    await withContent(
-      { "first/zoom.md": "---\ntitle: First\n---", "second/index.md": "---\ntitle: Second\n---" },
-      async (dir) => {
-        await expect(
-          createDocsManifest({
-            dir,
-            base: "/",
-            sources: [join(dir, "first"), { source: join(dir, "second"), mount: "/zoom" }],
-          }),
-        ).rejects.toThrow(/also produced/);
-      },
-    );
-  });
+    const dir = contentDir({ "first/zoom.md": "---\ntitle: First\n---", "second/index.md": "---\ntitle: Second\n---" })
+    await expect(
+      createDocsManifest({
+        dir,
+        base: "/",
+        sources: [join(dir, "first"), { source: join(dir, "second"), mount: "/zoom" }],
+      }),
+    ).rejects.toThrow(/also produced/)
+  })
 
   it.each([
     ["docs/start/guide.md", "docs/start/guide/index.md"],
@@ -240,9 +204,8 @@ describe("createDocsManifest", () => {
   })
 
   it("stops on frontmatter that does not match the schema", async () => {
-    await withContent({ "docs/kv/index.md": "---\ntitle: KV\nlayout: wide\n---\n" }, async (dir) => {
-      await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
-    })
+    const dir = contentDir({ "docs/kv/index.md": "---\ntitle: KV\nlayout: wide\n---\n" })
+    await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
   })
 
   it("accepts the v2 landing template opt-in", async () => {
@@ -255,13 +218,11 @@ describe("createDocsManifest", () => {
 
   it("stops on a playground that connects Cloudflare, which needs a relay", async () => {
     const page = "---\ntitle: Try\nlayout: playground\nexamples:\n  - { id: hello, label: Hello, dir: examples/hello }\nconnect: [cloudflare]\n---\n"
-    await withContent({ "docs/try.md": page }, async (dir) => {
-      await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
-      await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toThrow("connect")
-    })
-    await withContent({ "docs/try.md": page.replace("cloudflare", "github") }, async (dir) => {
-      await expect(createDocsManifest({ dir, base: "/docs" })).resolves.toBeDefined()
-    })
+    const invalidDir = contentDir({ "docs/try.md": page })
+    await expect(createDocsManifest({ dir: invalidDir, base: "/docs" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
+    await expect(createDocsManifest({ dir: invalidDir, base: "/docs" })).rejects.toThrow("connect")
+    const validDir = contentDir({ "docs/try.md": page.replace("cloudflare", "github") })
+    await expect(createDocsManifest({ dir: validDir, base: "/docs" })).resolves.toBeDefined()
   })
 
   it("keeps the env field of a playground page", async () => {
@@ -285,20 +246,18 @@ describe("createDocsManifest", () => {
     ["navigation:\n  titel: Guide", "titel"],
     ["seo.descriptionn: Description", "descriptionn"],
   ])("rejects unknown page fields: %s", async (fields, key) => {
-    await withContent({ "docs/guide/index.md": `---\ntitle: Guide\n${fields}\n---\n` }, async (dir) => {
-      await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
-      await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toThrow(key)
-    })
+    const dir = contentDir({ "docs/guide/index.md": `---\ntitle: Guide\n${fields}\n---\n` })
+    await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
+    await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toThrow(key)
   })
 
   it("rejects unknown section fields", async () => {
-    await withContent({
+    const dir = contentDir({
       "docs/guide/index.md": "---\ntitle: Guide\n---\n",
       "docs/guide/.navigation.yml": "titel: Guide\n",
-    }, async (dir) => {
-      await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
-      await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toThrow(/\.navigation\.yml.*titel/)
     })
+    await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
+    await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toThrow(/\.navigation\.yml.*titel/)
   })
 
   it("hides a page with navigation: false even when dotted keys set navigation fields", async () => {
@@ -311,34 +270,31 @@ describe("createDocsManifest", () => {
   })
 
   it("stops on a .navigation.yml that is not YAML", async () => {
-    await withContent({
+    const dir = contentDir({
       "docs/guide/index.md": "---\ntitle: Guide\n---\n",
       "docs/guide/.navigation.yml": "title: [Guide\n",
-    }, async (dir) => {
-      await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toThrow(/\.navigation\.yml/)
     })
+    await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toThrow(/\.navigation\.yml/)
   })
 
   it("names an empty page file, which Content does not list", async () => {
-    await withContent({ "docs/guide/index.md": "---\ntitle: Guide\n---\n", "docs/guide/empty.md": "" }, async (dir) => {
-      await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
-      await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toThrow(/empty\.md/)
-    })
+    const dir = contentDir({ "docs/guide/index.md": "---\ntitle: Guide\n---\n", "docs/guide/empty.md": "" })
+    await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
+    await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toThrow(/empty\.md/)
   })
 
   it("lists the pages and section files through Content", async () => {
-    await withContent({
+    const dir = contentDir({
       "docs/guide/index.md": "---\ntitle: Guide\n---\n",
       "docs/guide/.navigation.yml": "title: Guides\n",
       "docs/guide/notes.txt": "not a page",
-    }, async (dir) => {
-      const content = createDocsContent([{ dir }])
-      const listed = await content.list("docs_0")
-      expect(listed.map(file => [file.meta.key, file.data])).toEqual([
-        ["docs_0/docs/guide/.navigation.yml", { title: "Guides" }],
-        ["docs_0/docs/guide/index.md", { title: "Guide" }],
-      ])
     })
+    const content = createDocsContent([{ dir }])
+    const listed = await content.list("docs_0")
+    expect(listed.map(file => [file.meta.key, file.data])).toEqual([
+      ["docs_0/docs/guide/.navigation.yml", { title: "Guides" }],
+      ["docs_0/docs/guide/index.md", { title: "Guide" }],
+    ])
   })
 
   it("has no pages for a folder that does not exist", async () => {

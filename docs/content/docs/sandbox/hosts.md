@@ -134,18 +134,7 @@ docker run --init -p 3000:3000 --env-file .env -v my-app-data:/app/.vitehub \
 
 ### Size
 
-Set the size of the machine that runs every Sandbox Task with `cpu` and `memory` in `sandbox.tasks`. The two options work the same on every driver.
-
-```ts fragment
-sandbox: { tasks: { driver: 'cloudflare', cpu: 1, memory: 4096 } }
-```
-
-| Option | Type | Description |
-| --- | --- | --- |
-| `cpu` | `number` | Minimum vCPUs, such as `2` or `0.5`. |
-| `memory` | `number` | Minimum memory in MiB, such as `4096`. |
-
-Both values are minimums. ViteHub picks the smallest provider size that gives at least `cpu` and at least `memory`:
+Set the minimum vCPUs with `cpu` and minimum memory in MiB with `memory` in `sandbox.tasks` ([Size](/docs/sandbox/configure#size)). ViteHub picks the smallest provider size that gives at least both values:
 
 | Provider | Size that ViteHub picks | Default | Largest |
 | --- | --- | --- | --- |
@@ -210,45 +199,9 @@ For a custom image, give your container a complete Dockerfile that copies `/usr/
 
 Every driver takes the same `networkPolicy`. The container driver, also in `vite dev`, turns it into the container network: `'allow-all'` has no limit for any protocol or port, `'deny-all'` has no network exit, and `{ allow }` lets the broker reach only those hosts. `'deny-all'` and `{ allow }` need rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker have host routes outside the container network, so the driver rejects these policies there before it starts a container. The container driver rejects Vercel `subnets`. To develop with a restrictive policy on another Docker, use `remote: true` on Vercel or the Wrangler setup above on Cloudflare.
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'cloudflare',
-    sandbox: {
-      tasks: {
-        driver: 'cloudflare',
-        networkPolicy: { allow: ['registry.npmjs.org', '*.github.com'] },
-      },
-    },
-  },
-})
+```ts fragment
+sandbox: { tasks: { driver: 'cloudflare', networkPolicy: { allow: ['registry.npmjs.org', '*.github.com'] } } }
 ```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'cloudflare',
-      sandbox: {
-        tasks: {
-          driver: 'cloudflare',
-          networkPolicy: { allow: ['registry.npmjs.org', '*.github.com'] },
-        },
-      },
-    }),
-  ],
-})
-```
-:::
-::
 
 | Value | Outbound traffic | `executionAuthority.network` |
 | --- | --- | --- |
@@ -263,7 +216,3 @@ On Vercel, the Sandbox matches HTTPS hosts by TLS SNI and does not decrypt the t
 On Cloudflare, the generated Worker exports a `SandboxOutbound` entrypoint. Cloudflare sends HTTP on port 80 and HTTPS on port 443 to an allowed host through it, and decrypts that HTTPS traffic with its own CA. The entrypoint checks the request host against the list again and answers 403 for other hosts, so a `Host` header that differs from the TLS server name cannot reach them. ViteHub sets `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, and `GIT_SSL_CAINFO` on every command, so Node.js, curl, Python, and Git trust that CA. Other tools must use one of these variables. Names of other hosts do not resolve. The list takes at most 64 hostnames and no IP addresses. The Worker needs a `compatibility_date` of `2025-11-17` or later.
 
 Cloudflare applies the policy when the Container starts, so the policy belongs to the Sandbox, not to the container class. When a shared `sandboxId` opens with another policy, ViteHub stops its Container and starts a new one. Files and processes in the old Container are lost.
-
-## Related guides
-
-Read [Choose Cloudflare Sandbox or Vercel Sandbox](/docs/sandbox/providers) to compare setup, boundaries, and checks.

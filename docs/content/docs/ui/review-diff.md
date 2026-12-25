@@ -38,15 +38,7 @@ const files: ReviewDiffFile[] = [
 </template>
 ```
 
-Without `groups`, the files show in the given order. A file with more changed lines than `collapseAbove` starts closed. A file without `patch`, such as a binary file, a very large one or a pure rename, shows as one row with a note.
-
-## Features
-
-- A reading order of groups, each with a heading and a summary.
-- A group can take a whole file or only some hunks of it.
-- Every hunk shows one time. The hunks that no group cites go into a last group.
-- Each file is a disclosure button with its path, status, and the count of added and deleted lines.
-- Comments on lines render through a slot, so your app owns the comment UI.
+Without `groups`, the files show in the given order. Each file is a disclosure button with its path, status, and added/deleted line counts; a file with more changed lines than `collapseAbove` starts closed. A file without `patch`, such as a binary file, a very large one or a pure rename, shows as one row with a note.
 
 ## Reading Order
 
@@ -73,29 +65,14 @@ The component keeps these rules, so a wrong order never hides a change:
 
 ## Comments On Lines
 
-`annotations` maps a file path to Pierre's `DiffLineAnnotation` items. Each item names a `side`, a `lineNumber`, and your `metadata`. The `annotation` slot renders each one below its line.
+`annotations` maps a file path to Pierre's `DiffLineAnnotation` items (`side`, `lineNumber`, `metadata`), rendered below each line through the `annotation` slot. To let a reader start a comment, bind `v-model:selected-lines` to a `ref<ReviewDiffSelectedLines>({})` (while `undefined`, selection stays off). Each diff then shows Pierre's gutter button on the hovered line, and a click or drag writes the range under that file path so you can show a comment form on its last line:
 
 ```vue
-<ReviewDiff :files="files" :annotations="{ 'src/status.ts': [{ side: 'additions', lineNumber: 2, metadata: comment }] }">
+<ReviewDiff v-model:selected-lines="selected" :files="files" :annotations="{ 'src/status.ts': [{ side: 'additions', lineNumber: 2, metadata: comment }] }">
   <template #annotation="{ file, annotation }">
     <CommentCard :path="file.path" :comment="annotation.metadata" />
   </template>
 </ReviewDiff>
-```
-
-To let a reader start a comment, bind `v-model:selected-lines` to a ref that starts as an empty object; while the value is `undefined`, selection stays off. Each diff then shows Pierre's gutter button on the hovered line. A click, or a drag across lines, writes the range under the path of the file. Show your comment form for that range, for example as an annotation on its last line.
-
-```vue
-<script setup lang="ts">
-import { ref } from "vue";
-import type { ReviewDiffSelectedLines } from "vite-hub/ui";
-
-const selected = ref<ReviewDiffSelectedLines>({});
-</script>
-
-<template>
-  <ReviewDiff v-model:selected-lines="selected" :files="files" />
-</template>
 ```
 
 ## Accessibility
@@ -141,6 +118,4 @@ The root has `data-slot="review-diff"`. The parts are `review-diff-group`, `revi
 
 ## Related
 
-- [Diff](/docs/ui/diff) renders one file.
-- [Code view](/docs/ui/code-view) renders full files and mixed file and diff lists.
-- [Code review block](/docs/ui/blocks/code-review) combines a tree, a diff, and a trace.
+See [Diff](/docs/ui/diff), [Code view](/docs/ui/code-view), and [Code review block](/docs/ui/blocks/code-review).

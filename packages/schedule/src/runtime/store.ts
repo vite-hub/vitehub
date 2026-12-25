@@ -176,67 +176,53 @@ function serializeScheduleRunAttempt(record: ScheduleRunAttemptRecord): StoredSc
   }
 }
 
+function createMemoryMapCrud<T extends { id: string, updatedAt: Date }>(
+  map: Map<string, T>,
+  clone: (value: T) => T,
+  onDuplicate: (id: string) => Error,
+) {
+  return {
+    create(record: T): T {
+      if (map.has(record.id)) throw onDuplicate(record.id)
+      const copy = clone(record)
+      map.set(record.id, copy)
+      return clone(copy)
+    },
+    get(id: string): T | undefined {
+      const record = map.get(id)
+      return record ? clone(record) : undefined
+    },
+    update(id: string, patch: Partial<T> & { updatedAt: Date }): T | undefined {
+      const existing = map.get(id)
+      if (!existing) return undefined
+      const next = clone({ ...existing, ...patch, updatedAt: patch.updatedAt })
+      map.set(id, next)
+      return clone(next)
+    },
+  }
+}
+
 export function createMemoryScheduleRunStore(): ScheduleRunStore {
   const runs = new Map<string, ScheduleRunRecord>()
   const attempts = new Map<string, ScheduleRunAttemptRecord>()
+  const runCrud = createMemoryMapCrud(runs, cloneScheduleRun, id => scheduleErrorDiagnostics.SCHEDULE_R0031({ message: `Schedule Run already exists: ${id}` }))
+  const attemptCrud = createMemoryMapCrud(attempts, cloneScheduleRunAttempt, id => scheduleErrorDiagnostics.SCHEDULE_R0030({ message: `Schedule Run Attempt already exists: ${id}` }))
 
   return {
-    createAttempt(attempt) {
-      if (attempts.has(attempt.id)) {
-        throw scheduleErrorDiagnostics.SCHEDULE_R0030({ message: `Schedule Run Attempt already exists: ${attempt.id}` })
-      }
-      attempts.set(attempt.id, cloneScheduleRunAttempt(attempt))
-      return cloneScheduleRunAttempt(attempt)
-    },
-    createRun(run) {
-      if (runs.has(run.id)) {
-        throw scheduleErrorDiagnostics.SCHEDULE_R0031({ message: `Schedule Run already exists: ${run.id}` })
-      }
-      runs.set(run.id, cloneScheduleRun(run))
-      return cloneScheduleRun(run)
-    },
-    getAttempt(id) {
-      const attempt = attempts.get(id)
-      return attempt ? cloneScheduleRunAttempt(attempt) : undefined
-    },
-    getRun(id) {
-      const run = runs.get(id)
-      return run ? cloneScheduleRun(run) : undefined
-    },
+    createAttempt: attemptCrud.create,
+    createRun: runCrud.create,
+    getAttempt: attemptCrud.get,
+    getRun: runCrud.get,
     listAttempts(runId) {
-      return [...attempts.values()]
-        .filter(attempt => attempt.runId === runId)
-        .map(cloneScheduleRunAttempt)
-    },
-    listRuns(options) {
-      return selectRuns([...runs.values()], options).map(cloneScheduleRun)
-    },
-    updateAttempt(id, patch) {
-      const existing = attempts.get(id)
-      if (!existing) {
-        return undefined
+      const result: ScheduleRunAttemptRecord[] = []
+      for (const attempt of attempts.values()) {
+        if (attempt.runId === runId) result.push(cloneScheduleRunAttempt(attempt))
       }
-      const next = cloneScheduleRunAttempt({
-        ...existing,
-        ...patch,
-        updatedAt: patch.updatedAt,
-      })
-      attempts.set(id, next)
-      return cloneScheduleRunAttempt(next)
+      return result
     },
-    updateRun(id, patch) {
-      const existing = runs.get(id)
-      if (!existing) {
-        return undefined
-      }
-      const next = cloneScheduleRun({
-        ...existing,
-        ...patch,
-        updatedAt: patch.updatedAt,
-      })
-      runs.set(id, next)
-      return cloneScheduleRun(next)
-    },
+    listRuns: options => selectRuns([...runs.values()], options).map(cloneScheduleRun),
+    updateAttempt: attemptCrud.update,
+    updateRun: runCrud.update,
   }
 }
 
@@ -303,8 +289,6 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
   const attemptKey = (id: string) => scheduleRunAttemptKey(prefix, id)
   const historyKey = (run: { id: string, scheduleId: string, scheduledAt: Date | string }) =>
     joinKey(historyIndex, shortHash(run.scheduleId), newestFirst(new Date(run.scheduledAt).getTime()), shortHash(run.id))
-  const writeHistory = (run: { id: string, scheduleId: string, scheduledAt: Date | string }, expiresAt: number | undefined) =>
-    store.set<HistoryIndexValue>(historyKey(run), { id: run.id }, ttlUntil(expiresAt))
   const runAttemptsKey = (runId: string) => joinKey(attemptIndex, shortHash(runId))
   const newestRunKey = (scheduleId: string, source: string) => joinKey(newestRuns, shortHash(scheduleId), source)
   const newestKeyFor = (run: { id: string, scheduleId: string }) => newestRunKey(run.scheduleId, runSource(run.id))
@@ -426,12 +410,16 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         const isNewest = !oneShot && (!previous || previous.id === run.id || run.scheduledAt.getTime() >= previous.scheduledAt)
         const expiresAt = !isNewest && isFinished(run) ? Date.now() + retentionMs : undefined
         const indexKey = historyKey(run)
+        const ttl = ttlUntil(expiresAt)
+        const stored = { ...serializeScheduleRun(run), ...(oneShot ? { oneShot } : {}), ...(expiresAt === undefined ? {} : { expiresAt }) }
+        const writes: KVWrite[] = [[indexKey, { id: run.id }, ttl]]
+        if (store.setIfAbsent) {
+          if (!await store.setIfAbsent(key, stored, ttl)) {
+            throw scheduleErrorDiagnostics.SCHEDULE_R0033({ message: `Schedule Run already exists: ${run.id}` })
+          }
+        }
+        else writes.push([key, stored, ttl])
         try {
-          const ttl = ttlUntil(expiresAt)
-          const writes: KVWrite[] = [
-            [indexKey, { id: run.id }, ttl],
-            [key, { ...serializeScheduleRun(run), ...(oneShot ? { oneShot } : {}), ...(expiresAt === undefined ? {} : { expiresAt }) }, ttl],
-          ]
           if (isNewest) writes.push([newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun])
           await writeMany(writes)
         }
@@ -483,14 +471,8 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
       const key = attemptKey(id)
       return await withKVKeyLock(key, async () => {
         const existing = await get<StoredScheduleRunAttemptRecord>(key)
-        if (!existing) {
-          return undefined
-        }
-        const next = cloneScheduleRunAttempt({
-          ...cloneScheduleRunAttempt(existing),
-          ...patch,
-          updatedAt: patch.updatedAt,
-        })
+        if (!existing) return undefined
+        const next = cloneScheduleRunAttempt({ ...cloneScheduleRunAttempt(existing), ...patch, updatedAt: patch.updatedAt })
         const { expiresAt } = existing
         await store.set(key, { ...serializeScheduleRunAttempt(next), ...(expiresAt === undefined ? {} : { expiresAt }) }, ttlUntil(expiresAt))
         return cloneScheduleRunAttempt(next)
@@ -500,14 +482,8 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
       const key = runKey(id)
       return await withKVKeyLock(key, async () => {
         const existing = await get<StoredScheduleRunRecord>(key)
-        if (!existing) {
-          return undefined
-        }
-        const next = cloneScheduleRun({
-          ...cloneScheduleRun(existing),
-          ...patch,
-          updatedAt: patch.updatedAt,
-        })
+        if (!existing) return undefined
+        const next = cloneScheduleRun({ ...cloneScheduleRun(existing), ...patch, updatedAt: patch.updatedAt })
         const { expiresAt, oneShot } = existing
         const stored = { ...serializeScheduleRun(next), ...(oneShot ? { oneShot } : {}), ...(expiresAt === undefined ? {} : { expiresAt }) }
         if (expiresAt === undefined && isFinished(next) && !isFinished(existing)) {

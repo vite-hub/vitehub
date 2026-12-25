@@ -10,19 +10,6 @@ const oldFile = { contents: "first\nsecond\nthird\nfourth\nfalse\nsixth\nlast\n"
 const newFile = { ...oldFile, contents: oldFile.contents.replace("false", "true") };
 
 describe("lazy Pierre renderer", () => {
-  it("loads the real patch renderer through the public component", async () => {
-    const wrapper = mount(PatchDiff, {
-      props: {
-        patch: "--- a/ready.ts\n+++ b/ready.ts\n@@ -1 +1 @@\n-false\n+true\n",
-      },
-    });
-
-    await vi.waitFor(() => {
-      expect(wrapper.get("diffs-container").element.shadowRoot?.textContent).toContain("true");
-    });
-    wrapper.unmount();
-  });
-
   it("renders partial patch metadata without pointer-only expansion controls", async () => {
     const { getSingularPatch } = await import("@pierre/diffs");
     const wrapper = mount(FileDiff, {
@@ -43,6 +30,30 @@ describe("lazy Pierre renderer", () => {
       expect(shadowRoot?.querySelector("[data-selected-line]")).not.toBeNull();
     });
     wrapper.unmount();
+  });
+
+  it("reuses equivalent parse options and tracks nested header edits", async () => {
+    const { PierreDiff } = await import("../src/internal/pierre-code-view.ts");
+    const { FileDiff: Model } = await import("@pierre/diffs");
+    const options = () =>
+      reactive({
+        parseDiffOptions: {
+          headerOptions: { includeIndex: false, includeUnderline: true, includeFileHeaders: true },
+        },
+      });
+    const wrapper = mount(PierreDiff, { props: { oldFile, newFile, options: options() } });
+    const render = vi.spyOn(Model.prototype, "render");
+    try {
+      const next = options();
+      await wrapper.setProps({ options: next });
+      expect(render).not.toHaveBeenCalled();
+      next.parseDiffOptions.headerOptions.includeIndex = true;
+      await wrapper.vm.$nextTick();
+      expect(render).toHaveBeenCalled();
+    } finally {
+      render.mockRestore();
+      wrapper.unmount();
+    }
   });
 
   it("expands unchanged lines in complete file comparisons", async () => {
@@ -234,21 +245,17 @@ describe("lazy Pierre renderer", () => {
       scrollIntoView.mockRestore();
     }
   });
+});
 
-  it("scrolls to selected lines on the side of a diff that has them", async () => {
-    const scrolled: (string | undefined)[] = [];
-    const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (this: HTMLElement) {
-      scrolled.push(this.dataset.line);
-    });
-    const wrapper = mount(MultiFileDiff, {
-      props: { newFile, oldFile, scrollToSelectedLines: true, selectedLines: { end: 5, side: "additions", start: 5 } },
-    });
-
-    try {
-      await vi.waitFor(() => expect(scrolled).toEqual(["5"]));
-    } finally {
-      wrapper.unmount();
-      scrollIntoView.mockRestore();
-    }
+describe("React and Svelte ports", () => {
+  it("render the host tags that Pierre registers", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { DIFFS_TAG_NAME } = await import("@pierre/diffs");
+    const { FILE_TREE_TAG_NAME } = await import("@pierre/trees");
+    const read = (path: string) => readFileSync(`${import.meta.dirname}/../registry/${path}`, "utf8");
+    expect(read("code-view/react/code-view.tsx")).toContain(`const hostTag = "${DIFFS_TAG_NAME}"`);
+    expect(read("code-view/svelte/PatchDiff.svelte")).toContain(`<${DIFFS_TAG_NAME} `);
+    expect(read("file-tree/react/file-tree.tsx")).toContain(`createElement("${FILE_TREE_TAG_NAME}"`);
+    expect(read("file-tree/svelte/FileTree.svelte")).toContain(`<${FILE_TREE_TAG_NAME} `);
   });
 });

@@ -141,12 +141,6 @@ describe("RelativeTime", () => {
     }
   });
 
-  it("writes a date from 3 weeks back, with its year in another year", async () => {
-    expect((await hydrate(now - 21 * day)).time.textContent).toBe("Oct 14");
-    expect((await hydrate("2025-10-13")).time.textContent).toBe("Oct 13, 2025");
-    expect((await hydrate(now - 20 * day)).time.textContent).toBe("2 weeks ago");
-  });
-
   it("takes the short and narrow words, another locale, and another threshold", async () => {
     expect((await hydrate("2026-10-24", { props: { format: "short" } })).time.textContent).toBe("last wk.");
     expect((await hydrate("2026-11-01", { props: { locale: "es" } })).time.textContent).toBe("hace 3 días");

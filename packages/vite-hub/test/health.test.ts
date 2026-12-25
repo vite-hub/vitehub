@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, truncate, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, rm, truncate, writeFile } from "node:fs/promises"
 import { createServer, type RequestListener } from "node:http"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { blob } from "@vite-hub/blob"
@@ -8,12 +7,13 @@ import { setBlobRuntimeConfig } from "@vite-hub/blob/runtime/state"
 import { blobHealthModule } from "@vite-hub/blob/vite"
 
 import { build, resolveConfig } from "vite"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { healthVitePlugin, renderHealthHandler, selectHealthTargets, type HealthTargets } from "../src/health-vite.ts"
 import { vitehub } from "../src/index.ts"
 import { readViteHubVersion } from "../src/version.ts"
 import { createProject, serverBuild } from "./support/content-cms.ts"
+import { runConfigHook, tempDir } from "./support/temp-dir.ts"
 
 type Handler = { fetch(): Promise<Response> }
 type Modules = Record<string, Record<string, unknown>>
@@ -28,14 +28,11 @@ function handler(targets: Partial<HealthTargets>, modules: Modules = {}): Handle
   return new Function("modules", "load", source)(modules, load) as Handler
 }
 
-const roots: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   setBlobRuntimeConfig(undefined)
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
   vi.useRealTimers()
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 describe("health route", () => {
@@ -116,12 +113,10 @@ describe("health route", () => {
   })
 
   it("leaves a Blob store out of the generated route with `checks: [\"database\"]`", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-health-"))
-    roots.push(root)
-    await writeFile(join(root, "package.json"), "{}")
+    const root = await tempDir("vitehub-health-", { "package.json": "{}" })
     const config: Record<string, unknown> = { root }
 
-    await (healthVitePlugin({ checks: ["database"] }, { database: true, kv: ["default"], blob: ["default"] }).config as (config: object) => Promise<void>)(config)
+    await runConfigHook(healthVitePlugin({ checks: ["database"] }, { database: true, kv: ["default"], blob: ["default"] }), config)
 
     const source = await readFile(join(root, ".vitehub/nitro/health.mjs"), "utf8")
     expect(source).toContain("pingDatabases")
@@ -181,15 +176,13 @@ describe("health route", () => {
 
   it("registers the route with the app version, the commit of the build, and the installed ViteHub version", async () => {
     vi.stubEnv("VERCEL_GIT_COMMIT_SHA", "def456")
-    const root = await mkdtemp(join(tmpdir(), "vitehub-health-"))
-    roots.push(root)
-    await writeFile(join(root, "package.json"), JSON.stringify({ name: "ferry-times", version: "1.4.0" }))
+    const root = await tempDir("vitehub-health-", { "package.json": JSON.stringify({ name: "ferry-times", version: "1.4.0" }) })
     const config: Record<string, unknown> = { root }
     const targets = { database: false, kv: [], blob: [] }
 
-    await (healthVitePlugin({}, targets).config as (config: object) => Promise<void>)(config)
+    await runConfigHook(healthVitePlugin({}, targets), config)
     const custom: Record<string, unknown> = { root }
-    await (healthVitePlugin({ route: "/api/health" }, targets).config as (config: object) => Promise<void>)(custom)
+    await runConfigHook(healthVitePlugin({ route: "/api/health" }, targets), custom)
 
     const file = join(root, ".vitehub/nitro/health.mjs")
     expect(config.nitro).toMatchObject({ handlers: [{ handler: file, route: "/_vitehub/health" }] })
@@ -211,18 +204,16 @@ async function checkUploads(store: BlobStore): Promise<{ status: number, uploads
   return { status: response.status, uploads: body.checks.blob.uploads }
 }
 
-async function listen(listener: RequestListener): Promise<{ endpoint: string, close(): Promise<void> }> {
+async function listen(listener: RequestListener): Promise<{ endpoint: string }> {
   const server = createServer(listener)
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject)
     server.listen(0, "127.0.0.1", resolve)
   })
+  onTestFinished(() => new Promise<void>(resolve => server.close(() => resolve())))
   const address = server.address()
   if (!address || typeof address === "string") throw new Error("The test server has no port.")
-  return {
-    endpoint: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise(resolve => server.close(() => resolve())),
-  }
+  return { endpoint: `http://127.0.0.1:${address.port}` }
 }
 
 function fakeS3() {
@@ -247,8 +238,7 @@ function fakeS3() {
 describe("health route Blob check", () => {
   it("checks the filesystem root without reading objects or writing hash files", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
-    const root = await mkdtemp(join(tmpdir(), "vitehub-health-blob-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-health-blob-")
 
     const base = join(root, "blob")
     const store = { driver: "fs", base } as const
@@ -274,24 +264,19 @@ describe("health route Blob check", () => {
   it("passes an empty S3 bucket and fails a bucket that does not exist", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const s3 = await fakeS3()
-    try {
-      const store = (bucket: string): BlobStore => ({
-        driver: "s3",
-        bucket,
-        credentials: { accessKeyId: "AKIAHEALTHCHECK", secretAccessKey: "health-check-secret" },
-        endpoint: s3.endpoint,
-        forcePathStyle: true,
-        region: "us-east-1",
-      })
-      setBlobRuntimeConfig({ store: store("uploads") })
-      await blob.head("warm-up")
+    const store = (bucket: string): BlobStore => ({
+      driver: "s3",
+      bucket,
+      credentials: { accessKeyId: "AKIAHEALTHCHECK", secretAccessKey: "health-check-secret" },
+      endpoint: s3.endpoint,
+      forcePathStyle: true,
+      region: "us-east-1",
+    })
+    setBlobRuntimeConfig({ store: store("uploads") })
+    await blob.head("warm-up")
 
-      expect(await checkUploads(store("uploads"))).toEqual({ status: 200, uploads: true })
-      expect(await checkUploads(store("uploads-typo"))).toEqual({ status: 503, uploads: false })
-    }
-    finally {
-      await s3.close()
-    }
+    expect(await checkUploads(store("uploads"))).toEqual({ status: 200, uploads: true })
+    expect(await checkUploads(store("uploads-typo"))).toEqual({ status: 503, uploads: false })
   })
 
   it("passes an Azure store with read permission but not list permission", async () => {
@@ -305,25 +290,20 @@ describe("health route Blob check", () => {
         response.writeHead(403, { "x-ms-error-code": "AuthorizationPermissionMismatch" }).end()
       }
     })
-    try {
-      const store: BlobStore = {
-        driver: "azure",
-        accountName: "healthcheck",
-        container: "uploads",
-        endpoint: azure.endpoint,
-        sasToken: "sp=r&sig=health-check",
-      }
-      setBlobRuntimeConfig({ store })
-      const [listError] = await blob.list({ limit: 1 })
-      expect(listError).toBeDefined()
-      expect(requests).toEqual(["GET /uploads"])
-      requests.length = 0
+    const store: BlobStore = {
+      driver: "azure",
+      accountName: "healthcheck",
+      container: "uploads",
+      endpoint: azure.endpoint,
+      sasToken: "sp=r&sig=health-check",
+    }
+    setBlobRuntimeConfig({ store })
+    const [listError] = await blob.list({ limit: 1 })
+    expect(listError).toBeDefined()
+    expect(requests).toEqual(["GET /uploads"])
+    requests.length = 0
 
-      expect(await checkUploads(store)).toEqual({ status: 200, uploads: true })
-      expect(requests).toEqual(["HEAD /uploads/vitehub-health-check"])
-    }
-    finally {
-      await azure.close()
-    }
+    expect(await checkUploads(store)).toEqual({ status: 200, uploads: true })
+    expect(requests).toEqual(["HEAD /uploads/vitehub-health-check"])
   })
 })

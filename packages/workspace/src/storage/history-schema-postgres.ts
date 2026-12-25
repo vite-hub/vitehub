@@ -47,5 +47,11 @@ const metadata = pgTable("workspace_history_metadata", {
   value: json("value").$type<unknown>().notNull(),
 }, table => [primaryKey({ columns: [table.workspace, table.key] })])
 
+const partitions = pgTable("workspace_history_partitions", {
+  parent: text("parent").notNull(),
+  partition: text("partition").notNull(),
+  workspace: text("workspace").notNull().unique(),
+}, table => [primaryKey({ columns: [table.parent, table.partition] })])
+
 /** Include these tables in a Postgres Database Definition and apply its migrations. */
-export const workspaceHistorySchema = { workspaceHistoryWorkspaces: workspaces, workspaceHistoryRefs: refs, workspaceHistoryRevisions: revisions, workspaceHistoryObjects: objects, workspaceHistoryMetadata: metadata }
+export const workspaceHistorySchema = { workspaceHistoryWorkspaces: workspaces, workspaceHistoryRefs: refs, workspaceHistoryRevisions: revisions, workspaceHistoryObjects: objects, workspaceHistoryMetadata: metadata, workspaceHistoryPartitions: partitions }

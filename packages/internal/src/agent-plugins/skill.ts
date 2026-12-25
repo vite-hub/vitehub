@@ -4,6 +4,7 @@
  * maps the problem to its own report or diagnostic.
  */
 import { isPlainRecord } from "../object.ts"
+import { optionalSkillFieldProblem } from "./shared.ts"
 
 const namePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
@@ -24,5 +25,7 @@ export function checkSkillFrontmatter(frontmatter: unknown, folder?: string): { 
   }
   if (folder !== undefined && name !== folder) return { problem: `The frontmatter \`name\` is ${JSON.stringify(name)}, but the folder is ${JSON.stringify(folder)}.` }
   if (typeof description !== "string" || !description.trim() || description.length > 1024) return { problem: "The frontmatter needs a `description` of 1 to 1024 characters." }
+  const problem = optionalSkillFieldProblem(frontmatter)
+  if (problem) return { problem }
   return { description, name }
 }

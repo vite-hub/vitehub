@@ -2,6 +2,7 @@
 import { computed, inject } from "vue";
 
 import { consoleAppearanceKey, consoleAppearanceOptions, consoleAppearances } from "../client/appearance";
+import { consoleExportItem } from "../client/download";
 import { openConsoleTeam, showConsoleAccountPage, signOutConsole, useConsoleProjects } from "../client/project-session";
 import { consoleDocsItem } from "../client/sidebar";
 import { useConsoleToast } from "../client/toast";
@@ -11,7 +12,7 @@ import ConsoleMenu from "./console-menu.vue";
 import type { ConsoleMenuItem } from "./console-overlay";
 import ConsoleAvatar from "./console-avatar.vue";
 
-defineProps<{ current?: boolean }>();
+defineProps<{ current?: boolean; iconOnly?: boolean }>();
 
 const projects = useConsoleProjects();
 const toast = useConsoleToast();
@@ -39,7 +40,7 @@ const identityItems = computed<ConsoleMenuItem[]>(() => [{ type: "label", label:
 const signOutItems: ConsoleMenuItem[] = [{ icon: "i-lucide-log-out", label: "Sign out", onSelect: () => void signOutConsole().catch(error => toast.show({ title: error instanceof Error ? error.message : "Try again." })) }];
 
 const items = computed<ConsoleMenuItem[][]>(() => {
-  if (!account.value) return [[...appearanceItems.value, consoleDocsItem]];
+  if (!account.value) return [[...appearanceItems.value, consoleExportItem, consoleDocsItem]];
   const personal = account.value.hiddenPersonalTeamId;
   return [
     identityItems.value,
@@ -52,6 +53,7 @@ const items = computed<ConsoleMenuItem[][]>(() => {
       { icon: "i-lucide-circle-user", label: "Account settings", onSelect: () => showConsoleAccountPage("settings") },
       { icon: "i-lucide-plug", label: "Connect your AI", onSelect: () => showConsoleAccountPage("settings", "connect-ai") },
       ...appearanceItems.value,
+      consoleExportItem,
       consoleDocsItem,
     ],
     signOutItems,
@@ -61,7 +63,7 @@ const items = computed<ConsoleMenuItem[][]>(() => {
 
 <template>
   <ConsoleMenu size="sm" :items="items" :content="{ side: 'top', align: 'start', sideOffset: 4 }" :ui="{ content: 'w-60' }">
-    <ConsoleSidebarItem :label="label" :current="current">
+    <ConsoleSidebarItem :label="label" :current="current" :icon-only="iconOnly">
       <template #icon><ConsoleAvatar :src="account?.user.image ?? undefined" :alt="label" :text="initials" size="2xs" /></template>
       <template #trailing>
         <Icon name="i-lucide-chevrons-up-down" class="vitehub-sidebar__fade size-3.5 shrink-0 text-dimmed" aria-hidden="true" />

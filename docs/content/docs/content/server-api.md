@@ -95,6 +95,24 @@ Comark Content owns the parsed document cache. ViteHub sends each cache call to 
 | `content.cache.keys(name?)`, `content.cache.clear(name?)` | Lists or clears entries of one instance or all. |
 | `content.cache.snapshot(name, options?)` | Refreshes one instance and builds a Comark cache artifact. |
 
+### Cache tags
+
+`content.tags(collection, id?)` returns the tags to put on a cached function or handler from `vite-hub/cache`: the collection tag, and the document tag when you pass `id`. Each part is encoded, so any id is a valid tag. Pair it with the [`invalidate` option](/docs/cms/configure#drop-cached-pages-on-publish).
+
+```ts [server/utils/post.ts]
+import { defineCachedFunction } from "vite-hub/cache"
+import content from "../content"
+
+export const getPost = defineCachedFunction(
+  (id: string) => content.collection("posts").get(id),
+  { maxAge: 3600, getKey: (id: string) => id, tags: (id: string) => content.tags("posts", id) },
+)
+```
+
+`content.tags("posts", "a b")` returns `["content:posts", "content:posts:a%20b"]`. In a [tenant](#tenants), the tags carry it: `content.tenant("acme").tags("posts")` returns `["content@acme:posts"]`. In a collection with [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant), a tenant's tags end with the base tags, such as `["content@acme:pages", "content:pages"]`, so a base publish drops the cached pages of every tenant. In a request, use `(await content.forRequest(request)).tags("posts")`.
+
+Tags drop entries but don't split them: requests with the same cache key share one result, whatever their tenant. A cached handler's default key includes the host, which is enough when each tenant has its own host. A `getKey` like the one above, or a tenant chosen by a header, needs the tenant in the key: ``getKey: (tenant: string, id: string) => `${tenant}:${id}` ``. For a page cached by a route rule, name that header in the rule: `cache: { varies: ["x-tenant"] }`.
+
 ### Types
 
 `vite dev` types the `data` of `content.get()`, `content.list()`, and `content.query()` for you. When the server starts, and again after Content changes, ViteHub writes `.vitehub/types/content.d.ts` from the schema of each Source and collection. A collection uses its fields. Comark infers the schema of a Source from its documents.
@@ -111,7 +129,7 @@ export default defineEventHandler(async () => {
 
 A path or name that the file does not list has `data` typed as `Record<string, any>`. `.vitehub` is not committed, so a fresh checkout, such as in CI, has no file: `get()` and `list()` use that type, and `query()` rows use `Record<string, unknown>`. To type check with the file there, write the output of `generateContentTypes(content, { moduleName: "vite-hub/content" })` from `vite-hub/content` to `.vitehub/types/content.d.ts` in a script that loads your Content. Generation reads every Source and the `published` ref of every collection in the background. A failure prints one `Could not generate Content types` warning.
 
-In development, Content lists a new or renamed Source file after a restart or `content.cache.refresh(name)`, and the types follow the same list.
+In development, a `glob()` Source with literal options serves an added, changed, renamed or deleted file on the next request, without a restart, and the types follow. For a `glob()` whose options are not literals, or another Source, call `content.cache.refresh(name)`.
 
 ### Client
 
@@ -145,10 +163,17 @@ export default defineEventHandler(async (event) => {
 | `posts.get(id, options?)` | One document, or `null`. Reads `published` unless `ref: 'draft'` or a preview request, or one history revision with `revision`. A Markdown document has the parsed `nodes` for `renderContentHtml()`. |
 | `posts.raw(id, options?)` | The stored file as `{ collection, id, path, text, digest, revision }`, or `null`, not parsed or validated. Takes `ref` or `revision` like `get()`. |
 | `posts.save(id, { data, body }, options?)` | Commits the file to `draft` and returns the document. Invalid fields are stored and returned as `issues`. See [Drafts in progress](/docs/content/configure#drafts-in-progress). |
-| `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. |
+| `posts.remove(id, options?)` | Deletes the document from `draft`. It stays published until the next `publish()`. In a tenant, it hides a [base document](/docs/cms/configure#base-documents-in-every-tenant) for that tenant instead. |
+| `posts.revert(id, options?)` | In a tenant, drops the override or hide of a [base document](/docs/cms/configure#base-documents-in-every-tenant) from `draft` and returns the base document. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
+| `posts.rebase(id, options?)` | In a tenant, merges the base changes since an override started into it on `draft` and returns `{ document }`, or `{ conflicts, base }` without saving. Throws `CONTENT_OVERRIDE_BASE_MISSING` (404) when the base has no such document. |
 | `posts.rename(id, to, options?)` | Moves the document and its translations to `to` in one `draft` revision. The old id stays published until the next `publish()`. See [Rename](#rename). |
 | `posts.restore(id, revision, options?)` | Saves the document from an earlier revision as the new draft. |
-| `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. |
+| `posts.trash()`, `content.trash()` | Documents removed from `draft` and not back on it, as `{ collection, id, locale?, path, revision, removedAt, published, metadata? }`, sorted by path, also after the deletion is published. `content.trash()` lists every collection. The list has no pages, so call `purgeTrash()` regularly. Throws `CONTENT_TRASH_UNSUPPORTED` on the GitHub store. |
+| `posts.restore(id, options?)` | Saves a document from `trash()` as the new draft, from its last draft revision, and drops its record. Throws `CONTENT_NOT_IN_TRASH` when the id is not listed, such as when it was saved again. |
+| `posts.purge(id)` | Drops the trash records of a document in every locale. Revisions keep the text, so `restore(id, revision)` still works. |
+| `content.purgeTrash({ olderThan })` | Drops the records of documents removed longer ago than `olderThan`, such as `'30d'`, and returns them. Run it from a Schedule. |
+| `content.restore`, `content.trash`, `content.purge` operations | The [CLI](/docs/content/cli#the-trash), MCP, and agents call them. `content.trash` takes an optional `collection`, and `content.restore` takes an optional `revision`. `content.purge` takes a `collection` and an `id`, or `olderThan`, and is refused without the permission to publish. Each takes an optional `tenant`. |
+| `posts.status(id?)` | Compares `draft` and `published` for one document, or all without `id`. In a tenant, each document of a collection with `tenants: 'override'` also has `origin` and `hidden`, and a base document has `base: { digest, changed }`. `origin` and `base` describe the draft; pass `{ ref: 'published' }` for the published version. |
 | `posts.name`, `posts.path`, `posts.fields` | The collection name, its glob, and its field names in definition order. |
 | `posts.kind`, `posts.format` | `documents` for a collection, and `markdown`, `json`, or `yaml` from the [file extension](/docs/content/configure#data-files). |
 | `posts.routable`, `posts.seo` | Whether documents have a [`url`](/docs/content/seo#document-urls), and the name of the `seo()` field, if any. |
@@ -184,6 +209,7 @@ A [`singleton()`](/docs/content/configure#singletons-and-data-files) has `kind: 
 | `settings.save({ data, body? }, options?)` | Commits to `draft`, with `issues` for invalid fields. The first save creates it. |
 | `settings.remove(options?)` | Deletes the document from `draft`. |
 | `settings.restore(revision, options?)` | Saves the document from an earlier revision as the new draft. |
+| `settings.trash()`, `settings.restore(options?)`, `settings.purge()` | List the document in the trash, save it from there as the new draft, or drop its record. |
 | `settings.status()` | `{ collection, id, state, draft, published }`, or `null` when it exists on neither ref. |
 | `settings.list(options?)` | A page with the document, if it exists on the ref. |
 | `settings.id`, `settings.path` | The document id (the file name without extension) and its Workspace path. |
@@ -263,6 +289,7 @@ await posts.remove('old-post')
 | --- | --- |
 | `ifDigest` | The `draft` digest you edited. `null` requires that the document does not exist yet. Omit it to overwrite the draft. |
 | `ifPublishedDigest` | The `published` digest you reviewed, or `null` if absent. On the GitHub store, it replaces the document's publish base after you reapply your edit to the published version. A changed published ref refuses the save. `ifDigest` still protects the draft on its own. |
+| `ifBaseDigest` | In a tenant, the digest of the [base document](/docs/cms/configure#base-documents-in-every-tenant) you reviewed, such as the `base` of a `rebase()` conflict. The save records it as the base of the override. A changed base document refuses the save. |
 | `message` | Revision message. Defaults to one such as `Save posts/hello`. |
 | `metadata` | JSON-safe revision metadata, such as the author. Content reserves the `content` key. |
 | `session` | The caller's [session](/docs/content/editing-together) token. Its own edit lease does not block the write, which renews it. |
@@ -339,10 +366,10 @@ export async function publishAll() {
 | `collection` | Publish one collection. Omit to publish every collection. |
 | `ids` | Publish only these documents. Requires `collection`. An id that exists on neither ref throws `CONTENT_NOT_FOUND`. |
 | `expect` | `[{ collection, id, locale?, digest }]`: publish exactly these documents, and only if each draft digest still matches. `digest: null` expects the document deleted on the draft. Omit `id` for a singleton. `locale` defaults to the source locale of a collection with [locales](/docs/content/configure#locales). Cannot be combined with `collection` or `ids`. See [Publish what was reviewed](#publish-what-was-reviewed). |
-| `ifHead` | Expected `published` head revision id, or `null` before the first publish. A different head throws `WORKSPACE_CONFLICT` with `details.ref` set to `published`. Without it, a concurrent publish is retried on the new head. |
+| `ifHead` | The value of `head('published')` you reviewed, or `null` before the first publish. In a tenant with base documents it also changes when the base publishes. A different head throws `WORKSPACE_CONFLICT` with `details.ref` set to `published`. Without it, a concurrent publish is retried on the new head. |
 | `message`, `metadata` | Revision message and JSON-safe metadata. |
 
-`publish()` returns `{ revision, documents }`. `documents` lists each change as `{ collection, id, change }` with `add`, `update`, or `delete`, and `locale` in a collection with locales. Without `expect`, a collection with locales publishes every locale. `revision` is `null` when nothing differed from the draft. Files outside the collection paths are not published.
+`publish()` returns `{ revision, documents }`. `documents` lists each change as `{ collection, id, change }` with `add`, `update`, or `delete`, and `locale` in a collection with locales. Without `expect`, a collection with locales publishes every locale. `revision` is `null` when nothing differed from the draft. Files outside the collection paths are not published. With the [`invalidate` option](/docs/cms/configure#drop-cached-pages-on-publish), the result also has `cache: { dropped, failed }`, the cache tags that the publish dropped and the ones it could not, plus a `warning` with the code `CONTENT_INVALIDATE_FAILED` when `failed` is not empty. `content.publish` in the CLI and MCP reports "Dropped N cache tags" and lists them.
 
 ### Publish what was reviewed
 
@@ -443,6 +470,28 @@ await content.can({ user: authUser, actor, collection: 'posts', action: 'write',
 ```
 
 An unknown collection throws `CONTENT_COLLECTION_UNKNOWN`. A `user` that is not an object or `null`, or an `actor` without `id`, throws `CONTENT_CAN_INPUT_INVALID`.
+
+### Tenants
+
+```ts [server/utils/tenant-posts.ts]
+import content from '../content'
+
+export async function tenantPosts(site: string) {
+  const posts = content.tenant(site).collection('posts')
+  await posts.save('hello', { data: { title: 'Hello' }, body: '# Hello' })
+  return { posts: await posts.list(), tenants: await content.tenants.list() }
+}
+```
+
+`content.tenant(id)` returns the runtime of one tenant: `collection()`, `publish()`, `schedule()`, `revisions()`, `sessions`, `can()`, and the other methods of this section, and the reads `get()`, `list()`, `query()`, `search()`, `searchSections()`, `navigation()`, `manifest()`, `stat()`, `from()`, `getSource()`, `instances`, `cache`, `sitemap()`, `rss()`, `llms()`, `markdown()`, `hasMarkdown()`, `pages()`, `page()`, `history()`, `check()`, and `tags()`. `content.base` is the same runtime for the content without a tenant. `tenant` is the id, or `null` on `content.base`.
+
+`await content.forRequest(request)` returns the runtime of the tenant that `tenants.resolve` gives `request`: `content.tenant(id)`, or `content.base` for `null`. It calls `resolve` once per request. Inside a request that ViteHub serves, it returns the tenant of that request. Without `resolve`, it throws `CONTENT_TENANT_REQUIRED`. See [The tenant of a request](/docs/cms/tenants#the-tenant-of-a-request).
+
+With `tenants`, `content` itself has none of these methods: a call such as `content.list()` is a type error and throws `CONTENT_TENANT_REQUIRED`. Without `tenants`, `content` has all of them, and `content.base` is the same content. Without `tenants`, passing a tenant id to `content.tenant(id)` or an operation throws `CONTENT_TENANTS_UNDEFINED`.
+
+`content.tenants.list()` returns the ids of the tenants that have a save, sorted. `content.tenants.remove(id)` deletes a tenant and its history. A removed id cannot be used again: a later save in it throws `WORKSPACE_NOT_FOUND`. A bad id throws `CONTENT_TENANT_ID_INVALID`. See [Tenants](/docs/cms/tenants) for the setup.
+
+`content.publishDue()` of an app with `tenants` publishes the due schedules of the base content and of every tenant that has one, so it also works outside a request. See [Scheduled publishing](/docs/content/scheduling).
 
 ### Comark refs
 

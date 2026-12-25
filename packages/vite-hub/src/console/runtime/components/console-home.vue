@@ -17,10 +17,11 @@ import { recentTimestamp } from "../client/format";
 import { accountAppStatusLabels } from "../client/account";
 import { useConsoleApp } from "../client/app-identity";
 import { consoleAuthorAvatarUrl, consoleCompareUrl, consoleFrameworkLabels, consoleHostLabels } from "../client/project-link";
+import { projectAppUrl } from "../client/project";
 import { useConsoleProjects } from "../client/project-session";
-import ConsoleCommentOnSite from "./console-comment-on-site.vue";
+import ConsoleAppLogo from "./console-app-logo.vue";
+import ConsoleBadge from "./console-badge.vue";
 import ConsoleMark from "./console-mark.vue";
-import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
@@ -86,12 +87,11 @@ const skeletonRows = computed(() => projects.info.value?.navigation?.sections.le
 const agentsEnabled = computed(() => loading.value ? Boolean(projects.info.value?.sections.includes("agents")) : sections.value.includes("agents"));
 const activityLoading = computed(() => loading.value || (recentSessions.pending.value && !sessionItems.value.length));
 const activityShown = computed(() => agentsEnabled.value && (activityLoading.value || sessionItems.value.length > 0 || Boolean(recentSessions.error.value)));
-const commentsEnabled = computed(() => sections.value.includes("comments"));
+const local = import.meta.env.MODE === "console-local";
 const build = computed(() => projects.info.value?.build);
 const compareUrl = computed(() => consoleCompareUrl(build.value));
 const authorAvatar = computed(() => build.value?.commit?.login && consoleAuthorAvatarUrl(build.value.commit.login));
 const failedAvatar = ref<string>();
-const siteUrl = computed(() => projects.current.value?.url ? `${projects.current.value.url.replace(/\/+$/, "")}/` : undefined);
 const sessionItems = computed(() =>
   recentSessions.items.value.slice(0, 5).map((item) => ({
     agentName: item.agentName,
@@ -108,11 +108,6 @@ const buildSummary = computed(() => {
   const host = build.value?.host && consoleHostLabels[build.value.host.name];
   return [framework, host].filter(Boolean).join(" on ") || build.value?.commit?.branch || "Build";
 });
-const wideDetails = ref(false);
-let wideDetailsQuery: MediaQueryList | undefined;
-function showWideDetails(): void {
-  wideDetails.value = wideDetailsQuery?.matches ?? false;
-}
 
 async function loadRecentSessions(): Promise<void> {
   sessionsLoadedAt.value = Date.now();
@@ -179,16 +174,12 @@ async function openSession(agentName: string, invocation: string): Promise<void>
 }
 
 onMounted(() => {
-  wideDetailsQuery = window.matchMedia("(min-width: 64rem)");
-  showWideDetails();
-  wideDetailsQuery.addEventListener("change", showWideDetails);
   void loadSections().then(checkIfReturned);
   document.addEventListener("visibilitychange", checkOnReturn);
   window.addEventListener("focus", checkOnReturn);
 });
 onBeforeUnmount(() => {
   request++;
-  wideDetailsQuery?.removeEventListener("change", showWideDetails);
   document.removeEventListener("visibilitychange", checkOnReturn);
   window.removeEventListener("focus", checkOnReturn);
 });
@@ -205,15 +196,6 @@ onBeforeUnmount(() => {
     />
 
     <ConsoleDashboardPanel id="console-home">
-      <template #header>
-        <ConsolePageHeader title="Overview" :toggle="false">
-          <template v-if="siteUrl || commentsEnabled" #right>
-            <a v-if="siteUrl" data-slot="button" data-variant="outline" data-size="sm" data-compact :href="siteUrl" target="_blank" rel="noreferrer"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit site</span></a>
-            <ConsoleCommentOnSite v-if="commentsEnabled" />
-          </template>
-        </ConsolePageHeader>
-      </template>
-
       <template #body>
         <main
           v-if="signedOut"
@@ -223,7 +205,7 @@ onBeforeUnmount(() => {
           <span class="vitehub-console__overview-mark grid size-10 place-items-center rounded-full border border-default" aria-hidden="true">
             <ConsoleMark class="size-[1.125rem]" />
           </span>
-          <h2 id="console-home-signed-out" class="mt-4 text-base font-semibold text-balance text-highlighted">The app refused this Console</h2>
+          <h1 id="console-home-signed-out" class="mt-4 text-base font-semibold text-balance text-highlighted">The app refused this Console</h1>
           <p class="mt-1.5 max-w-sm text-sm text-pretty text-muted">
             The app does not accept the signature of this Console. Set the key of the link on the app, then check again.
           </p>
@@ -241,50 +223,47 @@ onBeforeUnmount(() => {
           </Button>
           <p class="mt-3 min-h-5 text-xs text-muted" role="status">{{ stillSignedOut ? "The app still refuses this Console." : "" }}</p>
         </main>
-        <main v-else class="vitehub-console-page">
-          <ConsoleState
-            v-if="!loading && error && !availableSections.length"
-            icon="i-lucide-cloud-off"
-            title="Could not load sections"
-            :error="error"
-            :retry="loadSections"
-          />
-          <div v-else class="vitehub-overview">
-            <aside class="vitehub-overview__details" aria-label="App details">
-              <dl>
-                <div v-if="app.host" class="vitehub-overview__detail">
-                  <dt class="vitehub-overview__detail-key">Domain</dt>
-                  <dd class="vitehub-overview__detail-value"><a :href="siteUrl" target="_blank" rel="noreferrer" class="truncate hover:underline" data-touch-exact>{{ app.host }}</a></dd>
+        <main v-else class="mx-auto w-full max-w-4xl px-4 pt-8 pb-16 sm:px-8 sm:pt-14">
+          <template v-if="!loading && error && !availableSections.length">
+            <h1 class="sr-only">{{ app.name }}</h1>
+            <ConsoleState
+              icon="i-lucide-cloud-off"
+              title="Could not load sections"
+              :error="error"
+              :retry="loadSections"
+            />
+          </template>
+          <div v-else class="grid grid-cols-1 gap-8">
+            <header class="grid min-w-0 grid-cols-1 gap-3">
+              <div class="flex items-center gap-3">
+                <ConsoleAppLogo :app="app" class="size-10! rounded-lg! text-lg! sm:size-12! sm:text-xl!" />
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <h1 class="truncate text-xl font-semibold tracking-tight text-highlighted sm:text-2xl" :title="app.name">{{ app.name }}</h1>
+                    <ConsoleBadge v-if="local" class="shrink-0" size="sm" label="Local" />
+                  </div>
+                  <div class="flex items-center gap-3 text-sm text-muted">
+                    <a v-if="app.host && app.host !== app.name" :href="projectAppUrl('/')" target="_blank" rel="noreferrer" class="inline-flex min-w-0 items-center hover:underline"><span class="truncate">{{ app.host }}</span></a>
+                    <span v-if="!loading" class="inline-flex shrink-0 items-center gap-1.5">
+                      <Status :tone="error ? 'warning' : 'success'" />{{ accountAppStatusLabels[error ? "unreachable" : "connected"] }}
+                    </span>
+                  </div>
                 </div>
-                <div v-if="!loading" class="vitehub-overview__detail">
-                  <dt class="vitehub-overview__detail-key">Status</dt>
-                  <dd class="vitehub-overview__detail-value"><Status :tone="error ? 'warning' : 'success'" /><span class="truncate">{{ accountAppStatusLabels[error ? "unreachable" : "connected"] }}</span></dd>
-                </div>
-                <div v-if="build" class="vitehub-overview__detail">
-                  <dt class="vitehub-overview__detail-key">Deployed</dt>
-                  <dd class="vitehub-overview__detail-value">
-                    <ConsoleRelativeTime :value="build.time" class="shrink-0" />
-                    <template v-if="build.commit?.author ?? build.commit?.login">
-                      <img v-if="authorAvatar && authorAvatar !== failedAvatar" :key="authorAvatar" :src="authorAvatar" alt="" width="16" height="16" class="size-4 shrink-0 rounded-full" loading="lazy" referrerpolicy="no-referrer" @error="failedAvatar = authorAvatar">
-                      <span class="truncate text-muted">by {{ build.commit?.author ?? build.commit?.login }}</span>
-                    </template>
-                  </dd>
-                </div>
-                <div v-if="!build && projects.info.value?.vitehub" class="vitehub-overview__detail">
-                  <dt class="vitehub-overview__detail-key">ViteHub</dt>
-                  <dd class="vitehub-overview__detail-value font-mono text-xs">{{ projects.info.value.vitehub }}</dd>
-                </div>
-              </dl>
-              <details v-if="build" class="vitehub-overview__more" :open="wideDetails">
-                <summary class="vitehub-overview__detail vitehub-overview__summary" data-focus-inset>
-                  <span class="vitehub-overview__detail-key">Build</span>
-                  <span class="vitehub-overview__detail-value"><span class="truncate">{{ buildSummary }}</span></span>
+              </div>
+              <details v-if="build" class="vitehub-overview__more">
+                <summary class="vitehub-overview__summary" data-focus-inset>
+                  <ConsoleRelativeTime prefix="Deployed" :value="build.time" class="shrink-0" />
+                  <template v-if="build.commit?.author ?? build.commit?.login">
+                    <img v-if="authorAvatar && authorAvatar !== failedAvatar" :key="authorAvatar" :src="authorAvatar" alt="" width="16" height="16" class="size-4 shrink-0 rounded-full" loading="lazy" referrerpolicy="no-referrer" @error="failedAvatar = authorAvatar">
+                    <span class="truncate">by {{ build.commit?.author ?? build.commit?.login }}</span>
+                  </template>
+                  <span class="hidden truncate sm:inline">· {{ buildSummary }}</span>
                   <Icon name="i-lucide-chevron-down" class="vitehub-overview__chevron" />
                 </summary>
                 <dl>
                   <div v-if="build.host" class="vitehub-overview__detail">
                     <dt class="vitehub-overview__detail-key">Host</dt>
-                    <dd class="vitehub-overview__detail-value"><span>{{ consoleHostLabels[build.host.name] }}</span><span class="min-w-0 truncate font-mono text-xs text-muted" :title="build.host.preset">{{ build.host.preset }}</span></dd>
+                    <dd class="vitehub-overview__detail-value"><span>{{ consoleHostLabels[build.host.name] }}</span><span class="font-mono text-xs text-muted">{{ build.host.preset }}</span></dd>
                   </div>
                   <div v-if="build.framework" class="vitehub-overview__detail">
                     <dt class="vitehub-overview__detail-key">Framework</dt>
@@ -297,7 +276,7 @@ onBeforeUnmount(() => {
                   <div v-if="build.commit" class="vitehub-overview__detail">
                     <dt class="vitehub-overview__detail-key">Source</dt>
                     <dd class="vitehub-overview__detail-value font-mono text-xs">
-                      <span v-if="build.commit.branch" class="min-w-0 truncate" :title="build.commit.branch">{{ build.commit.branch }}</span>
+                      <span v-if="build.commit.branch" class="min-w-0">{{ build.commit.branch }}</span>
                       <span class="shrink-0 text-muted">{{ build.commit.sha.slice(0, 7) }}</span>
                       <a
                         v-if="compareUrl"
@@ -320,9 +299,41 @@ onBeforeUnmount(() => {
                   </div>
                 </dl>
               </details>
-            </aside>
+              <span v-else-if="projects.info.value?.vitehub" class="text-sm text-muted">ViteHub {{ projects.info.value.vitehub }}</span>
+            </header>
 
             <div class="grid min-w-0 content-start gap-8">
+              <div v-if="loading" class="vitehub-overview__primitives" aria-hidden="true">
+                <div v-for="index in skeletonRows" :key="index" data-slot="skeleton" aria-hidden="true" class="my-2 h-6" />
+              </div>
+              <section v-else-if="!primitiveRows.length" class="grid justify-items-start gap-1 rounded-lg border border-default p-4" aria-labelledby="console-home-start">
+                <h2 id="console-home-start" class="text-sm font-medium text-highlighted">Add your first primitive</h2>
+                <p class="max-w-md text-sm text-pretty text-muted">No primitive in this app has a Console page yet.</p>
+                <Button class="mt-3" data-variant="solid" data-size="sm" @click="openConsoleAddPrimitive()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Add primitive</span></Button>
+              </section>
+              <section v-else class="grid gap-2" aria-labelledby="console-home-primitives">
+                <div class="flex items-center justify-between gap-2">
+                  <h2 id="console-home-primitives" class="text-sm font-semibold text-highlighted">Primitives</h2>
+                  <button v-if="addablePrimitives.length" type="button" class="vitehub-overview__add" @click="openConsoleAddPrimitive()">
+                    <Icon name="i-lucide-plus" class="size-4 shrink-0" />
+                    Add primitive
+                  </button>
+                </div>
+                <ul aria-label="Primitives" class="vitehub-overview__primitives">
+                  <li v-for="section in primitiveRows" :key="section.id" class="min-w-0">
+                    <RouterLink
+                      :to="{ name: resolveConsoleRouteName(route.name, section.routeName) }"
+                      class="vitehub-console__overview-row"
+                      data-focus-inset
+                    >
+                      <ConsoleSectionIcon :icon="section.icon" class="vitehub-console__overview-icon" />
+                      <span class="truncate font-medium text-highlighted">{{ section.label }}</span>
+                      <span v-if="section.metric" class="shrink-0 text-xs tabular-nums text-muted">{{ section.metric }}</span>
+                    </RouterLink>
+                  </li>
+                </ul>
+              </section>
+
               <section v-if="activityShown" class="grid gap-2" aria-labelledby="console-home-activity">
                 <h2 id="console-home-activity" class="text-sm font-semibold text-highlighted">Recent activity</h2>
                 <ul class="vitehub-console__overview-list">
@@ -363,37 +374,6 @@ onBeforeUnmount(() => {
                   </template>
                 </ul>
               </section>
-
-              <div v-if="loading" class="vitehub-overview__primitives" aria-hidden="true">
-                <div v-for="index in skeletonRows" :key="index" data-slot="skeleton" aria-hidden="true" class="my-2 h-6" />
-              </div>
-              <section v-else-if="!primitiveRows.length" class="grid justify-items-start gap-1 rounded-lg border border-default p-4" aria-labelledby="console-home-start">
-                <h2 id="console-home-start" class="text-sm font-medium text-highlighted">Add your first primitive</h2>
-                <p class="max-w-md text-sm text-pretty text-muted">No primitive in this app has a Console page yet.</p>
-                <Button class="mt-3" data-variant="solid" data-size="sm" @click="openConsoleAddPrimitive()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /><span data-slot="label">Add primitive</span></Button>
-              </section>
-              <section v-else class="grid gap-2" aria-labelledby="console-home-primitives">
-                <div class="flex items-center justify-between gap-2">
-                  <h2 id="console-home-primitives" class="text-sm font-semibold text-highlighted">Primitives</h2>
-                  <button v-if="addablePrimitives.length" type="button" class="vitehub-overview__add" @click="openConsoleAddPrimitive()">
-                    <Icon name="i-lucide-plus" class="size-4 shrink-0" />
-                    Add primitive
-                  </button>
-                </div>
-                <ul aria-label="Primitives" class="vitehub-overview__primitives">
-                  <li v-for="section in primitiveRows" :key="section.id" class="min-w-0">
-                    <RouterLink
-                      :to="{ name: resolveConsoleRouteName(route.name, section.routeName) }"
-                      class="vitehub-console__overview-row vitehub-overview__primitive"
-                      data-focus-inset
-                    >
-                      <ConsoleSectionIcon :icon="section.icon" class="vitehub-console__overview-icon" />
-                      <span class="truncate font-medium text-highlighted">{{ section.label }}</span>
-                      <span v-if="section.metric" class="vitehub-console__overview-meta">{{ section.metric }}</span>
-                    </RouterLink>
-                  </li>
-                </ul>
-              </section>
             </div>
           </div>
         </main>
@@ -402,40 +382,18 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
-.vitehub-overview {
-  align-items: start;
-  display: grid;
-  gap: 1.5rem;
-}
-
-@media (min-width: 64rem) {
-  .vitehub-overview {
-    grid-template-columns: minmax(0, 1fr) 20rem;
-  }
-
-  .vitehub-overview__details {
-    grid-column: 2;
-    grid-row: 1;
-  }
-}
-
 .vitehub-overview__primitives {
   column-gap: 0.5rem;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr));
   margin-inline: -0.5rem;
 }
 
-.vitehub-overview__primitive {
-  min-height: 2.5rem;
-}
-
-.vitehub-overview__details {
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
+.vitehub-overview__more {
   font-size: 0.8125rem;
-  overflow: hidden;
-  padding-block: 0.25rem;
+  margin-inline: -0.5rem;
+  max-width: 36rem;
+  min-width: 0;
 }
 
 .vitehub-overview__detail {
@@ -443,7 +401,7 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 0.75rem;
   min-height: 2.25rem;
-  padding-inline: 0.875rem;
+  padding-inline: 0.5rem;
   width: 100%;
 }
 
@@ -456,24 +414,30 @@ onBeforeUnmount(() => {
 .vitehub-overview__detail-value {
   align-items: center;
   display: flex;
+  column-gap: 0.375rem;
   flex: 1;
-  gap: 0.375rem;
+  flex-wrap: wrap;
   min-width: 0;
+  overflow-wrap: anywhere;
+  padding-block: 0.25rem;
 }
 
 .vitehub-overview__summary {
+  align-items: center;
+  border-radius: 0.375rem;
+  color: var(--muted-foreground);
   cursor: pointer;
+  display: flex;
+  gap: 0.375rem;
   list-style: none;
+  max-width: 100%;
+  min-height: 2rem;
+  padding-inline: 0.5rem;
+  width: fit-content;
 }
 
 .vitehub-overview__summary::-webkit-details-marker {
   display: none;
-}
-
-@media (min-width: 64rem) {
-  .vitehub-overview__summary {
-    display: none;
-  }
 }
 
 .vitehub-overview__chevron {
@@ -502,13 +466,7 @@ onBeforeUnmount(() => {
   transition: background-color 150ms ease, color 150ms ease;
 }
 
-@media (pointer: coarse) {
-  .vitehub-overview__add {
-    height: 2.75rem;
-  }
-}
-
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .vitehub-overview__summary:hover,
   .vitehub-overview__add:hover {
     background: var(--muted);
@@ -551,7 +509,7 @@ onBeforeUnmount(() => {
   cursor: default;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
   .vitehub-console__overview-row:is(button, a):not(:disabled):hover {
     background: var(--muted);
   }

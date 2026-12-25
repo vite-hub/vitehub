@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import { registrySourceStyles } from "./registry/source-styles.ts";
 import { defineConfig } from "vite-plus";
@@ -22,7 +21,10 @@ const parts = Object.fromEntries(["components", "composables", "headless", "play
     .map((file) => [`parts/${dir}/${file.slice(0, -3)}`, `src/${dir}/${file}`]),
 ));
 
-const vegaCanvasBrowser = fileURLToPath(new URL("vega-canvas.browser.js", import.meta.resolve("vega-canvas")));
+const shikiWithoutUnwasm: Record<string, string> = {
+  "shiki/core": "@shikijs/core",
+  "shiki/wasm": "@shikijs/engine-oniguruma/wasm-inlined",
+};
 
 function inlineStyles(fileUrl: URL, preserve: ReadonlySet<string> = new Set()): string {
   const css = readFileSync(fileUrl, "utf8");
@@ -43,11 +45,17 @@ function minifyCss(css: string, filename: string): string {
 export default defineConfig({
   pack: {
     ...packDefaults,
-    alias: { "vega-canvas": vegaCanvasBrowser },
     dts: { vue: true },
     plugins: [
       registrySourceStyles(),
       vue({ isProduction: true }),
+      {
+        name: "vitehub-ui-shiki-without-unwasm",
+        resolveId: {
+          order: "pre",
+          handler: (id: string) => (Object.hasOwn(shikiWithoutUnwasm, id) ? { id: shikiWithoutUnwasm[id]!, external: true } : undefined),
+        },
+      },
       {
         name: "vitehub-ui-styles",
         generateBundle() {
@@ -63,9 +71,8 @@ export default defineConfig({
     ],
     copy: [{ from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }],
     deps: {
-      alwaysBundle: [/@pierre\//, "@vite-hub/icons", "@vite-hub/runtime", "@vite-hub/blob/client", /^comark-/, "vega-canvas"],
+      alwaysBundle: [/@pierre\//, "@vite-hub/icons", "@vite-hub/runtime", "@vite-hub/blob/client", /^comark-/],
       neverBundle: [
-        "vega-loader",
         "#app",
         "@comark/vue",
         /^@comark\/vue\//,
@@ -88,12 +95,16 @@ export default defineConfig({
       index: "src/index.ts",
       headless: "src/headless.ts",
       diffs: "src/diffs.ts",
+      "diffs/core": "src/diffs-core.ts",
       "file-tree": "src/file-tree.ts",
+      "file-tree/core": "src/file-tree-core.ts",
       highlight: "src/highlight.ts",
+      "highlight/core": "src/highlight-core.ts",
       markdown: "src/markdown.ts",
       editor: "src/editor.ts",
       playground: "src/playground.ts",
       "primitive-rail": "src/primitive-rail.ts",
+      "editor-preview": "src/editor-preview.ts",
       "markdown-editor": "src/markdown-editor.ts",
       "message-parts": "src/message-parts.ts",
       motion: "src/motion.ts",

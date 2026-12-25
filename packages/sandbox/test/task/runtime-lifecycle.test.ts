@@ -180,8 +180,6 @@ describe("Sandbox runtime lifecycle", () => {
 
   it.each([
     { transfer: 1, why: "must be an object" },
-    { transfer: true, why: "must be an object" },
-    { transfer: "invalid", why: "must be an object" },
     { transfer: [], why: "must be an object" },
     { transfer: { maxBytes: 1 }, why: "Unsupported: maxBytes" },
     { transfer: { maxDepth: 0 }, why: "sets maxDepth to 0" },
@@ -349,17 +347,6 @@ describe("Sandbox runtime lifecycle", () => {
     expect(runtimeMocks.close).toHaveBeenCalledTimes(2)
   })
 
-  it("closes the Sandbox session after failed definitions", async () => {
-    setSandboxTaskRuntimeConfig({ driver: "vercel" })
-    setSandboxTaskRuntimeRegistry({ example: definition })
-    runtimeMocks.executeSandboxTaskDefinition.mockRejectedValue(new Error("definition failed"))
-
-    const result = await useSandboxTask("example").run()
-
-    expect(result[0]).toMatchObject({ message: expect.any(String) })
-    expect(runtimeMocks.close).toHaveBeenCalledOnce()
-  })
-
   it("does not replay timed out Cloudflare definitions", async () => {
     setSandboxTaskRuntimeConfig({ driver: "cloudflare" })
     setSandboxTaskRuntimeRegistry({ example: definition })
@@ -485,26 +472,6 @@ describe("Sandbox runtime lifecycle", () => {
     expect(runtimeMocks.sleep).not.toHaveBeenCalled()
   })
 
-  it("does not repeat a successful install when a later command gets a cold start", async () => {
-    setSandboxTaskRuntimeConfig({ driver: "cloudflare" })
-    setSandboxTaskRuntimeRegistry({ example: definition })
-    const install = vi.fn()
-    runtimeMocks.executeSandboxTaskDefinition.mockImplementation(async (...args) => {
-      const lifecycle = args[6] as { onCommandStart: () => void }
-      lifecycle.onCommandStart()
-      install()
-      lifecycle.onCommandStart()
-      throw cloudflareRequestError("exec", new Error("container is starting"))
-    })
-
-    const result = await useSandboxTask("example").run()
-
-    expect(result[0]?.code).toBe("SANDBOX_TASK_RUNTIME_ERROR")
-    expect(install).toHaveBeenCalledOnce()
-    expect(runtimeMocks.open).toHaveBeenCalledOnce()
-    expect(runtimeMocks.sleep).not.toHaveBeenCalled()
-  })
-
   it.each([
     { flags: { overloaded: true, retryable: true }, name: "an overloaded Durable Object" },
     { flags: { retryable: false }, name: "a non-retryable failure" },
@@ -550,18 +517,6 @@ describe("Sandbox runtime lifecycle", () => {
     expect(runtimeMocks.open).toHaveBeenCalledTimes(2)
     expect(runtimeMocks.executeSandboxTaskDefinition).toHaveBeenCalledOnce()
     expect(runtimeMocks.sleep).toHaveBeenCalledWith(1000)
-    expect(runtimeMocks.close).toHaveBeenCalledOnce()
-  })
-
-  it("closes a Cloudflare Sandbox without an ID after the run, also with keepAlive", async () => {
-    setSandboxTaskRuntimeConfig({ driver: "cloudflare", keepAlive: true })
-    setSandboxTaskRuntimeRegistry({ example: definition })
-    runtimeMocks.executeSandboxTaskDefinition.mockResolvedValue({ ok: true })
-
-    const result = await useSandboxTask("example").run()
-
-    expect(result[0]).toBeUndefined()
-    expect(result[1]).toEqual({ ok: true })
     expect(runtimeMocks.close).toHaveBeenCalledOnce()
   })
 

@@ -1,13 +1,14 @@
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
 import { build, stop } from "esbuild"
-import { afterAll, afterEach, expect, it, vi } from "vitest"
+import { afterAll, expect, it, vi } from "vitest"
 import { createWorld, setWorld } from "workflow/runtime"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { generateWorkflowProviderOutputs } from "../src/internal/vite-build.ts"
 import { vercelNativeRegistryKey } from "../src/runtime/delay.ts"
 import { hubWorkflow } from "../src/vite.ts"
@@ -16,19 +17,12 @@ import type { Plugin as EsbuildPlugin } from "esbuild"
 import type { WorkflowOptions } from "../src/types.ts"
 
 const packageDir = resolve(import.meta.dirname, "..")
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
 afterAll(async () => {
   await stop()
 })
 
 async function createApp(files: Record<string, string>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-vercel-nitro-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-workflow-vercel-nitro-", tmpdir())
   await writeFile(join(root, "package.json"), "{\"type\":\"module\"}\n")
   for (const [file, contents] of Object.entries(files)) {
     await mkdir(resolve(root, file, ".."), { recursive: true })

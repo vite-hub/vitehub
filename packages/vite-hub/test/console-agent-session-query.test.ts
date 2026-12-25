@@ -174,3 +174,25 @@ it("lists the MCP servers that the session ran without and links each one to rec
   }
   finally { wrapper.unmount() }
 })
+
+it("shows replay outcomes without rendering tool data", async () => {
+  localStorage.clear()
+  const timestamp = "2026-11-07T10:00:00.000Z"
+  const invocation = {
+    id: "run", createdAt: timestamp, updatedAt: timestamp, traceId: "trace", status: "completed",
+    observations: ["model", "blocked", "model"].map((kind, sequence) => ({
+      name: `agent.replay.${kind}`, sequence, timestamp, type: "lifecycle" as const, attributes: { input: "private input" },
+    })),
+  } satisfies AgentInvocationView
+  const wrapper = mount(Session, {
+    props: { loading: false, title: "Session", invocation },
+    global: { stubs: { AgentInvocation: true, UIcon: true } },
+  })
+  try {
+    await wrapper.get('[data-slot="agent-session-details"]').trigger("beforetoggle", { newState: "open" })
+    expect(wrapper.text()).toContain("Unsafe retries blocked")
+    expect(wrapper.text()).toMatch(/Model replies reused\s*2/)
+    expect(wrapper.text()).not.toContain("private input")
+  }
+  finally { wrapper.unmount() }
+})

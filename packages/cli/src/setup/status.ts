@@ -47,11 +47,6 @@ const addArgs: Record<SetupPackageManager, { dev: readonly string[], prod: reado
   yarn: { dev: ["add", "-D"], prod: ["add"] },
 }
 
-/** Quotes `value` for a POSIX shell when it needs quotes. */
-export function shellQuote(value: string): string {
-  return /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
-}
-
 /** The arguments of the `packageManager` command that installs `packages`, such as `["add", "-D", "drizzle-kit"]`. */
 export function installArgs(packageManager: SetupPackageManager, packages: readonly string[], dev: boolean): string[] {
   return [...addArgs[packageManager][dev ? "dev" : "prod"], ...packages]
@@ -68,6 +63,12 @@ export function formatInstallCommand(command: string, args: readonly string[]): 
   return [command, ...args].map(formatInstallArgument).join(" ")
 }
 
+/** The command that runs the app's own `vitehub` binary, such as `pnpm exec vitehub status`. A new user has no global `vitehub`. */
+export function vitehubCommand(packageManager: SetupPackageManager, args: string): string {
+  const runner = packageManager === "npm" ? "npx" : packageManager === "bun" ? "bunx" : `${packageManager} exec`
+  return `${runner} vitehub ${args}`
+}
+
 export function installCommand(packageManager: SetupPackageManager, prod: readonly string[], dev: readonly string[]): string | undefined {
   const commands = [
     ...(prod.length ? [formatInstallCommand(packageManager, installArgs(packageManager, prod, false))] : []),
@@ -76,9 +77,9 @@ export function installCommand(packageManager: SetupPackageManager, prod: readon
   return commands.length ? commands.join(" && ") : undefined
 }
 
-function parseOrUndefined(source: string) {
+function parseOrUndefined(source: string, typescript = true) {
   try {
-    return parse(source, { plugins: ["typescript"], sourceType: "module" }).program
+    return parse(source, { plugins: typescript ? ["typescript"] : [], sourceType: "module" }).program
   }
   catch {
     return undefined
@@ -135,9 +136,28 @@ export function setupDefinitionLocation(project: SetupProject, id: FeatureId) {
   return { root: id === "schedule" ? root : projectRoot, serverDirs: [join(projectRoot, "server")] }
 }
 
+function hasNamedExportsOnly(file: string): boolean {
+  const program = parseOrUndefined(readFileSync(file, "utf8"), /\.(?:c|m)?ts$/i.test(file))
+  if (!program) return false
+  let named = false
+  for (const statement of program.body) {
+    if (statement.type === "ExportDefaultDeclaration") return false
+    if (statement.type !== "ExportNamedDeclaration" || statement.exportKind === "type") continue
+    const declaration = statement.declaration
+    if (declaration && declaration.type !== "TSInterfaceDeclaration" && declaration.type !== "TSTypeAliasDeclaration") named = true
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ExportSpecifier" && specifier.exportKind === "type") continue
+      const name = specifier.exported
+      if ((name.type === "Identifier" ? name.name : name.value) === "default") return false
+      named = true
+    }
+  }
+  return named
+}
+
 export function setupDefinitionActivations(project: SetupProject, id: FeatureId): string[] | undefined {
   const location = setupDefinitionLocation(project, id)
-  if (location) return findDefinitionActivations(featureDiscovery(id), location.root, location.serverDirs)
+  if (location) return findDefinitionActivations(featureDiscovery(id), location.root, location.serverDirs, hasNamedExportsOnly)
 }
 
 function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: ReadonlySet<FeatureId> | undefined): Enabled {

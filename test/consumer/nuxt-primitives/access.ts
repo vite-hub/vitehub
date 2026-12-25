@@ -4,7 +4,10 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 
 import { commentsTables } from "../../../packages/comments/src/tables.ts"
+import { flagsTables } from "../../../packages/flags/src/database.ts"
 import { formsTables } from "../../../packages/forms/src/database.ts"
+import { quotasTables } from "../../../packages/quotas/src/database.ts"
+import { webPushTables } from "../../../packages/web-push/src/database.ts"
 import { webhooksTables } from "../../../packages/webhooks/src/database.ts"
 import { envDeclaration, expectJson, setServerEnv, withNitroReadiness, type PrimitiveRow } from "./row.ts"
 
@@ -173,6 +176,24 @@ export const access: PrimitiveRow[] = [
     },
   },
   {
+    id: "flags",
+    packages: ["@vite-hub/flags", "@vite-hub/database"],
+    files: {
+      "server/flags.ts": `
+        import { defineFlags } from "vite-hub/flags"
+
+        export default defineFlags({
+          newEditor: { default: true, public: true },
+          fastImport: { default: true },
+        })
+      `,
+      "server/databases/default/migrations/20261125000059_primitive_flags/migration.sql": migration(flagsTables),
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/_vitehub/flags"), { flags: { newEditor: true }, signedIn: false })
+    },
+  },
+  {
     id: "forms",
     packages: ["@vite-hub/forms", "@vite-hub/database"],
     dependencies: { valibot: "1.5.0" },
@@ -217,6 +238,30 @@ export const access: PrimitiveRow[] = [
       if (sent.status !== 201) throw new Error(`A valid submission answered ${sent.status}: ${sentBody.slice(0, 2000)}`)
       const { id } = JSON.parse(sentBody) as { id: string }
       await expectJson(await fetch(`/api/primitives/forms?id=${id}`), { data: { email: "ada@example.com", message }, form: "primitive-contact", status: "open" })
+    },
+  },
+  {
+    id: "web-push",
+    packages: ["@vite-hub/web-push", "@vite-hub/database"],
+    vitehub: () => ({ webPush: true }),
+    files: {
+      "server/api/primitives/web-push.post.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { webPush } from "vite-hub/web-push"
+
+        export default defineEventHandler(async (event) => {
+          const [keyError, publicKey] = await webPush.publicKey()
+          if (keyError) throw keyError
+          const [error, report] = await webPush.send({ to: { user: "nobody" }, title: "Hello" }, { event })
+          if (error) throw error
+          return { key: publicKey.length, report }
+        })
+      `,
+      "server/databases/default/migrations/20261125000300_primitive_web_push/migration.sql": migration(webPushTables),
+    },
+    prepare: context => setServerEnv(context, { VITEHUB_SECRET: rootSecret }),
+    async probe({ fetch }) {
+      await expectJson(await fetch("/api/primitives/web-push", { method: "POST" }), { key: 87, report: { sent: 0, gone: 0, failed: 0 } })
     },
   },
   {
@@ -338,6 +383,54 @@ export const access: PrimitiveRow[] = [
       const createdBody = await created.text()
       if (!created.ok) throw new Error(`Creating a thread answered ${created.status}: ${createdBody.slice(0, 2000)}`)
       await expectJson(await fetch(`/api/primitives/comments?page=${encodeURIComponent(page)}`), { threads: [{ author: "Ada", body, status: "open" }] })
+    },
+  },
+  {
+    id: "quotas",
+    packages: ["@vite-hub/quotas", "@vite-hub/database"],
+    files: {
+      "server/quotas.ts": `
+        import { defineQuotas } from "vite-hub/quotas"
+
+        export default defineQuotas({ meters: { publishes: { per: "month" } }, plans: { free: { publishes: 10 } }, plan: () => "free" })
+      `,
+      "server/api/primitives/quotas.get.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { quotas } from "vite-hub/quotas"
+
+        export default defineEventHandler(async () => {
+          const [error, state] = await quotas.read("reader")
+          if (error) throw error
+          return { remaining: state.meters.publishes.remaining }
+        })
+      `,
+      "server/databases/default/migrations/20261125000600_primitive_quotas/migration.sql": migration(quotasTables),
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/api/primitives/quotas"), { remaining: 10 })
+    },
+  },
+  {
+    id: "search",
+    packages: ["@vite-hub/search", "@vite-hub/database"],
+    files: {
+      "server/search/posts.ts": `
+        import { defineSearch } from "vite-hub/search"
+
+        export default defineSearch({ fields: ["title"], rows: async () => [] })
+      `,
+      "server/api/primitives/search.get.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { useSearch } from "vite-hub/search"
+
+        export default defineEventHandler(() => {
+          const index = useSearch("posts")
+          return { name: index.name, fields: index.fields }
+        })
+      `,
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/api/primitives/search"), { name: "posts", fields: ["title"] })
     },
   },
 ]

@@ -53,11 +53,24 @@ it("does not continue when Stop fails", async () => {
   expect(await ai.calls()).toHaveLength(1)
 })
 
-it("limits consecutive continuations", async () => {
+it.each([false, true])("limits consecutive continuations and preserves usage with final channel selection %s", async (finalChannel) => {
   plugin = await hookedPlugin({ Stop: `print({ decision: "continue", reason: "Check the units." })` })
-  const [error, result] = await runAgent(hookedAgent(plugin.root).agent, { prompt: "Weather?" })
+  const { agent, finished } = hookedAgent(plugin.root, {}, undefined, finalChannel)
+  const [error, result] = await runAgent(agent, { prompt: "Weather?" })
   expect(error).toBeUndefined()
   expect(result?.text).toBe("It is 20 C.")
   expect(await ai.calls()).toHaveLength(5)
+  expect(result?.usageRecord?.calls).toHaveLength(5)
+  expect(finished.mock.calls[0]?.[0]?.calls).toHaveLength(5)
   expect(await plugin.inputs("Stop")).toHaveLength(5)
+})
+
+it("keeps the original and reminder continuations through channel selection", async () => {
+  plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Check the units." })` })
+  const { agent, finished } = hookedAgent(plugin.root, {}, undefined, true, true)
+  const [error, result] = await runAgent(agent, { prompt: "Weather?" })
+  expect(error).toBeUndefined()
+  expect(await ai.calls()).toHaveLength(4)
+  expect(result?.usageRecord?.calls).toHaveLength(4)
+  expect(finished.mock.calls[0]?.[0]?.calls).toHaveLength(4)
 })

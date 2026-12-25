@@ -11,7 +11,8 @@ it("reads dotted Drizzle keys literally for values and SQL NULL (#6937)", () => 
     const key = `contact.${suffix}`
     const wrapper = mount(Grid, {
       props: {
-        columns: [{ key, name: "email" }],
+        cellMenu: () => [],
+        columns: [{ key, name: "email", primary: false, type: "text" }],
         rows: [{ [key]: "ada@example.com" }, { [key]: null }],
         direction: "asc", emptyText: "", loading: false, numericColumns: new Set<string>(), sort: "",
       },

@@ -368,7 +368,7 @@ Install only the provider packages your app uses.
 
 ```sh
 pnpm add @openai/codex@0.169.0
-pnpm add @anthropic-ai/claude-agent-sdk@0.3.321
+pnpm add @anthropic-ai/claude-agent-sdk@0.3.326
 ```
 
 This section covers Codex and Claude Code, which support every provider option below. For Gemini CLI, Antigravity, OpenCode, Pi, Kimi Code, Cursor, and other CLIs, see [Harness Drivers](#harness-drivers).
@@ -700,6 +700,32 @@ After preparing the pull request checkout, Workspace, or `cwd`, ViteHub reads th
 
 When `toolchain` is set, `status()` does not mark `node`, `npm`, `npx`, `pnpm`, `pnpx`, `yarn`, or `yarnpkg` as missing because the toolchain installs only after checkout preparation. Inside a Sandbox, use `sandbox.toolchain` instead because `driver.toolchain` fails with `AGENT_R0972`.
 
+### Fall back to another Driver
+
+`fallbackDriver(drivers, options?)` returns one Driver for a list of provider Drivers. Each Invocation runs on the first Driver. When that Driver fails before it produced any output or tool call, the Invocation runs on the next one:
+
+```ts [server/agents/support/agent.ts]
+import { claudeCodeDriver, codexDriver, defineAgent, fallbackDriver } from 'vite-hub/agent'
+import { anthropic } from 'vite-hub/gateways'
+
+export default defineAgent({
+  driver: fallbackDriver([
+    codexDriver({ model: 'gpt-6.3' }),
+    claudeCodeDriver({ gateway: anthropic(), model: 'claude-opus-5-5' }),
+  ], {
+    onFallback: ({ error, from, to }) => console.warn(`No answer from ${from.kind}. Running ${to.kind}.`, error),
+  }),
+})
+```
+
+- The error of the last Driver surfaces. `onFallback` gets each earlier error.
+- A Driver that already started the work does not hand the Invocation to the next Driver, because its work would run twice. Text, reasoning, a tool call, an approval, a question to the user, a plan, a file change, or steered input counts as started.
+- An Invocation that the caller aborted or that reached its `timeout` does not run again. The `timeout` covers all the Drivers together.
+- The Drivers can use different providers, gateways, and models. Each Driver keeps its own options, such as `env` and `permissions`.
+- A Driver after the first one that sets no `instructions` uses the instructions of the first Driver. These include the colocated instructions and the ones a Channel adds.
+- Only the first Driver keeps a provider session between turns. A later Driver starts a new session with the whole thread each time it runs.
+- `capacity`, `output`, and provider inspection come from the first Driver.
+
 ### Provider options
 
 ViteHub translates provider output into normalized Invocation events covering text, reasoning, native and Capability tools, approvals, provider questions, usage, warnings, errors, and final state.
@@ -709,12 +735,12 @@ ViteHub translates provider output into normalized Invocation events covering te
 | `credentialProfile` | Codex only. Persistent Home name at `.vitehub/data/codex/<credentialProfile>`. Requires `credentials`. |
 | `isolated` | Codex only. Defaults to `false`. Gives each Invocation an empty `HOME` and Codex Home and disables plugins, apps, browser use, computer use, image generation, and bundled Skills. See [Run Codex in isolation for evals](#run-codex-in-isolation-for-evals). |
 | `credentials` | Codex only. `auth.json` string, sealed Server Env value, or per-Invocation resolver. Inspection reports only whether it is set. |
-| `reasoningEffort` | Codex only. Model-supported effort such as `"low"`, `"high"`, or `"xhigh"`. Requires `model`. |
+| `reasoningEffort` | Codex and Claude Code. For Codex, an effort that the model supports, such as `"low"`, `"high"`, or `"xhigh"`. Requires `model`. For Claude Code, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"max"`. It overrides `--effort` in `providerSettings.launchArgs`. |
 | `reasoningSummary` | Codex only. `"auto"`, `"concise"`, `"detailed"`, or `"none"`. Requires `model`. |
 | `workspaceWrite` | Codex only. `{ network?, packageCaches? }`, both `false` by default, active under `"allow-edits"` or `"allow-edits-unattended"`. `network: true` enables network access in Codex's `workspace-write` sandbox. `packageCaches: true` allows writes to package manager stores and caches (`npm_config_store_dir`, `npm_config_cache_dir`, `~/.local/share/pnpm`, `~/.cache/pnpm`, `~/.cache/node/corepack`, `~/.npm`). |
 | `model` | Optional provider model ID. |
 | `env` | Static values or a per-Invocation resolver called once. Without it, the provider receives only host paths, locale, and user-directory variables, not app secrets. `TMPDIR`, `TMP`, and `TEMP` point to the [Invocation temporary directory](#temporary-files) unless overridden. |
-| `execution.attachments.maxBytes` | Positive image attachment budget per Invocation. Defaults to 25 MiB across inline and lazy images. |
+| `execution.attachments.maxBytes` | Positive attachment budget per Invocation. Defaults to 25 MiB across inline and lazy images and PDF files. |
 | `instructions` | Appended to colocated instructions. |
 | `launch` | Provider command wrapper or per-Invocation resolver receiving executable, working directory, environment, and abort signal. |
 | `cwd` | Existing directory or per-Invocation resolver with no Workspace session, write-back, or cleanup. See [Run in an existing directory](#run-in-an-existing-directory). |
@@ -736,7 +762,7 @@ Provider Drivers fail explicitly with model-specific Provider Tool contributions
 | ID | Driver | CLI | Install | Gateway route | Variables set with gateway or credentials | Live turn tested |
 | --- | --- | --- | --- | --- | --- | --- |
 | `codex` | `codexDriver()` | `codex` | `pnpm add @openai/codex@0.169.0` | `codex` (OpenAI Responses) | `VITEHUB_CODEX_LAUNCH_ARGS`, `VITEHUB_GATEWAY_API_KEY`, `VITEHUB_GATEWAY_HEADER_<n>`, `CODEX_HOME` | Yes |
-| `claude-code` | `claudeCodeDriver()` | `claude` | `pnpm add @anthropic-ai/claude-agent-sdk@0.3.321` | `claude-code` (Anthropic Messages) | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS` | Yes |
+| `claude-code` | `claudeCodeDriver()` | `claude` | `pnpm add @anthropic-ai/claude-agent-sdk@0.3.326` | `claude-code` (Anthropic Messages) | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_API_KEY`, `ANTHROPIC_CUSTOM_HEADERS` | Yes |
 | `gemini` | `geminiDriver()` | `gemini` over ACP | ACP registry or `npm install -g @google/gemini-cli` | `gemini` (Gemini API) | `GEMINI_CLI_HOME`, `GEMINI_API_KEY`, `GEMINI_API_KEY_AUTH_MECHANISM`, `GOOGLE_GEMINI_BASE_URL`, `GEMINI_CLI_CUSTOM_HEADERS` | Yes, `gemini-3.8-flash-high` through CLIProxyAPI |
 | `antigravity` | `antigravityDriver()` | `agy` | Antigravity CLI with Google sign-in or `google()` | `gemini` (Gemini API) | `GEMINI_API_KEY`, `HOME` (`USERPROFILE` on Windows), `GOOGLE_GEMINI_BASE_URL` | Recorded fixture |
 | `opencode` | `opencodeDriver()` | `opencode` | `npm install -g opencode-ai` | `openai-compatible` (Chat Completions) | `OPENCODE_CONFIG_CONTENT`, `VITEHUB_GATEWAY_API_KEY`, `VITEHUB_GATEWAY_HEADER_<n>` | Yes, `claude-haiku-5-5` through CLIProxyAPI |
@@ -754,7 +780,7 @@ Harnesses other than Codex and Claude Code share these limits.
 
 - Require `permissions: 'allow-all'` because ViteHub cannot enforce approvals inside them. Other values fail with `AGENT_R0470`. Set this only when you trust the harness to run native actions without approval.
 - Cannot run in a [Sandbox](#run-a-provider-driver-in-a-sandbox). Setting `sandbox` fails with `AGENT_R0955`.
-- Reject Codex-only options (`credentials`, `credentialProfile`, `isolated`, `reasoningEffort`, `reasoningSummary`, `workspaceWrite`) with `AGENT_R0477`.
+- Reject `reasoningEffort` and the Codex-only options (`credentials`, `credentialProfile`, `isolated`, `reasoningSummary`, `workspaceWrite`) with `AGENT_R0477`.
 - Only [Gemini CLI](#gemini-cli), [Antigravity](#antigravity), and [Kimi Code](#kimi-code) receive Agent-owned Skills in a private Home when configured with a gateway. For other harnesses, place Skills in their native Skills directory to avoid `AGENT_SKILL_DELIVERY_UNSUPPORTED`.
 - Only Codex runs on the [AI emulator](#run-on-the-ai-emulator). Setting `VITEHUB_MODELS=emulate` on other harnesses fails with `AGENT_MODELS_EMULATE_CLAUDE_CODE_UNSUPPORTED`.
 - Self-hosted builds bundle only the Codex and Claude Code packages. Install other CLIs on the host, or let ACP agents (Gemini CLI, Kimi Code, `acpDriver()`) install from the ACP registry. Use `providerSettings.binaryPath` to point to an installed binary.
@@ -775,7 +801,7 @@ export default defineAgent({
 
 ### Claude Code
 
-`claudeCodeDriver()` supports every provider option on this page except the Codex-only options. It reads `.claude/skills` and `CLAUDE.md`.
+`claudeCodeDriver()` supports every provider option on this page except the Codex-only options. It reads `.claude/skills` and `CLAUDE.md`. A user message can have a PDF attachment, which Claude reads as a document. The other provider Drivers accept images only.
 
 ```ts [server/agents/review/agent.ts]
 import { claudeCodeDriver, defineAgent } from 'vite-hub/agent'

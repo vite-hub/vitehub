@@ -84,10 +84,6 @@ Call `content.preview.run(event, callback)` yourself only for requests outside N
 
 A preview frame renders a document's page through your routes with the on-screen fields and body, before anything saves. The side preview in the Content page of the Console uses it. The collection needs a `url` on the app origin, such as `documents({ url: '/blog/:id' })`.
 
-```ts [server/content.ts] fragment
-posts: documents({ path: 'posts/**/*.md', url: '/blog/:id', fields: { title: z.string() } }),
-```
-
 A frame form must come from the origin of the page or from the origin of the Console that your app links to: `vitehub({ console: { url } })`, `VITEHUB_CONSOLE_URL`, or the hosted Console. So a Console on another origin can post the form. To change the trusted origins, pass `trustedFrameOrigins` to `defineContentPreviewPlugin()`: a list of origins, or a function that returns one. An empty list trusts only the page origin. The form still needs a valid frame token. The answer to a trusted origin gets `Content-Security-Policy: frame-ancestors 'self' <origin>`, unless the page sets its own `frame-ancestors` policy or `X-Frame-Options`.
 
 ```ts [server/routes/blog/[...id].get.ts] fragment
@@ -117,6 +113,8 @@ A same-origin redirect, such as a locale, canonical, or sign-in redirect, keeps 
 - Same origin means the scheme, host, and port of the frame URL, from the `Host` header and the protocol above. `X-Forwarded-Host` does not count. A cross-origin redirect, a sixth redirect, or an invalid `Location` gets a private error page before the browser can post the form there. Its `<meta name="vitehub-content-preview-error">` (`contentPreviewErrorName`) holds the message.
 - The page sees a `GET`, and the frame address has the parameter. A client router that reads the query sees `vitehub-content-preview`. A redirect from a page script or `<meta http-equiv="refresh">` loads the next page with a `GET` without the form, so it reads `published`.
 - Each request in the chain has the `Referer` and `Origin` of the page that posted the form, as browsers send for redirects. A Content Security Policy of that page whose `form-action` does not allow the site origin blocks the form and its redirects.
+
+A frame render marks each rendered body block with `data-source-path`, its position in the Markdown source, such as `2` for the third block or `2.1` for the second item of a list. The Console uses it to link the body editor and the page, in both directions. Published pages and cookie previews have no marks. Your renderer must pass element attributes through, as `@comark/vue` and `renderContentHtml()` do. A page that drops them still works: the Console finds blocks by their text.
 
 Pages must allow a frame from their own origin: `frame-ancestors 'self'` or none, and no `X-Frame-Options: DENY`. Data the page fetches from the browser after load has no frame scope. It reads `published`, or `draft` with a preview cookie.
 
@@ -175,13 +173,7 @@ Limits:
 
 ## Signing key
 
-Content signs preview tokens with HMAC-SHA256 and `VITEHUB_CONTENT_KEY`: 32 random bytes as base64 or hex.
-
-```sh
-export VITEHUB_CONTENT_KEY="$(openssl rand -base64 32)"
-```
-
-Content reads it from the process environment, then the Cloudflare Worker environment. Every instance needs the same key.
+Content signs preview tokens with HMAC-SHA256 and `VITEHUB_CONTENT_KEY`: 32 random bytes as base64 or hex (for example, `export VITEHUB_CONTENT_KEY="$(openssl rand -base64 32)"`). Content reads it from the process environment, then the Cloudflare Worker environment. Every instance needs the same key.
 
 | Situation | Behavior |
 | --- | --- |

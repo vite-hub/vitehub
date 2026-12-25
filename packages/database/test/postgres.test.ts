@@ -1,6 +1,5 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { clearActiveCloudflareEnv, runWithActiveCloudflareEnv, setActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
@@ -8,13 +7,18 @@ import { defineRelations } from "drizzle-orm"
 import { pgTable, serial, text } from "drizzle-orm/pg-core"
 
 import { defineDatabase } from "../src/definition.ts"
+import { databaseDeploymentEnv } from "../src/deployment-env.ts"
 import { resolveDBViteConfig } from "../src/config.ts"
 import { inspectDatabaseDefinitions } from "../src/inspect.ts"
 import { mergeCloudflareHyperdriveBindings, resolveCloudflareD1Bindings, resolveCloudflareHyperdriveBindings } from "../src/internal/cloudflare.ts"
+import { resolvePostgresTarget } from "../src/internal/migration-plan.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
 import { supportsHostedDatabaseRuntime, writeHostedDatabaseRuntimeModules } from "../src/internal/vite-build.ts"
 import { hubDatabase } from "../src/vite.ts"
 import { createAgentDatabase } from "../src/runtime/agent.ts"
+import { createPostgresDatabase } from "../src/runtime/postgres.ts"
+import { postgresConnectionUrl, readPostgresConnectionUrl } from "../src/runtime/postgres-connection.ts"
+import { tempDir, vitestTmpDir, writeProjectFile } from "./support/temp.ts"
 
 const driver = vi.hoisted(() => ({
   clients: [] as Array<{ args: unknown[], end: ReturnType<typeof vi.fn>, options: Record<string, unknown>, url: string | undefined }>,
@@ -44,25 +48,11 @@ const notes = pgTable("notes", {
   title: text("title").notNull(),
 })
 
-const tempDirs: string[] = []
-
-async function createTempProject() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-postgres-"))
-  tempDirs.push(rootDir)
-  return rootDir
-}
-
-async function createLoadableProject() {
-  await mkdir(join(import.meta.dirname, "../../../.vitest-tmp"), { recursive: true })
-  const rootDir = await mkdtemp(join(import.meta.dirname, "../../../.vitest-tmp/postgres-"))
-  tempDirs.push(rootDir)
-  return rootDir
-}
+const createTempProject = () => tempDir("vitehub-db-postgres-")
+const createLoadableProject = () => tempDir("postgres-", vitestTmpDir)
 
 async function writePostgresDefinition(rootDir: string, path: string, lines: string[]) {
-  const file = join(rootDir, path)
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, [
+  return await writeProjectFile(join(rootDir, path), [
     "import { defineDatabase } from '@vite-hub/database'",
     "import { pgTable, text } from 'drizzle-orm/pg-core'",
     "const notes = pgTable('notes', { title: text('title') })",
@@ -70,17 +60,28 @@ async function writePostgresDefinition(rootDir: string, path: string, lines: str
     ...lines,
     "  schema: { notes },",
     "})",
-    "",
-  ].join("\n"))
-  return file
+  ])
+}
+
+async function generatePostgresConfig(lines: string[], path = "server/databases/default.ts") {
+  const rootDir = await createLoadableProject()
+  await writePostgresDefinition(rootDir, path, ["  dialect: 'postgresql',", ...lines])
+  const config = resolveDBViteConfig(undefined, rootDir)!
+  await writeGeneratedDatabaseArtifacts(config)
+  const drizzleConfig = await readFile(config.generatedDrizzleConfigFile, "utf8")
+  return { config, drizzleConfig, rootDir }
+}
+
+async function loadViteDatabasesModule(rootDir: string) {
+  const plugin = hubDatabase()
+  await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: rootDir })
+  const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
+  const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
+  return await load((await resolveId("#vitehub/database/databases"))!)
 }
 
 function clientOf(db: object) {
   return Reflect.get(db, "$client")
-}
-
-async function loadPostgresRuntime() {
-  return await import("../src/runtime/postgres.ts")
 }
 
 beforeEach(() => {
@@ -88,12 +89,65 @@ beforeEach(() => {
   clearActiveCloudflareEnv()
 })
 
-afterEach(async () => {
+afterEach(() => {
   clearActiveCloudflareEnv()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
 })
 
 describe("Postgres Database Definitions", () => {
+  it("declares the Supabase secret for implicit and file-based Databases", async () => {
+    const root = await createTempProject()
+    const options = { dialect: "postgresql", driver: "supabase" } as const
+    const implicit = resolveDBViteConfig(options, root)!
+    await writePostgresDefinition(root, "server/databases/default.ts", ["  dialect: 'postgresql', driver: 'supabase',"])
+    for (const config of [implicit, resolveDBViteConfig(undefined, root)!]) {
+      expect(config.databases.default).toMatchObject(options)
+      expect(databaseDeploymentEnv(config, { host: "vercel" })).toEqual([
+        { hasDefault: false, names: ["SUPABASE_DB_URL"], owners: ["database"], required: true, secret: true },
+      ])
+    }
+  })
+
+  it("only migrates the configured Supabase database", async () => {
+    const projectRoot = await createLoadableProject()
+    await writePostgresDefinition(projectRoot, "server/databases/default.ts", [
+      "  dialect: 'postgresql', driver: 'supabase', connection: { url: process.env.ACCOUNTS_URL },",
+    ])
+    const config = resolveDBViteConfig(undefined, projectRoot)!
+    const database = config.databases.default!
+    const env = { PGHOST: "localhost", SUPABASE_DB_URL: "postgresql://other/db" }
+    expect(() => resolvePostgresTarget(database, { env, projectRoot })).toThrow("ACCOUNTS_URL")
+    const url = "postgresql://accounts/db"
+    expect(resolvePostgresTarget(database, { env: { ...env, ACCOUNTS_URL: url }, projectRoot })).toEqual({ kind: "postgres", url })
+    await writeGeneratedDatabaseArtifacts(config)
+    const kit = await readFile(config.generatedDrizzleConfigFile, "utf8")
+    expect(kit).toContain('process.env["ACCOUNTS_URL"]')
+    expect(kit).not.toMatch(/PGHOST|pglite|SUPABASE_DB_URL/)
+  })
+
+  it("does not use an unrelated PGHOST for a missing Supabase connection", () => {
+    vi.stubEnv("SUPABASE_DB_URL", undefined)
+    vi.stubEnv("PGHOST", "localhost")
+    const definition = defineDatabase({ dialect: "postgresql", driver: "supabase", schema: { notes } })
+    const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
+    expect(() => clientOf(db)).toThrow("SUPABASE_DB_URL")
+  })
+
+  it.each([
+    ["aws-0-eu-west-1.pooler.supabase.com:6543", false],
+    ["db.myproject.supabase.co:6543", false],
+    ["aws-0-eu-west-1.pooler.supabase.com:5432", undefined],
+    ["other.example:6543", undefined],
+  ])("configures prepared statements for %s", (host, prepare) => {
+    const url = `postgresql://postgres:password@${host}/postgres?sslmode=require`
+    vi.stubEnv("SUPABASE_DB_URL", url)
+    const definition = defineDatabase({ dialect: "postgresql", driver: "supabase", connection: { max: 2 }, schema: { notes } })
+    clientOf(createPostgresDatabase(definition, { binding: "HYPERDRIVE" }))
+    expect(driver.clients[0]).toMatchObject({ url, options: { max: 2 } })
+    expect(driver.clients[0]!.options.prepare).toBe(prepare)
+  })
+
   it("returns a plain Postgres Definition", () => {
     const definition = defineDatabase({
       cloudflare: { hyperdriveId: "hyperdrive-id" },
@@ -205,85 +259,48 @@ describe("Postgres build configuration", () => {
     expect(() => resolveCloudflareHyperdriveBindings(config)).toThrow(expect.objectContaining({ code: "DATABASE_BINDING_CONFLICT" }))
   })
 
-  it("requires a literal dialect", async () => {
+  it.each([
+    ["dialect", ["  dialect: process.env.DATABASE_DIALECT,"], "DATABASE_INVALID_DIALECT"],
+    ["migrationsSchema", ["  dialect: 'postgresql',", "  migrationsSchema: process.env.SCHEMA,"], "DATABASE_INVALID_MIGRATIONS_SCHEMA"],
+    ["driver", ["  dialect: 'postgresql',", "  driver: process.env.DATABASE_DRIVER,"], "DATABASE_INVALID_DRIVER"],
+  ])("requires a literal `%s`", async (_field, lines, code) => {
     const rootDir = await createTempProject()
-    await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: process.env.DATABASE_DIALECT,"])
-
-    expect(() => resolveDBViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "DATABASE_INVALID_DIALECT" }))
+    await writePostgresDefinition(rootDir, "server/databases/default.ts", lines)
+    expect(() => resolveDBViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code }))
   })
 
   it("generates a postgresql Drizzle Kit config and a typed registry", async () => {
-    const rootDir = await createLoadableProject()
-    await writePostgresDefinition(rootDir, "server/databases/default.ts", [
-      "  dialect: 'postgresql',",
-      "  connection: { url: process.env.DATABASE_URL },",
-    ])
-    const config = resolveDBViteConfig(undefined, rootDir)!
+    const { config, drizzleConfig, rootDir } = await generatePostgresConfig(["  connection: { url: process.env.DATABASE_URL },"])
 
-    await writeGeneratedDatabaseArtifacts(config)
-
-    const drizzleConfig = await readFile(config.generatedDrizzleConfigFile, "utf8")
     expect(drizzleConfig).toContain("dialect: \"postgresql\"")
     expect(drizzleConfig).toContain("const url = (process.env[\"DATABASE_URL\"])?.trim()\n")
     expect(drizzleConfig).toContain("  ...(url ? { dbCredentials: { url } } : postgresEnv ? { dbCredentials: { host: process.env[\"PGHOST\"], database: process.env[\"PGDATABASE\"] } } : { driver: \"pglite\", dbCredentials: { url: \".vitehub/data/database/pglite\" } }),\n")
     expect(drizzleConfig).toContain("out: \"server/databases/default/migrations\"")
     await expect(readFile(config.generatedSchemaFilesByDatabase.default!, "utf8")).resolves.toContain("export { table_0 as notes }")
-    const types = await readFile(join(rootDir, ".vitehub/types/database.d.ts"), "utf8")
-    expect(types).toContain("dialect: \"postgresql\"")
+    expect(await readFile(join(rootDir, ".vitehub/types/database.d.ts"), "utf8")).toContain("dialect: \"postgresql\"")
   })
 
   it.each([
     [undefined, "import(\"postgres\").Sql"],
+    ["supabase", "import(\"postgres\").Sql"],
     ["postgres-js", "import(\"postgres\").Sql"],
     ["node-postgres", "import(\"pg\").Pool"],
     ["pglite", "import(\"@electric-sql/pglite\").PGlite"],
   ])("types `db.$client` for the %s driver in the generated registry", async (driver, client) => {
-    const rootDir = await createLoadableProject()
-    await writePostgresDefinition(rootDir, "server/databases/default.ts", [
-      "  dialect: 'postgresql',",
-      ...(driver ? [`  driver: '${driver}',`] : []),
-    ])
-    const config = resolveDBViteConfig(undefined, rootDir)!
-
-    await writeGeneratedDatabaseArtifacts(config)
-
-    const types = await readFile(join(rootDir, ".vitehub/types/database.d.ts"), "utf8")
-    expect(types).toContain(`      client: ${client}\n      dialect: "postgresql"\n`)
+    const { rootDir } = await generatePostgresConfig(driver ? [`  driver: '${driver}',`] : [])
+    expect(await readFile(join(rootDir, ".vitehub/types/database.d.ts"), "utf8")).toContain(`      client: ${client}\n      dialect: "postgresql"\n`)
   })
 
-  it("gives Drizzle Kit the PG* environment variables, else the PGlite folder, when a Postgres Definition has no URL", async () => {
-    const rootDir = await createLoadableProject()
-    await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',"])
-    const config = resolveDBViteConfig(undefined, rootDir)!
-
-    await writeGeneratedDatabaseArtifacts(config)
-
-    const drizzleConfig = await readFile(config.generatedDrizzleConfigFile, "utf8")
-    expect(drizzleConfig).toContain("  ...(postgresEnv ? { dbCredentials: { host: process.env[\"PGHOST\"], database: process.env[\"PGDATABASE\"] } } : { driver: \"pglite\", dbCredentials: { url: \".vitehub/data/database/pglite\" } }),\n")
-  })
-
-  it("gives Drizzle Kit the PG* environment variables, else the PGlite folder, for an empty literal URL", async () => {
-    const rootDir = await createLoadableProject()
-    await writePostgresDefinition(rootDir, "server/databases/default.ts", [
-      "  dialect: 'postgresql',",
-      "  connection: { url: '   ' },",
-    ])
-    const config = resolveDBViteConfig(undefined, rootDir)!
-
-    await writeGeneratedDatabaseArtifacts(config)
-
-    const drizzleConfig = await readFile(config.generatedDrizzleConfigFile, "utf8")
+  it.each([
+    ["when a Postgres Definition has no URL", []],
+    ["for an empty literal URL", ["  connection: { url: '   ' },"]],
+  ])("gives Drizzle Kit the PG* environment variables, else the PGlite folder, %s", async (_label, lines) => {
+    const { drizzleConfig } = await generatePostgresConfig(lines)
     expect(drizzleConfig).toContain("  ...(postgresEnv ? { dbCredentials: { host: process.env[\"PGHOST\"], database: process.env[\"PGDATABASE\"] } } : { driver: \"pglite\", dbCredentials: { url: \".vitehub/data/database/pglite\" } }),\n")
   })
 
   it.each(["postgres-js", "drizzle-postgres", "node-postgres"])("gives Drizzle Kit no PGlite folder for `driver: \"%s\"`, and inspection names the server", async (driver) => {
-    const rootDir = await createLoadableProject()
-    await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',", `  driver: '${driver}',`])
-    const config = resolveDBViteConfig(undefined, rootDir)!
-
-    await writeGeneratedDatabaseArtifacts(config)
-
-    const drizzleConfig = await readFile(config.generatedDrizzleConfigFile, "utf8")
+    const { drizzleConfig, rootDir } = await generatePostgresConfig([`  driver: '${driver}',`])
     expect(drizzleConfig).toContain("  ...(postgresEnv ? { dbCredentials: { host: process.env[\"PGHOST\"], database: process.env[\"PGDATABASE\"] } } : {}),")
     expect((await inspectDatabaseDefinitions({ projectRoot: rootDir, rootDir }))[0]?.fields).toContainEqual({
       label: "Development",
@@ -292,56 +309,25 @@ describe("Postgres build configuration", () => {
   })
 
   it("gives Drizzle Kit the PGlite folder for `driver: \"pglite\"`, even with a URL", async () => {
-    const rootDir = await createLoadableProject()
-    await writePostgresDefinition(rootDir, "server/databases/reports.ts", [
-      "  name: 'reports',",
-      "  dialect: 'postgresql',",
-      "  driver: 'pglite',",
-      "  connection: { url: process.env.DATABASE_URL },",
-    ])
-    const config = resolveDBViteConfig(undefined, rootDir)!
-
-    await writeGeneratedDatabaseArtifacts(config)
-
-    const drizzleConfig = await readFile(config.generatedDrizzleConfigFile, "utf8")
+    const { drizzleConfig } = await generatePostgresConfig(
+      ["  name: 'reports',", "  driver: 'pglite',", "  connection: { url: process.env.DATABASE_URL },"],
+      "server/databases/reports.ts",
+    )
     expect(drizzleConfig).toContain("  ...{ driver: \"pglite\", dbCredentials: { url: \".vitehub/data/database/reports.pglite\" } },\n")
     expect(drizzleConfig).not.toContain("DATABASE_URL")
   })
 
   it("gives Drizzle Kit the `migrationsSchema` of the Definition", async () => {
-    const rootDir = await createLoadableProject()
-    await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',", "  migrationsSchema: 'app',"])
-    const config = resolveDBViteConfig(undefined, rootDir)!
-
-    await writeGeneratedDatabaseArtifacts(config)
-
+    const { config, drizzleConfig } = await generatePostgresConfig(["  migrationsSchema: 'app',"])
     expect(config.databases.default).toMatchObject({ migrationsSchema: "app" })
-    expect(await readFile(config.generatedDrizzleConfigFile, "utf8")).toContain("  migrations: { schema: \"app\" },\n")
-  })
-
-  it("requires a literal `migrationsSchema`", async () => {
-    const rootDir = await createTempProject()
-    await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',", "  migrationsSchema: process.env.SCHEMA,"])
-
-    expect(() => resolveDBViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "DATABASE_INVALID_MIGRATIONS_SCHEMA" }))
-  })
-
-  it("requires a literal `driver`", async () => {
-    const rootDir = await createTempProject()
-    await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',", "  driver: process.env.DATABASE_DRIVER,"])
-
-    expect(() => resolveDBViteConfig(undefined, rootDir)).toThrow(expect.objectContaining({ code: "DATABASE_INVALID_DRIVER" }))
+    expect(drizzleConfig).toContain("  migrations: { schema: \"app\" },\n")
   })
 
   it("keeps the libSQL runtime out of the Vite databases module of a Postgres-only app", async () => {
     const rootDir = await createLoadableProject()
     await writePostgresDefinition(rootDir, "server/databases/default.ts", ["  dialect: 'postgresql',"])
-    const plugin = hubDatabase()
-    await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: rootDir })
-    const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
 
-    const code = await load((await resolveId("#vitehub/database/databases"))!)
+    const code = await loadViteDatabasesModule(rootDir)
     expect(code).toContain("runtime/postgres")
     expect(code).toContain("db: createPostgresDatabase({ ...definition_0, relations: relations_0, schema: schema_0 },")
     expect(code).not.toContain("runtime/hosted")
@@ -390,11 +376,7 @@ describe("Postgres build configuration", () => {
       expect(code).toContain("db: createNodePostgresDatabase({ ...definition_0, relations: relations_0, schema: schema_0 },")
     }
 
-    const plugin = hubDatabase()
-    await (plugin.configResolved as (config: unknown) => Promise<void>)({ root: rootDir })
-    const resolveId = (plugin.resolveId as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    const load = (plugin.load as { handler: (id: string) => string | undefined | Promise<string | undefined> }).handler
-    const code = await load((await resolveId("#vitehub/database/databases"))!)
+    const code = await loadViteDatabasesModule(rootDir)
     expect(code).toContain("runtime/node-postgres")
     expect(code).not.toMatch(/runtime\/postgres\.(?:js|ts)/)
 
@@ -474,9 +456,7 @@ describe("Postgres runtime", () => {
     schema: { notes },
   }
 
-  it("tells another package its connection URL without opening a client", async () => {
-    const { createPostgresDatabase } = await loadPostgresRuntime()
-    const { postgresConnectionUrl } = await import("../src/runtime/postgres-connection.ts")
+  it("tells another package its connection URL without opening a client", () => {
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE", url: "postgres://fallback/app" })
     const read = Reflect.get(db, postgresConnectionUrl) as () => string | undefined
 
@@ -485,9 +465,7 @@ describe("Postgres runtime", () => {
     expect(Reflect.get(createPostgresDatabase(definition, { binding: "HYPERDRIVE" }), postgresConnectionUrl)).toBeTypeOf("function")
   })
 
-  it("reports a missing connection when another package reads its URL without opening a client", async () => {
-    const { createPostgresDatabase } = await loadPostgresRuntime()
-    const { readPostgresConnectionUrl } = await import("../src/runtime/postgres-connection.ts")
+  it("reports a missing connection when another package reads its URL without opening a client", () => {
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
 
     expect(() => readPostgresConnectionUrl({ default: { db } }, "default")).toThrowError(expect.objectContaining({ code: "DATABASE_MISSING_CONNECTION" }))
@@ -495,7 +473,6 @@ describe("Postgres runtime", () => {
   })
 
   it("creates one client per Cloudflare request from the Hyperdrive binding", async () => {
-    const { createPostgresDatabase } = await loadPostgresRuntime()
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE", url: "postgres://fallback/app" })
     const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
 
@@ -516,30 +493,22 @@ describe("Postgres runtime", () => {
 
   it("drops server notices and keeps warnings, on every client", async () => {
     clearActiveCloudflareEnv()
-    const { createPostgresDatabase } = await loadPostgresRuntime()
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE", url: "postgres://app" })
     clientOf(db)
     await runWithActiveCloudflareEnv({ HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }, () => clientOf(db))
     const log = vi.spyOn(console, "log").mockImplementation(() => {})
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    try {
-      for (const { options } of driver.clients) {
-        const onnotice = options.onnotice as (notice: Record<string, string>) => void
-        onnotice({ code: "42P07", message: "relation \"kv\" already exists, skipping", severity: "NOTICE", severity_local: "NOTICE" })
-        onnotice({ code: "01000", message: "disk almost full", severity: "WARNING", severity_local: "WARNUNG" })
-      }
-      expect(driver.clients).toHaveLength(2)
-      expect(log).not.toHaveBeenCalled()
-      expect(warn.mock.calls).toEqual([["[vitehub] Postgres warning: disk almost full"], ["[vitehub] Postgres warning: disk almost full"]])
+    for (const { options } of driver.clients) {
+      const onnotice = options.onnotice as (notice: Record<string, string>) => void
+      onnotice({ code: "42P07", message: "relation \"kv\" already exists, skipping", severity: "NOTICE", severity_local: "NOTICE" })
+      onnotice({ code: "01000", message: "disk almost full", severity: "WARNING", severity_local: "WARNUNG" })
     }
-    finally {
-      log.mockRestore()
-      warn.mockRestore()
-    }
+    expect(driver.clients).toHaveLength(2)
+    expect(log).not.toHaveBeenCalled()
+    expect(warn.mock.calls).toEqual([["[vitehub] Postgres warning: disk almost full"], ["[vitehub] Postgres warning: disk almost full"]])
   })
 
-  it("keys requests by the installed env when the host cannot wrap the request", async () => {
-    const { createPostgresDatabase } = await loadPostgresRuntime()
+  it("keys requests by the installed env when the host cannot wrap the request", () => {
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
     const binding = { connectionString: "postgres://hyperdrive/app" }
 
@@ -551,31 +520,24 @@ describe("Postgres runtime", () => {
     expect(clientOf(db)).not.toBe(first)
   })
 
-  it("shares one pool outside Cloudflare and replaces it when the URL changes", async () => {
+  it("shares one pool outside Cloudflare and replaces it when the URL changes", () => {
     clearActiveCloudflareEnv()
-    const { createPostgresDatabase } = await loadPostgresRuntime()
     vi.stubEnv("VITEHUB_TEST_DATABASE_URL", "postgres://first/app")
-    try {
-      const db = createPostgresDatabase({ ...definition, cloudflare: { binding: "APP_HYPERDRIVE" } }, {
-        binding: "HYPERDRIVE",
-        url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_DATABASE_URL" } },
-      })
+    const db = createPostgresDatabase({ ...definition, cloudflare: { binding: "APP_HYPERDRIVE" } }, {
+      binding: "HYPERDRIVE",
+      url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_DATABASE_URL" } },
+    })
 
-      expect(clientOf(db)).toBe(clientOf(db))
-      expect(driver.clients).toEqual([expect.objectContaining({ options: { onnotice: expect.any(Function) }, url: "postgres://first/app" })])
+    expect(clientOf(db)).toBe(clientOf(db))
+    expect(driver.clients).toEqual([expect.objectContaining({ options: { onnotice: expect.any(Function) }, url: "postgres://first/app" })])
 
-      vi.stubEnv("VITEHUB_TEST_DATABASE_URL", "postgres://second/app")
-      expect(clientOf(db)).toMatchObject({ url: "postgres://second/app" })
-      expect(driver.clients[0]!.end).toHaveBeenCalledOnce()
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    vi.stubEnv("VITEHUB_TEST_DATABASE_URL", "postgres://second/app")
+    expect(clientOf(db)).toMatchObject({ url: "postgres://second/app" })
+    expect(driver.clients[0]!.end).toHaveBeenCalledOnce()
   })
 
-  it("prefers the Definition binding and URL over generated defaults", async () => {
+  it("prefers the Definition binding and URL over generated defaults", () => {
     clearActiveCloudflareEnv()
-    const { createPostgresDatabase } = await loadPostgresRuntime()
     const db = createPostgresDatabase({
       ...definition,
       cloudflare: { binding: "APP_HYPERDRIVE" },
@@ -589,52 +551,39 @@ describe("Postgres runtime", () => {
   })
 
   describe("read replicas", () => {
-    it("opens one client per replica URL, and `db.$replica` reads from one of them", async () => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
+    it("opens one client per replica URL, and `db.$replica` reads from one of them", () => {
       vi.stubEnv("VITEHUB_TEST_REPLICA_URL", "postgres://replica-b/app")
-      try {
-        const db = createPostgresDatabase({
-          ...definition,
-          connection: { replicas: ["postgres://replica-a/app", "", undefined, { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_REPLICA_URL" } }], url: "postgres://primary/app" },
-        }, { binding: "HYPERDRIVE" })
+      const db = createPostgresDatabase({
+        ...definition,
+        connection: { replicas: ["postgres://replica-a/app", "", undefined, { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_REPLICA_URL" } }], url: "postgres://primary/app" },
+      }, { binding: "HYPERDRIVE" })
 
-        expect(clientOf(db)).toMatchObject({ url: "postgres://primary/app" })
-        expect(driver.clients.map(client => client.url)).toEqual(["postgres://primary/app", "postgres://replica-a/app", "postgres://replica-b/app"])
-        const replicaUrls = new Set<unknown>()
-        for (let read = 0; read < 50; read++) replicaUrls.add(Reflect.get(clientOf(db.$replica), "url"))
-        expect(replicaUrls).toEqual(new Set(["postgres://replica-a/app", "postgres://replica-b/app"]))
-        expect(Reflect.get(db.select() as object, "url")).toBe("postgres://primary/app")
-        expect(driver.clients).toHaveLength(3)
-      }
-      finally {
-        vi.unstubAllEnvs()
-      }
+      expect(clientOf(db)).toMatchObject({ url: "postgres://primary/app" })
+      expect(driver.clients.map(client => client.url)).toEqual(["postgres://primary/app", "postgres://replica-a/app", "postgres://replica-b/app"])
+      const replicaUrls = new Set<unknown>()
+      for (let read = 0; read < 50; read++) replicaUrls.add(Reflect.get(clientOf(db.$replica), "url"))
+      expect(replicaUrls).toEqual(new Set(["postgres://replica-a/app", "postgres://replica-b/app"]))
+      expect(Reflect.get(db.select() as object, "url")).toBe("postgres://primary/app")
+      expect(driver.clients).toHaveLength(3)
     })
 
-    it("replaces the pools and ends every client when a replica URL changes", async () => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
+    it("replaces the pools and ends every client when a replica URL changes", () => {
       vi.stubEnv("VITEHUB_TEST_REPLICA_URL", "postgres://replica-1/app")
-      try {
-        const db = createPostgresDatabase({
-          ...definition,
-          connection: { replicas: [{ kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_REPLICA_URL" } }], url: "postgres://primary/app" },
-        }, { binding: "HYPERDRIVE" })
-        expect(clientOf(db.$replica)).toMatchObject({ url: "postgres://replica-1/app" })
-        expect(driver.clients).toHaveLength(2)
+      const db = createPostgresDatabase({
+        ...definition,
+        connection: { replicas: [{ kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_REPLICA_URL" } }], url: "postgres://primary/app" },
+      }, { binding: "HYPERDRIVE" })
+      expect(clientOf(db.$replica)).toMatchObject({ url: "postgres://replica-1/app" })
+      expect(driver.clients).toHaveLength(2)
 
-        vi.stubEnv("VITEHUB_TEST_REPLICA_URL", "postgres://replica-2/app")
-        expect(clientOf(db.$replica)).toMatchObject({ url: "postgres://replica-2/app" })
-        expect(driver.clients.map(client => client.url)).toEqual(["postgres://primary/app", "postgres://replica-1/app", "postgres://primary/app", "postgres://replica-2/app"])
-        expect(driver.clients[0]!.end).toHaveBeenCalledOnce()
-        expect(driver.clients[1]!.end).toHaveBeenCalledOnce()
-      }
-      finally {
-        vi.unstubAllEnvs()
-      }
+      vi.stubEnv("VITEHUB_TEST_REPLICA_URL", "postgres://replica-2/app")
+      expect(clientOf(db.$replica)).toMatchObject({ url: "postgres://replica-2/app" })
+      expect(driver.clients.map(client => client.url)).toEqual(["postgres://primary/app", "postgres://replica-1/app", "postgres://primary/app", "postgres://replica-2/app"])
+      expect(driver.clients[0]!.end).toHaveBeenCalledOnce()
+      expect(driver.clients[1]!.end).toHaveBeenCalledOnce()
     })
 
-    it("passes `connection.max` to the primary and to each replica client, and keeps five per Cloudflare request", async () => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
+    it("passes `connection.max` to the primary and to each replica client, and keeps five per Cloudflare request", () => {
       const db = createPostgresDatabase({ ...definition, connection: { max: 3, replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
 
       clientOf(db)
@@ -647,8 +596,7 @@ describe("Postgres runtime", () => {
       })
     })
 
-    it("opens replica clients per Cloudflare request without Hyperdrive", async () => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
+    it("opens replica clients per Cloudflare request without Hyperdrive", () => {
       const db = createPostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
 
       runWithActiveCloudflareEnv({}, () => {
@@ -657,27 +605,20 @@ describe("Postgres runtime", () => {
       expect(driver.clients.map(client => client.url)).toEqual(["postgres://primary/app", "postgres://replica/app"])
     })
 
-    it("skips the replicas under Hyperdrive, warns once, and `db.$replica` is the database", async () => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
+    it("skips the replicas under Hyperdrive, warns once, and `db.$replica` is the database", () => {
       const db = createPostgresDatabase({ ...definition, connection: { replicas: ["postgres://replica/app"], url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-      try {
-        const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
-        runWithActiveCloudflareEnv(env, () => {
-          expect(clientOf(db.$replica)).toMatchObject({ url: "postgres://hyperdrive/app" })
-          expect(clientOf(db.$replica)).toBe(clientOf(db))
-        })
-        runWithActiveCloudflareEnv(env, () => clientOf(db))
-        expect(driver.clients.map(client => client.url)).toEqual(["postgres://hyperdrive/app", "postgres://hyperdrive/app"])
-        expect(warn.mock.calls).toEqual([["[vitehub] Database \"default\" uses the Hyperdrive binding \"HYPERDRIVE\", which has one origin, so it ignores `connection.replicas`. `db.$replica` queries the Hyperdrive origin."]])
-      }
-      finally {
-        warn.mockRestore()
-      }
+      const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
+      runWithActiveCloudflareEnv(env, () => {
+        expect(clientOf(db.$replica)).toMatchObject({ url: "postgres://hyperdrive/app" })
+        expect(clientOf(db.$replica)).toBe(clientOf(db))
+      })
+      runWithActiveCloudflareEnv(env, () => clientOf(db))
+      expect(driver.clients.map(client => client.url)).toEqual(["postgres://hyperdrive/app", "postgres://hyperdrive/app"])
+      expect(warn.mock.calls).toEqual([["[vitehub] Database \"default\" uses the Hyperdrive binding \"HYPERDRIVE\", which has one origin, so it ignores `connection.replicas`. `db.$replica` queries the Hyperdrive origin."]])
     })
 
-    it("gives `db.$replica` as the database itself without replicas", async () => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
+    it("gives `db.$replica` as the database itself without replicas", () => {
       const db = createPostgresDatabase({ ...definition, connection: { url: "postgres://primary/app" } }, { binding: "HYPERDRIVE" })
 
       expect(clientOf(db.$replica)).toBe(clientOf(db))
@@ -713,12 +654,7 @@ describe("Postgres runtime", () => {
       for (const name of names) vi.stubEnv(name, "")
     })
 
-    afterEach(() => {
-      vi.unstubAllEnvs()
-    })
-
-    it.each(names)("lets postgres.js read %s when no connection URL is set", async (name) => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
+    it.each(names)("lets postgres.js read %s when no connection URL is set", (name) => {
       vi.stubEnv(name, "5432")
       const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
 
@@ -726,39 +662,27 @@ describe("Postgres runtime", () => {
       expect(driver.clients.map(client => client.args)).toEqual([[{ onnotice: expect.any(Function) }]])
     })
 
-    it("replaces the pool when the PG* environment changes", async () => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
-      vi.stubEnv("PGHOST", "first.internal")
+    it.each([
+      ["PG* environment", { PGHOST: "first.internal" }, "PGHOST", "second.internal"],
+      ["non-connection PG* setting", { PGHOST: "same.internal", PGAPPNAME: "first" }, "PGAPPNAME", "second"],
+    ])("replaces the pool when the %s changes", (_label, initial, changedKey, nextValue) => {
+      for (const [key, value] of Object.entries(initial)) vi.stubEnv(key, value)
       const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
       const first = clientOf(db)
 
-      vi.stubEnv("PGHOST", "second.internal")
+      vi.stubEnv(changedKey, nextValue)
       expect(clientOf(db)).not.toBe(first)
       expect(driver.clients[0]!.end).toHaveBeenCalledOnce()
     })
 
-    it("replaces the pool when a non-connection PG* setting changes", async () => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
-      vi.stubEnv("PGHOST", "same.internal")
-      vi.stubEnv("PGAPPNAME", "first")
-      const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
-      const first = clientOf(db)
-
-      vi.stubEnv("PGAPPNAME", "second")
-      expect(clientOf(db)).not.toBe(first)
-      expect(driver.clients[0]!.end).toHaveBeenCalledOnce()
-    })
-
-    it("keeps the connection URL ahead of PG* environment variables", async () => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
+    it("keeps the connection URL ahead of PG* environment variables", () => {
       vi.stubEnv("PGHOST", "ignored.internal")
       const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE", url: "postgres://generated/app" })
 
       expect(clientOf(db)).toMatchObject({ args: ["postgres://generated/app", {}] })
     })
 
-    it("requires a connection when neither a URL nor PG* environment variables are set", async () => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
+    it("requires a connection when neither a URL nor PG* environment variables are set", () => {
       const db = createPostgresDatabase({ ...definition, name: "analytics" }, { binding: "HYPERDRIVE_ANALYTICS" })
 
       expect(() => db.select).toThrow(expect.objectContaining({
@@ -768,8 +692,7 @@ describe("Postgres runtime", () => {
       expect(driver.clients).toEqual([])
     })
 
-    it("ignores PG* environment variables inside a Cloudflare request", async () => {
-      const { createPostgresDatabase } = await loadPostgresRuntime()
+    it("ignores PG* environment variables inside a Cloudflare request", () => {
       vi.stubEnv("PGHOST", "db.internal")
       const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
 

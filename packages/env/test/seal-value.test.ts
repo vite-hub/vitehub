@@ -4,18 +4,13 @@ import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "v
 import { seal, SecretEnv, unseal } from "../src/index.ts"
 import { runWithCloudflareEnv } from "../src/server.ts"
 import { cloudflareRequest } from "./cloudflare-request.ts"
+import { flipBase64UrlByte as flip } from "./support/env.ts"
 
 import type { Duration, Result } from "@vite-hub/runtime"
 import type { UnsealErrorCode } from "../src/index.ts"
 
 const root = "seal-test-root-secret-at-least-32-characters"
 const otherRoot = "another-root-secret-at-least-32-characters"
-
-function flip(sealed: string, index: number): string {
-  const bytes = Uint8Array.from(atob(sealed.replace(/-/g, "+").replace(/_/g, "/")), char => char.charCodeAt(0))
-  bytes[index]! ^= 1
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-}
 
 beforeEach(() => {
   vi.stubEnv("VITEHUB_SECRET", root)

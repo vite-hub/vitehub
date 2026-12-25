@@ -49,11 +49,7 @@ ViteHub sends these events only when the app installs evlog and registers its Ni
 
 ## Source contract
 
-```ts
-import type { LogSource, LogEntry, LogQuery, LogPage } from 'vite-hub/logs'
-```
-
-A `LogSource` has `info` and an asynchronous `query(query, options)` method. `options.signal` can cancel a query.
+Import `LogSource`, `LogEntry`, `LogQuery`, and `LogPage` from `vite-hub/logs`. A `LogSource` has `info` and an asynchronous `query(query, options)` method. `options.signal` can cancel a query.
 
 `info` has `id`, `label`, `retention`, and supported `filters`. External retention is `{ kind: 'external', description: 'Your backend retention policy' }`. Filters are `text`, `level`, and `service`.
 

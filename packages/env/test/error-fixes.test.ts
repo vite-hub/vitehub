@@ -1,5 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { expect, it } from "vitest"
@@ -8,6 +7,7 @@ import type { InferDiagnosticCodes } from "nostics"
 import { envErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { parseEnvSchema } from "../src/env-schema/profile.ts"
 import { envSchema } from "../src/env-schema/index.ts"
+import { tempDirSync } from "./support/env.ts"
 
 const unused = new Set(["ENV_R0007", "ENV_R0024"])
 
@@ -30,19 +30,14 @@ it("reports an invalid env-spec schema with a code and a fix", () => {
 })
 
 it("keeps the env-spec diagnostic in the cause chain of envSchema()", () => {
-  const directory = mkdtempSync(join(tmpdir(), "vitehub-env-fixes-"))
-  try {
-    const file = join(directory, "contract.env")
-    writeFileSync(file, 'A=""')
-    expect(() => envSchema(file)).toThrow(expect.objectContaining({
-      code: "ENV_DECLARATION_INVALID",
-      cause: expect.objectContaining({
-        code: "ENV_R0008",
-        cause: expect.objectContaining({ code: "ENV_B0006", fix: expect.stringContaining("env-spec") }),
-      }),
-    }))
-  }
-  finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
+  const directory = tempDirSync("vitehub-env-fixes-")
+  const file = join(directory, "contract.env")
+  writeFileSync(file, 'A=""')
+  expect(() => envSchema(file)).toThrow(expect.objectContaining({
+    code: "ENV_DECLARATION_INVALID",
+    cause: expect.objectContaining({
+      code: "ENV_R0008",
+      cause: expect.objectContaining({ code: "ENV_B0006", fix: expect.stringContaining("env-spec") }),
+    }),
+  }))
 })

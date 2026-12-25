@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { H3Event } from "h3"
@@ -10,15 +9,11 @@ import { createDriver } from "../src/drivers/fs.ts"
 import { mediaPicture } from "../src/media/responsive.ts"
 import { createSharpImageTransformer } from "../src/media/transformers.ts"
 import { createBlobStorage } from "../src/storage.ts"
+import { fsDriver, fsStorage, ok } from "./support/storage.ts"
+import { tempRoot } from "./support/temp-root.ts"
 import type { BlobImageOperation, BlobImageTransformer } from "../src/media/types.ts"
-import type { Result } from "@vite-hub/runtime"
 
-import type { BlobErrorCode, BlobMediaListResult, BlobStorage } from "../src/types.ts"
-
-function ok<TResult>(result: Result<TResult, BlobErrorCode>): TResult {
-  expect(result[0]).toBeUndefined()
-  return result[1] as TResult
-}
+import type { BlobMediaListResult, BlobStorage } from "../src/types.ts"
 
 function photo(width: number, height: number, color = { b: 40, g: 120, r: 200 }) {
   return sharp({ create: { background: { ...color, alpha: 1 }, channels: 3, height, width } }).jpeg().toBuffer()
@@ -47,17 +42,14 @@ describe("media records on the fs driver", () => {
   let storage: BlobStorage
 
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "vitehub-blob-media-"))
-    driver = createDriver({ base: directory, driver: "fs" })
-    storage = createBlobStorage(driver, "default", {
+    ;({ base: directory, driver, storage } = await fsStorage("vitehub-blob-media-", {
       images: createSharpImageTransformer(sharp as never),
       url: pathname => `/_vitehub/blob/${pathname}`,
-    })
+    }))
   })
 
-  afterEach(async () => {
+  afterEach(() => {
     vi.restoreAllMocks()
-    await rm(directory, { force: true, recursive: true })
   })
 
   it("serves manual screen replacements without an image engine or derived files", async () => {
@@ -472,20 +464,14 @@ describe("media records on the fs driver", () => {
 })
 
 describe("image variants on the fs driver", () => {
-  let directory: string
   let storage: BlobStorage
   let transformer: ReturnType<typeof recordingTransformer>
 
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "vitehub-blob-variants-"))
     transformer = recordingTransformer()
-    storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", { images: transformer })
+    ;({ storage } = await fsStorage("vitehub-blob-variants-", { images: transformer }))
     await storage.media.put("photo.jpg", await photo(2000, 1000), { focal: { x: 0.9, y: 0.5 } })
     transformer.operations.length = 0
-  })
-
-  afterEach(async () => {
-    await rm(directory, { force: true, recursive: true })
   })
 
   it("serves a resized WebP, caches it, and answers revalidation without transforming", async () => {
@@ -564,17 +550,8 @@ describe("image variants on the fs driver", () => {
 })
 
 describe("image transformer selection", () => {
-  let directory: string
-
-  beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "vitehub-blob-transformer-"))
-  })
-
-  afterEach(async () => {
-    await rm(directory, { force: true, recursive: true })
-  })
-
   it("serves the original with passthrough and when images are off", async () => {
+    const directory = await tempRoot("vitehub-blob-transformer-")
     for (const images of [{ transformer: "passthrough" as const }, false as const]) {
       const storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", { images })
       const bytes = await photo(300, 200)
@@ -588,7 +565,8 @@ describe("image transformer selection", () => {
   })
 
   it("auto-selects installed sharp on Node and produces a resized WebP", async () => {
-    const storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default")
+    const { driver } = await fsDriver("vitehub-blob-transformer-")
+    const storage = createBlobStorage(driver, "default")
     ok(await storage.media.put("auto.jpg", await photo(1600, 900)))
     const response = await storage.serve(request(), "auto.jpg", { variant: { quality: 60, width: 828 } })
     expect(await sharp(new Uint8Array(await response.arrayBuffer())).metadata()).toMatchObject({ format: "webp", height: 466, width: 828 })

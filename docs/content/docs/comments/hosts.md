@@ -40,39 +40,7 @@ The overlay works in Nitro 3 apps, including Nuxt 5, on each of these hosts.
 
 ### Node
 
-Use a SQLite file or libSQL Database, and the `memory` driver:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    host: 'node',
-    database: true,
-    realtime: { driver: 'memory' },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { vitehub } from 'vite-hub'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [
-    vitehub({
-      host: 'node',
-      database: true,
-      realtime: { driver: 'memory' },
-    }),
-  ],
-})
-```
-:::
-::
+Set `host: 'node'` with `database: true` and `realtime: { driver: 'memory' }`, as in [With ViteHub](/docs/comments/with-vite-hub#turn-on-comments).
 
 The memory driver keeps presence rooms in one process. With several processes or machines, people see only others on their process. Comments still reach everyone when the processes share a libSQL Database, but a local SQLite file is not shared between machines.
 

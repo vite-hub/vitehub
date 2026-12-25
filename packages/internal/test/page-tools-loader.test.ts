@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { loadViteHubPageTools, stopViteHubPageTools, viteHubPageToolsEdgeAt } from "../src/runtime/page-tools-loader.ts"
 import { readViteHubPageSession, viteHubPageSessionHandoffKey, viteHubPageSessionHandoffScript, viteHubPageSessionUrl } from "../src/runtime/page-tools-shared.ts"
+import { blockTrustedHtml, dragPointer, openModalDialog, stubElementSize, stubViewportSize } from "./support/dom.ts"
 
 import type { ViteHubPageSessionHandoff } from "../src/runtime/page-tools-shared.ts"
 
@@ -63,6 +64,31 @@ function lazyControl(): HTMLButtonElement {
   return document.querySelector("vitehub-tool")!.shadowRoot!.querySelector<HTMLButtonElement>("button")!
 }
 
+async function showSession(value: unknown) {
+  session(value)
+  const mounted = modules()
+  await loadViteHubPageTools({ load: mounted.load })
+  return mounted
+}
+
+async function startSession(value: unknown) {
+  page("/?vitehub")
+  return await showSession(value)
+}
+
+function floatingMenu() {
+  const menu = document.createElement("button")
+  menu.style.position = "fixed"
+  document.body.append(menu)
+  vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 400, y: 700, width: 220, height: 56 }))
+  return menu
+}
+
+function stopAndClear() {
+  stopViteHubPageTools()
+  for (const element of document.querySelectorAll("vitehub-pill, vitehub-window")) element.remove()
+}
+
 beforeEach(() => {
   Object.defineProperty(document, "elementsFromPoint", { configurable: true, writable: true, value: () => [] })
   sessionStorage.clear()
@@ -102,9 +128,7 @@ describe("loadViteHubPageTools", () => {
   it("starts tools and keeps exit usable when Trusted Types blocks HTML sinks", async () => {
     page("/?vitehub")
     session({ tools: [consoleTool] })
-    vi.spyOn(ShadowRoot.prototype, "innerHTML", "set").mockImplementation(() => {
-      throw new TypeError("This document requires 'TrustedHTML' assignment.")
-    })
+    blockTrustedHtml()
     const { load, started, stopped } = modules({ console: false })
 
     await expect(loadViteHubPageTools({ load })).resolves.toEqual([consoleTool])
@@ -189,10 +213,8 @@ describe("loadViteHubPageTools", () => {
 
   it("preloads the tools that started on the last load while it asks the session route, and imports them after", async () => {
     page("/pricing")
-    session({ tools: [comments, { ...consoleTool, lazy: true }] })
-    await loadViteHubPageTools({ load: modules().load })
-    stopViteHubPageTools()
-    for (const element of document.querySelectorAll("vitehub-pill, vitehub-window")) element.remove()
+    await showSession({ tools: [comments, { ...consoleTool, lazy: true }] })
+    stopAndClear()
 
     const answer = Promise.withResolvers<Response>()
     vi.stubGlobal("fetch", vi.fn(() => answer.promise))
@@ -212,10 +234,8 @@ describe("loadViteHubPageTools", () => {
     { access: "lazy", tools: [{ ...comments, lazy: true }] },
   ])("waits for the current page before importing a tool ($access)", async ({ tools }) => {
     page("/pricing")
-    session({ tools: [comments] })
-    await loadViteHubPageTools({ load: modules().load })
-    stopViteHubPageTools()
-    for (const element of document.querySelectorAll("vitehub-pill, vitehub-window")) element.remove()
+    await showSession({ tools: [comments] })
+    stopAndClear()
 
     page("/private")
     const answer = Promise.withResolvers<Response>()
@@ -266,10 +286,7 @@ describe("loadViteHubPageTools", () => {
   })
 
   it("mounts one pill with a segment per tool in session order, then the exit button", async () => {
-    page("/?vitehub")
-    session({ tools: [comments, consoleTool] })
-    const { load, started } = modules()
-    await loadViteHubPageTools({ load })
+    const { load, started } = await startSession({ tools: [comments, consoleTool] })
     const { element, slots, segments, exit } = pill()
     expect(element.parentElement).toBe(document.documentElement)
     expect(slots).toEqual(["tab", "vitehub-actions", "comments", "console", "vitehub-account"])
@@ -282,10 +299,7 @@ describe("loadViteHubPageTools", () => {
   })
 
   it("shows the notices of the tools on the pill, and removes them when the tools stop", async () => {
-    page("/?vitehub")
-    session({ tools: [comments, consoleTool] })
-    const { load, started } = modules()
-    await loadViteHubPageTools({ load })
+    const { started } = await startSession({ tools: [comments, consoleTool] })
     const { element, exit } = pill()
     const mark = element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!
     started[0]!.notice("This page shows a draft")
@@ -301,10 +315,7 @@ describe("loadViteHubPageTools", () => {
   })
 
   it("gives a tool a tab outside the bar's clip, and removes it when the tools stop", async () => {
-    page("/?vitehub")
-    session({ tools: [consoleTool] })
-    const { load, started } = modules()
-    await loadViteHubPageTools({ load })
+    const { started } = await startSession({ tools: [consoleTool] })
     const tab = started[0]!.createTab()
     const { element, segments, exit } = pill()
     expect(tab.parentElement).toBe(element)
@@ -334,8 +345,7 @@ describe("loadViteHubPageTools", () => {
     expect(first.stopped).toEqual([])
 
     element.remove()
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments, consoleTool] })
     expect(pill().element.hasAttribute("collapsed")).toBe(true)
     pill().element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!.click()
     expect(pill().element.hasAttribute("collapsed")).toBe(false)
@@ -345,8 +355,7 @@ describe("loadViteHubPageTools", () => {
   it("folds to the mark at an end of its edge while the page asks, and stores nothing", async () => {
     page("/?vitehub")
     document.documentElement.setAttribute("data-vitehub-pill", "mark")
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments, consoleTool] })
     const { element } = pill()
     const mark = element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!
     expect([element.hasAttribute("collapsed"), element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([true, "bottom", "100"])
@@ -362,14 +371,10 @@ describe("loadViteHubPageTools", () => {
 
   it("folds to the mark at an end of its edge when the page's own floating control is where it docks", async () => {
     page("/?vitehub")
-    const menu = document.createElement("button")
-    menu.style.position = "fixed"
-    document.body.append(menu)
-    vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 400, y: 700, width: 220, height: 56 }))
+    const menu = floatingMenu()
     const under = vi.fn((x: number, y: number) => (Math.abs(x - innerWidth / 2) <= 110 && y > innerHeight - 80 ? [menu, document.body, document.documentElement] : [document.body, document.documentElement]))
     vi.spyOn(document, "elementsFromPoint").mockImplementation(under)
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments, consoleTool] })
     const { element } = pill()
     expect([element.hasAttribute("collapsed"), element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([true, "bottom", "100"])
     expect([localStorage.getItem("vitehub-tools-collapsed"), localStorage.getItem("vitehub-tools-dock")]).toEqual([null, null])
@@ -389,14 +394,12 @@ describe("loadViteHubPageTools", () => {
     for (const element of [heading, bar]) vi.spyOn(element, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: innerHeight - 56, width: innerWidth, height: 56 }))
     let under: Element = heading
     vi.spyOn(document, "elementsFromPoint").mockImplementation(() => [under, document.body, document.documentElement])
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments, consoleTool] })
     expect(pill().element.hasAttribute("collapsed")).toBe(false)
 
     pill().element.remove()
     under = bar
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments, consoleTool] })
     expect(pill().element.hasAttribute("collapsed")).toBe(true)
     heading.remove()
     bar.remove()
@@ -405,13 +408,9 @@ describe("loadViteHubPageTools", () => {
   it("stays folded when the person drops the folded mark somewhere else", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     page("/?vitehub")
-    const menu = document.createElement("button")
-    menu.style.position = "fixed"
-    document.body.append(menu)
-    vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 400, y: 700, width: 220, height: 56 }))
+    const menu = floatingMenu()
     vi.spyOn(document, "elementsFromPoint").mockReturnValue([menu, document.body, document.documentElement])
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments, consoleTool] })
     const { element } = pill()
     expect(element.hasAttribute("collapsed")).toBe(true)
     localStorage.setItem("vitehub-tools-dock", JSON.stringify({ edge: "right", at: 40 }))
@@ -425,13 +424,9 @@ describe("loadViteHubPageTools", () => {
   it("keeps the place where the person docked the pill, even over the page's floating control", async () => {
     page("/?vitehub")
     localStorage.setItem("vitehub-tools-dock", JSON.stringify({ edge: "bottom", at: 50 }))
-    const menu = document.createElement("button")
-    menu.style.position = "fixed"
-    document.body.append(menu)
-    vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 400, y: 700, width: 220, height: 56 }))
+    const menu = floatingMenu()
     vi.spyOn(document, "elementsFromPoint").mockReturnValue([menu, document.body, document.documentElement])
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments, consoleTool] })
     const { element } = pill()
     expect([element.hasAttribute("collapsed"), element.style.getPropertyValue("--at")]).toEqual([false, "50"])
     menu.remove()
@@ -439,9 +434,7 @@ describe("loadViteHubPageTools", () => {
 
   it("folds when the page adds its floating control after the pill", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    page("/?vitehub")
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await startSession({ tools: [comments, consoleTool] })
     const { element } = pill()
     expect(element.hasAttribute("collapsed")).toBe(false)
     const menu = document.createElement("button")
@@ -461,8 +454,7 @@ describe("loadViteHubPageTools", () => {
     document.body.append(top)
     vi.spyOn(top, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: innerWidth / 2 + 8, y: innerHeight - 60, width: 44, height: 44 }))
     vi.spyOn(document, "elementsFromPoint").mockImplementation((x: number) => (x >= innerWidth / 2 + 8 && x <= innerWidth / 2 + 52 ? [top, document.body, document.documentElement] : [document.body, document.documentElement]))
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments, consoleTool] })
     expect(pill().element.hasAttribute("collapsed")).toBe(true)
     top.remove()
   })
@@ -478,8 +470,7 @@ describe("loadViteHubPageTools", () => {
     vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 400, y: 700, width: 220, height: 56 }))
     let revealed = false
     vi.spyOn(document, "elementsFromPoint").mockImplementation(() => (!menu.hidden || revealed ? [menu, document.body, document.documentElement] : [document.body, document.documentElement]))
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments, consoleTool] })
     const { element } = pill()
     expect(element.hasAttribute("collapsed")).toBe(false)
     menu.hidden = false
@@ -505,8 +496,7 @@ describe("loadViteHubPageTools", () => {
     vi.spyOn(layer, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: innerWidth, height: innerHeight }))
     vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 400, y: 700, width: 220, height: 56 }))
     const under = vi.spyOn(document, "elementsFromPoint").mockReturnValue([layer, document.body, document.documentElement])
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments, consoleTool] })
     expect(pill().element.hasAttribute("collapsed")).toBe(false)
     pill().element.remove()
     under.mockReturnValue([menu, layer, document.body, document.documentElement])
@@ -518,13 +508,9 @@ describe("loadViteHubPageTools", () => {
   it("keeps the folded mark aside when another tab saves a dock", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     page("/?vitehub")
-    const menu = document.createElement("button")
-    menu.style.position = "fixed"
-    document.body.append(menu)
-    vi.spyOn(menu, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 400, y: 700, width: 220, height: 56 }))
+    const menu = floatingMenu()
     vi.spyOn(document, "elementsFromPoint").mockReturnValue([menu, document.body, document.documentElement])
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments, consoleTool] })
     const { element } = pill()
     const dock = JSON.stringify({ edge: "left", at: 40 })
     localStorage.setItem("vitehub-tools-dock", dock)
@@ -536,9 +522,7 @@ describe("loadViteHubPageTools", () => {
   })
 
   it("moves the focus from a hidden segment to the mark when the page asks for the mark", async () => {
-    page("/?vitehub")
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await startSession({ tools: [comments, consoleTool] })
     const { element } = pill()
     const control = document.querySelector("vitehub-tool")!.shadowRoot!.querySelector("button")!
     const focus = vi.spyOn(element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!, "focus")
@@ -550,9 +534,7 @@ describe("loadViteHubPageTools", () => {
   })
 
   it("follows the page's ask after it loads, back to the person's own choices", async () => {
-    page("/?vitehub")
-    session({ tools: [comments, consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await startSession({ tools: [comments, consoleTool] })
     const { element } = pill()
     expect([element.hasAttribute("collapsed"), element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([false, "bottom", "50"])
 
@@ -579,8 +561,7 @@ describe("loadViteHubPageTools", () => {
     page("/?vitehub")
     localStorage.setItem("vitehub-tools-dock", JSON.stringify(dock))
     document.documentElement.setAttribute("data-vitehub-pill", "mark")
-    session({ tools: [consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [consoleTool] })
     const { element } = pill()
     expect([element.hasAttribute("collapsed"), element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([true, dock.edge, at])
   })
@@ -589,8 +570,7 @@ describe("loadViteHubPageTools", () => {
     page("/")
     localStorage.setItem("vitehub-tools-off", "1")
     document.documentElement.setAttribute("data-vitehub-pill", "mark")
-    session({ tools: [consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [consoleTool] })
     offMark().button.click()
     await vi.waitFor(() => expect(document.querySelector("vitehub-pill")).not.toBeNull())
     const { element } = pill()
@@ -607,8 +587,7 @@ describe("loadViteHubPageTools", () => {
     localStorage.setItem("vitehub-tools-off", "1")
     if (dock) localStorage.setItem("vitehub-tools-dock", JSON.stringify(dock))
     document.documentElement.setAttribute("data-vitehub-pill", "mark")
-    session({ tools: [consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [consoleTool] })
     const { element } = offMark()
     expect([element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([edge, at])
     document.documentElement.removeAttribute("data-vitehub-pill")
@@ -633,8 +612,7 @@ describe("loadViteHubPageTools", () => {
 
     element.remove()
     localStorage.setItem("vitehub-tools-dock", JSON.stringify({ edge: "middle", at: 500 }))
-    session({ tools: [consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [consoleTool] })
     expect([pill().element.getAttribute("edge"), pill().element.style.getPropertyValue("--at")]).toEqual(["bottom", "50"])
   })
 
@@ -646,47 +624,33 @@ describe("loadViteHubPageTools", () => {
   ] as const)("accounts for asymmetric safe areas when dragging (collapsed: %s, edge: %s)", async (collapsed, edge, x, y, size, expected) => {
     page("/?vitehub")
     if (collapsed) localStorage.setItem("vitehub-tools-collapsed", "1")
-    session({ tools: [consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [consoleTool] })
     const { element } = pill()
     const mark = element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!
     const toolbar = element.shadowRoot!.querySelector<HTMLElement>('[role="toolbar"]')!
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1200)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(676)
-    vi.spyOn(toolbar, "offsetWidth", "get").mockReturnValue(size)
-    vi.spyOn(toolbar, "offsetHeight", "get").mockReturnValue(size)
-    vi.spyOn(element, "offsetWidth", "get").mockReturnValue(size)
-    vi.spyOn(element, "offsetHeight", "get").mockReturnValue(size)
-    vi.spyOn(mark, "offsetWidth", "get").mockReturnValue(size)
-    vi.spyOn(mark, "offsetHeight", "get").mockReturnValue(size)
+    stubViewportSize(1200, 676)
+    stubElementSize(toolbar, size, size)
+    stubElementSize(element as HTMLElement, size, size)
+    stubElementSize(mark, size, size)
     vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(600 - size / 2, 338 - size / 2, size, size))
     const computed = getComputedStyle(element)
     const read = computed.getPropertyValue.bind(computed)
     vi.spyOn(computed, "getPropertyValue").mockImplementation(name => name.startsWith("--safe-") ? name === "--safe-left" || name === "--safe-top" ? "100px" : "20px" : read(name))
     vi.stubGlobal("getComputedStyle", () => computed)
-    mark.setPointerCapture = () => {}
-    mark.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 600, clientY: 338, pointerId: 1 }))
-    mark.dispatchEvent(new PointerEvent("pointermove", { clientX: x, clientY: y, pointerId: 1 }))
-    mark.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
+    dragPointer(mark, [600, 338], [[x, y]])
     expect(JSON.parse(localStorage.getItem("vitehub-tools-dock")!)).toEqual({ edge, at: expected })
   })
 
   it("docks to the edge where the mark is dragged, keeps a short press a click, and remembers the dock", async () => {
-    page("/?vitehub")
-    session({ tools: [consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await startSession({ tools: [consoleTool] })
     const { element } = pill()
     const mark = element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!
-    mark.setPointerCapture = () => {}
     vi.spyOn(mark, "getBoundingClientRect").mockReturnValue(new DOMRect(586, 642, 28, 28))
     const width = 1200
     const height = 676
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(height)
+    stubViewportSize(width, height)
     const press = (x: number, y: number, to: Array<[number, number]>) => {
-      mark.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: x, clientY: y, pointerId: 1, bubbles: true }))
-      for (const [clientX, clientY] of to) mark.dispatchEvent(new PointerEvent("pointermove", { clientX, clientY, pointerId: 1, bubbles: true }))
-      mark.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
+      dragPointer(mark, [x, y], to, { bubbles: true })
       mark.click()
     }
     press(width / 2, height - 20, [[width / 2 + 2, height - 20]])
@@ -705,18 +669,13 @@ describe("loadViteHubPageTools", () => {
   it("moves the off mark where it is dragged, keeps the tools off, and opens the pill there", async () => {
     page("/")
     localStorage.setItem("vitehub-tools-off", "1")
-    session({ tools: [consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [consoleTool] })
     const { element, button } = offMark()
-    button.setPointerCapture = () => {}
     vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(592, 660, 16, 14))
     const width = 1200
     const height = 676
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(height)
-    button.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 600, clientY: 667, pointerId: 1 }))
-    for (const [clientX, clientY] of [[600, 338], [width - 4, height / 2]]) button.dispatchEvent(new PointerEvent("pointermove", { clientX, clientY, pointerId: 1 }))
-    button.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
+    stubViewportSize(width, height)
+    dragPointer(button, [600, 667], [[600, 338], [width - 4, height / 2]])
     button.click()
     expect(element.isConnected).toBe(true)
     expect(element.hasAttribute("dragging")).toBe(false)
@@ -732,15 +691,13 @@ describe("loadViteHubPageTools", () => {
     page("/")
     if (!off) localStorage.setItem("vitehub-tools-collapsed", "1")
     if (off) localStorage.setItem("vitehub-tools-off", "1")
-    session({ tools: [consoleTool] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [consoleTool] })
     const element = off ? offMark().element : pill().element
     const button = element.shadowRoot!.querySelector<HTMLButtonElement>(off ? "button" : "button.mark")!
     const capture = vi.fn()
     button.setPointerCapture = capture
     vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(592, 660, 16, 14))
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1200)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(676)
+    stubViewportSize(1200, 676)
 
     button.dispatchEvent(new PointerEvent("pointerdown", { button: 0, clientX: 600, clientY: 667, pointerId: 1 }))
     button.dispatchEvent(new PointerEvent("pointermove", { clientX: 1196, clientY: 338, pointerId: 1 }))
@@ -793,12 +750,8 @@ describe("loadViteHubPageTools", () => {
     const draft = editor.contentDocument!.querySelector("textarea")!
     draft.value = "Unsaved editor draft"
     const before = document.body
-    const dialog = document.createElement("dialog")
+    const dialog = openModalDialog(before)
     try {
-      const matches = dialog.matches.bind(dialog)
-      dialog.matches = selector => selector === ":modal" ? dialog.open : matches(selector)
-      before.append(dialog)
-      dialog.showModal()
       await vi.waitFor(() => expect(element.parentElement).toBe(dialog))
       expect(host.parentElement).toBe(document.documentElement)
       before.replaceWith(document.createElement("body"))
@@ -890,8 +843,7 @@ describe("loadViteHubPageTools", () => {
 
   it("keeps ?vitehub when the session route allows no tool", async () => {
     page("/guide?vitehub=comments")
-    session({ tools: [] })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [] })
     expect(location.search).toBe("?vitehub=comments")
   })
 
@@ -975,9 +927,7 @@ describe("loadViteHubPageTools", () => {
   })
 
   it.each([[0, true], [1, false]])("gives the mark the focus only after a key press on exit (click detail %i)", async (detail, focused) => {
-    page("/?vitehub")
-    session({ tools: [comments] })
-    await loadViteHubPageTools({ load: modules().load })
+    await startSession({ tools: [comments] })
     pill().exit.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }))
     await exited()
     const { element, button } = offMark()
@@ -986,10 +936,7 @@ describe("loadViteHubPageTools", () => {
 
   it.each(["pill", "off mark"])("removes the %s with stopViteHubPageTools(), and its page watcher stops", async (shown) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    page("/?vitehub")
-    session({ tools: [comments, consoleTool] })
-    const { load, stopped } = modules()
-    await loadViteHubPageTools({ load })
+    const { stopped } = await startSession({ tools: [comments, consoleTool] })
     if (shown === "off mark") pill().exit.click()
     await vi.advanceTimersByTimeAsync(250)
     expect(document.querySelectorAll(shown === "pill" ? "vitehub-pill" : "vitehub-tools-off")).toHaveLength(1)
@@ -1219,10 +1166,7 @@ describe("lazy tools", () => {
   })
 
   it("forgets a destroyed window without hiding it when another tool opens", async () => {
-    page("/?vitehub")
-    session({ tools: [consoleTool, comments] })
-    const { load, started } = modules()
-    await loadViteHubPageTools({ load })
+    const { started } = await startSession({ tools: [consoleTool, comments] })
     const onHide = vi.fn()
     const first = started[0]!.createWindow({ id: "console", title: "Console", trigger: started[0]!.bar, onHide })
     const second = started[1]!.createWindow({ id: "comments", title: "Comments", trigger: started[1]!.bar })
@@ -1237,10 +1181,7 @@ describe("lazy tools", () => {
   })
 
   it("keeps a replacement window registered when the previous handle is destroyed", async () => {
-    page("/?vitehub")
-    session({ tools: [consoleTool, comments] })
-    const { load, started } = modules()
-    await loadViteHubPageTools({ load })
+    const { started } = await startSession({ tools: [consoleTool, comments] })
     const context = started[0]!
     const first = context.createWindow({ id: "console", title: "Console", trigger: context.bar })
     const onHide = vi.fn()
@@ -1321,10 +1262,7 @@ describe("lazy tools", () => {
   })
 
   it("imports a tool on demand only once", async () => {
-    page("/?vitehub")
-    session({ tools: [{ ...consoleTool, lazy: true }] })
-    const { load, started } = modules()
-    await loadViteHubPageTools({ load })
+    const { load, started } = await startSession({ tools: [{ ...consoleTool, lazy: true }] })
     expect(load).not.toHaveBeenCalled()
     const launch = lazyControl()
     launch.click()
@@ -1411,11 +1349,9 @@ describe("the account item", () => {
   ] as const)("keeps the guest menu inside the %s dock at %i with viewport %i", async (edge, at, width) => {
     page("/?vitehub")
     localStorage.setItem("vitehub-tools-dock", JSON.stringify({ edge, at }))
-    session({ tools: [comments], account: { name: "Ana", signOut: "/api/auth/sign-out" } })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments], account: { name: "Ana", signOut: "/api/auth/sign-out" } })
     const { button, menu } = account()
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(width)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(800)
+    stubViewportSize(width, 800)
     vi.spyOn(document.querySelector("vitehub-pill")!, "getBoundingClientRect").mockReturnValue({ top: edge === "bottom" ? 740 : 20, bottom: edge === "bottom" ? 780 : 60, left: at === 0 ? 8 : width - 168, width: 160 } as DOMRect)
     vi.spyOn(button, "getBoundingClientRect").mockReturnValue({ right: at === 0 ? 155 : width - 12 } as DOMRect)
     vi.spyOn(menu, "getBoundingClientRect").mockImplementation(() => {
@@ -1430,9 +1366,7 @@ describe("the account item", () => {
   })
 
   it("hides the menu without a signed-in person and without items of the tools", async () => {
-    page("/?vitehub")
-    session({ tools: [comments] })
-    await loadViteHubPageTools({ load: modules().load })
+    await startSession({ tools: [comments] })
     expect(pill().slots).toEqual(["tab", "vitehub-actions", "comments", "vitehub-account"])
     expect(account().host.hasAttribute("hidden")).toBe(true)
   })
@@ -1443,11 +1377,9 @@ describe("the account item", () => {
   ] as const)("bounds the menu to the space available at the %s dock", async (edge, buttonTop, inset, maxHeight) => {
     page("/?vitehub")
     localStorage.setItem("vitehub-tools-dock", JSON.stringify({ edge, at: 50 }))
-    session({ tools: [comments], account: ada })
-    await loadViteHubPageTools({ load: modules().load })
+    await showSession({ tools: [comments], account: ada })
     const { button, menu } = account()
-    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(820)
-    vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(360)
+    stubViewportSize(820, 360)
     vi.spyOn(document.querySelector("vitehub-pill")!, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 16, y: edge === "bottom" ? 300 : 16, width: 240, height: 44 }))
     vi.spyOn(button, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 160, y: buttonTop, width: 44, height: 44 }))
     button.click()
@@ -1489,10 +1421,7 @@ describe("the account item", () => {
   })
 
   it("gives a signed-in member an exit menu that turns the tools off or signs out", async () => {
-    page("/?vitehub")
-    session({ tools: [comments], account: ada })
-    const { load, stopped } = modules()
-    await loadViteHubPageTools({ load })
+    const { stopped } = await startSession({ tools: [comments], account: ada })
     const shadow = pill().element.shadowRoot!
     const exit = shadow.querySelector<HTMLButtonElement>("button.exit")!
     expect([exit.getAttribute("aria-label"), exit.getAttribute("aria-haspopup")]).toEqual(["Turn off tools or sign out", "menu"])
@@ -1548,10 +1477,7 @@ describe("the account item", () => {
   })
 
   it("keeps the exit button a one-click close for a guest, whose invite cannot sign them in again", async () => {
-    page("/?vitehub")
-    session({ tools: [comments], account: { name: "Ana", signOut: "/api/auth/sign-out", guest: true } })
-    const { load, stopped } = modules()
-    await loadViteHubPageTools({ load })
+    const { stopped } = await startSession({ tools: [comments], account: { name: "Ana", signOut: "/api/auth/sign-out", guest: true } })
     const { exit } = pill()
     expect(exit.hasAttribute("popovertarget")).toBe(false)
     exit.click()
@@ -1618,9 +1544,7 @@ describe("the account item", () => {
   })
 
   it("closes when the pill moves to another edge", async () => {
-    page("/?vitehub")
-    session({ tools: [comments], account: ada })
-    await loadViteHubPageTools({ load: modules().load })
+    await startSession({ tools: [comments], account: ada })
     const { button, menu } = account()
     button.click()
     await settled()
@@ -1633,9 +1557,7 @@ describe("the account item", () => {
   })
 
   it("leaves out the Console item and the line for a guest", async () => {
-    page("/?vitehub")
-    session({ tools: [comments], account: { name: "Ana", signOut: "/api/auth/sign-out" } })
-    await loadViteHubPageTools({ load: modules().load })
+    await startSession({ tools: [comments], account: { name: "Ana", signOut: "/api/auth/sign-out" } })
     const { menu, items } = account()
     account().button.click()
     await settled()

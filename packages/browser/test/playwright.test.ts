@@ -2,6 +2,7 @@ import { setImmediate } from "node:timers/promises"
 
 import { describe, expect, it, vi } from "vitest"
 import { ok, testCapabilities } from "./result.ts"
+import { attachContext } from "./support/attach-context.ts"
 
 import { playwright } from "../src/controllers/playwright.ts"
 import { createBrowser } from "../src/index.ts"
@@ -37,10 +38,7 @@ describe("playwright controller", () => {
     const attached = await playwright({ chromium: { connectOverCDP: vi.fn(async () => browser) } as never }).attach({
       endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
       kind: "cdp",
-    }, {
-      driver: { capabilities: testCapabilities({ liveHandoff: true }), features: { liveHandoff: true }, isolation: "trusted-host", name: "local" },
-      sessionId: "safe-id",
-    })
+    }, attachContext("local", true, "safe-id"))
     const complete = vi.fn()
     const first = Promise.resolve(attached.release()).then(complete)
     const second = Promise.resolve(attached.release()).then(complete)
@@ -103,10 +101,7 @@ describe("playwright controller", () => {
       binding,
       engine: "kitesurf",
       kind: "cloudflare-binding",
-    }, {
-      driver: { capabilities: testCapabilities({ liveHandoff: false }), features: { liveHandoff: false }, isolation: "provider", name: "cloudflare" },
-      sessionId: "safe-id",
-    })
+    }, attachContext("cloudflare", false, "safe-id"))
 
     expect(launch).toHaveBeenCalledWith(binding, { browser: "kitesurf" })
     expect(connect).not.toHaveBeenCalled()
@@ -123,15 +118,7 @@ describe("playwright controller", () => {
       kind: "cdp" as const,
     }
 
-    const attached = await controller.attach(connection, {
-      driver: {
-        capabilities: testCapabilities({ liveHandoff: true }),
-        features: { liveHandoff: true },
-        isolation: "trusted-host",
-        name: "local",
-      },
-      sessionId: "safe-id",
-    })
+    const attached = await controller.attach(connection, attachContext("local", true, "safe-id"))
 
     expect(connectOverCDP).toHaveBeenCalledWith(
       "ws://127.0.0.1:9222/devtools/browser/id",
@@ -162,15 +149,7 @@ describe("playwright controller", () => {
       sessionId: "session",
     }
 
-    const attached = await controller.attach(connection, {
-      driver: {
-        capabilities: testCapabilities({ liveHandoff: true }),
-        features: { liveHandoff: true },
-        isolation: "provider",
-        name: "cloudflare",
-      },
-      sessionId: "safe-id",
-    })
+    const attached = await controller.attach(connection, attachContext("cloudflare", true, "safe-id"))
 
     expect(connect).toHaveBeenCalledWith(binding, "session")
     expect(attached.client.context).toBe(original.context)
@@ -188,10 +167,7 @@ describe("playwright controller", () => {
     await expect(controller.attach({
       endpoint: "ws://127.0.0.1:9222/devtools/browser/id",
       kind: "cdp",
-    }, {
-      driver: { capabilities: testCapabilities({ liveHandoff: true }), features: { liveHandoff: true }, isolation: "trusted-host", name: "local" },
-      sessionId: "safe-id",
-    })).rejects.toThrow("target lookup failed")
+    }, attachContext("local", true, "safe-id"))).rejects.toThrow("target lookup failed")
 
     expect(browser.close).toHaveBeenCalledOnce()
   })

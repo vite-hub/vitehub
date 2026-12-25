@@ -12,7 +12,7 @@ Each Workspace name has one definition.
 
 - `WORKSPACE_B0003`: a discovered file and a [contributed Workspace](/docs/workspace/configure#contribute-workspace-definitions-from-a-package) share a name, or two contributions share one.
 - `WORKSPACE_B0004`: a contribution is not `{ name, definition: { module, export? }, reason? }`, or its `definition.module` is relative.
-- [`WORKSPACE_STORE_IN_WORKER_MEMORY`](/docs/workspace/diagnostics/workspace_store_in_worker_memory): a notice, not an error. A Workspace uses the default Memory Store on Cloudflare and loses written files when the isolate stops. Select [Cloudflare Artifacts](/docs/workspace/hosts#cloudflare-artifacts) or GitHub, or set `store: { driver: 'memory' }` to keep Memory on purpose.
+- [`WORKSPACE_STORE_IN_WORKER_MEMORY`](/docs/workspace/diagnostics/workspace_store_in_worker_memory): a notice, not an error. A Workspace uses the default Memory Store and loses written files when the Cloudflare isolate or the Vercel Function instance stops. On Cloudflare, select [Cloudflare Artifacts](/docs/workspace/hosts#cloudflare-artifacts) or GitHub. On Vercel, connect a Vercel Blob store so that the build gets `BLOB_STORE_ID`, or select `vercel` or GitHub. Set `store: { driver: 'memory' }` to keep Memory on purpose.
 - `WORKSPACE_B0005`: the build cannot load a definition, and its source does not show a literal object with no `store` or with a literal store whose `driver` is not `cloudflare`. So the build cannot write the Artifacts binding that the store may need. Set the store in the `workspace` config.
 
 ## Paths and Sources
@@ -33,6 +33,8 @@ Retained-history methods need a Store with `history`.
 - `WORKSPACE_R0077`: the `database` of the Blob + Database Store is not a Drizzle database on SQLite, libSQL, D1, or Postgres, for example a Database Definition.
 - `WORKSPACE_CONFLICT`: `ifHead` is stale. The error has the ref and the expected and actual revision ids.
 - `WORKSPACE_NOT_FOUND`: a revision or workspace identity is gone, or a change commit deletes a missing file.
+- [`WORKSPACE_PARTITION_INVALID`](/docs/workspace/diagnostics/workspace_partition_invalid): a `partition` is not 1 to 128 letters, numbers, `_`, `-`, and `.`, in parts joined by single `/`.
+- [`WORKSPACE_PARTITION_UNSUPPORTED`](/docs/workspace/diagnostics/workspace_partition_unsupported): the Workspace was opened with a `partition`, or asked to list or delete partitions, but its Store has no partitions. Only the Blob + Database Store has them.
 
 Blob operations keep their `BLOB_*` error codes. If workspace deletion fails, fix the storage error and retry.
 

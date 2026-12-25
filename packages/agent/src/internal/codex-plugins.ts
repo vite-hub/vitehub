@@ -4,38 +4,33 @@
  * Codex does not read an Agent Plugins package as it is: it needs `.codex-plugin/plugin.json`, hooks in
  * `hooks/hooks.json`, a marketplace, and a trusted hash for each hook. `installCodexPlugins` stages a copy of each
  * plugin root in that layout, adds the staged marketplace with the Codex CLI, installs each plugin, and trusts the
- * hooks that Codex lists for these plugins. Codex runs only the hooks: ViteHub keeps loading the Skills and MCP servers
- * of the plugins (`LoadedPlugin.native`), so the copy leaves them out and Codex does not load them twice. Each portable
- * hook handler runs through the native plugin shim, which maps the native Codex input and output to the portable ones.
- * Codex installs plugins by name, so two plugins with one `name` are refused. The caller passes a Codex Home that
- * belongs to the run.
+ * hooks that Codex lists for these plugins. ViteHub keeps the Skills and MCP servers of the plugins, so the portable
+ * root sits outside the native discovery paths. Each portable hook handler runs through a shim that maps the native
+ * Codex input and output to the portable ones. The caller passes a Codex Home that belongs to the run.
  *
  * Codex lists hooks through `hooks/list` of its app server, which stops when its input closes. Its `currentHash` is
  * `<handler hash>/<plugin hash>`, and Codex trusts a hook whose `trusted_hash` is the handler hash.
  */
 import { execFile, spawn } from "node:child_process"
 import { cp, mkdir, readFile, realpath, writeFile } from "node:fs/promises"
-import { join, relative } from "node:path"
+import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { promisify } from "node:util"
 
 import { isPathInside } from "@vite-hub/internal/paths"
 import * as v from "valibot"
 
-import { pluginDiagnostics } from "../plugin-diagnostics.ts"
-import { nativePluginShim, nativePluginShimFile } from "./native-plugin-shim.ts"
-import { shellQuote } from "./pull-request-checkout.ts"
-
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import type { PluginHookEvent } from "@vite-hub/internal/agent-plugins"
-import type { NativeShimConfig, NativeShimProcess } from "./native-plugin-shim.ts"
+import { nativePluginShim, nativePluginShimFile, type NativeShimConfig, type NativeShimProcess } from "./native-plugin-shim.ts"
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
+
 import type { LoadedPlugin } from "./plugin-loader.ts"
 
 const run = promisify(execFile)
 
 /** The marketplace that holds the staged plugins in the Codex Home. */
 export const codexPluginMarketplace = "vitehub"
-
-const excluded = new Set(["plugin.json", "hooks.json", "mcp.json", "skills", ".mcp.json", ".codex-plugin", ".claude-plugin", join("hooks", "hooks.json"), ".vitehub"])
 
 const toolEvents = new Set(["PreToolUse", "PostToolUse"])
 
@@ -57,24 +52,23 @@ export function codexNativeHooks(plugin: Pick<LoadedPlugin, "data" | "hooks">, n
   return { hooks: native, shim: { allow: "output", processes } }
 }
 
-async function stagePlugin(plugin: LoadedPlugin, target: string): Promise<void> {
-  const root = await realpath(plugin.root)
-  await cp(root, target, {
-    recursive: true,
-    dereference: true,
-    async filter(source) {
-      if (excluded.has(relative(root, source))) return false
-      const resolved = await realpath(source).catch(() => undefined)
-      return resolved !== undefined && (resolved === root || isPathInside(root, resolved))
-    },
-  })
+async function stagePlugin(plugin: LoadedPlugin, target: string, signal: AbortSignal): Promise<void> {
   const { description, name, version } = plugin.manifest
   await mkdir(join(target, ".codex-plugin"), { recursive: true })
   await writeFile(join(target, ".codex-plugin", "plugin.json"), JSON.stringify({ name, version: version ?? "0.0.0", ...(description ? { description } : {}) }))
   if (!plugin.hooks) return
-  const { hooks, shim } = codexNativeHooks(plugin)
   await mkdir(join(target, "hooks"), { recursive: true })
-  await mkdir(join(target, ".vitehub"), { recursive: true })
+  const root = await realpath(plugin.root)
+  await cp(root, join(target, ".vitehub", "root"), {
+    recursive: true,
+    dereference: true,
+    async filter(source) {
+      signal.throwIfAborted()
+      const resolved = await realpath(source).catch(() => undefined)
+      return resolved !== undefined && (resolved === root || isPathInside(root, resolved))
+    },
+  })
+  const { hooks, shim } = codexNativeHooks(plugin)
   await writeFile(join(target, "hooks", "hooks.json"), JSON.stringify({ hooks }))
   await writeFile(join(target, ".vitehub", "processes.json"), JSON.stringify(shim))
   await writeFile(join(target, ".vitehub", nativePluginShimFile), nativePluginShim)
@@ -89,9 +83,23 @@ const hooksListMessageSchema = v.object({
 
 type CodexHook = v.InferOutput<typeof codexHookSchema>
 
+function parseJsonLine(line: string): unknown {
+  try {
+    return JSON.parse(line)
+  }
+  catch {
+    return undefined
+  }
+}
+
 async function listCodexHooks(codex: string, cwd: string, env: Record<string, string>, signal: AbortSignal): Promise<CodexHook[]> {
   const child = spawn(codex, ["app-server"], { cwd, env, signal, stdio: ["pipe", "pipe", "ignore"] })
+  let inputError: Error | undefined
   child.on("error", () => undefined)
+  child.stdin.on("error", (error) => {
+    inputError = error
+    child.kill()
+  })
   try {
     child.stdin.write([
       { id: 1, method: "initialize", params: { clientInfo: { name: "vitehub", version: "0" } } },
@@ -105,19 +113,10 @@ async function listCodexHooks(codex: string, cwd: string, env: Record<string, st
       if (!result) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOOKS_UNLISTED({ problem: error?.message ?? "hooks/list failed" })
       return result.data.flatMap(entry => entry.hooks)
     }
-    throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOOKS_UNLISTED({ problem: "it closed before it answered." })
+    throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOOKS_UNLISTED({ problem: inputError?.message ?? "it closed before it answered." })
   }
   finally {
     child.kill()
-  }
-}
-
-function parseJsonLine(line: string): unknown {
-  try {
-    return JSON.parse(line)
-  }
-  catch {
-    return undefined
   }
 }
 
@@ -140,14 +139,19 @@ export async function installCodexPlugins(options: InstallCodexPluginsOptions): 
   const env = { ...options.env, CODEX_HOME: home }
   const signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(options.signal ? [options.signal] : [])])
   const fail = (plugin: string, error: unknown) => pluginDiagnostics.AGENT_PLUGIN_CODEX_INSTALL_FAILED({ plugin, problem: error instanceof Error ? error.message : String(error) })
-  const names = new Map<string, string>()
+  const names = new Set<string>()
   for (const plugin of plugins) {
-    const other = names.get(plugin.manifest.name)
-    if (other !== undefined) throw fail(plugin.key, `plugin "${other}" has the same name, "${plugin.manifest.name}", and Codex installs plugins by name.`)
-    names.set(plugin.manifest.name, plugin.key)
+    const name = plugin.manifest.name
+    if (names.has(name)) throw fail(plugin.key, `More than one selection uses the Codex plugin name "${name}". Select each name once.`)
+    names.add(name)
   }
+  signal.throwIfAborted()
   await mkdir(join(stage, ".agents", "plugins"), { recursive: true })
-  await Promise.all(plugins.map(plugin => stagePlugin(plugin, join(stage, "plugins", plugin.manifest.name))))
+  for (const plugin of plugins) {
+    signal.throwIfAborted()
+    await stagePlugin(plugin, join(stage, "plugins", plugin.manifest.name), signal)
+  }
+  signal.throwIfAborted()
   await writeFile(join(stage, ".agents", "plugins", "marketplace.json"), JSON.stringify({
     name: codexPluginMarketplace,
     plugins: plugins.map(({ manifest: { name } }) => ({ name, source: { source: "local", path: `./plugins/${name}` }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" } })),
@@ -157,11 +161,16 @@ export async function installCodexPlugins(options: InstallCodexPluginsOptions): 
     await run(codex, ["plugin", "add", `${plugin.manifest.name}@${codexPluginMarketplace}`, "--json"], { cwd, env, signal }).catch((error: unknown) => { throw fail(plugin.key, error) })
   }
   if (!plugins.some(plugin => plugin.hooks)) return
-  const ids = new Set(plugins.map(plugin => `${plugin.manifest.name}@${codexPluginMarketplace}`))
   const hooks = await listCodexHooks(codex, cwd, env, signal).catch((error: unknown) => { throw fail(plugins[0]!.key, error) })
-  const trusted = hooks.filter(hook => hook.pluginId && ids.has(hook.pluginId))
-    .map(hook => `\n[hooks.state.${JSON.stringify(hook.key)}]\ntrusted_hash = ${JSON.stringify(hook.currentHash.split("/")[0])}\n`)
+  const trusted = plugins.flatMap((plugin) => {
+    const id = `${plugin.manifest.name}@${codexPluginMarketplace}`
+    const expected = Object.values(plugin.hooks?.hooks ?? {}).flat().length
+    const listed = hooks.filter(hook => hook.pluginId === id)
+    if (listed.length !== expected || new Set(listed.map(hook => hook.key)).size !== expected) {
+      throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOOKS_UNLISTED({ problem: `Expected ${expected} distinct hooks for "${id}", received ${listed.length} entries.` })
+    }
+    return listed.map(hook => `\n[hooks.state.${JSON.stringify(hook.key)}]\ntrusted_hash = ${JSON.stringify(hook.currentHash.split("/")[0])}\n`)
+  })
   const config = join(home, "config.toml")
   await writeFile(config, `${await readFile(config, "utf8")}${trusted.join("")}`)
 }
-

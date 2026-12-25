@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { loadViteHubPageTools, stopViteHubPageTools } from "@vite-hub/internal/runtime/page-tools-loader"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { commentsButton, menuItem, openList, press, serveComments, type } from "./overlay-harness.ts"
 
@@ -150,15 +150,11 @@ describe("the Comments list in the pill's window", () => {
     history.replaceState(null, "", `/?comment=${thread!.n}`)
     document.cookie = "vitehub-tools=1"
     localStorage.setItem("vitehub-tools-off", "1")
-    try {
-      await loadViteHubPageTools({ load: () => import("../src/overlay/index.ts") })
-      await vi.waitFor(() => expect(document.querySelector("vitehub-comments")).not.toBeNull())
-      const shadow = document.querySelector("vitehub-comments")!.shadowRoot!
-      await vi.waitFor(() => expect(shadow.querySelector(`[data-slot="comment-thread"][aria-label="Comment ${thread!.n}"]`)?.textContent).toContain("Linked comment"))
-      await vi.waitFor(() => expect(location.search).toBe(""))
-    }
-    finally {
-      document.cookie = "vitehub-tools=; max-age=0"
-    }
+    onTestFinished(() => void (document.cookie = "vitehub-tools=; max-age=0"))
+    await loadViteHubPageTools({ load: () => import("../src/overlay/index.ts") })
+    await vi.waitFor(() => expect(document.querySelector("vitehub-comments")).not.toBeNull())
+    const shadow = document.querySelector("vitehub-comments")!.shadowRoot!
+    await vi.waitFor(() => expect(shadow.querySelector(`[data-slot="comment-thread"][aria-label="Comment ${thread!.n}"]`)?.textContent).toContain("Linked comment"))
+    await vi.waitFor(() => expect(location.search).toBe(""))
   })
 })

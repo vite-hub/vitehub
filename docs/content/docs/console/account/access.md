@@ -35,8 +35,6 @@ Hosted Comments guests belong to the Console, not to the app. Every member lists
 | `access.comments-revoke-invite` | `revoke_comments_invite` | `vitehub access comments-revoke-invite <id> <invite>` | Destructive |
 | `access.comments-revoke-access` | `revoke_comments_access` | `vitehub access comments-revoke-access <id> <session>` | Destructive |
 
-A destructive operation refuses the call until `confirm` is `true`. The CLI sets it only when you confirm at the prompt or a script passes `--yes`.
-
 ## Members and these grants
 
 The [Comments section limit](/docs/console/account/members#section-limits) applies in the Console, through MCP, and on the site. Set it in **Members**. A member can read with `comments:read` and use the actions the app allows with `comments`.
@@ -45,8 +43,4 @@ A member with read access to every app, the default, only reads Comments, cannot
 
 Members can use the toolbar without permission to manage Site access. To invite guests to a linked app, they need `site` access and can give only the roles they have. Only owners and admins can invite Hosted Comments guests.
 
-The **Mine** filter of Comments shows the threads that you started. It is a filter, not a permission: `comments.list` checks each thread for the person who asks, with or without it, and a thread that you only replied to is not in **Mine**.
-
-## Browser only
-
-Opening a site, opening it as the app, a token visit, copying an invite link, and opening a comments page need a browser, so they have no operation.
+The **Mine** filter of Comments shows the threads that you started. It is a filter, not a permission: `comments.list` checks each thread for the person who asks, with or without it, and a thread that you only replied to is not in **Mine**. Browser-only actions (opening a site or comments page, token visits, copying invite links) have no operation; see [Console actions without a tool or command](/docs/console/mcp#console-actions-and-operations-without-a-tool-or-command).

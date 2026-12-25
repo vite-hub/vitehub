@@ -84,6 +84,19 @@ export function getMotionSlowFactor(): number {
 }
 
 function frame(time: number): void {
+  try {
+    runFrame(time);
+  }
+  finally {
+    if (live.size || steps.size) frameId = requestAnimationFrame(frame);
+    else {
+      frameId = 0;
+      lastTime = 0;
+    }
+  }
+}
+
+function runFrame(time: number): void {
   const step = Math.min(0.032, lastTime ? (time - lastTime) / 1000 : 0.016) / slowFactor;
   lastTime = time;
   const batch = Array.from(live);
@@ -115,11 +128,6 @@ function frame(time: number): void {
   }
   for (const run of frameSteps) {
     if (steps.has(run) && run(step) === false) steps.delete(run);
-  }
-  if (live.size || steps.size) frameId = requestAnimationFrame(frame);
-  else {
-    frameId = 0;
-    lastTime = 0;
   }
 }
 

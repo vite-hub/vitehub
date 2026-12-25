@@ -68,7 +68,8 @@ export function agentInvocationsDurability(input: AgentInvocationsDurabilityInpu
   }
   const file: { stateUrl?: string, url?: string } = input.store === "file" ? input : {}
   const url = runtimeUrl || file.url || agentJournalBesideState(file.stateUrl, context.env)?.url || `file:${defaultAgentInvocationsPath}`
-  const sqlite = classifySqliteUrl(url)
+  const urlWithoutFragment = url.split("#", 1)[0]!
+  const sqlite = classifySqliteUrl(urlWithoutFragment)
   return [{ primitive: "agent-invocations", ...sqlite, ...(sqlite.scope === "shared" ? {} : { fix: journalFix }) }]
 }
 

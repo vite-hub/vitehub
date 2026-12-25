@@ -107,13 +107,7 @@ The gateway answers CORS for the grant's `origin` only, with credentials. It nev
 
 ## Limits
 
-```ts [server/routes/_gateway/[...path].ts] fragment
-createWebContainerGateway({
-  connections,
-  authorize,
-  limits: { sockets: 16, messageBytes: 1024 * 1024 },
-})
-```
+Pass `limits: { sockets, messageBytes }` to `createWebContainerGateway()`:
 
 | Limit | Default | When it is reached |
 | --- | --- | --- |

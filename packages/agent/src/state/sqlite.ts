@@ -2,6 +2,7 @@ import type { LibsqlFile } from "./libsql-file.ts"
 import type { AgentChannelStateWrites } from "../internal/channel-state.ts"
 import type { AgentStateCacheMutation } from "../internal/state-lock.ts"
 import { STATE_DATABASE_NOW as DB_NOW } from "../internal/state-database-clock.ts"
+import { retrySqliteBusy, withSqliteBusyTimeout } from "../internal/sqlite-busy.ts"
 import { parseAgentStateQueueEntry } from "../internal/state-queue.ts"
 import { parseWebhookQueueDelivery } from "@vite-hub/channels/server/internal"
 
@@ -152,28 +153,6 @@ function numberValue(value: unknown): number {
 
 async function execute(executor: SqliteAgentStateExecutor, statement: string, args: unknown[] = []): Promise<SqliteAgentStateRow[]> {
   return rows(await executor.execute(statement, args))
-}
-
-function isSqliteBusy(error: unknown): boolean {
-  let current = error
-  while (current && typeof current === "object") {
-    // SAFETY: The owning Agent runtime boundary establishes the asserted representation before this value is used.
-    if ((current as { code?: unknown }).code === "SQLITE_BUSY") return true
-    current = (current as { cause?: unknown }).cause
-  }
-  return false
-}
-
-async function retrySqliteBusy<T>(operation: () => Promise<T>, timeoutMs?: number): Promise<T> {
-  const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await operation()
-    } catch (error) {
-      if (!isSqliteBusy(error) || (deadline === undefined ? attempt >= 7 : Date.now() >= deadline)) throw error
-      await new Promise((resolve) => setTimeout(resolve, Math.min(deadline === undefined ? 50 : 250, 2 ** attempt)))
-    }
-  }
 }
 
 async function migrateSqliteTables({ execute: driver, tables, transaction }: Parameters<AgentStateSqlDialect["migrate"]>[0]): Promise<void> {
@@ -990,12 +969,17 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
 
   private async deleteExpiredRows(): Promise<void> {
     const cleanup = async (tx: SqliteAgentStateExecutor) => {
-      await this.sql(tx, `DELETE FROM ${this.tables.locks} WHERE expires_at <= ${this.dialect.now}`)
-      await this.sql(tx, `DELETE FROM ${this.tables.cache} WHERE expires_at IS NOT NULL AND expires_at <= ${this.dialect.now}`)
-      await this.sql(tx, `DELETE FROM ${this.tables.queue} WHERE expires_at <= ${this.dialect.now}`)
-      await this.sql(tx, `DELETE FROM ${this.tables.lists} WHERE key IN (
-        SELECT expired.key FROM ${this.tables.lists} AS expired WHERE expired.expires_at IS NOT NULL AND expired.expires_at <= ${this.dialect.now}
-          AND expired.id = (SELECT MAX(id) FROM ${this.tables.lists} WHERE key = expired.key)
+      const { locks, cache, queue, lists } = this.tables
+      for (const [table, column] of [[locks, "thread_id"], [cache, "key"], [queue, "id"]] as const) {
+        await this.sql(tx, `DELETE FROM ${table} WHERE ${column} IN (
+          SELECT ${column} FROM ${table} WHERE expires_at <= ${this.dialect.now} ORDER BY expires_at LIMIT 1000
+        ) AND expires_at <= ${this.dialect.now}`)
+      }
+      await this.sql(tx, `DELETE FROM ${lists} WHERE id IN (
+        SELECT id FROM ${lists} WHERE key IN (
+          SELECT expired.key FROM ${lists} AS expired WHERE expired.expires_at <= ${this.dialect.now}
+            AND expired.id = (SELECT MAX(id) FROM ${lists} WHERE key = expired.key) LIMIT 1000
+        ) ORDER BY key, id LIMIT 1000
       )`)
     }
     if (this.dialect.name === "postgresql") await this.transaction(cleanup)
@@ -1105,7 +1089,7 @@ export function createLibsqlAgentState(options: LibsqlAgentStateOptions): ViteHu
     // SAFETY: The WebAssembly SQLite client implements the same execute, batch and close methods as the libSQL client.
     if (file?.wasm) return file.wasm() as LibsqlAgentStateClient
     const { createClient } = await import("@libsql/client")
-    const opened = createClient({ authToken: options.authToken, url: options.url! }) as LibsqlAgentStateClient
+    const opened = createClient(withSqliteBusyTimeout({ authToken: options.authToken, url: options.url! })) as LibsqlAgentStateClient
     if (file) {
       try {
         const requested = options.journalMode === "delete" ? "delete" : "wal"

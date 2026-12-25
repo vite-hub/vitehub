@@ -1,24 +1,16 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { resolveConfig } from "vite"
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { consoleContributedSections } from "../src/console/contributions.ts"
 import { resolveCmsStoreFeatures, withCmsStorePlugins } from "../src/internal/cms-store-features.ts"
+import { tempDir } from "./support/temp-dir.ts"
 
-const roots: string[] = []
-afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true })
-})
+const cmsContent = (store: string) => `import { defineContent } from '@vite-hub/content'\nexport default defineContent({ collections: {}, store: { type: '${store}' } })`
 
 it.each(["github", "blob-database"] as const)("resolves %s services for Nuxt and Vite", async store => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-cms-features-"))
-  roots.push(root)
-  await mkdir(join(root, "server"))
-  await writeFile(join(root, "server/content.ts"), `import { defineContent } from '@vite-hub/content'
-export default defineContent({ collections: {}, store: { type: '${store}' } })`)
+  const root = await tempDir("vitehub-cms-features-", { "server/content.ts": cmsContent(store) })
   const expected = { blob: store === "github" ? undefined : true, database: true, workspace: true }
   expect(resolveCmsStoreFeatures({}, { projectRoot: root })).toEqual(expected)
   expect(resolveCmsStoreFeatures({ blob: false }, { projectRoot: root })).toEqual({ ...expected, blob: false })
@@ -37,12 +29,10 @@ export default defineContent({ collections: {}, store: { type: '${store}' } })`)
 })
 
 it.each([undefined, "github", "blob-database"] as const)("enables comments with the %s CMS store", async store => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-comments-features-"))
-  roots.push(root)
-  await mkdir(join(root, "server"))
-  await writeFile(join(root, "server/comments.ts"), "export default defineComments({})")
-  if (store) await writeFile(join(root, "server/content.ts"), `import { defineContent } from '@vite-hub/content'
-export default defineContent({ collections: {}, store: { type: '${store}' } })`)
+  const root = await tempDir("vitehub-comments-features-", {
+    "server/comments.ts": "export default defineComments({})",
+    ...(store ? { "server/content.ts": cmsContent(store) } : {}),
+  })
   const expected = { blob: store === "blob-database" ? true : undefined, database: true, workspace: store ? true : undefined }
   expect(resolveCmsStoreFeatures({}, { projectRoot: root })).toEqual(expected)
   expect(resolveCmsStoreFeatures({ database: false }, { projectRoot: root })).toEqual({ ...expected, database: false })
@@ -65,20 +55,16 @@ export default defineContent({ collections: {}, store: { type: '${store}' } })`)
 })
 
 it("turns the Database on for the comments option without server/comments.ts", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-comments-option-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-comments-option-")
   expect(resolveCmsStoreFeatures({ comments: true }, { projectRoot: root })).toEqual({ comments: true, database: true })
   expect(resolveCmsStoreFeatures({ comments: true, database: false }, { projectRoot: root })).toEqual({ comments: true, database: false })
   expect(resolveCmsStoreFeatures({}, { projectRoot: root })).toEqual({})
 })
 
 it("turns the Database on for authDatabase() in server/auth.ts unless auth is false", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-auth-database-"))
-  roots.push(root)
-  await mkdir(join(root, "server"))
-  await writeFile(join(root, "server/auth.ts"), `import { defineAuth } from 'vite-hub/auth'
-import { authDatabase } from 'vite-hub/auth/database'
-export default defineAuth({ database: authDatabase(), emailAndPassword: { enabled: true } })`)
+  const root = await tempDir("vitehub-auth-database-", {
+    "server/auth.ts": `import { defineAuth } from 'vite-hub/auth'\nimport { authDatabase } from 'vite-hub/auth/database'\nexport default defineAuth({ database: authDatabase(), emailAndPassword: { enabled: true } })`,
+  })
   expect(resolveCmsStoreFeatures({ auth: true }, { projectRoot: root })).toEqual({ auth: true, database: true })
   expect(resolveCmsStoreFeatures({ auth: false }, { projectRoot: root })).toEqual({ auth: false })
   const selected = async (auth: boolean) => {
@@ -94,19 +80,14 @@ export default defineAuth({ database: authDatabase(), emailAndPassword: { enable
 })
 
 it("leaves the Database off for server/auth.ts without authDatabase()", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-auth-memory-"))
-  roots.push(root)
-  await mkdir(join(root, "server"))
-  await writeFile(join(root, "server/auth.ts"), `import { defineAuth } from 'vite-hub/auth'
-export default defineAuth({ database: 'memory' })`)
+  const root = await tempDir("vitehub-auth-memory-", {
+    "server/auth.ts": `import { defineAuth } from 'vite-hub/auth'\nexport default defineAuth({ database: 'memory' })`,
+  })
   expect(resolveCmsStoreFeatures({ auth: true }, { projectRoot: root })).toEqual({ auth: true })
 })
 
 it("leaves the Database off for server/comments.ts with comments: false", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-comments-off-"))
-  roots.push(root)
-  await mkdir(join(root, "server"))
-  await writeFile(join(root, "server/comments.ts"), "export default defineComments({})")
+  const root = await tempDir("vitehub-comments-off-", { "server/comments.ts": "export default defineComments({})" })
   expect(resolveCmsStoreFeatures({ comments: false }, { projectRoot: root })).toEqual({ comments: false })
   const config = await resolveConfig({
     root,
@@ -120,12 +101,7 @@ it.each([
   ["github", {}],
   ["blob-database", { schedule: { docs: "https://vitehub.dev/docs/content/scheduling#run-due-schedules", message: "Nothing publishes scheduled documents. Add a Schedule Definition that calls `content.publishDue()`." } }],
 ] as const)("asks the %s CMS store for a publishDue() runner only when it can schedule", async (store, setup) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-cms-console-"))
-  roots.push(root)
-  await mkdir(join(root, "server"))
-  const file = join(root, "server/content.ts")
-  await writeFile(file, `import { defineContent } from 'vite-hub/content'
-export default defineContent({ collections: {}, store: { type: '${store}' } })`)
+  const root = await tempDir("vitehub-cms-console-", { "server/content.ts": cmsContent(store) })
   const inspect = consoleContributedSections.get("content")!.documents!.inspect!
-  await expect(inspect({ discoveryRoot: root, projectRoot: root, scheduleDefinitions: [] }, file)).resolves.toEqual(setup)
+  await expect(inspect({ discoveryRoot: root, projectRoot: root, scheduleDefinitions: [] }, join(root, "server/content.ts"))).resolves.toEqual(setup)
 })

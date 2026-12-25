@@ -7,41 +7,42 @@ import { createLogger, resolveConfig } from "vite"
 import type { DurabilityContribution, DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { DBVitePluginAPI } from "@vite-hub/database/vite"
 import type { Plugin } from "vite"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { defaultDatabaseD1Binding, agentJournalStateUrl, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "../src/storage-config.ts"
 import { vitehub } from "../src/index.ts"
 
 import type { ViteHubOptions } from "../src/index.ts"
 import { hostManagedAuthorize, productionConsole } from "./support/console-authorize.ts"
 
+async function projectRoot(prefix: string, files: Record<string, string> = {}) {
+  const root = await mkdtemp(join(tmpdir(), prefix))
+  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  for (const [file, contents] of Object.entries(files)) {
+    await mkdir(dirname(join(root, file)), { recursive: true })
+    await writeFile(join(root, file), contents)
+  }
+  return root
+}
+
 async function generatedJournalPlugin(options: ViteHubOptions, command: "build" | "serve", files: Record<string, string> = {}, extra: Plugin[] = [], discoverableAgent = true): Promise<{ durability: readonly DurabilityContribution[], info: string[], plugin: string, tables: string[] }> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-storage-journal-"))
-  try {
-    for (const [file, contents] of Object.entries({ ...(discoverableAgent ? { "server/agents/support.ts": "export default {}\n" } : {}), ...files })) {
-      await mkdir(dirname(join(root, file)), { recursive: true })
-      await writeFile(join(root, file), contents)
-    }
-    const owners = vitehub(options).filter((plugin): plugin is Plugin => !!plugin && typeof plugin === "object" && "name" in plugin && (plugin.name === "vite-hub/agent-invocations" || plugin.name === "@vite-hub/database/vite"))
-    const plugin = owners.find(plugin => plugin.name === "vite-hub/agent-invocations")
-    const config = plugin?.config
-    const configResolved = plugin?.configResolved
-    if (!config || !configResolved) throw new TypeError("Expected Agent Invocations config hooks.")
-    const info: string[] = []
-    if (options.host === "node" && command === "build") {
-      await resolveConfig({ root, configFile: false, customLogger: { ...createLogger("silent"), info: message => { info.push(message) } }, plugins: [...owners, ...extra] }, command)
-    }
-    else {
-      await Reflect.apply("handler" in config ? config.handler : config, {}, [{ root, [VITEHUB_SERVER_DIRS]: [join(root, "server")] }, { command, mode: command === "build" ? "production" : "development" }])
-      await Reflect.apply("handler" in configResolved ? configResolved.handler : configResolved, {}, [{ root, logger: { info: (message: string) => info.push(message), warn: vi.fn() } }])
-    }
-    const durability = (plugin && "vitehub" in plugin ? (plugin.vitehub as DurabilityPluginMetadata).durability?.() : undefined) ?? []
-    const database = owners.find((owner): owner is Plugin<DBVitePluginAPI> => owner.name === "@vite-hub/database/vite")
-    const tables = database?.api?.getConfig()?.tableContributionsByDatabase.default?.map(table => table.name) ?? []
-    return { durability, info, plugin: await readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8"), tables }
+  const root = await projectRoot("vitehub-storage-journal-", { ...(discoverableAgent ? { "server/agents/support.ts": "export default {}\n" } : {}), ...files })
+  const owners = vitehub(options).filter((plugin): plugin is Plugin => !!plugin && typeof plugin === "object" && "name" in plugin && (plugin.name === "vite-hub/agent-invocations" || plugin.name === "@vite-hub/database/vite"))
+  const plugin = owners.find(plugin => plugin.name === "vite-hub/agent-invocations")
+  const config = plugin?.config
+  const configResolved = plugin?.configResolved
+  if (!config || !configResolved) throw new TypeError("Expected Agent Invocations config hooks.")
+  const info: string[] = []
+  if (options.host === "node" && command === "build") {
+    await resolveConfig({ root, configFile: false, customLogger: { ...createLogger("silent"), info: message => { info.push(message) } }, plugins: [...owners, ...extra] }, command)
   }
-  finally {
-    await rm(root, { force: true, recursive: true })
+  else {
+    await Reflect.apply("handler" in config ? config.handler : config, {}, [{ root, [VITEHUB_SERVER_DIRS]: [join(root, "server")] }, { command, mode: command === "build" ? "production" : "development" }])
+    await Reflect.apply("handler" in configResolved ? configResolved.handler : configResolved, {}, [{ root, logger: { info: (message: string) => info.push(message), warn: vi.fn() } }])
   }
+  const durability = (plugin && "vitehub" in plugin ? (plugin.vitehub as DurabilityPluginMetadata).durability?.() : undefined) ?? []
+  const database = owners.find((owner): owner is Plugin<DBVitePluginAPI> => owner.name === "@vite-hub/database/vite")
+  const tables = database?.api?.getConfig()?.tableContributionsByDatabase.default?.map(table => table.name) ?? []
+  return { durability, info, plugin: await readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8"), tables }
 }
 
 describe("Node storage defaults", () => {
@@ -302,22 +303,13 @@ export default () => runAgent(agent, { prompt: "Help" })
 })
 
 async function generatedStatePlugin(options: ViteHubOptions, command: "build" | "serve", files: Record<string, string>): Promise<{ durability: readonly DurabilityContribution[], info: string[], route: string }> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-storage-state-"))
-  try {
-    for (const [file, contents] of Object.entries({ ...files, "server/agents/support.ts": "export default {}\n" })) {
-      await mkdir(dirname(join(root, file)), { recursive: true })
-      await writeFile(join(root, file), contents)
-    }
-    const owners = vitehub(options).filter((plugin): plugin is Plugin => !!plugin && typeof plugin === "object" && "name" in plugin && ["@vite-hub/agent/vite", "@vite-hub/database/vite", "vite-hub/deployment-host"].includes(plugin.name))
-    const plugin = owners.find(plugin => plugin.name === "@vite-hub/agent/vite")
-    const info: string[] = []
-    await resolveConfig({ root, configFile: false, customLogger: { ...createLogger("silent"), info: message => { info.push(message) } }, plugins: owners }, command)
-    const durability = (plugin && "vitehub" in plugin ? (plugin.vitehub as DurabilityPluginMetadata).durability?.() : undefined) ?? []
-    return { durability, info, route: await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8") }
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const root = await projectRoot("vitehub-storage-state-", { ...files, "server/agents/support.ts": "export default {}\n" })
+  const owners = vitehub(options).filter((plugin): plugin is Plugin => !!plugin && typeof plugin === "object" && "name" in plugin && ["@vite-hub/agent/vite", "@vite-hub/database/vite", "vite-hub/deployment-host"].includes(plugin.name))
+  const plugin = owners.find(plugin => plugin.name === "@vite-hub/agent/vite")
+  const info: string[] = []
+  await resolveConfig({ root, configFile: false, customLogger: { ...createLogger("silent"), info: message => { info.push(message) } }, plugins: owners }, command)
+  const durability = (plugin && "vitehub" in plugin ? (plugin.vitehub as DurabilityPluginMetadata).durability?.() : undefined) ?? []
+  return { durability, info, route: await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8") }
 }
 
 describe("Default Agent State on a Node Postgres Database", () => {
@@ -409,16 +401,11 @@ describe("Connections database default", () => {
       await Reflect.apply("handler" in config ? config.handler : config, {}, [{ root, [VITEHUB_SERVER_DIRS]: [join(root, "server")] }, { command: "build", mode: "production" }])
       return await comments.vitehub.operations()
     }
-    const root = await mkdtemp(join(tmpdir(), "vitehub-comments-console-"))
-    try {
-      await mkdir(join(root, "server"))
-      await expect(operations(root)).resolves.toEqual([])
-      await writeFile(join(root, "server/comments.ts"), "export default {}\n")
-      await expect(operations(root)).resolves.toEqual([expect.objectContaining({ export: "commentsOperations" })])
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await projectRoot("vitehub-comments-console-")
+    await mkdir(join(root, "server"))
+    await expect(operations(root)).resolves.toEqual([])
+    await writeFile(join(root, "server/comments.ts"), "export default {}\n")
+    await expect(operations(root)).resolves.toEqual([expect.objectContaining({ export: "commentsOperations" })])
   })
 
   it("leaves the Comments plugin out with comments: false", () => {
@@ -431,18 +418,11 @@ describe("Connections database default", () => {
   })
 
   it("fails the build for server/comments.ts with comments: false", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-comments-off-"))
-    try {
-      await mkdir(join(root, "server"))
-      await writeFile(join(root, "server/comments.ts"), "export default defineComments()\n")
-      const plugin = vitehub({ host: "node", comments: false }).flat(3).find((option): option is Plugin => option !== null && typeof option === "object" && "name" in option && option.name === "vite-hub/comments-off")
-      const hook = plugin?.configResolved
-      if (!hook) throw new TypeError("Expected the comments-off plugin.")
-      expect(() => Reflect.apply("handler" in hook ? hook.handler : hook, {}, [{ root }])).toThrow(expect.objectContaining({ code: "VITE_HUB_B0019" }))
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await projectRoot("vitehub-comments-off-", { "server/comments.ts": "export default defineComments()\n" })
+    const plugin = vitehub({ host: "node", comments: false }).flat(3).find((option): option is Plugin => option !== null && typeof option === "object" && "name" in option && option.name === "vite-hub/comments-off")
+    const hook = plugin?.configResolved
+    if (!hook) throw new TypeError("Expected the comments-off plugin.")
+    expect(() => Reflect.apply("handler" in hook ? hook.handler : hook, {}, [{ root }])).toThrow(expect.objectContaining({ code: "VITE_HUB_B0019" }))
   })
 
   it("fails when Comments is on and database is false", () => {
@@ -456,25 +436,15 @@ describe("Connections database default", () => {
   })
 
   it("reads the D1 binding of the implicit default Database on Cloudflare", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-connections-d1-"))
-    try {
-      const database = { binding: "APP_DB", databaseId: "app-id", databaseName: "app", driver: "cloudflare" as const }
-      expect(defaultDatabaseD1Binding("cloudflare", database, { implicitDefault: true, root })).toBe("APP_DB")
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await projectRoot("vitehub-connections-d1-")
+    const database = { binding: "APP_DB", databaseId: "app-id", databaseName: "app", driver: "cloudflare" as const }
+    expect(defaultDatabaseD1Binding("cloudflare", database, { implicitDefault: true, root })).toBe("APP_DB")
   })
 
   it("counts a Postgres default Database without a Definition as only Postgres", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-only-postgres-"))
-    try {
-      expect(usesOnlyPostgresDatabases(root, undefined, { dialect: "postgresql" })).toBe(true)
-      expect(usesOnlyPostgresDatabases(root, undefined, {})).toBe(false)
-    }
-    finally {
-      await rm(root, { force: true, recursive: true })
-    }
+    const root = await projectRoot("vitehub-only-postgres-")
+    expect(usesOnlyPostgresDatabases(root, undefined, { dialect: "postgresql" })).toBe(true)
+    expect(usesOnlyPostgresDatabases(root, undefined, {})).toBe(false)
   })
 
   it.each([true, false])("keeps Hyperdrive-only Postgres options without auto-selecting D1 (Nuxt: %s)", (nuxt) => {

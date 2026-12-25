@@ -34,15 +34,7 @@ export default defineConfig({
 ::::
 :::
 
-The driver is a name, `'cloudflare'`, `'container'`, `'crabbox'`, `'trusted-host'`, or `'vercel'`, or an object with `kind` and the options of that driver. The config holds plain data only. A `token` or a `source.password` fails the build with `SANDBOX_CONFIG_SECRET`: read secrets from the server env. One call can override the driver:
-
-```ts [server/utils/review-box.ts]
-import { useSandbox } from 'vite-hub/sandbox'
-
-export const reviewSandbox = (id: string) => useSandbox(id, { driver: 'container' })
-```
-
-Each driver has its own options, such as the Docker `image` or the Cloudflare `binding`. [Hosts](/docs/sandbox/hosts) lists them.
+The driver is a name, `'cloudflare'`, `'container'`, `'crabbox'`, `'trusted-host'`, or `'vercel'`, or an object with `kind` and the options of that driver. The config holds plain data only. A `token` or a `source.password` fails the build with `SANDBOX_CONFIG_SECRET`: read secrets from the server env. One call can override the driver with `useSandbox(id, { driver: 'container' })`. Each driver has its own options, such as the Docker `image` or the Cloudflare `binding`. [Hosts](/docs/sandbox/hosts) lists them.
 
 ## Options that every driver takes
 
@@ -130,7 +122,8 @@ Outside `server/sandbox-tasks`, name a file `<path>.sandbox-task.ts` (or `.mts`,
 import { defineSandboxTask } from 'vite-hub/sandbox/task'
 
 export default defineSandboxTask({
-  timeout: "1m",
+  timeout: '1m',
+  transfer: { maxInputBytes: 2_097_152, maxSidecars: 8 },
   run: async (payload: { width: number } = { width: 640 }) => ({ width: payload.width }),
 })
 ```
@@ -160,15 +153,6 @@ Each timeout must be a Duration longer than 0 and no longer than 2147483647 mill
 | `maxDepth` | `32` | Levels of nested arrays and objects in the payload, context, or result. |
 | `maxSidecars` | `64` | Number of `Blob`, `Uint8Array`, and `Buffer` values in the input, and in the result. |
 | `maxSidecarBytes` | `67_108_864` (64 MiB) | Total bytes of the binary values in the input, and in the result. |
-
-```ts [server/tools/resize.sandbox-task.ts]
-import { defineSandboxTask } from 'vite-hub/sandbox/task'
-
-export default defineSandboxTask({
-  transfer: { maxInputBytes: 2_097_152, maxSidecars: 8 },
-  run: async (payload: { image: Blob }) => payload.image.size,
-})
-```
 
 A run that exceeds a limit fails with `SANDBOX_TASK_TRANSFER_LIMIT` in `error.code`. For input, the run fails before the handler starts and before ViteHub writes a binary file to the Sandbox. For the result, the run fails before ViteHub parses it or reads its files.
 

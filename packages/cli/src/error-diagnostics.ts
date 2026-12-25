@@ -169,7 +169,9 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SETUP_INIT_TEMPLATE_MISSING: {
       fix: ({ source }: { source?: unknown, template?: unknown, version?: unknown }) => `Update the CLI with \`pnpm create vitehub@latest\` and run the command again. To download the newest template without the CLI, run \`pnpm dlx giget@latest ${String(source).replace(/#.*$/u, "")}\`. Nothing was written.`,
-      why: ({ template, version }: { source?: unknown, template?: unknown, version?: unknown }) => `The ${String(template)} template is not in ViteHub v${String(version)}. Release v${String(version)} has no complete template with that name.`,
+      why: ({ source, template, version }: { source?: unknown, template?: unknown, version?: unknown }) => version === undefined
+        ? `The ${String(template)} template downloaded from ${String(source)} has no package.json or README.md.`
+        : `The ${String(template)} template is not in ViteHub v${String(version)}. Release v${String(version)} has no complete template with that name.`,
     },
     SETUP_UNINSTALL_FAILED: {
       fix: ({ configWritten }: { configWritten?: unknown }) => `Run the uninstall command by hand to see the error. ${configWritten === false ? "ViteHub kept the config unchanged; starter files may already be deleted. Plan the removal again after fixing the uninstall." : "ViteHub already changed the config and deleted the starter files."}`,
@@ -234,7 +236,9 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_DEPLOY_HOST_UNSUPPORTED: {
       fix: ({ host }: { host?: unknown }) => host === "node"
         ? "Run the Node server yourself. A production build writes `.output/Dockerfile` by default. Run `docker build -t <name> .output`, then start the container with `docker run` as shown in the Dockerfile. Or run `node .output/server/index.mjs` directly. Then run `vitehub apps link <url>` with the public URL to link the app in the Console. To use `vitehub deploy` instead, set `host` in vitehub() to cloudflare, vercel, netlify, or deno."
-        : "Run `vitehub deploy --host <host>` with your intended provider: cloudflare, vercel, netlify, or deno.",
+        : host === "aws-lambda"
+          ? "Zip the contents of .output/server and deploy the archive to AWS Lambda with handler index.handler."
+          : "Run `vitehub deploy --host <host>` with your intended provider: cloudflare, vercel, netlify, or deno.",
       why: ({ host }: { host?: unknown }) => host === "unknown"
         ? "`vitehub deploy` could not determine the host from the project config."
         : `\`vitehub deploy\` has no upload for the ${String(host)} host.`,

@@ -3,9 +3,9 @@
  * the oxc parser that Vite ships through Rolldown, and never runs it. Values that are not static literals read as
  * `dynamic`, so callers can report their own diagnostics.
  */
-import { parseSync } from "vite"
+import { createRequire } from "node:module"
 
-import type { ESTree } from "vite"
+import type { ESTree, parseSync as ParseSync } from "vite"
 
 import { deriveFromSource, readSourceText } from "../source-files.ts"
 import { moduleLanguage, unwrapExpression, walk } from "./ast-walk.ts"
@@ -15,7 +15,7 @@ export { unwrapExpression, walk }
 export type Argument = ESTree.Argument
 export type CallExpression = ESTree.CallExpression
 export type NewExpression = ESTree.NewExpression
-export type Comment = ReturnType<typeof parseSync>["comments"][number]
+export type Comment = ReturnType<typeof ParseSync>["comments"][number]
 export type Expression = ESTree.Expression
 export type Node = ESTree.Node
 export type ObjectExpression = ESTree.ObjectExpression
@@ -31,6 +31,14 @@ export interface ScannedModule {
   readonly comments: readonly Comment[]
   /** Syntax errors. The program is partial or empty when this list is not empty. */
   readonly errors: readonly { message: string }[]
+}
+
+let vite: typeof import("vite") | undefined
+
+const parseSync: typeof ParseSync = (...args) => {
+  const loaded: typeof import("vite") = vite ?? createRequire(import.meta.url)("vite")
+  vite = loaded
+  return loaded.parseSync(...args)
 }
 
 /** The value of an expression that the scanner cannot read without running the module. */

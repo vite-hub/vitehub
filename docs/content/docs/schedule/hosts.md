@@ -30,11 +30,17 @@ The build writes the cron output of the build's host. You add nothing to a Sched
 :::tabs-item{label="Cloudflare"}
 The build adds one Cron Trigger for each cron to the Wrangler config, and a `scheduled()` entry in the Nitro Worker. `scheduledAt` is the time that Cloudflare gives the event, so a retry of the same occurrence keeps its `id`.
 
-Runs are recorded in the `vitehub_schedule_kv` table when the app has a Default Database. Without one, the build prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory), and records stay in the isolate that wrote them.
+A deploy keeps the Cron Triggers of the Worker unless the Wrangler config lists them. To remove the last cron from a Nitro Worker, delete its Schedule, keep `schedule: true` in `vitehub()` for one more deploy, and the build writes an empty list. Without the `schedule` key and without `server/schedules/`, Schedule is off, the build writes no list, and the old cron keeps firing until you remove it in the Cloudflare dashboard. With `providerOutput: false`, Schedule leaves the Wrangler config unchanged.
+
+With `providerOutput: 'standalone'`, the build writes crons to a separate Worker's Wrangler config. When you delete the last Schedule, the build removes the generated Worker entry locally. Remove its old Cron Triggers from the deployed Worker in the Cloudflare dashboard.
+
+With Nitro and a Default Database, runs are recorded in the `vitehub_schedule_kv` table. Without that Database, or with `providerOutput: 'standalone'`, static cron wakes record no runs, the build prints [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory), and manual and started Schedule run records stay only in the isolate that wrote them. See [Run history](/docs/schedule/limits-and-errors#run-history).
 :::
 
 :::tabs-item{label="Vercel"}
 The build writes one cron entry for each Schedule in the Vercel output. With Nitro, the cron route runs in Nitro's server function, so `run` has the same plugins and Database as a request.
+
+With Nitro and a Default Database, cron wakes record runs in the `vitehub_schedule_kv` table. Without that Database, or with `providerOutput: 'standalone'`, cron wakes record no runs.
 
 Set `CRON_SECRET` in the Vercel project. Without it, the cron route returns `401` and no Schedule runs. See [Vercel Cron Jobs](/docs/schedule/vercel-cron-jobs#set-cron_secret). Vercel Hobby runs a cron at most once a day.
 
@@ -60,9 +66,7 @@ Run history goes to KV when it is configured, to the `vitehub_schedule_kv` table
 
 ## Started Schedules
 
-When a Definition omits `cron`, the build adds the internal `vitehub/schedule-timers` Workflow, and each [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code) call creates one Workflow instance. One-time Schedules sleep until `at`; cron Schedules run occurrences across 6-hour windows and chain the next window, without host cron ticks or KV.
-
-Started Schedules require [Workflow](/docs/workflow): install `@vite-hub/workflow` and enable `workflow` in `vitehub()`, or the build fails with [`SCHEDULE_WORKFLOW_MISSING`](/docs/schedule/diagnostics/schedule_workflow_missing). Check `useSchedule(name).capabilities` for `details` and `list` support on your host.
+Definitions without `cron` run on the internal `vitehub/schedule-timers` [Workflow](/docs/workflow) when you call [`useSchedule(name).start()`](/docs/schedule/server-api#start-a-schedule-from-code). Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`, or the build fails with [`SCHEDULE_WORKFLOW_MISSING`](/docs/schedule/diagnostics/schedule_workflow_missing). See [How started Schedules run](/docs/schedule/server-api#how-started-schedules-run).
 
 ## Provider output
 
@@ -107,5 +111,5 @@ The CLI and the Console hide credentials in URLs, bearer tokens, and secret assi
 | Deployed runtime | `vitehub schedule runs list` and `runs get` call the Console with `--url` and Console credentials. `schedule run --url` needs `console.invoke` and signs with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` when it is set. | Definitions, when the Console is on. |
 
 ::warning
-In-memory stores lose run history on restart. On Node, the Process Runtime stores run history in KV if configured, otherwise in the Default Database (`vitehub_schedule_kv`), and otherwise in memory. On Cloudflare and Vercel, Nitro-owned cron wakes store history in `vitehub_schedule_kv` when a default or single Database exists, making runs visible in `vitehub schedule` and the Console. Standalone Workers and Nitro cron wakes without a Default Database do not record static cron runs. For those cases, Cloudflare builds without the Process Runtime print [`SCHEDULE_RUNS_IN_WORKER_MEMORY`](/docs/schedule/diagnostics/schedule_runs_in_worker_memory). Records for manual and started Schedules stay in the isolate that wrote them, even with KV.
+In-memory stores lose run history on restart. See [Run history](/docs/schedule/limits-and-errors#run-history) for where each host stores static, manual, and started Schedule runs.
 ::

@@ -1,6 +1,6 @@
 import { registerHooks } from "node:module"
 
-import { expect, it } from "vitest"
+import { expect, it, onTestFinished } from "vitest"
 
 import { workflowErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { hasVercelNativeWorkflowEntry } from "../src/internal/vite-build.ts"
@@ -37,10 +37,6 @@ it("detects the generated entries when the Workflow DevKit is installed", () => 
 
 it("does not ask for the Workflow DevKit when the build generated no entry", () => {
   const restore = hidePackage("workflow")
-  try {
-    expect(hasVercelNativeWorkflowEntry([])).toBe(false)
-  }
-  finally {
-    restore()
-  }
+  onTestFinished(() => restore())
+  expect(hasVercelNativeWorkflowEntry([])).toBe(false)
 })

@@ -10,7 +10,7 @@ import type { DoctorRule, RuleContext } from "vite-doctor/extension"
 import { callArguments, isIdentifier, isNode, isNodeType, isTestFile, numberValue, parentOf, resolver, stringValue, unwrap } from "../ast.ts"
 import type { AstNode } from "../ast.ts"
 import { configObject, frameworkConfig, highestConfigLayer, standaloneConfig } from "../config-object.ts"
-import { diagnostics } from "../diagnostics.ts"
+import { diagnostics, scriptMeta } from "../diagnostics.ts"
 import { viteHubInventory } from "../inventory.ts"
 import { generatedFile, viteHubPackage } from "./imports.ts"
 
@@ -174,13 +174,7 @@ function exits(node: unknown): boolean {
 }
 
 export const preferBuiltIns: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/prefer-built-ins",
-    title: "Use the ViteHub built-in instead of code that does its job",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/prefer-built-ins", "Use the ViteHub built-in instead of code that does its job", "warn"),
   create(ctx) {
     if (!appFile(ctx)) return
     const reported = new Set<string>()
@@ -436,7 +430,7 @@ export const preferBuiltInCommands: DoctorRule = createRule({
 })
 
 const ownedTableModule = /^(?!auth\/)([\w-]+)(?:\/[\w-]+)*\/(?:database|blob-database)(?:\/postgres)?$/
-const serverApiPages = new Set(["comments", "content", "env", "forms", "sync", "webhooks"])
+const serverApiPages = new Set(["comments", "content", "env", "flags", "forms", "payments", "quotas", "search", "sync", "webhooks"])
 const docsFolders: Record<string, string> = { agent: "agents" }
 const sqlWrite = String.raw`\b(?:insert\s+(?:or\s+\w+\s+)?into|replace\s+into|update(?:\s+or\s+\w+)?|delete\s+from)\s+`
 const sqlSchema = "(?:(?:\\w+|\"[^\"]+\"|`[^`]+`|\\[[^\\]]+\\])\\s*\\.\\s*)?"
@@ -458,13 +452,7 @@ function featureDocs(feature: string): string {
 }
 
 export const noOwnedTableWrites: DoctorRule = createRule({
-  meta: {
-    id: "vitehub/no-owned-table-writes",
-    title: "Change ViteHub feature tables through the feature",
-    category: "correctness",
-    severity: "warn",
-    requires: { script: true },
-  },
+  meta: scriptMeta("vitehub/no-owned-table-writes", "Change ViteHub feature tables through the feature", "warn"),
   create(ctx) {
     if (!appFile(ctx)) return
     const path = serverPath(ctx)

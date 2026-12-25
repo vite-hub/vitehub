@@ -1,28 +1,23 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
 import { pathToFileURL } from "node:url"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { resolveDBViteConfig } from "../src/config.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
+import { tempDir, testDir } from "./support/temp.ts"
 
 const nodeMajor = Number(process.versions.node.split(".")[0])
 
 const execFileAsync = promisify(execFile)
 const drizzleKitBin = join(dirname(createRequire(import.meta.url).resolve("drizzle-kit")), "bin.js")
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
 
 async function createProject() {
-  const rootDir = await mkdtemp(join(import.meta.dirname, ".generated-"))
-  tempDirs.push(rootDir)
+  const rootDir = await tempDir(".generated-", testDir)
   await mkdir(join(rootDir, "server/databases"), { recursive: true })
   await writeFile(join(rootDir, "package.json"), '{ "type": "module" }\n')
   await writeFile(join(rootDir, "tsconfig.json"), "{}\n")

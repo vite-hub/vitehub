@@ -149,7 +149,7 @@ export default defineSync({
 
 Each user now sees only their own todos. The server sets `ownerId` on new todos, and the browser shows that value right away.
 
-Clear the local rows at sign-out so the next person on the device cannot see them. ViteHub Auth does this automatically in Nuxt. In a Vue app without Nuxt, register `onSignOut(() => clearSync())` once. With custom auth, call `clearSync()` after sign-out succeeds. See [Vue](/docs/sync/vue#accounts-and-sign-out).
+Clear the local rows at sign-out so the next person on the device cannot see them. ViteHub Auth does this automatically in Nuxt; see [Accounts and sign-out](/docs/sync/vue#accounts-and-sign-out) for Vue and custom auth.
 
 ::
 
@@ -175,8 +175,8 @@ export default defineSync({
 })
 ```
 
-If your app uses custom sign-in instead of Auth, return the user from `identify`, such as `identify: async ({ request }) => { const session = await getSession(request); return session ? { id: session.userId } : null }`. `where` receives that user, and joining a team does not hold back waiting writes.
+For custom sign-in instead of Auth, return the user from `identify` (see [Account and team changes](/docs/sync/server-api#account-and-team-changes)).
 
-New todos must specify their team: `todos.insert({ title, teamId: 'design' })`. Inserts for another team fail with `SYNC_OUT_OF_SCOPE`. Moving a todo to another team with `todos.update(id, { teamId: 'web' })` removes it from devices on the old team and syncs it to devices on the new team. See [Server API](/docs/sync/server-api#where).
+New todos must pass `teamId`, such as `todos.insert({ title, teamId: 'design' })`, or the server rejects them with `SYNC_OUT_OF_SCOPE`. Updating `teamId` moves the row between team scopes; see [Server API](/docs/sync/server-api#where).
 
 ::

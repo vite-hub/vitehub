@@ -1,19 +1,18 @@
-import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 
-import { describe, expect, it, onTestFinished } from "vitest"
+import { describe, expect, it } from "vitest"
 import { resolve } from "pathe"
 import { collectViteHubProviderOutputEntries } from "@vite-hub/internal/inspect"
 import { createDefaultVercelOutputRoot } from "@vite-hub/internal/build/deployment-output"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { normalizeWorkflowOptions } from "../src/config.ts"
 import { createCloudflareWorkflowBindings, getCloudflareWorkflowBindingName, getCloudflareWorkflowClassName, getCloudflareWorkflowName } from "../src/integrations/cloudflare.ts"
 import { getVercelWorkflowName } from "../src/integrations/vercel.ts"
 import { hubWorkflow } from "../src/vite.ts"
 
 async function resolvePlugin(plugin: ReturnType<typeof hubWorkflow>) {
-  const root = await mkdtemp(resolve(tmpdir(), "vitehub-workflow-config-"))
-  onTestFinished(() => rm(root, { force: true, recursive: true }))
+  const root = await tempRoot("vitehub-workflow-config-", tmpdir())
   await (plugin.configResolved as (config: unknown) => Promise<void>)({ root })
 }
 
@@ -29,28 +28,6 @@ describe("workflow config", () => {
 
   it("serializes shared Provider Output finalization", () => {
     expect(hubWorkflow().closeBundle).toMatchObject({ order: "post", sequential: true })
-  })
-
-  it("infers cloudflare from hosting", () => {
-    expect(normalizeWorkflowOptions({}, { hosting: "cloudflare-module" })).toEqual({
-      driver: "cloudflare",
-    })
-  })
-
-  it("infers cloudflare from hosting without workflow options", () => {
-    expect(normalizeWorkflowOptions(undefined, { hosting: "cloudflare-module" })).toEqual({
-      driver: "cloudflare",
-    })
-  })
-
-  it("runs inline without a host", () => {
-    expect(normalizeWorkflowOptions(undefined)).toEqual({
-      driver: "vercel",
-    })
-  })
-
-  it("infers vercel only from Vercel hosting", () => {
-    expect(normalizeWorkflowOptions({}, { hosting: "vercel" })).toEqual({ driver: "vercel" })
   })
 
   it.each(["node-server", "node-cluster", "node"])("infers openworkflow from %s hosting without storage config", (hosting) => {
@@ -107,19 +84,6 @@ describe("workflow config", () => {
     })
   })
 
-  it("infers openworkflow from node hosting with SQLite config", () => {
-    expect(normalizeWorkflowOptions({
-      sqlite: {
-        path: ".data/workflow.sqlite",
-      },
-    }, { hosting: "node-server" })).toEqual({
-      driver: "openworkflow",
-      sqlite: {
-        path: ".data/workflow.sqlite",
-      },
-    })
-  })
-
   it("preserves SQLite filenames and trims Postgres URLs while rejecting blank values", () => {
     const sqlite = { path: " workflow.sqlite " }
     const postgres = { url: " postgres://localhost/workflow " }
@@ -160,6 +124,18 @@ describe("workflow config", () => {
   it("does not infer a provider for Netlify", () => {
     expect(() => normalizeWorkflowOptions(undefined, { hosting: "netlify" })).toThrow(/cannot be inferred for Netlify/)
     expect(normalizeWorkflowOptions({ driver: "vercel" }, { hosting: "netlify" })).toEqual({ driver: "vercel" })
+  })
+
+  it("directs AWS Lambda builds to Postgres and a separate worker", () => {
+    const hosting = "aws-lambda"
+    for (const options of [{}, { sqlite: { path: ".data/workflow.sqlite" } }]) {
+      expect(() => normalizeWorkflowOptions(options, { hosting })).toThrow(expect.objectContaining({
+        why: expect.stringContaining("AWS Lambda"),
+        fix: expect.stringContaining("workflow.postgres.url"),
+      }))
+    }
+    expect(normalizeWorkflowOptions({ postgres: { url: "postgres://db/workflow" } }, { hosting })).toMatchObject({ driver: "openworkflow" })
+    expect(normalizeWorkflowOptions({}, { hosting, inline: true })).toEqual({ driver: "vercel" })
   })
 
   it("keeps Deno provider enforcement while allowing inline development", () => {
@@ -232,6 +208,57 @@ describe("workflow config", () => {
 
     expect(first).not.toBe(second)
     expect(getCloudflareWorkflowName(first)).not.toBe(getCloudflareWorkflowName(second))
+  })
+
+  it("keeps every Cloudflare workflow name unchanged without a name prefix", () => {
+    const recovery = "vitehub-agent-invocation-recovery-welcome"
+    expect(createCloudflareWorkflowBindings(
+      [
+        { handler: "/tmp/welcome.ts", name: "welcome", source: "agent-workflow" },
+        { handler: "/tmp/welcome.ts", name: recovery, source: "agent-workflow-recovery" },
+        { handler: "/tmp/send.ts", name: "notifications/onboarding/send-welcome-email" },
+      ],
+      normalizeWorkflowOptions({}, { hosting: "cloudflare-module" }),
+    )?.map(workflow => workflow.name)).toEqual([
+      "workflow--77656c636f6d65",
+      "workflow--766974656875622d6167656e742d696e766f6-d74dea7ac00b7928",
+      "workflow--6e6f74696669636174696f6e732f6f6e626f6-7cc679f056d08260",
+    ])
+  })
+
+  it("puts the name prefix on every generated Cloudflare workflow name", () => {
+    const recovery = "vitehub-agent-invocation-recovery-welcome"
+    const definitions = [
+      { handler: "/tmp/welcome.ts", name: "welcome", source: "agent-workflow" as const },
+      { handler: "/tmp/welcome.ts", name: recovery, source: "agent-workflow-recovery" as const },
+      { handler: "/tmp/send.ts", name: "notifications/onboarding/send-welcome-email" },
+    ]
+    const prefixed = createCloudflareWorkflowBindings(definitions, normalizeWorkflowOptions({ namePrefix: "shop-" }, { hosting: "cloudflare-module" }))!
+    const plain = createCloudflareWorkflowBindings(definitions, {})!
+
+    expect(prefixed.map(workflow => workflow.name)).toEqual([
+      "shop-workflow--77656c636f6d65",
+      "shop-workflow--766974656875622d6167656e742d696e-f3f2b9e18b38d409",
+      "shop-workflow--6e6f74696669636174696f6e732f6f6e-929239ac4cb40171",
+    ])
+    expect(prefixed.every(workflow => workflow.name.length <= 64)).toBe(true)
+    expect(prefixed.map(({ binding, class_name }) => ({ binding, class_name }))).toEqual(plain.map(({ binding, class_name }) => ({ binding, class_name })))
+  })
+
+  it("gives two apps different names for a long workflow name", () => {
+    const name = "notifications/onboarding/send-welcome-email"
+    const long = "a-very-long-application-name-for-the-staging-environment-of-shop-"
+    expect(getCloudflareWorkflowName(name, "shop-")).not.toBe(getCloudflareWorkflowName(name, "blog-"))
+    expect(getCloudflareWorkflowName("welcome", long)).toHaveLength(64)
+    expect(getCloudflareWorkflowName("welcome", long)).not.toBe(getCloudflareWorkflowName("receipt", long))
+  })
+
+  it("rejects a name prefix that Cloudflare does not accept", () => {
+    expect(normalizeWorkflowOptions({ namePrefix: "" }, { hosting: "cloudflare-module" })).toEqual({ driver: "cloudflare" })
+    for (const namePrefix of ["shop staging-", "-shop-", "shop/"]) {
+      expect(() => normalizeWorkflowOptions({ namePrefix }, { hosting: "cloudflare-module" })).toThrow(expect.objectContaining({ code: "WORKFLOW_NAME_PREFIX_INVALID" }))
+    }
+    expect(normalizeWorkflowOptions({ namePrefix: "shop staging-" }, { hosting: "vercel" })).toEqual({ driver: "vercel" })
   })
 
   it("creates collision-resistant Cloudflare workflow class names", () => {

@@ -1,12 +1,12 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { agentInvocationsVitePlugin } from "../src/agent-invocations-vite.ts"
+import { runConfigHook, runPluginHook, tempDir } from "./support/temp-dir.ts"
 
 const packageRoot = resolve(import.meta.dirname, "..")
 const libsqlModule = ownModule(import.meta.url, "internal/agent-invocations-libsql")
@@ -57,23 +57,15 @@ function journalGraph(code: string): { files: Set<string>, packages: Set<string>
 }
 
 async function generatedPlugin(options: { command: "build" | "serve", d1?: string, databaseUrl?: string, host: string }): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-journal-libsql-"))
-  try {
-    const plugin = agentInvocationsVitePlugin({
-      database: false,
-      ...(options.databaseUrl ? { default: { databaseUrl: options.databaseUrl } } : {}),
-      host: options.host,
-      resolveD1Binding: () => options.d1,
-    })
-    const configHook = plugin.config
-    if (!configHook) throw new TypeError("Expected an Agent Invocations config hook.")
-    const configHandler = "handler" in configHook ? configHook.handler : configHook
-    await Reflect.apply(configHandler, {}, [{ root }, { command: options.command, mode: "production" }])
-    return await readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8")
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const root = await tempDir("vitehub-journal-libsql-")
+  const plugin = agentInvocationsVitePlugin({
+    database: false,
+    ...(options.databaseUrl ? { default: { databaseUrl: options.databaseUrl } } : {}),
+    host: options.host,
+    resolveD1Binding: () => options.d1,
+  })
+  await runConfigHook(plugin, { root }, { command: options.command, mode: "production" })
+  return await readFile(join(root, ".vitehub/nitro/agent/invocations.mjs"), "utf8")
 }
 
 describe("default Agent Invocation journal libSQL driver", () => {
@@ -98,32 +90,24 @@ describe("default Agent Invocation journal libSQL driver", () => {
 })
 
 async function buildWarnings(options: { agents?: false, d1?: string, databaseUrl?: string, host: string }): Promise<string[]> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-journal-warning-"))
-  try {
-    if (options.agents !== false) {
-      await mkdir(join(root, "server/agents"), { recursive: true })
-      await writeFile(join(root, "server/agents/support.ts"), `import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({ driver: { run: () => "done" } })\n`)
-    }
-    const plugin = agentInvocationsVitePlugin({
-      database: false,
-      ...(options.databaseUrl ? { default: { databaseUrl: options.databaseUrl } } : {}),
-      host: options.host,
-      resolveD1Binding: () => options.d1,
-    })
-    const configHook = plugin.config
-    const resolvedHook = plugin.configResolved
-    if (!configHook || !resolvedHook) throw new TypeError("Expected Agent Invocations config hooks.")
-    await Reflect.apply("handler" in configHook ? configHook.handler : configHook, {}, [{ root }, { command: "build", mode: "production" }])
-    const warnings: string[] = []
-    await Reflect.apply("handler" in resolvedHook ? resolvedHook.handler : resolvedHook, {}, [{ command: "build", root, logger: { info() {}, warn: (message: string) => warnings.push(message) }, plugins: [] }])
-    return warnings
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const root = await tempDir("vitehub-journal-warning-", options.agents === false ? undefined : {
+    "server/agents/support.ts": `import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({ driver: { run: () => "done" } })\n`,
+  })
+  const plugin = agentInvocationsVitePlugin({
+    database: false,
+    ...(options.databaseUrl ? { default: { databaseUrl: options.databaseUrl } } : {}),
+    host: options.host,
+    resolveD1Binding: () => options.d1,
+  })
+  await runConfigHook(plugin, { root })
+  const warnings: string[] = []
+  await runPluginHook(plugin, "configResolved", [{ command: "build", root, logger: { info() {}, warn: (message: string) => warnings.push(message) }, plugins: [] }])
+  return warnings
 }
 
 describe("default Agent Invocation journal build warning", () => {
+  afterEach(() => vi.unstubAllEnvs())
+
   it("warns when a Cloudflare build keeps the journal in Worker memory", async () => {
     const [warning] = await buildWarnings({ host: "cloudflare" })
     expect(warning).toContain("loses its records when the isolate stops")
@@ -151,21 +135,11 @@ describe("default Agent Invocation journal build warning", () => {
 
   it("does not warn when the build env sets a remote journal URL", async () => {
     vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "libsql://journal.example.com")
-    try {
-      expect(await buildWarnings({ host: "vercel" })).toEqual([])
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    expect(await buildWarnings({ host: "vercel" })).toEqual([])
   })
 
   it("still warns when the build env sets a local journal file", async () => {
     vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "file:/tmp/agent-invocations.sqlite")
-    try {
-      expect(await buildWarnings({ host: "vercel" })).toEqual([expect.stringContaining("the vercel host has no persistent filesystem")])
-    }
-    finally {
-      vi.unstubAllEnvs()
-    }
+    expect(await buildWarnings({ host: "vercel" })).toEqual([expect.stringContaining("the vercel host has no persistent filesystem")])
   })
 })

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { relative } from "node:path"
+import { dirname, relative, resolve } from "node:path"
 import ts from "typescript"
 import { parse } from "vue/compiler-sfc"
 import { createChecker } from "vue-component-meta"
@@ -8,10 +8,14 @@ import type { PropertyMeta } from "vue-component-meta"
 export const entrySources: Readonly<Record<string, string>> = {
   ".": "src/index.ts",
   "./diffs": "src/diffs.ts",
+  "./diffs/core": "src/diffs-core.ts",
+  "./editor-preview": "src/editor-preview.ts",
   "./editor": "src/editor.ts",
   "./file-tree": "src/file-tree.ts",
+  "./file-tree/core": "src/file-tree-core.ts",
   "./headless": "src/headless.ts",
   "./highlight": "src/highlight.ts",
+  "./highlight/core": "src/highlight-core.ts",
   "./markdown": "src/markdown.ts",
   "./markdown-editor": "src/markdown-editor.ts",
   "./message-parts": "src/message-parts.ts",
@@ -97,12 +101,13 @@ export function buildReport(packageRoot: string): ApiReport {
     }
   }
 
+  const publicFiles = new Set([...found.values()].map(({ declaration }) => declaration.getSourceFile().fileName))
   const components = [...found.values()].map(({ name, declaration, entries }): ApiComponent => {
     const file = declaration.getSourceFile()
     const variable = ts.isVariableDeclaration(declaration) ? declaration : undefined
     const localName = variable && ts.isIdentifier(variable.name) ? variable.name.text : "default"
     const meta = checker.getComponentMeta(file.fileName, localName)
-    const scan = variable ? scanSource(file, variable) : scanTemplate(file.fileName)
+    const scan = variable ? scanSource(file, variable) : scanTemplate(file.fileName, publicFiles)
     const props: ApiProp[] = []
     const print = (type: ts.Type | undefined, fallback: string) => clean(variable && type ? typeChecker.typeToString(type, variable, typeFormat) : fallback, repoRoot)
     const events = new Map<string, ApiEvent>(meta.events.map((event) => [event.name, { name: event.name, type: print(event.getTypeObject(), event.type) }]))
@@ -171,7 +176,7 @@ interface SourceScan {
 
 const templateNode = { element: 1, attribute: 6, directive: 7, expression: 4 } as const
 
-function scanTemplate(filename: string): SourceScan {
+function scanTemplate(filename: string, publicFiles: Set<string>): SourceScan {
   const { descriptor, errors } = parse(readFileSync(filename, "utf8"), { filename })
   if (errors.length) throw new Error(`Cannot scan ${filename}: ${errors.map(String).join("; ")}`)
   const scan: SourceScan = {
@@ -211,6 +216,13 @@ function scanTemplate(filename: string): SourceScan {
     }
   }
   visit(children, true)
+  for (const [, path] of `${descriptor.script?.content ?? ""}${descriptor.scriptSetup?.content ?? ""}`.matchAll(/from "(\.\/[^"]+\.vue)"/g)) {
+    const part = resolve(dirname(filename), path!)
+    if (publicFiles.has(part)) continue
+    const inner = scanTemplate(part, publicFiles)
+    for (const slot of inner.dataSlots) scan.dataSlots.add(slot)
+    for (const attribute of inner.dataAttributes) scan.dataAttributes.add(attribute)
+  }
   return scan
 }
 
