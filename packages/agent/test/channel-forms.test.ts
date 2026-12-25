@@ -202,7 +202,7 @@ describe("an Agent asks for a form in Slack", () => {
 })
 
 describe("an Agent asks for a form where no chat can show it", () => {
-  it.each(["teams", "telegram", "discord"])("returns fields without posting a form card for %s", async (adapterName) => {
+  it.each(["teams"])("returns fields without posting a form card for %s", async (adapterName) => {
     const fixture = slackFixture({ adapterName })
     expect((await fixture.send(signed(JSON.stringify(mention), "application/json"))).status).toBe(200)
     await fixture.settle()

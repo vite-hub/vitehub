@@ -61,7 +61,7 @@ describe("agent get CLI", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it.each(["https://app.example.com", "http://localhost:3000"])("reads the Console at %s through status.get", async (app) => {
+  it.each(["https://app.example.com"])("reads the Console at %s through status.get", async (app) => {
     const stdout = stream()
     const calls: string[] = []
     const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {

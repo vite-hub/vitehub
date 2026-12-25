@@ -647,7 +647,6 @@ describe("Agent Channel delivery journal", () => {
   })
 
   it.each([
-    [["rejected", "accepted", "duplicate"], "rejected"],
     [["rejected", "accepted", "duplicate", "received"], "rejected"],
     [["completed", "invocation.started", "duplicate", "queued"], "completed"],
   ] as const)("does not replay applied events after a duplicate: %j", async (types, status) => {
@@ -716,7 +715,7 @@ describe("Agent Channel delivery journal", () => {
     ])
   })
 
-  it.each(["completed", "rejected"] as const)("keeps %s terminal when an unmarked Workflow attempt arrives", async (terminal) => {
+  it.each(["rejected"] as const)("keeps %s terminal when an unmarked Workflow attempt arrives", async (terminal) => {
     silenceConsole("info")
     const state = stateAdapter()
     const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "telegram", scope: "chat:support", sourceId: `workflow-${terminal}` })

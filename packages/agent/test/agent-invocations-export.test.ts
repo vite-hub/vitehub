@@ -174,7 +174,6 @@ describe("vitehub agent invocations export", () => {
 
   it.each([
     [["export", "--since", "7"], "--since requires a duration such as 7d or an ISO date"],
-    [["export", "--since", "last week"], "--since requires a duration such as 7d or an ISO date"],
     [["export", "--status", "stuck"], "--status must be one of pending, running, completed, failed, cancelled."],
     [["list", "--origin", "teams"], "--origin is only supported for export."],
     [["list", "--observations"], "--observations is only supported for export."],

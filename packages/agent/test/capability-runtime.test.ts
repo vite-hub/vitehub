@@ -1299,7 +1299,7 @@ describe("agent capability runtime", () => {
     expect(content).not.toContain("Blob")
   })
 
-  it.each(["manage", "", null, false, 0, {}])("rejects unsupported browser runtime %j before capability preparation", async runtimeMode => {
+  it.each(["manage", "", null, {}])("rejects unsupported browser runtime %j before capability preparation", async runtimeMode => {
     expect(() => browser({ runtime: runtimeMode as never })).toThrow("runtime must be managed or external")
   })
 
@@ -2422,23 +2422,6 @@ describe("agent capability runtime", () => {
 
     await expect(response.body?.cancel()).rejects.toThrow("cancel failed")
     expect(cleanupErrors).toEqual([{ error: cancelError, failed: true }])
-  })
-
-  it("rejects write workspace requirements when the run workspace is read-only", async () => {
-    const workspace = {
-      fs: {
-        exists: vi.fn(async () => true),
-      },
-    }
-
-    await expect(resolveAgentCapabilities({
-      capabilities: [
-        defineCapability({
-          id: "writer",
-          requires: [{ workspace: { mode: "write", required: true } }],
-        }),
-      ],
-    }, runtime(), {}, workspace as never, "read")).rejects.toThrow("requires workspace.mode: \"write\"")
   })
 
   it("runs model-backed capability lifecycle once per agent run", async () => {

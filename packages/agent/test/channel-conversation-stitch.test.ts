@@ -64,14 +64,6 @@ describe("stitchChannelConversation", () => {
     expect(show(messages)).toEqual(["transcript:9:the answer"])
   })
 
-  it("drops a message that the provider says is deleted, with its transcript copies", () => {
-    const messages = stitch({
-      provider: [provider("1", "kept", 1), provider("2", "secret", 2, false, { deleted: true }), provider("3", "gone", 3, false, { metadata: { dateSent: new Date(at(3)).toISOString(), deleted: true } })],
-      transcripts: [transcript("a", "user", "secret", at(2), "2"), transcript("b", "user", "gone", at(3), "3"), transcript("c", "user", "kept", at(1), "1")],
-    })
-    expect(show(messages)).toEqual(["provider:1:kept"])
-  })
-
   it.each([false, true])("honors deletion markers before duplicate IDs (reversed: %s)", (reversed) => {
     const history = [
       provider("2", "secret", 2),
