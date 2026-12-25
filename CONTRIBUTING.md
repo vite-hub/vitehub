@@ -31,7 +31,7 @@ From a clean checkout, let Corepack select pnpm from `package.json` and install 
 corepack pnpm install --frozen-lockfile
 ```
 
-The install then builds the packages that the docs site uses and runs `nuxi prepare`. When one of these steps fails on your machine, the install still finishes and prints the failed command. Fix the package, then run `corepack pnpm --dir docs run postinstall`. That retry exits nonzero if preparation fails again. In CI (`CI` is set), the failure stops the install.
+The install only links dependencies. The docs scripts `dev`, `build`, `test`, `test:links`, and `typecheck` build the packages that the docs site uses and run `nuxi prepare` first, and Vite+ replays the package builds it already has. To get the docs types in your editor before you run one of them, run `corepack pnpm --dir docs run postinstall`. In CI (`CI` is set), the install runs these steps and a failure stops it.
 
 Check the contributor tools without running tests:
 
@@ -83,7 +83,7 @@ corepack pnpm exec vp run --cache -t vite-hub#build && corepack pnpm --dir packa
 
 With `--cache`, Vite+ replays package builds whose inputs did not change, so a repeat build takes about one second. Root Vitest runs only root contracts. If you give it a package test path, it stops and shows these commands. `vp check --no-fmt` is the CI lint gate. It needs no build, but it does not run TypeScript checks.
 
-`pnpm exec` and `pnpm run` first check that `node_modules` matches the manifests. If it does not, for example after you add a workspace package or change a `package.json`, pnpm runs a full workspace install, with the docs `postinstall`, before your command. That takes about five minutes. When you only want to lint or run one test file in a checkout that is already installed, call the binary directly, as in `./node_modules/.bin/vp check --no-fmt <files>`, or set `pnpm_config_verify_deps_before_run=false` for that command. Run `corepack pnpm install` yourself when the dependencies did change.
+`pnpm exec` and `pnpm run` first check that `node_modules` matches the manifests. If it does not, for example after you add a workspace package or change a `package.json`, pnpm runs a full workspace install before your command. That takes a few minutes. When you only want to lint or run one test file in a checkout that is already installed, call the binary directly, as in `./node_modules/.bin/vp check --no-fmt <files>`, or set `pnpm_config_verify_deps_before_run=false` for that command. Run `corepack pnpm install` yourself when the dependencies did change.
 
 Replace `vite-hub` with a manifest package name, such as `@vite-hub/agent`, and use the matching directory. Use the Vite+ target build for dependency builds; `run-package-task.mjs build --packages` builds only the selected packages. The root `build` task builds every package in dependency order and caches each package build by the files it reads, so it rebuilds only packages whose inputs changed. `--no-cache` does not reach its nested run; run `corepack pnpm exec vp cache clean` first to force a full rebuild. Add the following checks only when their behavior is affected:
 
