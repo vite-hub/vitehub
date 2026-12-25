@@ -277,7 +277,7 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         const updated = applyAgentInvocationStoreUpdate(current, input)
         if (updated === current) return current
         const { cursor: _cursor, ...inputRecord } = updated
-        const { values } = fitRecord(inputRecord, input.appendObservation !== undefined)
+        const { values } = fitRecord(inputRecord, input.appendObservation !== undefined || input.appendObservations !== undefined)
         const result = await db.batch<RecordRow>([
           db.prepare(`UPDATE ${table} SET status = ?, agent_name = ?, search = ?, summary = ?, updated_at = ?, record = ?, revision = revision + 1
             WHERE id = ?${claimFilter} AND sequence = ? AND revision = ? RETURNING sequence, record, revision`).bind(...values, ...identity, row.sequence, row.revision),

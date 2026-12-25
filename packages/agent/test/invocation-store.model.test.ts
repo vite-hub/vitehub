@@ -12,13 +12,14 @@ import { defineDatabase } from "../../database/src/definition.ts"
 import { withDevPglite } from "../../database/src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 import { propertyRuns } from "../../internal/test-utils/property.ts"
-import { createMemoryAgentInvocationStore, terminalStatus } from "../src/invocations.ts"
+import { AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE, createMemoryAgentInvocationStore, terminalStatus } from "../src/invocations.ts"
 import { createD1AgentInvocationStore, d1AgentInvocationSchema } from "../src/invocations/d1.ts"
 import { agentInvocationPostgresClient } from "../src/invocations/postgres-clients.ts"
 import { createPostgresAgentInvocationStore } from "../src/invocations/postgres-store.ts"
 import { postgresAgentInvocationTableNames } from "../src/invocations/postgres-table-names.ts"
 import { postgresAgentInvocationTables } from "../src/invocations/postgres.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
+import { ingestOtlpTraces } from "../src/otlp/ingest.ts"
 
 import type { AgentInvocationRecord, AgentInvocationRecordStatus, AgentInvocationStore, AgentInvocationStoreUpdateInput } from "../src/invocations.ts"
 import type { AgentInvocationD1Database } from "../src/invocations/d1.ts"
@@ -365,6 +366,45 @@ async function reclaimAfterTakeover(store: Store): Promise<[boolean, AgentInvoca
   return [await store.claim("a", "w1", 60_000, { expectedClaimIds: ["w1"] }), await store.update("a", { status: "completed", timestamp: at(1) }, "w1")]
 }
 
+const hex = (value: number, length: number) => value.toString(16).padStart(length, "0")
+
+function otlpTrace(trace: number, spans: number, name = "chat") {
+  const nano = (ms: number) => String(BigInt(base + ms) * 1_000_000n)
+  return Array.from({ length: spans }, (_, index) => ({
+    attributes: index === 0 ? [{ key: "gen_ai.operation.name", value: { stringValue: "invoke_agent" } }] : [],
+    endTimeUnixNano: nano(index === 0 ? spans * 10 : index * 10 + 5),
+    name: index === 0 ? "agent" : name,
+    ...(index === 0 ? {} : { parentSpanId: hex(trace * 4096, 16) }),
+    spanId: hex(trace * 4096 + index, 16),
+    startTimeUnixNano: nano(index * 10),
+    traceId: hex(trace, 32),
+  }))
+}
+
+function otlpPayload(...traces: ReturnType<typeof otlpTrace>[]) {
+  return { resourceSpans: [{ resource: { attributes: [] }, scopeSpans: [{ spans: traces.flat() }] }] }
+}
+
+function otlpObservationIds(trace: number, spans: number): string[] {
+  const id = (index: number, event: string) => `otlp:${hex(trace * 4096 + index, 16)}:${event}`
+  return [id(0, "start"), ...Array.from({ length: spans - 1 }, (_, index) => [id(index + 1, "start"), id(index + 1, "finish")]).flat(), id(0, "finish")]
+}
+
+const storedObservationIds = (record: AgentInvocationRecord | undefined) => record?.observations.map(item => item.attributes?.[AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE])
+
+function countedStore(store: Store, failAt = Infinity) {
+  const counts = { updates: 0 }
+  const counted: Store = {
+    ...store,
+    update: async (...input) => {
+      counts.updates += 1
+      if (counts.updates >= failAt) throw new Error("connection lost")
+      return await store.update(...input)
+    },
+  }
+  return { counts, store: counted }
+}
+
 describe("Agent Invocation stores against one model", () => {
   const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-model-"))
   let libsql = createClient({ url: "file::memory:" })
@@ -464,6 +504,52 @@ describe("Agent Invocation stores against one model", () => {
       cursor = page.cursor
     } while (cursor && pages.length < 10)
     expect(pages.flat()).toEqual(created.toReversed())
+  })
+
+  it.each(harnesses.map(harness => [harness.name, harness] as const))("%s stores an OTLP trace in one update, and a request that dies halfway and is sent again loses and repeats no span", async (_name, harness) => {
+    const body = otlpPayload(otlpTrace(1, 6), otlpTrace(2, 4))
+    const runIds = [`otlp_${hex(1, 32)}`, `otlp_${hex(2, 32)}`]
+
+    const clean = countedStore(await harness.fresh())
+    expect(await ingestOtlpTraces(clean.store, body)).toEqual({ acceptedSpans: 10, addedRuns: 2, addedSpans: 10, ok: true, rejectedSpans: 0, runIds })
+    expect(clean.counts.updates).toBe(2)
+    const expected = await Promise.all(runIds.map(async id => (await clean.store.get(id))!))
+    expect(expected.map(storedObservationIds)).toEqual([otlpObservationIds(1, 6), otlpObservationIds(2, 4)])
+    expect(expected.map(record => record.observations.map(item => item.sequence))).toEqual([Array.from({ length: 12 }, (_, index) => index + 1), Array.from({ length: 8 }, (_, index) => index + 1)])
+
+    const store = await harness.fresh()
+    await expect(ingestOtlpTraces(countedStore(store, 2).store, body)).rejects.toThrow("connection lost")
+    expect(storedObservationIds(await store.get(runIds[0]!))).toEqual(otlpObservationIds(1, 6))
+    expect(storedObservationIds(await store.get(runIds[1]!))).toEqual([])
+
+    const resent = countedStore(store)
+    expect(await ingestOtlpTraces(resent.store, body)).toMatchObject({ addedRuns: 0, addedSpans: 4 })
+    expect(await ingestOtlpTraces(resent.store, body)).toMatchObject({ addedRuns: 0, addedSpans: 0 })
+    expect(resent.counts.updates).toBe(4)
+    expect(await Promise.all(runIds.map(async id => withoutCursor(await store.get(id))))).toEqual(expected.map(withoutCursor))
+  })
+
+  it.each(harnesses.map(harness => [harness.name, harness] as const))("%s keeps the observations of an OTLP trace that fit and rejects the first one over the cap", async (_name, harness) => {
+    const store = countedStore(await harness.fresh())
+    const id = `otlp_${hex(1, 32)}`
+    await store.store.create({ createdAt: at(0), id, observationLimits: { flushTimeoutMs: 1000, maxBytes: 1_000_000, maxCount: 3, maxStringLength: 65_536 }, observations: [], origin: "otlp", status: "completed", traceId: hex(1, 32), updatedAt: at(0) })
+
+    await expect(ingestOtlpTraces(store.store, otlpPayload(otlpTrace(1, 4)))).rejects.toMatchObject({ code: "AGENT_R0900" })
+    expect(storedObservationIds(await store.store.get(id))).toEqual(otlpObservationIds(1, 4).slice(0, 3))
+    expect(store.counts.updates).toBe(2)
+  })
+
+  it("d1 keeps the observations of an OTLP trace that fit in its byte limit", async () => {
+    const store = countedStore(await harnesses.find(harness => harness.name === "d1")!.fresh())
+    const ids = otlpObservationIds(1, 512)
+
+    await expect(ingestOtlpTraces(store.store, otlpPayload(otlpTrace(1, 512, "n".repeat(2000))))).rejects.toMatchObject({ code: "AGENT_R0908" })
+    const stored = storedObservationIds(await store.store.get(`otlp_${hex(1, 32)}`))!
+    expect(stored).toEqual(ids.slice(0, stored.length))
+    expect(stored.length).toBeGreaterThan(256)
+    expect(stored.length).toBeLessThan(1024)
+    await expect(store.store.update(`otlp_${hex(1, 32)}`, { appendObservation: { attributes: { [AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]: "next" }, name: "n".repeat(2000), timestamp: at(9), type: "run" }, timestamp: at(9) })).rejects.toMatchObject({ code: "AGENT_R0908" })
+    expect(store.counts.updates).toBe(3)
   })
 
   for (const harness of harnesses) it(`${harness.name} follows the Invocation record model`, async () => {
