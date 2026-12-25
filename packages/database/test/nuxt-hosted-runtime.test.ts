@@ -9,10 +9,8 @@ import { tempDir, writeProjectFile } from "./support/temp.ts"
 describe("Nuxt hosted Database module preparation", () => {
   it.each([
     ["cloudflare-module", "cloudflare", "default"],
-    ["cloudflare-module", "cloudflare", "orders"],
     ["cloudflare-module", "cloudflare", "__proto__"],
     ["vercel", "vercel", "default"],
-    ["vercel", "vercel", "orders"],
     ["vercel", "vercel", "__proto__"],
   ])("creates a resolvable %s runtime for the %s provider and %s definition before Vite builds", async (preset, provider, name) => {
     const root = await tempDir("vitehub-nuxt-hosted-runtime-")

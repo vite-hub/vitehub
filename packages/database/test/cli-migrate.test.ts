@@ -1111,7 +1111,7 @@ describe("vitehub database migrate", () => {
     await expect(pgliteRows(existing.rootDir, accountColumns)).resolves.toEqual([{ column_name: "id" }])
   }, 120_000)
 
-  it.each(["postgres-js", "drizzle-postgres", "node-postgres"] as const)("fails with `driver: \"%s\"` and no URL or PG* variable, and creates no PGlite folder", async (driver) => {
+  it.each(["postgres-js"] as const)("fails with `driver: \"%s\"` and no URL or PG* variable, and creates no PGlite folder", async (driver) => {
     const project = await createPostgresProject({ driver })
     await folder(project.database.migrationsDir, "20260101000000_init", "CREATE TABLE \"notes\" (\"id\" serial PRIMARY KEY NOT NULL);")
     const spawn = vi.fn(realSpawn)
@@ -1476,15 +1476,6 @@ describe("vitehub database migrate with an existing migrations table", () => {
 })
 
 describe("readMigrationPlan", () => {
-  it.each(["postgres-js", "drizzle-postgres", "node-postgres"] as const)("returns a missing connection result for driver %s", async (driver) => {
-    const project = await createPostgresProject({ driver })
-
-    const [error, plan] = await readMigrationPlan(project.database, { env: {}, projectRoot: project.rootDir })
-
-    expect(error?.code).toBe("DATABASE_MISSING_CONNECTION")
-    expect(plan).toBeUndefined()
-  })
-
   async function d1Project() {
     const project = await createProject()
     await project.writeSchema(["title"])

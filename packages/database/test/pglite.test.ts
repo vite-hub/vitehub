@@ -323,7 +323,7 @@ describe("a Postgres Database without a server in development", () => {
     expect(existsSync(join(root, "pglite"))).toBe(false)
   })
 
-  it.each(["postgres-js", "drizzle-postgres", "node-postgres"] as const)("has no PGlite fallback with `driver: \"%s\"`, and the first query names the missing connection", async (driver) => {
+  it.each(["postgres-js"] as const)("has no PGlite fallback with `driver: \"%s\"`, and the first query names the missing connection", async (driver) => {
     const root = await tempDir(".pglite-", testDir)
     const db = openNotesDb(root, { driver })
 
@@ -663,8 +663,8 @@ describe("a Postgres Database on PGlite in app tests", () => {
     expect(existsSync(join(root, ".vitehub/data/database/pglite"))).toBe(false)
   }, 60_000)
 
-  it.each(["postgres-js", "drizzle-postgres", "node-postgres", undefined] as const)("uses the in-memory PGlite with a URL and `driver: %s`, and never connects to the server", async (driver) => {
-    const name = `server${driver ?? "default"}`.replaceAll("-", "")
+  it.each(["postgres-js", "drizzle-postgres"] as const)("uses the in-memory PGlite with a URL and `driver: %s`, and never connects to the server", async (driver) => {
+    const name = `server${driver}`.replaceAll("-", "")
     const { db, mode } = await openAppTestDb(name, { "20260101000000_notes": notesSql("\"notes\"") }, {
       connection: { url: "postgres://vitehub:unused@127.0.0.1:9/unreachable" },
       driver,

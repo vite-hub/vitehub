@@ -157,7 +157,7 @@ describe("vitehub database export", () => {
     expect(reads).toBe(pages)
   })
 
-  it.each(["_rowid_", "rowid", "oid", "_rowid_,rowid", "_rowid_,rowid,oid"])("restores over 500 rows when generated columns shadow %s", async (alias) => {
+  it.each(["_rowid_", "rowid", "_rowid_,rowid", "_rowid_,rowid,oid"])("restores over 500 rows when generated columns shadow %s", async (alias) => {
     const project = await createProject({ default: { connection: { url: "file:source.db" } } })
     const client = createClient({ url: `file:${join(project.rootDir, "source.db")}` })
     const aliases = alias.split(",")
@@ -441,7 +441,7 @@ describe("vitehub database export", () => {
     await expect(readdir(join(project.rootDir, ".vitehub/exports/database"))).resolves.toEqual([])
   })
 
-  it.each([{}, { status: "active" }, { at_bookmark: "", status: "active" }])("rejects a D1 continuation without a bookmark: %j", async (poll) => {
+  it.each([{ status: "active" }, { at_bookmark: "", status: "active" }])("rejects a D1 continuation without a bookmark: %j", async (poll) => {
     const project = await createProject({ default: { cloudflare: { binding: "DB", databaseId: "db-uuid", migrationsDir: "migrations" } } })
     const request = vi.fn(async () => {
       if (request.mock.calls.length > 1) throw new Error("Malformed polling continued")

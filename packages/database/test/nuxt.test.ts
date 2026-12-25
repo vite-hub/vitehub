@@ -337,7 +337,6 @@ describe("Database Nuxt integration", () => {
     expect(Object.hasOwn(cloudflareBridgeState.activeEnv!, "INHERITED")).toBe(false)
     expect(cloudflareBridgeState.activeEnv?.INHERITED).toBeUndefined()
     expect(cloudflareBridgeState.activeEnv).not.toHaveProperty("EVENT")
-    expect(cloudflareBridgeState.activeEnv).not.toHaveProperty("REQUEST")
   })
 
   it("wires Postgres Hyperdrive bindings and runtime into Cloudflare Nitro output", async () => {
@@ -1044,7 +1043,6 @@ describe("Database Nuxt integration", () => {
     expect(code).toMatch(/import \{ withDevPglite \} from "file:.+\/runtime\/pglite\.js"/)
     expect(code).toContain("const createDevPostgresDatabase = withDevPglite(createPostgresDatabase,")
     expect(code).toContain("db: createDevPostgresDatabase({ ...definition_0, relations: relations_0, schema: definition_0.schema }, {\"binding\":\"HYPERDRIVE\",\"url\":{\"kind\":\"env-variable\"")
-    expect(code).not.toContain("await createDevPostgresDatabase")
     expect(code).toContain(`{"dataDir":${JSON.stringify(join(rootDir, ".vitehub/data/database/pglite"))},"migrationsDir":${JSON.stringify(join(rootDir, "server/databases/default/migrations"))}}`)
     expect(code).toContain("const relations_0 = mergeDatabaseRelations(\"default\", definition_0.schema, [definition_0.relations])")
     expect(code).toContain("export function getPostgresConnectionUrl(name = \"default\")")

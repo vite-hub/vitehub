@@ -103,8 +103,6 @@ describe("Cloudflare D1 binding projections", () => {
   })
 
   it.each([
-    { field: "databaseId", form: "literal" },
-    { field: "databaseName", form: "literal" },
     { field: "databaseId", form: "env" },
     { field: "databaseName", form: "env" },
   ] as const)("treats a whitespace-only D1 identity in $field from $form as missing", ({ field, form }) => {

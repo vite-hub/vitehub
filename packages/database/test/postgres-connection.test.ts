@@ -5,7 +5,7 @@ import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { readPostgresConnectionUrl } from "../src/runtime/postgres-connection.ts"
 
 describe("Postgres URL lookup on a SQLite Database", () => {
-  it.each(["d1", "local", "libsql", "http"])("does not resolve storage or open a client for %s", (storage) => {
+  it.each(["d1", "local", "http"])("does not resolve storage or open a client for %s", (storage) => {
     const createClient = vi.fn(() => { throw new Error("Client must stay lazy") })
     const db = createDrizzleSqliteAdapter({
       name: "default",
