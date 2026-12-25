@@ -211,6 +211,7 @@ async function run(framework, example, mode, { ready, served = [], steps: script
     return { step, ...reading }
   }
   await ready?.(page).catch(() => assert.fail(`${framework} never finished loading ${example} (${mode}):\n  ${logs.join("\n  ")}`))
+  await page.waitForLoadState("networkidle")
   const steps = [await record("load")]
   const hydration = [...logs]
   for (const { name, run: act } of script) {
