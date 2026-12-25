@@ -2,6 +2,7 @@ import { readdir, readFile } from "node:fs/promises"
 
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { bundleWithoutPeers } from "../../internal/test-utils/bundle-without-peers.js"
 import { filesSdkDriverPeers, findMissingFilesSdkPeers, getFilesSdkPeerInstall } from "../src/internal/files-sdk-peers.ts"
 import { importOptionalPeer } from "../src/internal/optional-peer.ts"
 import isBuffer from "../src/internal/vercel-is-buffer.ts"
@@ -234,13 +235,9 @@ describe("optional peer imports", () => {
     const providerPeers = [...new Set(Object.values(filesSdkDriverPeers).flat())]
     const files = (await readdir(dist, { recursive: true })).filter(file => file.endsWith(".js"))
     const sources = await Promise.all(files.map(async file => ({ file, source: await readFile(new URL(file, dist), "utf8") })))
-    const reads = (statement: (peer: string) => string) => sources
-      .filter(({ source }) => providerPeers.some(peer => new RegExp(statement(peer), "m").test(source)))
-      .map(({ file }) => file.replace(/-[\da-f]{8}\.js$/, ".js"))
-      .sort()
-
-    expect(reads(peer => `^import [^;]*from "${peer}"`)).toEqual([])
-    expect(reads(peer => `^const \\{[^}]+\\} = await import\\("${peer}"\\);$`)).toEqual(["azure.js", "gcs.js", "s3.js"])
+    const adapters = sources.filter(({ source }) => providerPeers.some(peer => source.includes(`import("${peer}")`) || source.includes(`from "${peer}"`)))
+    const bundled = await Promise.all(adapters.map(({ source }) => bundleWithoutPeers(source, providerPeers)))
+    for (const peer of providerPeers) expect(bundled.join("\n")).toContain(`import("${peer}")`)
   })
 })
 

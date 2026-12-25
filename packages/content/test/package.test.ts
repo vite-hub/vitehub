@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { describe, expect, it } from "vitest"
 
+import { bundleWithoutPeers } from "../../internal/test-utils/bundle-without-peers.js"
 import { verifyBuiltPackageExports } from "../../internal/test-utils/built-package-exports.js"
 import { readBuiltWorkspaceImports } from "../../internal/test-utils/built-workspace-imports.js"
 
@@ -149,6 +150,6 @@ describe("@vite-hub/content package contract", () => {
     const source = await readFile(new URL(files[0]!, dist), "utf8")
 
     expect(source).not.toMatch(/^import [^;]*from "drizzle-orm"/m)
-    expect(source).toContain('await import("drizzle-orm")')
+    expect(await bundleWithoutPeers(source, ["drizzle-orm"])).toContain('await import("drizzle-orm")')
   })
 })

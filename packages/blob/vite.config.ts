@@ -19,6 +19,7 @@ const privateEntries = new Set(["./config", "./drivers/vercel-bundled", "./error
 
 const filesSdkProviderPeers = [...new Set(Object.values(filesSdkDriverPeers).flat())].sort();
 
+const dynamicProviderImport = new RegExp(`\\bimport\\("(${filesSdkProviderPeers.join("|")})"\\)`, "g");
 const namedProviderImport = new RegExp(`^import \\{([^}]+)\\} from "(${filesSdkProviderPeers.join("|")})";$`, "gm");
 
 const vercelOidcTokenReader = fileURLToPath(new URL(
@@ -50,9 +51,9 @@ export default defineConfig({
     plugins: [{
       name: "blob-provider-sdks-on-load",
       renderChunk(code, chunk) {
-        if (chunk.isEntry) return null;
-        const loaded = code.replace(namedProviderImport, (_statement, names: string, id: string) =>
+        const dynamic = chunk.isEntry ? code : code.replace(namedProviderImport, (_statement, names: string, id: string) =>
           `const {${names.replaceAll(" as ", ": ")}} = await import("${id}");`);
+        const loaded = dynamic.replace(dynamicProviderImport, "$&.catch(error => { throw error; })");
         return loaded === code ? null : { code: loaded, map: null };
       },
     }, {
