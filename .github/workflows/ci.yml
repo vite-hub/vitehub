@@ -398,10 +398,10 @@ jobs:
   # Each shard checks out, installs and builds in about two minutes, so a
   # shard groups packages until their tests take about four. Agent, Database,
   # Workflow and vite-hub take longer than that alone, so test-args splits
-  # their files: Vitest divides Agent and Database, and the slowest file of
-  # Workflow and of vite-hub has a shard. The third vite-hub shard excludes
-  # projects by name, and the last shard excludes packages by name, so a new
-  # project or package always runs somewhere. A pull request tests only the
+  # their files: Vitest divides Agent, Database and two vite-hub projects, and
+  # the slowest file of Workflow and of vite-hub has a shard. The migration
+  # order shard excludes projects by name, and the last shard excludes packages
+  # by name, so a new project or package always runs somewhere. A pull request tests only the
   # packages it changes and their dependents. A shard without one passes
   # after checkout and does not install dependencies.
   package-tests:
@@ -421,14 +421,22 @@ jobs:
           - name: agent 2/2
             args: --packages @vite-hub/agent
             test-args: "--shard=2/2"
-          - name: vite-hub
+          - name: vite-hub 1/2
             args: --packages vite-hub
             node-options: --max-old-space-size=6144
-            test-args: "--project=vite-hub"
-          - name: vite-hub large memory
+            test-args: "--project=vite-hub --shard=1/2"
+          - name: vite-hub 2/2
             args: --packages vite-hub
             node-options: --max-old-space-size=6144
-            test-args: "--project=large-memory"
+            test-args: "--project=vite-hub --shard=2/2"
+          - name: vite-hub large memory 1/2
+            args: --packages vite-hub
+            node-options: --max-old-space-size=6144
+            test-args: "--project=large-memory --shard=1/2"
+          - name: vite-hub large memory 2/2
+            args: --packages vite-hub
+            node-options: --max-old-space-size=6144
+            test-args: "--project=large-memory --shard=2/2"
           - name: vite-hub migration order
             args: --packages vite-hub
             node-options: --max-old-space-size=6144
