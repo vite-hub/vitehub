@@ -91,3 +91,46 @@ export function placeCommentCard({ kind, anchor, size, viewport, inset = {} }: {
   const origin = beside ? `0 ${y}px` : `${x}px ${y > height / 2 ? height + gap : -gap}px`;
   return { left, top, width, maxHeight, corner, origin };
 }
+
+export type CommentCardPlacement = ReturnType<typeof placeCommentCard>;
+
+/** Place the card again when the page scrolls, the window resizes, or the card changes height. Returns the cleanup. */
+export function followCommentCard(element: HTMLElement, input: () => { kind: CommentCardKind; anchor: CommentCardAnchor; inset?: CommentCardInset }, apply: (placement: CommentCardPlacement) => void): () => void {
+  const place = () => apply(placeCommentCard({
+    ...input(),
+    size: { width: 0, height: element.offsetHeight },
+    viewport: { width: window.innerWidth, height: window.innerHeight },
+  }));
+  place();
+  const observer = new ResizeObserver(place);
+  observer.observe(element, { box: "border-box" });
+  window.addEventListener("scroll", place, true);
+  window.addEventListener("resize", place);
+  return () => {
+    observer.disconnect();
+    window.removeEventListener("scroll", place, true);
+    window.removeEventListener("resize", place);
+  };
+}
+
+/** The inline style of a card placed beside its anchor, or `undefined` when the host owns the layout. */
+export function commentCardStyle(card: CommentCardPlacement | undefined) {
+  return card ? {
+    "--vh-card-available-height": `${card.maxHeight}px`,
+    position: "fixed" as const,
+    left: `${card.left}px`,
+    top: `${card.top}px`,
+    width: `${card.width}px`,
+    transformOrigin: card.origin,
+  } : undefined;
+}
+
+/** True when a key press on the card asks it to close. */
+export const closesCommentCard = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && !event.isComposing;
+
+/** The placeholder and expanded state of a card composer. */
+export function commentCardComposerView(context: PlaceholderContext | undefined, files: number) {
+  const given = context ?? { pin: true };
+  const count = files || given.files;
+  return { expanded: Boolean(count || given.suggesting), placeholder: commentPlaceholder({ ...given, files: count }) };
+}

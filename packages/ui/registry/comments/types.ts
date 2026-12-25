@@ -1,5 +1,5 @@
 import type { CommentDelivery, CommentMessage, CommentStatus, CommentThread, CommentUser } from "@vite-hub/comments/client";
-import type { CommentCan, CommentComposerSubmit, CommentComposerVariant } from "@vite-hub/ui/comments/core";
+import type { CommentCan, CommentCardAnchor, CommentCardInset, CommentCardKind, CommentComposerSubmit, CommentComposerVariant, PlaceholderContext } from "@vite-hub/ui/comments/core";
 
 export interface CommentPinProps {
   number?: number;
@@ -243,4 +243,43 @@ export interface CommentThreadEmits {
   "update:reply": [value: string];
   "update:mentions": [value: string[]];
   "update:files": [value: File[]];
+}
+
+export interface CommentCardProps {
+  kind: CommentCardKind;
+  anchor?: CommentCardAnchor | null;
+  inset?: CommentCardInset;
+  label?: string;
+}
+
+export interface CommentCardEmits {
+  close: [];
+}
+
+export interface CommentCardComposerProps {
+  modelValue?: string;
+  defaultValue?: string;
+  mentions?: string[];
+  defaultMentions?: string[];
+  files?: File[];
+  defaultFiles?: File[];
+  user?: CommentUser;
+  people?: CommentUser[];
+  users?: (query: string) => Promise<CommentUser[]>;
+  accept?: string;
+  attachments?: boolean;
+  autofocus?: boolean;
+  guard?: boolean;
+  size?: CommentComposerSize;
+  busy?: boolean;
+  error?: string;
+  context?: PlaceholderContext;
+}
+
+export interface CommentCardComposerEmits {
+  "update:modelValue": [value: string];
+  "update:mentions": [mentions: string[]];
+  "update:files": [files: File[]];
+  submit: [sent: CommentComposerSubmit];
+  cancel: [];
 }
