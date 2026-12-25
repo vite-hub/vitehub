@@ -23,7 +23,7 @@
   import SquareMenu from "@lucide/svelte/icons/square-menu";
   import { onMount, untrack } from "svelte";
   import { Workbench } from "../../workbench/svelte/index.ts";
-  import { createDetailsCard, detailsFitInline, surfaceForShortcut } from "../core.ts";
+  import { createDetailsCard, detailsFitInline, popoverOpened, surfaceForShortcut } from "../core.ts";
   import { readLayout, writeLayout } from "../layout.ts";
   import { agentSessionProviderLabel, providerLogo } from "../providers.ts";
   import AgentSessionTitle from "./AgentSessionTitle.svelte";
@@ -93,7 +93,7 @@
   });
 
   function detailsToggled(event: Event) {
-    const open = (event as ToggleEvent).newState === "open";
+    const open = popoverOpened(event);
     popoverOpen = open;
     card.toggled(open);
   }

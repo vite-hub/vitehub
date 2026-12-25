@@ -18,6 +18,10 @@ export function toggled(ids: ReadonlySet<string>, id: string): Set<string> {
   return next;
 }
 
+export function popoverOpened(event: Event): boolean {
+  return "newState" in event && event.newState === "open";
+}
+
 export function surfaceForShortcut<Surface extends { shortcut?: string }>(surfaces: readonly Surface[], key: string): Surface | undefined {
   return surfaces.find(item => item.shortcut?.toLowerCase() === key.toLowerCase());
 }

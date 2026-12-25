@@ -3,9 +3,9 @@ import "../core/vitehub.css";
 import "./agent-session.css";
 import { Bot, Maximize2, Minimize2, PanelRight, SquareMenu } from "@lucide/vue";
 import { Workbench, type WorkbenchExposed } from "../workbench/index.ts";
-import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch, type PropType } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch, type Component, type PropType } from "vue";
 import AgentSessionTitle from "./AgentSessionTitle.vue";
-import { createDetailsCard, detailsFitInline, surfaceForShortcut } from "./core.ts";
+import { createDetailsCard, detailsFitInline, popoverOpened, surfaceForShortcut } from "./core.ts";
 import { readLayout, writeLayout } from "./layout.ts";
 import { agentSessionProviderLabel, providerLogo } from "./providers.ts";
 import type { AgentSessionEmits, AgentSessionExposed, AgentSessionProps, AgentSessionSlots } from "./types.ts";
@@ -15,10 +15,10 @@ const { title, subtitle, provider, surfaces, storageKey, surface, defaultSurface
   title: { type: String, required: true },
   subtitle: String,
   provider: String,
-  surfaces: { type: Array as PropType<AgentSessionProps["surfaces"]>, default: () => [] },
+  surfaces: { type: Array as PropType<AgentSessionProps<Component>["surfaces"]>, default: () => [] },
   storageKey: String,
-  surface: { type: [String, null] as PropType<AgentSessionProps["surface"]> },
-  defaultSurface: { type: [String, null] as PropType<AgentSessionProps["defaultSurface"]>, default: null },
+  surface: { type: [String, null] as PropType<AgentSessionProps<Component>["surface"]> },
+  defaultSurface: { type: [String, null] as PropType<AgentSessionProps<Component>["defaultSurface"]>, default: null },
   panelOpen: { type: Boolean, default: undefined },
   defaultPanelOpen: { type: Boolean, default: false },
   maximized: { type: Boolean, default: undefined },
@@ -27,7 +27,7 @@ const { title, subtitle, provider, surfaces, storageKey, surface, defaultSurface
   defaultWidth: { type: Number, default: 560 },
 });
 const emit = defineEmits<AgentSessionEmits>();
-defineSlots<AgentSessionSlots>();
+defineSlots<AgentSessionSlots<Component>>();
 
 const bench = useTemplateRef<WorkbenchExposed>("bench");
 const localPanelOpen = ref(defaultPanelOpen);
@@ -65,7 +65,7 @@ watch(detailsInline, (inline) => {
   card.stop();
 });
 function detailsToggled(event: Event) {
-  const open = (event as ToggleEvent).newState === "open";
+  const open = popoverOpened(event);
   popoverOpen.value = open;
   card.toggled(open);
 }

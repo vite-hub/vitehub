@@ -11,7 +11,7 @@ import type { ReactProps } from "../../core/react/props.ts";
 import { Markdown } from "../../markdown/react/index.ts";
 import { Workbench } from "../../workbench/react/index.ts";
 import type { WorkbenchExposed, WorkbenchIcon } from "../../workbench/react/index.ts";
-import { createDetailsCard, detailsFitInline, failedSteps, isLongMessage, stepsLabel, surfaceForShortcut, toggled } from "../core.ts";
+import { createDetailsCard, detailsFitInline, failedSteps, isLongMessage, popoverOpened, stepsLabel, surfaceForShortcut, toggled } from "../core.ts";
 import { readLayout, writeLayout } from "../layout.ts";
 import { agentSessionProviderLabel, providerLogo } from "../providers.ts";
 import type * as Contract from "../types.ts";
@@ -102,7 +102,7 @@ export function AgentSession({ title, subtitle, provider, surfaces = noSurfaces,
   }, [detailsCard, detailsInline]);
 
   function detailsToggled(event: SyntheticEvent) {
-    const open = (event.nativeEvent as ToggleEvent).newState === "open";
+    const open = popoverOpened(event.nativeEvent);
     setPopoverOpen(open);
     detailsCard.toggled(open);
   }
