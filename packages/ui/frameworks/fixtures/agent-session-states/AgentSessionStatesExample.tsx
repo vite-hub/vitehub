@@ -99,7 +99,7 @@ export function AgentSessionStatesExample() {
       </div>
       <div data-slot="example-detail" style={frame}>
         <AgentSession title="Detail session" defaultDetailsClosed>
-          <AgentSessionTimeline items={detailed} work-detail={({ entry }) => (entry.id === "e1" ? <p data-slot="example-entry-detail">{`Custom ${entry.detail}`}</p> : null)} />
+          <AgentSessionTimeline items={detailed} work-detail={({ entry }) => (entry.id === "e1" ? <p data-slot="example-entry-detail">{`Custom ${entry.detail}`}</p> : <>{""}</>)} />
         </AgentSession>
       </div>
       <div data-slot="example-body" style={frame}>

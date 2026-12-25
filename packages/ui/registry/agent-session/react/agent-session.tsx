@@ -254,7 +254,7 @@ function AgentSessionUserMessage({ text }: { text: string }) {
 }
 
 function hasContent(node: ReactNode): boolean {
-  return Children.toArray(node).some(child => !isValidElement<{ children?: ReactNode }>(child) || child.type !== Fragment || hasContent(child.props.children));
+  return Children.toArray(node).some(child => child !== "" && (!isValidElement<{ children?: ReactNode }>(child) || child.type !== Fragment || hasContent(child.props.children)));
 }
 
 export function AgentSessionWorkGroup({ label, entries, defaultOpen = false, detail, ...rest }: AgentSessionWorkGroupProps) {
@@ -275,7 +275,7 @@ export function AgentSessionWorkGroup({ label, entries, defaultOpen = false, det
               {entries.map((entry) => {
                 const Icon = entry.status === "error" ? CircleX : kindIcons[entry.kind];
                 const rowOpen = openRows.has(entry.id);
-                const custom = detail === undefined ? undefined : renderSlot(detail, { entry });
+                const custom = entry.detail && rowOpen && detail !== undefined ? renderSlot(detail, { entry }) : undefined;
                 const line = (
                   <>
                     <span data-slot="agent-session-work-icon" data-status={entry.status}><Icon aria-hidden="true" /></span>
