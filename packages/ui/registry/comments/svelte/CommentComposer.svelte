@@ -9,7 +9,7 @@
   import "../../core/vitehub.css";
   import "../comments.css";
   import { commentComposerLabels, commentComposerPlaceholders, commentComposerSendLabels, commentIcons, createCommentComposerCore } from "@vite-hub/ui/comments/core";
-  import type { CommentComposerView } from "@vite-hub/ui/comments/core";
+  import type { CommentComposerView, CommentStackImage } from "@vite-hub/ui/comments/core";
   import { tick, untrack } from "svelte";
   import type { Attachment as AttachmentFn } from "svelte/attachments";
   import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "../../attachment/svelte/index.ts";
@@ -18,6 +18,7 @@
   import { displayName, toPerson } from "../person.ts";
   import CommentButton from "./CommentButton.svelte";
   import CommentIcon from "./CommentIcon.svelte";
+  import CommentImageStack from "./CommentImageStack.svelte";
   import { onChange } from "./reactive.svelte.ts";
   import { useOptionalComments } from "./comments.svelte.ts";
 
@@ -26,7 +27,7 @@
   let {
     value = $bindable(), mentions = $bindable(), files = $bindable(), user, variant = "comment", placeholder, label, maxlength, attachLabel, submitLabel, submitTitle,
     bubbleEscape = false, busy = false, error, autofocus = true, guard = true, people = none, participants = none, users, attachments = true, accept, allowEmpty,
-    layout = "box", size = "md", frame = "field", extra, actions, "mention-item": mentionItem, "mention-empty": mentionEmpty, onValueChange, onMentionsChange, onFilesChange, onSubmit, onCancel,
+    layout = "box", size = "md", frame = "field", extra, actions, previewImage, "mention-item": mentionItem, "mention-empty": mentionEmpty, onValueChange, onMentionsChange, onFilesChange, onSubmit, onCancel,
   }: CommentComposerProps = $props();
 
   const comments = useOptionalComments();
@@ -86,6 +87,19 @@
   const shown = $derived(core.shownValue());
   const list = $derived(core.files());
   const fileParts = $derived(list.map(core.partOf));
+  const removeFile = (index: number) => core.keepParts(fileParts.filter((_, at) => at !== index));
+  const sorted = $derived.by(() => {
+    const images: CommentStackImage[] = [];
+    const others: Array<{ file: (typeof fileParts)[number]; index: number; key: string }> = [];
+    const indices = new Map<string, number>();
+    fileParts.forEach((file, index) => {
+      const key = indices.has(file.url) ? `${file.url}#${index}` : file.url;
+      indices.set(key, index);
+      if (file.mediaType.startsWith("image/")) images.push({ key, name: file.filename ?? "Picture", url: file.url });
+      else others.push({ file, index, key });
+    });
+    return { images, indices, others };
+  });
 
   export function focus() {
     core.focus();
@@ -172,26 +186,24 @@
       bind:value={() => shown, setText}
     >
       {#if core.attachmentsOn()}
-        <div
-          aria-label="Attached 0 pictures"
-          data-slot="comment-image-stack"
-          role="group"
-          style:--vh-fan-count="0"
-          style:--vh-fan-left="0px"
-          style:--vh-fan-offset="0px"
-          style:--vh-fan-room="0px"
-        >
-          <button aria-expanded="false" aria-label="Show 0 pictures" data-slot="comment-image-stack-toggle" type="button"></button>
-          <div data-slot="comment-image-stack-cards"></div>
-        </div>
-        {#if fileParts.length > 0}
+        <CommentImageStack
+          disabled={busy}
+          images={sorted.images}
+          onRemove={(key) => {
+            const index = sorted.indices.get(key);
+            if (index !== undefined) removeFile(index);
+          }}
+          origin={core.takeOrigin}
+          {previewImage}
+        />
+        {#if sorted.others.length > 0}
           <AttachmentGroup data-slot="prompt-input-attachments">
-            {#each fileParts as file, index (`${file.url}#${index}`)}
+            {#each sorted.others as { file, index, key } (key)}
               <Attachment size="xs">
                 <AttachmentMedia kind="icon"><CommentIcon name={commentIcons.file} /></AttachmentMedia>
                 <AttachmentContent><AttachmentTitle>{file.filename ?? file.mediaType}</AttachmentTitle></AttachmentContent>
                 <AttachmentActions>
-                  <AttachmentAction disabled={busy} label={`Remove ${file.filename ?? "attachment"}`} onclick={() => core.keepParts(fileParts.filter((_, at) => at !== index))}>
+                  <AttachmentAction disabled={busy} label={`Remove ${file.filename ?? "attachment"}`} onclick={() => removeFile(index)}>
                     <CommentIcon name={commentIcons.close} />
                   </AttachmentAction>
                 </AttachmentActions>
