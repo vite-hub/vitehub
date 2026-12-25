@@ -284,6 +284,25 @@ it("counts a reset counter that crosses the previous Stop turn's total", async (
   expect(result?.usageRecord?.usage?.totalTokens).toBe(23)
 })
 
+it("advances a reset counter past its last snapshot using terminal usage", async () => {
+  plugin = await hookedPlugin({ Stop: `
+    const count = __filename + ".count"
+    fs.appendFileSync(count, "x")
+    if (fs.statSync(count).size <= 2) print({ decision: "continue", reason: "Check." })
+  ` })
+  harness.usage.push(undefined, { usageScope: "main_agent", usageStatus: "complete", hasSubagents: false, inputTokens: 7, outputTokens: 3 })
+  for (const totalProcessedTokens of [10, 3, 17]) {
+    const tokens = { totalProcessedTokens }
+    harness.turns.push(async () => [
+      { type: "usage", scope: "response", tokens, raw: tokens },
+      { type: "text", id: "answer", phase: "final", text: "Done." },
+    ])
+  }
+  const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
+  expect(error).toBeUndefined()
+  expect(result?.usageRecord?.usage?.totalTokens).toBe(27)
+})
+
 it("withholds the answer when cancelled during Stop", async () => {
   const controller = new AbortController()
   plugin = await hookedPlugin({ Stop: "setTimeout(() => print({}), 10000)" })

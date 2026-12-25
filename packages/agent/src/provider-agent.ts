@@ -2168,7 +2168,6 @@ interface ProviderInvocationUsageAccumulator {
   outputTokens: number
   partitionComplete: boolean
   cumulativeBaseline?: number
-  counterReset?: boolean
   previousTotalProcessedTokens?: number
   lastUsageEvent?: object
   reasoningOutputTokens: number
@@ -2308,7 +2307,6 @@ function usageEvent(event: Extract<HarnessEvent, { type: "usage" }>, options: {
     options.accumulator.reasoningOutputTokens = calls.reduce((total, call) => total + (typeof call.usage?.details?.reasoningOutputTokens === "number" ? call.usage.details.reasoningOutputTokens : 0), 0)
   }
   if (cumulative !== undefined && cumulative < (options.accumulator.previousTotalProcessedTokens ?? options.accumulator.cumulativeBaseline ?? 0)) {
-    options.accumulator.counterReset = true
     options.accumulator.cumulativeBaseline = 0
   }
   options.accumulator.previousTotalProcessedTokens = cumulative
@@ -2829,7 +2827,7 @@ async function* runProvider<
         const baseline = usageAccumulator.cumulativeBaseline
         const measured = turnUsage?.usage?.totalTokens
         const snapshot = usageAccumulator.previousTotalProcessedTokens
-        const nextBaseline = !usageAccumulator.counterReset && baseline !== undefined && measured !== undefined
+        const nextBaseline = baseline !== undefined && measured !== undefined
           ? Math.max(snapshot ?? 0, baseline + measured)
           : snapshot
         usageAccumulator = newAccumulator(nextBaseline)
