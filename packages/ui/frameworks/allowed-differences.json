@@ -308,5 +308,29 @@
     "match": "media query listeners: 2",
     "example": "comments-thread",
     "reason": "The motion engine reads the reduced-motion query once and keeps that listener for the life of the page. After hydration the React list reads it at load, and the Vue list reads it at its first change. Both hold the same two listeners afterwards."
+  },
+  {
+    "example": "document-editor",
+    "framework": "react",
+    "field": "tree",
+    "reference": " spellcheck=\"false\" value=\"Typed\">",
+    "port": " spellcheck=\"false\" value=\"Fixed\">",
+    "reason": "When the parent refuses an edit in the Markdown text area, Vue leaves the typed text in the field because the component does not render again, and the parent's value stays as it was. React writes the parent's value back into its controlled textarea. The parent's value is the same in both."
+  },
+  {
+    "example": "document-editor",
+    "framework": "react",
+    "field": "accessibility",
+    "reference": "textbox \"Markdown\": Typed",
+    "port": "textbox \"Markdown\": Fixed",
+    "reason": "When the parent refuses an edit in the Markdown text area, Vue leaves the typed text in the field because the component does not render again, and the parent's value stays as it was. React writes the parent's value back into its controlled textarea. The parent's value is the same in both."
+  },
+  {
+    "example": "document-editor",
+    "framework": "react",
+    "field": "focus",
+    "reference": " spellcheck=\"false\" value=\"Typed\">",
+    "port": " spellcheck=\"false\" value=\"Fixed\">",
+    "reason": "When the parent refuses an edit in the Markdown text area, Vue leaves the typed text in the field because the component does not render again, and the parent's value stays as it was. React writes the parent's value back into its controlled textarea. The parent's value is the same in both."
   }
 ]
