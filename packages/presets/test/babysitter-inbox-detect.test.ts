@@ -2,7 +2,7 @@ import { NotFoundError } from "@vite-hub/forge"
 import { describe, expect, it, vi } from "vitest"
 import { looksMergeReady } from "../src/babysitter/inbox/store.ts"
 import { detectChangedPullRequests, openPullRequestFingerprint, probeChangedSnapshots } from "../src/babysitter/inbox/snapshot-sync.ts"
-import { checkRunEvent, openInbox, sampleGraphqlPullRequest, samplePullRequest } from "./support/inbox.ts"
+import { checkRunEvent, openInbox, openPullRequestsReply, sampleGraphqlPullRequest, samplePullRequest } from "./support/inbox.ts"
 
 const repository = "acme/app"
 const head = "a".repeat(40)
@@ -18,7 +18,7 @@ function node(number: number, patch: Record<string, unknown> = {}) {
 function setup(open: () => unknown[]) {
   let now = 1_000_000
   const inbox = openInbox({ repositories: [repository], clock: () => now })
-  const graphql = vi.fn(async () => ({ data: { repository: { pullRequests: { nodes: open(), pageInfo: { hasNextPage: false, endCursor: null } } } } }))
+  const graphql = vi.fn(async () => ({ data: { r0: { pullRequests: { nodes: open(), pageInfo: { hasNextPage: false, endCursor: null } } } } }))
   const { signal } = new AbortController()
   const rest = { state: "open" }
   const read = vi.fn(async (path: string) => {
@@ -74,7 +74,7 @@ describe("GitHub inbox change detection", () => {
     const f = setup(() => [node(8)])
     f.graphql.mockImplementation(async () => {
       await f.inbox.seed(repository, pr(8))
-      return { data: { repository: { pullRequests: { nodes: [node(8)], pageInfo: { hasNextPage: false, endCursor: null } } } } }
+      return { data: { r0: { pullRequests: { nodes: [node(8)], pageInfo: { hasNextPage: false, endCursor: null } } } } }
     })
     await detectChangedPullRequests(f.inbox, () => f.graphql, [repository], f.clock() + 61_000)
     expect(await f.inbox.meta("snapshot-changed:acme/app:8")).toBeTruthy()
@@ -86,7 +86,7 @@ describe("GitHub inbox change detection", () => {
     const gate = new Promise<void>(resolve => { release = resolve })
     f.graphql.mockImplementation(async () => {
       await gate
-      return { data: { repository: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } }
+      return { data: { r0: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } }
     })
     const first = detectChangedPullRequests(f.inbox, () => f.graphql, [repository], f.clock() + 61_000)
     const second = detectChangedPullRequests(f.inbox, () => f.graphql, [repository], f.clock() + 61_000)
@@ -106,7 +106,7 @@ describe("GitHub inbox change detection", () => {
     let now = 1_000_000
     const inbox = openInbox({ repositories: [repository], clock: () => now, admitApproved: true, filter: { authorAssociation: { allow: ["OWNER", "MEMBER"] } } })
     const outside = node(9, { authorAssociation: "NONE", author: { login: "outsider" }, latestReviews: { nodes: [{ id: "R1", state: "APPROVED" }] } })
-    const graphql = vi.fn(async () => ({ data: { repository: { pullRequests: { nodes: [outside], pageInfo: { hasNextPage: false, endCursor: null } } } } }))
+    const graphql = vi.fn(async () => ({ data: { r0: { pullRequests: { nodes: [outside], pageInfo: { hasNextPage: false, endCursor: null } } } } }))
     const read = vi.fn(async (path: string) => {
       if (path === `repos/${repository}/pulls/9`) return [pr(9, { user: { login: "outsider" }, author_association: "NONE" })]
       if (path.startsWith(`repos/${repository}/pulls/9/reviews`)) return [{ id: 1, state: "APPROVED", commit_id: head, user: { login: "onmax" }, author_association: "OWNER", submitted_at: "2026-10-01T00:00:00Z" }]
@@ -227,11 +227,74 @@ it("claims issue closers after priority labels, preferring other authors and dro
       author: { login: number === 3 ? "owner" : "dev" },
       closingIssuesReferences: { totalCount: linked.includes(number) ? 1 : 0 },
     }))
-    const graphql = vi.fn(async (_query: string) => ({ data: { repository: { pullRequests: { nodes, pageInfo: { hasNextPage: false } } } } }))
+    const graphql = vi.fn(async (_query: string) => ({ data: { r0: { pullRequests: { nodes, pageInfo: { hasNextPage: false } } } } }))
     await detectChangedPullRequests(inbox, () => graphql, [repository], now)
     expect(graphql.mock.calls[0]?.[0]).toContain("closingIssuesReferences")
   }
   await scan(100_000, [2, 3, 4])
   await scan(161_000, [3, 4])
   expect((await inbox.claim(5)).map(claim => claim.snapshot.number)).toEqual([5, 4, 3, 1, 2])
+})
+
+describe("batched change detection", () => {
+  const names = (owner: string, count: number) => Array.from({ length: count }, (_, index) => `${owner}/app-${index}`)
+  const reply = (open: (repository: string, after: string | null) => { nodes: unknown[]; next?: string } | undefined) => {
+    const requests: Array<{ tokenFor: string; variables: Record<string, string | null> }> = []
+    const graphqlFor = (tokenFor: string) => async (_query: string, variables: Record<string, string | number | null>) => {
+      requests.push({ tokenFor, variables: variables as Record<string, string | null> })
+      return openPullRequestsReply(variables as Record<string, string | null>, open)
+    }
+    return { requests, graphql: graphqlFor }
+  }
+
+  it("sends ten repositories of one owner in one request, and never mixes owners in a request", async () => {
+    const repositories = [...names("acme", 25), ...names("beta", 3)]
+    const inbox = openInbox({ repositories, clock: () => 1_000_000 })
+    const { requests, graphql } = reply(repository => ({ nodes: [sampleGraphqlPullRequest(repository, 1)] }))
+    await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000)
+    expect(requests).toHaveLength(4)
+    for (const { tokenFor, variables } of requests) {
+      const owners = Object.entries(variables).filter(([key]) => key.startsWith("o")).map(([, owner]) => owner)
+      expect(owners.length).toBeLessThanOrEqual(10)
+      expect(new Set(owners)).toEqual(new Set([tokenFor.split("/")[0]]))
+    }
+    expect((await inbox.openStatuses()).size).toBe(28)
+  })
+
+  it("fails only the repository that GitHub could not resolve", async () => {
+    const repositories = names("acme", 3)
+    const inbox = openInbox({ repositories, clock: () => 1_000_000 })
+    const { graphql } = reply(repository => repository === "acme/app-1" ? undefined : { nodes: [sampleGraphqlPullRequest(repository, 1)] })
+    const onError = vi.fn()
+    await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000, true, onError)
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledWith("acme/app-1", expect.objectContaining({ message: expect.stringContaining("Could not resolve to a Repository with the name 'acme/app-1'.") }))
+    expect([...(await inbox.openStatuses()).keys()].sort()).toEqual(["acme/app-0", "acme/app-2"])
+  })
+
+  it("reports every repository of a batch whose request failed, and asks the next batch", async () => {
+    const repositories = [...names("acme", 12)]
+    const inbox = openInbox({ repositories, clock: () => 1_000_000 })
+    let calls = 0
+    const graphql = () => async (_query: string, variables: Record<string, string | number | null>) => {
+      if (calls++ === 0) throw new Error("socket hang up")
+      return openPullRequestsReply(variables as Record<string, string | null>, repository => ({ nodes: [sampleGraphqlPullRequest(repository, 1)] }))
+    }
+    const onError = vi.fn()
+    await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000, true, onError)
+    expect(onError.mock.calls.map(([repository]) => repository).sort()).toEqual(repositories.slice(0, 10).sort())
+    expect([...(await inbox.openStatuses()).keys()].sort()).toEqual(repositories.slice(10).sort())
+  })
+
+  it("asks again, with only the repositories that have another page", async () => {
+    const repositories = names("acme", 3)
+    const inbox = openInbox({ repositories, clock: () => 1_000_000 })
+    const { requests, graphql } = reply((repository, after) => repository === "acme/app-2"
+      ? { nodes: [sampleGraphqlPullRequest(repository, after ? 2 : 1)], ...(after ? {} : { next: "page-2" }) }
+      : { nodes: [sampleGraphqlPullRequest(repository, 1)] })
+    await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000)
+    expect(requests.map(({ variables }) => Object.entries(variables).filter(([key]) => key.startsWith("n")).map(([, name]) => name))).toEqual([["app-0", "app-1", "app-2"], ["app-2"]])
+    expect(requests[1]?.variables).toMatchObject({ a0: "page-2" })
+    expect((await inbox.openStatuses()).get("acme/app-2")?.size).toBe(2)
+  })
 })
