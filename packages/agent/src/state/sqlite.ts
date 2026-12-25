@@ -337,7 +337,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         `UPDATE ${this.tables.webhookQueue} AS candidate
           SET status = CASE WHEN 1 = 1 THEN 'completed' ELSE status END,
               value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
-          WHERE candidate.scope = ?
+          WHERE candidate.scope = ? AND candidate.status != 'completed'
             AND candidate.status IN ('running', 'steering', 'notifying')
             AND COALESCE(candidate.lease_expires_at, 0) <= ${this.dialect.now}
             AND ${this.dialect.json("candidate.value", "debounceKey")} IS NOT NULL
