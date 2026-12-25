@@ -22,7 +22,7 @@ import {
   createCommentsRestRequest,
   onCommentsGuestSaved,
   readCommentsGuest,
-  resolveAnchor,
+  resolveAnchors,
   type AnchorPoint,
   type AnchorPosition,
   type AnchorTarget,
@@ -351,9 +351,9 @@ export function createCommentsCore(host: CommentsCoreHost) {
 
   function measure(): void {
     const marked = host.marked();
-    const next = new Map<string, AnchorPosition>();
-    for (const thread of view.threads.filter(thread => marked.has(thread.id))) next.set(thread.id, resolveAnchor(thread.anchor, root()));
-    if (view.draft) next.set(draftPositionKey, resolveAnchor(view.draft.anchor, root()));
+    const anchors = view.threads.filter(thread => marked.has(thread.id)).map(thread => [thread.id, thread.anchor] as const);
+    if (view.draft) anchors.push([draftPositionKey, view.draft.anchor]);
+    const next = resolveAnchors(anchors, root());
     const previous = view.positions;
     const same = next.size === previous.size && [...next].every(([key, position]) => samePosition(position, previous.get(key)));
     if (!same) view.positions = next;
