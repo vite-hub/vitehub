@@ -7,7 +7,7 @@ import { beforeEach, expect, it, vi } from "vitest"
 
 import { capabilityFinishDeliveryReminderSymbol } from "../src/capability-runtime.ts"
 import { quotas } from "../src/capabilities.ts"
-import { isAsyncIterable } from "../src/agent-output.ts"
+import { combineCallRecords, isAsyncIterable, sumCallUsage } from "../src/agent-output.ts"
 import { defineChatCapability } from "../src/chat-trigger.ts"
 import { createChannelChatRouteHandler } from "../src/server/internal.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
@@ -229,7 +229,7 @@ it("releases the run when a stream inside a Driver result closes early", async (
 
 it("counts each call when token formats differ", async () => {
   const calls = [{ usage: { totalTokens: 150 } }, { usage: { inputTokens: 3, outputTokens: 2 } }]
-  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ text: "ok", usageRecord: { calls, usage: {} } }) } })
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ text: "ok", usageRecord: combineCallRecords(calls, sumCallUsage(calls.map(call => call.usage))) }) } })
   await runAgentWithContext(agent, runtime, input)
   expect(await counts()).toEqual([1, 155])
 })
@@ -253,4 +253,26 @@ it("counts the first turn when a delivery reminder fails", async () => {
   })
   await expect(runAgentWithContext(agent, runtime, input)).rejects.toThrow("reminder failed")
   expect(await counts()).toEqual([0, 12])
+})
+
+it("keeps usage received before aborting a nested stream", async () => {
+  const controller = new AbortController()
+  async function* chunks() {
+    yield { type: "usage", usageRecord: { usage: { totalTokens: 7 } } }
+    yield { type: "text", text: "more" }
+  }
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ fullStream: chunks() }) } })
+  const result = await runAgentWithContext(agent, runtime, { ...input, abortSignal: controller.signal })
+  if (!result || typeof result !== "object" || !("fullStream" in result) || !isAsyncIterable(result.fullStream)) throw new Error("Expected fullStream")
+  const iterator = result.fullStream[Symbol.asyncIterator]()
+  await iterator.next()
+  controller.abort()
+  await vi.waitFor(async () => expect(await counts()).toEqual([0, 7]))
+})
+
+it("charges the estimate when provider usage rejects", async () => {
+  const run = () => ({ text: "ok", usage: Promise.reject(new Error("usage unavailable")) })
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run } })
+  await runAgentWithContext(agent, runtime, input)
+  expect(await counts()).toEqual([1, 100])
 })

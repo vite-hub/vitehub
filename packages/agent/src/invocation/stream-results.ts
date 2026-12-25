@@ -461,6 +461,7 @@ export function withStreamedResult(
     | ((resolveUsage: boolean) => MaybePromise<Extract<StreamEvent, { type: "usage" }>["usageRecord"] | undefined>),
   toolResults?: AgentToolStepItem[],
   tools?: AgentToolSet,
+  onUsage?: (record: AgentUsageRecord) => void,
 ) {
   const toolNames = new Map<string, string>()
   const toolTitles = new Map<string, string>()
@@ -519,6 +520,7 @@ export function withStreamedResult(
         usageRecord = event?.type === "usage"
           ? event.usageRecord
           : attachedUsageRecord ?? usageRecordFromStreamChunk(chunk, result) ?? usageRecord
+        if (usageRecord) onUsage?.(usageRecord)
         yield chunk
         if (event?.type === "error" && !event.recoverable) {
           yield { type: "finish" }

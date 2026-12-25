@@ -145,14 +145,14 @@ export function hasFinishConsumer<
   TRuntimeConfig extends AgentRuntimeConfig,
   CALL_OPTIONS,
 >(context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>): boolean {
-  return Boolean(context.settleQuota || context.finishHook || context.finishDeliveryEffectProviders.length)
+  return Boolean(context.finishHook || context.finishDeliveryEffectProviders.length)
 }
 
 export function hasFinishWork<
   TRuntimeConfig extends AgentRuntimeConfig,
   CALL_OPTIONS,
 >(context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>): boolean {
-  return Boolean(context.errorHook) || hasFinishConsumer(context) || context.finishExtensionProviders.some(provider => provider.eager)
+  return Boolean(context.settleQuota || context.errorHook) || hasFinishConsumer(context) || context.finishExtensionProviders.some(provider => provider.eager)
 }
 
 export async function resolveFinishUsageRecord<
@@ -163,7 +163,7 @@ export async function resolveFinishUsageRecord<
   result: unknown,
 ): Promise<Extract<StreamEvent, { type: "usage" }>["usageRecord"] | undefined> {
   if (hasFinishConsumer(context)) return await resolveAgentUsageRecord(result, context.run)
-  if (!context.runtimeContext.traceLog && !context.finishExtensionProviders.some(provider => provider.eager)) return undefined
+  if (!context.settleQuota && !context.runtimeContext.traceLog && !context.finishExtensionProviders.some(provider => provider.eager)) return undefined
   try {
     return await resolveAgentUsageRecord(result, context.run)
   }

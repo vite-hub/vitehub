@@ -24,12 +24,12 @@ function tokenCount(record: AgentUsageRecord | undefined, reserve: number) {
   let complete = true
   function add(call: AgentUsageRecord) {
     const { totalTokens, inputTokens, outputTokens } = call.usage ?? {}
-    if (totalTokens !== undefined || (inputTokens !== undefined && outputTokens !== undefined)) {
+    if (call.calls?.length) {
+      call.calls.forEach(add)
+    }
+    else if (totalTokens !== undefined || (inputTokens !== undefined && outputTokens !== undefined)) {
       total += totalTokens ?? ((inputTokens ?? 0) + (outputTokens ?? 0))
       reported = true
-    }
-    else if (call.calls?.length) {
-      call.calls.forEach(add)
     }
     else {
       complete = false
