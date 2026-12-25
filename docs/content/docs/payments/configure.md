@@ -92,6 +92,8 @@ export default defineAuth(({ env }) => ({
 }))
 ```
 
+To read the user's subscription from the generated `subscription` table as their plan in Quotas, see [Plan from a Better Auth subscription](/docs/quotas/configure#plan-from-a-better-auth-subscription).
+
 ## onPaid
 
 `onPaid` receives the paid order with the fields of [`payments.get()`](/docs/payments/server-api#get). These are the fields that fulfilment usually reads:
