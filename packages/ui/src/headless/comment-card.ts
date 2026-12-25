@@ -3,7 +3,6 @@
  * The nearest corner is chosen only after the card fits inside the viewport margins.
  */
 import { find } from "linkifyjs";
-import type { TravelBox } from "../motion/helpers/travel.ts";
 
 export interface CommentCardAnchor {
   rect: { left: number; top: number; right: number; bottom: number };
