@@ -58,7 +58,7 @@ vp run -t vite-hub#build
 vp run bench dev-start --sizes 10,100 --runs 5 --warmup 1 --budget scripts/bench/dev-start.budget.json
 ```
 
-Each generated app starts with an empty Node.js compile cache. The warmup populates it so subsequent processes can reuse compiled modules. The benchmark deletes the cache with the app after the run unless you pass `--keep`.
+The benchmark disables the Node.js compile cache in each child process. Reusing compiled modules across runs can shorten the listen time disproportionately and raise the response/listen ratio even when the first response gets faster.
 
 The command prints a table with the value and the limit of each size, along with the listen and response medians for context. It exits with code 1 when a value is above its limit, or when a size has no limit. A failure looks like this:
 

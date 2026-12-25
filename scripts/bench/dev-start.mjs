@@ -16,7 +16,7 @@ Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fre
   manifest   ms from changing the ID of one Rate Limit until .vitehub/rate-limit/manifest.json names it
   rediscover ms from that change until its hot update hooks finish in all Vite environments
   *Cpu       CPU ms of the dev server process for listen, response, and rediscover
-Each generated app starts with an empty Node compile cache and shares it across its runs.
+Each child disables the Node compile cache so warmups cannot change the response/listen baseline.
 After startup goes idle, the child collects garbage before timing the route edit.
 The last warmup counts the Definition files read and parsed in each phase. With no warmup, a separate
 process collects counts after the timed runs.
@@ -319,7 +319,7 @@ function runChild(appRoot, count) {
     const started = performance.now()
     const process_ = fork(import.meta.filename, ["--child", appRoot, ...(count ? ["--count"] : [])], {
       cwd: appRoot,
-      env: { ...process.env, NODE_COMPILE_CACHE: join(appRoot, "node_modules/.cache/node-compile") },
+      env: { ...process.env, NODE_DISABLE_COMPILE_CACHE: "1" },
       execArgv: [...process.execArgv, "--expose-gc"],
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     })
