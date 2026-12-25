@@ -3711,11 +3711,6 @@
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
       "file": "packages/content/src/documents.ts",
-      "fingerprint": "4629ed7599af3774f52d6bb4e4f94a91ee40a1e762739b50f8eb90ef25a32695"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/content/src/documents.ts",
       "fingerprint": "6d0476ab70125200b804f21b3fafdc47654858b27156485cc9453564adf7a360"
     },
     {

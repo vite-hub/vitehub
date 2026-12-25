@@ -58,8 +58,20 @@ function usesForms(project: { projectRoot: string, serverDirs?: readonly string[
   return ownerModules.formsVite?.usesForms(project) ?? false
 }
 
+function usesPayments(project: { projectRoot: string, serverDirs?: readonly string[] }) {
+  return ownerModules.paymentsVite?.usesPayments(project) ?? false
+}
+
+function usesSearch(project: { projectRoot: string, serverDirs?: readonly string[] }) {
+  return ownerModules.searchVite?.usesSearch(project) ?? false
+}
+
 function usesSync(project: { projectRoot: string, serverDirs?: readonly string[] }) {
   return ownerModules.syncVite?.usesSync(project) ?? false
+}
+
+function usesQuotas(project: { projectRoot: string, serverDirs?: readonly string[] }) {
+  return ownerModules.quotasVite?.findQuotasFile(project.projectRoot, project.serverDirs) !== undefined
 }
 
 function usesAuthDatabase(auth: unknown, project: DiscoveryProject) {
@@ -101,7 +113,7 @@ function resolveStorageFeatures<T extends CmsStoreFeatureOptions>(options: T, pr
   const store = hasUnsetCmsStoreFeature(options) ? cmsStore(project) : undefined
   if (store) return withCmsStoreFeatures(options, store)
   if (options.database !== undefined) return options
-  return (options.comments !== false && (options.comments || usesComments(project))) || usesFlags(project) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project) ? { ...options, database: true } : options
+  return (options.comments !== false && (options.comments || usesComments(project))) || usesFlags(project) || usesForms(project) || usesPayments(project) || usesQuotas(project) || usesSearch(project) || usesSync(project) || usesAuthDatabase(options.auth, project) ? { ...options, database: true } : options
 }
 
 /**
@@ -160,7 +172,7 @@ export function applyWhen(option: unknown, when: SelectVariant): unknown {
 
 function selectsDatabaseOwner(config: CmsStoreConfig, options: CmsStoreFeatureOptions): boolean {
   const project = projectOf(config)
-  return (options.comments !== false && usesComments(project)) || usesFlags(project) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
+  return (options.comments !== false && usesComments(project)) || usesFlags(project) || usesForms(project) || usesPayments(project) || usesQuotas(project) || usesSearch(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
 }
 
 function selectsDatabaseDefinition(config: CmsStoreConfig): boolean {
@@ -252,7 +264,7 @@ function composeVariants(plain: unknown[], alt: unknown[], selects: SelectVarian
 
 /**
  * Builds the plugin list for `options`. When `database`, `blob`, or `workspace` is unset, the default store of
- * `server/content.ts` (`defineContent()` with `collections` and no `workspace`) turns it on. When `database` is unset, Database Definitions, `authDatabase()`, Comments, Forms, or Sync turn it on.
+ * `server/content.ts` (`defineContent()` with `collections` and no `workspace`) turns it on. When `database` is unset, Database Definitions, `authDatabase()`, Comments, Forms, Payments, Quotas, or Sync turn it on.
  * When `kv` is unset, a `github()` Source in `server/content.ts` turns it on. The project root is known
  * only once Vite filters plugins, so each build of the list is merged into one that Vite filters, as `composeVariants()`
  * does. An explicit `false` is never overridden.

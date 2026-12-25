@@ -39,6 +39,7 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | Email | Log | Cloudflare Email | Resend / PostHog | Resend / PostHog | Resend / PostHog | Resend / PostHog | Host driver | Resend / PostHog / SMTP / custom |
 | KV | fs-lite | Workers KV | Upstash | Upstash / Redis | Deno KV | Upstash / Redis | Host driver | Redis / Postgres / fs-lite |
 | Queue | Local driver | Queues | Vercel Queues | Async Workloads | — | — | Cloudflare / Netlify / Vercel | Postgres / local driver |
+| Quotas | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Rate Limit | memory | Durable Object | KV (Upstash) | — | — | — | Cloudflare / KV | memory, or KV |
 | Realtime | memory | Durable Objects | Redis or Postgres | — | — | — | Host driver | Postgres or Redis |
 | Sandbox | Docker | CF Sandbox | Vercel Sandbox | Vercel Sandbox | — | — | Cloudflare / Vercel / Docker | Docker |
@@ -73,7 +74,9 @@ select different providers. The Nitro and UnJS column describes generic Nitro ou
 | AI Gateways | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP | HTTP |
 | I18n | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 | Nitro 3 |
 | MCP server | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro | Nitro route | Nitro |
+| Search | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 | Observability | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog | Evlog |
+| Payments | Stripe Checkout | Stripe Checkout | Stripe Checkout + libSQL / D1 / Postgres | Stripe Checkout + libSQL / D1 / Postgres | Stripe Checkout + libSQL / D1 / Postgres | Stripe Checkout + libSQL / D1 / Postgres | Stripe + host database | Stripe Checkout |
 | Web Push | Database | Database | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Database + libSQL / D1 / Postgres | Host database | Database |
 <!-- support-matrix:application-features:end -->
 
@@ -154,6 +157,7 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 <!-- support-matrix:nuxt:start -->
 | Package | Node build | Node dev | Cloudflare build | Cloudflare dev |
 | --- | --- | --- | --- | --- |
+| `payments` | Tested | Tested | Tested | Tested |
 | `kv` | Tested | Tested | Tested | Tested |
 | `database` | Tested | Tested | Tested | Tested |
 | `blob` | Tested | Tested | Tested | Tested |
@@ -188,6 +192,8 @@ The Nuxt module has its own check. CI packs the ViteHub packages, installs them 
 | `webhooks` | Tested | Tested | Tested | Tested |
 | `auth` | Tested | Tested | Tested | Tested |
 | `comments` | Tested | Tested | Tested | Tested |
+| `quotas` | Tested | Tested | Tested | Tested |
+| `search` | Tested | Tested | Tested | Tested |
 | `console` | Tested | Tested | Tested | Tested |
 | `logs` | Tested | Tested | Tested | Tested |
 | `observability` | Tested | Tested | Tested | Tested |
