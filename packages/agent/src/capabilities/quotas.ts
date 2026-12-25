@@ -34,6 +34,7 @@ export function quotas({ runs, tokens, subject }: QuotasOptions): AgentCapabilit
     async [capabilityQuotaSymbol](context: AgentCapabilityRuntimeContext): Promise<SettleAgentQuota> {
       const id = subject ? await subject(context) : defaultSubject(context.invoker)
       if (!id?.trim()) throw agentDiagnostics.AGENT_QUOTAS_SUBJECT_REQUIRED()
+      // doctor-disable-next-line vitehub/prefer-vite-hub-imports -- vite-hub depends on this package, so it cannot import the vite-hub facade.
       const { quotas: plans } = await import("@vite-hub/quotas").catch((cause: unknown) => {
         throw agentDiagnostics.AGENT_QUOTAS_UNAVAILABLE({ cause })
       })

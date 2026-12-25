@@ -33,10 +33,6 @@ export default {
     ...changedLines.overrides,
     portsCopyTheStylesAndImportsOfTheirVueItemForTheParityCheck,
     {
-      files: ["packages/*/src/**"],
-      rules: { "vitehub/prefer-vite-hub-imports": "off" },
-    },
-    {
       files: ["packages/*/src/**", "packages/*/test/**"],
       rules: { "vitehub/no-internal-imports": "off" },
     },
