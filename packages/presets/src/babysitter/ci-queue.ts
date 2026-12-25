@@ -7,13 +7,16 @@ export const queuedRunLimit = 20;
  * Whether GitHub Actions has room for one more branch refresh. Every refresh queues a full CI run, so
  * refreshes sent into a long queue delay the checks that let other PRs merge. The count is read once a
  * minute per repository and each admitted refresh adds to it. An unreadable queue admits the refresh.
+ *
+ * `hold` keeps the place for the PR: the host asks with it before it wakes a PR that waits for room, and
+ * the pass that then refreshes the branch uses that place instead of a second one.
  */
 export function createCiQueueLimit(
   readPage: (path: string, signal: AbortSignal) => Promise<unknown>,
   onReadError: (error: unknown, repository: string) => void,
-): (repository: string, signal: AbortSignal) => Promise<boolean> {
-  const queuedRuns = new Map<string, { at: number; count: number }>();
-  return async (repository, signal) => {
+): (repository: string, pullRequest: number, signal: AbortSignal, hold?: boolean) => Promise<boolean> {
+  const queuedRuns = new Map<string, { at: number; count: number; held: Set<number> }>();
+  return async (repository, pullRequest, signal, hold = false) => {
     let queue = queuedRuns.get(repository);
     if (!queue || queue.at < Date.now() - 60_000) {
       const page = await readPage(`repos/${repository}/actions/runs?status=queued&per_page=1`, signal).catch((error: unknown) => {
@@ -24,12 +27,17 @@ export function createCiQueueLimit(
       const concurrentQueue = queuedRuns.get(repository);
       if (concurrentQueue && concurrentQueue !== queue) queue = concurrentQueue;
       else {
-        queue = { at: Date.now(), count: isRuntimeRecord(page) && hasRuntimeType(page.total_count, "number") ? page.total_count : 0 };
+        queue = { at: Date.now(), count: isRuntimeRecord(page) && hasRuntimeType(page.total_count, "number") ? page.total_count : 0, held: new Set() };
         queuedRuns.set(repository, queue);
       }
     }
+    if (queue.held.has(pullRequest)) {
+      if (!hold) queue.held.delete(pullRequest);
+      return true;
+    }
     if (queue.count >= queuedRunLimit) return false;
     queue.count += 1;
+    if (hold) queue.held.add(pullRequest);
     return true;
   };
 }

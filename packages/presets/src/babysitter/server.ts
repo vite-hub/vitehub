@@ -939,7 +939,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const base = snapshot.pr?.base?.ref;
     if (!base) return "not-ready";
     const pending = await pullRequestInbox.directMergeAttempt(repository, number);
-    const parkMerge = async (reason: string, retryAt?: number, blocker?: ReturnType<typeof mergeBlockWait>) => {
+    const parkMerge = async (reason: string, retryAt?: number, blocker?: { reasonCode: string; reason?: string }) => {
       const attempt = retryAt === undefined ? await pullRequestInbox.directMergeAttempt(repository, number) : undefined;
       const now = Date.now();
       retryAt ??= attempt ? pendingMergeRetryAt(attempt.startedAt, now) : now + 30_000;
@@ -948,7 +948,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     };
     const parkForCiQueue = async (reason: string) => {
       schedulerEvent("babysitter.branch.update_deferred", { ...owner, reason: "ci-queue" });
-      return await parkMerge(`${reason}, but GitHub Actions already has at least ${queuedRunLimit} queued runs; the host updates the branch when the queue is shorter.`, Date.now() + 10 * 60_000);
+      return await parkMerge(`${reason}, but GitHub Actions already has at least ${queuedRunLimit} queued runs; the host updates the branch when the queue is shorter.`, Date.now() + 10 * 60_000, { reasonCode: "ci-queue" });
     };
     const stoppedKey = `direct-merge-stopped:${repository}#${number}`;
     const firstCheckKey = `first-check-wait:${repository}#${number}`;
@@ -1094,7 +1094,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       if (!current.ready) {
         mergeSkipped(current.reason);
         if (!pending && current.reason === "mergeable_state behind") {
-          if (!await ciHasRoom(repository, signal)) return await parkForCiQueue(`${base} requires up-to-date branches`);
+          if (!await ciHasRoom(repository, number, signal)) return await parkForCiQueue(`${base} requires up-to-date branches`);
           if (!await updateBranch(owner, repository, number, decision.head, signal, live, { reopenFork: false })) return "not-ready";
           schedulerEvent("babysitter.branch.updated", { ...owner, reason: "behind" });
           return await parkMerge(`Updated the branch with ${base} because ${base} requires up-to-date branches; waiting for checks on the new head.`);
@@ -1106,7 +1106,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         if (overlap.length) {
           const files = overlap.slice(0, 3).join(", ") + (overlap.length > 3 ? ` and ${overlap.length - 3} more` : "");
           mergeSkipped(`${base} changed files this PR touches after its checks ran: ${files}`);
-          if (!await ciHasRoom(repository, signal)) return await parkForCiQueue(`${base} changed ${files} after its checks ran`);
+          if (!await ciHasRoom(repository, number, signal)) return await parkForCiQueue(`${base} changed ${files} after its checks ran`);
           if (!await updateBranch(owner, repository, number, decision.head, signal, live)) {
             const reopened = isForkHead(live, repository) ? await pullRequestInbox.meta(forkReopenKey(repository, number)) : undefined;
             const at = isRuntimeRecord(reopened) ? Number(reopened.at) : Number.NaN;
@@ -1601,13 +1601,27 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   /** Retests deferred checks on a fixed base, or wakes a parked PR when its new events need work. */
   async function evaluateWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
     signal.throwIfAborted();
+    let ciQueueReadable = true;
+    const ciQueueFull = async (snapshot: Snapshot) => {
+      if (!ciQueueReadable) return false;
+      try {
+        return !await ciHasRoom(snapshot.repository, snapshot.number, AbortSignal.any([signal, AbortSignal.timeout(5_000)]), true);
+      } catch (error) {
+        signal.throwIfAborted();
+        ciQueueReadable = false;
+        schedulerError("babysitter.ci_queue.read_failed", error, { repository: snapshot.repository });
+        return false;
+      }
+    };
     for (const snapshot of await pullRequestInbox.waitsToEvaluate(true, true)) {
       step("waits", `${snapshot.repository}#${snapshot.number}`);
       const parentMerged = await stackParentMerged(snapshot, signal);
       signal.throwIfAborted();
       const nextReadKey = `dependency-next:${snapshot.repository}#${snapshot.number}`;
       const probeDue = snapshot.wait?.wake && ((await pullRequestInbox.metaNumber(nextReadKey)) ?? 0) <= Date.now();
-      if (!parentMerged && !probeDue && snapshot.generation <= snapshot.handled && (snapshot.wait?.retryAt ?? Infinity) > Date.now()) continue;
+      const retryDue = (snapshot.wait?.retryAt ?? Infinity) <= Date.now();
+      const waitsForCi = retryDue && snapshot.wait?.reasonCode === "ci-queue" && await ciQueueFull(snapshot);
+      if (!parentMerged && !probeDue && snapshot.generation <= snapshot.handled && (!retryDue || waitsForCi)) continue;
       const checkSignal = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
       const checks = await requiredCheckState(snapshot, checkSignal);
       signal.throwIfAborted();
@@ -1628,7 +1642,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       signal.throwIfAborted();
       const diagnosis = reasons.length ? undefined : await recheckDiagnosis(snapshot, waitPolicy, readOnePage, checkSignal);
       if (diagnosis === "changed") reasons.push("ci-diagnosis-changed");
-      if (!diagnosis && snapshot.wait?.retryAt !== undefined && snapshot.wait.retryAt <= Date.now()) reasons.push("merge-retry");
+      if (!diagnosis && !waitsForCi && snapshot.wait?.retryAt !== undefined && snapshot.wait.retryAt <= Date.now()) reasons.push("merge-retry");
       if (probeDue && snapshot.wait?.wake) {
         const dependencyKey = `dependency:${snapshot.repository}#${snapshot.number}`;
         signal.throwIfAborted();
