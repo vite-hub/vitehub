@@ -272,6 +272,17 @@ describe("batched change detection", () => {
     expect([...(await inbox.openStatuses()).keys()].sort()).toEqual(["acme/app-0", "acme/app-2"])
   })
 
+  it("reads the other repositories when the App installation lookup of the first one answers 404", async () => {
+    const repositories = names("acme", 3)
+    const inbox = openInbox({ repositories, clock: () => 1_000_000 })
+    const { graphql } = reply(repository => ({ nodes: [sampleGraphqlPullRequest(repository, 1)] }))
+    const missing = new Error("GitHub App request /repos/acme/app-0/installation failed with 404.", { cause: new NotFoundError("Not Found", 404, "") })
+    const onError = vi.fn()
+    await detectChangedPullRequests(inbox, repository => repository === "acme/app-0" ? async () => { throw missing } : graphql(repository), repositories, 1_000_000, true, onError)
+    expect(onError.mock.calls).toEqual([["acme/app-0", missing]])
+    expect([...(await inbox.openStatuses()).keys()].sort()).toEqual(["acme/app-1", "acme/app-2"])
+  })
+
   it("reports every repository of a batch whose request failed, and asks the next batch", async () => {
     const repositories = [...names("acme", 12)]
     const inbox = openInbox({ repositories, clock: () => 1_000_000 })

@@ -2,9 +2,10 @@ import * as v from 'valibot'
 import { parseEvidence, parsePullRequest, type GitHubReviewThread, type GitHubEvidence, type GitHubDelivery, type GitHubPullRequestRecord } from './types.ts'
 import { createHash } from 'node:crypto'
 import { type Claim, type PullRequestInbox, type Snapshot, type SnapshotPatch } from './store.ts'
-import { NotFoundError, repoRef, type GitHubProvider } from '@vite-hub/forge'
+import { forgeErrorStatus, NotFoundError, repoRef, type GitHubProvider } from '@vite-hub/forge'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
+import { isRuntimeRecord } from '../../internal/runtime-type.ts'
 
 /** Reads every page of a GitHub REST list endpoint, or `[resource]` when `projection` is `"."`. */
 export type ReadGitHubSnapshot = (path: string, projection?: string, signal?: AbortSignal) => Promise<unknown[]>
@@ -276,6 +277,8 @@ async function runBounded<T>(items: readonly T[], concurrency: number, worker: (
 
 interface OpenRead { repository: string; owner: string; name: string; open: Map<number, OpenPullRequest>; cursors: Set<string>; after: string | null; failure?: { error: unknown } }
 
+const installationNotFound = (error: unknown) => error instanceof Error && forgeErrorStatus(error.cause) === 404
+
 async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: string) => ReadGraphql, issues: boolean, signal?: AbortSignal): Promise<void> {
   let pending = reads
   while (pending.length) {
@@ -287,6 +290,11 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
       raw = await graphql(pending[0]!.repository)(openPullRequestsQuery(issues, pending.length), variables)
     } catch (error) {
       signal?.throwIfAborted()
+      if (pending.length > 1 && installationNotFound(error)) {
+        pending[0]!.failure = { error }
+        pending = pending.slice(1)
+        continue
+      }
       for (const read of pending) read.failure = { error }
       return
     }
@@ -297,13 +305,13 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
       return
     }
     const errors = response.output.errors ?? []
-    const data = response.output.data as Record<string, unknown> | null | undefined
+    const data = isRuntimeRecord(response.output.data) ? response.output.data : {}
     const next: OpenRead[] = []
     pending.forEach((read, index) => {
       const own = errors.filter(error => { const root = error.path?.[0]; return root === `r${index}` || typeof root !== 'string' || !/^r\d+$/.test(root) })
       try {
         if (own.length) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_QUERY_FAILED({ query: 'open pull request', errors: own.map(error => error.message).join('; ') })
-        const page = v.parse(openPullRequestsSchema, { repository: data?.[`r${index}`] }).repository.pullRequests
+        const page = v.parse(openPullRequestsSchema, { repository: data[`r${index}`] }).repository.pullRequests
         for (const pr of page.nodes) read.open.set(pr.number, pr)
         read.after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor ?? '' : null
         if (read.after !== null && (!read.after || read.cursors.has(read.after))) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_CURSOR_INVALID({ kind: 'open pull request' })
