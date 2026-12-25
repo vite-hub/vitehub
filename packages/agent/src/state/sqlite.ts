@@ -4,6 +4,7 @@ import type { AgentStateCacheMutation } from "../internal/state-lock.ts"
 import { STATE_DATABASE_NOW as DB_NOW } from "../internal/state-database-clock.ts"
 import { retrySqliteBusy, withSqliteBusyTimeout } from "../internal/sqlite-busy.ts"
 import { parseAgentStateQueueEntry } from "../internal/state-queue.ts"
+import { FAILED_WEBHOOK_DELIVERY_VALUE, UNSETTLED_WEBHOOK_VALUE, unsettledWebhookIndex } from "../internal/state-webhook-queue.ts"
 import { parseWebhookQueueDelivery } from "@vite-hub/channels/server/internal"
 
 import type { WebhookQueueDelivery, WebhookQueueLease, WebhookQueueStateAdapter } from "@vite-hub/channels/server/internal"
@@ -155,19 +156,23 @@ async function execute(executor: SqliteAgentStateExecutor, statement: string, ar
   return rows(await executor.execute(statement, args))
 }
 
+function needsMigration(version: number): boolean {
+  return version === 0 || version === 5
+}
+
 async function migrateSqliteTables({ execute: driver, tables, transaction }: Parameters<AgentStateSqlDialect["migrate"]>[0]): Promise<void> {
   let currentVersion = 0
   try {
     const rows = await execute(driver, `SELECT COALESCE(MAX(version), 0) as version FROM ${tables.schemaVersion}`)
     currentVersion = numberValue(rows[0]?.version)
-    if (currentVersion !== 0) return
+    if (!needsMigration(currentVersion)) return
   } catch (error) {
     if (!(error instanceof Error) || !/no such table/i.test(error.message)) throw error
   }
   await transaction(async (tx) => {
     await execute(tx, `CREATE TABLE IF NOT EXISTS ${tables.schemaVersion} (version INTEGER PRIMARY KEY)`)
     const versionRows = await execute(tx, `SELECT COALESCE(MAX(version), 0) as version FROM ${tables.schemaVersion}`)
-    if (numberValue(versionRows[0]?.version) !== 0) return
+    if (!needsMigration(numberValue(versionRows[0]?.version))) return
     for (const statement of [
       `CREATE TABLE IF NOT EXISTS ${tables.subscriptions} (thread_id TEXT PRIMARY KEY)`,
       `CREATE TABLE IF NOT EXISTS ${tables.locks} (thread_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
@@ -200,13 +205,12 @@ async function migrateSqliteTables({ execute: driver, tables, transaction }: Par
       `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_claim ON ${tables.webhookQueue}(scope, status, available_at, id)`,
       `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_group ON ${tables.webhookQueue}(concurrency_group, status, lease_expires_at)`,
       `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_key ON ${tables.webhookQueue}(concurrency_key, status, lease_expires_at) WHERE concurrency_key IS NOT NULL`,
-      `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_active_scope ON ${tables.webhookQueue}(scope) WHERE status != 'completed'`,
-      `INSERT INTO ${tables.schemaVersion} (version) VALUES (5)`,
+      `DROP INDEX IF EXISTS idx_${tables.webhookQueue}_active_scope`,
+      unsettledWebhookIndex(tables.webhookQueue),
+      `INSERT INTO ${tables.schemaVersion} (version) VALUES (6)`,
     ]) await execute(tx, statement)
   })
 }
-
-const failedWebhookDeliveryValue = `{"failed":true}`
 
 /** SQLite and libSQL. The clock is `julianday('now')`. */
 export const sqliteAgentStateDialect: AgentStateSqlDialect = {
@@ -350,7 +354,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         `SELECT candidate.delivery_id, candidate.value, candidate.status, candidate.concurrency_group,
             candidate.concurrency_key, candidate.concurrency_limit, candidate.lease_ttl_ms, candidate.attempts
           FROM ${this.tables.webhookQueue} AS candidate
-          WHERE candidate.scope = ? AND candidate.available_at <= ${this.dialect.now}
+          WHERE candidate.scope = ? AND candidate.status != 'completed' AND candidate.available_at <= ${this.dialect.now}
             AND (candidate.status = 'queued' OR (candidate.status IN ('running', 'steering', 'notifying') AND COALESCE(candidate.lease_expires_at, 0) <= ${this.dialect.now}))
             AND (${this.dialect.json("candidate.value", "debounceKey")} IS NULL OR NOT EXISTS (
               SELECT 1 FROM ${this.tables.webhookQueue} AS newer
@@ -456,7 +460,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
           SET status = 'completed', value = ?, lease_token = NULL, lease_expires_at = NULL
           WHERE scope = ? AND delivery_id = ? AND status IN ('running', 'steering', 'notifying') AND lease_token = ?
           RETURNING delivery_id`,
-          [failed ? failedWebhookDeliveryValue : "{}", scope, deliveryId, leaseToken],
+          [failed ? FAILED_WEBHOOK_DELIVERY_VALUE : "{}", scope, deliveryId, leaseToken],
         )
       })
     })
@@ -566,7 +570,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     const rows = await this.sql(this.driver,
       `SELECT delivery_id, ${this.dialect.json("value", "channelDeliveryId")} AS channel_delivery_id
         FROM ${this.tables.webhookQueue}
-        WHERE scope = ? AND status = 'completed' AND ${this.dialect.json("value", "channelDeliveryId")} IS NOT NULL
+        WHERE scope = ? AND status = 'completed' AND ${UNSETTLED_WEBHOOK_VALUE} AND ${this.dialect.json("value", "channelDeliveryId")} IS NOT NULL
         ORDER BY id ASC`, [scope])
     return rows.flatMap(row => typeof row.delivery_id === "string" && typeof row.channel_delivery_id === "string"
       ? [{ channelDeliveryId: this.dialect.decodeWebhookKey(row.channel_delivery_id), deliveryId: row.delivery_id }]
@@ -630,7 +634,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     await this.sql(
       tx,
       `DELETE FROM ${this.tables.webhookQueue} WHERE scope = ? AND delivery_id = ? AND status = 'completed' AND value = ?`,
-      [delivery.scope, delivery.deliveryId, failedWebhookDeliveryValue],
+      [delivery.scope, delivery.deliveryId, FAILED_WEBHOOK_DELIVERY_VALUE],
     )
     const inserted = await this.sql(
       tx,
@@ -656,7 +660,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         tx,
         `UPDATE ${this.tables.webhookQueue}
           SET status = 'completed', value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
-          WHERE scope = ? AND delivery_id != ? AND ${this.dialect.json("value", "debounceKey")} = ?
+          WHERE scope = ? AND delivery_id != ? AND status != 'completed' AND ${this.dialect.json("value", "debounceKey")} = ?
             AND (status = 'queued' OR (status IN ('running', 'steering', 'notifying') AND lease_expires_at <= ${this.dialect.now}))`,
         [delivery.scope, delivery.deliveryId, this.dialect.encodeWebhookKey(delivery.debounceKey)],
       )
@@ -902,7 +906,8 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     const scopeRows = await this.sql(
       this.driver,
       `SELECT DISTINCT scope FROM ${this.tables.webhookQueue}
-        WHERE status != 'completed' OR ${this.dialect.json("value", "channelDeliveryId")} IS NOT NULL
+        WHERE (status != 'completed' OR ${UNSETTLED_WEBHOOK_VALUE})
+          AND (status != 'completed' OR ${this.dialect.json("value", "channelDeliveryId")} IS NOT NULL)
         ORDER BY scope ASC`,
     )
     return scopeRows.flatMap((row) => (typeof row.scope === "string" ? [row.scope] : []))
