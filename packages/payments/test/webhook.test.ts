@@ -399,9 +399,12 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     expect(events).toMatchObject([{ error: { message: alertMessage }, order: "order-1" }])
   })
 
-  it("sends payment.failed without the message that onPaid threw, which can quote the email", async () => {
+  it.each([
+    Object.assign(new Error("no mailbox for buyer@example.com"), { code: "buyer@example.com" }),
+    new ViteHubError("buyer@example.com", "no mailbox for buyer@example.com"),
+  ])("keeps the email out of payment.failed for $name", async (error) => {
     const events = failureEvents()
-    const { runtime, session } = await opened(() => { throw new Error("no mailbox for buyer@example.com") })
+    const { runtime, session } = await opened(() => { throw error })
     vi.spyOn(console, "error").mockImplementation(() => {})
     expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(500)
     expect(events).toMatchObject([{ error: { message: alertMessage }, order: "order-1" }])

@@ -13,7 +13,8 @@
  */
 import { verifyViteHubStripeSignature } from "@vite-hub/internal/secret"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
-import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
+import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { emitRunFailed } from "@vite-hub/runtime/internal/run-failed"
 import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 
 import { createPaymentsStore, paymentsClaimMs } from "./database.ts"
@@ -196,7 +197,9 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
       logFailure({ error, field: "payments", fields: { order: row.order, attempt: row.attempts }, message: "onPaid failed. Stripe sends the event again." }, () => console.error("[vitehub] payments: onPaid failed for an order. Stripe sends the event again.", error))
       const earlierRunsOnlyCrashed = row.lastError === null && row.forgottenAt === null
       if (row.attempts === 1 || earlierRunsOnlyCrashed) {
-        await emitRunFailed({ event: "payment.failed", order: row.order, error: { ...toRunFailedError(error), message: alertMessage }, failedAt: new Date(now()).toISOString() })
+        const code = getViteHubErrorShape(error)?.code
+        const alertError = code && /^[A-Z][A-Z0-9_]*$/.test(code) ? { code, message: alertMessage } : { message: alertMessage }
+        await emitRunFailed({ event: "payment.failed", order: row.order, error: alertError, failedAt: new Date(now()).toISOString() })
       }
       return { outcome: "threw", error }
     }
