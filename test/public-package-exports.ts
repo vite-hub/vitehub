@@ -48,6 +48,14 @@ const markdownEditorPeers = {
   "@tiptap/vue-3": "both",
 } satisfies Readonly<Record<string, OptionalPeerUsage>>
 
+const markdownEditorCorePeers = {
+  "@floating-ui/dom": "both",
+  "@tiptap/core": "both",
+  "@tiptap/extension-image": "both",
+  "@tiptap/extension-list": "both",
+  "@tiptap/pm": "both",
+} satisfies Readonly<Record<string, OptionalPeerUsage>>
+
 const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUsage>>>([
   ["@vite-hub/agent", { "@vite-hub/workflow": "declaration" }],
   ["@vite-hub/agent/server/internal", { "@vite-hub/workflow": "declaration" }],
@@ -98,6 +106,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/source/drizzle", { "drizzle-orm": "both" }],
   ["@vite-hub/source/mcp", { "@modelcontextprotocol/sdk": "runtime" }],
   ["@vite-hub/ui/editor", markdownEditorPeers],
+  ["@vite-hub/ui/editor/core", markdownEditorCorePeers],
   ["@vite-hub/ui/editor-preview", markdownEditorPeers],
   ["@vite-hub/ui/markdown-editor", markdownEditorPeers],
   ["@vite-hub/web-container/vivari-assets", { "vite": "declaration" }],
