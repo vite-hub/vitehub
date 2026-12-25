@@ -199,7 +199,7 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
 
     const { digest } = await pages.revert("about")
     expect(await pages.status("about")).toMatchObject({ state: "changed", draft: digest, published: digest })
-    vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: { ...tenant, sitemap: content.sitemap } }))
+    vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: tenant }))
     cleanup.push(() => { vi.unstubAllGlobals() })
     const registry = createOperationRegistry([{ operations: contentOperations }])
     const preview = () => registry.call("content.publish", { dryRun: true }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
@@ -374,7 +374,7 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     expect(head).not.toBeNull()
     expect((await a.collection("pages").list({ revision: head! })).items.map(item => item.id)).toEqual(["about", "contact"])
 
-    const checked = await content.tenants.run(at("a", "/"), () => content.check())
+    const checked = await (await content.forRequest(at("a", "/"))).check()
     expect(checked.collections).toEqual([
       { collection: "pages", ref: "published", revision: head, documents: 2 },
       { collection: "posts", ref: "published", revision: head, documents: 0 },

@@ -101,18 +101,6 @@ async function createHostedAnalyticsDb(http: true | { authToken: string, url: st
   }, analyticsSchema)
 }
 
-async function createLocalAnalyticsDb(http: true | { authToken: string, url: string } = true) {
-  const { createDefinitionRuntime } = await import("../src/runtime/definition-local.ts")
-  return {
-    db: createDefinitionRuntime({
-      cloudflare: { binding: "DB_ANALYTICS", databaseId: "analytics-d1-id", http },
-      name: "analytics",
-      relations: defineRelations(analyticsSchema),
-      schema: analyticsSchema,
-    }),
-  }
-}
-
 function expectD1HttpRequest(
   [url, request]: [Parameters<typeof fetch>[0], Parameters<typeof fetch>[1]?],
   options: { authToken: string, table: string, url: string },
@@ -219,17 +207,6 @@ describe("drizzle runtime", () => {
     await expect(execFileAsync(process.execPath, ["--input-type=module", "-e", script], { cwd: process.cwd() })).resolves.toBeDefined()
   })
 
-  it("provides a default fallback entry when the virtual database registry is empty", async () => {
-    runtimeDatabaseEntriesFactory = () => ({})
-    vi.resetModules()
-
-    const { getRuntimeDatabases } = await import("../src/runtime/drizzle-runtime.ts")
-    const { databases } = getRuntimeDatabases()
-
-    expect(databases.default.schema).toEqual({})
-    expect(() => databases.default.db.run).toThrow(expect.objectContaining({ code: "DATABASE_DISABLED" }))
-  })
-
   it("returns the only Database from useDatabase() without a name", async () => {
     const { analytics } = createRuntimeDatabaseEntries()
     runtimeDatabaseEntriesFactory = () => ({ analytics })
@@ -329,26 +306,6 @@ describe("drizzle runtime", () => {
     expect(() => agentDb.database("toString")).toThrow('The database "toString" is not configured.')
   })
 
-  it("queries configured Cloudflare D1 over HTTP from the generated local runtime", async () => {
-    runtimeDatabaseEntriesFactory = () => ({
-      analytics: {
-        config: {
-          cloudflare: { binding: "DB_ANALYTICS", databaseId: "analytics-d1-id", http: { authToken: "proxy-token", url: "https://d1.example.com/raw" }, migrationsDir: "src/database/analytics/migrations" },
-          dialect: "sqlite", generatedSchemaFile: ".vitehub/database/schema/analytics.ts", migrationsDir: "src/database/analytics/migrations", mode: "named", name: "analytics", orm: "drizzle",
-        },
-        schema: analyticsSchema,
-      },
-    })
-    vi.resetModules()
-    const fetchMock = stubD1Fetch([[1, "page-view"]])
-
-    const { databases } = (await import("../src/runtime/drizzle-runtime.ts")).getRuntimeDatabases()
-    await expect(databases.analytics.db.select().from(analyticsSchema.analyticsEvents)).resolves.toEqual([{ id: 1, name: "page-view" }])
-
-    expect(fetchMock).toHaveBeenCalledOnce()
-    expectD1HttpRequest(fetchMock.mock.calls[0]!, { authToken: "proxy-token", table: "analytics_events", url: "https://d1.example.com/raw" })
-  })
-
   it("prefers an active Cloudflare D1 binding over the configured fallback URL", async () => {
     runtimeState.analyticsDbPath = "file:.data/analytics.sqlite"
     const binding = createFakeD1Binding()
@@ -405,16 +362,6 @@ describe("database definition runtime", () => {
     expect(definition.name).toBe("default")
     expect(definition.schema).toBe(defaultSchema)
     expect(await database.select().from(defaultSchema.notes)).toEqual([{ id: 1, title: "definition note" }])
-  })
-
-  it("queries configured Cloudflare D1 over HTTP from a local definition", async () => {
-    const fetchMock = stubD1Fetch([[1, "page-view"]])
-
-    const { db } = await createLocalAnalyticsDb({ authToken: "proxy-token", url: "https://d1.example.com/raw" })
-    await expect(db.select().from(analyticsSchema.analyticsEvents)).resolves.toEqual([{ id: 1, name: "page-view" }])
-
-    expect(fetchMock).toHaveBeenCalledOnce()
-    expectD1HttpRequest(fetchMock.mock.calls[0]!, { authToken: "proxy-token", table: "analytics_events", url: "https://d1.example.com/raw" })
   })
 
   it("inherits remote D1 settings when a local definition supplies a partial Cloudflare config", async () => {

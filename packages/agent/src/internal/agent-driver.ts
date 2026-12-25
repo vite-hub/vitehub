@@ -337,7 +337,7 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
       plugins.push(key)
     }
     if (provider === "codex" && (value.isolated !== true || (plugins.length > 0 && value.launch !== undefined))) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
-    if (provider === "claude-code" && !plugins.length) plugins = undefined
+    if (provider === "claude-code") plugins = plugins.length ? [...new Set(plugins)] : undefined
   }
   if (provider === "acp" ? typeof value.agentId !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(value.agentId) : value.agentId !== undefined) {
     throw agentDiagnostics.AGENT_R0492({ message: provider === "acp"
