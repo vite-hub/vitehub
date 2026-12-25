@@ -27,6 +27,15 @@ runs:
         key: vp-task-cache-${{ runner.os }}-${{ github.sha }}
         restore-keys: vp-task-cache-${{ runner.os }}-
 
+    # pnpm asks the registry about each lockfile entry (age, integrity and tarball URL), which takes about 15 seconds.
+    # It writes the hash of a lockfile that passed, with the policy, to this file, and skips the check for that hash
+    # and policy. A changed lockfile or policy runs the check again.
+    - name: Cache pnpm's lockfile verification
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/pnpm/lockfile-verified.jsonl
+        key: pnpm-lockfile-verified-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+
     - name: Install dependencies
       shell: bash
       env:
