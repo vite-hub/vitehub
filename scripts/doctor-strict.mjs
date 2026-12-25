@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process"
+import { spawnSync } from "node:child_process"
 import { globSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url"
 const root = fileURLToPath(new URL("../", import.meta.url))
 const cli = resolve(root, "node_modules/vite-doctor/dist/cli.mjs")
 const hasHeapLimit = /(?:^|\s)--max-old-space-size(?:=|\s|$)/.test(process.env.NODE_OPTIONS ?? "")
+const flagsApp = "packages/flags/examples/nuxt"
 const codemodInputApps = ["packages/codemods/examples/nuxt-safe-runtime-config"]
 const appRoots = globSync([
   "fixtures/tutorials/*/package.json",
@@ -16,7 +17,11 @@ const appRoots = globSync([
 
 function writeNuxtDoctorManifest(app) {
   if (!globSync("nuxt.config.*", { cwd: resolve(root, app) }).length) return
-  const { status, error } = spawnSync(resolve(root, app, "node_modules/.bin/nuxt"), ["prepare"], { cwd: resolve(root, app), stdio: "inherit" })
+  const { status, error } = spawnSync(resolve(root, app, "node_modules/.bin/nuxt"), ["prepare"], {
+    cwd: resolve(root, app),
+    env: { ...process.env, VITEHUB_DOCTOR: "1" },
+    stdio: "inherit",
+  })
   if (error) throw error
   if (status !== 0) throw new Error(`nuxt prepare failed in ${app}`)
 }
@@ -35,14 +40,9 @@ function scan(project, config, baseline) {
   if (status !== 0) process.exitCode = status
 }
 
-execFileSync(process.execPath, ["node_modules/nuxt/bin/nuxt.mjs", "prepare"], {
-  cwd: resolve(root, "packages/flags/examples/nuxt"),
-  env: { ...process.env, VITEHUB_DOCTOR: "1" },
-  stdio: "inherit",
-})
-
+writeNuxtDoctorManifest(flagsApp)
 scan(".", "doctor.strict.config.mjs", "doctor-baseline.json")
 for (const app of appRoots) {
-  writeNuxtDoctorManifest(app)
+  if (app !== flagsApp) writeNuxtDoctorManifest(app)
   scan(app, "doctor.app.config.mjs", `doctor-app-baselines/${app}.json`)
 }
