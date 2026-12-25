@@ -87,7 +87,7 @@ describe("hubAuth", () => {
     const [rules, client] = await Promise.all(virtualImports.map(url => fetch(new URL(url, origin))))
     expect([rules!.status, client!.status]).toEqual([200, 200])
     expect(await rules!.text()).toContain("/shared/abilities.ts")
-    expect(await client!.text()).toContain("export default undefined")
+    expect(await client!.text()).toContain("export const extensions = []")
     expect((await server.ssrLoadModule(AUTH_ABILITIES_ID)).default["app.rule"](null)).toBe(true)
   }, 30_000)
 
@@ -382,7 +382,13 @@ describe("hubAuth", () => {
     const plugin = hubAuth()
     await resolvePluginConfig(plugin, appRoot)
 
-    expect(resolveAuthModule(plugin, AUTH_CLIENT_ID)).toBe(client)
+    expect(resolveAuthModule(plugin, AUTH_CLIENT_ID)).toBe(RESOLVED_AUTH_CLIENT_ID)
+    expect(loadAuthModule(plugin, RESOLVED_AUTH_CLIENT_ID)).toBe([
+      `import options from ${JSON.stringify(client)}`,
+      "export default options",
+      "export const extensions = []",
+      "",
+    ].join("\n"))
     expect(await readGenerated(root, "types", "auth.d.ts")).toContain("interface AuthRegistry { definition: typeof import(\"../../server/auth.js\").default; client: typeof import(\"../../app/auth.client.js\").default }")
   })
 
@@ -449,7 +455,7 @@ describe("hubAuth", () => {
     await resolvePluginConfig(plugin, root)
 
     expect(resolveAuthModule(plugin, AUTH_CLIENT_ID)).toBe(RESOLVED_AUTH_CLIENT_ID)
-    expect(loadAuthModule(plugin, RESOLVED_AUTH_CLIENT_ID)).toBe("export default undefined\n")
+    expect(loadAuthModule(plugin, RESOLVED_AUTH_CLIENT_ID)).toBe("const options = undefined\nexport default options\nexport const extensions = []\n")
     await expect(readGenerated(root, "types", "auth.d.ts")).resolves.not.toContain("client:")
   })
 
