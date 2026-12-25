@@ -690,12 +690,18 @@ jobs:
   # VITEHUB_TEST_LIBSQL_URL need a real Postgres, Redis and libSQL server. test/service-tests.mjs finds these files by
   # the variable they read, so a new test file needs no change here.
   service-tests:
-    name: postgres and redis tests
+    name: postgres and redis tests (${{ matrix.shard }})
     needs:
       - select
     if: ${{ needs.select.outputs.service-tests == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      matrix:
+        shard:
+          - 1/3
+          - 2/3
+          - 3/3
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:17
@@ -735,8 +741,10 @@ jobs:
           persist-credentials: false
       - name: Find service tests
         id: find
+        env:
+          SHARD: ${{ matrix.shard }}
         run: |
-          files="$(node test/service-tests.mjs --list)"
+          files="$(node test/service-tests.mjs --list --shard "$SHARD")"
           echo "${files:-No package test reads the service variables.}"
           echo "found=${files:+true}" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.find.outputs.found == 'true' }}
@@ -762,8 +770,9 @@ jobs:
           docker logs azurite
           exit 1
       - if: ${{ steps.find.outputs.found == 'true' }}
-        run: vp run test:services
+        run: vp run test:services --shard "$SHARD"
         env:
+          SHARD: ${{ matrix.shard }}
           # The account and key that Azurite publishes for local use.
           BLOB_CONFORMANCE_AZURE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;
           BLOB_CONFORMANCE_MINIO_ENDPOINT: http://127.0.0.1:9000
@@ -1547,7 +1556,7 @@ jobs:
   # A .cfg file names the sources that its TLA+ spec models. A pull request runs this job only when it changes a .tla,
   # .cfg, or source file of a spec, the runner, or CI.
   formal:
-    name: formal (TLC)
+    name: formal (TLC, ${{ matrix.specs }})
     needs:
       - select
     if: ${{ needs.select.outputs.formal == 'true' }}
@@ -1555,13 +1564,24 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+    # ScheduleClaims takes about 6 minutes, twice as long as all the other specs together.
+    strategy:
+      matrix:
+        specs:
+          - ScheduleClaims
+          - other specs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # The runner image has Java. The script downloads the pinned tla2tools.jar and checks its sha256.
-      - name: Check every TLA+ spec with TLC
-        run: node scripts/formal/tlc.mjs
+      - name: Check the TLA+ specs with TLC
+        env:
+          SPECS: ${{ matrix.specs }}
+        run: |
+          filter=()
+          if [ "$SPECS" = "other specs" ]; then filter=(-v); fi
+          node scripts/formal/tlc.mjs --list | grep "${filter[@]}" '/ScheduleClaims\.tla$' | xargs node scripts/formal/tlc.mjs
 
   # console.vitehub.dev deploys from the verified build on every push to main, like the docs site. The Production
   # environment holds the Cloudflare token, which must allow Workers, D1, and custom domains on the vitehub.dev zone.

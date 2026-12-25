@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { join, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
 
 export const serviceVariables = Object.freeze(["VITEHUB_TEST_POSTGRES_URL", "VITEHUB_TEST_REDIS_URL", "VITEHUB_TEST_LIBSQL_URL", "VITEHUB_TEST_UPSTASH_TOKEN", "VITEHUB_TEST_UPSTASH_URL", "BLOB_CONFORMANCE_MINIO_ENDPOINT", "BLOB_CONFORMANCE_AZURE_CONNECTION_STRING"])
 
@@ -32,6 +33,12 @@ export function groupByPackage(files) {
   return groups
 }
 
+export function shardPackages(groups, shard) {
+  const [index, count] = shard.split("/").map(Number)
+  if (!(index >= 1 && index <= count)) throw new Error(`--shard must look like 1/3, not ${shard}.`)
+  return new Map([...groups].filter((_, position) => position % count === index - 1))
+}
+
 export function packageBuilds(testScript) {
   const builds = []
   for (const part of String(testScript ?? "").split("&&").map(command => command.trim())) {
@@ -50,8 +57,9 @@ function runVp(vp, args, cwd) {
 
 function main() {
   const root = resolve(import.meta.dirname, "..")
-  const groups = groupByPackage(findServiceTests(root))
-  if (process.argv.includes("--list")) {
+  const { values } = parseArgs({ options: { list: { type: "boolean" }, shard: { type: "string", default: "1/1" } } })
+  const groups = shardPackages(groupByPackage(findServiceTests(root)), values.shard)
+  if (values.list) {
     for (const [directory, files] of groups) console.log(`${directory}: ${files.join(" ")}`)
     return
   }
