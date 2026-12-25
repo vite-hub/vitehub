@@ -142,7 +142,7 @@ export interface BabysitterRuntimeOptions {
   hostCapacity?: (context: { active: number; signal: AbortSignal }) => Promise<{ concurrency: number; reason?: string }>;
   /** One kept workspace per open PR. Without it, each pass clones and installs into temporary directories. */
   workspaces?: PullRequestWorkspaces;
-  /** A pnpm package store outside the workspaces, shared by every pass so a new workspace downloads nothing. */
+  /** A shared directory outside the workspaces for pnpm packages and pinned pnpm versions. */
   installStore?: string;
   /**
    * How long one reconcile may wait before the runtime reports `babysitter.reconcile.stalled` and stops
