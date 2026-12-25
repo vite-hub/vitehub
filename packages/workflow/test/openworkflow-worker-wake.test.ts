@@ -178,12 +178,13 @@ it("does not let two ticks at once fill the same slots", async () => {
 it("waits for sibling claims when one slot fails", async () => {
   const worker = await createOpenWorkflowWorker()
   const { backend } = await getOpenWorkflowRuntime(config)
-  const held = Promise.withResolvers<void>()
+  let release!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
   const failure = new Error("claim failed")
   const claim = vi.spyOn(backend, "claimWorkflowRun")
     .mockRejectedValueOnce(failure)
     .mockImplementationOnce(async () => {
-      await held.promise
+      await held
       return null
     })
 
@@ -191,7 +192,7 @@ it("waits for sibling claims when one slot fails", async () => {
   const next = worker.tick()
   await settle()
   expect(claim).toHaveBeenCalledTimes(2)
-  held.resolve()
+  release()
   await first
   expect(await next).toBe(0)
   expect(claim).toHaveBeenCalledTimes(4)
