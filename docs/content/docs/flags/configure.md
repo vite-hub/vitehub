@@ -74,3 +74,43 @@ ViteHub reads the value in this order:
 ## Cached pages
 
 Values of one user never go into HTML that a cache can share. On a route with `swr`, `isr`, `cache`, or `prerender` rules, or when Auth fails while Nuxt renders on the server, the page renders with the values for a visitor who is not signed in, and the browser reads its own values after hydration. The flags route answers `Cache-Control: private, no-store`. In Nuxt, `useFlags()` clears the previous user's values and asks again after sign-in or sign-out, and refreshes after `setFlagChoice()`. In a plain Vite app, call `refreshFlags()` after sign-in or sign-out and catch errors: when the request fails, `refreshFlags()` clears the values and throws so the previous user's values do not stay on the page.
+
+## Measure a flag with Analytics
+
+Send the flag's value with two [Analytics](/docs/analytics) events: one when a person sees the feature, and one when they reach the goal. This route records the goal:
+
+```ts [server/api/publish.post.ts]
+import { analytics } from 'vite-hub/analytics'
+import { useFlags } from 'vite-hub/flags'
+import { defineEventHandler } from 'vite-hub/server'
+
+export default defineEventHandler(async (event) => {
+  const flags = await useFlags(event)
+  const [error] = await analytics.track(
+    'document_published',
+    { newEditor: flags.newEditor },
+    { event },
+  )
+  if (error) console.error(error.code, error.why)
+  return { ok: true }
+})
+```
+
+Track `editor_opened` with the same property in the route that opens the editor. Then group both events by `props.newEditor`:
+
+```ts [server/utils/editor-comparison.ts]
+import { analytics } from 'vite-hub/analytics'
+
+export async function compareEditors() {
+  const query = { by: 'props.newEditor', metric: 'visitors', since: '7d' } as const
+  const [openedError, opened] = await analytics.query({ ...query, event: 'editor_opened' })
+  if (openedError) throw openedError
+  const [publishedError, published] = await analytics.query({ ...query, event: 'document_published' })
+  if (publishedError) throw publishedError
+  // opened:    [{ group: 'false', value: 90 }, { group: 'true', value: 10 }]
+  // published: [{ group: 'false', value: 18 }, { group: 'true', value: 5 }]
+  return { opened, published }
+}
+```
+
+Compare the rates, not the totals. Here 5 of 10 visitors published with the new editor, and 18 of 90 without it. Boolean values appear in `group` as `'true'` and `'false'`.

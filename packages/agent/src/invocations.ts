@@ -1,3 +1,5 @@
+import { reconcileOtlpMetadata } from "./otlp/metadata.ts"
+import type { OtlpHarness } from "./otlp/dialects.ts"
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
@@ -210,6 +212,8 @@ export interface AgentInvocationStoreCreateResult {
 }
 
 export interface AgentInvocationStoreUpdateInput {
+  otlpAgentName?: string
+  otlpHarness?: OtlpHarness
   workflow?: AgentInvocationWorkflowBinding
   /** Append with a stable observation identity and a sequence assigned atomically by the store. */
   appendObservation?: Omit<TraceEventLogEntry, "sequence">
@@ -1671,6 +1675,8 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   input: AgentInvocationStoreUpdateInput,
   budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
+  const { appendObservation: appended, otlpAgentName } = input
+  const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
   const isAppend = input.appendObservation !== undefined
   const limits = observationLimits(record.observationLimits)
   if (!isAppend && input.observation?.attributes?.[APPENDED_OBSERVATION_ATTRIBUTE] === true) {
@@ -1682,7 +1688,17 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     if (input.observation) throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
     const identity = observationIdentity({ ...input.appendObservation, sequence: 0 })
     if (!identity) throw agentDiagnostics.AGENT_R0899({ message: "[vitehub] Appended observations require a stable identity." })
-    if (record.observations.some(observation => observationIdentity(observation) === identity)) return record
+    if (record.observations.some(observation => observationIdentity(observation) === identity)) {
+      if (!otlpHarness) return record
+      const updated = { ...record }
+      reconcileOtlpMetadata(updated, input.appendObservation, otlpHarness, otlpAgentName)
+      if (updated.agentName === record.agentName && updated.threadId === record.threadId && updated.status === record.status
+        && updated.annotations?.["otlp.harness"] === record.annotations?.["otlp.harness"]
+        && updated.createdAt === record.createdAt && updated.startedAt === record.startedAt
+        && updated.updatedAt === record.updatedAt && updated.completedAt === record.completedAt
+        && updated.failedAt === record.failedAt) return record
+      return updated
+    }
     if (record.observations.length >= limits.maxCount) {
       throw agentDiagnostics.AGENT_R0900({ message: "[vitehub] Agent Invocation observation capacity reached; evidence was not appended." })
     }
@@ -1815,16 +1831,8 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     status,
     updatedAt: input.timestamp > record.updatedAt ? input.timestamp : record.updatedAt,
   }
-  if (isAppend && record.origin === "otlp" && incomingObservation?.attributes?.["otlp.span.id"]) {
-    if (input.timestamp < record.createdAt) updated.createdAt = updated.startedAt = input.timestamp
-    if (!record.completedAt || input.timestamp > record.completedAt) updated.completedAt = input.timestamp
-    if (incomingObservation.name === "agent.invocation.start") {
-      const agent = incomingObservation.attributes["gen_ai.agent.name"]
-      const session = incomingObservation.attributes["gen_ai.conversation.id"]
-      if (typeof agent === "string" && agent) updated.agentName = agent.slice(0, 512)
-      if (typeof session === "string" && session) updated.threadId = session.slice(0, 512)
-    }
-    if (incomingObservation.name === "agent.invocation.error") updated.status = "failed"
+  if (appended && record.origin === "otlp" && (otlpHarness || appended.attributes?.["otlp.span.id"])) {
+    reconcileOtlpMetadata(updated, appended, otlpHarness, otlpAgentName)
   }
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending

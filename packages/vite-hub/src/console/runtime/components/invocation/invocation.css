@@ -244,6 +244,15 @@
   gap: 0.25rem;
 }
 
+.vh-invocation-list__badge {
+  border: 1px solid color-mix(in oklab, currentColor 25%, transparent);
+  border-radius: 999px;
+  flex: none;
+  font-size: 0.6875rem;
+  line-height: 1;
+  padding: 0.125rem 0.4375rem;
+}
+
 .vh-invocation-list__harness > span {
   align-items: center;
   display: inline-flex;

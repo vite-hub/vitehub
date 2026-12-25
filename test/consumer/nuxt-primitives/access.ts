@@ -18,6 +18,7 @@ function migration(statements: readonly string[]) {
 }
 
 const authMigration = await readFile(new URL("../../../templates/nuxt/agent/server/databases/default/migrations/20261129032408_simple_ultragirl/migration.sql", import.meta.url), "utf8")
+const searchMigration = await readFile(new URL("../../../packages/search/examples/nitro/server/databases/default/migrations/20261224124052_search_0001_search/migration.sql", import.meta.url), "utf8")
 
 async function eventually(check: () => Promise<void>, timeout = 60_000) {
   const deadline = Date.now() + timeout
@@ -428,6 +429,7 @@ export const access: PrimitiveRow[] = [
           return { name: index.name, fields: index.fields }
         })
       `,
+      "server/databases/default/migrations/20261125000700_search_0001_search/migration.sql": searchMigration,
     },
     async probe({ fetch }) {
       await expectJson(await fetch("/api/primitives/search"), { name: "posts", fields: ["title"] })
