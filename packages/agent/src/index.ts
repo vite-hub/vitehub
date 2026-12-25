@@ -273,6 +273,7 @@ import {
   type InvocationRunContext,
 } from "./invocation/context.ts"
 import { invocationFailureWasCancelled } from "./invocation/failure-cancellation.ts"
+import { drainAgentRunOutput, renderedAgentRunResult, toPublicAgentRunResult } from "./invocation/run-result.ts"
 import { linkAgentInvocationParent, agentInvocationScope } from "./invocation/parent-scope.ts"
 import { traceUiMessageStream, maybeTraceAgentStream, maybeTraceUiMessageStreamOutput } from "./invocation/stream-tracing.ts"
 import { withEagerStreamUsageExtensions, withEagerUiMessageStreamUsageExtensions } from "./invocation/stream-usage.ts"
@@ -3377,7 +3378,7 @@ async function executeAgentInvocationWithCapacityLease<
           }
         : {}),
     })
-    if (!customRun && !invocation.output && isRuntimeRecord(finalized)) renderedAgentRunResults.add(finalized)
+    if (!customRun && !invocation.output && isRuntimeRecord(finalized)) renderedAgentRunResult(finalized)
     return finalized
   }
 
@@ -4262,18 +4263,6 @@ export async function streamAgent<
   }
 }
 
-async function toPublicAgentRunResult<TOutput>(value: unknown): Promise<AgentRunResult<TOutput>> {
-  if (isDrainableAgentOutput(value)) {
-    // SAFETY: Draining collects the run result while preserving the Driver's output value.
-    const result = await drainAgentRunOutput(value) as AgentRunResult<TOutput>
-    if (isRuntimeRecord(value) && renderedAgentRunResults.has(value)) return result
-    return { ...result, output: value as TOutput }
-  }
-  if (isRuntimeRecord(value) && renderedAgentRunResults.has(value)) return value
-  // SAFETY: A rendered inline Invocation that is not a stream or a Response returns the Agent's TOutput value.
-  return { ...toAgentRunResult(value), output: value as TOutput }
-}
-
 async function runAgentWithContext<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
@@ -4322,35 +4311,6 @@ async function runAgentWithContext<
   const result = await runAgentInlineWithContext(agent, invocationContext, input, { tools: runsInline ? options.tools : undefined, capabilities: options.capabilities })
   // SAFETY: The caller requested the rendered output contract, including a collected stream result.
   return options.output === "drained" ? await drainAgentRunOutput(result) as TOutput : result
-}
-
-const renderedAgentRunResults = new WeakSet<AgentRunResult>()
-
-function renderedAgentRunResult(result: AgentRunResult): AgentRunResult {
-  renderedAgentRunResults.add(result)
-  return result
-}
-
-function isDrainableAgentOutput(result: unknown): boolean {
-  return isResponse(result) || isAsyncIterable(result) || hasTraceableStreamResult(result) || isUIMessageStreamResult(result)
-}
-
-async function drainAgentRunOutput(result: unknown): Promise<unknown> {
-  if (isResponse(result)) {
-    return { raw: result, text: await result.text() }
-  }
-  if (isAsyncIterable(result) || hasTraceableStreamResult(result) || isUIMessageStreamResult(result)) {
-    const stream = isAsyncIterable(result)
-      ? result
-      : !hasTraceableStreamResult(result) && isUIMessageStreamResult(result)
-          ? result.toUIMessageStream()
-          : streamAgentOutputToEvents(result)
-    const collected = withStreamedResult(stream, result)
-    for await (const _event of collected.stream) {  }
-    return await collected.finishResult()
-  }
-  return result
-
 }
 
 async function streamAgentInlineWithContext<

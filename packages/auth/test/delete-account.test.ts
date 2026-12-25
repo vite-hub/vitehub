@@ -1,6 +1,7 @@
 import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 import { apiKey } from "@better-auth/api-key"
-import { createMemoryAgentInvocationStore, defineAgent, defineAgentInvocations, runAgent } from "@vite-hub/agent"
+import { defineAgent, runAgent } from "@vite-hub/agent"
+import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
 import { registerAgentUserData } from "@vite-hub/agent/server/internal"
 import { memoryAdapter } from "better-auth/adapters/memory"
 import { APIError } from "better-auth/api"

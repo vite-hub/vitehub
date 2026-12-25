@@ -3030,8 +3030,10 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     await writeAgentRuntimeRegistry(generatedRoot, registryDefinitions, {
       agentHost: outboundOnly ? generatedOutboundChannelInventory : normalized && hasHostedAgents && normalized.runtime !== "deno" ? generatedAgentHttpRoute : undefined,
     })
-    if (normalized) {
-      await writeFileIfChanged(join(generatedRoot, generatedAgentUserDataPlugin), [
+    const userDataPlugin = join(generatedRoot, generatedAgentUserDataPlugin)
+    if (!registryDefinitions.length) await rm(userDataPlugin, { force: true })
+    else {
+      await writeFileIfChanged(userDataPlugin, [
         `import registry from ${JSON.stringify(agentRegistryId)}`,
         `import { registerAgentUserData } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
         "",

@@ -685,6 +685,7 @@ describe("agent Vite plugin", () => {
     const generatedHttpRoute = join(generatedRoot, "agent", "http-route.ts")
     const generatedQueue = join(generatedRoot, "agent", "webhook-queue-plugin.ts")
     const generatedEvalConfig = join(generatedRoot, "agent", "evalite.config.ts")
+    const generatedUserData = join(generatedRoot, "agent", "user-data-plugin.mjs")
     const evalFile = join(root, "support.eval.ts")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await mkdir(join(root, "server", "lib"), { recursive: true })
@@ -714,10 +715,11 @@ describe("agent Vite plugin", () => {
           { handler: generatedHttpRoute, route: "/_vitehub/agents/:agent/webhooks/:webhook" },
           { handler: join(generatedRoot, "agent", "declared-webhook-route.ts"), middleware: true, route: "/**" },
         ],
-        plugins: [generatedQueue],
+        plugins: [generatedUserData, generatedQueue],
       },
     })
     await configResolved(privateConfig)
+    await expect(readFile(generatedUserData, "utf8")).resolves.toContain("registerAgentUserData(nitroApp, registry)")
 
     await expect(readFile(generatedHttpRoute, "utf8")).resolves.toContain('export { default } from "./chat-webhook-route"')
     await expect(readFile(generatedRoute, "utf8")).resolves.toContain("server/agents/support.ts")
@@ -736,11 +738,15 @@ describe("agent Vite plugin", () => {
     await installStubPackages(root, ["@vite-hub/database/runtime/registry"])
     const withDatabase = { ...privateConfig, nitro: {}, plugins: [{ name: "nitro:main" }, { name: "@vite-hub/database/vite" }] }
     await (memoryPlugin.config as typeof config)(withDatabase, { command: "build", mode: "production" })
-    expect(withDatabase).toMatchObject({ nitro: { plugins: [generatedQueue] } })
+    expect(withDatabase).toMatchObject({ nitro: { plugins: [generatedUserData, generatedQueue] } })
     await memoryConfigResolved({ ...withDatabase, resolve: { alias: [] } })
     await expect(readFile(generatedQueue, "utf8")).resolves.toContain("resumeWebhookQueues(waitUntil, recoverInterruptedBefore, agentRecoveryLeases())")
     await expect(readFile(generatedQueue, "utf8")).resolves.not.toContain("warmWebhookRoutes")
     await expect(readFile(generatedRoute, "utf8")).resolves.toContain("const queueOpens = false")
+
+    await rm(join(root, "server", "agents", "support.ts"))
+    await memoryConfigResolved(privateConfig)
+    await expect(readFile(generatedUserData, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it.each([false, true])("keeps the Deno cron import pointed at project-owned Schedule output (explicit root: %s)", async (explicitRoot) => {

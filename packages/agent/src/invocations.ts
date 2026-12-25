@@ -5,7 +5,8 @@ import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
 import { registerAgentInvocationsStore } from "./internal/invocation-store.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
-import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
+import { arrayBufferByteLength, isAggregateErrorValue, isArray, isArrayBufferView, isDateValue, isInstance, isRegExpValue, reflectedMapEntries, reflectedSetValues } from "./internal/intrinsic-values.ts"
 import { searchableAgentInvocationText } from "./invocations/search.ts"
 import { createTraceEventLog, isRuntimeDiagnostic, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
@@ -707,83 +708,6 @@ function boundedString(value: string | undefined): string | undefined {
   return value === undefined ? undefined : value.slice(0, MAX_METADATA_STRING_LENGTH)
 }
 
-function isDateValue(value: unknown): value is Date {
-  if (isUnbrandedValue(value)) return false
-  try {
-    Date.prototype.getTime.call(value)
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
-
-function arrayBufferByteLength(value: unknown): number | undefined {
-  if (isUnbrandedValue(value)) return undefined
-  try {
-    const length = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!.call(value)
-    // SAFETY: The intrinsic byteLength getter returns a number for a branded ArrayBuffer.
-    return length as number
-  }
-  catch {
-    const SharedArrayBufferConstructor = globalThis.SharedArrayBuffer
-    if (typeof SharedArrayBufferConstructor === "function") {
-      try {
-        const length = Object.getOwnPropertyDescriptor(SharedArrayBufferConstructor.prototype, "byteLength")!.get!.call(value)
-        // SAFETY: The intrinsic byteLength getter returns a number for a branded SharedArrayBuffer.
-        return length as number
-      }
-      catch {
-        // Not an ArrayBuffer or SharedArrayBuffer.
-      }
-    }
-    return undefined
-  }
-}
-
-function isInstance<T>(value: unknown, constructor: Function & { prototype: T }): value is T {
-  try {
-    return value instanceof constructor
-  }
-  catch {
-    return false
-  }
-}
-
-function isArray(value: unknown): value is unknown[] {
-  try {
-    return Array.isArray(value)
-  }
-  catch {
-    return false
-  }
-}
-
-function isArrayBufferView(value: unknown): value is ArrayBufferView {
-  try {
-    return ArrayBuffer.isView(value)
-  }
-  catch {
-    return false
-  }
-}
-
-function isAggregateErrorValue(value: Error): value is AggregateError {
-  return isInstance(value, AggregateError) || isArray((value as Partial<AggregateError>).errors)
-}
-
-function isRegExpValue(value: unknown): value is RegExp {
-  if (isUnbrandedValue(value)) return false
-  try {
-    Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!.call(value)
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
 function normalizedTimestamp(value: Date | string): string {
   const timestamp = isDateValue(value)
     ? new Date(Date.prototype.getTime.call(value))
@@ -803,26 +727,6 @@ interface ObservationBudget {
 interface BoundedObservationBuiltIn {
   truncated: boolean
   value: unknown
-}
-
-function reflectedSetValues(value: unknown): Iterator<unknown> | undefined {
-  if (isUnbrandedValue(value)) return
-  try {
-    return Set.prototype.values.call(value)
-  }
-  catch {
-    return
-  }
-}
-
-function reflectedMapEntries(value: unknown): IterableIterator<[unknown, unknown]> | undefined {
-  if (!value || typeof value !== "object" || isUnbrandedValue(value)) return
-  try {
-    return Map.prototype.entries.call(value)
-  }
-  catch {
-    return
-  }
 }
 
 async function collectBoundedObservationBuiltIns(

@@ -1,4 +1,3 @@
-import { invariantError } from "@vite-hub/internal/invariant"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { registerChatStreamSql } from "../internal/chat-stream-sql.ts"
 import { agentInvocationsAreInstanceLocal, createMemoryAgentInvocationStore, defineAgentInvocations, markInstanceLocalAgentInvocationStore } from "../invocations.ts"
@@ -87,7 +86,7 @@ export interface DefaultAgentJournalLocation {
 }
 
 type DatabaseStoreModule = {
-  createDatabaseAgentInvocationStore: (options?: DatabaseAgentInvocationStoreOptions) => AgentInvocationStore
+  createDatabaseAgentInvocationStore: (options?: DatabaseAgentInvocationStoreOptions) => Required<AgentInvocationStore>
   databaseChatStreamSql?: (database?: string) => ChatStreamSql
 }
 
@@ -120,7 +119,7 @@ async function loadDatabaseModule(): Promise<DatabaseStoreModule> {
   return await load()
 }
 
-async function loadDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Promise<AgentInvocationStore> {
+async function loadDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Promise<Required<AgentInvocationStore>> {
   return (await loadDatabaseModule()).createDatabaseAgentInvocationStore(options)
 }
 
@@ -131,7 +130,7 @@ async function databaseChatStreamSql(database: string | undefined): Promise<Chat
 }
 
 function deferredDatabaseStore(options: DatabaseAgentInvocationStoreOptions): AgentInvocationStore {
-  let pending: Promise<AgentInvocationStore> | undefined
+  let pending: Promise<Required<AgentInvocationStore>> | undefined
   const store = () => pending ??= loadDatabaseStore(options).catch((error: unknown) => {
     pending = undefined
     throw error
@@ -139,16 +138,8 @@ function deferredDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Ag
   const deferred: AgentInvocationStore = {
     claim: async (...args) => await (await store()).claim(...args),
     create: async input => await (await store()).create(input),
-    delete: async (id) => {
-      const target = await store()
-      if (!target.delete) throw invariantError("createD1AgentInvocationStore() returns a store with delete()")
-      return await target.delete(id)
-    },
-    deleteUser: async (userId) => {
-      const target = await store()
-      if (!target.deleteUser) throw invariantError("createD1AgentInvocationStore() returns a store with deleteUser()")
-      return await target.deleteUser(userId)
-    },
+    delete: async id => await (await store()).delete(id),
+    deleteUser: async userId => await (await store()).deleteUser(userId),
     get: async (...args) => await (await store()).get(...args),
     getClaimToken: async id => await (await store()).getClaimToken(id),
     getSteps: async id => await (await store()).getSteps?.(id) ?? [],
@@ -157,11 +148,7 @@ function deferredDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Ag
     listAgentNames: async () => await (await store()).listAgentNames?.() ?? [],
     listCapabilityIds: async agentName => await (await store()).listCapabilityIds?.(agentName) ?? [],
     listTriggeredBy: async agentName => await (await store()).listTriggeredBy?.(agentName) ?? [],
-    prune: async (options) => {
-      const target = await store()
-      if (!target.prune) throw invariantError("createD1AgentInvocationStore() returns a store with prune()")
-      return await target.prune(options)
-    },
+    prune: async options => await (await store()).prune(options),
     putStep: async (...args) => await (await store()).putStep?.(...args) ?? false,
     release: async (...args) => await (await store()).release(...args),
     update: async (...args) => await (await store()).update(...args),
