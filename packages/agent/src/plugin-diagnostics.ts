@@ -84,11 +84,6 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ problem }: { problem: string }) => `[vitehub] The Sandbox that runs the plugin processes ${problem}.`,
       fix: "Run plugin hooks and stdio MCP servers in a Sandbox whose driver supports `fs.realpath()`, `spawn()`, and stdin, such as the trusted-host driver.",
     },
-    AGENT_PLUGIN_TOOL_FAILED: {
-      why: "An Agent tool failed and a PostToolUse hook returned additional context.",
-      fix: "Check the tool error and the context returned by the hook before retrying the call.",
-      data: ({ context }: { context: string[] }) => ({ context }),
-    },
     AGENT_PLUGIN_SOURCE_INVALID: {
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] The source of plugin "${plugin}" in agentPlugins() is not valid: ${problem}`,
       fix: "Pass a local directory path, a Workspace Source such as `github()`, or `pluginArchive()` for each plugin, and a key of letters, digits, `.`, `_`, or `-`.",
@@ -100,6 +95,11 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_PLUGIN_TOOL_DENIED: {
       why: ({ reasons, tool }: { reasons: string, tool: string }) => `[vitehub] A plugin hook denied the call of tool "${tool}": ${reasons}`,
       fix: "Do not call the tool this way again. Follow the reason, or answer without the tool.",
+    },
+    AGENT_PLUGIN_TOOL_FAILED: {
+      why: "An Agent tool failed and a PostToolUse hook returned additional context.",
+      fix: "Check the tool error and the context returned by the hook before retrying the call.",
+      data: ({ context }: { context: string[] }) => ({ context }),
     },
     AGENT_PLUGIN_VERSION_UNSUPPORTED: {
       why: ({ plugin }: { plugin: string }) => `[vitehub] The plugin.json of plugin "${plugin}" names an Agent Plugins schema version that ViteHub does not support.`,
