@@ -180,10 +180,12 @@ describe("CI merge gate", () => {
   })
 
   it("runs docs verification on pull requests before changes can reach production", () => {
-    const docs = workflow.jobs.docs
-    expect(docs?.if).toBe("${{ !inputs.stacked }}")
-    expect(docs?.["continue-on-error"]).not.toBe(true)
-    expect(docs?.steps.some(step => step.run === "vp run --filter vitehub-docs test")).toBe(true)
+    for (const [name, command] of [["docs", "vp run docs:build"], ["docs-snippets", "vp run --filter vitehub-docs test"]]) {
+      const job = workflow.jobs[name!]
+      expect(job?.if).toBe("${{ !inputs.stacked }}")
+      expect(job?.["continue-on-error"]).not.toBe(true)
+      expect(job?.steps.some(step => step.run === command)).toBe(true)
+    }
     expect(workflow.jobs.typecheck?.steps.some(step => step.run?.includes("vitehub-docs"))).toBe(true)
   })
 
