@@ -37,21 +37,30 @@
     "framework": "vue",
     "field": "logs",
     "match": "The trigger has no accessible name",
-    "example": "relative-time",
+    "example": [
+      "relative-time",
+      "activity-timeline"
+    ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
   {
     "framework": "react",
     "field": "logs",
     "match": "The trigger has no accessible name",
-    "example": "relative-time",
+    "example": [
+      "relative-time",
+      "activity-timeline"
+    ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
   {
     "framework": "svelte",
     "field": "logs",
     "match": "The trigger has no accessible name",
-    "example": "relative-time",
+    "example": [
+      "relative-time",
+      "activity-timeline"
+    ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
   {

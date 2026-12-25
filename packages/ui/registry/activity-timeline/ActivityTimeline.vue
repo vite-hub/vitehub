@@ -22,6 +22,7 @@ defineSlots<ActivityTimelineSlots>();
 
 const icons: Record<string, typeof Activity> = { pull_request: GitPullRequest, ticket: Ticket, comment: MessageSquare, check: CircleCheck };
 
+const markOf = (source: string) => (Object.hasOwn(icons, source) ? icons[source]! : Activity);
 const tag = (event: ActivityTimelineEvent) => event.url ? "a" : event.selectable ? "button" : "span";
 
 const mounted = ref(false);
@@ -47,7 +48,7 @@ const dayLabel = computed(() => new Intl.DateTimeFormat(props.locale, { timeZone
         <ol>
           <li v-for="event in group.events" :key="event.id" data-slot="activity-timeline-event" :data-source="event.source" :data-kind="event.kind">
             <span data-slot="activity-timeline-icon" aria-hidden="true">
-              <slot name="icon" :event="event"><component :is="icons[event.source] ?? Activity" /></slot>
+              <slot name="icon" :event="event"><component :is="markOf(event.source)" /></slot>
             </span>
             <component
               :is="tag(event)"
