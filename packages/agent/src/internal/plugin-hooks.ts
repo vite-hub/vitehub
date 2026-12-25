@@ -34,6 +34,7 @@ import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
 
 export interface PluginHooks {
+  has?: (event: PluginHookEvent) => boolean
   releaseStartup?: () => void
   root?: boolean
   sessionScope?: string
@@ -129,13 +130,14 @@ const invocationStarts = new WeakMap<PluginHooks, Map<string, string[]>>()
 
 export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOptions): PluginHookTurn {
   const common = { cwd: options.cwd, session_id: options.sessionId }
+  const has = (event: PluginHookEvent) => hooks.has ? hooks.has(event) : true
   const run = <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name" | "cwd" | "session_id">) =>
     // SAFETY: `fields` and `common` together are the fields of `event` other than `hook_event_name`.
     hooks.run(event, { ...common, ...fields } as Omit<PluginHookInput<TEvent>, "hook_event_name">, options.signal, options.nativePlugins)
   let submitted = false
   const key = JSON.stringify([hooks.sessionScope, options.sessionId, options.nativePlugins])
   function sessionStart(resumed: boolean) {
-    if (submitted || hooks.root === false || !options.newSession || resumed) return
+    if (!has("SessionStart") || submitted || hooks.root === false || !options.newSession || resumed) return
     submitted = true
     const recovered = invocationStarts.get(hooks)?.get(key)
     if (recovered) return { context: Promise.resolve(recovered), delivered: false }
@@ -162,6 +164,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
   }
   let continuations = 0
   const review = async (prompt: string): Promise<PluginPromptReview> => {
+    if (!has("UserPromptSubmit")) return { context: [] }
     const result = (await run("UserPromptSubmit", { prompt }))?.result
     if (result?.decision === "deny") return { denied: result.reasons.join("\n") }
     return { context: result?.additionalContext ?? [] }
@@ -190,6 +193,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
     },
     review,
     async beforeTool(call) {
+      if (!has("PreToolUse")) return
       const result = (await run("PreToolUse", {
         tool_input: call.input ?? null,
         tool_name: call.name,
@@ -199,6 +203,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       if (result?.decision === "deny") throw pluginDiagnostics.AGENT_PLUGIN_TOOL_DENIED({ reasons: result.reasons.join("\n"), tool: call.name })
     },
     async afterTool(call) {
+      if (!has("PostToolUse")) return []
       const completion = "output" in call
         ? { context: call.context, input: call.input, output: call.output }
         : { context: call.context, error: call.error, input: call.input }
@@ -212,7 +217,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       return addContext(result ?? [])
     },
     async stop() {
-      if (hooks.root === false) return
+      if (hooks.root === false || !has("Stop")) return
       const stopped = await run("Stop", { continuation_active: continuations > 0 })
       if (stopped?.result.decision !== "continue") {
         continuations = 0

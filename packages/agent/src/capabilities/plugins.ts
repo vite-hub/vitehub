@@ -12,10 +12,9 @@
  * A plugin that is rejected stops the Invocation with an `AGENT_PLUGIN_*` diagnostic. A remote source that is not
  * pinned stops the definition of the Agent.
  */
-import { isRecord } from "@vite-hub/internal/object"
+import { isRecord, readSourceOrigin } from "@vite-hub/internal/object"
 import * as v from "valibot"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { defineCapability, workspaceMaterializationPathsSymbol } from "../capability-runtime.ts"
 import { colocatedAgentSkillsContextKey } from "../internal/colocated-agent-skills.ts"
 import { mcpSkillsRoot, mcpSkillsWorkspaceContribution } from "../internal/mcp-skills.ts"
@@ -23,13 +22,13 @@ import { activeAgentInvocationScope } from "../internal/invocation-scope.ts"
 import { createPluginHooks } from "../internal/plugin-hook-host.ts"
 import { getPluginHooks, setPluginHooks } from "../internal/plugin-hooks.ts"
 import { getLoadedPlugins, loadPlugin, setLoadedPlugins } from "../internal/plugin-loader.ts"
-import { definePluginMcp } from "../internal/plugin-mcp.ts"
+import { definePluginMcp, openPluginHostSession } from "../internal/plugin-mcp.ts"
 import { openPluginSource, pluginArchiveKind, resolvePluginSource } from "../internal/plugin-source.ts"
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 
 import type { LoadedPlugin, PluginComponentSwitches } from "../internal/plugin-loader.ts"
 import type { PluginMcpServerOptions } from "../internal/plugin-mcp.ts"
-import type { AgentPluginSource, OpenedPluginSource, PluginArchiveSource } from "../internal/plugin-source.ts"
+import type { AgentPluginSource, PluginArchiveSource } from "../internal/plugin-source.ts"
 import type { AgentCapabilityDefinition, AgentRunInput } from "../types.ts"
 import type { PluginReport } from "@vite-hub/internal/agent-plugins"
 
@@ -104,7 +103,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
   const capabilityId = crypto.randomUUID()
   const entries = Object.entries(options.plugins).map(([key, entry]) => {
     if (!/^[\w-][\w.-]*$/.test(key)) {
-      throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The key can contain only letters, digits, `_`, `-`, and `.`, and cannot start with `.`." })
+      throw pluginDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The key can contain only letters, digits, `_`, `-`, and `.`, and cannot start with `.`." })
     }
     const { components, mcp, source } = isPluginOptions(entry) ? entry : { components: undefined, mcp: undefined, source: entry }
     const servers = components?.mcp !== false && mcp
@@ -113,7 +112,9 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     return { components, key, mcp: servers, source: resolvePluginSource(key, source) }
   })
   const usesConnections = entries.some(entry => entry.mcp && Object.values(entry.mcp).some(server => server.connection !== undefined))
-  const opened = new Map<string, Promise<OpenedPluginSource>>()
+  const loadedImmutable = new Map<string, Promise<LoadedPlugin>>()
+  const hostByInvocation = new WeakMap<object, { close: () => Promise<void> }>()
+  const mcpActive = new WeakSet<object>()
   const mcp = definePluginMcp({ servers: new Map(entries.flatMap(entry => entry.mcp ? [[entry.key, entry.mcp]] : [])) })
 
   const capability = defineCapability({
@@ -143,16 +144,23 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       const native = nativePluginKeys(context.agentDriver)
       const plugins: LoadedPlugin[] = await Promise.all(entries.map(async ({ components, key, mcp: servers, source }) => {
         if (native.has(key) && servers && Object.values(servers).some(server => server.connection !== undefined)) {
-          throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: `Plugin "${key}" uses an MCP Connection that only ViteHub can apply.` })
+          throw pluginDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: `Plugin "${key}" uses an MCP Connection that only ViteHub can apply.` })
         }
         const cacheKey = `${agent}\0${key}`
-        let pending = opened.get(cacheKey)
-        if (!pending) {
-          pending = openPluginSource({ agent, dataDir: options.dataDir, key, source })
-          opened.set(cacheKey, pending)
-          pending.catch(() => opened.delete(cacheKey))
+        const immutable = source.kind === "archive" || (source.kind === "source" && readSourceOrigin(source.source)?.kind === "github")
+        const load = async () => {
+          const opened = await openPluginSource({ agent, dataDir: options.dataDir, key, source })
+          return await loadPlugin({ ...opened, components, key })
         }
-        const plugin = await loadPlugin({ ...await pending, components, key })
+        let pendingLoad = loadedImmutable.get(cacheKey)
+        if (!pendingLoad) {
+          pendingLoad = load()
+          if (immutable) {
+            loadedImmutable.set(cacheKey, pendingLoad)
+            pendingLoad.catch(() => loadedImmutable.delete(cacheKey))
+          }
+        }
+        const plugin = immutable ? structuredClone(await pendingLoad) : await pendingLoad
         if (!root && plugin.hooks) {
           delete plugin.hooks.hooks.SessionStart
           delete plugin.hooks.hooks.Stop
@@ -165,7 +173,19 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
         for (const candidate of drivers) reportUnmediatedHooks(plugin, candidate)
       }
       setLoadedPlugins(context.context, plugins)
-      await mcp.resolve(context)
+      let sharedHost: ReturnType<typeof openPluginHostSession> | undefined
+      const getHost = () => {
+        if (!sharedHost) {
+          sharedHost = openPluginHostSession(context.abortSignal)
+          sharedHost.catch(() => { sharedHost = undefined })
+        }
+        return sharedHost
+      }
+      hostByInvocation.set(context.context, { close: async () => { await (await sharedHost?.catch(() => undefined))?.close() } })
+      if (plugins.some(plugin => !plugin.native && plugin.mcp && Object.keys(plugin.mcp.servers).length)) {
+        mcpActive.add(context.context)
+        await mcp.resolve(context, getHost)
+      }
 
       const refreshInspection = async () => await context.inspection.set({
         empty: plugins.length ? "" : "No plugins configured.",
@@ -188,7 +208,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       const hooks = createPluginHooks(plugins, async (plugin, report) => {
         published.push({ ...report, plugin })
         await refreshInspection()
-      })
+      }, getHost)
       if (hooks) {
         hooks.root = root
         hooks.sessionScope = JSON.stringify([capabilityId, agent, context.run?.origin, context.invoker.kind, context.invoker.id])
@@ -213,7 +233,12 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     async close(context) {
       const hooks = getPluginHooks(context.context)
       hooks?.releaseStartup?.()
-      await Promise.all([mcp.close(context), hooks?.close()])
+      try {
+        await Promise.all([mcpActive.has(context.context) && mcp.close(context), hooks?.close()])
+      }
+      finally {
+        await hostByInvocation.get(context.context)?.close()
+      }
     },
   })
   return Object.assign(capability, { [workspaceMaterializationPathsSymbol]: [mcpSkillsRoot] })
