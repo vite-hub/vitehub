@@ -1,9 +1,7 @@
-import type { Component } from "vue";
-
-export interface WorkbenchSurface {
+export interface WorkbenchSurface<Icon = unknown> {
   id: string;
   label: string;
-  icon: Component;
+  icon: Icon;
   shortcut?: string;
   pinned?: boolean;
   mainOnly?: boolean;
@@ -17,8 +15,8 @@ export type WorkbenchPlace
 
 export type WorkbenchLocation = { kind: "column"; column: number } | { kind: "panel" } | { kind: "window" } | null;
 
-export interface WorkbenchProps {
-  surfaces?: WorkbenchSurface[];
+export interface WorkbenchProps<Icon = unknown> {
+  surfaces?: WorkbenchSurface<Icon>[];
   home?: string;
   storageKey?: string;
   surface?: string | null;
@@ -39,12 +37,12 @@ export interface WorkbenchEmits {
   "update:panelOpen": [open: boolean];
 }
 
-export interface WorkbenchSlots {
+export interface WorkbenchSlots<Icon = unknown> {
   default?: () => unknown;
-  surface?: (props: { surface: WorkbenchSurface }) => unknown;
+  surface?: (props: { surface: WorkbenchSurface<Icon> }) => unknown;
   launcher?: () => unknown;
   "panel-controls"?: () => unknown;
-  [slot: `surface-${string}`]: ((props: { surface: WorkbenchSurface }) => unknown) | undefined;
+  [slot: `surface-${string}`]: ((props: { surface: WorkbenchSurface<Icon> }) => unknown) | undefined;
 }
 
 export interface WorkbenchExposed {

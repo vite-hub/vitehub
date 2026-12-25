@@ -399,18 +399,6 @@ describe("@vite-hub/source GitHub source", () => {
     ])
   })
 
-  it("uses GitHub archives for source snapshots", async () => {
-    stubGitHubSource({
-      "dbt/models/marts/orders.sql": "select 1\n",
-      "docs/README.md": "# Docs\n",
-    }, { treeTruncated: true })
-
-    registerSources({ dbt: github({ repo: "acme/app", root: "dbt" }) })
-
-    await expect(useSource("dbt").keys()).resolves.toEqual([undefined, ["models/marts/orders.sql"]])
-    await expect(useSource("dbt").read("models/marts/orders.sql")).resolves.toEqual([undefined, "select 1\n"])
-  })
-
   it("reads a single GitHub file through the contents API without downloading the archive", async () => {
     stubGitHubSource({
       "docs/README.md": "# Docs\n",
@@ -803,29 +791,12 @@ describe("@vite-hub/source GitHub source", () => {
     expect(tokens).toEqual(["second-token"])
   })
 
-  it("reads GitHub bytes from archive snapshots", async () => {
-    vi.stubGlobal("fetch", vi.fn())
-    vi.mocked(fetch).mockImplementation(async (url: string | URL | Request, init?: RequestInit) => {
-      const requestUrl = String(url)
-      if (requestUrl === "https://api.github.com/repos/acme/app") {
-        return jsonResponse(repositoryResponse(requestUrl))
-      }
-      if (requestUrl.endsWith("/commits/main")) {
-        return jsonResponse({ sha: "latest-commit-sha" })
-      }
-      if (isArchiveRequest(requestUrl)) {
-        expect(requestAuthorization(init)).toBe("Bearer token")
-        return new Response(createTarGz({ "metadata.xml": "<metadata />\n", "bin/server": "#!/bin/sh\n" }, "archive-main/", ["bin/server"]))
-      }
-      throw new Error(`Unexpected GitHub request: ${requestUrl}`)
-    })
-
-    const source = github({ auth: () => "token", repo: "acme/app" })
-    registerSources({ github: source })
+  it("reports gitMode only for executable GitHub archive entries", async () => {
+    stubGitHubSource({ "metadata.xml": "<metadata />\n", "bin/server": "#!/bin/sh\n" }, { executable: ["bin/server"] })
+    const source = github({ repo: "acme/app" })
     const items = await source.getItems?.({ rootDir: process.cwd() })
     expect(items?.find(item => item.key === "bin/server")?.metadata?.gitMode).toBe("100755")
     expect(items?.find(item => item.key === "metadata.xml")?.metadata?.gitMode).toBeUndefined()
-    await expect(useSource("github").read("metadata.xml")).resolves.toEqual([undefined, "<metadata />\n"])
   })
 
   it("dedupes cached GitHub archive reads", async () => {

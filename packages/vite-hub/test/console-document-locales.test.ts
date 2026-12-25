@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { consoleTranslationsToDo, createConsoleDocumentsClient } from "../src/console/runtime/client/documents"
 import { setConsoleProject } from "../src/console/runtime/client/project"
+import { pickConsoleTenant } from "../src/console/runtime/client/tenant"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import { parseConsoleDocumentCollections } from "../src/console/runtime/definitions"
 import ConsoleDocumentEditor from "../src/console/runtime/components/console-document-editor.vue"
@@ -62,6 +63,16 @@ function sent(): Array<[unknown, unknown]> {
 }
 
 describe("Console documents client with a locale", () => {
+  it("keeps a pending edit in its original tenant after a switch", async ({ onTestFinished }) => {
+    onTestFinished(() => pickConsoleTenant("content", undefined))
+    pickConsoleTenant("content", "a")
+    const editor = createConsoleDocumentsClient("/documents", "content", "es")
+    pickConsoleTenant("content", "b")
+    await editor.save("docs", "guide", { body: "Hola.", data: {}, ifDigest: null, session: "tab" })
+    await createConsoleDocumentsClient("/documents", "content").list("docs")
+    expect(requestConsole.mock.calls.map(([, options]) => options.query?.tenant)).toEqual(["a", "b"])
+  })
+
   it("reads and writes one document in its locale, and leaves lists and schedules alone", async () => {
     const client = createConsoleDocumentsClient("/_vitehub/console/documents", "content", "es")
     await client.get("docs", "guide")
@@ -70,6 +81,7 @@ describe("Console documents client with a locale", () => {
     await client.save("docs", "guide", { body: "Hola.", data: { title: "Guía" }, ifDigest: null, session: "tab", sourceDigest: "sha256-a" })
     await client.remove("docs", "guide", "digest")
     await client.restore("docs", "guide", "revision", "digest")
+    await client.restoreFromTrash("docs", "guide", "fr")
     await client.revisions("docs", "guide")
     await client.session("docs", "guide", { action: "report", session: "tab" })
     await client.publish("docs", [{ digest: "digest", id: "guide" }])
@@ -82,6 +94,7 @@ describe("Console documents client with a locale", () => {
       ["save", { collection: "docs", id: "guide", body: "Hola.", data: { title: "Guía" }, ifDigest: null, session: "tab", sourceDigest: "sha256-a", locale: "es" }],
       ["remove", { collection: "docs", id: "guide", ifDigest: "digest", locale: "es" }],
       ["restore", { collection: "docs", id: "guide", ifDigest: "digest", revision: "revision", locale: "es" }],
+      ["restore", { collection: "docs", id: "guide", ifDigest: null, locale: "fr" }],
       ["revisions", { collection: "docs", id: "guide", locale: "es" }],
       ["session", { collection: "docs", id: "guide", action: "report", session: "tab", locale: "es" }],
       ["publish", { collection: "docs", expect: [{ digest: "digest", id: "guide", locale: "es" }] }],

@@ -69,8 +69,8 @@ const viteHubAppEntries = [
   "server/databases/*.{ts,mts,js,mjs}",
   "server/databases/**/index.{ts,mts,js,mjs}",
   "server/sandbox-tasks/**/index.{ts,mts,js,mjs}",
-  "server/{auth,comments,content,flags}.{ts,mts,js,mjs}",
-  "server/{forms,mcp,operations,sync,webhooks}/**/*.{ts,mts,js,mjs}",
+  "server/{auth,comments,content,flags,payments,quotas}.{ts,mts,js,mjs}",
+  "server/{forms,mcp,operations,search,sync,webhooks}/**/*.{ts,mts,js,mjs}",
   "server/databases/**/seed.{ts,mts,js,mjs}",
   "server.auth.{ts,mts,js,mjs}",
   "src/database.ts",
@@ -103,10 +103,13 @@ const bundledInternal: Record<string, string[]> = {
   flags: ["@valibot/to-json-schema"],
   forms: ["@valibot/to-json-schema"],
   kv: ["@valibot/to-json-schema"],
+  payments: ["@valibot/to-json-schema"],
   queue: ["@valibot/to-json-schema"],
+  quotas: ["@valibot/to-json-schema"],
   "rate-limit": ["@valibot/to-json-schema"],
   runtime: ["@valibot/to-json-schema", "valibot"],
   schedule: ["@valibot/to-json-schema"],
+  search: ["@valibot/to-json-schema"],
   sync: ["@valibot/to-json-schema"],
   "vite-hub": ["@valibot/to-json-schema"],
   webhooks: ["@valibot/to-json-schema"],
@@ -118,10 +121,11 @@ const packsWithPublint = ["create-vitehub", "forge", "gateways", "presets", "run
 
 const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   agent: {
+    ignoreBinaries: ["codex"],
     ignore: ["frameworks/**"],
     ignoreDependencies: ["unstorage"],
   },
-  auth: { ignoreDependencies: ["@types/node"] },
+  auth: { entry: ["src/AuthPermission.svelte.d.ts"], ignoreDependencies: ["@types/node"] },
   browser: { ignoreBinaries: ["openssl"] },
   codemods: {
     entry: [
@@ -154,6 +158,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
       "rolldown",
     ],
   },
+  lock: { entry: ["test/worker.mjs"] },
   realtime: { ignoreDependencies: ["prosemirror-transform"] },
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
@@ -164,6 +169,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [
       "nuxt-nightly",
+      "@shikijs/engine-oniguruma",
       "@shikijs/langs",
       "@shikijs/themes",
       "vega-loader",
@@ -227,6 +233,7 @@ const config: KnipConfiguration = {
         "scripts/bench/primitives/*.mjs",
         "scripts/bench-vercel-runtime-packages/*.mjs",
         "scripts/formal/*.mjs",
+        "test/formal/*.tla.ts",
         "scripts/lint/delete-comments.mjs",
         "scripts/lint/update-baseline.mjs",
         "scripts/lint/update-comment-baseline.mjs",
@@ -241,6 +248,7 @@ const config: KnipConfiguration = {
         "@vercel/blob",
         "@vite-hub/source",
         "sharp",
+        "tla",
       ],
       vitest: { config: ["vitest.config.ts", "test/consumer/vitest.config.ts", "test/output/vitest.config.ts", "test/templates/vitest.config.ts"] },
     },
@@ -266,6 +274,7 @@ const config: KnipConfiguration = {
     },
     "packages/env/examples/schema-lab": { entry: ["src/type-contract.ts"] },
     "packages/flags/examples/nuxt": { entry: [...appEntries("packages/flags/examples/nuxt"), "app/pages/*.vue"] },
+    "packages/search/examples/nitro": { entry: appEntries("packages/search/examples/nitro") },
     "playground/console": { entry: ["icons.ts"] },
     "playground/content": {
       entry: appEntries("playground/content"),

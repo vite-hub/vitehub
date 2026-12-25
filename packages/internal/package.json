@@ -138,6 +138,11 @@
       "import": "./dist/strings.js",
       "default": "./dist/strings.js"
     },
+    "./supabase": {
+      "types": "./dist/supabase.d.ts",
+      "import": "./dist/supabase.js",
+      "default": "./dist/supabase.js"
+    },
     "./deployment": {
       "types": "./dist/deployment.d.ts",
       "import": "./dist/deployment.js",
@@ -453,10 +458,20 @@
       "import": "./dist/secret.js",
       "default": "./dist/secret.js"
     },
+    "./shell-quote": {
+      "types": "./dist/shell-quote.d.ts",
+      "import": "./dist/shell-quote.js",
+      "default": "./dist/shell-quote.js"
+    },
     "./runtime/user-agent": {
       "types": "./dist/runtime/user-agent.d.ts",
       "import": "./dist/runtime/user-agent.js",
       "default": "./dist/runtime/user-agent.js"
+    },
+    "./content-host": {
+      "types": "./dist/content-host.d.ts",
+      "import": "./dist/content-host.js",
+      "default": "./dist/content-host.js"
     },
     "./sitemap": {
       "types": "./dist/sitemap.d.ts",
@@ -547,6 +562,11 @@
       "types": "./dist/build/scan-module.d.ts",
       "import": "./dist/build/scan-module.js",
       "default": "./dist/build/scan-module.js"
+    },
+    "./build/suffix-definitions": {
+      "types": "./dist/build/suffix-definitions.d.ts",
+      "import": "./dist/build/suffix-definitions.js",
+      "default": "./dist/build/suffix-definitions.js"
     },
     "./build/provider-output-sources": {
       "types": "./dist/build/provider-output-sources.d.ts",

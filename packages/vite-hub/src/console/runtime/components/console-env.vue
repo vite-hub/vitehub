@@ -261,6 +261,7 @@ onBeforeUnmount(() => request?.abort());
           variant="naked"
           class="my-auto"
           icon="i-lucide-search"
+          data-export-omit
           :title="search.trim() ? `No variables match “${search.trim()}”` : 'No variables match these filters'"
           :actions="[{ label: 'Clear filters', variant: 'ghost', onClick: clearFilters }]"
          />

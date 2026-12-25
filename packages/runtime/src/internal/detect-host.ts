@@ -4,8 +4,8 @@ import type { ViteHubHost } from "@vite-hub/internal/deployment"
 
 /**
  * Returns the host that this code builds or runs on, or `undefined` when nothing names one.
- * It reads `VITEHUB_HOST`, `NITRO_PRESET`, `SERVER_PRESET`, then the build variables of Cloudflare Workers Builds
- * (`WORKERS_CI`), Netlify, Vercel, and Deno Deploy. Inside a Cloudflare Worker, it returns `"cloudflare"`.
+ * It reads `VITEHUB_HOST`, `NITRO_PRESET`, `SERVER_PRESET`, then Cloudflare Workers Builds (`WORKERS_CI`),
+ * Netlify, Vercel, Deno Deploy, and AWS Lambda (`AWS_LAMBDA_FUNCTION_NAME`). Inside a Cloudflare Worker, it returns `"cloudflare"`.
  * `vitehub()` uses the same detection when `host` is omitted.
  *
  * @example

@@ -28,7 +28,7 @@ import { libsqlStartupRule } from "./internal/bundle-startup.ts"
 import { resolveDBViteConfig, serializeGeneratedRegistry } from "./config.ts"
 import { removeGeneratedDatabaseTypes, writeGeneratedDatabaseArtifacts } from "./internal/generated.ts"
 import { pgliteDatabases, renderDatabaseConfigExpression, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesD1ReadReplication, usesPostgres, usesSqlite } from "./internal/runtime-config-expression.ts"
-import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertVercelDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
+import { assertDefinitionD1Resources, assertHostedDatabaseRuntimeResources, assertHostedDatabaseConnections, dbPackageName, supportsHostedDatabaseRuntime, usesLongRunningServerEntry, usesRemoteLibsql, writeHostedDatabaseRuntimeModules } from "./internal/vite-build.ts"
 import { assertContributedTablesGenerated, warnContributedTablesNotGenerated } from "./internal/contributed-tables-check.ts"
 import { assertDrizzlePostgresHost, DRIZZLE_POSTGRES_NODE_ENTRY_AND_TRANSPORT, drizzlePostgresDatabases, keepDrizzlePostgresTransport } from "./internal/drizzle-postgres.ts"
 import { eventsPluginFile, eventsSweepScheduleFile, findEventListeners, renderEventsPlugin, renderEventsSweepSchedule } from "./internal/events-discovery.ts"
@@ -275,14 +275,16 @@ function devServerTargetsCloudflare(config: ResolvedConfig | undefined): boolean
   return resolveHost({ hosting: getDeploymentHost(config), nitro: Reflect.get(config, "nitro") }) === "cloudflare"
 }
 
-function resolveHostedProvider(config: ResolvedConfig, nitroOptions?: { preset?: string }): DBProvider | undefined {
-  if (nitroOptions?.preset) {
-    const provider = getHostingProvider(nitroOptions.preset)
-    return provider === "cloudflare" || provider === "vercel" ? provider : undefined
-  }
-  const hosting = resolveHost({ nitro: Reflect.get(config, "nitro") })
-  if (hosting === "cloudflare" || hosting === "vercel") return hosting
+function resolveHostingProvider(config: ResolvedConfig, nitroOptions?: { preset?: string }) {
+  if (nitroOptions?.preset) return getHostingProvider(nitroOptions.preset)
+  const hosting = getHostingProvider(resolveHost({ nitro: Reflect.get(config, "nitro") }))
+  if (hosting) return hosting
   return resolveNitroVercelFunctionName(config, "database") ? "vercel" : undefined
+}
+
+function resolveHostedProvider(config: ResolvedConfig, nitroOptions?: { preset?: string }): DBProvider | undefined {
+  const provider = resolveHostingProvider(config, nitroOptions)
+  return provider === "netlify" ? undefined : provider
 }
 
 function normalizeModulePath(id: string) {
@@ -752,13 +754,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
         if (databases.length) throw databaseErrorDiagnostics.DATABASE_PGLITE_IN_BUILD({ databases })
       }
       if (resolved && runtimeConfig && !(database && "nuxtHostResource" in database) && !shouldSkipViteProviderBuild(resolved.command)) {
-        const provider = resolveHostedProvider(resolved, nitroOptions)
-        assertDrizzlePostgresHost(runtimeConfig, provider)
-        if (provider === "cloudflare") {
+        const host = resolveHostingProvider(resolved, nitroOptions)
+        assertDrizzlePostgresHost(runtimeConfig, host)
+        if (host === "cloudflare") {
           const { unresolved } = resolveCloudflareD1Bindings(runtimeConfig, { provisionState: readProvisionStateSync(resolved.root) })
           assertDefinitionD1Resources(runtimeConfig, contributions, unresolved.map(binding => binding.database))
         }
-        if (provider === "vercel") assertVercelDatabaseConnections(runtimeConfig, contributions)
+        const deployment = resolveHost({ hosting: getDeploymentHost(resolved), nitro: nitroOptions?.preset ? nitroOptions : Reflect.get(resolved, "nitro") })
+        if (deployment === "aws-lambda") assertHostedDatabaseConnections(runtimeConfig, contributions, deployment)
+        else if (host === "vercel" || host === "netlify") assertHostedDatabaseConnections(runtimeConfig, contributions, host)
       }
       resetProviderOutputRuntime(providerOutput)
       siblingRuntimeGenerations.capture(this, providerOutput)
@@ -835,11 +839,15 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
     },
     resolveId: {
       filter: { id: [
-        /^(?:(?:#|virtual:)vitehub\/database\/(?:schema|databases|migrations)|#vitehub\/database\/(?:definition-defaults|libsql))$/,
+        /^(?:(?:#|virtual:)vitehub\/database\/(?:schema|databases|migrations)|#vitehub\/database\/(?:definition-defaults|definition-runtime|libsql))$/,
         /^(?:@vite-hub\/database|vite-hub\/database)$/,
         /(?:^|[\\/])(?:(?:@vite-hub[\\/]database|database)[\\/]dist[\\/]index|vite-hub[\\/]dist[\\/]database)\.js$/,
       ] },
       handler(id, importer) {
+        if (id === "#vitehub/database/definition-runtime") {
+          if (resolved?.command === "build" && resolveHostingProvider(resolved, nitroOptions) === "netlify") return resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/definition-hosted")
+          return
+        }
         if (id === DB_LIBSQL_IMPORT) return bundlesLibsql() ? undefined : resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/libsql-disabled")
         const virtualId = resolveDatabaseVirtualId(id)
         if (virtualId) return virtualId

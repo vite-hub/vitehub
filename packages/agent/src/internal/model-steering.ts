@@ -7,15 +7,23 @@ import { registerAgentInvocationInputHandler } from "./agent-invocation-control.
 import { chatContextModelText } from "./chat-message-header.ts"
 
 interface PendingSteering {
-  message: UserModelMessage
+  messages: UserModelMessage[]
   settle: (outcome: AgentInvocationControlOutcome) => void
 }
 
 export interface ModelSteering {
   /** Ends steering for this Invocation. Input that no step has read yet is reported as unavailable. */
   close: () => void
+  /** Gives text to the next model step as user messages, such as the context of a plugin hook. */
+  inject: (texts: string[]) => void
   /** Wraps the caller's `prepareStep` so each model step first reads the steering that arrived since the last one. */
   prepareStep: (prepareStep: unknown) => PrepareStepFunction<ToolSet>
+}
+
+export interface ModelSteeringOptions {
+  acceptedSteering?: (texts: string[]) => void
+  /** Takes steering text, as plugin `UserPromptSubmit` hooks do: denies it, or gives context to send after it. */
+  review?: (text: string) => Promise<{ denied: string } | { context: string[] }>
 }
 
 /** Why a Driver cannot add input to an active turn as text. */
@@ -50,21 +58,32 @@ export function agentSteeringInput(input: AgentRunInput): { text: string } | { i
 
 /**
  * Lets a running model loop take steering input. A step that starts after the input arrives sends it
- * to the model as a user message, and the caller learns it was accepted only then.
+ * to the model as a user message, and the caller learns it was accepted only then. Without an Invocation ID,
+ * only `inject` adds messages.
  */
-export function openModelSteering(invocationId: string): ModelSteering {
+export function openModelSteering(invocationId: string | undefined, { acceptedSteering, review }: ModelSteeringOptions = {}): ModelSteering {
   const pending: PendingSteering[] = []
   const injected: Array<{ index: number, message: UserModelMessage }> = []
   let closed = false
-  const unregister = registerAgentInvocationInputHandler(invocationId, {
-    sendInput(input, options) {
-      if (options.mode !== "steer") return "unsupported"
+  const unregister = invocationId === undefined ? () => {} : registerAgentInvocationInputHandler(invocationId, {
+    async sendInput(input, { mode }) {
+      if (mode !== "steer") return "unsupported"
       const steering = agentSteeringInput(input)
       if ("issue" in steering) return { outcome: "unsupported", reason: steering.issue }
       const text = steering.text.trim()
       if (closed) return "unavailable"
-      return new Promise<AgentInvocationControlOutcome>((settle) => {
-        pending.push({ message: { content: text, role: "user" }, settle })
+      const reviewed = await review?.(text) ?? { context: [] }
+      if ("denied" in reviewed) return { outcome: "unsupported", reason: reviewed.denied }
+      if (closed) return "unavailable"
+      return await new Promise<AgentInvocationControlOutcome>((settle) => {
+        const texts = [text, ...reviewed.context]
+        pending.push({
+          messages: texts.map(content => ({ content, role: "user" })),
+          settle(outcome) {
+            if (outcome === "accepted") acceptedSteering?.(texts)
+            settle(outcome)
+          },
+        })
       })
     },
     get support() { return { steer: !closed } },
@@ -75,6 +94,9 @@ export function openModelSteering(invocationId: string): ModelSteering {
       closed = true
       unregister()
       for (const entry of pending.splice(0)) entry.settle("unavailable")
+    },
+    inject(texts) {
+      if (texts.length && !closed) pending.push({ messages: texts.map(content => ({ content, role: "user" })), settle: () => {} })
     },
     prepareStep(prepareStep) {
       return async (options) => {
@@ -96,10 +118,10 @@ export function openModelSteering(invocationId: string): ModelSteering {
           }
         }
         const arrived = closed ? [] : pending.splice(0)
-        for (const entry of arrived) {
+        for (const message of arrived.flatMap(entry => entry.messages)) {
           if (messages === options.messages) messages = [...messages]
-          injected.push({ index: messages.length, message: entry.message })
-          messages.push(entry.message)
+          injected.push({ index: messages.length, message })
+          messages.push(message)
         }
         let result: PrepareStepResult<ToolSet>
         try {

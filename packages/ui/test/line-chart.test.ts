@@ -45,6 +45,18 @@ describe("LineChart", () => {
     expect(paths()).toEqual(["M0.000,100.000L25.000,0.000", "M75.000,100.000L100.000,0.000"]);
   });
 
+  it("removes stale dots when isolated points at the same x spread apart", async () => {
+    const series = (xs: number[]) => [{ id: "a", label: "A", points: xs.flatMap(x => [{ x, y: 50 }, { x, y: null }]) }];
+    const chart = mount(LineChart, { props: { ...props, series: series([1, 1]) } });
+    expect(chart.findAll(slot("dot"))).toHaveLength(2);
+    await chart.setProps({ series: series([0, 1, 2]) });
+    expect(chart.findAll(slot("dot")).map(dot => dot.attributes("style"))).toEqual([
+      expect.stringContaining("--line-chart-x: 0%"),
+      expect.stringContaining("--line-chart-x: 50%"),
+      expect.stringContaining("--line-chart-x: 100%"),
+    ]);
+  });
+
   it("breaks the line at an unknown value and shows a lone point as a dot", () => {
     const chart = mount(LineChart, { props: { ...props, series: [{ id: "a", label: "A", points: [{ x: 0, y: 50 }, { x: 1, y: null }, { x: 2, y: 100 }, { x: 4, y: 0 }] }] } });
     expect(chart.find(slot("line")).attributes("d")).toBe("M0.000,50.000M50.000,0.000L100.000,100.000");

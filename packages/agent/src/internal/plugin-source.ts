@@ -2,9 +2,10 @@
  * Sources of Agent Plugins packages for `agentPlugins()`: a local directory, a Workspace Source, or a served archive.
  *
  * `resolvePluginSource` checks a source when the Agent is defined: a remote source must be pinned, by a full commit
- * SHA for `github()` and by `integrity` for `pluginArchive()`. `openPluginSource` then gives the loader a plugin root
- * and its filesystem. A local directory loads in place. A remote source is copied once to
- * `<dataDir>/plugins/<agent>/<key>/root@<digest>`, and a host without a filesystem keeps the files in memory.
+ * SHA for `github()` and by `integrity` for `pluginArchive()`. Any other Workspace Source must read local files
+ * (`file()`, `glob()`, `files()`): `fetch()`, `mcpResources()` and custom sources can change, so they are refused.
+ * `openPluginSource` then gives the loader a plugin root and its filesystem. A local directory loads in place. A remote source is copied once to
+ * `<dataDir>/plugins/<agent>/<key>/root@<digest>` (archives use `root-v3@<digest>`), and a host without a filesystem keeps the files in memory.
  * `PLUGIN_DATA` is `<dataDir>/plugins/<agent>/<key>/data`: it does not depend on the digest, so it stays when the
  * source changes.
  *
@@ -12,14 +13,14 @@
  */
 import { dirname, join, resolve } from "node:path"
 
-import { isLexicallyContained } from "@vite-hub/internal/agent-plugins"
-import { isRecord } from "@vite-hub/internal/object"
+import { isRecord, readSourceOrigin } from "@vite-hub/internal/object"
+import { isSafeRelativePath, readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
 import { normalizeWorkspaceSourceMetadata } from "@vite-hub/workspace/source-metadata"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { isWorkersRuntime } from "./workers-runtime.ts"
 
-import type { LoadedPlugin, PluginFileSystem } from "./plugin-loader.ts"
+import type { LoadedPlugin, PluginDirectoryEntry, PluginFileSystem } from "./plugin-loader.ts"
 import type { WorkspaceSource, WorkspaceSourceInput } from "@vite-hub/workspace"
 
 export const pluginArchiveKind = "vitehub.agent-plugin-archive"
@@ -28,7 +29,7 @@ export interface PluginArchiveSource {
   kind: typeof pluginArchiveKind
   /** The URL of the `.tar.gz` archive of the plugin. */
   url: string
-  /** The `sha256-<base64>` digest of the archive. */
+  /** The digest of the archive: `sha256-<base64>`, or `sha256:<hex>` as the `index.json` of `servePlugin()` lists it. */
   integrity?: string
 }
 
@@ -58,80 +59,51 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
 }
 
+const localSourceNames = new Set(["file", "files", "glob"])
+
 /** Check the source of the plugin `key` and throw `AGENT_PLUGIN_SOURCE_UNPINNED` for a remote that can change. */
 export function resolvePluginSource(key: string, input: AgentPluginSource): ResolvedPluginSource {
   if (typeof input === "string") return { kind: "local", path: input }
   if (isPluginArchiveSource(input)) {
-    const digest = /^sha256-([A-Za-z0-9+/]{43}=)$/.exec(input.integrity ?? "")?.[1]
-    if (!digest) throw agentDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
-    return { kind: "archive", digest: hex(Uint8Array.from(atob(digest), char => char.charCodeAt(0))), url: input.url }
+    const match = /^sha256(?:-([A-Za-z0-9+/]{43}=)|:([0-9a-f]{64}))$/.exec(input.integrity ?? "")
+    const digest = match?.[1] ? hex(Uint8Array.from(atob(match[1]), char => char.charCodeAt(0))) : match?.[2]
+    if (!digest) throw pluginDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
+    return { kind: "archive", digest, url: input.url }
   }
-  const { source } = normalizeWorkspaceSourceMetadata(key, input)
-  const ref = isRecord(source.fingerprint) ? source.fingerprint.ref : undefined
-  const pinned = source.name === "github"
-    ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref)
-    : source.name !== "fetch" && source.name !== "mcpResources"
-  if (!pinned) throw agentDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
+  const source = { ...normalizeWorkspaceSourceMetadata(key, input).source }
+  const origin = readSourceOrigin(source)
+  const kind = origin?.kind
+  const ref = origin?.ref
+  const pinned = kind === "github" ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref) : typeof kind === "string" && localSourceNames.has(kind)
+  if (!pinned) throw pluginDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
   return { kind: "source", source }
 }
 
 function addPluginFile(files: PluginFiles, key: string, path: string, file: PluginFile): void {
   const normalized = path.replace(/^(?:\.\/)+/, "")
-  if (normalized.startsWith("/") || normalized.includes("\\") || !isLexicallyContained(normalized)) {
-    throw agentDiagnostics.AGENT_PLUGIN_PATH_ESCAPES_ROOT({ path, plugin: key })
+  if (!isSafeRelativePath(normalized)) {
+    throw pluginDiagnostics.AGENT_PLUGIN_PATH_ESCAPES_ROOT({ path, plugin: key })
   }
   files.set(normalized, file)
 }
 
 async function readPluginArchive(key: string, bytes: Uint8Array<ArrayBuffer>): Promise<PluginFiles> {
-  const tar = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
-  const text = (offset: number, length: number) => new TextDecoder().decode(tar.subarray(offset, offset + length)).replace(/\0.*$/s, "")
-  const entries: Array<{ file: PluginFile, path: string }> = []
-  const invalidArchive = () => agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The tar archive is malformed or incomplete." })
-  let longPath: string | undefined
-  for (let offset = 0; offset + 512 <= tar.length && tar[offset] !== 0;) {
-    const size = Number.parseInt(text(offset + 124, 12).trim() || "0", 8)
-    const type = text(offset + 156, 1)
-    const start = offset + 512
-    const end = start + size
-    if (!Number.isSafeInteger(size) || size < 0 || end > tar.length) throw invalidArchive()
-    if (type === "L") longPath = text(start, size)
-    else if (type === "x") {
-      for (let record = start; record < end;) {
-        const space = tar.indexOf(32, record)
-        if (space < record || space >= end) throw invalidArchive()
-        const length = Number(text(record, space - record))
-        const next = record + length
-        if (!Number.isSafeInteger(length) || next <= space + 1 || next > end || tar[next - 1] !== 10) throw invalidArchive()
-        const field = text(space + 1, next - space - 2)
-        if (field.startsWith("path=")) longPath = field.slice(5)
-        record = next
-      }
-    }
-    else if (type === "" || type === "0") {
-      entries.push({
-        file: { bytes: tar.slice(start, end), mode: Number.parseInt(text(offset + 100, 8).trim() || "644", 8) },
-        path: longPath ?? [text(offset + 345, 155), text(offset, 100)].filter(Boolean).join("/"),
-      })
-    }
-    if (type !== "x" && type !== "L") longPath = undefined
-    offset += 512 + Math.ceil(size / 512) * 512
-  }
-  const [first] = entries[0]?.path.split("/") ?? []
-  const wrapped = entries.every(entry => entry.path.startsWith(`${first}/`))
+  const entries = await readTarGzip(bytes).catch(() => {
+    throw pluginDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The tar archive is malformed or incomplete." })
+  })
   const files: PluginFiles = new Map()
-  for (const entry of entries) addPluginFile(files, key, wrapped ? entry.path.slice(first!.length + 1) : entry.path, entry.file)
+  for (const entry of unwrapTarFiles(entries)) addPluginFile(files, key, entry.path, { bytes: entry.bytes, mode: entry.mode })
   return files
 }
 
 async function readPluginFiles(key: string, source: Exclude<ResolvedPluginSource, { kind: "local" }>): Promise<{ digest: string, files: PluginFiles }> {
   if (source.kind === "archive") {
     const response = await fetch(source.url)
-    if (!response.ok) throw agentDiagnostics.AGENT_PLUGIN_ARCHIVE_UNAVAILABLE({ plugin: key, status: response.status, url: source.url })
+    if (!response.ok) throw pluginDiagnostics.AGENT_PLUGIN_ARCHIVE_UNAVAILABLE({ plugin: key, status: response.status, url: source.url })
     const bytes = new Uint8Array(await response.arrayBuffer())
     const actual = await sha256(bytes)
     if (hex(actual) !== source.digest) {
-      throw agentDiagnostics.AGENT_PLUGIN_ARCHIVE_INTEGRITY_MISMATCH({ actual: `sha256-${btoa(String.fromCharCode(...actual))}`, plugin: key, url: source.url })
+      throw pluginDiagnostics.AGENT_PLUGIN_ARCHIVE_INTEGRITY_MISMATCH({ actual: `sha256-${btoa(String.fromCharCode(...actual))}`, plugin: key, url: source.url })
     }
     return { digest: source.digest, files: await readPluginArchive(key, bytes) }
   }
@@ -148,26 +120,73 @@ async function readPluginFiles(key: string, source: Exclude<ResolvedPluginSource
   return { digest: hex(await sha256(new Uint8Array(await new Blob(listing.flat()).arrayBuffer()))), files }
 }
 
+let nodeFsPromise: Promise<PluginFileSystem> | undefined
+
 async function nodePluginFileSystem(): Promise<PluginFileSystem> {
-  const { statSync } = await import("node:fs")
-  const { readdir, readFile, realpath } = await import("node:fs/promises")
-  return {
-    kind: async (path) => {
-      const stats = statSync(path, { throwIfNoEntry: false })
-      return stats && (stats.isDirectory() ? "directory" : stats.isFile() ? "file" : "other")
-    },
-    list: async path => await readdir(path),
-    readFile: async path => await readFile(path),
-    realpath: async path => await realpath(path),
-  }
+  return await (nodeFsPromise ??= (async () => {
+    const { readdir, readFile, realpath, stat } = await import("node:fs/promises")
+    return {
+      kind: async (path) => {
+        try {
+          const stats = await stat(path)
+          return stats.isDirectory() ? "directory" : stats.isFile() ? "file" : "other"
+        }
+        catch (error) {
+          const code = isRecord(error) ? error.code : undefined
+          if (code === "ENOENT" || code === "ENOTDIR") return undefined
+          throw error
+        }
+      },
+      list: async path => await readdir(path),
+      listEntries: async (path) => {
+        const entries = await readdir(path, { withFileTypes: true })
+        return entries.map((entry): PluginDirectoryEntry => ({
+          kind: entry.isSymbolicLink() ? "symlink" : entry.isFile() ? "file" : entry.isDirectory() ? "directory" : "other",
+          name: entry.name,
+        }))
+      },
+      readFile: async path => await readFile(path),
+      realpath: async path => await realpath(path),
+    }
+  })())
 }
 
 function memoryPluginFileSystem(root: string, files: PluginFiles): PluginFileSystem {
+  const directories = new Map<string, Map<string, PluginDirectoryEntry>>()
+  const ensureDir = (dir: string): Map<string, PluginDirectoryEntry> => {
+    let entries = directories.get(dir)
+    if (!entries) {
+      entries = new Map()
+      directories.set(dir, entries)
+    }
+    return entries
+  }
+  for (const filePath of files.keys()) {
+    const parts = filePath.split("/")
+    let current = ""
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!
+      const isFile = i === parts.length - 1
+      const entries = ensureDir(current)
+      if (!entries.has(part)) entries.set(part, { kind: isFile ? "file" : "directory", name: part })
+      current = current ? `${current}/${part}` : part
+    }
+  }
+  const entryLists = new Map<string, PluginDirectoryEntry[]>()
+  const nameLists = new Map<string, string[]>()
+  for (const [dir, entries] of directories) {
+    const list = [...entries.values()]
+    entryLists.set(dir, list)
+    nameLists.set(dir, list.map(entry => entry.name))
+  }
   const inside = (path: string) => path === root ? "" : path.slice(root.length + 1)
-  const children = (path: string) => [...files.keys()].filter(file => !inside(path) || file.startsWith(`${inside(path)}/`))
   return {
-    kind: async path => files.has(inside(path)) ? "file" : children(path).length ? "directory" : undefined,
-    list: async path => [...new Set(children(path).map(file => file.slice(inside(path) ? inside(path).length + 1 : 0).split("/")[0]!))],
+    kind: async (path) => {
+      const rel = inside(path)
+      return files.has(rel) ? "file" : directories.has(rel) ? "directory" : undefined
+    },
+    list: async path => [...(nameLists.get(inside(path)) ?? [])],
+    listEntries: async path => [...(entryLists.get(inside(path)) ?? [])],
     readFile: async path => files.get(inside(path))!.bytes,
     realpath: path => path,
   }
@@ -178,11 +197,17 @@ async function materializePluginFiles(directory: string, files: PluginFiles): Pr
   const { mkdir, rename, rm, writeFile } = await import("node:fs/promises")
   if (existsSync(directory)) return
   const staging = `${directory}.${crypto.randomUUID()}.tmp`
-  for (const [path, file] of files) {
-    await mkdir(dirname(join(staging, path)), { recursive: true })
-    await writeFile(join(staging, path), file.bytes, { mode: file.mode })
+  const dirs = new Set<string>([staging])
+  for (const path of files.keys()) dirs.add(dirname(join(staging, path)))
+  async function runWorkers<T>(items: T[], operation: (item: T) => Promise<unknown>) {
+    let next = 0
+    const worker = async () => {
+      while (next < items.length) await operation(items[next++]!)
+    }
+    await Promise.all(Array.from({ length: Math.min(16, items.length) }, worker))
   }
-  await mkdir(staging, { recursive: true })
+  await runWorkers([...dirs], dir => mkdir(dir, { recursive: true }))
+  await runWorkers([...files.entries()], ([path, file]) => writeFile(join(staging, path), file.bytes, { mode: file.mode }))
   try {
     await rename(staging, directory)
   }
@@ -204,7 +229,7 @@ export async function openPluginSource(options: { agent: string, dataDir?: strin
   const { key, source } = options
   if (isWorkersRuntime()) {
     if (source.kind === "local") {
-      throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "a local directory needs a host with a filesystem." })
+      throw pluginDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "a local directory needs a host with a filesystem." })
     }
     const root = `/vitehub/plugins/${key}/root`
     return { data: `/vitehub/plugins/${key}/data`, files: memoryPluginFileSystem(root, (await readPluginFiles(key, source)).files), processHost: false, root }
@@ -212,8 +237,13 @@ export async function openPluginSource(options: { agent: string, dataDir?: strin
   const base = resolve(options.dataDir ?? join(".vitehub", "data"), "plugins", encodeURIComponent(options.agent), key)
   const opened = { data: join(base, "data"), files: await nodePluginFileSystem(), processHost: true }
   if (source.kind === "local") return { ...opened, root: resolve(source.path) }
+  if (source.kind === "archive") {
+    const root = join(base, `root-v3@${source.digest}`)
+    const { existsSync } = await import("node:fs")
+    if (existsSync(root)) return { ...opened, root }
+  }
   const { digest, files } = await readPluginFiles(key, source)
-  const root = join(base, `root@${digest}`)
+  const root = join(base, source.kind === "archive" ? `root-v3@${digest}` : `root@${digest}`)
   await materializePluginFiles(root, files)
   return { ...opened, root }
 }

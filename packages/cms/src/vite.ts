@@ -98,6 +98,12 @@ const defaultImports = {
   workspace: "@vite-hub/workspace",
 } satisfies CmsWorkspaceImports
 
+const tenantsLabel = new Map([
+  ["id", "By id, with content.tenant(id)"],
+  ["request", "From each request, with tenants.resolve"],
+  ["unknown", "Indeterminate (object spread may supply tenants)"],
+])
+
 const workspacePluginName = "@vite-hub/workspace/vite"
 const databasePluginName = "@vite-hub/database/vite"
 const blobPluginName = "@vite-hub/blob/vite"
@@ -180,6 +186,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
                 { label: "Store", value: contentStoreTypeOf(usage.options) },
                 { label: "Workspace", value: usage.options.workspace ?? contentStoreDefaultWorkspace },
                 { label: "Access", value: usage.authorize === "unknown" ? "Indeterminate (object spread may supply authorize)" : usage.authorize ? "The app's defineContent({ authorize })" : "No policy (all actions denied)" },
+                { label: "Tenants", value: (usage.tenants && tenantsLabel.get(usage.tenants)) ?? "None" },
               ],
               file: relativeDefinitionFile(root, usage.file),
               name: usage.options.workspace ?? contentStoreDefaultWorkspace,

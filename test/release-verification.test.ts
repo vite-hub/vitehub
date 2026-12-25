@@ -498,7 +498,7 @@ describe("shared release verifier", () => {
     const tasks = viteConfig.run?.tasks
     expect(tasks?.verify).toEqual({
       cache: false,
-      command: "vp run verify:source && vp run test:contracts && vp run test:consumer",
+      command: "vp run verify:source && vp run test:contracts && vp run test:formal && vp run test:consumer",
     })
     expect(tasks?.["verify:source"]).toEqual({
       cache: false,

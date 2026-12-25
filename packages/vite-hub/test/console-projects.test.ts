@@ -24,6 +24,8 @@ const withAccount = (account: () => unknown, app: (url: string, init: RequestIni
     const session = account()
     return session ? Response.json(session) : Response.json({ code: "UNAUTHORIZED", message: "Sign in." }, { status: 401 })
   })
+const callsTo = (fetch: { mock: { calls: unknown[][] } }, url: string) =>
+  fetch.mock.calls.filter(([called]) => called === url) as unknown as [string, RequestInit][]
 const projectGet = { ok: true, value: { protocol: 1, name: "Shop", vitehub: "0.1.0", sections: ["kv", "logs"], operations: ["kv.list"] } }
 const signatureRejection = { code: "CONSOLE_KEY_UNKNOWN", message: "The request was signed with the key `CONSOLE_P1`, and this app has no `VITEHUB_CONSOLE_KEY_CONSOLE_P1`.", ok: false, status: 401 }
 
@@ -458,8 +460,7 @@ describe("account Console", () => {
     await module.startConsoleAccount({ ...boot, search: back.search })
     expect(module.useConsoleProjects().gate.value).toEqual({ kind: "site", page: "/runs/42", state })
     await module.openConsoleSite()
-    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe("/p/p-1/_vitehub/rpc/site.link")
+    const [[, init]] = callsTo(fetch, "/p/p-1/_vitehub/rpc/site.link")
     expect(JSON.parse(String(init.body))).toMatchObject({ path: "/runs/42", state })
     expect(replace).toHaveBeenCalledWith(`https://app.example.com/portal/_vitehub/rpc?ticket=vt1_${"t".repeat(43)}`)
   })
@@ -756,8 +757,7 @@ describe("account Console", () => {
     const { module, state } = await account(fetch)
     await module.openConsoleProject()
     expect(state.gate.value).toEqual({ kind: "ready" })
-    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe("/p/p-1/_vitehub/rpc/project.get")
+    const [[, init]] = callsTo(fetch, "/p/p-1/_vitehub/rpc/project.get")
     expect(init.credentials).toBe("same-origin")
     expect(new Headers(init.headers).has("authorization")).toBe(false)
     const transport = await import("../src/console/runtime/client/project.ts")
@@ -797,12 +797,11 @@ describe("account Console", () => {
     const fetch = vi.fn(json(200, { ok: true, output: { app: { ...linked, label: "Handbook" } } }))
     const { module } = await account(fetch)
     await module.renameAccountProject(linked.id, "  Handbook ")
-    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe("/api/operations/apps.rename")
+    const [[, init]] = callsTo(fetch, "/api/operations/apps.rename")
     expect(init.method).toBe("POST")
     expect(JSON.parse(String(init.body))).toMatchObject({ id: "p-1", label: "Handbook" })
     await module.renameAccountProject(linked.id, " ")
-    expect(JSON.parse(String((fetch.mock.calls[1] as unknown as [string, RequestInit])[1].body))).toMatchObject({ id: "p-1", label: "" })
+    expect(JSON.parse(String(callsTo(fetch, "/api/operations/apps.rename")[1][1].body))).toMatchObject({ id: "p-1", label: "" })
   })
 
   it("keeps media links on the app while forwarding data requests", async () => {
@@ -1030,8 +1029,7 @@ describe("embedded Console", () => {
     await module.consoleProjectReady()
     expect(state.gate.value).toEqual({ kind: "ready" })
     expect(state.info.value?.name).toBe("Shop")
-    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe("/portal/_vitehub/rpc/project.get")
+    const [[, init]] = callsTo(fetch, "/portal/_vitehub/rpc/project.get")
     expect(new Headers(init.headers).has("authorization")).toBe(false)
   })
 

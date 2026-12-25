@@ -8,9 +8,13 @@
   "scripts": {
     "generate": "node generate.ts",
     "typecheck": "node generate.ts && tsc --noEmit -p ./tsconfig.json && tsc -p ./tsconfig.motion.json && tsc -p ./tsconfig.react.json && svelte-check --tsconfig ./tsconfig.svelte.json",
-    "test": "node --test props.test.mjs && node parity.mjs"
+    "test": "node --test props.test.mjs && node parity.mjs",
+    "test:pierre": "node --test pierre.test.mjs",
+    "test:scroller": "node --test scroller.test.mjs"
   },
   "devDependencies": {
+    "@comark/react": "0.10.1",
+    "@comark/svelte": "0.10.1",
     "@lucide/svelte": "1.80.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@types/node": "^24.19.5",
@@ -20,6 +24,7 @@
     "@ui-sdk/react": "0.1.0-beta.25",
     "@ui-sdk/svelte": "0.1.0-beta.25",
     "@vitejs/plugin-vue": "6.0.11",
+    "comark-ui": "0.19.1",
     "lucide-react": "^1.94.0",
     "playwright-core": "1.66.0",
     "react": "^19.3.1",

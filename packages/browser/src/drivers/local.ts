@@ -210,7 +210,7 @@ async function waitForEndpoint(profile: string, child: ChildProcess, timeout: nu
         try {
           const active = await readFile(join(profile, "DevToolsActivePort"), { encoding: "utf8", signal: controller.signal })
           const match = /^(\d+)\r?\n(\/devtools\/browser\/[a-f0-9-]{36})$/i.exec(active.trim())
-          if (match) return `ws://127.0.0.1:${match[1]}${match[2]}`
+          if (match && Number(match[1]) >= 1 && Number(match[1]) <= 65535) return `ws://127.0.0.1:${match[1]}${match[2]}`
         }
         catch (error) {
           lastError = error

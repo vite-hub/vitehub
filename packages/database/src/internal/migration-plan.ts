@@ -11,6 +11,7 @@ import { localPgliteDir, resolveLocalSqlitePath } from "../runtime/local-path.ts
 import { findMisplacedMigrations, findPostgresLedger, groupPostgresTargets, migratePostgres, misplacedLedgerError, reconcilePostgresHistory, toDrizzlePostgresMigrationClient, toPgliteMigrationClient, toPostgresMigrationClient } from "../runtime/migrate-on-start.ts"
 import { readPostgresEnvKey, runsOnPglite } from "../runtime/postgres-env.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
+import { supabaseSessionUrl } from "@vite-hub/internal/supabase"
 
 import { applyD1Migrations, createD1Query, listD1Migrations, readD1Ledger } from "./d1-migrations.ts"
 import { readStartMigrations } from "./migrate-on-start.ts"
@@ -110,6 +111,10 @@ export function resolvePostgresTarget(database: ResolvedDrizzleDatabaseConfig, {
   if (database.dialect !== "postgresql") throw invariantError("Expected a Postgres database for migration.")
   const url = resolveConfigValue(database.connection?.url, env)?.trim() || undefined
   if (runsOnPglite(database.driver, url, env)) return { kind: "pglite", path: resolve(projectRoot, localPgliteDir(database.name)) }
+  if (!url && database.driver === "supabase") {
+    const names = unsetConfigValueEnvNames(database.connection?.url, env)
+    throw databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION({ database: database.name, needs: names.join(" or ") || "`connection.url`" })
+  }
   if (!url && !readPostgresEnvKey(env)) {
     throw databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION({ database: database.name, needs: `\`connection.url\` or PG* environment variables such as \`PGHOST\`, because \`driver: "${database.driver}"\` turns the PGlite fallback off` })
   }
@@ -120,7 +125,7 @@ export function resolveMigrationTarget(database: ResolvedDrizzleDatabaseConfig, 
   if (database.dialect !== "postgresql") return resolveSqliteTarget(database, options)
   const { env } = options
   const url = database.connection?.url
-  if (database.driver !== "pglite" && !resolveConfigValue(url, env)?.trim() && !env.PGHOST?.trim() && !env.PGDATABASE?.trim()) {
+  if (database.driver !== "supabase" && database.driver !== "pglite" && !resolveConfigValue(url, env)?.trim() && !env.PGHOST?.trim() && !env.PGDATABASE?.trim()) {
     if (url !== undefined || (file && !readDatabaseDefinitionOmitsConnectionUrl(file))) {
       const names = unsetConfigValueEnvNames(url, env)
       const needs = `a value for \`connection.url\`${names.length ? ` (${names.join(" or ")})` : ""} or a Postgres destination in PGHOST or PGDATABASE`
@@ -257,12 +262,12 @@ function readPostgresServerOptions(env: NodeJS.ProcessEnv) {
   }
 }
 
-/** Opens a postgres.js client for the CLI with `connection.url` or the PG* variables, like the generated Kit config. */
+/** Opens a postgres.js client for the CLI with `connection.url` or the PG* variables, like the generated Kit config. The CLI needs sessions, so it skips Supabase's transaction pooler. */
 export function connectPostgres(target: { url?: string }, projectRoot: string, env: NodeJS.ProcessEnv): postgres.Sql {
   const commonJsOrEsmNamespace = requireProjectDriver("postgres", projectRoot) as typeof postgres | { default: typeof postgres }
   const connect = typeof commonJsOrEsmNamespace === "function" ? commonJsOrEsmNamespace : commonJsOrEsmNamespace.default
   const options = { connect_timeout: 10, max: 1, onnotice: () => {} }
-  return target.url ? connect(target.url, options) : connect({ ...readPostgresServerOptions(env), ...options })
+  return target.url ? connect(supabaseSessionUrl(target.url), options) : connect({ ...readPostgresServerOptions(env), ...options })
 }
 
 function connectMigrationPostgres(target: { url?: string }, projectRoot: string, env: NodeJS.ProcessEnv, driver?: string): CliPostgresClient {
@@ -563,7 +568,7 @@ export async function migratePostgresDatabases(
         ? connectMigrationPglite(target.path, options.projectRoot, database)
         : connectMigrationPostgres(target, options.projectRoot, options.env, database.driver)
       clients.push(client)
-      return { client, database: { migrations, migrationsSchema: database.migrationsSchema, name: database.name }, ...target.kind === "pglite" && { createSchema: true, key: `pglite:${target.path}` } }
+      return { client, database: { migrations, migrationsSchema: database.migrationsSchema, name: database.name, ...database.driver === "supabase" && { supabase: true } }, ...target.kind === "pglite" && { createSchema: true, key: `pglite:${target.path}` } }
     })
     await migratePostgres(targets, { allowDataLoss: options.allowDataLoss, log })
   }

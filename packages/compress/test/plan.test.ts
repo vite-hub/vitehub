@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest"
 
 import { compressErrors } from "../src/errors.ts"
-import { resolveCompressPlan, type CompressHost } from "../src/plan.ts"
+import { compressHosts, resolveCompressPlan, type CompressHost } from "../src/plan.ts"
 
 import type { CompressMode, Encoding } from "../src/types.ts"
 
-const ALL_HOSTS: readonly CompressHost[] = ["node", "cloudflare", "vercel", "netlify", "deno"]
 const BR_GZIP_HOSTS: readonly CompressHost[] = ["vercel", "netlify", "deno"]
 const STATIC_ALL = { gzip: true, brotli: true, zstd: true } as const
 
@@ -19,6 +18,7 @@ interface MatrixRow {
 }
 
 const MATRIX: readonly MatrixRow[] = [
+  { host: "aws-lambda", mode: "auto", dev: false, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "node", mode: "auto", dev: false, compressor: "server", encodings: ["zstd", "br", "gzip"], staticPrecompress: false },
   { host: "cloudflare", mode: "auto", dev: false, compressor: "host", encodings: [], staticPrecompress: false },
   { host: "vercel", mode: "auto", dev: false, compressor: "host", encodings: [], staticPrecompress: false },
@@ -31,12 +31,14 @@ const MATRIX: readonly MatrixRow[] = [
   { host: "netlify", mode: "always", dev: false, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
   { host: "deno", mode: "always", dev: false, compressor: "server", encodings: ["gzip"], staticPrecompress: false },
 
+  { host: "aws-lambda", mode: "off", dev: false, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "node", mode: "off", dev: false, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "cloudflare", mode: "off", dev: false, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "vercel", mode: "off", dev: false, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "netlify", mode: "off", dev: false, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "deno", mode: "off", dev: false, compressor: "off", encodings: [], staticPrecompress: false },
 
+  { host: "aws-lambda", mode: "auto", dev: true, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "node", mode: "auto", dev: true, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "cloudflare", mode: "auto", dev: true, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "vercel", mode: "auto", dev: true, compressor: "off", encodings: [], staticPrecompress: false },
@@ -49,6 +51,7 @@ const MATRIX: readonly MatrixRow[] = [
   { host: "netlify", mode: "always", dev: true, compressor: "server", encodings: ["br", "gzip"], staticPrecompress: false },
   { host: "deno", mode: "always", dev: true, compressor: "server", encodings: ["gzip"], staticPrecompress: false },
 
+  { host: "aws-lambda", mode: "off", dev: true, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "node", mode: "off", dev: true, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "cloudflare", mode: "off", dev: true, compressor: "off", encodings: [], staticPrecompress: false },
   { host: "vercel", mode: "off", dev: true, compressor: "off", encodings: [], staticPrecompress: false },
@@ -57,8 +60,11 @@ const MATRIX: readonly MatrixRow[] = [
 ]
 
 describe("resolveCompressPlan", () => {
-  it("covers all 30 host x mode x environment cells", () => {
-    expect(MATRIX).toHaveLength(30)
+  it("covers all host x mode x environment cells", () => {
+    for (const dev of [true, false]) {
+      expect(() => resolveCompressPlan({ mode: "always" }, "aws-lambda", { dev })).toThrow(expect.objectContaining({ code: "COMPRESS_ENCODINGS_UNSUPPORTED" }))
+    }
+    expect(MATRIX).toHaveLength(compressHosts.length * 3 * 2 - 2)
     for (const cell of MATRIX) {
       const plan = resolveCompressPlan({ mode: cell.mode }, cell.host, { dev: cell.dev })
       expect(plan).toEqual({
@@ -75,7 +81,7 @@ describe("resolveCompressPlan", () => {
   })
 
   it("returns undefined when disabled", () => {
-    for (const host of ALL_HOSTS) {
+    for (const host of compressHosts) {
       expect(resolveCompressPlan(false, host)).toBeUndefined()
       expect(resolveCompressPlan(undefined, host)).toBeUndefined()
     }

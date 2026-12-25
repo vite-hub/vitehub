@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 
 import { parsePluginManifest } from "@vite-hub/internal/agent-plugins"
 import { Parser } from "tar"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { officialSchemaAccepts } from "../../internal/test/agent-plugins/oracle.ts"
 import { definePlugin, pluginArchive, pluginDigest, pluginFiles, servePlugin } from "../src/agent-plugins.ts"
@@ -91,10 +91,27 @@ describe("pluginFiles", () => {
 })
 
 describe("pluginArchive and pluginDigest", () => {
-  it("shares one archive across request origins", async () => {
+  it("isolates callers from changes to shared archive bytes", async () => {
     const first = pluginArchive(plugin, { origin: "https://one.example.com" })
     const second = pluginArchive(plugin, { origin: "https://two.example.com" })
-    expect(await first).toBe(await second)
+    const expected = (await second).slice()
+    const bytes = await first
+    bytes.fill(0)
+    expect(await second).toEqual(expected)
+    expect(await pluginArchive(plugin)).toEqual(expected)
+    expect(await pluginDigest(plugin)).toBe(sha256(expected))
+  })
+
+  it("snapshots nested manifest and command inputs before caching", () => {
+    const keywords = ["tools"]
+    const command = { command: "node", args: ["check.js"] }
+    const demo = definePlugin({ name: "demo", keywords, hooks: { PreToolUse: [command] } })
+    keywords.push("edited")
+    command.command = "other"
+    expect(demo.manifest.keywords).toEqual(["tools"])
+    expect(Object.isFrozen(demo.manifest.keywords)).toBe(true)
+    expect(demo.hooks.PreToolUse![0]).toMatchObject({ command: "node" })
+    expect(Object.isFrozen(demo.hooks.PreToolUse![0])).toBe(true)
   })
 
   it("archives exactly the files of the package", async () => {
@@ -109,9 +126,41 @@ describe("pluginArchive and pluginDigest", () => {
     expect(await pluginDigest(definePlugin({ name: "release-tools", version: "1.2.0", description: "Ship releases of this app.", displayName: "Release tools", author: { name: "Example", url: "https://example.com" }, homepage: "https://example.com/docs", repository: "https://github.com/example/release-tools", license: "MIT", keywords: ["release"], skills, files: { "LICENSE": "MIT License\n", "com.example.client/settings.json": "{}\n", "hooks/check": new Uint8Array([35, 33]) } }))).toBe(digest)
     expect(await pluginDigest(definePlugin({ name: "release-tools", version: "1.2.1" }))).not.toBe(digest)
   })
+
+  it("drops a failed archive so a later request can retry", async () => {
+    const plugin = definePlugin({ name: "retry", version: "1.0.0" })
+    vi.stubGlobal("CompressionStream", class {
+      constructor() {
+        throw new TypeError("no gzip")
+      }
+    })
+    const failed = pluginArchive(plugin, { origin: "https://failed.example.com" })
+    vi.unstubAllGlobals()
+    await expect(failed).rejects.toThrow("no gzip")
+    await expect(pluginArchive(plugin, { origin: "https://failed.example.com" })).resolves.toBeInstanceOf(Uint8Array)
+  })
 })
 
 describe("servePlugin", () => {
+  it("isolates manifest bytes and updates the ETag when file bytes change", async () => {
+    const demo = definePlugin({ name: "demo", files: { LICENSE: "A" } })
+    pluginFiles(demo)["plugin.json"]!.fill(0)
+    expect(JSON.parse(decoder.decode(pluginFiles(demo)["plugin.json"]))).toMatchObject({ name: "demo" })
+    const path = "/.well-known/agent-plugin/demo/LICENSE"
+    const first = await servePlugin(get(path), demo)
+    const previous = await pluginDigest(demo)
+    demo.files.LICENSE![0] = 66
+    const second = await servePlugin(get(path), demo)
+    expect(second?.headers.get("etag")).not.toBe(first?.headers.get("etag"))
+    expect(await second?.text()).toBe("B")
+    const download = await servePlugin(get("/.well-known/agent-plugin/demo.tar.gz"), demo)
+    const bytes = new Uint8Array(await download!.arrayBuffer())
+    expect(await readArchive(bytes)).toEqual(pluginFiles(demo))
+    expect(await pluginDigest(demo)).not.toBe(previous)
+    const index = await servePlugin(get("/.well-known/agent-plugin/index.json"), demo)
+    expect(await index!.json()).toMatchObject({ digest: sha256(bytes) })
+  })
+
   it("serves prototype names only when the package includes them", async () => {
     const path = "/.well-known/agent-plugin/demo/constructor"
     expect((await servePlugin(get(path), definePlugin({ name: "demo" })))?.status).toBe(404)
@@ -150,7 +199,7 @@ describe("servePlugin", () => {
     expect(await head?.text()).toBe("")
     const etag = head!.headers.get("etag")!
     expect((await servePlugin(get("/.well-known/agent-plugin/release-tools/LICENSE", { headers: { "if-none-match": etag } }), plugin))?.status).toBe(304)
-    for (const path of ["/.well-known/agent-plugin/release-tools/missing", "/.well-known/agent-plugin/other.tar.gz", "/.well-known/agent-plugin/other/plugin.json", "/.well-known/agent-plugin/%E0"]) {
+    for (const path of ["/.well-known/agent-plugin/release-tools/missing", "/.well-known/agent-plugin/other.tar.gz", "/.well-known/agent-plugin/other/plugin.json", "/.well-known/agent-plugin/%E0", "/.well-known/agent-plugin/release-tools/toString", "/.well-known/agent-plugin/release-tools/__proto__", "/.well-known/agent-plugin/release-tools/constructor"]) {
       expect((await servePlugin(get(path), plugin))?.status, path).toBe(404)
     }
     expect((await servePlugin(get("/.well-known/agent-plugin/index.json", { method: "POST" }), plugin))?.status).toBe(405)
