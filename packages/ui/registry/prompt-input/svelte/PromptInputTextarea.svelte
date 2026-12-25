@@ -4,6 +4,8 @@
   import { touchOnly } from "../files.ts";
   import { getPromptInput } from "./prompt.ts";
 
+  let { maxlength }: { maxlength?: number } = $props();
+
   const context = getPromptInput();
   let touch = $state(false);
   onMount(() => {
@@ -34,6 +36,7 @@
     disabled={context.disabled}
     readonly={context.readonly}
     rows="1"
+    {maxlength}
     bind:value={context.text}
     {onkeydown}
     {onpaste}
