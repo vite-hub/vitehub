@@ -399,6 +399,7 @@ describe("azure()", () => {
     await run()
     expect(identity.exchanges).toHaveLength(2)
     expect(api.requests[2]!.headers.get("authorization")).toMatch(/^Bearer entra-\d$/)
+    await expect(withBinding("wrong", () => runtime.client("orders", {}).fetch(ARM))).rejects.toMatchObject({ code: "CONNECTIONS_FEDERATED_BINDING_MISSING" })
     await expect(withBinding(undefined, () => runtime.client("orders", {}).fetch(ARM))).rejects.toMatchObject({ code: "CONNECTIONS_FEDERATED_BINDING_MISSING" })
     expect(api.requests).toHaveLength(3)
   })

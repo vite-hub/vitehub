@@ -100,16 +100,24 @@ export function exchangeOptions(request: typeof fetch): OidcExchangeOptions {
   }
 }
 
+function oidcBinding(binding: string): OidcTokenBinding {
+  const value = requestBinding(binding)
+  if (!value || typeof value !== "object" || !("getToken" in value) || typeof value.getToken !== "function") {
+    throw connectionsErrorDiagnostics.CONNECTIONS_FEDERATED_BINDING_MISSING({ binding })
+  }
+  // SAFETY: Wrangler's OIDC binding exposes getToken as a method that returns a promise of a token.
+  return value as OidcTokenBinding
+}
+
 /** Exchange options that read the identity token from a Cloudflare `oidc_tokens` binding. */
 export function workerExchangeOptions(request: typeof fetch, binding: string): OidcExchangeOptions {
-  requestBinding(binding)
+  oidcBinding(binding)
   const options = exchangeOptions(request)
   return {
     ...options,
     shareExchange: false,
     token: async () => {
-      // SAFETY: Wrangler gives an `oidc_tokens` binding this shape.
-      const credentials = requestBinding(binding) as OidcTokenBinding
+      const credentials = oidcBinding(binding)
       return await credentials.getToken().catch(() => {
         throw options.fail(`Cloudflare issued no OIDC token for \`${binding}\`.`)
       })
