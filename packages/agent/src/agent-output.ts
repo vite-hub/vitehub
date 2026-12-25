@@ -1,3 +1,4 @@
+import { hasNonAssistantContent, hasNonAssistantParts, ownValue } from "./internal/output-content.ts"
 import { hostReadableStream, isResponse } from "./internal/response.ts"
 
 import { isRuntimeObject, isRuntimeRecord } from "./internal/runtime-type.ts"
@@ -91,6 +92,7 @@ function textFromContent(content: unknown): string | undefined {
 
     // SAFETY: Agent output normalization establishes the asserted stream result contract.
     const record = part as Record<string, unknown>
+    if ((ownValue(record, "role") ?? "assistant") !== "assistant") return []
     const type = ownValue(record, "type")
     if (type !== "text" && type !== "text-delta") return []
 
@@ -101,12 +103,8 @@ function textFromContent(content: unknown): string | undefined {
   return text ? text : undefined
 }
 
-function ownValue(record: Record<string, unknown>, key: string): unknown {
-  const descriptor = Object.getOwnPropertyDescriptor(record, key)
-  return descriptor && "value" in descriptor ? descriptor.value : undefined
-}
-
 function textFromResult(result: Record<string, unknown>): string | undefined {
+  if (hasNonAssistantContent(result)) return structuredTextFromResult(result)
   const text = ownValue(result, "text")
   if (typeof text === "string" && text) return text
   const output = ownValue(result, "output")
@@ -146,7 +144,7 @@ function contentFromSteps(steps: unknown[]): unknown[] {
     const content = ownValue(step, "content")
     const text = ownValue(step, "text")
     if (!Array.isArray(content)) return typeof text === "string" && text ? [{ text, type: "text" }] : []
-    return typeof text === "string" && text && textFromContent(content) === undefined
+    return typeof text === "string" && text && !hasNonAssistantParts(content) && textFromContent(content) === undefined
       ? [...content, { text, type: "text" }]
       : content
   })
@@ -760,24 +758,25 @@ export function toAgentStreamEvent(
       ? "final"
       : undefined
   const textId = typeof value.id === "string" ? value.id : undefined
+  const phases = (value.role ?? "assistant") === "assistant" ? textPhases : undefined
   if (type === "text-start") {
     if (textId) {
-      textPhases?.delete(textId)
-      if (hasExplicitPhase) textPhases?.set(textId, phase ?? "hidden")
+      phases?.delete(textId)
+      if (hasExplicitPhase) phases?.set(textId, phase ?? "hidden")
     }
     return undefined
   }
   if (type === "text-end") {
-    if (textId) textPhases?.delete(textId)
+    if (textId) phases?.delete(textId)
     return undefined
   }
   if (type === "text-delta" || type === "text") {
     if (textId && hasExplicitPhase) {
-      textPhases?.delete(textId)
-      textPhases?.set(textId, phase ?? "hidden")
+      phases?.delete(textId)
+      phases?.set(textId, phase ?? "hidden")
     }
     if (hasExplicitPhase && !phase) return undefined
-    const inheritedPhase = !hasExplicitPhase && textId ? textPhases?.get(textId) : undefined
+    const inheritedPhase = !hasExplicitPhase && textId ? phases?.get(textId) : undefined
     if (inheritedPhase === "hidden") return undefined
     const textPhase = phase ?? inheritedPhase
     // SAFETY: Stream text-delta chunks carry a string role forwarded verbatim on the normalized event.
@@ -823,12 +822,13 @@ export function toAgentStreamEvent(
     return result
   }
   if (type === "approval-request") {
-    return { id: String(value.id), input: value.input, ...optionalMessageId(messageId), name: String(value.name || "approval"), reason: typeof value.reason === "string" ? value.reason : undefined, type: "approval-request" }
+    return { id: String(value.id), input: value.input, ...optionalMessageId(messageId), name: String(value.name || "approval"), ...(typeof value.toolCallId === "string" ? { toolCallId: value.toolCallId } : {}), reason: typeof value.reason === "string" ? value.reason : undefined, type: "approval-request" }
   }
   if (type === "tool-approval-request") {
     const id = String(value.approvalId ?? value.id)
-    const toolCallId = String(value.toolCallId ?? id)
-    return { id, ...optionalMessageId(messageId), name: String(value.toolName ?? toolNames?.get(toolCallId) ?? "tool"), toolCallId, type: "approval-request" }
+    const call = isRuntimeRecord(value.toolCall) ? value.toolCall : undefined
+    const toolCallId = String(value.toolCallId ?? call?.toolCallId ?? id)
+    return { id, ...optionalMessageId(messageId), name: String(value.toolName ?? call?.toolName ?? toolNames?.get(toolCallId) ?? "tool"), toolCallId, type: "approval-request" }
   }
   if (type === "approval-decision") {
     const decidedAt = typeof value.decidedAt === "string" || isDateValue(value.decidedAt) ? value.decidedAt : undefined
@@ -911,11 +911,12 @@ async function* streamChunksToEvents(
       const explicitlyPhasedTextChunk = chunk && typeof chunk === "object"
         && "phase" in chunk && chunk.phase !== undefined
         && "type" in chunk && ["text", "text-delta", "text-end", "text-start"].includes(String(chunk.type))
+        && (!("role" in chunk) || (chunk.role ?? "assistant") === "assistant")
       if (explicitlyPhasedTextChunk && observation) observation.explicitTextPhaseSeen = true
       if (!explicitUsageEvent) usageRecord = usageRecordFromStreamChunk(chunk, usageSource) ?? usageRecord
       const event = toAgentStreamEvent(chunk, toolNames, textPhases, undefined, messageState)
       if (!event) continue
-      if (event.type === "text-delta" && event.phase !== undefined && observation) {
+      if (event.type === "text-delta" && event.phase !== undefined && observation && (event.role ?? "assistant") === "assistant") {
         observation.explicitTextPhaseSeen = true
       }
       if (event.type === "usage") {
@@ -957,7 +958,7 @@ async function* streamChunksToEventsWithTextFallback(
   let textIteratorClosed = false
   try {
     for await (const event of streamChunksToEvents(chunks, usageSource, observation)) {
-      if (event.type === "text-delta" && event.text) hasText = true
+      if (event.type === "text-delta" && event.text && (event.role ?? "assistant") === "assistant") hasText = true
       if (event.type === "finish" || event.type === "usage") {
         terminalEvents.push(event)
         continue

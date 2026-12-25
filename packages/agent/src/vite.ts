@@ -3035,7 +3035,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     if (!normalized) await rm(userDataPlugin, { force: true })
     else {
       await writeFileIfChanged(userDataPlugin, [
-        `import registry from ${JSON.stringify(agentRegistryId)}`,
+        'import registry from "./registry.mjs"',
         `import { registerAgentUserData } from ${JSON.stringify(agentRuntimeModule("invocations/user-data"))}`,
         "",
         "export default function viteHubAgentUserDataPlugin(nitroApp) {",

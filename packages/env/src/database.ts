@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import * as drizzle from "drizzle-orm";
 import * as v from "valibot";
 import type { SQL } from "drizzle-orm";
 import { envBridgeError } from "./bridge-error.ts";
@@ -6,6 +6,8 @@ import type { EnvAccessStore, EnvSecretMetadata, EnvSecretStore } from "./bridge
 import { ViteHubError } from "@vite-hub/runtime";
 import { importSealKey, sealedPayloadPattern, sealKeyId, sealWithKey, unsealWithKey } from "./seal.ts";
 import type { SealKey } from "./seal.ts";
+
+const sql = drizzle.sql;
 
 /** A Drizzle SQLite database: libSQL or D1. */
 export interface EnvDatabase {
@@ -28,8 +30,16 @@ export interface EnvSqlRunner {
   /** Run a statement and return its rows, such as from `RETURNING`. */
   all(query: SQL): Promise<unknown[]>;
   run(query: SQL): Promise<void>;
-  /** Run `CREATE ... IF NOT EXISTS`. Postgres fails when two connections create the same table together, so it retries once. */
-  define(query: SQL): Promise<void>;
+  /**
+   * Run `CREATE ... IF NOT EXISTS` statements in order. D1 and libSQL get several statements in one batch: one round
+   * trip and one transaction. A sync SQLite driver runs them one by one, so earlier statements stay when a later one
+   * fails. Postgres fails when two connections create the same table together, so it also runs them one by one and
+   * retries each once.
+   */
+  define(...queries: SQL[]): Promise<void>;
+}
+function isLazyQuery(statement: unknown): boolean {
+  return typeof statement === "object" && statement !== null && "then" in statement;
 }
 /** Wraps a Drizzle SQLite or Postgres database in one `run` and `all` pair. */
 export function envSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
@@ -39,7 +49,7 @@ export function envSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
     get postgres() { return resolve().postgres; },
     all: async (query) => resolve().all(query),
     run: async (query) => resolve().run(query),
-    define: async (query) => resolve().define(query),
+    define: async (...queries) => resolve().define(...queries),
   };
 }
 function resolveSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
@@ -51,13 +61,29 @@ function resolveSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
       return Array.isArray(rows) ? rows : [];
     };
     const run = async (query: SQL) => void (await all(query));
-    return { postgres: true, all, run, define: (query) => run(query).catch(() => run(query)) };
+    return {
+      postgres: true,
+      all,
+      run,
+      async define(...queries) {
+        for (const query of queries) await run(query).catch(() => run(query));
+      },
+    };
   }
   return {
     postgres: false,
     all: async (query) => await db.all(query),
     run: async (query) => void (await db.run(query)),
-    define: async (query) => void (await db.run(query)),
+    async define(...queries) {
+      const batch: unknown = Reflect.get(db, "batch");
+      if (typeof batch !== "function" || queries.length === 1) {
+        for (const query of queries) await db.run(query);
+        return;
+      }
+      const statements = queries.map((query) => db.run(query));
+      const syncDriverAlreadyRan = !statements.every(isLazyQuery);
+      if (!syncDriverAlreadyRan) await Reflect.apply(batch, db, [statements]);
+    },
   };
 }
 export interface DatabaseEnvStore {
@@ -133,14 +159,8 @@ async function createEnvTables(db: EnvSqlRunner): Promise<void> {
   const sequence = db.postgres ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT";
   await db.define(
     sql`CREATE TABLE IF NOT EXISTS vitehub_env_secrets (namespace TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL, revision TEXT NOT NULL, updated_at TEXT NOT NULL, preview TEXT, PRIMARY KEY (namespace, key))`,
-  );
-  await db.define(
     sql`CREATE TABLE IF NOT EXISTS vitehub_env_activity (sequence ${sql.raw(sequence)}, namespace TEXT NOT NULL, key TEXT NOT NULL, id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL)`,
-  );
-  await db.define(
     sql`CREATE INDEX IF NOT EXISTS vitehub_env_activity_key ON vitehub_env_activity (namespace, key, sequence)`,
-  );
-  await db.define(
     sql`CREATE TABLE IF NOT EXISTS vitehub_env_grants (namespace TEXT NOT NULL, key TEXT NOT NULL, actor_kind TEXT NOT NULL, actor_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (namespace, key, actor_kind, actor_id))`,
   );
 }

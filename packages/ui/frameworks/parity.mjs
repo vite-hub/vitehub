@@ -3,11 +3,12 @@ import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { isDeepStrictEqual } from "node:util"
+import { isDeepStrictEqual, parseArgs } from "node:util"
 import { svelte } from "@sveltejs/vite-plugin-svelte"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { usedLogEntries } from "./steps/quiet.mjs"
 import { generate } from "./generate.ts"
 
 const reference = "vue"
@@ -16,7 +17,7 @@ const fields = ["tree", "accessibility", "focus", "styles", "forms", "resources"
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
 const mobile = { height: 700, width: 390 }
-const engines = { diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion" }
+const engines = { "comments/core": "comments-core", diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", editor: "editor", "editor/core": "editor-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
 const serverRendered = {
@@ -27,11 +28,13 @@ const serverRendered = {
 }
 
 const ported = generate()
-const named = process.argv.slice(2)
+const { positionals: named, values: { shard } } = parseArgs({ allowPositionals: true, options: { shard: { type: "string", default: "1/1" } } })
+const [shardIndex, shardCount] = shard.split("/").map(Number)
+assert.ok(/^\d+\/\d+$/.test(shard) && shardIndex >= 1 && shardIndex <= shardCount, `--shard must look like 1/6, not ${shard}.`)
 const known = [...new Set(Object.values(ported).flat())].sort()
 const unknown = named.filter(name => !known.includes(name))
 assert.ok(!unknown.length, `No port has the example ${unknown.join(", ")}. The ported examples are: ${known.join(", ")}.`)
-const examples = named.length ? named : known
+const examples = (named.length ? named : known).filter((_, index) => index % shardCount === shardIndex - 1)
 
 const vueCompiler = await import(createRequire(new URL("../package.json", import.meta.url)).resolve("vue/compiler-sfc"))
 const server = await createServer({
@@ -60,7 +63,7 @@ const server = await createServer({
     },
   ],
   cacheDir: `${root}node_modules/.vite`,
-  resolve: { alias: Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })), dedupe: ["@ui-sdk/core"] },
+  resolve: { alias: [...Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })), { find: "@vite-hub/blob/client", replacement: `${root}blob-client.ts` }], dedupe: ["@ui-sdk/core", "@tiptap/core", "@tiptap/pm", "@tiptap/starter-kit"] },
   root,
   ssr: { noExternal: [/^@ui-sdk\//] },
   server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },
@@ -209,6 +212,7 @@ async function run(framework, example, mode, { ready, served = [], steps: script
     return { step, ...reading }
   }
   await ready?.(page).catch(() => assert.fail(`${framework} never finished loading ${example} (${mode}):\n  ${logs.join("\n  ")}`))
+  await page.waitForLoadState("networkidle")
   const steps = [await record("load")]
   const hydration = [...logs]
   for (const { name, run: act } of script) {
@@ -334,7 +338,8 @@ test("the server renders without loading the whole Lucide icon set", () => {
 
 if (!named.length) {
   test("each allowed difference still happens", () => {
-    const stale = allowed.filter(entry => !used.has(entry))
+    const ranEvery = entry => shardCount === 1 || (entry.example && [entry.example].flat().every(example => examples.includes(example)))
+    const stale = allowed.filter(entry => ranEvery(entry) && !used.has(entry) && !usedLogEntries.has(JSON.stringify(entry)))
     assert.ok(!stale.length, `These allowed differences no longer happen. Remove them:\n${JSON.stringify(stale, null, 2)}`)
   })
 

@@ -659,6 +659,18 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     await fresh().delete()
     await expect(view.readFile("docs/doc-0.md")).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
   })
+
+  it("finds the object of each digest with a primary key search", async () => {
+    const { database, facade, queries } = await setup(driver, "drop-1", true)
+    await facade().history.commit({ ifHead: null, files: { "docs/a.md": "alpha" } })
+    const lookup = queries.find(query => query.includes("as needed"))!
+    const plan = await database.all<{ detail: string }>(sql.raw(`explain query plan ${lookup.replaceAll("?", "''")}`))
+
+    expect(plan.map(step => step.detail)).toEqual([
+      expect.stringMatching(/^SCAN needed/),
+      expect.stringMatching(/^SEARCH workspace_history_objects USING INDEX \S+ \(workspace=\? AND digest>\? AND digest<\?\)$/),
+    ])
+  })
 })
 
 describe("history policy and capabilities", () => {

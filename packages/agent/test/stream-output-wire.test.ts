@@ -33,6 +33,22 @@ async function collectFinalParts(response: Response & { body: ReadableStream<Uin
   return parts
 }
 
+describe("Agent UI message roles", () => {
+  it.each(["native", "plain", "user-only"])("filters user text from %s results without a projection", async (kind) => {
+    const content = [{ type: "text", role: "user", text: "private question" }]
+    if (kind !== "user-only") content.push({ type: "text", role: "assistant", text: "public reply" })
+    const text = content.map(part => part.text).join("")
+    const rendered = kind === "native"
+      ? { text, toUIMessageStream: () => ReadableStream.from(content.map(part => ({ type: "text-delta", id: "0", role: part.role, delta: part.text }))) }
+      : { content, text }
+    const output = await finalizeUiMessageStreamOutput(rendered, false, () => undefined)
+    const chunks = []
+    for await (const chunk of output.value) chunks.push(chunk)
+    expect(JSON.stringify(chunks)).not.toContain("private question")
+    if (kind !== "user-only") expect(JSON.stringify(chunks)).toContain("public reply")
+  })
+})
+
 describe("Agent SSE wire compaction", () => {
   it("assigns short sequential part IDs in async iterable UI streams", async () => {
     async function* events() {

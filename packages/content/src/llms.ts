@@ -1,3 +1,5 @@
+import { BoundedCache } from "./bounded-cache.ts"
+import { coalesce } from "./collections-helpers.ts"
 import { markdownCopyUrl as copyUrl } from "./markdown-negotiation.ts"
 import type { DefineContentLlmsOptions } from "./sitemap.ts"
 
@@ -215,4 +217,26 @@ export async function contentLlmsFile<TPage extends ContentLlmsFilePage>(pages: 
       ...[...groups].map(([label, group]) => ({ title: label, description: rawSectionDescription, links: group.map(link) })),
     ],
   })
+}
+
+const llmsFullCacheBytes = 32 * 1024 * 1024
+
+/**
+ * Keeps each `llms-full.txt` text for the state it was built from, so a second request does not render every page
+ * again. `state` names all that the text is made from, or is undefined for a text that must be built each time.
+ * Requests that wait for the same state share one build. A text whose state changed during its build is not kept, and
+ * the least recently read texts go when the total passes `maxBytes`.
+ */
+export function createLlmsFullCache(maxBytes: number = llmsFullCacheBytes): (state: (() => Promise<string | undefined>) | undefined, build: () => Promise<string>) => Promise<string> {
+  const texts = new BoundedCache<string>(maxBytes, text => text.length * 2)
+  const builds = new Map<string, Promise<string>>()
+  return async (state, build) => {
+    const key = await state?.()
+    if (key === undefined) return await build()
+    return texts.get(key) ?? await coalesce(builds, key, async () => {
+      const text = await build()
+      if (await state?.() === key) texts.set(key, text)
+      return text
+    })
+  }
 }

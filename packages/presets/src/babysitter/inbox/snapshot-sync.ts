@@ -285,7 +285,7 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
   signal?.throwIfAborted()
   await inbox.setMeta('change-detect-next', now + Math.max(60_000, repositories.length * 1_500), signal)
   signal?.throwIfAborted()
-  const tracked = await inbox.trackedStatuses()
+  const tracked = await inbox.openStatuses()
   await runBounded(repositories.map(r => r.toLowerCase()), detectConcurrency, async repository => {
     try {
     const [owner, name] = repository.split('/')

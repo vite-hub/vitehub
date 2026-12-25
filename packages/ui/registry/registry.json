@@ -751,7 +751,10 @@
         "@tiptap/extension-drag-handle-vue-3",
         "@tiptap/vue-3",
         "@floating-ui/dom"
-      ]
+      ],
+      "portDependencies": {
+        "react": ["@tiptap/extension-bubble-menu", "@tiptap/extension-floating-menu"]
+      }
     },
     {
       "name": "editor-preview",
