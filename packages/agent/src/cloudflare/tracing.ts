@@ -1,4 +1,6 @@
+/* Maps Agent spans to Cloudflare OTLP and exports only the content selected by this Capability. */
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+// doctor-disable-next-line vitehub/prefer-vite-hub-imports -- The standalone Agent package depends on Runtime directly and cannot require the app facade.
 import type { OpenTelemetrySpanView } from "@vite-hub/runtime"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -124,16 +126,18 @@ function exportStatus(span: OpenTelemetrySpanView, attributes: Record<string, un
 
 function cloudflareSpans(spans: readonly OpenTelemetrySpanView[], policy: AgentTelemetryContentPolicy, identity: { agentId?: string, agentName?: string, conversationId?: string }): OpenTelemetrySpanView[] {
   const byId = new Map(spans.map(span => [span.spanId, span]))
-  const kept = new Set(spans.filter(span => operationOf(span)).map(span => span.spanId))
+  const kept = new Set<string>()
   const tools = new Map<string, string>()
   const chats = new Map<string, Record<string, string>>()
   for (const span of spans) {
+    const operation = operationOf(span)
+    if (operation) kept.add(span.spanId)
     if (span.name === "vitehub.run") {
       const calls = spans.filter(item => item.parentSpanId === span.spanId && operationOf(item) === "chat")
       for (const [id, content] of chatContent(span, calls, policy)) chats.set(id, content)
     }
     const callId = span.attributes?.["gen_ai.tool.call.id"] ?? span.attributes?.["tool.id"]
-    if (operationOf(span) === "execute_tool" && !span.name.startsWith("agent.approval") && typeof callId === "string") {
+    if (operation === "execute_tool" && !span.name.startsWith("agent.approval") && typeof callId === "string") {
       tools.set(`${span.parentSpanId}:${callId}`, span.spanId)
     }
   }
