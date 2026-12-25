@@ -115,7 +115,10 @@ export function setColumns(state: ColumnsState, next: WorkbenchColumn[], rules: 
     const kept = column.tabs.filter(id => rules.known(id) && !seen.has(id) && !!seen.add(id));
     return { tabs: kept, active: column.active && kept.includes(column.active) ? column.active : kept[0] ?? null };
   }).filter(column => column.tabs.length);
-  return { columns, focused: state.focused && seen.has(state.focused) ? state.focused : columns[0]?.active ?? null };
+  const focused = state.focused && seen.has(state.focused) ? state.focused : columns[0]?.active ?? null;
+  if (next === state.columns && focused === state.focused && columns.length === next.length
+    && columns.every((column, i) => column.tabs.length === next[i]!.tabs.length && column.active === next[i]!.active)) return state;
+  return { columns, focused };
 }
 
 function activateIn(state: ColumnsState, id: string) {
@@ -398,7 +401,9 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
     if (!mounted) return;
     const now = trackedValues();
     if (now.some((value, position) => value !== tracked[position])) {
+      const onlyPanelChanged = now.every((value, position) => position === 0 || value === tracked[position]);
       tracked = now;
+      if (onlyPanelChanged && current.panelOpen === readWorkbenchLayout(input().storageKey).panelOpen) return;
       if (!saving) {
         saving = true;
         queueMicrotask(() => {
@@ -821,12 +826,13 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
         const kept = stored.tabs.filter(id => known(id) && columnIndex(state.columns, id) < 0);
         if (kept.length || !stored.tabs.length) set({ tabs: kept });
       }
-      if (known(stored.active)) set({ localActive: stored.active ?? null });
+      if (known(stored.active) || (props.launcher && stored.active === null)) set({ localActive: stored.active ?? null });
       else if (stored.tabs) set({ localActive: state.tabs[0] ?? null });
       const now = view();
       if (now.active && known(now.active) && !state.tabs.includes(now.active)) set({ tabs: [...state.tabs, now.active] });
       if (props.floatable && stored.windows) set({ windows: stored.windows });
       settle();
+      tracked = trackedValues();
     });
     placeSurfaces();
     const root = host.root();

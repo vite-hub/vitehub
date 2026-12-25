@@ -179,7 +179,7 @@ export default quiet([
   {
     name: "a mount stores no layout of its own",
     run: async (view) => {
-      assert.deepEqual(Object.keys(JSON.parse(await read(view, "agent-session-states-a"))).filter(key => ["detailsOpen", "maximized"].includes(key)), [])
+      assert.equal(await read(view, "agent-session-states-a"), null)
     },
   },
   {
@@ -191,9 +191,7 @@ export default quiet([
       await view.click(slot("storage", "example-switch"))
       await view.waitForSelector(`${slot("storage", "example-storage-log")}:text("Key b")`)
       await view.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
-      const { detailsOpen, maximized } = JSON.parse(await read(view, "agent-session-states-b"))
-      assert.equal(detailsOpen, true)
-      assert.equal(maximized, undefined)
+      assert.equal(await read(view, "agent-session-states-b"), seeded)
       await view.waitForSelector(`${session("storage")}[data-details="inline"]`)
       await view.waitForSelector(slot("storage", "example-storage-value"))
     },
@@ -205,9 +203,7 @@ export default quiet([
       await view.waitForSelector(`${slot("storage", "example-storage-log")}:text("Key c")`)
       await view.waitForSelector(slot("storage", "example-storage-value"), { state: "detached" })
       await view.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
-      const layout = JSON.parse(await read(view, "agent-session-states-c") ?? "{}")
-      assert.equal(layout.detailsOpen, undefined)
-      assert.equal(layout.maximized, undefined)
+      assert.equal(await read(view, "agent-session-states-c"), null)
       await view.setViewportSize({ width: 1000, height: 700 })
     },
   },
