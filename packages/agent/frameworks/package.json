@@ -2,7 +2,7 @@
   "name": "vitehub-agent-frameworks",
   "version": "0.0.0",
   "private": true,
-  "description": "Runs one behavior list against the Vue, React and Svelte hooks of the ViteHub Agent client.",
+  "description": "Runs one behavior list per feature against the Vue, React and Svelte hooks of the ViteHub Agent and Auth clients.",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {

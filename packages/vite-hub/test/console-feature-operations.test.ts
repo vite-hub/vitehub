@@ -8,11 +8,15 @@ import { commentsOperations } from "../../comments/src/operations.ts"
 import { contentOperations } from "../../content/src/operations.ts"
 import { emailOperations } from "../../email/src/operations.ts"
 import { envOperations } from "../../env/src/operations.ts"
+import { flagsOperations } from "../../flags/src/operations.ts"
 import { formsOperations } from "../../forms/src/operations.ts"
 import { kvOperations } from "../../kv/src/operations.ts"
+import { paymentsOperations } from "../../payments/src/operations.ts"
 import { queueOperations } from "../../queue/src/operations.ts"
+import { quotasOperations } from "../../quotas/src/operations.ts"
 import { rateLimitOperations } from "../../rate-limit/src/operations.ts"
 import { scheduleOperations } from "../../schedule/src/operations.ts"
+import { searchOperations } from "../../search/src/operations.ts"
 import { syncOperations } from "../../sync/src/operations.ts"
 import { webhooksOperations } from "../../webhooks/src/operations.ts"
 import { workflowOperations } from "../../workflow/src/operations.ts"
@@ -27,8 +31,8 @@ import { taskOperations } from "../src/task/operations.ts"
 const contributedOperations = {
   analyticsOperations,
   agentChannelOperations, blobOperations, bundleOperations, cacheOperations, commentsOperations, contentOperations,
-  emailOperations, envOperations, formsOperations, kvOperations, queueOperations, rateLimitOperations, scheduleOperations,
-  servedSkillsOperations, syncOperations, taskOperations, webhooksOperations, workflowOperations, workspaceOperations,
+  emailOperations, envOperations, flagsOperations, formsOperations, kvOperations, paymentsOperations, queueOperations, quotasOperations, rateLimitOperations, scheduleOperations,
+  searchOperations, servedSkillsOperations, syncOperations, taskOperations, webhooksOperations, workflowOperations, workspaceOperations,
 }
 const operationNames = (operations: Record<string, readonly string[]>) =>
   Object.entries(operations).flatMap(([namespace, names]) => names.map(name => `${namespace}.${name}`))

@@ -12,7 +12,11 @@ import type { ChatGPTGateway } from "@vite-hub/gateways"
 import { copyProviderCallbackMetadata, providerCallbackMetadata, withProviderCallbackMetadata } from "./internal/provider-callback-metadata.ts"
 import { protectGeneratedProviderGitFiles, unmergedProviderGitFiles } from "./internal/generated-provider-git-files.ts"
 import { preparedProviderCheckoutHead } from "./internal/prepared-provider-checkout.ts"
-import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
+import { installCodexPlugins } from "./internal/codex-plugins.ts"
+import { getLoadedPlugins } from "./internal/plugin-loader.ts"
+import { getPluginHooks, openPluginHookTurn, pluginHookSessionId } from "./internal/plugin-hooks.ts"
+import { pluginDiagnostics } from "./plugin-diagnostics.ts"
+import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, parseCodexArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
 import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment } from "./internal/agent-gateway.ts"
 import type { ResolvedAgentDriverGateway } from "./internal/agent-gateway.ts"
 import { emulatedGateway, resolveModelEmulation } from "./internal/agent-emulation.ts"
@@ -35,14 +39,15 @@ import { homedir, hostname, tmpdir } from "node:os"
 import { basename, delimiter, dirname, extname, join, posix, relative, resolve } from "node:path"
 
 import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import { formatRuntimeDiagnosticError, getViteHubErrorShape, normalizeExecutionAuthority, ViteHubError } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { normalizeWorkspaceSourcesMetadata } from "@vite-hub/workspace/source-metadata"
-import { driverHarness } from "./internal/driver-harness.ts"
+import { driverCommand, driverHarness } from "./internal/driver-harness.ts"
 
 import { trustedWorkspaceAccessScope } from "./access-runtime.ts"
 import { setActiveAgentWorkspaceCommands, setActiveAgentWorkspaceFiles } from "./agent-workspace-runtime.ts"
-import { appendLatestFinalText, streamAgentOutputToEvents } from "./agent-output.ts"
+import { appendLatestFinalText, combineCallRecords, sumCallUsage, streamAgentOutputToEvents } from "./agent-output.ts"
 import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
 import { colocatedAgentSkillsContextKey } from "./internal/colocated-agent-skills.ts"
@@ -64,7 +69,7 @@ import { isAuxiliaryAgentAdapterContext, markAuxiliaryMessageChannelInstructionC
 import { attachmentStringBytes, currentInputAttachments, isArrayBufferValue, isAttachmentBlob, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "./messages.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
-import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget } from "./tool-runtime.ts"
+import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget, withPluginToolHooks } from "./tool-runtime.ts"
 import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, rememberProviderUsage, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
 import { attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
 import type { InputAttachmentOrigin, InputAttachmentsReport } from "./internal/input-attachments.ts"
@@ -116,6 +121,7 @@ import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
 import { redactCredentialText } from "./internal/credential-redaction.ts"
 import { createWorkspaceSetupObservers } from "./internal/workspace-observability.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { stageClaudePlugins } from "./internal/claude-plugin.ts"
 
 export interface ProviderAgentAdapterOptions<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -137,6 +143,8 @@ export interface ProviderAgentAdapterOptions<
   instructions?: AgentAdapterInstructions<TRuntimeConfig>
   /** Codex only. Run Codex in a private Home and turn off the host features. See `CodexDriverOptions.isolated`. */
   isolated?: boolean
+  /** Keys of `agentPlugins()` that Codex or Claude Code loads natively. See `CodexDriverOptions.plugins` and `ClaudeCodeDriverOptions.plugins`. */
+  plugins?: string[]
   launch?: AgentProviderLaunchResolver<TRuntimeConfig>
   model?: string
   /** Called each time a Driver fails and the next one in `fallbacks` runs. */
@@ -601,9 +609,8 @@ async function materializeProviderLauncher(
   const sourcePath = join(root, "provider-launcher.mjs")
   const path = join(root, provider === "antigravity" ? "agy" : "provider-launcher")
   const diagnosticPath = join(root, "provider-launch-failure.json")
-  const shellArgument = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`
   await writeFile(sourcePath, providerLauncherSource(launch, diagnosticPath, secretEnvironmentKeys, launchSecrets, cwd, requirementCapture, clientInfo, environmentKeys), { mode: 0o600 })
-  await writeFile(path, `#!/bin/sh\nexec ${shellArgument(process.execPath)} ${shellArgument(sourcePath)} "$@"\n`, { mode: 0o700 })
+  await writeFile(path, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(sourcePath)} "$@"\n`, { mode: 0o700 })
   return { diagnosticPath, path }
 }
 
@@ -1246,6 +1253,15 @@ function withoutReplacedCredentials<TOptions extends ProviderAgentAdapterOptions
   return { ...options, credentialProfile: undefined, credentials: undefined }
 }
 
+function claudePluginLaunchTokens(args: unknown, launch: unknown) {
+  if (launch !== undefined) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "A custom launch cannot guarantee access to the local plugin files." })
+  if (args === undefined) return []
+  if (typeof args !== "string") throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "launchArgs must be a string." })
+  const { tokens, quote } = parseCodexArgs(args)
+  if (quote || args.endsWith("\\") || tokens.includes("--")) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "Close quoted launch arguments and remove trailing escapes and the -- separator." })
+  return tokens
+}
+
 export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeConfig>(
   configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig>,
   context: AgentProviderCredentialContext<TRuntimeConfig>,
@@ -1302,7 +1318,8 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     signal?.throwIfAborted()
     const resolvedGateway = options.gateway === undefined ? undefined : await waitForProviderOperation(resolveAgentDriverGateway(options.gateway, options.provider, context, { ...options, peek: true }), signal)
     signal?.throwIfAborted()
-    if (resolvedGateway?.home) root ??= await mkdtemp(join(tmpdir(), "vitehub-provider-inspection-"))
+    const privateClaudeConfig = options.provider === "claude-code" && Boolean(options.plugins?.length)
+    if (resolvedGateway?.home || privateClaudeConfig) root ??= await mkdtemp(join(tmpdir(), "vitehub-provider-inspection-"))
     const gateway = resolvedGateway && root ? await materializeAgentDriverGatewayHome(resolvedGateway, join(root, "gateway-home")) : resolvedGateway
     const overrides = withAgentDriverGatewayEnvironment(gateway, configuredOverrides)
     if (home && overrides?.CODEX_HOME !== undefined) throw agentDiagnostics.AGENT_R0906({ message: "[vitehub] driver.credentials owns CODEX_HOME." })
@@ -1310,10 +1327,17 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       ...(!home ? inheritedHomeEnvironment(options.provider) : {}),
       ...overrides,
     })
+    let claudeConfig
+    if (privateClaudeConfig && root) {
+      if (options.sandbox) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "the Agent runs Claude Code in a Sandbox." })
+      if (overrides?.CLAUDE_CONFIG_DIR !== undefined) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "driver.env sets CLAUDE_CONFIG_DIR." })
+      claudeConfig = await stageClaudePlugins([], join(root, "claude-plugins"), claudePluginLaunchTokens(options.providerSettings?.launchArgs, options.launch), environment.CLAUDE_CODE_PLUGIN_DIRS)
+      environment.CLAUDE_CONFIG_DIR = claudeConfig.configDir
+    }
     if (options.provider === "antigravity" && options.launch === undefined) preserveAntigravityInstallPath(environment)
     const launchSecretEnvironmentKeys = providerSecretEnvironmentKeys(overrides, [])
     const credentialSecrets = await codexCredentialSecrets(home?.homePath)
-    const launchArgs = [options.providerSettings?.launchArgs, gateway?.launchArgs, ...(home ? ['-c "cli_auth_credentials_store=\\"file\\""'] : [])].filter(Boolean).join(" ")
+    const launchArgs = [options.providerSettings?.launchArgs, claudeConfig?.launchArgs, gateway?.launchArgs, ...(home ? ['-c "cli_auth_credentials_store=\\"file\\""'] : [])].filter(Boolean).join(" ")
     const binary = options.providerSettings?.binaryPath ?? resolveInstalledProviderExecutable(options.provider)
     let binaryPath = binary
     let launchDiagnosticPath: string | undefined
@@ -1360,7 +1384,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     const sessionModel = agentDriverSessionModel(gateway, options.model)
     const snapshot = await driverHarness(options.provider).inspect({
       environment, signal,
-      settings: providerRuntimeSettings(options.provider, options.agentId, { ...options.providerSettings, ...(binaryPath ? { binaryPath } : {}), ...(home ? { homePath: home.homePath } : {}), ...(launchArgs ? { launchArgs } : {}), ...(sessionModel ? { model: sessionModel } : {}) }),
+      settings: providerRuntimeSettings(options.provider, options.agentId, { ...options.providerSettings, ...(binaryPath ? { binaryPath } : {}), ...(home ? { homePath: home.homePath } : {}), ...(claudeConfig ? { homePath: claudeConfig.configDir } : {}), ...(launchArgs ? { launchArgs } : {}), ...(sessionModel ? { model: sessionModel } : {}) }),
     })
     const launchFailure = snapshot.status === "error"
       ? await providerLaunchFailure(launchDiagnosticPath, environment, launchSecretEnvironmentKeys, launchDiagnosticSecrets, undefined)
@@ -1475,9 +1499,12 @@ async function validateToolInputUntilCanceled(tool: AgentToolDefinition, input: 
   }
 }
 
+function toolText(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value) ?? String(value)
+}
+
 function toolResult(value: unknown) {
-  const text = typeof value === "string" ? value : JSON.stringify(value) ?? String(value)
-  return { content: [{ text, type: "text" as const }] }
+  return { content: [{ text: toolText(value), type: "text" as const }] }
 }
 
 async function startToolServer(
@@ -1560,7 +1587,10 @@ async function startToolServer(
             }
           }
         }
-        return { content: [{ text: formatRuntimeDiagnosticError(toolError), type: "text" }], isError: true }
+        const text = pluginDiagnostics.AGENT_PLUGIN_TOOL_FAILED.is(toolError)
+          ? [formatRuntimeDiagnosticError(toolError.cause), ...toolError.data.context].join("\n\n")
+          : formatRuntimeDiagnosticError(toolError)
+        return { content: [{ text, type: "text" }], isError: true }
       }
     })()
     activeExecutions.add(execution)
@@ -1928,11 +1958,12 @@ async function resolveInstructions<
   const configured = await resolveAgentInstructions(options.instructions, metadataContext)
   const content = [
     configured,
-    context.instructions,
+    context.instructionParts?.template ?? context.instructions,
     resolveMessageChannelInstructions(context.context, context),
     agentOutputInstructions(context.output),
   ].map(value => value?.trim()).filter((value): value is string => Boolean(value)).join("\n\n")
-  return content ? await composeInstructionDocument(content, {
+  return content || context.instructionParts ? await composeInstructionDocument(content, {
+    literal: context.instructionParts?.literal,
     context: context.context.toJSON(),
     workspace: context.workspaceInstructionBindings,
   }) : undefined
@@ -1959,6 +1990,15 @@ function providerPrompt(messages: Message[], resumed: boolean, prompt?: string, 
     return text ? [`<message role="${message.role}">\n${text}\n</message>`] : []
   }).join("\n")
   return content || prompt?.trim() || undefined
+}
+
+function providerSubmittedPrompt(messages: Message[], prompt: string | undefined, replayAttachments: boolean, resumed: boolean): string {
+  const selected = resumed ? latestUserMessages(messages) : messages
+  const lastAssistant = selected.findLastIndex(message => message.role === "assistant")
+  return selected.slice(lastAssistant + 1)
+    .filter(message => message.role === "user")
+    .map(message => providerMessageContent(message, replayAttachments && selected.length > 1).trim())
+    .filter(Boolean).join("\n\n") || prompt?.trim() || ""
 }
 
 function providerMessageContent(message: Message, includeAttachments: boolean): string {
@@ -2127,6 +2167,7 @@ interface ProviderInvocationUsageAccumulator {
   lastCallIdentity?: string
   outputTokens: number
   partitionComplete: boolean
+  cumulativeBaseline?: number
   previousTotalProcessedTokens?: number
   lastUsageEvent?: object
   reasoningOutputTokens: number
@@ -2138,7 +2179,6 @@ function usageEvent(event: Extract<HarnessEvent, { type: "usage" }>, options: {
   accumulator: ProviderInvocationUsageAccumulator
   model?: string
   provider: ProviderHarness
-  resumed: boolean
   transport?: "gateway"
 }): StreamEvent {
   const partitionedUsage = event.scope === "response"
@@ -2266,16 +2306,24 @@ function usageEvent(event: Extract<HarnessEvent, { type: "usage" }>, options: {
     options.accumulator.cachedInputTokens = calls.reduce((total, call) => total + (typeof call.usage?.details?.cachedInputTokens === "number" ? call.usage.details.cachedInputTokens : 0), 0)
     options.accumulator.reasoningOutputTokens = calls.reduce((total, call) => total + (typeof call.usage?.details?.reasoningOutputTokens === "number" ? call.usage.details.reasoningOutputTokens : 0), 0)
   }
+  if (cumulative !== undefined && cumulative < (options.accumulator.previousTotalProcessedTokens ?? options.accumulator.cumulativeBaseline ?? 0)) {
+    options.accumulator.cumulativeBaseline = 0
+  }
   options.accumulator.previousTotalProcessedTokens = cumulative
   options.accumulator.lastSignature = signature
   options.accumulator.lastResponseIdentity = responseIdentity
   options.accumulator.lastUsageEvent = event
   const accumulatedPartition = partitionedUsage && options.accumulator.observedPartition && options.accumulator.partitionComplete && !options.accumulator.identityAmbiguous
+  const baseline = options.accumulator.cumulativeBaseline
+  const cumulativeTurnTokens = cumulative !== undefined && baseline !== undefined && cumulative >= baseline ? cumulative - baseline : undefined
   const totalTokens = accumulatedPartition
     ? options.accumulator.inputTokens + options.accumulator.outputTokens
     : partitionedUsage && options.accumulator.observedPartition
       ? undefined
-      : partitionTotal ?? usedTokens ?? (options.resumed ? undefined : cumulative)
+      : partitionTotal ?? usedTokens ?? cumulativeTurnTokens
+  if (baseline === undefined && cumulative !== undefined && totalTokens !== undefined && cumulative >= totalTokens) {
+    options.accumulator.cumulativeBaseline = cumulative - totalTokens
+  }
   const includePartition = partitionedUsage ? accumulatedPartition : partitionTotal !== undefined
   const normalizedInputTokens = partitionedUsage ? options.accumulator.inputTokens : inputTokens
   const normalizedOutputTokens = partitionedUsage ? options.accumulator.outputTokens : outputTokens
@@ -2345,7 +2393,6 @@ function providerEvent(event: HarnessEvent, tools: AgentToolSet | undefined, opt
   accumulator: ProviderInvocationUsageAccumulator
   model?: string
   provider: ProviderHarness
-  resumed: boolean
   transport?: "gateway"
   toolTitles: Map<string, string>
 }): StreamEvent[] {
@@ -2482,7 +2529,8 @@ async function* runProvider<
   const sessionKey = providerSessionKey(context)
   const threadId = context.runtime.run?.threadId || crypto.randomUUID()
   const auxiliary = isAuxiliaryAgentAdapterContext(context)
-  const preservesProviderSession = keepsSession && !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
+  const privateClaudeConfig = options.provider === "claude-code" && Boolean(options.plugins?.length)
+  const preservesProviderSession = keepsSession && !privateClaudeConfig && !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
     || options.credentials === undefined
     || Boolean(options.credentialProfile?.trim()))
   const releaseSessionLock = sessionKey && !auxiliary
@@ -2551,7 +2599,7 @@ async function* runProvider<
   let unregister: (() => void) | undefined
   try {
     const started = await startProviderDriver(state, { auxiliary, capabilityApprovalIds, capabilityApprovals, chatgptExpiry, context, emitToolEvent, emulated, keyAttempt, options, resumeInstructions: memoryResumeState?.instructions, sessionLog, threadId })
-    const { attachmentReport, attachments, gateway, prompt, resumed, session, turnInstructions } = started
+    const { attachmentReport, attachments, gateway, plugins, prompt, promptContext, resumed, session, turnInstructions } = started
     const invocationId = ownedAgentInvocationControlId(context.runtime)
     let activeTurn: Turn | undefined
     let drainingSteering = false
@@ -2566,9 +2614,13 @@ async function* runProvider<
             if (!acceptingSteering || drainingSteering || !activeTurn || !session.capabilities.steer) return "unsupported"
             let finishSteering!: () => void
             const pending = new Promise<void>((resolve) => { finishSteering = resolve })
-            pendingSteering.add(pending)
+            const target = activeTurn
             try {
-              const result = await activeTurn.steer(text)
+              const reviewed = plugins ? await plugins.review(text) : { context: [] }
+              if (target !== activeTurn || !acceptingSteering || drainingSteering || effectiveSignal?.aborted) return "unavailable"
+              if ("denied" in reviewed) return { outcome: "unsupported", reason: reviewed.denied }
+              pendingSteering.add(pending)
+              const result = await target.steer([text, ...reviewed.context].join("\n\n"))
               if (result !== "accepted") return result
               if (!acceptingSteering) return "unavailable"
               const id = crypto.randomUUID()
@@ -2593,14 +2645,19 @@ async function* runProvider<
         get support() { return { respond: true, steer: session.capabilities.steer && activeTurn !== undefined && acceptingSteering && !drainingSteering } },
       })
     }
-    const turn = await waitForProviderOperation(
-      session.start({ attachments, text: turnInstructions ? `${turnInstructions}\n\n${prompt}` : prompt }),
-      effectiveSignal,
-      lateTurn => finalizeDeferredRuntime(state, lateTurn),
-      cleanup => deferRuntimeCleanup(state, cleanup),
-      () => finalizeDeferredRuntime(state),
-    )
-    activeTurn = turn
+    const startTurn = async (input: Parameters<Session["start"]>[0]) => {
+      effectiveSignal?.throwIfAborted()
+      activeTurn = await waitForProviderOperation(
+        session.start(input),
+        effectiveSignal,
+        lateTurn => finalizeDeferredRuntime(state, lateTurn),
+        cleanup => deferRuntimeCleanup(state, cleanup),
+        () => finalizeDeferredRuntime(state),
+      )
+      return activeTurn
+    }
+    let turn = await startTurn({ attachments, text: [turnInstructions, prompt, ...promptContext].filter(Boolean).join("\n\n") })
+    plugins?.confirmStartup?.()
     let rejectAbort: ((reason: unknown) => void) | undefined
     const aborted = new Promise<never>((_resolve, reject) => {
       rejectAbort = reject
@@ -2610,7 +2667,11 @@ async function* runProvider<
       rejectAbort?.(effectiveSignal?.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError"))
     }
     const toolTitles = new Map<string, string>()
-    const usageAccumulator: ProviderInvocationUsageAccumulator = {
+    const pendingAnswer: StreamEvent[] = []
+    const completedUsage: AgentUsageRecord[] = []
+    let turnUsage: AgentUsageRecord | undefined
+    const newAccumulator = (cumulativeBaseline: number | undefined): ProviderInvocationUsageAccumulator => ({
+      cumulativeBaseline,
       cachedInputTokens: 0,
       cachedInputTokensComplete: true,
       calls: [],
@@ -2620,7 +2681,8 @@ async function* runProvider<
       reasoningOutputTokens: 0,
       reasoningOutputTokensComplete: true,
       observedPartition: false,
-    }
+    })
+    let usageAccumulator = newAccumulator(resumed ? undefined : 0)
     if (effectiveSignal?.aborted) abort()
     else effectiveSignal?.addEventListener("abort", abort, { once: true })
     await Promise.race([traceAgentInputAttachments({
@@ -2631,7 +2693,7 @@ async function* runProvider<
       run: context.runtime.run,
       runtime: context.runtime,
     }, attachmentReport), aborted])
-    const events = turn.events[Symbol.asyncIterator]()
+    let events = turn.events[Symbol.asyncIterator]()
     let nextEvent = events.next()
     for (;;) {
       if (pendingToolEvents.length) {
@@ -2664,14 +2726,40 @@ async function* runProvider<
         accumulator: usageAccumulator,
         model: options.model,
         provider: options.provider,
-        resumed,
         transport: gateway ? "gateway" : undefined,
         toolTitles,
       }).map(event => event.type === "usage" && gateway?.keyLabel
         ? { ...event, usageRecord: { ...event.usageRecord, credentialSource: { label: gateway.keyLabel, source: "explicit" } } }
         : event)
-      if (!auxiliary) for (const event of normalized) {
-        if (event.type === "usage") rememberProviderUsage(context.context, event.usageRecord)
+      if (completedUsage.some(record => record.usage) && current.value.type === "terminal" && !turnUsage && !normalized.some(event => event.type === "usage")) {
+        normalized.unshift({ type: "usage", usageRecord: { model: options.model, provider: options.provider } })
+      }
+      for (const event of normalized) {
+        if (event.type !== "usage") continue
+        turnUsage = event.usageRecord
+        if (completedUsage.length) {
+          const records = [...completedUsage, turnUsage]
+          const combined = combineCallRecords(records, sumCallUsage(records.map(record => record.usage)))!
+          if (!combined.usage) continue
+          const details = { ...combined.usage.details }
+          const complete = records.every(record => record.usage?.inputTokens !== undefined && record.usage.outputTokens !== undefined)
+          for (const key of ["cachedInputTokens", "reasoningOutputTokens"]) {
+            if (!complete || records.some(record => typeof record.usage?.details?.[key] !== "number")) delete details[key]
+          }
+          for (const group of ["inputTokenDetails", "outputTokenDetails"] as const) {
+            if (!combined.usage[group]) continue
+            const counts = { ...combined.usage[group] }
+            combined.usage[group] = counts
+            for (const key of Object.keys(counts)) {
+              if (records.some(record => record.usage?.[group]?.[key] === undefined)) delete counts[key]
+            }
+          }
+          if (!complete || records.some(record => record.usage?.totalTokens === undefined || record.usage.details?.usageStatus === "partial")) details.usageStatus = "partial"
+          if (records.some(record => record.usage?.details?.hasSubagents)) details.hasSubagents = true
+          const usage = complete ? combined.usage : { totalTokens: combined.usage.totalTokens }
+          event.usageRecord = { ...combined, usage: { ...usage, details } }
+        }
+        if (!auxiliary) rememberProviderUsage(context.context, event.usageRecord)
       }
       const failure = normalized.find(event => event.type === "error" && !event.recoverable)
       if (failure?.type === "error") {
@@ -2700,7 +2788,6 @@ async function* runProvider<
       }
       while (pendingToolEvents.length) yield pendingToolEvents.shift()!
       if (current.value.type === "terminal" && !state.caught) {
-        state.completed = true
         state.pendingResumeCursor = session.cursor
         drainingSteering = true
         let timeout: ReturnType<typeof setTimeout> | undefined
@@ -2721,13 +2808,47 @@ async function* runProvider<
         while (pendingToolEvents.length) yield pendingToolEvents.shift()!
       }
       if (chatgptExpiry && state.caught) throw state.caught
-      for (const event of normalized) yield event
+      const continuation = current.value.type === "terminal" && current.value.outcome === "completed" && !state.caught ? await plugins?.stop() : undefined
+      if (current.value.type === "terminal") {
+        effectiveSignal?.throwIfAborted()
+        state.completed = !continuation && !state.caught
+        if (state.completed) yield* pendingAnswer
+        pendingAnswer.length = 0
+      }
+      for (const event of normalized) {
+        if (started.hasStop && event.type === "text-delta" && event.phase !== "commentary") {
+          if (!pendingAnswer.length) yield { type: "text-delta", text: "" }
+          pendingAnswer.push(event)
+        }
+        else if (!continuation || event.type !== "finish") yield event
+      }
       if (state.caught) throw state.caught
-      if (current.value.type === "terminal") break
+      if (continuation) {
+        completedUsage.push(turnUsage ?? { model: options.model, provider: options.provider })
+        const baseline = usageAccumulator.cumulativeBaseline
+        const measured = turnUsage?.usage?.totalTokens
+        const snapshot = usageAccumulator.previousTotalProcessedTokens
+        const nextBaseline = baseline !== undefined && measured !== undefined
+          ? Math.max(snapshot ?? 0, baseline + measured)
+          : snapshot
+        usageAccumulator = newAccumulator(nextBaseline)
+        turnUsage = undefined
+        state.completed = false
+        await events.return?.()
+        turn = await startTurn({ text: continuation.join("\n\n") })
+        events = turn.events[Symbol.asyncIterator]()
+        acceptingSteering = true
+        drainingSteering = false
+      }
+      else if (current.value.type === "terminal") break
       nextEvent = events.next()
     }
   }
   catch (error) {
+    if (pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED.is(error)) {
+      state.caught = error
+      throw error
+    }
     const launchFailure = await providerLaunchFailure(
       state.providerLaunchDiagnosticPath,
       state.providerRuntimeEnvironment,
@@ -3011,8 +3132,36 @@ async function startProviderDriver<
       : {}),
   })
   if (options.provider === "antigravity" && options.launch === undefined) preserveAntigravityInstallPath(state.providerRuntimeEnvironment)
+  let claudePluginArgs: string | undefined
+  if (options.provider === "claude-code" && options.plugins?.length) {
+    if (!temporaryRoot) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "the Agent runs Claude Code in a Sandbox." })
+    if (providerEnvironmentOverrides?.CLAUDE_CONFIG_DIR !== undefined) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "driver.env sets CLAUDE_CONFIG_DIR." })
+    const loaded = getLoadedPlugins(context.context)
+    const plugins = auxiliary ? [] : options.plugins.map((key) => {
+      const plugin = loaded.find(candidate => candidate.key === key)
+      if (!plugin) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNKNOWN({ driver: "claudeCodeDriver", plugin: key })
+      return plugin
+    })
+    const callerArgs = options.providerSettings?.launchArgs
+    const staged = await stageClaudePlugins(plugins, join(temporaryRoot.root, "claude-plugins"), claudePluginLaunchTokens(callerArgs, options.launch), state.providerRuntimeEnvironment.CLAUDE_CODE_PLUGIN_DIRS)
+    state.providerRuntimeEnvironment.CLAUDE_CONFIG_DIR = staged.configDir
+    claudePluginArgs = staged.launchArgs
+  }
   if (emulatedCodexHome) state.providerRuntimeEnvironment.CODEX_HOME = emulatedCodexHome
-  const providerAgentTools = withAgentToolExecutionBudget(context.tools ?? {}, context.executionBudget)
+  const hooks = auxiliary ? undefined : getPluginHooks(context.context)
+  const plugins = hooks && openPluginHookTurn(hooks, {
+    nativePlugins: options.plugins,
+    cwd: state.providerCwd,
+    newSession: !context.messages.some(message => message.role === "assistant"),
+    sessionId: pluginHookSessionId(context),
+    signal: effectiveSignal,
+  })
+  const providerAgentTools = withPluginToolHooks(
+    withAgentToolExecutionBudget(context.tools ?? {}, context.executionBudget),
+    plugins,
+    effectiveSignal,
+    (output, added) => [toolText(output), ...added].join("\n\n"),
+  )
   const toolNames = Object.keys(providerAgentTools)
   const nativeUnattendedTools = options.provider === "codex" && options.permissions === "allow-edits-unattended" && toolNames.length > 0
   if (nativeUnattendedTools) {
@@ -3264,6 +3413,7 @@ async function startProviderDriver<
   const combinedLaunchArgs = [
     overrideLaunchArgs ?? options.providerSettings?.launchArgs,
     ...(claudePromptFile ? [`--append-system-prompt-file ${JSON.stringify(claudePromptFile)}`] : []),
+    claudePluginArgs,
     ...(providerSkillDirectory && providerHarnessProfile(options.provider).skills?.extra.kind === "added-directory" ? [`--add-dir ${JSON.stringify(providerSkillDirectory)}`] : []),
     composeEnvironmentLaunchArgs ? environmentLaunchArgs : undefined,
     generatedLaunchArgs,
@@ -3283,7 +3433,7 @@ async function startProviderDriver<
         ...(state.toolServer ? [`-c 'mcp_servers.vitehub-invocation.url=${JSON.stringify(state.toolServer.mcp.endpoint)}'`] : []),
         '-c \'mcp_servers.vitehub-invocation.bearer_token_env_var="VITEHUB_MCP_BEARER_TOKEN"\'',
         '-c \'shell_environment_policy.set.VITEHUB_MCP_BEARER_TOKEN=""\'',
-        `-c '${(`mcp_servers.vitehub-invocation.tools={${toolNames.map(name => `${JSON.stringify(name)}={approval_mode="approve"}`).join(",")}}`).replaceAll("'", "'\\''")}'`,
+        `-c ${shellQuote(`mcp_servers.vitehub-invocation.tools={${toolNames.map(name => `${JSON.stringify(name)}={approval_mode="approve"}`).join(",")}}`)}`,
       ]
       : []),
     ...(options.provider === "codex" && (options.launch !== undefined || capabilityEnvironment?.PATH || toolchainPath.length || providerEnvironmentOverrides?.PATH)
@@ -3291,7 +3441,25 @@ async function startProviderDriver<
       : []),
     ...(state.codexCredentialHome ? ['-c "cli_auth_credentials_store=\\"file\\""'] : []),
   ].filter(Boolean).join(" ") || undefined
-  const launchArgs = isolated ? withCodexIsolation(combinedLaunchArgs) : combinedLaunchArgs
+  const nativePlugins = isolated && !auxiliary && options.plugins?.length ? options.plugins : undefined
+  const launchArgs = isolated ? withCodexIsolation(combinedLaunchArgs, { plugins: Boolean(nativePlugins) }) : combinedLaunchArgs
+  if (nativePlugins) {
+    if (!isolatedCodexHome || !temporaryRoot || emulatedCodexHome || gateway?.chatgpt || typeof providerCommand !== "string") throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
+    const loaded = new Map(getLoadedPlugins(context.context).map(plugin => [plugin.key, plugin]))
+    await installCodexPlugins({
+      codex: driverCommand({ binaryPath: providerExecutable, commandPath: options.providerSettings?.commandPath }) ?? providerCommand,
+      cwd: state.providerCwd,
+      env: state.providerRuntimeEnvironment,
+      home: isolatedCodexHome,
+      signal: effectiveSignal,
+      stage: join(temporaryRoot.root, "codex-plugins"),
+      plugins: nativePlugins.map((key) => {
+        const plugin = loaded.get(key)
+        if (!plugin) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_NOT_LOADED({ plugin: key })
+        return plugin
+      }),
+    })
+  }
   if (options.provider === "claude-code"
     && materializeInstructions
     && typeof options.providerSettings?.launchArgs === "string"
@@ -3304,6 +3472,7 @@ async function startProviderDriver<
   const settings = Object.fromEntries(Object.entries({
     ...options.providerSettings,
     binaryPath: providerLauncher || providerExecutable,
+    ...(claudePluginArgs ? { homePath: state.providerRuntimeEnvironment.CLAUDE_CONFIG_DIR } : {}),
     ...(isolatedCodexHome ? { homePath: isolatedCodexHome } : {}),
     ...(state.codexCredentialHome ? { homePath: state.codexCredentialHome.homePath } : {}),
     ...(chatgptHome ? { homePath: chatgptHome } : {}),
@@ -3404,11 +3573,13 @@ async function startProviderDriver<
   const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? `Inspect the attached ${attachments.some(item => item.type === "file") ? "file" : "image"}.` : undefined)
   if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or attachment." })
   effectiveSignal?.throwIfAborted()
+  const promptContext = await plugins?.submit(providerSubmittedPrompt(context.messages, context.prompt, replayAttachments, resumed), resumed) ?? []
+  effectiveSignal?.throwIfAborted()
   if (state.sessionStore && session.cursor !== undefined && context.runtime.run?.messageId) {
     await state.sessionStore.begin({ cursor: session.cursor, instructions: state.developerInstructionsDigest }, context.runtime.run.messageId)
     state.sessionBegun = true
   }
-  return { attachmentReport, attachments, gateway, prompt, resumed, session, turnInstructions }
+  return { attachmentReport, attachments, gateway, hasStop: hooks?.hasStop?.(options.plugins), plugins, prompt, promptContext, resumed, session, turnInstructions }
 }
 
 function shellArgTokens(input: string): string[] {

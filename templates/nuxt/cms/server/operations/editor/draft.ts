@@ -6,7 +6,8 @@ export default defineOperation({
   section: "content",
   kind: "write",
   input: z.object({ id: z.string().min(1), title: z.string().trim().min(1) }),
-  cli: { namespace: "editor", positional: ["id", "title"], format: result => `${result}\n` },
+  output: z.string(),
+  cli: { positional: ["id", "title"], format: result => `${result}\n` },
   report: result => result,
   exclude: { mcp: "The headline Agent runs only from the local CLI on a development server." },
   async run({ id, title }, { app: { development, surface, access } }) {

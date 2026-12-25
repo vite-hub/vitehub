@@ -114,3 +114,19 @@ export function readComponentDocument(kind: "mcp" | "hooks", field: string, inpu
   if (!isPlainRecord(members)) return fail("invalid", `Expected "${field}" to be an object.`, [field])
   return { version, members }
 }
+
+export function optionalSkillFieldProblem(frontmatter: Record<string, unknown>): string | undefined {
+  const { compatibility, metadata } = frontmatter
+  if (compatibility !== undefined && (typeof compatibility !== "string" || !compatibility.trim() || compatibility.length > 500)) {
+    return "`compatibility` must be a non-empty string of at most 500 characters."
+  }
+  if (metadata !== undefined && (metadata === null || typeof metadata !== "object" || Array.isArray(metadata) || Object.values(metadata).some(value => typeof value !== "string"))) {
+    return "`metadata` must map string keys to string values."
+  }
+  for (const field of ["license", "allowed-tools"]) {
+    if (frontmatter[field] !== undefined && typeof frontmatter[field] !== "string") {
+      return `\`${field}\` must be a string.`
+    }
+  }
+  return undefined
+}

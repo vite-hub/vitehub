@@ -52,7 +52,9 @@ export async function openProviderSessionStore(
     ...providerSessionCursorRecord("running", state, provider),
     retryMessageId: `${messageId}${interruptedChatRetrySuffix}`,
   })
+  let consumed: { previous: unknown, replacement: unknown } | undefined
   const consume = async (messageId?: string): Promise<ProviderResumeState | undefined> => {
+    consumed = undefined
     if (invalidatedSessions.has(sessionKey)) {
       await invalidate()
       return undefined
@@ -60,12 +62,17 @@ export async function openProviderSessionStore(
     let state: ProviderResumeState | undefined
     await store.take(sessionKey, storedCursor => {
       const record = isProviderSessionCursorRecord(storedCursor) ? storedCursor : undefined
-      if (record?.[providerSessionCursorRecordKey] === "invalidated" || (record?.provider !== undefined && record.provider !== provider)) return undefined
+      if (record?.[providerSessionCursorRecordKey] === "invalidated") return undefined
+      if (record?.provider !== undefined && record.provider !== provider) {
+        consumed = { previous: storedCursor, replacement: undefined }
+        return undefined
+      }
       if (record?.[providerSessionCursorRecordKey] === "running" && (!messageId || record.retryMessageId !== messageId)) return record
       const cursor = providerNativeThreadId(storedCursor)
       if (cursor === undefined) return undefined
       state = { cursor, ...(typeof record?.instructions === "string" ? { instructions: record.instructions } : {}) }
-      return messageId ? running(state, messageId) : undefined
+      consumed = { previous: storedCursor, replacement: messageId ? running(state, messageId) : undefined }
+      return consumed.replacement
     })
     return state
   }
@@ -78,6 +85,12 @@ export async function openProviderSessionStore(
       invalidatedSessions.delete(sessionKey)
     },
     consume,
+    async restore() {
+      if (!consumed) return
+      const { previous, replacement } = consumed
+      await store.take(sessionKey, current => JSON.stringify(current) === JSON.stringify(replacement) ? previous : current)
+      consumed = undefined
+    },
     invalidate,
   }
 }

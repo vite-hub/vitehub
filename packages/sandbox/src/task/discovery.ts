@@ -1,5 +1,4 @@
 import {
-  createSuffixDefinitionSource,
   discoverDefinitions,
   listMatchingFiles,
   mergeDefinitions,
@@ -9,6 +8,7 @@ import {
   resolveDefinitionScanRoots,
   sortDefinitions,
 } from '@vite-hub/internal/definition-catalog'
+import { createModuleSuffixDefinitionSource } from '@vite-hub/internal/build/suffix-definitions'
 import { existsSync } from 'node:fs'
 import { dirname, relative, resolve } from 'pathe'
 import type { ScannedDefinition } from './internal/shared/feature-definitions'
@@ -125,7 +125,7 @@ export function discoverSandboxTaskDefinitions(options:
   return mergeDefinitions(
     'Sandbox Task',
     discoverDefinitions('Sandbox Task', [
-      createSuffixDefinitionSource('vite-suffix', roots, sandboxTaskSuffixPattern, normalizeSuffixSandboxTaskName, {
+      createModuleSuffixDefinitionSource('vite-suffix', roots, sandboxTaskSuffixPattern, normalizeSuffixSandboxTaskName, {
         createDefinition: createDiscoveredSandboxTaskDefinition('vite-suffix', 'definition'),
       }),
     ]),

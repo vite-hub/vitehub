@@ -11,7 +11,16 @@ const props = defineProps<{
 const primitiveIcon = computed(() => resolveConsolePrimitiveIconName(props.icon));
 const primitiveBody = computed(() => primitiveIcon.value ? consolePrimitiveIconBody(primitiveIcon.value) : undefined);
 const logo = computed(() => /^data:image\/svg\+xml,[\w%.!~*'()-]+$/.test(props.icon) ? props.icon : undefined);
-const mask = computed(() => logo.value && /currentcolor/i.test(logo.value) ? `url("${logo.value}")` : undefined);
+const mask = computed(() => logo.value && usesCurrentColor(logo.value) ? `url("${logo.value}")` : undefined);
+
+function usesCurrentColor(url: string) {
+  try {
+    const svg = decodeURIComponent(url).replace(/<!--[\s\S]*?-->/g, "");
+    return /(?:^|[\s;{"'])(?:fill|stroke|stop-color|flood-color|lighting-color)\s*(?:=\s*["']|:)\s*currentcolor\b/i.test(svg);
+  } catch {
+    return false;
+  }
+}
 </script>
 
 <template>

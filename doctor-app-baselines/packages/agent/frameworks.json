@@ -1,0 +1,38 @@
+{
+  "version": 3,
+  "fingerprintScheme": 6,
+  "doctorVersion": "0.9.4",
+  "projectRoot": "../../../packages/agent/frameworks",
+  "diagnostics": [
+    {
+      "code": "VUE0011",
+      "ruleId": "vue/ssr/no-browser-api-in-setup",
+      "file": "auth-react.tsx",
+      "fingerprint": "4cc9fe43988c3d9c9433fa1adc7a4669e85b94dd82f815f09b55ad64865fcbde"
+    },
+    {
+      "code": "VUE0011",
+      "ruleId": "vue/ssr/no-browser-api-in-setup",
+      "file": "auth-svelte.ts",
+      "fingerprint": "aae57ece3d563a8cb0ca785fd128b83b6bba64730d500a7db3a3ee88af25e64d"
+    },
+    {
+      "code": "VUE0011",
+      "ruleId": "vue/ssr/no-browser-api-in-setup",
+      "file": "auth-vue.ts",
+      "fingerprint": "44e06262e32a56f4759205c64ef0fe1d8a393f15e7ff03324462086faee6b6d1"
+    },
+    {
+      "code": "VUE0011",
+      "ruleId": "vue/ssr/no-browser-api-in-setup",
+      "file": "react.tsx",
+      "fingerprint": "b5715685d5b15da02620906f695ef05382f842b6abb2d831e13998bec959060d"
+    },
+    {
+      "code": "VUE0011",
+      "ruleId": "vue/ssr/no-browser-api-in-setup",
+      "file": "svelte.svelte.ts",
+      "fingerprint": "fdd8fa1ce22913652e98e66a5c147847989d2445a4f2fa6783d47813c208b6d7"
+    }
+  ]
+}

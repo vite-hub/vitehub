@@ -140,7 +140,7 @@ const inspectionSchema = v.object({
   chatgpt: v.optional(v.object({ clientId: v.optional(v.string()), hostId: v.string(), plan: v.picklist(["enabled", "disabled"]) })),
   account: v.optional(v.looseObject({ email: v.optional(v.string()), handle: v.optional(v.string()), id: v.string() })),
   actions: v.array(v.looseObject({ highRisk: v.boolean(), id: v.string(), method: v.string(), write: v.boolean() })),
-  credential: v.picklist(["api-key", "app-password", "oauth2", "chatgpt"]),
+  credential: v.picklist(["api-key", "app-password", "federated", "oauth2", "chatgpt"]),
   keySource: v.optional(v.picklist(["fallback", "stored"])),
   keyError: v.optional(v.string()),
   name: v.string(),
@@ -226,6 +226,7 @@ function describeConnection(connection: ConnectionInspection): string {
     `${connection.name}  ${connection.provider}  ${connection.status}${connection.account?.email ? `  ${connection.account.email}` : ""}${connection.account?.handle ? `  @${connection.account.handle}  ${connection.account.id}` : ""}`,
   ]
   if (connection.chatgpt) lines.push(`  plan: ${connection.chatgpt.plan}`, `  expires: ${connection.expiresAt?.toISOString() ?? "none"}`, `  host: ${connection.chatgpt.hostId}`, `  client: ${connection.chatgpt.clientId ?? "not registered"}`)
+  if (connection.credential === "federated") lines.push(`  signed by the host: ${connection.account?.id}`)
   if (connection.keySource === "fallback") lines.push(connection.keyError ? `  key: provider fallback failed (${connection.keyError})` : "  key: provider fallback")
   if (connection.scopes.missing.length) lines.push(`  missing scopes: ${connection.scopes.missing.join(" ")}`)
   return lines.join("\n")

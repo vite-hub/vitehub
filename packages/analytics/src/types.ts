@@ -109,6 +109,15 @@ export interface AnalyticsRange {
   until: number
 }
 
+/** The browser that caused an event, for a platform that tells its visitors apart itself. ViteHub does not store it. */
+export interface AnalyticsClient {
+  /** The network address, when the host tells it. */
+  address: string | undefined
+  userAgent: string
+  /** The host name of the site, such as `shop.example`. */
+  host: string
+}
+
 /**
  * Where events go and come from. A method throws when it fails. A driver without `query` only records events. ViteHub
  * adds the steps without events to the rows of a series.
@@ -116,7 +125,8 @@ export interface AnalyticsRange {
 export interface AnalyticsDriver {
   /** The name in errors and logs, such as `posthog`. */
   name: string
-  write: (events: readonly AnalyticsEvent[]) => Promise<void>
+  /** `client` is there when a request caused the events. */
+  write: (events: readonly AnalyticsEvent[], client?: AnalyticsClient) => Promise<void>
   /** The secret of a UTC day, such as `2026-12-22`, that hashes its visitors. */
   salt: (day: string) => Promise<string>
   query?: (query: ResolvedAnalyticsQuery) => Promise<AnalyticsRow[]>

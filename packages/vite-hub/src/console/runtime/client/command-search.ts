@@ -10,6 +10,8 @@ export interface ConsoleCommand {
   suffix?: string;
   /** An Iconify name, such as `i-lucide-plus`. */
   icon?: string;
+  /** Fallback initial for a Console app without a logo. */
+  letter?: string;
   /** Keys shown at the end of the row, such as `["g", "o"]`. The command list does not bind them. */
   kbds?: string[];
   /** Extra words that find the command, such as `images` for Media. */

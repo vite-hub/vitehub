@@ -16,6 +16,8 @@ Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fre
   manifest   ms from changing the ID of one Rate Limit until .vitehub/rate-limit/manifest.json names it
   rediscover ms from that change until its hot update hooks finish in all Vite environments
   *Cpu       CPU ms of the dev server process for listen, response, and rediscover
+Each child disables the Node compile cache so warmups cannot change the response/listen baseline.
+After startup goes idle, the child collects garbage before timing the route edit.
 The last warmup counts the Definition files read and parsed in each phase. With no warmup, a separate
 process collects counts after the timed runs.
 
@@ -291,6 +293,7 @@ async function child(appRoot) {
   const responseCpuMs = cpuMs()
   const response = counts?.snapshot()
   await waitForStartup(server)
+  await globalThis.gc?.({ type: "major", execution: "async" })
   await new Promise(resolvePromise => setTimeout(resolvePromise, 500))
   const manifestPath = join(appRoot, manifestFile)
   const route = readFileSync(routePath, "utf8")
@@ -314,7 +317,12 @@ async function child(appRoot) {
 function runChild(appRoot, count) {
   return new Promise((resolvePromise, reject) => {
     const started = performance.now()
-    const process_ = fork(import.meta.filename, ["--child", appRoot, ...(count ? ["--count"] : [])], { cwd: appRoot, stdio: ["ignore", "ignore", "inherit", "ipc"] })
+    const process_ = fork(import.meta.filename, ["--child", appRoot, ...(count ? ["--count"] : [])], {
+      cwd: appRoot,
+      env: { ...process.env, NODE_DISABLE_COMPILE_CACHE: "1" },
+      execArgv: [...process.execArgv, "--expose-gc"],
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+    })
     let result
     const timer = setTimeout(() => process_.kill("SIGKILL"), 300_000)
     process_.on("message", (message) => {
@@ -331,19 +339,22 @@ function runChild(appRoot, count) {
 
 /**
  * @template { { counts?: unknown } } T
+ * @param {string[]} roots
  * @param {number} warmup
  * @param {number} repetitions
- * @param {(count: boolean) => Promise<T>} run
+ * @param {(root: string, count: boolean) => Promise<T>} run
  */
-export async function sampleRuns(warmup, repetitions, run) {
-  let counts
+export async function sampleRuns(roots, warmup, repetitions, run) {
+  /** @type {{ root: string, counts: unknown, runs: T[] }[]} */
+  const apps = roots.map(root => ({ root, counts: undefined, runs: [] }))
   for (let index = 0; index < warmup; index++) {
-    const result = await run(index === warmup - 1)
-    counts = result.counts
+    for (const app of apps) app.counts = (await run(app.root, index === warmup - 1)).counts
   }
-  const runs = []
-  for (let index = 0; index < repetitions; index++) runs.push(await run(false))
-  return { counts: counts ?? (await run(true)).counts, runs }
+  for (let index = 0; index < repetitions; index++) {
+    for (const app of apps) app.runs.push(await run(app.root, false))
+  }
+  for (const app of apps) app.counts ??= (await run(app.root, true)).counts
+  return apps
 }
 
 async function main(argv) {
@@ -367,11 +378,13 @@ async function main(argv) {
   const budget = values.budget ? JSON.parse(readFileSync(values.budget, "utf8")) : undefined
   const machine = fingerprint()
   const results = []
-  for (const size of values.sizes.split(",").map(Number)) {
-    const appRoot = join(repoRoot, ".bench/dev-start", `app-${size}`)
-    generateApp(appRoot, size, { configFile: values["config-file"] })
-    await new Promise(resolvePromise => setTimeout(resolvePromise, 2500))
-    const { counts, runs } = await sampleRuns(Number(values.warmup), Number(values.runs), count => runChild(appRoot, count))
+  const sizes = values.sizes.split(",").map(Number)
+  const roots = sizes.map(size => join(repoRoot, ".bench/dev-start", `app-${size}`))
+  for (const [index, root] of roots.entries()) generateApp(root, sizes[index], { configFile: values["config-file"] })
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 2500))
+  const samples = await sampleRuns(roots, Number(values.warmup), Number(values.runs), runChild)
+  for (const [index, { root: appRoot, counts, runs }] of samples.entries()) {
+    const size = sizes[index]
     const result = {
       counts,
       definitions: size,

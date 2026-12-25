@@ -3,6 +3,7 @@ import { expectTypeOf, it } from "vitest"
 import { defineFlags } from "../src/index.ts"
 
 import type { ChoiceFlagName, PublicChoiceFlagName } from "../src/index.ts"
+import type { PublicFlagValues } from "../src/vue.ts"
 
 const definition = defineFlags({
   newEditor: { default: false, public: true, userChoice: true },
@@ -24,4 +25,5 @@ it("lets the browser choose only flags with public and userChoice", () => {
 it("takes any name before the app registers its flags", () => {
   expectTypeOf<ChoiceFlagName>().toEqualTypeOf<string>()
   expectTypeOf<PublicChoiceFlagName>().toEqualTypeOf<string>()
+  expectTypeOf<PublicFlagValues>().toEqualTypeOf<Readonly<Record<string, boolean | string | undefined>>>()
 })

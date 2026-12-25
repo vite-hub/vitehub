@@ -162,6 +162,7 @@ export interface AgentCapabilityRegistries {
   finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
   finishExtensionProviders: ResolvedAgentFinishExtensionProvider[]
   finalOutputRenderers: ResolvedAgentOutputRenderer[]
+  instructions: string[]
   modelExecutionInstrumentation: AgentModelExecutionInstrumentation[]
   outputExtensionProviders: ResolvedAgentOutputExtensionProvider[]
   outputRenderers: ResolvedAgentOutputRenderer[]
@@ -1167,6 +1168,7 @@ export async function resolveAgentCapabilities<
       return reminder ? [reminder] : []
     }),
     finalOutputRenderers: [],
+    instructions: [],
     modelExecutionInstrumentation: [],
     outputExtensionProviders: [],
     outputRenderers: [],
@@ -1392,6 +1394,11 @@ export async function resolveAgentCapabilities<
               })) as ResolvedAgentOutputRenderer
               resolved.providerCount = registries.outputExtensionProviders.length
               registries.outputRenderers.push(resolved)
+            },
+          },
+          instructions: {
+            add(text) {
+              if (text.trim()) registries.instructions.push(text)
             },
           },
           providerTools: {
@@ -1975,4 +1982,16 @@ export function withResponseCleanup(
     url: { configurable: true, enumerable: true, value: response.url },
   })
   return wrapped
+}
+
+export function composeInvocationInstructions(workspace: string | undefined, channel: string | undefined, additions: readonly string[]): {
+  instructions?: string
+  instructionParts?: { template: string, literal: string }
+} {
+  const template = [workspace, channel].filter(value => value !== undefined).join("\n\n")
+  const literal = additions.join("\n\n")
+  return {
+    instructions: [template, literal].filter(Boolean).join("\n\n") || undefined,
+    instructionParts: literal ? { template, literal } : undefined,
+  }
 }

@@ -1,3 +1,4 @@
+import { setPluginHooks } from "../src/internal/plugin-hooks.ts"
 import type { AgentProviderCredentialContext } from "../src/types.ts"
 import { readColocatedAgentSkills } from "../src/vite/colocated-agent-skills.ts"
 import { decodeColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
@@ -1054,9 +1055,13 @@ describe("Provider Agent Driver", () => {
     it("does not run the next Driver after the Invocation timed out", async () => {
       const onFallback = vi.fn()
       const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }], onFallback })
-      runtime("fallback-timeout", [failed()], { beforeEvent: () => new Promise(resolve => setTimeout(resolve, 100)) })
+      const deadline = new AbortController()
+      const timer = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal)
+      onTestFinished(() => timer.mockRestore())
+      runtime("fallback-timeout", [failed()], { beforeEvent: async () => deadline.abort(new DOMException("Timed out", "TimeoutError")) })
       const run = context("fallback-timeout")
-      await expect(collect(await adapter.stream!({ ...run, input: { ...run.input, timeout: 20 } } as never))).rejects.toThrow()
+      await expect(collect(await adapter.stream!({ ...run, input: { ...run.input, timeout: 30_000 } } as never))).rejects.toThrow()
+      expect(timer).toHaveBeenCalledWith(30_000)
       expect(launched()).toEqual(["codex"])
       expect(onFallback).not.toHaveBeenCalled()
     })
@@ -1815,6 +1820,14 @@ describe("Provider Agent Driver", () => {
       vi.unstubAllEnvs()
     })
 
+    it("keeps inherited plugins off when Codex generates a title", async () => {
+      const threadId = "thread-isolated-title"
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+      const auxiliary = markAuxiliaryMessageChannelInstructionContext(context(threadId, { input: { prompt: "name the thread" } }))
+      await createProviderAgentAdapter({ provider: "codex", isolated: true, plugins: ["demo"] }).generate(auxiliary as never)
+      expect(connectHarness.mock.lastCall![0].settings?.launchArgs).toContain(codexConfigArg("features.plugins", "false"))
+    })
+
     it("gives Codex a private Home and turns off the host features", async () => {
       vi.stubEnv("CODEX_HOME", "/var/lib/ambient-codex")
       const { environment, settings, homeMode } = await launchIsolated("thread-isolated-codex-home")
@@ -1984,6 +1997,27 @@ describe("Provider Agent Driver", () => {
 
     expect(resumed.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "durable-cursor" }))
     expect(resumed.start).toHaveBeenCalledWith(expect.objectContaining({ text: "continue" }))
+  })
+
+  it.each(["memory", "durable"])("keeps the %s session across a denied prompt without repeating SessionStart", async (storage) => {
+    const threadId = crypto.randomUUID()
+    const options = { provider: "codex" as const, sessionStorePath: storage === "durable" ? `.vitehub/${threadId}.sqlite` : undefined }
+    const adapter = createProviderAgentAdapter(options)
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], { terminalCursor: "saved" })
+    await adapter.generate(context(threadId) as never)
+
+    const denied = runtime(threadId, [])
+    const request = context(threadId)
+    const run = vi.fn().mockResolvedValue({ result: { decision: "deny", reasons: ["Denied"] }, handlers: [] })
+    setPluginHooks(request.context, { run, close: vi.fn(), report: vi.fn() })
+    await expect(adapter.generate(request as never)).rejects.toMatchObject({ code: "AGENT_PLUGIN_PROMPT_DENIED" })
+    expect(denied.start).not.toHaveBeenCalled()
+    expect(run.mock.calls.map(call => call[0])).toEqual(["UserPromptSubmit"])
+
+    const resumed = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const next = storage === "durable" ? createProviderAgentAdapter(options) : adapter
+    await next.generate(context(threadId) as never)
+    expect(resumed.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "saved" }))
   })
 
   it("consumes a durable cursor before starting each resumed invocation", async () => {
