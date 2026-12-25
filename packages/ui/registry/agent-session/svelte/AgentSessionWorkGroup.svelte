@@ -3,7 +3,7 @@
   import type { HTMLAttributes } from "svelte/elements";
   import type { NoEmits } from "../../core/contract.ts";
   import type { SvelteProps } from "../../core/svelte/props.ts";
-  import type { AgentSessionWorkGroupProps as Props, AgentSessionWorkGroupSlots, AgentSessionWorkKind } from "../types.ts";
+  import type { AgentSessionWorkEntry, AgentSessionWorkGroupProps as Props, AgentSessionWorkGroupSlots, AgentSessionWorkKind } from "../types.ts";
 
   export type AgentSessionWorkGroupProps = SvelteProps<Props, NoEmits, AgentSessionWorkGroupSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children">;
 
@@ -43,16 +43,16 @@
 
   let open = $state(untrack(() => defaultOpen));
   let openRows = $state.raw<ReadonlySet<string>>(new Set());
-  let plainRows = $state.raw<ReadonlySet<string>>(new Set());
+  let plainRows = $state.raw<ReadonlyMap<string, AgentSessionWorkEntry>>(new Map());
   const failed = $derived(failedSteps(entries));
 
   function toggleRow(id: string) {
     openRows = toggled(openRows, id);
-    if (!openRows.has(id)) plainRows = new Set([...plainRows].filter(row => row !== id));
+    if (!openRows.has(id)) plainRows = new Map([...plainRows].filter(([row]) => row !== id));
   }
 
-  const checked = (id: string) => (node: HTMLElement) => {
-    if (!hasRenderedContent(node)) plainRows = new Set(plainRows).add(id);
+  const checked = (snapshot: AgentSessionWorkEntry) => (node: HTMLElement) => {
+    if (!hasRenderedContent(node)) plainRows = new Map(untrack(() => plainRows)).set(snapshot.id, snapshot);
   };
 </script>
 
@@ -83,8 +83,10 @@
             <div data-slot="agent-session-work-line">{@render line()}</div>
           {/if}
           {#if entry.detail && openRows.has(entry.id)}
-            {#if detail && !plainRows.has(entry.id)}
-              <div data-slot="agent-session-work-detail" {@attach checked(entry.id)}>{@render detail({ entry })}</div>
+            <!-- A change to any entry field should retry an empty snippet. -->
+            {@const snapshot = { ...entry }}
+            {#if detail && plainRows.get(entry.id) !== snapshot}
+              <div data-slot="agent-session-work-detail" {@attach checked(snapshot)}>{@render detail({ entry })}</div>
             {:else}
               <pre data-slot="agent-session-work-detail">{entry.detail}</pre>
             {/if}

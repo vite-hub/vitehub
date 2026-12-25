@@ -8,7 +8,7 @@
  * requests of remote hooks. This module uses web APIs only, so it runs on every host, Workers included. It does not
  * load plugins: that is the client side in `vite-hub/agent`.
  */
-import { buildPluginHookInput, isMcpServerUrl, isPluginName, parsePluginHookOutput, parsePluginHooks, parsePluginManifest, pluginHookEvents, pluginSchemaId } from "@vite-hub/internal/agent-plugins/format"
+import { buildPluginHookInput, isMcpServerUrl, isPluginName, parsePluginHookOutputValue, parsePluginHooks, parsePluginManifest, pluginHookEvents, pluginSchemaId } from "@vite-hub/internal/agent-plugins/format"
 import { isPlainRecord } from "@vite-hub/internal/object"
 import { tarEntry, tarGzip } from "@vite-hub/internal/tar"
 import { defineErrors } from "@vite-hub/runtime"
@@ -281,7 +281,7 @@ export function definePlugin(definition: PluginDefinition): Plugin {
     entries.set("assets/icon.png", new Uint8Array(icon))
   }
 
-  const hooks: PluginHooks = Object.fromEntries(Object.entries(hookDefinitions).flatMap(([event, list]) => list ? [[event, Object.freeze([...list])]] : []))
+  const hooks: PluginHooks = Object.fromEntries(Object.entries(hookDefinitions).flatMap(([event, list]) => list ? [[event, [...list]]] : []))
   const route = mcp?.route ?? "/mcp"
   if (mcp) checkRoute(route)
   const handlers = Object.values(hooks).flat()
@@ -295,8 +295,8 @@ export function definePlugin(definition: PluginDefinition): Plugin {
 
   return Object.freeze({
     files: Object.freeze(sortedByPath(entries)),
-    hooks: Object.freeze(hooks),
-    manifest: Object.freeze({ $schema, ...value.manifest }),
+    hooks: frozenJson(hooks),
+    manifest: frozenJson({ $schema, ...value.manifest }),
     mcp: mcp ? Object.freeze({ route }) : undefined,
     name,
     skills: Object.freeze([...skills]),
@@ -304,15 +304,81 @@ export function definePlugin(definition: PluginDefinition): Plugin {
   })
 }
 
+function frozenJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value), (_, field) => Object.freeze(field))
+}
+
 function json(value: unknown): Uint8Array<ArrayBuffer> {
   return encoder.encode(`${JSON.stringify(value, null, 2)}\n`)
 }
 
+const manifestJsonCache = new WeakMap<Plugin, Uint8Array<ArrayBuffer>>()
+const hasRemoteHooksCache = new WeakMap<Plugin, boolean>()
+const executablesCache = new WeakMap<Plugin, ReadonlySet<string>>()
+const remoteRoutesCache = new WeakMap<Plugin, ReadonlyMap<string, ReadonlySet<PluginHookEvent>>>()
+
+function manifestJson(plugin: Plugin): Uint8Array<ArrayBuffer> {
+  let bytes = manifestJsonCache.get(plugin)
+  if (!bytes) {
+    bytes = json(plugin.manifest)
+    manifestJsonCache.set(plugin, bytes)
+  }
+  return bytes
+}
+
+function hasRemoteHooks(plugin: Plugin): boolean {
+  let cached = hasRemoteHooksCache.get(plugin)
+  if (cached === undefined) {
+    cached = Object.values(plugin.hooks).some(handlers => handlers.some(isRemoteHook))
+    hasRemoteHooksCache.set(plugin, cached)
+  }
+  return cached
+}
+
+function pluginExecutables(plugin: Plugin): ReadonlySet<string> {
+  let cached = executablesCache.get(plugin)
+  if (!cached) {
+    cached = new Set(Object.values(plugin.hooks).flat().flatMap(hook => !isRemoteHook(hook) && hook.command.startsWith("./") ? [hook.command.slice(2)] : []))
+    executablesCache.set(plugin, cached)
+  }
+  return cached
+}
+
+function remoteHookRoutes(plugin: Plugin): ReadonlyMap<string, ReadonlySet<PluginHookEvent>> {
+  let cached = remoteRoutesCache.get(plugin)
+  if (!cached) {
+    const routes = new Map<string, Set<PluginHookEvent>>()
+    for (const event of pluginHookEvents) {
+      const list = Object.hasOwn(plugin.hooks, event) ? plugin.hooks[event] : undefined
+      if (!list) continue
+      for (const hook of list) {
+        if (!isRemoteHook(hook)) continue
+        const route = new URL(`https://app.example${remoteRoute(plugin, hook)}`).pathname
+        let set = routes.get(route)
+        if (!set) {
+          set = new Set()
+          routes.set(route, set)
+        }
+        set.add(event)
+      }
+    }
+    cached = routes
+    remoteRoutesCache.set(plugin, cached)
+  }
+  return cached
+}
+
 function packageOrigin(plugin: Plugin, origin: string | undefined): string | undefined {
-  if (!plugin.mcp && !Object.values(plugin.hooks).flat().some(isRemoteHook)) return undefined
+  if (!plugin.mcp && !hasRemoteHooks(plugin)) return undefined
   const parsed = origin === undefined ? undefined : parsePublicOrigin(origin)
   if (!parsed) throw pluginErrors.PLUGIN_ORIGIN_INVALID({ origin: origin === undefined ? "no origin was given" : JSON.stringify(origin) })
   return parsed
+}
+
+function mcpJson(plugin: Plugin, origin: string): Uint8Array<ArrayBuffer> {
+  const url = `${origin}${plugin.mcp!.route}`
+  if (!isMcpServerUrl(url)) throw pluginErrors.PLUGIN_MCP_URL_INSECURE({ url })
+  return json({ $schema: pluginSchemaId("mcp", "1.1.0"), mcpServers: { [plugin.name]: { type: "streamable-http", url } } })
 }
 
 /**
@@ -322,18 +388,24 @@ function packageOrigin(plugin: Plugin, origin: string | undefined): string | und
  */
 export function pluginFiles(plugin: Plugin, options: PluginPackageOptions = {}): Record<string, Uint8Array<ArrayBuffer>> {
   const origin = packageOrigin(plugin, options.origin) ?? ""
-  const files: Record<string, Uint8Array<ArrayBuffer>> = { "plugin.json": json(plugin.manifest) }
+  const files: Record<string, Uint8Array<ArrayBuffer>> = { "plugin.json": manifestJson(plugin).slice() }
   if (Object.keys(plugin.hooks).length > 0) files["hooks.json"] = json(hooksDocument(plugin, origin))
-  if (plugin.mcp) {
-    const url = `${origin}${plugin.mcp.route}`
-    if (!isMcpServerUrl(url)) throw pluginErrors.PLUGIN_MCP_URL_INSECURE({ url })
-    files["mcp.json"] = json({ $schema: pluginSchemaId("mcp", "1.1.0"), mcpServers: { [plugin.name]: { type: "streamable-http", url } } })
-  }
+  if (plugin.mcp) files["mcp.json"] = mcpJson(plugin, origin)
   return { ...files, ...plugin.files }
 }
 
-const archives = new WeakMap<Plugin, { origin: string | undefined, archive: Promise<Uint8Array<ArrayBuffer>> }>()
-const digests = new WeakMap<Uint8Array, Promise<string>>()
+const archives = new WeakMap<Plugin, { origin: string | undefined, snapshot: Plugin["files"], archive: Promise<Uint8Array<ArrayBuffer>> }>()
+
+function matchesFiles(files: Plugin["files"], snapshot: Plugin["files"]): boolean {
+  for (const [path, bytes] of Object.entries(snapshot)) {
+    const current = files[path]!
+    if (bytes.length !== current.length) return false
+    for (let i = 0; i < bytes.length; i++) {
+      if (bytes[i] !== current[i]) return false
+    }
+  }
+  return true
+}
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
@@ -345,22 +417,29 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
  * encoder can vary across runtimes, so persist these bytes with any digest that you store.
  */
 export function pluginArchive(plugin: Plugin, options: PluginPackageOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
+  return cachedArchive(plugin, options).then(bytes => bytes.slice())
+}
+
+function cachedArchive(plugin: Plugin, options: PluginPackageOptions): Promise<Uint8Array<ArrayBuffer>> {
   const origin = packageOrigin(plugin, options.origin)
   const cached = archives.get(plugin)
-  if (cached && cached.origin === origin) return cached.archive
-  const executables = new Set(Object.values(plugin.hooks).flat().flatMap(hook => !isRemoteHook(hook) && hook.command.startsWith("./") ? [hook.command.slice(2)] : []))
-  const archive = tarGzip(Object.entries(pluginFiles(plugin, options)).flatMap(([path, bytes]) => tarEntry(path, bytes, executables.has(path) ? 0o755 : 0o644) ?? []))
-  archives.set(plugin, { origin, archive })
+  if (cached && cached.origin === origin && matchesFiles(plugin.files, cached.snapshot)) return cached.archive
+  const files = pluginFiles(plugin, options)
+  const snapshot: Record<string, Uint8Array<ArrayBuffer>> = Object.create(null)
+  for (const path of Object.keys(plugin.files)) {
+    snapshot[path] = new Uint8Array(plugin.files[path]!)
+    files[path] = snapshot[path]
+  }
+  const executables = pluginExecutables(plugin)
+  const archive = tarGzip(Object.entries(files).flatMap(([path, bytes]) => tarEntry(path, bytes, executables.has(path) ? 0o755 : 0o644) ?? []))
+  archives.set(plugin, { origin, snapshot, archive })
   archive.catch(() => archives.get(plugin)?.archive === archive && archives.delete(plugin))
   return archive
 }
 
 /** `sha256:<hex>` of {@link pluginArchive}: the digest that `index.json` of {@link servePlugin} lists. */
 export async function pluginDigest(plugin: Plugin, options: PluginPackageOptions = {}): Promise<string> {
-  const archive = await pluginArchive(plugin, options)
-  let digest = digests.get(archive)
-  if (!digest) digests.set(archive, digest = sha256(archive))
-  return digest
+  return await sha256(await cachedArchive(plugin, options))
 }
 
 /** Options of {@link servePlugin}. */
@@ -415,19 +494,31 @@ export async function servePlugin(request: Request, plugin: Plugin, options: Ser
   let body: Uint8Array<ArrayBuffer>
   let type: string
   if (path === "index.json") {
-    body = encoder.encode(`${JSON.stringify({ name: plugin.name, version: plugin.version, digest: await pluginDigest(plugin, packageOptions) }, null, 2)}\n`)
+    const archive = await cachedArchive(plugin, packageOptions)
+    body = encoder.encode(`${JSON.stringify({ name: plugin.name, version: plugin.version, digest: await sha256(archive) }, null, 2)}\n`)
     type = "application/json"
   }
   else if (path === `${plugin.name}.tar.gz`) {
-    body = await pluginArchive(plugin, packageOptions)
+    body = await cachedArchive(plugin, packageOptions)
     type = "application/gzip"
   }
   else if (path.startsWith(`${plugin.name}/`)) {
-    const files = pluginFiles(plugin, packageOptions)
-    const key = path.slice(plugin.name.length + 1)
-    const file = Object.hasOwn(files, key) ? files[key] : undefined
-    if (!file) return notFound()
-    body = file
+    const file = path.slice(plugin.name.length + 1)
+    if (file === "plugin.json") {
+      body = manifestJson(plugin)
+    }
+    else if (file === "hooks.json" && Object.keys(plugin.hooks).length > 0) {
+      body = json(hooksDocument(plugin, packageOrigin(plugin, url.origin) ?? ""))
+    }
+    else if (file === "mcp.json" && plugin.mcp) {
+      body = mcpJson(plugin, packageOrigin(plugin, url.origin) ?? "")
+    }
+    else if (Object.hasOwn(plugin.files, file)) {
+      body = new Uint8Array(plugin.files[file]!)
+    }
+    else {
+      return notFound()
+    }
     type = contentType(path)
   }
   else {
@@ -522,25 +613,25 @@ function hookProblem(status: 400 | 404 | 500, message: string): Response {
  */
 export async function handlePluginHook(request: Request, plugin: Plugin, handlers: PluginHookHandlers): Promise<Response | undefined> {
   const { pathname } = new URL(request.url)
-  const events = pluginHookEvents.filter(event => plugin.hooks[event]?.some(hook => isRemoteHook(hook) && new URL(`https://app.example${remoteRoute(plugin, hook)}`).pathname === pathname))
-  if (events.length === 0) return undefined
+  const events = remoteHookRoutes(plugin).get(pathname)
+  if (!events || events.size === 0) return undefined
   if (request.method !== "POST") return new Response(null, { headers: { allow: "POST" }, status: 405 })
 
   const body: unknown = await request.json().catch(() => undefined)
   if (!isPlainRecord(body)) return hookProblem(400, "Expected one JSON object.")
   const event = pluginHookEvents.find(name => name === body.hook_event_name)
   if (!event) return hookProblem(400, `Unknown hook event ${JSON.stringify(body.hook_event_name)}.`)
-  if (!events.includes(event)) return hookProblem(404, `The plugin has no remote ${event} hook at ${pathname}.`)
+  if (!events.has(event)) return hookProblem(404, `The plugin has no remote ${event} hook at ${pathname}.`)
   // SAFETY: buildPluginHookInput checks the fields against the input schema of the event.
   const input = buildPluginHookInput(event, pick(body, inputFields[event]) as never)
   if (!input.value) return hookProblem(400, input.reports.map(report => `${report.path.join(".") || "input"}: ${report.message}`).join(" "))
 
   // SAFETY: the handler of `event` takes the input of `event`, which buildPluginHookInput checked.
   const handler = handlers[event] as ((input: unknown, request: Request) => MaybePromise<unknown>) | undefined
-  const result = await handler?.(input.value, request)
+  const result = await handler?.call(handlers, input.value, request)
   if (result === undefined) return new Response(null, { status: 204 })
   for (const fields of outputForms[event]) {
-    const output = parsePluginHookOutput(event, JSON.stringify(isPlainRecord(result) ? pick(result, fields) : result))
+    const output = parsePluginHookOutputValue(event, isPlainRecord(result) ? pick(result, fields) : result)
     if (output.kind === "output") return Response.json(output.output)
   }
   return hookProblem(500, `The ${event} handler of the plugin returned an invalid response.`)

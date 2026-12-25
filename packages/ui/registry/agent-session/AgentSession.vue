@@ -3,7 +3,7 @@ import "../core/vitehub.css";
 import "./agent-session.css";
 import { Bot, Maximize2, Minimize2, PanelRight, SquareMenu } from "@lucide/vue";
 import { Workbench, type WorkbenchExposed } from "../workbench/index.ts";
-import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch, type Component, type PropType } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch, type Component } from "vue";
 import AgentSessionTitle from "./AgentSessionTitle.vue";
 import { createDetailsCard, detailsFitInline, popoverOpened, surfaceForShortcut } from "./core.ts";
 import { readLayout, writeLayout } from "./layout.ts";
@@ -11,21 +11,12 @@ import { agentSessionProviderLabel, providerLogo } from "./providers.ts";
 import type { AgentSessionEmits, AgentSessionExposed, AgentSessionProps, AgentSessionSlots } from "./types.ts";
 
 defineOptions({ name: "AgentSession", inheritAttrs: false });
-const { title, subtitle, provider, surfaces, storageKey, surface, defaultSurface, panelOpen: panelOpenProp, defaultPanelOpen, maximized: maximizedProp, defaultMaximized, defaultDetailsClosed, defaultWidth } = defineProps({
-  title: { type: String, required: true },
-  subtitle: String,
-  provider: String,
-  surfaces: { type: Array as PropType<AgentSessionProps<Component>["surfaces"]>, default: () => [] },
-  storageKey: String,
-  surface: { type: [String, null] as PropType<AgentSessionProps<Component>["surface"]> },
-  defaultSurface: { type: [String, null] as PropType<AgentSessionProps<Component>["defaultSurface"]>, default: null },
-  panelOpen: { type: Boolean, default: undefined },
-  defaultPanelOpen: { type: Boolean, default: false },
-  maximized: { type: Boolean, default: undefined },
-  defaultMaximized: { type: Boolean, default: false },
-  defaultDetailsClosed: { type: Boolean, default: false },
-  defaultWidth: { type: Number, default: 560 },
-});
+const {
+  title, subtitle, provider, surfaces = [], storageKey, surface, defaultSurface = null,
+  panelOpen: panelOpenProp = undefined, defaultPanelOpen = false,
+  maximized: maximizedProp = undefined, defaultMaximized = false,
+  defaultDetailsClosed = false, defaultWidth = 560,
+} = defineProps<AgentSessionProps<Component>>();
 const emit = defineEmits<AgentSessionEmits>();
 defineSlots<AgentSessionSlots<Component>>();
 

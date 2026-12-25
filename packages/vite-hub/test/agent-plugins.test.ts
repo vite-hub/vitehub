@@ -91,10 +91,27 @@ describe("pluginFiles", () => {
 })
 
 describe("pluginArchive and pluginDigest", () => {
-  it("shares one archive across request origins", async () => {
+  it("isolates callers from changes to shared archive bytes", async () => {
     const first = pluginArchive(plugin, { origin: "https://one.example.com" })
     const second = pluginArchive(plugin, { origin: "https://two.example.com" })
-    expect(await first).toBe(await second)
+    const expected = (await second).slice()
+    const bytes = await first
+    bytes.fill(0)
+    expect(await second).toEqual(expected)
+    expect(await pluginArchive(plugin)).toEqual(expected)
+    expect(await pluginDigest(plugin)).toBe(sha256(expected))
+  })
+
+  it("snapshots nested manifest and command inputs before caching", () => {
+    const keywords = ["tools"]
+    const command = { command: "node", args: ["check.js"] }
+    const demo = definePlugin({ name: "demo", keywords, hooks: { PreToolUse: [command] } })
+    keywords.push("edited")
+    command.command = "other"
+    expect(demo.manifest.keywords).toEqual(["tools"])
+    expect(Object.isFrozen(demo.manifest.keywords)).toBe(true)
+    expect(demo.hooks.PreToolUse![0]).toMatchObject({ command: "node" })
+    expect(Object.isFrozen(demo.hooks.PreToolUse![0])).toBe(true)
   })
 
   it("archives exactly the files of the package", async () => {
@@ -125,6 +142,25 @@ describe("pluginArchive and pluginDigest", () => {
 })
 
 describe("servePlugin", () => {
+  it("isolates manifest bytes and updates the ETag when file bytes change", async () => {
+    const demo = definePlugin({ name: "demo", files: { LICENSE: "A" } })
+    pluginFiles(demo)["plugin.json"]!.fill(0)
+    expect(JSON.parse(decoder.decode(pluginFiles(demo)["plugin.json"]))).toMatchObject({ name: "demo" })
+    const path = "/.well-known/agent-plugin/demo/LICENSE"
+    const first = await servePlugin(get(path), demo)
+    const previous = await pluginDigest(demo)
+    demo.files.LICENSE![0] = 66
+    const second = await servePlugin(get(path), demo)
+    expect(second?.headers.get("etag")).not.toBe(first?.headers.get("etag"))
+    expect(await second?.text()).toBe("B")
+    const download = await servePlugin(get("/.well-known/agent-plugin/demo.tar.gz"), demo)
+    const bytes = new Uint8Array(await download!.arrayBuffer())
+    expect(await readArchive(bytes)).toEqual(pluginFiles(demo))
+    expect(await pluginDigest(demo)).not.toBe(previous)
+    const index = await servePlugin(get("/.well-known/agent-plugin/index.json"), demo)
+    expect(await index!.json()).toMatchObject({ digest: sha256(bytes) })
+  })
+
   it("serves prototype names only when the package includes them", async () => {
     const path = "/.well-known/agent-plugin/demo/constructor"
     expect((await servePlugin(get(path), definePlugin({ name: "demo" })))?.status).toBe(404)

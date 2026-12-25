@@ -5,14 +5,17 @@
 import { buildPluginHookInput } from "@vite-hub/internal/agent-plugins"
 import { runPluginHookEvent } from "./plugin-hook-runner.ts"
 import { openPluginHostSession } from "./plugin-mcp.ts"
+import type { PreparedPlugin } from "./plugin-hook-runner.ts"
 import type { LoadedPlugin } from "./plugin-loader.ts"
 import type { PluginHooks } from "./plugin-hooks.ts"
 import type { PluginReport } from "@vite-hub/internal/agent-plugins"
 
 /** The hooks of `plugins`, or `undefined` when no plugin has a hook handler. */
-export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: PluginHooks["report"]): PluginHooks | undefined {
+export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: PluginHooks["report"], getHost?: () => ReturnType<typeof openPluginHostSession>): PluginHooks | undefined {
   const byKey = new Map(plugins.filter(plugin => plugin.hooks && !plugin.native).map(plugin => [plugin.key, plugin]))
   if (!byKey.size) return
+  const events = new Set([...byKey.values()].flatMap(plugin => Object.entries(plugin.hooks!.hooks).filter(([, handlers]) => handlers.length).map(([event]) => event)))
+  const prepared = new Map<string, Promise<PreparedPlugin>>()
   const started = new Map<string, string[]>()
   let host: ReturnType<typeof openPluginHostSession> | undefined
   const report = async (plugin: string, entry: PluginReport) => {
@@ -20,6 +23,7 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: Plu
     await publish(plugin, entry).catch(error => console.warn("[vitehub] Could not update plugin inspection.", error))
   }
   return {
+    has: event => events.has(event),
     hasStop: native => [...byKey.values()].some(plugin => !native?.includes(plugin.key) && !!plugin.hooks?.hooks.Stop?.length),
     sessionContext: native => [...byKey.keys()].flatMap(key => native?.includes(key) ? [] : started.get(key) ?? []),
     async run(event, fields, signal, nativePlugins) {
@@ -39,12 +43,12 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: Plu
       }
       if (!input) return
       try {
-        host ??= openPluginHostSession(undefined)
-        const { path, session } = await host
+        const { path, session } = await (getHost ? getHost() : (host ??= openPluginHostSession(undefined)))
         const run = await runPluginHookEvent({
           event,
           input,
           plugins: targets.map(({ handlers, plugin }) => ({ dataDir: path(plugin.data), handlers, key: plugin.key, root: path(plugin.root) })),
+          prepared,
           session,
           signal,
         })
@@ -57,6 +61,7 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[], publish: Plu
         return run
       }
       catch (error) {
+        prepared.clear()
         host = undefined
         const message = `The ${event} hook handlers could not run: ${error instanceof Error ? error.message : String(error)}`
         for (const { plugin } of targets) await report(plugin.key, { code: "hooks.invocation-failed", message, path: ["hooks", event] })
