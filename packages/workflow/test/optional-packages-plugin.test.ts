@@ -39,6 +39,27 @@ async function bundleAgentLikeEntry(rootDir: string): Promise<{ loadKV: () => Pr
 }
 
 describe("optional packages in Workflow bundles", () => {
+  it.each([
+    ["@vite-hub/connections", "drizzle-orm", "sql"],
+    ["@vite-hub/env", "drizzle-orm", "sql"],
+    ["@vite-hub/env", "vite", "loadEnv"],
+  ])("bundles %s without %s while preserving lazy import errors", async (owner, peer, member) => {
+    const rootDir = await tempRoot("vitehub-workflow-namespace-peer-", tmpdir())
+    await writePackage(rootDir, owner, `
+      import * as optional from "${peer}"
+      export const value = optional.${member}
+      export const load = () => import("${peer}")
+    `, {
+      peerDependencies: { [peer]: "*" },
+      peerDependenciesMeta: { [peer]: { optional: true } },
+    })
+
+    const outfile = await bundleEntry(rootDir, `export { value, load } from "${owner}"`)
+    const entry = await import(pathToFileURL(outfile).href) as { value: unknown, load: () => Promise<unknown> }
+    expect(entry.value).toBeUndefined()
+    await expect(entry.load()).rejects.toMatchObject({ code: "ERR_MODULE_NOT_FOUND" })
+  })
+
   it("bundles a lazy @vite-hub/kv import that the app did not install, and fails only when it runs", async () => {
     const rootDir = await tempRoot("vitehub-workflow-optional-kv-", tmpdir())
 
