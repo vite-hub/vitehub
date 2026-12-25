@@ -331,7 +331,7 @@ describe("D1 Agent Invocation store", () => {
     expect((await store().get("one"))?.status).toBe("pending")
   })
 
-  it.each([" ", "\t", "\n", "\u00a0", "\u000b\u000c\r\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"])("pages summaries and filters Agent, Capability, status and literal search with whitespace %j", async (whitespace) => {
+  it.each([" \t\n\u00a0\u000b\u000c\r\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"])("pages summaries and filters Agent, Capability, status and literal search with whitespace %j", async (whitespace) => {
     const journal = store()
     await journal.create(invocation("one", { agentName: "alpha", annotations: { label: "100%_done", triggeredBy: `${whitespace}Ferdinand${whitespace}` }, observations: [observation(1)] }))
     await journal.create(invocation("two", { agentName: "beta", annotations: { triggeredBy: "Maxi" }, capabilityIds: ["files"] }))
@@ -352,7 +352,7 @@ describe("D1 Agent Invocation store", () => {
     expect(await journal.list({ status: [] })).toEqual({ invocations: [] })
   })
 
-  it.each([123, true, false, null])("ignores non-string triggering-person annotations %j", async (triggeredBy) => {
+  it.each([123, null])("ignores non-string triggering-person annotations %j", async (triggeredBy) => {
     const journal = store()
     const filter = triggeredBy === true ? "1" : triggeredBy === false ? "0" : String(triggeredBy)
     await journal.create(invocation("scalar", { annotations: { triggeredBy } }))

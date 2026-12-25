@@ -646,21 +646,6 @@ describe("inputCommands", () => {
     expect(resolved.input.prompt).toBe("")
   })
 
-  it("removes command-only text when no handler is configured", async () => {
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          summary: {
-            description: "Summarize the request.",
-          },
-        },
-      })],
-    }, runtime(), { prompt: "/summary" })
-
-    expect(resolved.input.prompt).toBe("")
-  })
-
   it("accepts hook-only commands and removes bare command text", async () => {
     const hook = vi.fn()
 

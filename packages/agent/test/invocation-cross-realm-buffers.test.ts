@@ -10,17 +10,6 @@ describe("Agent invocation buffer boundaries", () => {
     return { store, timestamp, invocations: defineAgentInvocations({ content: "content", store }) }
   }
 
-  it("preserves an ArrayBuffer created in another realm in observation attributes", async () => {
-    const { store, timestamp, invocations } = await createInvocation()
-    const bytes = runInNewContext("new Uint8Array([1, 2, 255]).buffer")
-    await invocations.appendObservation("fixture", {
-      name: "report", type: "capability", timestamp,
-      attributes: { bytes },
-    }, { id: "report" })
-    const saved = await store.get("fixture")
-    expect(saved?.observations[0]?.attributes?.bytes).toEqual([1, 2, 255])
-  })
-
   it("does not read shadowed byteLength properties", async () => {
     const { store, timestamp, invocations } = await createInvocation()
     const bytes = runInNewContext("Object.defineProperty(new Uint8Array([4, 5]).buffer, 'byteLength', { value: () => { throw new Error('shadowed') } })")

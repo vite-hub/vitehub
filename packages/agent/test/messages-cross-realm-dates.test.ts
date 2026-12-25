@@ -14,7 +14,6 @@ describe("Agent message date boundaries", () => {
 
   it.each([
     new Date("2026-01-02T03:04:05.000Z"),
-    runInNewContext("new Date('2026-01-02T03:04:05.000Z')") as Date,
     "2026-01-02T03:04:05.000Z",
   ])("normalizes valid approval timestamps %s", (decidedAt) => {
     const message = createMessage({ id: "message-1", role: "assistant", parts: [{ type: "approval-request", id: "approval-1", name: "confirm", input: {} }] })

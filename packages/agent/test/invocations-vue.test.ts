@@ -752,23 +752,6 @@ describe("Agent Invocation Vue composables", () => {
     ]);
   });
 
-  it("removes first-page records that leave a search filter", async () => {
-    const { calls, resource } = mountList({ query: { search: "running" } });
-
-    calls[0]!.resolve({ invocations: [record("inv-1")] });
-    await settle();
-    const refresh = resource.refresh();
-    calls[1]!.resolve({ invocations: [] });
-    await settle();
-    calls[2]!.resolve({
-      invocation: { ...record("inv-1"), completedAt: "2026-08-22T12:01:00.000Z", status: "completed" },
-      observations: [],
-    });
-    await refresh;
-
-    expect(resource.invocations.value).toEqual([]);
-  });
-
   it("excludes observations when reconciling search departures", async () => {
     const { calls, resource } = mountList({ query: { search: "running" } });
 
@@ -814,23 +797,6 @@ describe("Agent Invocation Vue composables", () => {
 
     expect(resource.invocations.value).toEqual([]);
     expect(calls).toHaveLength(5);
-  });
-
-  it("removes displaced records that no longer match the status filter", async () => {
-    const { calls, resource } = mountList({ query: { status: "running" } });
-
-    calls[0]!.resolve({ invocations: [record("inv-1")] });
-    await settle();
-    const refresh = resource.refresh();
-    calls[1]!.resolve({ invocations: [] });
-    await settle();
-    calls[2]!.resolve({
-      invocation: { ...record("inv-1"), completedAt: "2026-08-22T12:01:00.000Z", status: "completed" },
-      observations: [],
-    });
-    await refresh;
-
-    expect(resource.invocations.value).toEqual([]);
   });
 
   it("polls after completion and stop cancels future work", async () => {

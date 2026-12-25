@@ -24,7 +24,7 @@ function failingRunningStore(failure: "missing" | "rejected" | "timeout") {
         failed = true
         if (failure === "rejected") throw new Error("Running state unavailable")
         if (failure === "missing") return undefined
-        await new Promise(resolve => setTimeout(resolve, 1_200))
+        await new Promise(resolve => setTimeout(resolve, 150))
       }
       return await backing.update(id, input, claimId)
     },
@@ -49,7 +49,7 @@ describe("Agent Invocation enforcement", () => {
   it.each(["timeout", "rejected", "missing"] as const)("runs a best-effort Invocation when the running write is %s, and the record converges", async (failure) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const { store } = failingRunningStore(failure)
-    const invocations = defineAgentInvocations({ store })
+    const invocations = defineAgentInvocations({ storeTimeoutMs: 50, store })
     const run = vi.fn(() => "done")
     const recovery: Promise<unknown>[] = []
     const runId = `best-effort-running-${failure}`

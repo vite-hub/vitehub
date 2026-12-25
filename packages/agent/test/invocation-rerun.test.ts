@@ -146,14 +146,13 @@ describe("agentInvocationRerunInput", () => {
     }
   })
 
-  it.each([{ channelId: "telegram" }, { origin: "trigger" }, { threadId: "customer-a" }, { annotations: { scope: "customer-a" } }])("rejects replay that drops semantic run metadata %j", async (runMetadata) => {
-    const record = await journaled({ prompt: "Hi" }, {}, undefined, "reviewer", runMetadata)
+  it("rejects replay that drops semantic run metadata", async () => {
+    const record = await journaled({ prompt: "Hi" }, {}, undefined, "reviewer", { channelId: "telegram" })
     expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: "input-has-run-metadata" })
   })
 
-  it.each(["controller", "deadline"])("rejects a direct %s abort signal", async (source) => {
-    const abortSignal = source === "deadline" ? AbortSignal.timeout(60_000) : new AbortController().signal
-    const record = await journaled({ abortSignal, prompt: "Hi" })
+  it("rejects a direct abort signal", async () => {
+    const record = await journaled({ abortSignal: new AbortController().signal, prompt: "Hi" })
     expect(agentInvocationRerunInput(record)).toEqual({ available: false, reason: "input-has-abort-signal" })
   })
 

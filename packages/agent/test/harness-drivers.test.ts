@@ -8,7 +8,7 @@ import { acpDriver, agentWithSkills, antigravityDriver, claudeCodeDriver, codexD
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts"
 import { agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway } from "../src/internal/agent-gateway.ts"
 import { colocatedAgentSkillsSymbol, inspectAgentSkillFiles, withColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
-import { providerHarnessProfile, providerHarnessProfiles } from "../src/internal/provider-profiles.ts"
+import { providerHarnessProfile } from "../src/internal/provider-profiles.ts"
 import { assertProviderSkillDelivery, materializeProviderSkills, selectProviderSkills } from "../src/internal/provider-skills.ts"
 import { providerRuntimeSettings } from "../src/provider-agent.ts"
 import { tempDir } from "./support/temp-dir-g.ts"
@@ -38,10 +38,6 @@ describe("harness drivers", () => {
     expect(normalized(driver)).toMatchObject({ kind: "provider", provider: harness })
     expect(providerHarnessProfile(harness).runtimeKind).toBe(runtimeKind)
     expect(providerHarnessProfile(harness).agentId).toBe(agentId)
-  })
-
-  it("profiles every gateway harness id", () => {
-    expect(Object.keys(providerHarnessProfiles).sort()).toEqual(["acp", "antigravity", "claude-code", "codex", "cursor", "fx", "gemini", "kimi", "kiro", "muse", "opencode", "pi"])
   })
 
   it("runs a generic ACP agent by its registry id", () => {

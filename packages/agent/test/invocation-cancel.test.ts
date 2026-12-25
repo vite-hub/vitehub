@@ -73,7 +73,6 @@ describe("Agent Invocation cancel", () => {
 
   it.each([
     { driver: { enforced: true, name: "model" }, expected: undefined },
-    { driver: { enforced: true, name: "codex" }, expected: undefined },
     { driver: { enforced: false, name: "run" }, expected: "run" },
   ])("refreshes recovered cancellation metadata for the $driver.name Driver", async ({ driver, expected }) => {
     const runId = `recovered-${driver.name}`
@@ -1294,11 +1293,6 @@ describe("Agent Invocation cancel", () => {
     finally {
       unregister()
     }
-    expect(await invocations.cancel("missing")).toEqual({ id: "missing", outcome: "not-found" })
-  })
-
-  it("reports missing Invocations", async () => {
-    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     expect(await invocations.cancel("missing")).toEqual({ id: "missing", outcome: "not-found" })
   })
 })

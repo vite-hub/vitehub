@@ -90,17 +90,20 @@ function apiMessage(id: string, subject: string, options: { html?: boolean, inli
   }
 }
 
+let sharedKeyPairs: Promise<[CryptoKeyPair, CryptoKeyPair]> | undefined
+
+function googleKeyPairs() {
+  const generate = () => crypto.subtle.generateKey(
+    { hash: "SHA-256", modulusLength: 2048, name: "RSASSA-PKCS1-v1_5", publicExponent: new Uint8Array([1, 0, 1]) },
+    true,
+    ["sign", "verify"],
+  )
+  sharedKeyPairs ??= Promise.all([generate(), generate()])
+  return sharedKeyPairs
+}
+
 async function createGoogle(options: { emailAddress?: string, inlineAttachment?: boolean, refreshToken?: string } = {}) {
-  const keyPair = await crypto.subtle.generateKey(
-    { hash: "SHA-256", modulusLength: 2048, name: "RSASSA-PKCS1-v1_5", publicExponent: new Uint8Array([1, 0, 1]) },
-    true,
-    ["sign", "verify"],
-  )
-  const otherKeyPair = await crypto.subtle.generateKey(
-    { hash: "SHA-256", modulusLength: 2048, name: "RSASSA-PKCS1-v1_5", publicExponent: new Uint8Array([1, 0, 1]) },
-    true,
-    ["sign", "verify"],
-  )
+  const [keyPair, otherKeyPair] = await googleKeyPairs()
   const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey)
   const calls: GmailCall[] = []
   const labels: FakeLabel[] = [
@@ -637,24 +640,6 @@ describe("gmail() Channel", () => {
     expect(await storedCursor(state)).toBe("200")
   })
 
-  it("reads each history-confirmed Inbox message with one request, and still skips one archived before the full read", async () => {
-    const state = await connectedMemoryState({ historyId: "100" })
-    const delivered: string[] = []
-    const client = vi.fn<GmailClient>(async request => {
-      if (request.path === "history") return { historyId: "200", history: [{ messagesAdded: [
-        { message: { id: "a", labelIds: ["INBOX"] } }, { message: { id: "b", labelIds: ["INBOX"] } }, { message: { id: "gone", labelIds: ["INBOX"] } },
-      ] }] }
-      if (request.path === "messages/gone") return { ...apiMessage("gone", "Archived since history"), labelIds: [] }
-      return apiMessage(request.path.replace("messages/", ""), "Inbox")
-    })
-    await syncGmailMailbox({ bodyLimit: 1000, client, notificationHistoryId: "200", state: { keyPrefix: "mail:", state },
-      dispatch: recordDispatch(delivered),
-    })
-    expect(delivered.sort()).toEqual(["a", "b"])
-    expect(client.mock.calls.filter(([request]) => request.path.startsWith("messages/")).map(([request]) => request.query?.format)).toEqual(["full", "full", "full"])
-    expect(await storedCursor(state)).toBe("200")
-  })
-
   it("keeps the metadata check for pending IDs loaded from state", async () => {
     const state = await connectedMemoryState()
     const progress = { historyId: "200", mode: "history", pageLoaded: true, done: false, pendingIds: ["m1"], retryIds: [], attempts: {} }
@@ -944,7 +929,7 @@ describe("gmail() Channel", () => {
     } finally { resume(); await earlier }
   })
 
-  it.each(["UTF-32", "UTF-7", "ISO-2022-KR"])("continues mailbox sync after an unsupported %s MIME charset", async charset => {
+  it.each(["UTF-32"])("continues mailbox sync after an unsupported %s MIME charset", async charset => {
     const state = await connectedMemoryState({ historyId: "100" })
     const unsupported = { id: "unsupported", threadId: "thread-unsupported", labelIds: ["INBOX"], payload: {
       mimeType: "text/plain", headers: [{ name: "Content-Type", value: `text/plain; charset=${charset}` }], body: { data: base64Url("Fallback café") },

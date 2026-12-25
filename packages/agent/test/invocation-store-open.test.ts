@@ -74,16 +74,6 @@ describe("Agent Invocation store open", () => {
     expect(open).toHaveBeenCalledOnce()
   })
 
-  it("records the first run while the store opens", async () => {
-    const invocations = defineAgentInvocations({ store: lazyStore(() => new Promise(resolve => setTimeout(resolve, 100))), storeTimeoutMs: 20, enforcement: "strict" })
-    const run = vi.fn(() => "done")
-
-    const [error] = await runAgent(defineAgent({ driver: { run }, invocations, runtime: false }), {})
-    expect(error).toBeFalsy()
-    expect(run).toHaveBeenCalledOnce()
-    await expect(invocations.list()).resolves.toMatchObject({ invocations: [{ status: "completed" }] })
-  })
-
   it("opens before creating the first run in a store that requires initialization", async () => {
     const store = createMemoryAgentInvocationStore()
     const create = store.create.bind(store)

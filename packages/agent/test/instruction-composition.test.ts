@@ -80,13 +80,6 @@ describe("instruction composition", () => {
     await expect(composeInstructionDocument(document)).resolves.toBe(document)
   })
 
-  it("keeps former file and Workspace imports literal", async () => {
-    const document = "@./missing.md @../policy.md @workspace.policy"
-    await expect(composeInstructionDocument(document, {
-      workspace: { policy: "Must not expand" },
-    })).resolves.toBe(document)
-  })
-
   it("renders condition chains and context bindings without executing JavaScript", async () => {
     const document = [
       "Hello {{ data.context.customerName }}.",

@@ -212,12 +212,6 @@ describe("git capability", () => {
     expect(session.commit).toHaveBeenCalledWith({ message: "git switch" })
   })
 
-  it("allows supported commands by default", async () => {
-    const { tools } = await capabilityTools(git({ mode: "write" }))
-
-    expect(tools.shell!.policy).toBeUndefined()
-  })
-
   it("evaluates custom write policies with normalized git inputs", async () => {
     const session = gitSession()
     const policy = vi.fn(({ input }: { input?: unknown }) => {

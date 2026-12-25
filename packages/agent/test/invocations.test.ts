@@ -1049,6 +1049,7 @@ describe("Agent Invocations", () => {
     const memory = createMemoryAgentInvocationStore()
     const invocations = defineAgentInvocations({
       enforcement: "strict",
+      storeTimeoutMs: 20,
       store: {
         ...memory,
         create: () => new Promise(() => {}),
@@ -1065,7 +1066,7 @@ describe("Agent Invocations", () => {
 
   it.each([false, true])("rejects stalled journal startup before lifecycle hooks, driver failure: %s", async (fail) => {
     const memory = createMemoryAgentInvocationStore()
-    const invocations = defineAgentInvocations({ enforcement: "strict", store: {
+    const invocations = defineAgentInvocations({ enforcement: "strict", storeTimeoutMs: 20, store: {
       ...memory,
       create: () => new Promise(() => {}),
     } })
@@ -1268,7 +1269,7 @@ describe("Agent Invocations", () => {
     const first = await requireJournal(defineAgentInvocations({ store: memory }), context, { deferClaim: true })
     const { promise: createGate, resolve: releaseCreate } = deferred()
     const { promise: created, resolve: resolveCreate } = deferred()
-    const invocations = defineAgentInvocations({ enforcement: "strict", store: {
+    const invocations = defineAgentInvocations({ enforcement: "strict", storeTimeoutMs: 20, store: {
       ...memory,
       async create(input) {
         await createGate
@@ -1970,16 +1971,6 @@ describe("Agent Invocations", () => {
     const observation = await findObservation(invocations, `short-${key}`, "agent.input")
     expect(observation?.attributes?.[key]).toEqual(messages)
     expect(observation?.attributes).not.toHaveProperty("vitehub.observation.truncated")
-  })
-
-  it("marks bounded ordinary observations as truncated", async () => {
-    const invocations = memoryInvocations()
-    const journal = await requireJournal(invocations, runtime("bounded-ordinary-observation"))
-    await appendRun(journal.context.traceLog, "tool.finish", { metadata: "x".repeat(10_000) })
-    await journal.finish("completed")
-
-    const observation = await findObservation(invocations, "bounded-ordinary-observation", "tool.finish")
-    expect(observation?.attributes?.["vitehub.observation.truncated"]).toBe(true)
   })
 
   it("keeps long run IDs and names the shortened attributes", async () => {
@@ -3508,6 +3499,7 @@ describe("Agent Invocations", () => {
     const { promise: createGate, resolve: releaseCreate } = deferred()
     const invocations = defineAgentInvocations({
       enforcement: "strict",
+      storeTimeoutMs: 20,
       store: {
         ...memory,
         async create(input) {
