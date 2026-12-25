@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 
 import { parsePluginManifest } from "@vite-hub/internal/agent-plugins"
 import { Parser } from "tar"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { officialSchemaAccepts } from "../../internal/test/agent-plugins/oracle.ts"
 import { definePlugin, pluginArchive, pluginDigest, pluginFiles, servePlugin } from "../src/agent-plugins.ts"
@@ -109,6 +109,19 @@ describe("pluginArchive and pluginDigest", () => {
     expect(await pluginDigest(definePlugin({ name: "release-tools", version: "1.2.0", description: "Ship releases of this app.", displayName: "Release tools", author: { name: "Example", url: "https://example.com" }, homepage: "https://example.com/docs", repository: "https://github.com/example/release-tools", license: "MIT", keywords: ["release"], skills, files: { "LICENSE": "MIT License\n", "com.example.client/settings.json": "{}\n", "hooks/check": new Uint8Array([35, 33]) } }))).toBe(digest)
     expect(await pluginDigest(definePlugin({ name: "release-tools", version: "1.2.1" }))).not.toBe(digest)
   })
+
+  it("drops a failed archive so a later request can retry", async () => {
+    const plugin = definePlugin({ name: "retry", version: "1.0.0" })
+    vi.stubGlobal("CompressionStream", class {
+      constructor() {
+        throw new TypeError("no gzip")
+      }
+    })
+    const failed = pluginArchive(plugin, { origin: "https://failed.example.com" })
+    vi.unstubAllGlobals()
+    await expect(failed).rejects.toThrow("no gzip")
+    await expect(pluginArchive(plugin, { origin: "https://failed.example.com" })).resolves.toBeInstanceOf(Uint8Array)
+  })
 })
 
 describe("servePlugin", () => {
@@ -150,7 +163,7 @@ describe("servePlugin", () => {
     expect(await head?.text()).toBe("")
     const etag = head!.headers.get("etag")!
     expect((await servePlugin(get("/.well-known/agent-plugin/release-tools/LICENSE", { headers: { "if-none-match": etag } }), plugin))?.status).toBe(304)
-    for (const path of ["/.well-known/agent-plugin/release-tools/missing", "/.well-known/agent-plugin/other.tar.gz", "/.well-known/agent-plugin/other/plugin.json", "/.well-known/agent-plugin/%E0"]) {
+    for (const path of ["/.well-known/agent-plugin/release-tools/missing", "/.well-known/agent-plugin/other.tar.gz", "/.well-known/agent-plugin/other/plugin.json", "/.well-known/agent-plugin/%E0", "/.well-known/agent-plugin/release-tools/toString", "/.well-known/agent-plugin/release-tools/__proto__", "/.well-known/agent-plugin/release-tools/constructor"]) {
       expect((await servePlugin(get(path), plugin))?.status, path).toBe(404)
     }
     expect((await servePlugin(get("/.well-known/agent-plugin/index.json", { method: "POST" }), plugin))?.status).toBe(405)

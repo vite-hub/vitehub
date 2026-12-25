@@ -2,9 +2,10 @@
  * Sources of Agent Plugins packages for `agentPlugins()`: a local directory, a Workspace Source, or a served archive.
  *
  * `resolvePluginSource` checks a source when the Agent is defined: a remote source must be pinned, by a full commit
- * SHA for `github()` and by `integrity` for `pluginArchive()`. `openPluginSource` then gives the loader a plugin root
- * and its filesystem. A local directory loads in place. A remote source is copied once to
- * `<dataDir>/plugins/<agent>/<key>/root@<digest>` (archives use `root-v2@<digest>`), and a host without a filesystem keeps the files in memory.
+ * SHA for `github()` and by `integrity` for `pluginArchive()`. Any other Workspace Source must read local files
+ * (`file()`, `glob()`, `files()`): `fetch()`, `mcpResources()` and custom sources can change, so they are refused.
+ * `openPluginSource` then gives the loader a plugin root and its filesystem. A local directory loads in place. A remote source is copied once to
+ * `<dataDir>/plugins/<agent>/<key>/root@<digest>` (archives use `root-v3@<digest>`), and a host without a filesystem keeps the files in memory.
  * `PLUGIN_DATA` is `<dataDir>/plugins/<agent>/<key>/data`: it does not depend on the digest, so it stays when the
  * source changes.
  *
@@ -12,9 +13,8 @@
  */
 import { dirname, join, resolve } from "node:path"
 
-import { isLexicallyContained } from "@vite-hub/internal/agent-plugins"
-import { isRecord } from "@vite-hub/internal/object"
-import { readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
+import { isRecord, readSourceOrigin } from "@vite-hub/internal/object"
+import { isSafeRelativePath, readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
 import { normalizeWorkspaceSourceMetadata } from "@vite-hub/workspace/source-metadata"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -59,6 +59,8 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
 }
 
+const localSourceNames = new Set(["file", "files", "glob"])
+
 /** Check the source of the plugin `key` and throw `AGENT_PLUGIN_SOURCE_UNPINNED` for a remote that can change. */
 export function resolvePluginSource(key: string, input: AgentPluginSource): ResolvedPluginSource {
   if (typeof input === "string") return { kind: "local", path: input }
@@ -68,18 +70,18 @@ export function resolvePluginSource(key: string, input: AgentPluginSource): Reso
     if (!digest) throw agentDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
     return { kind: "archive", digest, url: input.url }
   }
-  const { source } = normalizeWorkspaceSourceMetadata(key, input)
-  const ref = isRecord(source.fingerprint) ? source.fingerprint.ref : undefined
-  const pinned = source.name === "github"
-    ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref)
-    : source.name !== "fetch" && source.name !== "mcpResources"
+  const source = { ...normalizeWorkspaceSourceMetadata(key, input).source }
+  const origin = readSourceOrigin(source)
+  const kind = origin?.kind
+  const ref = origin?.ref
+  const pinned = kind === "github" ? typeof ref === "string" && /^[0-9a-f]{40}$/.test(ref) : typeof kind === "string" && localSourceNames.has(kind)
   if (!pinned) throw agentDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
   return { kind: "source", source }
 }
 
 function addPluginFile(files: PluginFiles, key: string, path: string, file: PluginFile): void {
   const normalized = path.replace(/^(?:\.\/)+/, "")
-  if (normalized.startsWith("/") || normalized.includes("\\") || !isLexicallyContained(normalized)) {
+  if (!isSafeRelativePath(normalized)) {
     throw agentDiagnostics.AGENT_PLUGIN_PATH_ESCAPES_ROOT({ path, plugin: key })
   }
   files.set(normalized, file)
@@ -183,7 +185,7 @@ export async function openPluginSource(options: { agent: string, dataDir?: strin
   const opened = { data: join(base, "data"), files: await nodePluginFileSystem(), processHost: true }
   if (source.kind === "local") return { ...opened, root: resolve(source.path) }
   const { digest, files } = await readPluginFiles(key, source)
-  const root = join(base, source.kind === "archive" ? `root-v2@${digest}` : `root@${digest}`)
+  const root = join(base, source.kind === "archive" ? `root-v3@${digest}` : `root@${digest}`)
   await materializePluginFiles(root, files)
   return { ...opened, root }
 }
