@@ -37,6 +37,8 @@ import type {
   ViteHubConsoleDocumentSummary,
   ViteHubConsoleMediaAccess,
 } from "@vite-hub/internal/console"
+import { contentRequestRuntime } from "../tenant-request.ts"
+
 import type { ContentAction, ContentDocumentsRuntime } from "../index.ts"
 
 type CollectionAction = Exclude<ContentAction, "read">
@@ -84,8 +86,9 @@ function isContentRuntime(value: unknown): value is ContentRuntime {
 }
 
 function contentRuntime(value: unknown): ContentRuntime {
-  if (!isContentRuntime(value)) throw contentErrorDiagnostics.CONTENT_RUNTIME_EXPORT_INVALID()
-  return value
+  const runtime = isRecord(value) ? contentRequestRuntime(value) : value
+  if (!isContentRuntime(runtime)) throw contentErrorDiagnostics.CONTENT_RUNTIME_EXPORT_INVALID()
+  return runtime
 }
 
 function failure(status: ViteHubConsoleActionFailure["status"], code: string, message: string, details?: Record<string, unknown>): Error {

@@ -68,6 +68,7 @@ export default defineConfig({
       "src/secret.ts",
       "src/shell-quote.ts",
       "src/site-token.ts",
+      "src/content-host.ts",
       "src/sitemap.ts",
       "src/source-files.ts",
       "src/standard-schema.ts",

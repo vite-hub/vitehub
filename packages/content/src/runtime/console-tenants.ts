@@ -43,7 +43,7 @@ export function contentConsoleTenantActions<TRuntime extends TenantsRuntime>(con
     }
     let actions = opened.get(api)
     if (!actions) {
-      const runtime = Object.assign(Object.create(content), api, { live: false, preview: undefined })
+      const runtime = Object.assign(Object.create(content, Object.getOwnPropertyDescriptors(api)), { live: false, preview: undefined })
       const documents = contentCollectionsRuntimeOf(api)
       if (documents) registerContentCollectionsRuntime(runtime, documents)
       actions = create(runtime)

@@ -35,7 +35,8 @@ import { mergeGeneratedSourceNitroConfig, type GeneratedSourceHandler } from "@v
 import { createLogger, mergeConfig } from "vite"
 
 import { isIncludedNitroPlugin } from "@vite-hub/internal/build/included-nitro-registry"
-import { resolveCloudflareNames, resolveDeploymentIdentity, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
+import { resolveCloudflareNames, resolveDeploymentIdentity } from "./internal/deployment-identity.ts"
+import { resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
 import { installBrowserErrorsNuxt } from "./browser-errors-vite.ts"
 import { installStaleChunkReloadNuxt, staleChunkReloadPluginName } from "./stale-chunk-reload.ts"
 import { markCmsStoreFeaturesResolved, resolveCmsStoreFeatures, resolveNuxtCmsDiscoveryProject } from "./internal/cms-store-features.ts"
@@ -963,19 +964,28 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   let refreshResolvedConsoleApp: (() => Promise<void>) | undefined
   const effectiveAuth = options.auth
   const flagsFiles = { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) }
-  const flagsDefined = ownerModules.flagsVite?.usesFlags(flagsFiles) ?? false
-  if (nuxt.options.dev && ownerModules.flagsVite) onNuxtBuilderWatch(nuxt, async (event) => {
-    if ((event === "add" || event === "unlink") && ownerModules.flagsVite?.usesFlags(flagsFiles) !== flagsDefined) await nuxt.callHook?.("restart")
+  const readDefinitionFiles = () => ({
+    flags: ownerModules.flagsVite?.usesFlags(flagsFiles) ?? false,
+    payments: ownerModules.paymentsVite?.usesPayments(discoveryProject) ?? false,
+    quotas: ownerModules.quotasVite?.findQuotasFile(projectRoot, flagsFiles.serverDirs) !== undefined,
+    search: ownerModules.searchVite?.usesSearch(flagsFiles) ?? false,
+  })
+  const definitionFiles = readDefinitionFiles()
+  if (nuxt.options.dev) onNuxtBuilderWatch(nuxt, async (event) => {
+    if ((event === "add" || event === "unlink") && JSON.stringify(readDefinitionFiles()) !== JSON.stringify(definitionFiles)) await nuxt.callHook?.("restart")
   })
   const serverAutoImports = resolveViteHubServerImports({
     ...options,
     auth: effectiveAuth,
     blob: options.blob && (plan.services.blob.supported || explicitBlobOption(options.blob)),
     env: options.env !== false,
-    flags: flagsDefined,
+    flags: definitionFiles.flags,
     kv: effectiveKV,
+    payments: definitionFiles.payments,
     queue: effectiveQueue && plan.services.queue.supported,
+    quotas: Boolean(options.database) && definitionFiles.quotas,
     sandbox: resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined,
+    search: definitionFiles.search,
     seo: Boolean(options.seo?.sitemap),
     source: true,
     workflow: Boolean(options.workflow),
@@ -1527,7 +1537,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   await installStaleChunkReloadNuxt(nuxt, projectRoot)
   if (isPackageInstalled("@vite-hub/choices")) addNuxtVueImports(nuxt, "vite-hub/choices/vue", ["useChoices"])
   if (isPackageInstalled("@vite-hub/compress")) addNuxtVueImports(nuxt, "vite-hub/compress/vue", ["useUrlState"])
-  if (flagsDefined) {
+  if (definitionFiles.flags) {
     addNuxtVueImports(nuxt, "vite-hub/flags/vue", ["refreshFlags", "useFlags"])
     await addFlagsPlugins(nuxt, projectRoot, { auth: Boolean(effectiveAuth) })
   }
