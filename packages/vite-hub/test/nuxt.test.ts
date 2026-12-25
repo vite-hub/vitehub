@@ -1035,12 +1035,15 @@ describe("ViteHub Nuxt integration", () => {
 
   it("adds no UI plugin, components or styles to an app with @vite-hub/kit and ui: false", async () => {
     const { rootDir } = await appWithKit()
-    const { nuxt, runModulesDoneHook } = createNuxt()
+    const { componentsExtendHooks, nuxt, runModulesDoneHook } = createNuxt()
     Object.assign(nuxt.options, { rootDir, buildDir: resolve(rootDir, ".nuxt"), css: ["~/assets/main.css"] })
     await viteHubNuxtModule({ console: false, env: false, host: "node", ui: false }, nuxt)
     runModulesDoneHook()
     expect(Reflect.get(nuxt.options, "css")).toEqual(["~/assets/main.css"])
     expect(nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))).toHaveLength(0)
+    const components: Array<{ pascalName: string }> = []
+    for (const hook of componentsExtendHooks) await hook(components)
+    expect(components.filter(component => component.pascalName === "Chat")).toEqual([])
     await expect(readFile(resolve(rootDir, ".nuxt/vitehub/ui.css"), "utf8")).rejects.toThrow()
   })
 
