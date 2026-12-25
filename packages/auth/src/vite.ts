@@ -636,7 +636,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       filter: { id: /^#vitehub\/auth\/(?:abilities|client|definition|server)$/ },
       handler(id) {
         if (id === AUTH_ABILITIES_ID) return RESOLVED_AUTH_ABILITIES_ID
-        if (id === AUTH_CLIENT_ID) return clientExtensions().length ? RESOLVED_AUTH_CLIENT_ID : clientFile ?? RESOLVED_AUTH_CLIENT_ID
+        if (id === AUTH_CLIENT_ID) return RESOLVED_AUTH_CLIENT_ID
         if (id === AUTH_DEFINITION_ID) return RESOLVED_AUTH_DEFINITION_ID
         if (id === AUTH_SERVER_ID) return RESOLVED_AUTH_SERVER_ID
       },
@@ -645,7 +645,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       filter: { id: /^\0(?:virtual:vitehub\/auth\/(?:abilities|client)|#vitehub\/auth\/(?:definition|server))$/ },
       handler(id) {
         if (id === RESOLVED_AUTH_ABILITIES_ID) return renderAuthAbilitiesModule(runtimeConfig)
-        if (id === RESOLVED_AUTH_CLIENT_ID) return clientExtensions().length ? renderAuthClientModule(clientFile, clientExtensions()) : "export default undefined\n"
+        if (id === RESOLVED_AUTH_CLIENT_ID) return renderAuthClientModule(clientFile, clientExtensions())
         if (id === RESOLVED_AUTH_DEFINITION_ID) return renderAuthDefinitionModule(runtimeConfig, { importBase, serverEnv, testMode: resolved?.mode === "test" })
         if (id === RESOLVED_AUTH_SERVER_ID) return renderAuthServerModule({ importBase })
       },
