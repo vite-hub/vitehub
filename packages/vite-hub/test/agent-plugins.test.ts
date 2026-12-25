@@ -131,10 +131,17 @@ describe("servePlugin", () => {
     expect(JSON.parse(decoder.decode(pluginFiles(demo)["plugin.json"]))).toMatchObject({ name: "demo" })
     const path = "/.well-known/agent-plugin/demo/LICENSE"
     const first = await servePlugin(get(path), demo)
+    const previous = await pluginDigest(demo)
     demo.files.LICENSE![0] = 66
     const second = await servePlugin(get(path), demo)
     expect(second?.headers.get("etag")).not.toBe(first?.headers.get("etag"))
     expect(await second?.text()).toBe("B")
+    const download = await servePlugin(get("/.well-known/agent-plugin/demo.tar.gz"), demo)
+    const bytes = new Uint8Array(await download!.arrayBuffer())
+    expect(await readArchive(bytes)).toEqual(pluginFiles(demo))
+    expect(await pluginDigest(demo)).not.toBe(previous)
+    const index = await servePlugin(get("/.well-known/agent-plugin/index.json"), demo)
+    expect(await index!.json()).toMatchObject({ digest: sha256(bytes) })
   })
 
   it("serves prototype names only when the package includes them", async () => {

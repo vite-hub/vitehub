@@ -390,7 +390,18 @@ export function pluginFiles(plugin: Plugin, options: PluginPackageOptions = {}):
   return { ...files, ...plugin.files }
 }
 
-const archives = new WeakMap<Plugin, { origin: string | undefined, archive: Promise<Uint8Array<ArrayBuffer>> }>()
+const archives = new WeakMap<Plugin, { origin: string | undefined, snapshot: Plugin["files"], archive: Promise<Uint8Array<ArrayBuffer>> }>()
+
+function matchesFiles(files: Plugin["files"], snapshot: Plugin["files"]): boolean {
+  for (const [path, bytes] of Object.entries(snapshot)) {
+    const current = files[path]!
+    if (bytes.length !== current.length) return false
+    for (let i = 0; i < bytes.length; i++) {
+      if (bytes[i] !== current[i]) return false
+    }
+  }
+  return true
+}
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
@@ -404,10 +415,16 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
 export function pluginArchive(plugin: Plugin, options: PluginPackageOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
   const origin = packageOrigin(plugin, options.origin)
   const cached = archives.get(plugin)
-  if (cached && cached.origin === origin) return cached.archive
+  if (cached && cached.origin === origin && matchesFiles(plugin.files, cached.snapshot)) return cached.archive
+  const files = pluginFiles(plugin, options)
+  const snapshot = Object.create(null) as Record<string, Uint8Array<ArrayBuffer>>
+  for (const path of Object.keys(plugin.files)) {
+    snapshot[path] = new Uint8Array(plugin.files[path]!)
+    files[path] = snapshot[path]
+  }
   const executables = pluginExecutables(plugin)
-  const archive = tarGzip(Object.entries(pluginFiles(plugin, options)).flatMap(([path, bytes]) => tarEntry(path, bytes, executables.has(path) ? 0o755 : 0o644) ?? []))
-  archives.set(plugin, { origin, archive })
+  const archive = tarGzip(Object.entries(files).flatMap(([path, bytes]) => tarEntry(path, bytes, executables.has(path) ? 0o755 : 0o644) ?? []))
+  archives.set(plugin, { origin, snapshot, archive })
   archive.catch(() => archives.get(plugin)?.archive === archive && archives.delete(plugin))
   return archive
 }
