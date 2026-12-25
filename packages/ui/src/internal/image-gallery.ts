@@ -1,83 +1,30 @@
-import { computed, defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, ref, type VNode, watch } from "vue";
-import { commentImageCover } from "../headless/comment-card.ts";
+import { computed, defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, reactive, ref, toRef, type VNode, watch } from "vue";
 import { RollNumber } from "../components/motion.ts";
 import { useViteHubUIIcons } from "../config.ts";
-import { type Travel, travel } from "../motion/helpers/travel.ts";
 import { commentThreadPortals } from "./comment-outside.ts";
+import { createImageZoom, type GalleryImage, galleryTileCount as tileCount, type ImageZoomView } from "./image-zoom-core.ts";
 import { ViteHubButton, ViteHubModal } from "../ui-sdk/components.ts";
 
-/** A picture of a message: its key, its name, and its URL. */
-export interface GalleryImage {
-  key: string;
-  name: string;
-  src: string;
-}
-
-const tileCount = 4;
+export type { GalleryImage } from "./image-zoom-core.ts";
 
 /**
- * Opens the pictures of a comment full size, each travelling from the thumbnail that `origin` gives for its index, and
- * steps through them with the arrow keys and buttons. Closing sends the picture back to its thumbnail
- * (docs/design/motion.md, "Something moves to a new place: a picture that zooms"). `dialog` renders the preview.
+ * The Vue side of `createImageZoom`: it keeps the state in a reactive record and draws the dialog with `dialog`.
  */
 export function useImageZoom(images: () => readonly GalleryImage[], origin: (index: number) => HTMLElement | undefined) {
   const icons = useViteHubUIIcons();
-  const current = ref<number | null>(null);
-  const closing = ref(false);
-  const failed = ref(new Map<string, string>());
+  const view = reactive<ImageZoomView>({ closing: false, current: null, failed: {} });
   const body = ref<HTMLElement>();
   const portals = inject(commentThreadPortals, undefined);
   portals?.add(body);
   const picture = ref<HTMLImageElement | null>(null);
-  let flight: Travel | undefined;
-
-  const shown = computed(() => (current.value === null ? undefined : images()[current.value]));
-  watch(images, (list) => {
-    failed.value = new Map(list.filter(({ key, src }) => failed.value.get(key) === src).map(({ key, src }) => [key, src]));
-  });
-  const isFailed = ({ key, src }: GalleryImage) => failed.value.get(key) === src;
-  const markFailed = ({ key, src }: GalleryImage) => {
-    if (images().some((image) => image.key === key && image.src === src)) failed.value.set(key, src);
-  };
-
-  async function flyIn(index: number) {
-    await nextTick();
-    const image = picture.value;
-    const thumbnail = origin(index);
-    if (!image || !thumbnail || current.value !== index) return;
-    if (!image.complete) await new Promise((resolve) => image.addEventListener("load", resolve, { once: true }));
-    if (current.value !== index || !image.isConnected) return;
-    flight = travel(image, { from: commentImageCover(thumbnail.getBoundingClientRect(), image.offsetWidth, image.offsetHeight) });
-  }
-  function open(index: number) {
-    flight?.stop();
-    origin(index)?.focus({ preventScroll: true });
-    closing.value = false;
-    current.value = index;
-    void flyIn(index);
-  }
-  async function close() {
-    if (current.value === null || closing.value) return;
-    const image = picture.value;
-    const thumbnail = origin(current.value);
-    closing.value = true;
-    if (image && thumbnail && image.complete && image.naturalWidth) {
-      flight = travel(image, { to: commentImageCover(thumbnail.getBoundingClientRect(), image.offsetWidth, image.offsetHeight) });
-      await flight.done;
-    }
-    flight?.stop();
-    if (!closing.value) return;
-    closing.value = false;
-    current.value = null;
-  }
-  function go(step: number) {
-    const count = images().length;
-    if (current.value === null || closing.value || count < 2) return;
-    flight?.stop();
-    current.value = (current.value + step + count) % count;
-  }
+  const zoom = createImageZoom(view, { images, origin, picture: () => picture.value, rendered: nextTick });
+  const current = toRef(view, "current");
+  const closing = toRef(view, "closing");
+  const shown = computed(() => (view.current === null ? undefined : images()[view.current]));
+  watch(images, zoom.forget);
+  const { close, go, isFailed, markFailed, open } = zoom;
   onBeforeUnmount(() => {
-    flight?.stop();
+    zoom.stop();
     portals?.delete(body);
   });
 
@@ -103,11 +50,7 @@ export function useImageZoom(images: () => readonly GalleryImage[], origin: (ind
         content: () => h("div", {
           class: "vh-image-gallery__body",
           ref: body,
-          onKeydown: (event: KeyboardEvent) => {
-            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-            event.preventDefault();
-            go(event.key === "ArrowLeft" ? -1 : 1);
-          },
+          onKeydown: zoom.keydown,
         }, [
           h(
             "div",

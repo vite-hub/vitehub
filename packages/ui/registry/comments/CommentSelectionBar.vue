@@ -2,6 +2,7 @@
 import "../core/vitehub.css";
 import "./comments.css";
 import { Pencil } from "@lucide/vue";
+import { commentSelectionActions } from "@vite-hub/ui/comments/core";
 import { type Component, computed, type FunctionalComponent } from "vue";
 import { CommentIcon } from "./comment-icon.ts";
 import type { CommentSelectionBarEmits, CommentSelectionBarProps, CommentSelectionBarSlots } from "./types.ts";
@@ -12,10 +13,7 @@ const emit = defineEmits<CommentSelectionBarEmits>();
 defineSlots<CommentSelectionBarSlots>();
 const NativeHint: FunctionalComponent = (_props, { slots }) => slots.default?.();
 
-const actions = computed(() => [
-  { name: "comment" as const, label: "Comment", hint: "Comment on the selected text", key: "C", icon: CommentIcon },
-  ...(suggest ? [{ name: "suggest" as const, label: "Suggest", hint: "Suggest new words", key: "E", icon: Pencil }] : []),
-]);
+const actions = computed(() => commentSelectionActions(suggest).map((action) => ({ ...action, icon: action.name === "comment" ? CommentIcon : Pencil })));
 
 function run(name: "comment" | "suggest") {
   if (name === "comment") emit("comment");
