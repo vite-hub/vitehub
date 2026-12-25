@@ -71,7 +71,7 @@ function failed(error: unknown): [ResultError, undefined] {
   throw error
 }
 
-const forgottenUserError = "onPaid failed. The user of this order was deleted, so the error message is not sent."
+const alertMessage = "The lastError of the order has the reason."
 const currencyPattern = /^[a-z]{3}$/
 const paidStatuses = new Set<PaymentStatus>(["paid", "fulfilled", "refunded"])
 const webProtocols = new Set(["http:", "https:"])
@@ -196,9 +196,7 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
       logFailure({ error, field: "payments", fields: { order: row.order, attempt: row.attempts }, message: "onPaid failed. Stripe sends the event again." }, () => console.error("[vitehub] payments: onPaid failed for an order. Stripe sends the event again.", error))
       const earlierRunsOnlyCrashed = row.lastError === null && row.forgottenAt === null
       if (row.attempts === 1 || earlierRunsOnlyCrashed) {
-        const failure = toRunFailedError(error)
-        const current = await store.get(row.order).catch(() => undefined)
-        await emitRunFailed({ event: "payment.failed", order: row.order, error: current?.forgottenAt === null ? failure : { ...failure, message: forgottenUserError }, failedAt: new Date(now()).toISOString() })
+        await emitRunFailed({ event: "payment.failed", order: row.order, error: { ...toRunFailedError(error), message: alertMessage }, failedAt: new Date(now()).toISOString() })
       }
       return { outcome: "threw", error }
     }

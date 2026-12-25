@@ -371,13 +371,15 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     return events
   }
 
+  const alertMessage = "The lastError of the order has the reason."
+
   it("sends payment.failed for the first onPaid run of an order that throws, and not for later runs", async () => {
     const events = failureEvents()
     const onPaid = vi.fn().mockRejectedValue(new ViteHubError("MAIL_DOWN", "mail server down"))
     const { runtime, session } = await opened(onPaid)
     vi.spyOn(console, "error").mockImplementation(() => {})
     expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(500)
-    expect(events).toEqual([{ error: { code: "MAIL_DOWN", message: "mail server down" }, event: "payment.failed", failedAt: new Date(1_800_000_000_000).toISOString(), order: "order-1" }])
+    expect(events).toEqual([{ error: { code: "MAIL_DOWN", message: alertMessage }, event: "payment.failed", failedAt: new Date(1_800_000_000_000).toISOString(), order: "order-1" }])
     expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(500)
     await runtime.retry("order-1")
     expect(onPaid).toHaveBeenCalledTimes(3)
@@ -394,26 +396,17 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     await next.retry("order-1")
     await next.retry("order-1")
-    expect(events).toMatchObject([{ error: { message: "mail server down" }, order: "order-1" }])
+    expect(events).toMatchObject([{ error: { message: alertMessage }, order: "order-1" }])
   })
 
-  it("sends payment.failed without the error message when the user is deleted during onPaid", async () => {
+  it("sends payment.failed without the message that onPaid threw, which can quote the email", async () => {
     const events = failureEvents()
-    const gate = deferred()
-    const onPaid = vi.fn(async () => {
-      await gate.promise
-      throw new Error("no mailbox for buyer@example.com")
-    })
-    const { runtime } = makeRuntime(await open(), onPaid)
+    const { runtime, session } = await opened(() => { throw new Error("no mailbox for buyer@example.com") })
     vi.spyOn(console, "error").mockImplementation(() => {})
-    const [, checkout] = await runtime.checkout({ ...order(), user: "user-1" })
-    const running = runtime.fetch(await signedRequest(completed(checkout!.session)))
-    await vi.waitFor(() => expect(onPaid).toHaveBeenCalledOnce(), { timeout: 20_000 })
-    await deleteUser(runtime, "user-1")
-    gate.resolve()
-    expect((await running).status).toBe(500)
-    expect(events).toMatchObject([{ error: { message: "onPaid failed. The user of this order was deleted, so the error message is not sent." }, order: "order-1" }])
+    expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(500)
+    expect(events).toMatchObject([{ error: { message: alertMessage }, order: "order-1" }])
     expect(JSON.stringify(events)).not.toContain("buyer@example.com")
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ lastError: "no mailbox for buyer@example.com" })
   })
 
   it("answers 500 when a payment.failed listener throws", async () => {
