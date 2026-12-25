@@ -6,7 +6,7 @@ import "../comments.css";
 import type { CommentThread } from "@vite-hub/comments/client";
 import { commentFilterItems, commentListEmpty, commentPinLabel, commentScopes, commentSelectionActions, commentTriggerName, createPinHover, selectCommentRow } from "@vite-hub/ui/comments/core";
 import { List, Pencil, SquarePen } from "lucide-react";
-import { createElement } from "react";
+import { createElement, useRef, useState } from "react";
 import type { ComponentProps, MouseEvent, ReactNode, Ref } from "react";
 import { AvatarStack } from "../../avatar-stack/react/index.ts";
 import type { AvatarStackPerson } from "../../avatar-stack/types.ts";
@@ -38,7 +38,9 @@ export type CommentPinProps = ReactProps<CommentPinContract, CommentPinEmits>;
 
 export function CommentPin({ number, author, status = "open", excerpt, active = false, draft = false, onSelect, onHover, onLeave }: CommentPinProps) {
   const label = commentPinLabel({ author, draft, excerpt, number, status });
-  const hover = createPinHover({ hover: () => onHover?.(), leave: () => onLeave?.() });
+  const latest = useRef({ onHover, onLeave });
+  latest.current = { onHover, onLeave };
+  const [hover] = useState(() => createPinHover({ hover: () => latest.current.onHover?.(), leave: () => latest.current.onLeave?.() }));
   return (
     <button
       aria-expanded={draft ? undefined : active}
