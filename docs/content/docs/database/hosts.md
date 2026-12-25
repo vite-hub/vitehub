@@ -31,6 +31,8 @@ In one server process, writes and transactions on a local SQLite file take turns
 
 Several server processes can share one local SQLite file, for example with the `node-cluster` preset or PM2. By default, a write waits up to 5 seconds for the lock of another process before it fails with `SQLITE_BUSY`. With native SQLite, this wait blocks the server thread, so keep each write short.
 
+A local SQLite file opens in WAL mode, and each write runs with `synchronous = NORMAL`. A commit does not wait for the disk, so a small write takes well under a millisecond. A crash of the server process loses no commit. A power loss or an operating system crash can lose the last commits, but it cannot corrupt the file. WAL keeps the data in a `-wal` file beside the database until a checkpoint, so copy the file with `VACUUM INTO` or `vitehub database export`, not with a file copy of `sqlite.db` alone. WAL does not work on a network file system, so keep the file on a local disk. When SQLite refuses the switch, ViteHub leaves the file in its journal mode and logs a warning. `:memory:` databases and remote libSQL URLs are not changed.
+
 ### Use the real D1 database in development
 
 `vite dev` uses local SQLite for every Database by default. Set `remote: true` on a Definition to query its real D1 database instead. The development server sends each query over HTTP to Cloudflare's D1 API, with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` from Server Env, like `cloudflare.http: true`. A local D1 binding does not replace it.

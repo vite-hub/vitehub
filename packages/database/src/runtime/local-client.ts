@@ -2,6 +2,7 @@ import { isWebContainer } from "@vite-hub/web-container/env"
 
 import { deferLibsqlClient } from "./deferred-libsql-client.ts"
 import { createLibsqlDrizzle } from "./libsql-drizzle.ts"
+import { resolveLocalSqlitePath } from "./local-path.ts"
 import { withSqliteWriteQueue, withTransactionScopes } from "./sqlite-write-queue.ts"
 import { markFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
 
@@ -17,13 +18,30 @@ function libsqlProtocol(url: string) {
 
 const localSqliteBusyTimeoutMs = 5_000
 
+async function useWriteAheadLog(client: Client, file: string): Promise<boolean> {
+  let reason = "the file keeps its journal mode"
+  try {
+    const { rows } = await client.execute("PRAGMA journal_mode = WAL")
+    if (rows[0]?.[0] === "wal") return true
+  }
+  catch (error) {
+    reason = error instanceof Error ? error.message : String(error)
+  }
+  console.warn(`[vitehub] Database could not switch ${file} to WAL mode: ${reason}`)
+  return false
+}
+
 /**
  * The libSQL client for a local SQLite database. It loads `@libsql/client` on the first query, so an app that reaches
  * its database through a D1 binding never loads libSQL. A StackBlitz WebContainer cannot load native libSQL or
  * `node:sqlite`, so there a local file opens with SQLite WASM, which keeps the database in memory and writes the file
  * after each committed write. It logs that once, and Database inspection shows it. A `file:` client waits up to
  * `localSqliteBusyTimeoutMs` for the lock of another process, unless `config.timeout` sets another wait. Writes and
- * transactions on a `file:` database of this process take turns in a queue for the file.
+ * transactions on a `file:` database of this process take turns in a queue for the file. A `file:` database switches to
+ * WAL mode when it opens, and each write sets `synchronous = NORMAL` on the connection it runs on, because libSQL opens
+ * several connections and that setting is per connection. A commit then waits for no disk flush: a process crash loses
+ * nothing, and a power loss can lose the last commits but cannot corrupt the file. When the file cannot switch to WAL,
+ * it keeps its journal mode and its full flush.
  */
 export function createLocalSqliteClient(config: Config): Client {
   const protocol = libsqlProtocol(config.url)
@@ -39,7 +57,10 @@ export function createLocalSqliteClient(config: Config): Client {
     }
     const { createClient } = await import("@libsql/client")
     if (protocol !== "file") return createClient(config)
-    return withSqliteWriteQueue(createClient({ ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs }), config.url)
+    const sqlite = createClient({ ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs })
+    const file = resolveLocalSqlitePath(config.url)
+    const wal = !config.syncUrl && file !== ":memory:" && await useWriteAheadLog(sqlite, file)
+    return withSqliteWriteQueue(sqlite, config.url, wal ? () => sqlite.execute("PRAGMA synchronous = NORMAL") : undefined)
   })
   return client
 }
