@@ -628,7 +628,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
-      - run: vp run --cache -t @vite-hub/internal#build
+      - run: vp run --cache -t @vite-hub/comments#build
       - name: Install React and Svelte
         working-directory: packages/ui/frameworks
         run: corepack pnpm install --frozen-lockfile
