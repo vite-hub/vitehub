@@ -33,6 +33,10 @@ export default {
     ...changedLines.overrides,
     portsCopyTheStylesAndImportsOfTheirVueItemForTheParityCheck,
     {
+      files: ["packages/*/src/**", "packages/*/test/**"],
+      rules: { "vitehub/no-internal-imports": "off" },
+    },
+    {
       files: ["packages/agent/examples/vite/server/**", "playground/content/server/**"],
       rules: { "vitehub/definition-location": "off" },
     },

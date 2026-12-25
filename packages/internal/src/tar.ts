@@ -66,15 +66,50 @@ export interface TarFile {
   directory?: true
   path: string
   bytes: Uint8Array<ArrayBuffer>
-  mode: number
+  /** `0o755` when the archive gives the owner execute permission, otherwise `0o644`. */
+  mode: 0o644 | 0o755
+}
+
+/** Limits of {@link readTarGzip}. */
+export interface ReadTarGzipOptions {
+  /** The most bytes that the archive may decompress to. Defaults to 64 MiB. */
+  maxBytes?: number
+}
+
+const defaultMaxBytes = 64 * 1024 * 1024
+
+async function gunzip(archive: Uint8Array<ArrayBuffer>, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
+  const reader = new Response(archive).body!.pipeThrough(new DecompressionStream("gzip")).getReader()
+  const chunks: Uint8Array[] = []
+  let length = 0
+  for (;;) {
+    const chunk = await reader.read().catch((cause: unknown) => {
+      throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ cause, field: "gzip data" })
+    })
+    if (chunk.done) break
+    length += chunk.value.byteLength
+    if (length > maxBytes) {
+      await reader.cancel().catch(() => {})
+      throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: `size (more than ${maxBytes} decompressed bytes)` })
+    }
+    chunks.push(chunk.value)
+  }
+  const bytes = new Uint8Array(length)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
 }
 
 /**
  * The regular files of a `.tar.gz`, in archive order, with web APIs only. GNU and PAX paths override the ustar path.
  * The caller checks each path. Links are skipped. Directory entries are optional.
  */
-export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, includeDirectories = false): Promise<TarFile[]> {
-  const bytes = new Uint8Array(await new Response(new Response(archive).body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
+export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, options: boolean | ReadTarGzipOptions = false): Promise<TarFile[]> {
+  const includeDirectories = options === true
+  const bytes = await gunzip(archive, typeof options === "boolean" ? defaultMaxBytes : options.maxBytes ?? defaultMaxBytes)
   const decoder = new TextDecoder()
   const text = (offset: number, length: number) => decoder.decode(bytes.subarray(offset, offset + length)).replace(/\0.*$/s, "")
   const files: TarFile[] = []
@@ -109,10 +144,11 @@ export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, includeDirec
       }
     }
     else if (type === "" || type === "0" || (includeDirectories && type === "5")) {
+      const mode = text(offset + 100, 8).trim()
       files.push({
         ...(type === "5" ? { directory: true as const } : {}),
         bytes: bytes.slice(start, end),
-        mode: Number.parseInt(text(offset + 100, 8).trim() || "644", 8),
+        mode: /^[0-7]+$/.test(mode) && Number.parseInt(mode, 8) & 0o100 ? 0o755 : 0o644,
         path: longPath ?? [text(offset + 345, 155), text(offset, 100)].filter(Boolean).join("/"),
       })
     }

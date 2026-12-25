@@ -1,3 +1,4 @@
+import { markSourceOrigin } from "@vite-hub/internal/object"
 import { sourceError } from "../../core/errors.ts"
 import { normalizeSafeSourcePath, normalizeSourcePath } from "../../core/path.ts"
 import { createPathMatcher } from "../path.ts"
@@ -279,7 +280,7 @@ export function github(options: GitHubSourceOptions): GitHubSource {
     })
   }
 
-  return {
+  const source: GitHubSource = {
     cache: options.cache,
     fingerprint: {
       ignore: options.ignore,
@@ -379,4 +380,5 @@ export function github(options: GitHubSourceOptions): GitHubSource {
       return toSourceItem(key, await getFile(key, ctx, await contextAuth(ctx)))
     },
   }
+  return markSourceOrigin(source, "github", configuredRef)
 }

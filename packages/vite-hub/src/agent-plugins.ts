@@ -351,6 +351,7 @@ export function pluginArchive(plugin: Plugin, options: PluginPackageOptions = {}
   const executables = new Set(Object.values(plugin.hooks).flat().flatMap(hook => !isRemoteHook(hook) && hook.command.startsWith("./") ? [hook.command.slice(2)] : []))
   const archive = tarGzip(Object.entries(pluginFiles(plugin, options)).flatMap(([path, bytes]) => tarEntry(path, bytes, executables.has(path) ? 0o755 : 0o644) ?? []))
   archives.set(plugin, { origin, archive })
+  archive.catch(() => archives.get(plugin)?.archive === archive && archives.delete(plugin))
   return archive
 }
 

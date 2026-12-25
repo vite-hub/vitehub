@@ -42,3 +42,25 @@ export function isPlainArray(value: unknown): value is unknown[] {
 export function cloneRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {}
 }
+
+const sourceOrigin = Symbol.for("vitehub.source.origin")
+
+interface SourceReaders {
+  prepare?: unknown
+  getKeys: unknown
+  getItem: unknown
+  getItems?: unknown
+}
+
+/** Workspace binding copies preserve the origin only while all plugin readers match. */
+export function markSourceOrigin<T extends SourceReaders>(source: T, kind: string, ref?: string): T {
+  const { prepare, getKeys, getItem, getItems } = source
+  return Object.assign(source, { [sourceOrigin]: Object.freeze({ kind, ref, prepare, getKeys, getItem, getItems }) })
+}
+
+export function readSourceOrigin(source: SourceReaders): Record<string, unknown> | undefined {
+  if (!(sourceOrigin in source) || !Object.hasOwn(source, sourceOrigin)) return
+  const origin = source[sourceOrigin]
+  if (isRecord(origin) && origin.prepare === source.prepare && origin.getKeys === source.getKeys
+    && origin.getItem === source.getItem && origin.getItems === source.getItems) return origin
+}
