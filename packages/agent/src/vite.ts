@@ -3032,7 +3032,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       agentHost: outboundOnly ? generatedOutboundChannelInventory : normalized && hasHostedAgents && normalized.runtime !== "deno" ? generatedAgentHttpRoute : undefined,
     })
     const userDataPlugin = join(generatedRoot, generatedAgentUserDataPlugin)
-    if (!registryDefinitions.length) await rm(userDataPlugin, { force: true })
+    if (!normalized) await rm(userDataPlugin, { force: true })
     else {
       await writeFileIfChanged(userDataPlugin, [
         `import registry from ${JSON.stringify(agentRegistryId)}`,
@@ -3596,7 +3596,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         guardAgentDevelopmentRoutes(mergeNitroHandlers(nitro, [...nitroHandlers, ...devNitroHandlers]), devNitroHandlers),
         [
           ...(installPreparation ? [join(generatedRoot, generatedAgentPreparationPlugin)] : []),
-          ...(hasAgentDefinitions ? [join(generatedRoot, generatedAgentUserDataPlugin)] : []),
+          ...(resolved ? [join(generatedRoot, generatedAgentUserDataPlugin)] : []),
           ...(installWebhookQueue || installRecoverySweep ? [join(generatedRoot, generatedAgentWebhookQueuePlugin)] : []),
           ...(installProcessDiscordGateway ? [join(generatedRoot, generatedAgentDiscordGatewayPlugin)] : []),
           ...(processHostAgents.length ? [join(generatedRoot, generatedAgentProcessHostsPlugin)] : []),

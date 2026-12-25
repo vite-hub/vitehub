@@ -2527,11 +2527,12 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             type: "lifecycle",
           }), (key, value) => recordStep({ key, value }))
         : undefined
+      const owner: { authUserId?: string } = {}
       const update = async (input: AgentInvocationStoreUpdateInput, force = false): Promise<boolean> => {
         let updated = false
         await write(async () => {
           if (!await renew(force)) return
-          const operation = Promise.resolve().then(() => store.update(recordId, input, claimId)).then(result => {
+          const operation = Promise.resolve().then(() => store.update(recordId, { ...input, ...owner }, claimId)).then(result => {
             if (result && input.status && terminalStatus(input.status) && result.status === input.status) terminalWriteCommitted = true
             return result
           })
@@ -2577,6 +2578,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             }, limits)
             const previousObservationCount = observationCount
             const persistence = Promise.resolve().then(() => store.update(recordId, {
+              ...owner,
               observation: persistedObservation,
               timestamp,
             }, claimId)).then((updated) => {
@@ -2664,6 +2666,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
               const persistedObservation = { ...observation, timestamp }
               if (observation.trace) persistedObservation.trace = { ...observation.trace, id: traceId }
               const update = Promise.resolve().then(() => store.update(recordId, {
+                ...owner,
                 observation: boundedObservation(persistedObservation, undefined, limits),
                 timestamp,
               }, recoveryClaimId))
@@ -3028,7 +3031,8 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         },
         async setAuthUserId(userId) {
           if (finished || finishing) return
-          await update({ authUserId: userId, timestamp: new Date().toISOString() })
+          owner.authUserId = userId
+          await update({ timestamp: new Date().toISOString() })
         },
         async setRunMetadata(run) {
           if (finished || finishing) return false

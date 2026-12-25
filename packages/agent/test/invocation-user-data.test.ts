@@ -83,6 +83,22 @@ describe("Agent Invocation user data", () => {
     expect(await invocations.deleteUser(owner)).toHaveLength(1)
   })
 
+  it("persists ownership on later writes if the first ownership update fails", async () => {
+    const { store, invocations } = await journal()
+    const update = store.update.bind(store)
+    let missed = false
+    vi.spyOn(store, "update").mockImplementation((id, input, claimId) => {
+      if (!missed && input.authUserId) {
+        missed = true
+        return undefined
+      }
+      return update(id, input, claimId)
+    })
+    await agentFor(invocations).run({ id: "user-1", kind: "authUser" })
+    expect(missed).toBe(true)
+    expect(await invocations.deleteUser("user-1")).toHaveLength(1)
+  })
+
   it("stops a running invocation of the user and does not write its record back", async () => {
     const { invocations } = await journal()
     let started!: () => void

@@ -745,8 +745,11 @@ describe("agent Vite plugin", () => {
     await expect(readFile(generatedRoute, "utf8")).resolves.toContain("const queueOpens = false")
 
     await rm(join(root, "server", "agents", "support.ts"))
-    await memoryConfigResolved(privateConfig)
-    await expect(readFile(generatedUserData, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    const inlineOnly = { ...withDatabase, nitro: {} }
+    await (memoryPlugin.config as typeof config)(inlineOnly, { command: "build", mode: "production" })
+    expect(inlineOnly.nitro).toMatchObject({ plugins: expect.arrayContaining([generatedUserData]) })
+    await memoryConfigResolved({ ...inlineOnly, resolve: { alias: [] } })
+    await expect(readFile(generatedUserData, "utf8")).resolves.toContain("registerAgentUserData(nitroApp, registry)")
   })
 
   it.each([false, true])("keeps the Deno cron import pointed at project-owned Schedule output (explicit root: %s)", async (explicitRoot) => {
