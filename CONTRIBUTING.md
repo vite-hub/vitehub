@@ -296,7 +296,7 @@ When the release candidate is ready, generate and review the [notes](docs/releas
 Review the version, package changes, the dispatched full `ci` run, and release notes before merging the release PR. Then approve the waiting `ci` run of the PR and merge when it passes. It runs the same checks as other pull requests, not the full suite. A maintainer with write access approves it:
 
 ```sh
-gh run list --repo vite-hub/vitehub --workflow ci.yml --branch release/vX.Y.Z --event pull_request --status action_required
+gh run list --repo vite-hub/vitehub --workflow ci.yml --branch release/vX.Y.Z --event pull_request --status action_required --commit "$(gh pr view release/vX.Y.Z --repo vite-hub/vitehub --json headRefOid --jq .headRefOid)"
 gh api --method POST repos/vite-hub/vitehub/actions/runs/<run-id>/approve
 ```
 
