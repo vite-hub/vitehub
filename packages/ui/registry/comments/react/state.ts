@@ -27,7 +27,7 @@ const none: never[] = [];
 
 const rawOf = new WeakMap<object, object>();
 
-const isPlainPrototype = (proto: object | null): boolean => proto === null || Object.getPrototypeOf(proto) === null;
+const isPlainPrototype = (proto: unknown): boolean => proto === null || (typeof proto === "object" && Object.getPrototypeOf(proto) === null);
 
 const isPlain = (value: unknown): value is object => typeof value === "object" && value !== null && isPlainPrototype(Object.getPrototypeOf(value));
 

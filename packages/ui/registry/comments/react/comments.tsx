@@ -155,14 +155,18 @@ export function CommentComposer(props: CommentComposerProps) {
       ["drop", on.drop, false],
       ["change", on.changeCapture, true],
     ];
-    // SAFETY: the listener table holds handlers of several event types, and each one is added under its own type.
-    for (const [type, handler, capture] of listeners) element.addEventListener(type, handler as EventListener, capture);
+    for (const [type, handler, capture] of listeners) {
+      // SAFETY: the listener table holds handlers of several event types, and each one is added under its own type.
+      element.addEventListener(type, handler as EventListener, capture);
+    }
     const stop = core.connect();
     if (latest.current.autofocus ?? true) core.focus();
     return () => {
       stop();
-      // SAFETY: the same table entry that was added.
-      for (const [type, handler, capture] of listeners) element.removeEventListener(type, handler as EventListener, capture);
+      for (const [type, handler, capture] of listeners) {
+        // SAFETY: the same table entry that was added.
+        element.removeEventListener(type, handler as EventListener, capture);
+      }
     };
   }, [core]);
   useChange([text, list], () => core.sync.content());
