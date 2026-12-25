@@ -38,7 +38,7 @@
   let detailsOpen = $state(untrack(() => !defaultDetailsClosed));
   let popoverOpen = $state(false);
   let bodyWidth = $state(0);
-  let restoredKey = $state<string | undefined | null>(null);
+  let previous: { detailsOpen: boolean; maximized: boolean } | undefined;
   const detailsId = $props.id();
   const isPanelOpen = $derived(panelOpen ?? localPanelOpen);
   const isMaximized = $derived(maximized ?? localMaximized);
@@ -80,15 +80,14 @@
     localPanelOpen = stored.panelOpen ?? untrack(() => defaultPanelOpen);
     detailsOpen = stored.detailsOpen ?? untrack(() => !defaultDetailsClosed);
     localMaximized = stored.maximized ?? untrack(() => defaultMaximized);
-    restoredKey = storageKey;
+    previous = untrack(() => ({ detailsOpen, maximized: isMaximized }));
   });
   $effect(() => card.mount());
-  let written: { detailsOpen: boolean; maximized: boolean } | undefined;
   $effect(() => {
     const layout = { detailsOpen, maximized: isMaximized };
-    const last = written;
-    written = layout;
-    if (last && (last.detailsOpen !== layout.detailsOpen || last.maximized !== layout.maximized) && untrack(() => restoredKey === storageKey)) writeLayout(untrack(() => storageKey), layout);
+    const last = previous;
+    previous = layout;
+    if (last && (last.detailsOpen !== layout.detailsOpen || last.maximized !== layout.maximized)) writeLayout(untrack(() => storageKey), layout);
   });
   $effect(() => {
     if (detailsInline) popoverOpen = false;

@@ -61,16 +61,15 @@ function detailsToggled(event: Event) {
   card.toggled(open);
 }
 
-watch([detailsOpen, maximized], () => {
-  writeLayout(storageKey, { detailsOpen: detailsOpen.value, maximized: maximized.value });
-});
-
 let unmount: (() => void) | undefined;
 onMounted(() => {
   const stored = readLayout(storageKey);
   localPanelOpen.value = stored.panelOpen ?? localPanelOpen.value;
   detailsOpen.value = stored.detailsOpen ?? detailsOpen.value;
   localMaximized.value = stored.maximized ?? localMaximized.value;
+  watch([detailsOpen, maximized], () => {
+    writeLayout(storageKey, { detailsOpen: detailsOpen.value, maximized: maximized.value });
+  });
   unmount = card.mount();
 });
 onBeforeUnmount(() => unmount?.());

@@ -83,7 +83,7 @@ export function AgentSessionStatesExample() {
         </div>
       </div>
       <div data-slot="example-storage">
-        <button type="button" data-slot="example-switch" onClick={() => setStorage("agent-session-states-b")}>Switch</button>
+        <button type="button" data-slot="example-switch" onClick={() => setStorage(storage.endsWith("a") ? "agent-session-states-b" : "agent-session-states-c")}>Switch</button>
         <p data-slot="example-storage-log">{`Key ${storage.slice(-1)}`}</p>
         <div style={frame}>
           <AgentSession

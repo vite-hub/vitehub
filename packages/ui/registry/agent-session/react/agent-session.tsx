@@ -88,18 +88,21 @@ function SessionLayout({ title, subtitle, provider, surfaces = noSurfaces, stora
     closeSurface: id => bench.current?.closeSurface(id),
     togglePanel,
   }));
+  const [restored, setRestored] = useState(false);
   useEffect(() => {
     const stored = readLayout(storageKey);
     setLocalPanelOpen(current => stored.panelOpen ?? current);
     setDetailsOpen(current => stored.detailsOpen ?? current);
     setLocalMaximized(current => stored.maximized ?? current);
+    setRestored(true);
   }, []);
-  const written = useRef({ detailsOpen, maximized });
+  const previous = useRef<{ detailsOpen: boolean; maximized: boolean } | null>(null);
   useEffect(() => {
-    if (written.current.detailsOpen === detailsOpen && written.current.maximized === maximized) return;
-    written.current = { detailsOpen, maximized };
-    writeLayout(storageKey, written.current);
-  }, [storageKey, detailsOpen, maximized]);
+    if (!restored) return;
+    const last = previous.current;
+    previous.current = { detailsOpen, maximized };
+    if (last && (last.detailsOpen !== detailsOpen || last.maximized !== maximized)) writeLayout(storageKey, previous.current);
+  }, [restored, storageKey, detailsOpen, maximized]);
   useEffect(() => detailsCard.mount(), [detailsCard]);
   useEffect(() => {
     if (detailsInline) setPopoverOpen(false);

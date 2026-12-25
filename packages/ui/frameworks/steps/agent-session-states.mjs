@@ -183,15 +183,29 @@ export default quiet([
     },
   },
   {
-    name: "a new storage key keeps the layout it finds",
+    name: "restoring a partial layout leaves missing fields unset",
     run: async (view) => {
-      const seeded = JSON.stringify({ detailsOpen: true, maximized: true })
+      const seeded = JSON.stringify({ detailsOpen: true })
       await view.evaluate(([key, value]) => localStorage.setItem(key, value), ["agent-session-states-b", seeded])
       await view.click(slot("storage", "example-switch"))
       await view.waitForSelector(`${slot("storage", "example-storage-log")}:text("Key b")`)
       await view.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
       const { detailsOpen, maximized } = JSON.parse(await read(view, "agent-session-states-b"))
-      assert.deepEqual({ detailsOpen, maximized }, { detailsOpen: true, maximized: true })
+      assert.equal(detailsOpen, true)
+      assert.equal(maximized, undefined)
+      await view.waitForSelector(slot("storage", "example-storage-value"))
+    },
+  },
+  {
+    name: "switching from open details to an empty key leaves defaults unset",
+    run: async (view) => {
+      await view.click(slot("storage", "example-switch"))
+      await view.waitForSelector(`${slot("storage", "example-storage-log")}:text("Key c")`)
+      await view.waitForSelector(slot("storage", "example-storage-value"), { state: "detached" })
+      await view.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      const layout = JSON.parse(await read(view, "agent-session-states-c") ?? "{}")
+      assert.equal(layout.detailsOpen, undefined)
+      assert.equal(layout.maximized, undefined)
     },
   },
   {
