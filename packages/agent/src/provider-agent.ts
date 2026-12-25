@@ -2309,6 +2309,7 @@ function usageEvent(event: Extract<HarnessEvent, { type: "usage" }>, options: {
   }
   if (cumulative !== undefined && cumulative < (options.accumulator.previousTotalProcessedTokens ?? options.accumulator.cumulativeBaseline ?? 0)) {
     options.accumulator.counterReset = true
+    options.accumulator.cumulativeBaseline = 0
   }
   options.accumulator.previousTotalProcessedTokens = cumulative
   options.accumulator.lastSignature = signature

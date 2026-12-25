@@ -266,6 +266,24 @@ it.each([false, true])("counts cumulative usage once across Stop continuations (
   expect(result?.usageRecord?.usage?.outputTokens).toBeUndefined()
 })
 
+it("counts a reset counter that crosses the previous Stop turn's total", async () => {
+  plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Check." })` })
+  for (const snapshots of [[10], [3, 13]]) {
+    harness.turns.push(async () => [
+      ...snapshots.map(totalProcessedTokens => ({
+        type: "usage" as const,
+        scope: "response" as const,
+        tokens: { totalProcessedTokens },
+        raw: { totalProcessedTokens },
+      })),
+      { type: "text", id: "answer", phase: "final", text: "Done." },
+    ])
+  }
+  const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
+  expect(error).toBeUndefined()
+  expect(result?.usageRecord?.usage?.totalTokens).toBe(23)
+})
+
 it("withholds the answer when cancelled during Stop", async () => {
   const controller = new AbortController()
   plugin = await hookedPlugin({ Stop: "setTimeout(() => print({}), 10000)" })
