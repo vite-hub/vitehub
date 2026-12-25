@@ -94,6 +94,7 @@ export default defineConfig({
       ...parts,
       index: "src/index.ts",
       headless: "src/headless.ts",
+      "comments/core": "src/comments-core.ts",
       diffs: "src/diffs.ts",
       "diffs/core": "src/diffs-core.ts",
       "file-tree": "src/file-tree.ts",

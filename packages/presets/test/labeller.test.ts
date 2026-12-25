@@ -253,10 +253,36 @@ describe("labeller preset", () => {
 
     const live = defineAgent({ extends: labeller, options: { labels: { Receipts: {} }, cleanup, client, dryRun: false, trashEnabled: true } })
     await expect(cleanupLabeller(live, { apply: true })).resolves.toMatchObject({ applied: true })
-    expect(requests.slice(3)).toEqual(["GET messages", "POST messages/m1/trash"])
+    expect(requests.slice(3)).toEqual(["GET messages", "POST messages/batchModify"])
   })
 
-  it("searches Spam too and skips messages that are gone before trash", async () => {
+  it("moves the matches of each rule to Trash with one request", async () => {
+    const writes: unknown[] = []
+    const matches: Record<string, string[]> = { Receipts: Array.from({ length: 500 }, (_, index) => `r${index}`), Work: [] }
+    const client = async (request: { method: string, path: string, query?: Record<string, unknown>, body?: unknown }) => {
+      if (request.method === "GET") return { messages: matches[/label:"([^"]+)"/.exec(String(request.query?.q))![1]!]!.map(id => ({ id })) }
+      writes.push([request.path, request.body])
+      return {}
+    }
+    const cleanup = { receipts: { label: "Receipts", olderThan: 30 }, work: { label: "Work", olderThan: 7 } }
+    const result = await cleanupLabeller(configured({ cleanup, client, dryRun: false, trashEnabled: true }), { apply: true })
+    expect(result.rules.map(rule => rule.messageIds.length)).toEqual([500, 0])
+    expect(writes).toEqual([["messages/batchModify", { ids: matches.Receipts, addLabelIds: ["TRASH"], removeLabelIds: ["INBOX"] }]])
+  })
+
+  it("stops on a Gmail error other than 404", async () => {
+    const requests: string[] = []
+    const client = async (request: { method: string, path: string }) => {
+      requests.push(`${request.method} ${request.path}`)
+      if (request.method === "POST") throw Object.assign(new Error("Too Many Requests"), { status: 429 })
+      return { messages: [{ id: "m1" }, { id: "m2" }] }
+    }
+    const cleanup = { receipts: { label: "Receipts", olderThan: 30 }, work: { label: "Work", olderThan: 7 } }
+    await expect(cleanupLabeller(configured({ cleanup, client, dryRun: false, trashEnabled: true }), { apply: true })).rejects.toMatchObject({ status: 429 })
+    expect(requests).toEqual(["GET messages", "POST messages/batchModify"])
+  })
+
+  it("searches Spam too and moves the messages one by one when Gmail answers 404 to the batch", async () => {
     const requests: string[] = []
     const queries: unknown[] = []
     const client = async (request: { method: string, path: string, query?: Record<string, unknown> }) => {
@@ -265,7 +291,7 @@ describe("labeller preset", () => {
         queries.push(request.query)
         return { messages: [{ id: "m1" }, { id: "gone" }, ...(request.query?.includeSpamTrash === true ? [{ id: "spam" }] : [])] }
       }
-      if (request.path === "messages/gone/trash") throw Object.assign(new Error("Not Found"), { status: 404 })
+      if (request.path === "messages/batchModify" || request.path === "messages/gone/trash") throw Object.assign(new Error("Not Found"), { status: 404 })
       return {}
     }
     const query = 'label:"Shop/Deals" older_than:14d -is:starred -in:trash'
@@ -275,7 +301,7 @@ describe("labeller preset", () => {
       rules: [{ messageIds: ["m1", "gone", "spam"], query, rule: "promotions" }],
     })
     expect(queries).toEqual([{ includeSpamTrash: true, maxResults: 500, q: query }])
-    expect(requests).toEqual(["GET messages", "POST messages/m1/trash", "POST messages/gone/trash", "POST messages/spam/trash"])
+    expect(requests).toEqual(["GET messages", "POST messages/batchModify", "POST messages/m1/trash", "POST messages/gone/trash", "POST messages/spam/trash"])
   })
 
   it.each([

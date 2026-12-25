@@ -13,7 +13,6 @@ import {
   ref,
   type SlotsType,
   useId,
-  type VNode,
   watch,
 } from "vue";
 import {
@@ -24,6 +23,7 @@ import {
   type CommentComposerVariant,
   type CommentMentionMenu,
 } from "../internal/comment-composer-core.ts";
+import type { CommentComposerFrame, CommentComposerSize, CommentComposerSlots } from "../../registry/comments/index.ts";
 import { displayName, toPerson } from "../../registry/comments/person.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { CommentImageStack, type CommentStackImage } from "../internal/comment-image-stack.ts";
@@ -35,34 +35,13 @@ import { ViteHubButton, ViteHubIcon } from "../ui-sdk/components.ts";
 
 export type { CommentComposerSubmit, CommentComposerVariant } from "../internal/comment-composer-core.ts";
 
-/** `md` fits a panel. `sm` is for a small floating card: 14px text, a shorter field, and smaller buttons. */
-export type CommentComposerSize = "sm" | "md";
-
-/** `field` draws the field's edge while it has the focus. `none` leaves the frame and its focus to the parent. */
-export type CommentComposerFrame = "field" | "none";
-
-/** The scope of the `mention-item` slot: one person of the mention menu, and whether the arrow keys are on it. */
-export interface CommentMentionItemScope {
-  person: CommentUser;
-  active: boolean;
-}
-
-/** The scope of the `mention-empty` slot: the text after `@`, and whether the lookup failed or found nobody. */
-export interface CommentMentionEmptyScope {
-  query: string;
-  failed: boolean;
-}
-
-export type CommentComposerSlots = {
-  /** Above the text field, such as a field for a suggested change. */
-  extra?: () => VNode[];
-  /** Actions after the send button, such as a close button. */
-  actions?: () => VNode[];
-  /** One person of the mention menu. */
-  "mention-item"?: (scope: CommentMentionItemScope) => VNode[];
-  /** The line of the mention menu when it has no one to show. */
-  "mention-empty"?: (scope: CommentMentionEmptyScope) => VNode[];
-};
+export type {
+  CommentComposerFrame,
+  CommentComposerSize,
+  CommentComposerSlots,
+  CommentMentionEmptyScope,
+  CommentMentionItemScope,
+} from "../../registry/comments/index.ts";
 
 export const CommentComposer = defineComponent({
   name: "CommentComposer",

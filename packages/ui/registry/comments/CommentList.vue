@@ -3,18 +3,19 @@ import "../core/vitehub.css";
 import "./comments.css";
 import type { CommentThread } from "@vite-hub/comments/client";
 import { useCommentsContext } from "@vite-hub/ui/headless";
-import { computed } from "vue";
+import { computed, type VNode } from "vue";
 import { MotionList } from "../motion/index.ts";
 import CommentFilters from "./CommentFilters.vue";
 import CommentRow from "./CommentRow.vue";
 import { rowSlotScope } from "./row.ts";
 import { deliveryAttributes } from "./status.ts";
-import type { CommentListEmits, CommentListProps, CommentListSlots } from "./types.ts";
+import type { CommentListProps } from "./props.ts";
+import type { CommentListEmits, CommentListSlots } from "./types.ts";
 
 defineOptions({ name: "CommentList" });
 const props = defineProps<CommentListProps>();
 const emit = defineEmits<CommentListEmits>();
-defineSlots<CommentListSlots>();
+defineSlots<CommentListSlots<VNode[]>>();
 const comments = useCommentsContext(props.comments);
 
 const scopes = [{ value: "page", label: "This page" }, { value: "site", label: "All pages" }] as const;

@@ -109,6 +109,7 @@ export default defineSchedule({
 For each rule, `cleanupLabeller()` searches `label:"<label>" older_than:<days>d -is:starred -in:trash` and returns the message IDs. It moves them to Trash only with `apply: true`, and `dryRun: false` and `trashEnabled: true` on the Agent. Otherwise it is a preview. `trashEnabled: false` stops every move to Trash: cleanup and the `trash` action of rules and labels.
 
 - Each run moves at most 500 messages per rule, so a large backlog takes several runs.
+- A rule's matches move to Trash with one Gmail `messages.batchModify` request, which also removes `INBOX`. Gmail answers it with an empty body, so a dropped connection leaves unknown whether Gmail applied it. The next run lists what is left.
 - `vitehub schedule run cleanup` starts a run now.
 
 ## Label older mail

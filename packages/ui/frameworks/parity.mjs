@@ -8,6 +8,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { usedLogEntries } from "./steps/quiet.mjs"
 import { generate } from "./generate.ts"
 
 const reference = "vue"
@@ -16,7 +17,7 @@ const fields = ["tree", "accessibility", "focus", "styles", "forms", "resources"
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
 const mobile = { height: 700, width: 390 }
-const engines = { diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", editor: "editor", "editor/core": "editor-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion" }
+const engines = { "comments/core": "comments-core", diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", editor: "editor", "editor/core": "editor-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
 const serverRendered = {
@@ -338,7 +339,7 @@ test("the server renders without loading the whole Lucide icon set", () => {
 if (!named.length) {
   test("each allowed difference still happens", () => {
     const ranEvery = entry => shardCount === 1 || (entry.example && [entry.example].flat().every(example => examples.includes(example)))
-    const stale = allowed.filter(entry => ranEvery(entry) && !used.has(entry))
+    const stale = allowed.filter(entry => ranEvery(entry) && !used.has(entry) && !usedLogEntries.has(JSON.stringify(entry)))
     assert.ok(!stale.length, `These allowed differences no longer happen. Remove them:\n${JSON.stringify(stale, null, 2)}`)
   })
 

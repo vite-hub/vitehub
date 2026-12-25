@@ -141,6 +141,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/docs/primitive-rail",
   "@vite-hub/docs/runnable",
   "@vite-hub/ui/comment-marks.css",
+  "@vite-hub/ui/comments/core",
   "@vite-hub/ui/diffs",
   "@vite-hub/ui/diffs/core",
   "@vite-hub/ui/file-tree",

@@ -61,7 +61,7 @@ const packageJson = parsePackageManifest(
 const stylesheet = readFileSync(new URL("../dist/styles.css", import.meta.url), "utf8");
 const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
-const publicEntries = [".", "./diffs", "./diffs/core", "./editor", "./editor/core", "./editor-preview", "./file-tree", "./file-tree/core", "./headless", "./highlight", "./highlight/core", "./markdown", "./markdown/core", "./markdown/string-core", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./primitive-rail", "./vite", "./workspace"];
+const publicEntries = [".", "./comments/core", "./diffs", "./diffs/core", "./editor", "./editor/core", "./editor-preview", "./file-tree", "./file-tree/core", "./headless", "./highlight", "./highlight/core", "./markdown", "./markdown/core", "./markdown/string-core", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./primitive-rail", "./vite", "./workspace"];
 const scopedStyleEntries = ["./styles/chat.css", "./styles/comments.css", "./styles/core.css", "./styles/primitive-rail.css", "./styles/review.css", "./styles/workspace.css"];
 
 describe("@vite-hub/ui package contract", () => {
