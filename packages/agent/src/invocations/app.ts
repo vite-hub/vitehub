@@ -85,8 +85,10 @@ export interface DefaultAgentJournalLocation {
   stateUrl?: string
 }
 
+type ErasableAgentInvocationStore = AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete" | "deleteUser" | "prune">>
+
 type DatabaseStoreModule = {
-  createDatabaseAgentInvocationStore: (options?: DatabaseAgentInvocationStoreOptions) => Required<AgentInvocationStore>
+  createDatabaseAgentInvocationStore: (options?: DatabaseAgentInvocationStoreOptions) => ErasableAgentInvocationStore
   databaseChatStreamSql?: (database?: string) => ChatStreamSql
 }
 
@@ -119,7 +121,7 @@ async function loadDatabaseModule(): Promise<DatabaseStoreModule> {
   return await load()
 }
 
-async function loadDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Promise<Required<AgentInvocationStore>> {
+async function loadDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Promise<ErasableAgentInvocationStore> {
   return (await loadDatabaseModule()).createDatabaseAgentInvocationStore(options)
 }
 
@@ -130,7 +132,7 @@ async function databaseChatStreamSql(database: string | undefined): Promise<Chat
 }
 
 function deferredDatabaseStore(options: DatabaseAgentInvocationStoreOptions): AgentInvocationStore {
-  let pending: Promise<Required<AgentInvocationStore>> | undefined
+  let pending: Promise<ErasableAgentInvocationStore> | undefined
   const store = () => pending ??= loadDatabaseStore(options).catch((error: unknown) => {
     pending = undefined
     throw error
