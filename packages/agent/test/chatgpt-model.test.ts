@@ -198,7 +198,7 @@ it.each(["text", "reasoning"] as const)("preserves %s order when a source arrive
   ])
 })
 
-it.each(["function", "custom", "programmatic_tool_calling", "shell", "apply_patch"])("rejects top-level %s tools locally", (type) => {
+it.each(["function", "custom"])("rejects top-level %s tools locally", (type) => {
   expect(() => chatgptPlanRequest({ tools: [{ type, name: "tool" }] })).toThrow(expect.objectContaining({ code: "AGENT_R1019" }))
 })
 

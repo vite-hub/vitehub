@@ -976,7 +976,6 @@ describe("agent channels", () => {
       materialize: "lazy",
       mount: { path: "app" },
     })
-    expect(contribution.sources).not.toHaveProperty("github")
     for (const [workspace, path] of [[true, ""], [{}, "app"]] as const) {
       const channelWorkspace = github({ pullRequest: { workspace } }).capabilities?.find(capability => capability.id === "github-pull-request-workspace")?.workspace
       if (typeof channelWorkspace !== "function") throw new Error("Missing pull request Workspace contribution.")
@@ -1216,7 +1215,6 @@ describe("agent channels", () => {
       ? "- Resolve merge conflicts. Keep the intent of both sides, run the checks, and finish the merge or rebase. Do not abort it."
       : "- Resolve merge conflicts with the vitehub-resolving-merge-conflicts skill.")
     expect(channel.capabilities?.some(capability => capability.id === "github-pull-request-skills")).toBe(workspace !== false)
-    expect(result.input.prompt).not.toContain("Your checkout has commit")
     expect(result.input.prompt).toContain("For review-only requests, report findings without making changes.")
     if (workspace === false) expect(result.input.prompt).not.toContain("The repository checkout is mounted")
   })

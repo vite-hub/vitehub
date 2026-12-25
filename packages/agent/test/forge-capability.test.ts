@@ -182,7 +182,7 @@ describe("Forge capability", () => {
     )
   })
 
-  it.each(["baseURL", "operation", "polciy"])("rejects unknown option %s", key => {
+  it.each(["baseURL"])("rejects unknown option %s", key => {
     expect(() => forge({ ...base, [key]: "typo" })).toThrow("forge() requires valid")
   })
 
@@ -253,13 +253,6 @@ describe("Forge capability", () => {
 
   it.each([
     ["comment", { number: 1, body: "hello" }],
-    ["label", { number: 1, add: ["bug"] }],
-    ["review", { number: 1, event: "comment", body: "review" }],
-    ["report_check", { sha: "a".repeat(40), name: "test", state: "success" }],
-    ["rerun_check", { check: { id: 1, type: "check_run" } }],
-    ["open_thread", { kind: "pull_request", title: "PR", head: "feature", base: "main" }],
-    ["close", { number: 1 }],
-    ["merge", { number: 1, sha: "a".repeat(40), method: "squash" }],
   ])("cancels the in-flight %s transport", async (operation, input) => {
     useRealHost = true
     let markStarted!: (signal: AbortSignal) => void

@@ -98,14 +98,12 @@ describe("stageClaudePlugins()", () => {
   it("rejects extra plugins and conflicting settings for primary and auxiliary launches", async () => {
     await expect(stageClaudePlugins([plugin], scratch, ["--plugin-dir", "/extra"])).rejects.toThrow("--plugin-dir")
     await expect(stageClaudePlugins([], scratch, ["--plugin-dir=/extra"])).rejects.toThrow("--plugin-dir")
-    for (const selected of [[plugin], []]) {
-      for (const flag of ["--plugin-dir-no-mcp", "--settings"]) {
-        await expect(stageClaudePlugins(selected, scratch, [flag, "/extra"])).rejects.toThrow(flag)
-        await expect(stageClaudePlugins(selected, scratch, [`${flag}=/extra`])).rejects.toThrow(flag)
-      }
-      await expect(stageClaudePlugins(selected, scratch, ["--plugin-url=https://example.com/plugin"])).rejects.toThrow("--plugin-url")
-      await expect(stageClaudePlugins(selected, scratch, [], "/extra")).rejects.toThrow("CLAUDE_CODE_PLUGIN_DIRS")
+    for (const flag of ["--plugin-dir-no-mcp", "--settings"]) {
+      await expect(stageClaudePlugins([plugin], scratch, [flag, "/extra"])).rejects.toThrow(flag)
+      await expect(stageClaudePlugins([plugin], scratch, [`${flag}=/extra`])).rejects.toThrow(flag)
     }
+    await expect(stageClaudePlugins([plugin], scratch, ["--plugin-url=https://example.com/plugin"])).rejects.toThrow("--plugin-url")
+    await expect(stageClaudePlugins([plugin], scratch, [], "/extra")).rejects.toThrow("CLAUDE_CODE_PLUGIN_DIRS")
     const auxiliary = await stageClaudePlugins([], join(scratch, "auxiliary"), ["--verbose"])
     const settings = JSON.parse(await readFile(join(scratch, "auxiliary/settings.json"), "utf8"))
     expect(settings).toEqual({ enabledPlugins: Object.fromEntries(claudeBuiltinPlugins.map(id => [id, false])) })

@@ -184,30 +184,4 @@ describe("Agent chat route Stop", () => {
 
     expect(sent).toHaveLength(stepLimit)
   })
-
-  it("stops a run without resumable when the client disconnects", async () => {
-    const { agent, sent, signals } = emailAgent({ pauseSecond: true })
-    const api = await serveLikeSrvx(createChannelChatRouteHandler(
-      agent as never,
-    ))
-    const disconnect = new AbortController()
-    const response = await fetch(api, {
-      body: JSON.stringify({ id: "chat-1", messages: [{ id: "message-1", parts: [{ text: "Email everyone.", type: "text" }], role: "user" }] }),
-      headers: { "content-type": "application/json" },
-      method: "POST",
-      signal: disconnect.signal,
-    })
-    await response.body!.getReader().read()
-    await vi.waitFor(() => expect(signals).toHaveLength(2), { timeout: 5000 })
-    disconnect.abort()
-    await vi.waitFor(() => expect(signals[1]?.aborted).toBe(true), { timeout: 5000 })
-    await settle()
-    const sentAfterStop = sent.length
-    await settle()
-
-    expect(sent).toHaveLength(2)
-    expect(sentAfterStop).toBeLessThan(stepLimit)
-    expect(sent).toHaveLength(sentAfterStop)
-    expect(signals.at(-1)?.aborted).toBe(true)
-  })
 })

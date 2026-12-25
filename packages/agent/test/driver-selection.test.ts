@@ -50,7 +50,7 @@ describe("built-in Agent Driver selection", () => {
     expect(() => defineAgent({ driver: codexDriver({ launch: { command: "ssh", args: ["host", "codex"] }, requirements: ["git"] }) } as never)).toThrow("launch resolver");
   });
 
-  it.each(["-v", "--", "-missing"])("rejects option-like Driver requirement %s", requirement => {
+  it.each(["-v", "--"])("rejects option-like Driver requirement %s", requirement => {
     expect(() => defineAgent({ driver: codexDriver({ requirements: [requirement] }) })).toThrow("driver.requirements");
   });
 

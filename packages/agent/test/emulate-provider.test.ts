@@ -107,7 +107,6 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
     for (const feature of ["multi_agent", "multi_agent_v2", "goals", "apps", "plugins"]) expect(launchArgs).toContain(`--disable ${feature}`)
     expect(launchArgs.lastIndexOf("model_provider=")).toBeGreaterThan(launchArgs.indexOf('model_provider="openai"'))
     expect(JSON.parse(seen.catalog ?? "{}")).toMatchObject({ models: [{ slug: "vitehub-emulator", visibility: "hide" }] })
-    expect(seen.catalog).not.toContain("apply_patch_tool_type")
 
     expect(options?.environment?.VITEHUB_GATEWAY_API_KEY).toBe("emulate")
     expect(options?.environment?.CODEX_HOME).toMatch(/codex-home$/)

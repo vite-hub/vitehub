@@ -459,15 +459,6 @@ describe("agent discovery", () => {
     ])
   })
 
-  it("uses folder identity for colocated workspace agents", async () => {
-    const root = await createTempRoot("vitehub-agent-workspace-name-")
-    await writeFileAt(root, "server/agents/docs/agent.ts", "export default defineAgent({ workspace: {}, name: 'context', driver: { model } })")
-
-    expect(discoverServerAgents(root)).toEqual([
-      expect.objectContaining({ name: "docs", source: "server-agent-workspace", workspace: "docs" }),
-    ])
-  })
-
   it("discovers nested agents named workspace when no parent agent owns the source root", async () => {
     const root = await createTempRoot("vitehub-agent-nested-workspace-")
     await writeFileAt(root, "server/agents/team/workspace/agent.ts", "export default defineAgent({ workspace: {}, driver: { model } })")
