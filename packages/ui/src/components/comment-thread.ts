@@ -1,17 +1,24 @@
 import { draftModel } from "../internal/comment-draft.ts";
-import { hasMention, type CommentDelivery, type CommentMessage, type CommentThread as CommentThreadModel, type CommentUser } from "@vite-hub/comments/client";
-import { type Component, computed, defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, provide, ref, type Ref, type SlotsType, type VNode } from "vue";
+import type { CommentDelivery, CommentMessage, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
+import { type Component, computed, defineComponent, h, inject, nextTick, onBeforeUnmount, onMounted, type PropType, provide, proxyRefs, ref, type Ref, type SlotsType, type VNode } from "vue";
 import { RollNumber } from "./motion.ts";
+import { commentThreadPortals, shakeDirtyComposers } from "../internal/comment-outside.ts";
 import {
-  commentThreadPortals,
-  consumedPointerEvents,
-  pathOf,
-  shakeDirtyComposers,
-  swallowNextClick,
-  useDocumentPointerDown,
-} from "../internal/comment-outside.ts";
+  commentAttachmentItems,
+  commentMentionedNames,
+  commentReplySnapshot,
+  commentReplyUnchanged,
+  commentSavedMentions,
+  commentThreadMenu,
+  commentThreadParticipants,
+  commentThreadPeople,
+  commentVia,
+  createCommentTask,
+  runCommentAction,
+  watchThreadOutsidePress,
+} from "../internal/comment-thread-core.ts";
 import { mentionPlugin, mentionTag } from "../internal/comment-mentions.ts";
-import { displayName, writerName, writerPerson } from "../../registry/comments/person.ts";
+import { writerName, writerPerson } from "../../registry/comments/person.ts";
 import { commentHeading, commentTitle, deliveryAttributes, messagesSinceResolved } from "../../registry/comments/status.ts";
 import { injectComments } from "../internal/comments-context.ts";
 import { type CommentCan, type CommentThreadAction, defaultCommentCan } from "../headless/comments.ts";
@@ -19,6 +26,7 @@ import { ImageGallery } from "../internal/image-gallery.ts";
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "./attachment.ts";
 import { AvatarStack } from "./avatar-stack.ts";
 import { CommentComposer, type CommentComposerSize, type CommentComposerSlots, type CommentComposerSubmit } from "./comment-composer.ts";
+import type { CommentAttachmentUrl, CommentReplySlots, CommentThreadMenuItem, CommentThreadSlots } from "../../registry/comments/index.ts";
 import { Markdown } from "./markdown.ts";
 import { Marker, MarkerContent } from "./marker.ts";
 import { MotionList } from "./motion-list.ts";
@@ -29,109 +37,26 @@ import { ViteHubButton, ViteHubDropdownMenu, ViteHubIcon, ViteHubModal } from ".
 
 type Done = Promise<unknown> | void;
 
-/** An attachment as `attachmentUrl` describes it: its URL, and the file name and media type when the key does not say. */
-export interface CommentAttachmentLink {
-  url: string;
-  name?: string;
-  /** The media type, such as `image/png`. An `image/*` attachment shows as an image. */
-  type?: string;
-}
+export type {
+  CommentAttachmentLink,
+  CommentAttachmentUrl,
+  CommentReplySlotScope,
+  CommentReplySlots,
+  CommentStatusSlotScope,
+  CommentThreadMenuItem,
+  CommentThreadSlotScope,
+  CommentThreadSlots,
+} from "../../registry/comments/index.ts";
 
-/**
- * Gives the URL of an attachment key, such as a Blob key, or the URL with its name and media type. `undefined` shows the
- * key as a file without a link. An image shows as a thumbnail that opens full size.
- */
-export type CommentAttachmentUrl = (key: string) => string | CommentAttachmentLink | undefined;
-
-/** The scope of the `body`, `attachments`, and `footer` slots of `CommentReply`. */
-export interface CommentReplySlotScope {
-  message: CommentMessage;
-}
-
-/** The scope of the `status` slot: a message that the outbox holds, and what the reader can do with it. */
-export interface CommentStatusSlotScope {
-  message: CommentMessage;
-  /** `pending` while it waits or goes out, `failed` when the server refused it, with `error` saying why. */
-  delivery: CommentDelivery;
-  /** Sends it again now. Only available with edit permission. */
-  retry?: () => Promise<void>;
-  /** Throws it away. Only available with delete permission. `false` while it is on its way. */
-  dismiss?: () => Promise<boolean>;
-  /** Changes its text. Only available with edit permission. A refused one goes back in the queue. */
-  edit?: (body: string, mentions?: string[]) => Promise<boolean>;
-}
-
-export type CommentReplySlots = {
-  /** The text of the message. Replaces the Markdown body with its mention chips. */
-  body?: (scope: CommentReplySlotScope) => VNode[];
-  /** The attachments of the message. Replaces the default thumbnails. */
-  attachments?: (scope: CommentReplySlotScope) => VNode[];
-  /** Below the text and attachments of the message, such as actions on it. Hidden while it is edited and in previews. */
-  footer?: (scope: CommentReplySlotScope) => VNode[];
-  /**
-   * Below a message that has not reached the server, such as "Waiting to send" or a refusal with Retry and Discard.
-   * Nothing shows without it. The message also gets `data-pending` or `data-failed`.
-   */
-  status?: (scope: CommentStatusSlotScope) => VNode[];
-};
-
-export interface CommentThreadMenuItem {
-  label: string;
-  icon?: string;
-  onSelect: () => void | Promise<void>;
-}
-
-/** The scope of the `actions`, `anchor`, and `after` slots of `CommentThread`. */
-export interface CommentThreadSlotScope {
-  thread: CommentThreadModel;
-}
-
-export type CommentThreadSlots = CommentReplySlots & CommentComposerSlots & {
-  /** More buttons in the header, before Resolve. */
-  actions?: (scope: CommentThreadSlotScope) => VNode[];
-  /** What the thread is about. Replaces the default quote of the selected text. */
-  anchor?: (scope: CommentThreadSlotScope) => VNode[];
-  /** Below the messages and above the reply box. */
-  after?: (scope: CommentThreadSlotScope) => VNode[];
-};
-
-const imageExtensions = new Set(["apng", "avif", "bmp", "gif", "heic", "jpeg", "jpg", "png", "svg", "webp"]);
-
-function reason(error: unknown): string {
-  return error instanceof Error ? error.message : "That did not work. Try again.";
-}
-
-const fileName = (key: string) => key.split(/[/\\]/).at(-1) || key;
-
-function linkHref(value: string | undefined, protocols: string[]): string | undefined {
-  if (!value) return undefined;
-  try {
-    return protocols.includes(new URL(value, "https://vitehub.invalid").protocol) ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function viaOf({ actor }: CommentMessage, compact: boolean): VNode | null {
-  if (!actor?.via) return null;
-  const href = compact ? undefined : linkHref(actor.url, ["http:", "https:"]);
-  const text = `via ${actor.via}`;
-  return h("span", { "data-slot": "comment-reply-via" }, href ? h("a", { href, rel: "noreferrer", target: "_blank" }, text) : text);
+function viaOf(message: CommentMessage, compact: boolean): VNode | null {
+  const via = commentVia(message, compact);
+  if (!via) return null;
+  return h("span", { "data-slot": "comment-reply-via" }, via.href ? h("a", { href: via.href, rel: "noreferrer", target: "_blank" }, via.text) : via.text);
 }
 
 function attachmentList(message: CommentMessage, url: CommentAttachmentUrl | undefined, icon: Component, fileIcon: string) {
   if (message.attachments.length === 0) return null;
-  const items = message.attachments.map((key) => {
-    const found = url?.(key);
-    const link = typeof found === "string" ? { url: found } : found;
-    const name = link?.name || fileName(key);
-    const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase();
-    const href = linkHref(link?.url, ["http:", "https:", "blob:"]);
-    const image = href !== undefined && (link?.type ? link.type.startsWith("image/") : extension === undefined || imageExtensions.has(extension));
-    return { href, image, key, name };
-  });
-  const images = items.flatMap((item) => (item.image && item.href ? [{ key: item.key, name: item.name, src: item.href }] : []));
-  const files = items.filter((item) => !item.image);
+  const { images, files } = commentAttachmentItems(message, url);
   return [
     images.length > 0
       ? h(ImageGallery, { images })
@@ -201,32 +126,10 @@ export const CommentReply = defineComponent({
       },
     });
     const bodyComponents = { [mentionTag]: MentionChip };
-    const mentionedNames = computed(() => {
-      const known = new Map<string, CommentUser>();
-      for (const person of [...(comments?.people.value ?? []), ...props.people, ...(props.user ? [props.user] : [])]) known.set(person.id, person);
-      return props.message.mentions.flatMap((id) => {
-        const person = known.get(id);
-        const pendingName = props.message.delivery ? person?.username : undefined;
-        const name = props.message.mentionNames?.[id] ?? pendingName ?? (person ? displayName(person) : undefined);
-        return name ? [{ id, name }] : [];
-      });
-    });
+    const mentionedNames = computed(() => commentMentionedNames(props.message, [...(comments?.people.value ?? []), ...props.people, ...(props.user ? [props.user] : [])]));
     const bodyPlugins = computed(() => [mentionPlugin(mentionedNames.value)]);
 
-    async function run(task: () => Done): Promise<boolean> {
-      if (busy.value) return false;
-      busy.value = true;
-      error.value = undefined;
-      try {
-        await task();
-        return true;
-      } catch (cause) {
-        error.value = reason(cause);
-        return false;
-      } finally {
-        busy.value = false;
-      }
-    }
+    const run = createCommentTask(proxyRefs({ busy, error }));
     function startEdit() {
       draft.value = props.message.body;
       mentions.value = [...props.message.mentions];
@@ -237,10 +140,7 @@ export const CommentReply = defineComponent({
       if (!props.onEdit) return;
       const submitted = draft.value;
       const submittedMentions = mentions.value;
-      const kept = submit.body === props.message.body
-        ? props.message.mentions
-        : mentionedNames.value.filter(({ name }) => hasMention(submit.body, name)).map(({ id }) => id);
-      const savedMentions = [...new Set([...kept, ...submit.mentions])];
+      const savedMentions = commentSavedMentions(props.message, submit, mentionedNames.value);
       if (await run(() => props.onEdit?.(props.message.id, submit.body, savedMentions))
         && draft.value === submitted && mentions.value === submittedMentions) editing.value = false;
     }
@@ -438,67 +338,36 @@ export const CommentThread = defineComponent({
     const users = computed(() => props.users ?? (comments ? (query: string) => comments.users(query, props.thread.id) : undefined));
     const allowed = (action: CommentThreadAction, message?: CommentMessage) =>
       !props.readOnly && (props.can ?? comments?.can ?? defaultCommentCan(user.value))(action, { message, thread: props.thread });
-    const people = computed(() => {
-      const seen = new Map<string, CommentUser>();
-      for (const person of [...props.people, props.thread.author, ...props.thread.messages.map((message) => message.author), ...(user.value ? [user.value] : [])]) {
-        seen.set(person.id, person);
-      }
-      return [...seen.values()];
-    });
-    const participants = computed(() => [...new Set([props.thread.author.id, ...props.thread.messages.map((message) => message.author.id)])]);
+    const people = computed(() => commentThreadPeople(props.thread, props.people, user.value));
+    const participants = computed(() => commentThreadParticipants(props.thread));
 
-    useDocumentPointerDown((event) => {
-      const path = pathOf(event);
-      if (props.preview || !props.dismissible || !root.value || path.includes(root.value)) return;
-      for (const portal of portals) if (portal.value && path.includes(portal.value)) return;
-      if (path.some((element) => element.matches("[data-slot='comment-pin'], .vh-comment-menu, .vh-comment-backdrop")) || consumedPointerEvents.has(event)) return;
-      consumedPointerEvents.add(event);
-      const where = root.value.getRootNode();
-      if (shakeDirtyComposers(where instanceof ShadowRoot ? where : document)) {
-        event.stopPropagation();
-        swallowNextClick();
-      } else emit("close");
+    let stopOutsidePress: (() => void) | undefined;
+    onMounted(() => {
+      stopOutsidePress = watchThreadOutsidePress({
+        close: () => emit("close"),
+        enabled: () => !props.preview && props.dismissible,
+        portals: () => [...portals].map((portal) => portal.value),
+        root: () => root.value,
+      });
     });
+    onBeforeUnmount(() => stopOutsidePress?.());
 
+    const view = proxyRefs({ busy: sending, error: failure });
+    const runReply = createCommentTask(view);
     async function send(submit: CommentComposerSubmit) {
-      if (sending.value || !props.onReply) return;
-      sending.value = true;
-      failure.value = undefined;
-      const submitted = reply.value;
-      const submittedMentions = mentions.value;
-      const submittedFiles = files.value;
-      const mentionSnapshot = [...submittedMentions];
-      const fileSnapshot = [...submittedFiles];
-      try {
-        await props.onReply(submit.body, [...submit.mentions], [...submit.files]);
-        if (
-          reply.value === submitted &&
-          mentions.value === submittedMentions &&
-          files.value === submittedFiles &&
-          submittedMentions.length === mentionSnapshot.length &&
-          mentionSnapshot.every((id, index) => id === submittedMentions[index]) &&
-          submittedFiles.length === fileSnapshot.length &&
-          fileSnapshot.every((file, index) => file === submittedFiles[index])
-        ) {
+      const { onReply } = props;
+      if (!onReply) return;
+      const snapshot = commentReplySnapshot({ files: files.value, mentions: mentions.value, reply: reply.value });
+      await runReply(() => onReply(submit.body, [...submit.mentions], [...submit.files]), () => {
+        if (commentReplyUnchanged(snapshot, { files: files.value, mentions: mentions.value, reply: reply.value })) {
           reply.value = "";
           mentions.value = [];
           files.value = [];
         }
         void nextTick(() => composer.value?.focus());
-      } catch (cause) {
-        failure.value = reason(cause);
-      } finally {
-        sending.value = false;
-      }
+      });
     }
-    async function act(task: (() => Done) | undefined) {
-      failure.value = undefined;
-      try {
-        await task?.();
-      } catch (cause) {
-        failure.value = reason(cause);
-      }
-    }
+    const act = (task: (() => Done) | undefined) => runCommentAction(view, task);
 
     function askToDelete(thread: CommentThreadModel) {
       if (root.value && shakeDirtyComposers(root.value)) {
@@ -561,11 +430,8 @@ export const CommentThread = defineComponent({
           replies > 0 ? h("p", { "data-slot": "comment-thread-count" }, [h(RollNumber, { value: replies }), replies === 1 ? " reply" : " replies"]) : null,
         ]);
       }
-      const actions = (props.menu ?? []).map(item => ({ ...item, onSelect: () => item.onSelect() }));
-      if (props.onCopyLink) actions.unshift({ icon: "i-lucide-link", label: "Copy link", onSelect: () => props.onCopyLink?.() });
-      const items = actions.length ? [actions] : [];
-      const deletable = props.onDeleteThread && first && allowed("delete", first);
-      if (deletable) items.push([{ icon: icons.value.delete, label: "Delete thread", onSelect: () => askToDelete(thread) }]);
+      const deletable = Boolean(props.onDeleteThread && first && allowed("delete", first));
+      const items = commentThreadMenu({ askToDelete: () => askToDelete(thread), deletable, deleteIcon: icons.value.delete, menu: props.menu, onCopyLink: props.onCopyLink });
       const back = props.navigation === "back";
       const anchor = slots.anchor ? slots.anchor({ thread }) : quote ? h("blockquote", { "data-slot": "comment-thread-quote" }, quote) : null;
       return h(

@@ -7,6 +7,6 @@
     "outDir": "./.generated/motion-types",
     "rootDir": ".."
   },
-  "files": ["../src/diffs-core.ts", "../src/file-tree-core.ts", "../src/highlight-core.ts", "../src/markdown-core.ts", "../src/markdown-string-core.ts", "../src/message-parts.ts", "../src/motion.ts"],
+  "files": ["../src/comments-core.ts", "../src/diffs-core.ts", "../src/file-tree-core.ts", "../src/highlight-core.ts", "../src/markdown-core.ts", "../src/markdown-string-core.ts", "../src/message-parts.ts", "../src/motion.ts"],
   "include": []
 }

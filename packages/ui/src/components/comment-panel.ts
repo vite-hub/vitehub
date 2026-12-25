@@ -8,7 +8,7 @@ import { useCommentAttachments } from "../internal/comment-attachments.ts";
 import { shakeDirtyComposers } from "../internal/comment-outside.ts";
 import CommentRow from "../../registry/comments/CommentRow.vue";
 import { rowSlotScope } from "../../registry/comments/row.ts";
-import type { CommentRowSlots } from "../../registry/comments/types.ts";
+import type { CommentRowSlots } from "../../registry/comments/index.ts";
 import { commentThreadKey, useSelectedComment } from "../internal/comment-selection.ts";
 import { commentTitle, deliveryAttributes } from "../../registry/comments/status.ts";
 import { injectComments } from "../internal/comments-context.ts";
