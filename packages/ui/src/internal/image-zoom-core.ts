@@ -19,11 +19,11 @@ export function commentImageCover(box: TravelBox, width: number, height: number)
   return { left: box.left + (box.width - w) / 2, top: box.top + (box.height - h) / 2, width: w, height: h };
 }
 
-/** The record that the zoom writes. The framework observes it. `failed` maps a key to the URL that did not load. */
+/** The record that the zoom writes. The framework observes it. `failed` maps a key to the URL that did not load; the zoom replaces it on each change. */
 export interface ImageZoomView {
   current: number | null;
   closing: boolean;
-  failed: Record<string, string>;
+  failed: ReadonlyMap<string, string>;
 }
 
 export interface ImageZoomHost {
@@ -44,15 +44,15 @@ export interface ImageZoomHost {
 export function createImageZoom(view: ImageZoomView, host: ImageZoomHost) {
   let flight: Travel | undefined;
 
-  const isFailed = ({ key, src }: GalleryImage) => view.failed[key] === src;
+  const isFailed = ({ key, src }: GalleryImage) => view.failed.get(key) === src;
 
   function markFailed({ key, src }: GalleryImage) {
-    if (host.images().some((image) => image.key === key && image.src === src)) view.failed = { ...view.failed, [key]: src };
+    if (host.images().some((image) => image.key === key && image.src === src)) view.failed = new Map(view.failed).set(key, src);
   }
 
   function forget() {
-    const kept = Object.fromEntries(host.images().filter(isFailed).map(({ key, src }) => [key, src]));
-    if (Object.keys(kept).length !== Object.keys(view.failed).length) view.failed = kept;
+    const kept = new Map(host.images().filter(isFailed).map(({ key, src }) => [key, src]));
+    if (kept.size !== view.failed.size) view.failed = kept;
   }
 
   async function flyIn(index: number) {

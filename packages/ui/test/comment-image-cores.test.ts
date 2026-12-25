@@ -11,7 +11,7 @@ afterEach(() => {
 const pictures = ["a", "b", "c"].map((key) => ({ key, name: `${key}.png`, src: `/${key}.png` }));
 
 function zoom(images = pictures) {
-  const view: ImageZoomView = { closing: false, current: null, failed: {} };
+  const view: ImageZoomView = { closing: false, current: null, failed: new Map() };
   const focused: number[] = [];
   const origin = (index: number) => ({ focus: () => focused.push(index) }) as unknown as HTMLElement;
   return { core: createImageZoom(view, { images: () => images, origin, picture: () => null, rendered: async () => {} }), focused, view };
@@ -76,7 +76,20 @@ describe("image zoom core", () => {
     expect(core.isFailed(pictures[0]!)).toBe(true);
     expect(core.isFailed({ ...pictures[0]!, src: "/new.png" })).toBe(false);
     core.markFailed({ key: "gone", name: "gone.png", src: "/gone.png" });
-    expect(Object.keys(view.failed)).toEqual(["a"]);
+    expect([...view.failed.keys()]).toEqual(["a"]);
+  });
+
+  it("forgets a failed picture when its key stays but its URL changes", () => {
+    const images = [...pictures];
+    const { core, view } = zoom(images);
+    core.markFailed(pictures[0]!);
+    const before = view.failed;
+    core.forget();
+    expect(view.failed).toBe(before);
+    images[0] = { ...pictures[0]!, src: "/new.png" };
+    core.forget();
+    expect(view.failed.size).toBe(0);
+    expect(core.isFailed(images[0])).toBe(false);
   });
 });
 

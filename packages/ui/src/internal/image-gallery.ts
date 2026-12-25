@@ -12,7 +12,7 @@ export type { GalleryImage } from "./image-zoom-core.ts";
  */
 export function useImageZoom(images: () => readonly GalleryImage[], origin: (index: number) => HTMLElement | undefined) {
   const icons = useViteHubUIIcons();
-  const view = reactive<ImageZoomView>({ closing: false, current: null, failed: {} });
+  const view = reactive<ImageZoomView>({ closing: false, current: null, failed: new Map() });
   const body = ref<HTMLElement>();
   const portals = inject(commentThreadPortals, undefined);
   portals?.add(body);

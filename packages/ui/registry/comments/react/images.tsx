@@ -31,7 +31,7 @@ function useImageZoom(images: readonly GalleryImage[], origin: (index: number) =
   const latest = useRef({ images, origin });
   latest.current = { images, origin };
   const [machine] = useState(() => {
-    const view = observe<ImageZoomView>({ closing: false, current: null, failed: {} }, rerender);
+    const view = observe<ImageZoomView>({ closing: false, current: null, failed: new Map() }, rerender);
     const core = createImageZoom(view, {
       images: () => latest.current.images,
       origin: (index) => latest.current.origin(index),
