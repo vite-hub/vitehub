@@ -142,11 +142,11 @@ function decodeCursor(cursor: string | undefined): string | undefined {
 }
 
 function prefixEnd(prefix: string): string | undefined {
-  const points = Array.from(prefix, character => character.codePointAt(0)!)
-  while (points.at(-1) === 0x10FFFF) points.pop()
-  const last = points.pop()
+  const points = Array.from(prefix)
+  while (points.at(-1) === "\u{10FFFF}") points.pop()
+  const last = points.pop()?.codePointAt(0)
   if (last === undefined) return undefined
-  return String.fromCodePoint(...points, last === 0xD7FF ? 0xE000 : last + 1)
+  return points.join("") + String.fromCodePoint(last === 0xD7FF ? 0xE000 : last + 1)
 }
 
 /**
@@ -176,7 +176,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     const provider = state?.provider ?? "c"
     if (provider === "b" || (provider === "c" && /^(?:C|POSIX|C\.UTF-?8)$/i.test(String(state?.collation)))) keyOrder = `"key" collate "C"`
     if (state?.found) return
-    await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create index if not exists ${name} on ${table} (namespace, "key" collate "C"); exception when insufficient_privilege then null; end $$`, [])
+    await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create index if not exists ${name} on ${table} (namespace, "key" collate "C"); exception when insufficient_privilege or read_only_sql_transaction then null; end $$`, [])
   }
 
   async function ready(): Promise<KVSqlClient> {

@@ -31,6 +31,27 @@ async function prefixStatements(client: KVSqlClient) {
   return statements.slice(0, 3)
 }
 
+it("reads an existing table without a prefix index on a read-only Postgres connection", async () => {
+  const pglite = new PGlite()
+  onTestFinished(() => pglite.close())
+  await pglite.exec(`
+    create table vitehub_kv (namespace text, "key" text, value text, expires_at bigint, metadata text);
+    insert into vitehub_kv (namespace, "key", value) values ('default', 'rare-1', '1');
+    set default_transaction_read_only = on;
+  `)
+  const { driver } = open({ dialect: "postgresql", query: async (sql, params) => (await pglite.query<Record<string, unknown>>(sql, params)).rows })
+  expect((await driver.listKeys({ limit: 10, prefix: "rare-" })).keys).toEqual(["rare-1"])
+}, 30_000)
+
+it("lists and clears a prefix longer than the JavaScript argument limit", async () => {
+  const libsql = createClient({ url: ":memory:" })
+  onTestFinished(() => libsql.close())
+  const { driver } = open({ dialect: "sqlite", query: async (sql, args) => (await libsql.execute({ sql, args })).rows })
+  const prefix = "a".repeat(200_000)
+  expect((await driver.listKeys({ limit: 10, prefix })).keys).toEqual([])
+  await driver.clear!(prefix, {})
+})
+
 it("keeps unrelated keys when listing and clearing a UTF-16LE SQLite prefix", async () => {
   const libsql = createClient({ url: ":memory:" })
   onTestFinished(() => libsql.close())
