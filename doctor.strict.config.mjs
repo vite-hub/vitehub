@@ -12,6 +12,11 @@ const portsCopyTheStylesAndImportsOfTheirVueItemForTheParityCheck = {
   },
 };
 
+const theUiPackageCannotImportViteHubBecauseViteHubDependsOnIt = {
+  files: ["packages/ui/src/**", "packages/ui/registry/**"],
+  rules: { "vitehub/prefer-vite-hub-imports": "off" },
+};
+
 export default {
   ...changedLines,
   extensions: [vitehub],
@@ -32,6 +37,7 @@ export default {
   overrides: [
     ...changedLines.overrides,
     portsCopyTheStylesAndImportsOfTheirVueItemForTheParityCheck,
+    theUiPackageCannotImportViteHubBecauseViteHubDependsOnIt,
     {
       files: ["packages/*/src/**", "packages/*/test/**"],
       rules: { "vitehub/no-internal-imports": "off" },
