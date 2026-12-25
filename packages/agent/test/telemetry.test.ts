@@ -201,13 +201,18 @@ describe("Agent telemetry", () => {
     expect(JSON.stringify(messagesOnly.mock.calls)).not.toContain("private")
   })
 
-  it("excludes user deltas from the streamed assistant result", async () => {
+  it.each(["stream", "content", "steps"])("excludes user text from the streamed assistant result with %s", async (kind) => {
     const { withStreamedResult } = await import("../src/invocation/stream-results.ts")
     const source = (async function* () {
       yield { type: "text-delta", role: "user", text: "private question" }
       yield { type: "text-delta", role: "assistant", text: "answer" }
     })()
-    const streamed = withStreamedResult(source, source)
+    const content = [
+      { type: "text", role: "user", text: "private question" },
+      { type: "text", role: "assistant", text: "answer" },
+    ]
+    const result = kind === "stream" ? source : kind === "steps" ? { steps: [{ content }] } : { content }
+    const streamed = withStreamedResult(source, result)
     for await (const _event of streamed.stream) {}
     expect(await streamed.finishResult()).toMatchObject({ text: "answer" })
   })

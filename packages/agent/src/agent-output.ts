@@ -91,6 +91,7 @@ function textFromContent(content: unknown): string | undefined {
 
     // SAFETY: Agent output normalization establishes the asserted stream result contract.
     const record = part as Record<string, unknown>
+    if ((ownValue(record, "role") ?? "assistant") !== "assistant") return []
     const type = ownValue(record, "type")
     if (type !== "text" && type !== "text-delta") return []
 
@@ -912,11 +913,12 @@ async function* streamChunksToEvents(
       const explicitlyPhasedTextChunk = chunk && typeof chunk === "object"
         && "phase" in chunk && chunk.phase !== undefined
         && "type" in chunk && ["text", "text-delta", "text-end", "text-start"].includes(String(chunk.type))
+        && (!("role" in chunk) || (chunk.role ?? "assistant") === "assistant")
       if (explicitlyPhasedTextChunk && observation) observation.explicitTextPhaseSeen = true
       if (!explicitUsageEvent) usageRecord = usageRecordFromStreamChunk(chunk, usageSource) ?? usageRecord
       const event = toAgentStreamEvent(chunk, toolNames, textPhases, undefined, messageState)
       if (!event) continue
-      if (event.type === "text-delta" && event.phase !== undefined && observation) {
+      if (event.type === "text-delta" && event.phase !== undefined && observation && (event.role ?? "assistant") === "assistant") {
         observation.explicitTextPhaseSeen = true
       }
       if (event.type === "usage") {
@@ -958,7 +960,7 @@ async function* streamChunksToEventsWithTextFallback(
   let textIteratorClosed = false
   try {
     for await (const event of streamChunksToEvents(chunks, usageSource, observation)) {
-      if (event.type === "text-delta" && event.text) hasText = true
+      if (event.type === "text-delta" && event.text && (event.role ?? "assistant") === "assistant") hasText = true
       if (event.type === "finish" || event.type === "usage") {
         terminalEvents.push(event)
         continue

@@ -1073,6 +1073,20 @@ describe("agent output helpers", () => {
     ])
   })
 
+  it.each([undefined, "final"])("keeps the assistant fallback after user text with phase %s", async (phase) => {
+    const output = {
+      fullStream: (async function* () {
+        yield { phase, role: "user", text: "question", type: "text-delta" }
+      })(),
+      textStream: (async function* () {
+        yield "answer"
+      })(),
+    }
+    const events = []
+    for await (const event of streamAgentOutputToEvents(output)) events.push(event)
+    expect(events).toContainEqual({ text: "answer", type: "text-delta" })
+  })
+
   it("does not fall back to textStream after explicitly hidden phased text", async () => {
     const output = {
       fullStream: (async function* () {
