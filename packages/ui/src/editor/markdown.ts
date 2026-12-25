@@ -1,5 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import { uploadFiles } from "@vite-hub/blob/client";
+import { invariant } from "@vite-hub/internal/invariant";
 import { chooseFiles, uploadKey, uploadPlugin, type UploadOptions } from "comark-ui/editor";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { createEditorHandlers, type EditorHandlers } from "./handlers.ts";
@@ -90,7 +91,7 @@ export function createUploads(source: () => MarkdownUploadSource): { options: ()
   const options: UploadOptions = {
     upload: (file, progress) => {
       const current = sender();
-      if (!current) throw new Error("No upload is set.");
+      invariant(current, "the upload plugin is registered only while an upload is set");
       return current(file, progress);
     },
     accept: file => (source().accept ?? acceptMedia)(file),

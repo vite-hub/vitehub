@@ -50,7 +50,7 @@ function rank(items: EditorSuggestionMenuItem[], query: string, fields: string[]
   for (const item of items) {
     let best: number | undefined;
     for (const field of fields) {
-      const value = (item as Record<string, unknown>)[field];
+      const value = Reflect.get(item, field);
       if (value == null) continue;
       for (const text of [value].flat().map(String)) {
         const direct = score(text, query, queryAscii, queryLower, queryNfc) ?? 3;

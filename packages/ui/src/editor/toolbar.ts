@@ -63,7 +63,7 @@ export function isItemDisabled(handlers: EditorHandlers, editor: Editor, item: E
 export function runItem(handlers: EditorHandlers, editor: Editor, item: Entry, event: Event): void {
   if (!editor.isEditable || isItemDisabled(handlers, editor, item)) return;
   if (!item.kind || ("items" in item && item.items)) {
-    if ("onClick" in item && item.onClick) for (const run of [item.onClick].flat()) run(event as MouseEvent);
+    if ("onClick" in item && item.onClick) for (const run of [item.onClick].flat()) run(event instanceof MouseEvent ? event : new MouseEvent(event.type));
     return;
   }
   handlers[item.kind]?.execute(editor, item).run();
