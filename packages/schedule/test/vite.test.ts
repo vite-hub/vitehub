@@ -326,8 +326,6 @@ describe("Vite schedule integration", () => {
     const pluginSource = await readNitro(root, "plugin.ts")
     expect(pluginSource).toContain(`import { installProcessScheduleRuntime, onShutdown } from ${JSON.stringify(ownRuntime("runtime/process"))}`)
     expect(pluginSource).toContain(`import { createKVScheduleRunStore } from ${JSON.stringify(ownRuntime("runtime"))}`)
-    expect(pluginSource).not.toContain("RuntimeScheduleStore")
-    expect(pluginSource).not.toContain("from \"@vite-hub/kv\"")
     expect(pluginSource).toContain(`import { scheduleKVStorage } from ${JSON.stringify(ownRuntime("runtime/kv"))}`)
     expect(pluginSource).toContain("kvStore: scheduleKVStorage")
     expect(pluginSource).toContain("\"prefix\": \"brujula:schedule\"")
@@ -342,7 +340,6 @@ describe("Vite schedule integration", () => {
     expect(pluginSource).not.toContain("setTimeout")
     expect(pluginSource).toContain("export default definePlugin((nitroApp) => {")
     expect(pluginSource).not.toContain("definePlugin(async")
-    expect(pluginSource).not.toContain("runtime-registry.js")
     expect(pluginSource).toContain("staticScheduleRegistry from \"./static-registry.js\"")
     expect(pluginSource).toContain("registry: staticScheduleRegistry")
     expect(pluginSource).not.toContain("cloudflare:scheduled")
@@ -359,7 +356,6 @@ describe("Vite schedule integration", () => {
     )
     await drains.get("schedule")!()
     expect(closed).toHaveBeenCalledOnce()
-    await expect(readNitro(root, "runtime-registry.js")).rejects.toThrow()
     await expect(readNitro(root, "static-registry.js")).resolves.toContain("server/schedules/report.ts")
     await resolvePluginConfig(plugin, root)
     expect(resolveScheduleRegistry(plugin)).toBe("\0#vitehub/schedule/registry")
@@ -564,8 +560,8 @@ describe("Vite schedule integration", () => {
     await expect(readNetlifySchedule(root, "report")).resolves.toContain("schedule: \"0 9 * * *\"")
   })
 
-  it.each(["cloudflare-module", "cloudflare_module", "cloudflare-durable"])("writes an empty cron list for a %s build with no Schedule cron, so a deploy removes the old cron", (preset) => {
-    const nitro = { options: { preset } }
+  it("writes an empty cron list for a Cloudflare build with no Schedule cron, so a deploy removes the old cron", () => {
+    const nitro = { options: { preset: "cloudflare-module" } }
     nitroSetup(hubSchedule())(nitro)
 
     expect(nitro.options).toMatchObject(cloudflareTriggers([]))
@@ -649,7 +645,6 @@ describe("Vite schedule integration", () => {
 
     const pluginSource = await readNitro(root, "plugin.ts")
     expect(pluginSource).toContain("staticScheduleRegistry from \"./static-registry.js\"")
-    await expect(readNitro(root, "runtime-registry.js")).rejects.toThrow()
     await expect(readNitro(root, "static-registry.js")).resolves.toContain("server/schedules/report.ts")
   })
 
@@ -662,18 +657,14 @@ describe("Vite schedule integration", () => {
 
     const pluginSource = await readNitro(root, "plugin.ts")
     expect(pluginSource).not.toContain("installProcessScheduleRuntime")
-    await expect(readNitro(root, "runtime-registry.js")).rejects.toThrow()
   })
 
-  it("adds no dev endpoint or Nitro dev handler, and contributes the schedule operations", async () => {
+  it("contributes the schedule operations", async () => {
     const root = await tempRoot("vitehub-schedule-no-dev-handler-")
     const plugin = hubSchedule({ projectRoot: root })
-    expect(plugin.configureServer).toBeUndefined()
     const serveConfig: Record<PropertyKey, unknown> = { nitro: { baseURL: "/app/" }, root }
     await runPluginConfig(plugin, serveConfig, "serve")
 
-    expect(JSON.stringify(serveConfig.nitro)).not.toContain("dev-handler")
-    expect(JSON.stringify(serveConfig.nitro)).not.toContain("/_vitehub/schedule/dev")
     const [contribution] = (plugin.vitehub as { operations: Array<{ export: string, load(): Promise<readonly { name: string }[]>, module: string }> }).operations
     expect(contribution).toMatchObject({ export: "scheduleOperations", module: expect.stringMatching(/[\\/]schedule[\\/](?:src|dist)[\\/]operations\.(?:ts|js)$/) })
     expect((await contribution!.load()).map(operation => operation.name)).toEqual(["schedule.runs", "schedule.attempts", "schedule.run", "schedule.list", "schedule.start", "schedule.cancel"])

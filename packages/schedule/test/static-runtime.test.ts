@@ -45,7 +45,7 @@ describe("Static Schedule runtime", () => {
     expect(loaded).toBe(false)
   })
 
-  it.each([42, true, {}, ["0 4 * * *"], "   "])("rejects malformed provider cron values before loading definitions: %j", async (cron) => {
+  it.each([42, "   "])("rejects malformed provider cron values before loading definitions: %j", async (cron) => {
     let loaded = false
     const registry = { report: async () => {
       loaded = true

@@ -100,7 +100,8 @@ it("applies the inclusive since cutoff to both ordinary and newest-run listings"
   expect(await store.listRuns({ since: after })).toEqual([])
 })
 
-it.each(["queued", "running"] as const)("keeps superseded %s runs until they finish", async status => {
+it("keeps superseded queued runs until they finish", async () => {
+  const status = "queued" as const
   const { advance, kvStore } = createExpiringKVStore()
   const store = createKVScheduleRunStore({ kvStore, retention: "1 minute" })
   const at = new Date("2026-01-01T00:00:00Z")

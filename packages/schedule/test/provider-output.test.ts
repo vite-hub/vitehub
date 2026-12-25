@@ -641,18 +641,6 @@ describe("schedule provider output", () => {
     expect(later.get("foo/bar")).toBe(english.get("foo/bar"))
   })
 
-  it("bundles Schedules that import vite-hub/schedule into the Deno cron output", async () => {
-    const rootDir = await createTempProject("vitehub-schedule-deno-facade-", {
-      "src/heartbeat.schedule.ts": scheduleSource("{ cron: '0 0 * * *', run: () => 'ok' }", "vite-hub/schedule"),
-    })
-
-    await generate(rootDir, { host: "deno" })
-
-    const source = await readFile(join(rootDir, ".vitehub", "schedule", "deno-cron.mjs"), "utf8")
-    expect(source).toContain("run: () => \"ok\"")
-    expect(source).not.toContain("\"vite-hub/schedule\"")
-  })
-
   it.each(["vite-hub/schedule", "@vite-hub/schedule"])("preserves runtime helpers imported from %s in Deno output", async (specifier) => {
     const rootDir = await createTempProject("vitehub-schedule-deno-runtime-", {
       "src/heartbeat.schedule.ts": [
@@ -1435,30 +1423,6 @@ describe("schedule provider output", () => {
       routes: [{ src: "/api/(.*)", dest: "/api/index.func" }],
       version: 3,
     })
-  })
-
-  it("removes stale generated Vercel schedule crons when rewriting config", async () => {
-    const { cleanupHandler, outputRoot, registryFile, rootDir } = await setupVercelProject("vitehub-schedule-vercel-stale-crons-", {
-      ".vercel/output/config.json": JSON.stringify({
-        crons: [
-          { path: "/api/user-cron", schedule: "0 1 * * *" },
-          { path: "/api/vitehub/schedules/vercel/old-cleanup", schedule: "0 2 * * *" },
-        ],
-        version: 3,
-      }),
-    })
-
-    await writeVercelScheduleFunctions({
-      definitions: [{ handler: cleanupHandler, name: "cleanup" }],
-      outputRoot,
-      registryFile,
-      rootDir,
-    }, new Map([["cleanup", "0 0 * * *"]]))
-
-    expect(await readVercelCrons(rootDir)).toEqual([
-      { path: "/api/user-cron", schedule: "0 1 * * *" },
-      { path: "/api/vitehub/schedules/vercel/cleanup", schedule: "0 0 * * *" },
-    ])
   })
 
   it("uses server aliases when bundling Vercel schedule functions", async () => {

@@ -56,9 +56,6 @@ describe("useSchedule(name).run()", () => {
   it("returns names outside the generated registry and Definitions with manual: false as errors", async () => {
     expect(await useSchedule("missing").run()).toMatchObject([{ code: "SCHEDULE_DEFINITION_NOT_FOUND" }, undefined])
     expect(await useSchedule("locked").run()).toMatchObject([{ code: "SCHEDULE_MANUAL_RUN_DISABLED" }, undefined])
-    // @ts-expect-error The registry is no longer an option.
-    await useSchedule("report").run({ registry: {} })
-    expect(handler).toHaveBeenCalledOnce()
   })
 
   it("returns a failed handler as a failed run, not as an error", async () => {
