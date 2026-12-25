@@ -4,7 +4,7 @@
  * A result that holds a stream finishes only after the caller reads the stream to its end.
  * This module does not prepare or run an Invocation. `index.ts` does.
  */
-import { hasNonAssistantContent } from "../internal/output-content.ts"
+import { filteredStreamText, hasNonAssistantContent } from "../internal/output-content.ts"
 import { isRuntimeRecord, isRuntimeObject } from "../internal/runtime-type.ts"
 import type {
   AgentRuntimeConfig,
@@ -80,7 +80,7 @@ function agentStructuredResult(result: unknown, text: string | undefined): unkno
   let source: unknown = result
   while (isRuntimeRecord(source) && !seen.has(source)) {
     seen.add(source)
-    if (hasNonAssistantContent(source)) return
+    if (hasNonAssistantContent(source) || source[filteredStreamText]) return
     source = Object.getOwnPropertyDescriptor(source, "raw")?.value
   }
   const prototype: unknown = Object.getPrototypeOf(result)

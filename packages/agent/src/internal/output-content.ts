@@ -16,3 +16,11 @@ export function hasNonAssistantContent(result: unknown): boolean {
   const steps = ownValue(result, "steps")
   return Array.isArray(steps) && steps.some(step => isRuntimeRecord(step) && hasNonAssistantParts(ownValue(step, "content")))
 }
+
+export const filteredStreamText = Symbol("filteredStreamText")
+
+export function isNonAssistantText(chunk: unknown): boolean {
+  return isRuntimeRecord(chunk) && typeof chunk.type === "string"
+    && (chunk.type === "text" || chunk.type.startsWith("text-"))
+    && (chunk.role ?? "assistant") !== "assistant"
+}

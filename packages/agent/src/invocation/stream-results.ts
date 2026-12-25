@@ -4,7 +4,7 @@
  * Driver result, and a `Response` passes through unchanged.
  * This module does not run finish hooks or delivery effects. The finish code in `finish.ts` does.
  */
-import { hasNonAssistantContent } from "../internal/output-content.ts"
+import { filteredStreamText, hasNonAssistantContent, isNonAssistantText } from "../internal/output-content.ts"
 import type { AgentToolStepItem, AgentRunResult, AgentUsageRecord, AgentUsage, MaybePromise, AgentToolSet } from "../types.ts"
 import type { AgentMessagePhase, StreamEvent } from "../messages.ts"
 import {
@@ -321,6 +321,7 @@ export async function resultWithStreamedTextAndUsage(
   usageRecord?: Extract<StreamEvent, { type: "usage" }>["usageRecord"],
   fallbackUsageRecord?: Extract<StreamEvent, { type: "usage" }>["usageRecord"],
   resolveUsage = true,
+  filtered = false,
 ): Promise<unknown> {
   if (result instanceof Response) return result
   const streamedUsageRecord = usageRecord ?? fallbackUsageRecord
@@ -335,7 +336,7 @@ export async function resultWithStreamedTextAndUsage(
       return false
     }
   })
-  if (typeof result === "object" && result !== null && (isAsyncIterable(result)
+  if (typeof result === "object" && result !== null && (filtered || isAsyncIterable(result)
     || hasTraceableStreamResult(result)
     || ((streamedUsageRecord !== undefined || hasDeferredUsage) && isUIMessageStreamResult(result)))) {
     const normalized = toAgentRunResultWithInheritedProperties(result, resolveUsage)
@@ -440,7 +441,7 @@ export async function resultWithStreamedTextAndUsage(
     const finishResult = {
       ...normalizedWithoutUsage,
       raw: result,
-      ...(text ? { text: normalized.text || text } : {}),
+      ...(filtered ? { [filteredStreamText]: true, text: text || undefined } : text ? { text: normalized.text || text } : {}),
       ...(mergedUsage ? { usage: mergedUsage } : {}),
       ...(mergedUsageRecord ? { usageRecord: mergedUsageRecord } : {}),
     }
@@ -468,6 +469,7 @@ export function withStreamedResult(
   const toolDefaults = agentToolStreamDefaults(tools)
   const textPhases = new Map<string, AgentMessagePhase | "hidden">()
   const messageState: { messageId?: string } = {}
+  let filtered = false
   let explicitTextPhaseSeen = false
   let finalText = ""
   let finalTextId: string | undefined
@@ -479,7 +481,7 @@ export function withStreamedResult(
       const resolvedFallbackUsageRecord = typeof fallbackUsageRecord === "function"
         ? await fallbackUsageRecord(resolveUsage)
         : fallbackUsageRecord
-      const finishResult = await resultWithStreamedTextAndUsage(resultOverride, explicitTextPhaseSeen ? finalText : unphasedText, usageRecord, resolvedFallbackUsageRecord, resolveUsage)
+      const finishResult = await resultWithStreamedTextAndUsage(resultOverride, explicitTextPhaseSeen ? finalText : unphasedText, usageRecord, resolvedFallbackUsageRecord, resolveUsage, filtered)
       finalizedUsageRecord = finishResult && typeof finishResult === "object"
         ? toAgentRunResult(finishResult).usageRecord
         : undefined
@@ -501,7 +503,8 @@ export function withStreamedResult(
         const explicitlyPhasedTextChunk = chunk && typeof chunk === "object"
           && "phase" in chunk && chunk.phase !== undefined
           && "type" in chunk && ["text", "text-delta", "text-end", "text-start"].includes(String(chunk.type))
-        const assistant = !(chunk && typeof chunk === "object" && "role" in chunk) || (chunk.role ?? "assistant") === "assistant"
+        const assistant = !isNonAssistantText(chunk)
+        if (!assistant) filtered = true
         if (assistant && (explicitlyPhasedTextChunk || (event?.type === "text-delta" && event.phase !== undefined))) {
           explicitTextPhaseSeen = true
           unphasedText = ""

@@ -201,7 +201,7 @@ describe("Agent telemetry", () => {
     expect(JSON.stringify(messagesOnly.mock.calls)).not.toContain("private")
   })
 
-  it.each(["stream", "content", "steps"])("excludes user text from the streamed assistant result with %s", async (kind) => {
+  it.each(["stream", "content", "steps", "stream-aggregate"])("excludes user text from the streamed assistant result with %s", async (kind) => {
     const { withStreamedResult } = await import("../src/invocation/stream-results.ts")
     const source = (async function* () {
       yield { type: "text-delta", role: "user", text: "private question" }
@@ -211,13 +211,13 @@ describe("Agent telemetry", () => {
       { type: "text", role: "user", text: "private question" },
       { type: "text", role: "assistant", text: "answer" },
     ]
-    const result = kind === "stream" ? source : kind === "steps" ? { steps: [{ content }] } : { content }
+    const result = kind === "stream-aggregate" ? { fullStream: source, text: "private question answer" } : kind === "stream" ? source : kind === "steps" ? { steps: [{ content }] } : { content }
     const streamed = withStreamedResult(source, result)
     for await (const _event of streamed.stream) {}
     expect(await streamed.finishResult()).toMatchObject({ text: "answer" })
   })
 
-  it.each(["content", "steps", "stream", "aggregate", "step-text", "stream-text"])("omits user-only %s from output telemetry", async (kind) => {
+  it.each(["content", "steps", "stream", "aggregate", "step-text", "stream-text", "stream-aggregate"])("omits user-only %s from output telemetry", async (kind) => {
     const host = hostRuntime()
     const exporter = vi.fn()
     const content = [{ type: "text", role: "user", text: "private question" }]
@@ -227,7 +227,7 @@ describe("Agent telemetry", () => {
         const text = "private question"
         if (kind === "aggregate") return { content, text }
         if (kind === "step-text") return { steps: [{ content, text }] }
-        if (kind.startsWith("stream")) return { content, ...(kind === "stream-text" ? { text } : {}), fullStream: (async function* () {
+        if (kind.startsWith("stream")) return { ...(kind === "stream-aggregate" ? { text } : { content }), ...(kind === "stream-text" ? { text } : {}), fullStream: (async function* () {
           yield { type: "text-delta", role: "user", text: "private question" }
           yield { type: "finish" }
         })() }

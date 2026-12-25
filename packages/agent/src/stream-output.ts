@@ -1,7 +1,8 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { isAsyncIterable } from "./internal/stream-result.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
-import { usageRecordFromStreamChunk } from "./agent-output.ts"
+import { hasNonAssistantContent, isNonAssistantText } from "./internal/output-content.ts"
+import { toAgentRunResult, usageRecordFromStreamChunk } from "./agent-output.ts"
 import { aiGatewayAuthenticationDiagnostic, chatgptGatewayDiagnostic, diagnosticErrorText, readAgentErrorProperty } from "./agent-error.ts"
 import { hostReadableStream, isResponse } from "./internal/response.ts"
 
@@ -30,6 +31,15 @@ const uiMessageStreamHeaders = {
   "x-accel-buffering": "no",
   "x-vercel-ai-ui-message-stream": "v1",
 } as const
+
+export function asUIMessageStreamMethod(result: { toUIMessageStream: () => ReadableStream<unknown> }): (...args: unknown[]) => ReadableStream<unknown> {
+  // SAFETY: isUIMessageStreamResult guarantees toUIMessageStream accepts forwarded stream options.
+  return result.toUIMessageStream as (...args: unknown[]) => ReadableStream<unknown>
+}
+
+export function isReadableStreamWithReader(value: unknown): boolean {
+  return typeof value === "object" && value !== null && "getReader" in value && typeof value.getReader === "function"
+}
 
 export function isUIMessageStreamResult(value: unknown): value is { toUIMessageStream: (options?: { onError?: (error: unknown) => string }) => ReadableStream<unknown> } {
   return isRuntimeRecord(value) && typeof value.toUIMessageStream === "function"
@@ -650,6 +660,7 @@ export function withReadableStreamCleanup<T>(
 function textFromRenderedOutput(rendered: unknown): string | undefined {
   if (typeof rendered === "string") return rendered
   if (!isRuntimeRecord(rendered)) return undefined
+  if (hasNonAssistantContent(rendered)) return toAgentRunResult(rendered).text ?? ""
   return typeof rendered.text === "string" ? rendered.text : undefined
 }
 
@@ -719,7 +730,7 @@ export function normalizeUiMessageStream(
       if (options.omitUsageEvents && streamEventType(chunk) === "usage" && usageRecord) return
       const normalized = normalizeUiMessageStreamChunk(chunk)
       options.onChunk?.(normalized)
-      controller.enqueue(normalized)
+      if (!isNonAssistantText(normalized)) controller.enqueue(normalized)
     },
   }))
 }
@@ -737,7 +748,6 @@ function projectUiMessageStream(
     },
     transform(chunk, controller) {
       const type = streamEventType(chunk)
-      if (type?.startsWith("text-") && isRuntimeRecord(chunk) && (chunk.role ?? "assistant") !== "assistant") return
       if (projection.reasoning === "hidden" || projection.commentary === "hidden") {
         if (projection.reasoning === "hidden" && type?.startsWith("reasoning-")) return
         const text = isRuntimeRecord(chunk) ? chunk : {}
@@ -793,6 +803,7 @@ function uiDataType(data: unknown): `data-${string}` {
 async function* uiMessageChunksFromEvents(
   events: AsyncIterable<unknown>,
   options: {
+    onFilteredText?: (chunk: unknown) => void
     onUsageRecord?: (usageRecord: AgentUsageRecord) => void
     projection?: AgentUIMessageStreamProjection
   } = {},
@@ -815,7 +826,10 @@ async function* uiMessageChunksFromEvents(
     const type = streamEventType(event)
     if (!type || !isRuntimeRecord(event)) continue
     if (type === "usage" && usageRecord) continue
-    if (type.startsWith("text-") && (event.role ?? "assistant") !== "assistant") continue
+    if (isNonAssistantText(event)) {
+      options.onFilteredText?.(event)
+      continue
+    }
     if (options.projection?.reasoning === "hidden" || options.projection?.commentary === "hidden") {
       const id = typeof event.id === "string" ? event.id : undefined
       if (type === "text-start" && id) {
@@ -912,6 +926,7 @@ export async function finalizeUiMessageStreamOutput(
     ? rendered.toUIMessageStream({ onError: uiMessageStreamOnErrorText })
     : hasAsyncIterable
       ? ReadableStream.from(withUIMessageStreamErrors(uiMessageChunksFromEvents(rendered, {
+          onFilteredText: onNormalizedChunk,
           onUsageRecord: usageRecord => { streamedUsageRecord = usageRecord },
           projection,
         })))
