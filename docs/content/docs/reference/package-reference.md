@@ -41,6 +41,7 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 | `@vite-hub/compress` | [Compress](/docs/compress): host-aware HTTP response compression (`zstd`, `br`, `gzip`), weak ETag / `304` validation, static asset precompression, URL state codecs, and `useUrlState()` | `@vite-hub/compress`, `@vite-hub/compress/vite`, `@vite-hub/compress/url`, `@vite-hub/compress/vue` |
 | `@vite-hub/connections` | Connection Definitions, OAuth 2 grants, API keys, access rules, activity, typed Operations, Agent access | `@vite-hub/connections`, `@vite-hub/connections/google`, `@vite-hub/connections/aws`, `@vite-hub/connections/google-cloud`, `@vite-hub/connections/server`, `@vite-hub/connections/agent`, `@vite-hub/connections/vite` |
 | `@vite-hub/content` | Comark Content runtime, document collections, Source adaptation, server handler, typed client | `@vite-hub/content`, `@vite-hub/content/client`, `@vite-hub/content/database`, `@vite-hub/content/vite` |
+| `@vite-hub/cron` | Parse five-field cron expressions with `parseCronExpression()` | `@vite-hub/cron` |
 | `@vite-hub/daemon` | [Daemons](/docs/daemon): `defineDaemon()` in `server/daemons/`, one holder for each Daemon with a Lease, restart backoff, and state that survives restarts | `@vite-hub/daemon`, `@vite-hub/daemon/runtime`, `@vite-hub/daemon/database`, `@vite-hub/daemon/operations`, `@vite-hub/daemon/vite` |
 | `@vite-hub/database` | Database Definitions, Drizzle schema generation, D1 and hosted database setup | `@vite-hub/database`, `@vite-hub/database/vite` |
 | `@vite-hub/docs` | Docs sites from a Markdown folder: frontmatter, navigation, shell, theme, search, raw Markdown, llms.txt, MCP server, assistant | `@vite-hub/docs`, `@vite-hub/docs/nuxt`, `@vite-hub/docs/server`, `@vite-hub/docs/navigation`, `@vite-hub/docs/assistant`, `@vite-hub/docs/primitive-rail` |
@@ -71,6 +72,8 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 | `@vite-hub/webhooks` | Webhooks to URLs outside the app: `defineWebhook()` in `server/webhooks/`, `sendWebhook()` with signing, retries, and durable debounce, and the delivery table | `@vite-hub/webhooks`, `@vite-hub/webhooks/runtime`, `@vite-hub/webhooks/database`, `@vite-hub/webhooks/vite` |
 | `@vite-hub/workflow` | Workflow Definitions, durable run state, steps, provider workflow output | `@vite-hub/workflow`, `@vite-hub/workflow/openworkflow`, `@vite-hub/workflow/vite` |
 | `@vite-hub/workspace` | Workspace Definitions, Stores, history contracts, Source Bindings, runtime facades, extensions | `@vite-hub/workspace`, `@vite-hub/workspace/vite`, `@vite-hub/workspace/runtime` |
+
+In `@vite-hub/cron`, `parseCronExpression("0 0 1 JAN SUN")` returns `days: [1]`, `months: [0]`, and `weekdays: [0]`. Months start at zero in the result. Sunday inputs `0`, `7`, and `SUN` all map to `0`.
 
 ## Internal and support packages
 
