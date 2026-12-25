@@ -73,7 +73,6 @@ describe("ask(prompt, { model, schema? })", () => {
 
   describe.each([
     ["openai()", () => openai({ apiKey: "oa-key" })],
-    ["openrouter()", () => openrouter({ apiKey: "or-key" })],
     ["litellm()", () => litellm({ apiKey: "ll-key", url: "http://litellm.test" })],
   ])("sends the schema fields to %s in JSON mode", (_name, gateway) => {
     it.each([

@@ -17,6 +17,8 @@ interface FakeRequest {
   authorization: string | undefined
 }
 
+const appKeys = generateKeyPairSync("rsa", { modulusLength: 2048 })
+
 class FakeGitHub {
   readonly appId = "123"
   readonly privateKey: string
@@ -29,9 +31,8 @@ class FakeGitHub {
   url = ""
 
   constructor() {
-    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
-    this.privateKey = privateKey.export({ format: "pem", type: "pkcs8" }).toString()
-    this.publicKey = publicKey
+    this.privateKey = appKeys.privateKey.export({ format: "pem", type: "pkcs8" }).toString()
+    this.publicKey = appKeys.publicKey
   }
 
   async start(): Promise<void> {
@@ -258,8 +259,10 @@ describe("useForge() with a GitHub App", () => {
 })
 
 describe("useForge() with a token", () => {
-  beforeEach(startGitHub)
-  afterEach(stopGitHub)
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
 
   it.each(["token", "provider"] as const)("%s rejects with the abort reason", async (method) => {
     const forge = useForge({ env: { VITEHUB_GITHUB_TOKEN: "ghp_token" } })

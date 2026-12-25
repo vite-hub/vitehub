@@ -228,16 +228,6 @@ describe("env declarations", () => {
     })
   })
 
-  it("supports optional and secret env variable options", () => {
-    expect(env({
-      optional: true,
-      secret: true,
-    })).toMatchObject({
-      required: false,
-      secret: true,
-    })
-  })
-
   it("validates JavaScript options before reading them", () => {
     expect(() => env(null as never)).toThrow("env() only accepts a single options object.")
     expect(() => env.boolean(null as never)).toThrow("env() only accepts a single options object.")

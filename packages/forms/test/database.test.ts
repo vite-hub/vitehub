@@ -21,9 +21,11 @@ async function drizzleStore() {
   return createDrizzleFormsStore(drizzle({ client }))
 }
 
+const postgres = new PGlite()
+
 async function postgresStore() {
-  const client = new PGlite()
-  await client.exec(`${formsPostgresTables.join(";\n")};`)
+  const client = postgres
+  await client.exec(`DROP TABLE IF EXISTS "vitehub_form_submissions";\n${formsPostgresTables.join(";\n")};`)
   return createDrizzleFormsStore(drizzlePostgres({ client }))
 }
 

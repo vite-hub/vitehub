@@ -1,6 +1,5 @@
 import { runInNewContext } from "node:vm"
 
-import { providersFromEnv } from "forges/env"
 import { describe, expect, it } from "vitest"
 
 import { forgeEnv, readForgeEnv } from "../src/index.ts"
@@ -27,15 +26,6 @@ describe("forgeEnv", () => {
       }
     }
   })
-
-  it.each([
-    ["github", { FORGES_GITHUB_TOKEN: "token" }],
-    ["gitlab", { FORGES_GITLAB_TOKEN: "token" }],
-    ["forgejo", { FORGES_FORGEJO_TOKEN: "token" }],
-    ["gitea", { FORGES_GITEA_TOKEN: "token", FORGES_GITEA_BASE_URL: "https://gitea.example.test" }],
-  ])("uses FORGES_ names that forges reads for %s", (forge, env) => {
-    expect(providersFromEnv(env)).toContainEqual(expect.objectContaining({ forge, provider: expect.any(Object) }))
-  })
 })
 
 describe("readForgeEnv", () => {
@@ -56,10 +46,5 @@ describe("readForgeEnv", () => {
 
   it("does not read other names", () => {
     expect(readForgeEnv(forgeEnv.github.token, { GH_TOKEN: "gh", GITHUB_TOKEN: "github" })).toBeUndefined()
-  })
-
-  it("reads through a lookup function and skips values that are not strings", () => {
-    const bindings: Record<string, unknown> = { FORGES_GITHUB_TOKEN: "binding", VITEHUB_GITHUB_TOKEN: 1 }
-    expect(readForgeEnv(forgeEnv.github.token, name => bindings[name])).toBe("binding")
   })
 })

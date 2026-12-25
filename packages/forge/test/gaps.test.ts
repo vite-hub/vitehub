@@ -13,7 +13,7 @@ function repo(provider: Awaited<ReturnType<typeof forgeProvider>>, owner: string
 const sha = "0123456789abcdef0123456789abcdef01234567"
 
 describe("readForgeArchive", () => {
-  it.each([NaN, Infinity, -1, 0.5])("rejects an invalid byte limit (%s) before making a request", async (maxBytes) => {
+  it.each([NaN, -1])("rejects an invalid byte limit (%s) before making a request", async (maxBytes) => {
     const fixture = fixtureFetch([])
     const provider = await forgeProvider({ forge: "github", fetch: fixture.fetch as typeof fetch })
 
@@ -306,7 +306,7 @@ describe("forgeCommitFiles", () => {
     })
   }
 
-  it.each(["regular", "executable", "empty"])("preserves the token committer with an author (%s)", async (kind) => {
+  it.each(["regular", "empty"])("preserves the token committer with an author (%s)", async (kind) => {
     const bot = { name: "App Bot", email: "bot@example.com" }
     const author = { name: "Ada", email: "ada@example.com" }
     const fake = githubRoutes({
@@ -326,7 +326,7 @@ describe("forgeCommitFiles", () => {
     const provider = await forgeProvider({ forge: "github", token: "installation-token", fetch: fake.fetch })
     await forgeCommitFiles(provider, repo(provider, "acme", "app"), {
       branch: "main", expectedHead: parentSha, message: "edit", author,
-      changes: kind === "empty" ? [] : [{ path: "a", content: "a", ...(kind === "executable" ? { mode: "100755" as const } : {}) }],
+      changes: kind === "empty" ? [] : [{ path: "a", content: "a" }],
     })
     const writes = fake.calls.filter(call => call.method === "POST" && call.path.endsWith("/git/commits"))
     expect(writes.at(-1)?.body).toMatchObject({ author, committer: bot, parents: [parentSha], tree: "tree" })

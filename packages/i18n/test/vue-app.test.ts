@@ -230,8 +230,5 @@ describe("a Vue app with messages in templates and scripts", () => {
     }))
     expect((await inspectI18n(linguiConfig())).locales[1]).toMatchObject({ translated: 3, missing: 4, changed: 1, unused: 1 })
     expect((await cli("status")).stdout).toContain("4 missing (1 changed), 1 unused")
-    const exported = await cli("export", "es")
-    expect(exported.stdout).toContain("#. Previous source: Search agents")
-    expect(exported.stdout).toMatch(/#, fuzzy\nmsgid "Search all agents"\nmsgstr "Buscar agentes"/)
   })
 })

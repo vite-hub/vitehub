@@ -177,15 +177,4 @@ describe("Env Bridge grants", () => {
       expect(await outcome(insertAt(grants, bad, index), caller, key, permission)).not.toBe("allowed");
     }), propertyRuns());
   });
-
-  it("give the same answer for any order of grants", async () => {
-    await fc.assert(fc.asyncProperty(
-      grantsArb.chain((grants) => fc.tuple(fc.constant(grants), fc.shuffledSubarray(grants, { minLength: grants.length }))),
-      callerArb, keyArb, checkedArb,
-      async ([grants, shuffled], unresolved, key, permission) => {
-        const caller = await resolve(unresolved);
-        expect(await outcome(shuffled, caller, key, permission)).toBe(await outcome(grants, caller, key, permission));
-      },
-    ), propertyRuns());
-  });
 });

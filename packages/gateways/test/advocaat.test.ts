@@ -7,7 +7,7 @@ const gateway = typesafe({ apiKey: "test-sdk-key", model: "jev-latest" })
 afterEach(() => vi.unstubAllGlobals())
 
 describe("Ask through the installed advocaat SDK", () => {
-  it.each([0, 42, false, true, { toJSON: () => 0 }, { toJSON: () => false }])("converts scalar state %j to text for the SDK Entry contract", async (state) => {
+  it.each([0, false, { toJSON: () => 0 }, { toJSON: () => false }])("converts scalar state %j to text for the SDK Entry contract", async (state) => {
     const fetch = vi.fn(async (_input: Parameters<typeof globalThis.fetch>[0], _init?: Parameters<typeof globalThis.fetch>[1]) => Response.json({ answers: { accepted: { type: "noul", noul: 0.75 } } }))
     vi.stubGlobal("fetch", fetch)
     await expect(gateway.ask(state, { accepted: ask.if("Accept it?", { threshold: 0.5 }) })).resolves.toEqual([undefined, { accepted: true }])

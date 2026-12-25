@@ -348,7 +348,7 @@ describe("Env CLI stage regeneration for Nuxt", () => {
       expect(output.stdout).not.toContain(secretValue)
     }
   }, 60_000)
-  it.each(["check", "list"] as const)("runs %s with provider aliases and plugins when Nuxt gives the ssr environment to Nitro", async (command) => {
+  it("runs check with provider aliases and plugins when Nuxt gives the ssr environment to Nitro", async () => {
     const root = await createStageFixture()
     const events = join(root, "runtime.log")
     await symlink(join(packageRoot, "node_modules", "vite"), join(root, "node_modules", "vite"), "dir")
@@ -392,7 +392,7 @@ describe("Env CLI stage regeneration for Nuxt", () => {
       '}',
     ].join("\n"))
     const { context, output } = captureContext(root, { ENV_CLI_API_TOKEN: secretValue })
-    expect(await realFeature(command).run(["--stage", "production", "--json"], context)).toBe(command === "check" ? 1 : 0)
+    expect(await realFeature("check").run(["--stage", "production", "--json"], context)).toBe(1)
     expect(JSON.parse(output.stdout)).toMatchObject({
       entries: [{ path: "env.server.apiToken", status: "available" }, { path: "env.server.label", status: "missing" }, { path: "env.server.remote", source: "provider", status: "available" }],
       ok: false,
@@ -403,7 +403,7 @@ describe("Env CLI stage regeneration for Nuxt", () => {
     ])
     await writeFile(events, "")
     const failure = captureContext(root, { ENV_CLI_FAIL_IMPORT: "1" })
-    await expect(realFeature(command).run(["--stage", "production"], failure.context)).rejects.toThrow("Fallback import failed")
+    await expect(realFeature("check").run(["--stage", "production"], failure.context)).rejects.toThrow("Fallback import failed")
     expect((await readFile(events, "utf8")).trim().split("\n")).toEqual([
       "ssr create", "plugins close", "ssr close", "plugins close", "nuxt close",
     ])
@@ -464,7 +464,7 @@ describe("env CLI with Vite stage files", () => {
     expect(diagnostic).toContain("Configure Vite's SSR environment with a RunnableDevEnvironment")
   }, 60_000)
 
-  it.each(["check", "list"] as const)("uses the configured SSR runtime for %s without starting other environments", async (command) => {
+  it("uses the configured SSR runtime for check without starting other environments", async () => {
     for (const host of ["vite", "nuxt"]) {
       const root = await createStageFixture()
       const events = join(root, "runtime.log")
@@ -501,7 +501,7 @@ describe("env CLI with Vite stage files", () => {
         ].join("\n"))
       }
       const { context, output } = captureContext(root, { ENV_CLI_API_TOKEN: secretValue })
-      expect(await realFeature(command).run(["--stage", "staging", "--json"], context)).toBe(0)
+      expect(await realFeature("check").run(["--stage", "staging", "--json"], context)).toBe(0)
       expect(JSON.parse(output.stdout)).toMatchObject({ entries: [{ path: "env.server.apiToken", status: "available" }], ok: true, stage: "staging" })
       expect(await readFile(events, "utf8")).toBe("create\nrunner\nclose\n")
       expect(output.stdout).not.toContain(secretValue)

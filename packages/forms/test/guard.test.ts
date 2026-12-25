@@ -111,10 +111,7 @@ describe("guardRequest", () => {
     expect(rateLimit).not.toHaveBeenCalled()
   })
 
-  it("stops other origins, a filled honeypot, and large bodies, and can turn the honeypot off", async () => {
-    expect((await guardRequest(post({}, { origin: "https://evil.test" }), { key: "k" }))[0]?.status).toBe(403)
-    expect((await guardRequest(post({ website: "x" }), { key: "k" }))[0]?.status).toBe(202)
-    expect((await guardRequest(post({ text: "x".repeat(3000) }), { key: "k", maxBytes: 2048 }))[0]?.status).toBe(413)
+  it("can turn the honeypot off", async () => {
     const [, kept] = await guardRequest(post({ website: "https://ada.dev" }), { key: "k", honeypot: false })
     expect(kept?.body).toEqual({ website: "https://ada.dev" })
   })

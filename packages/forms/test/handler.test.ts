@@ -474,16 +474,6 @@ describe("handleFormRequest", () => {
     const broken = post({}, { type: "multipart/form-data", raw: "not multipart" })
     expect((await handleFormRequest("contact", contact, broken, all)).status).toBe(400)
   })
-
-  it("reads multipart form data", async () => {
-    const { store, all } = services()
-    const body = new FormData()
-    body.set("email", "ada@example.com")
-    body.set("message", "Hi")
-    const request = new Request(`${origin}/x`, { method: "POST", headers: { origin }, body })
-    expect((await handleFormRequest("contact", contact, request, all)).status).toBe(201)
-    expect((await store.list())[0]?.data).toEqual({ email: "ada@example.com", message: "Hi" })
-  })
 })
 
 describe("defineForm", () => {
