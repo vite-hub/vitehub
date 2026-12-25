@@ -55,6 +55,8 @@ function createLimit(limit: number) {
   }
 }
 
+const scratchBundleFailures: string[] = []
+
 async function settled<T>(tasks: Iterable<Promise<T>>) {
   const results = await Promise.allSettled(tasks)
   return results.map((result) => {
@@ -387,7 +389,9 @@ async function importPackageWithoutRootFallback(
     const cloudflareContracts = importableContracts.filter(contract => contract.specifier.endsWith("/cloudflare/state"))
     const bundledEntries = includeOptionalPeers ? [] : await resolveSpecifiers(runnerDir, importableContracts.map(contract => contract.specifier))
     await settled([
-      bundleEntries(runnerDir, bundledEntries.map(url => fileURLToPath(url))),
+      bundleEntries(runnerDir, bundledEntries.map(url => fileURLToPath(url))).catch((error: Error) => {
+        scratchBundleFailures.push(`### ${info.packageName} in ${appDir.split("/").slice(-2).join("/")}\n${error.message.split("\n").filter(line => /MISSING_EXPORT|╭─\[|Build failed/.test(line)).join("\n")}`)
+      }),
       importSpecifiers(runnerDir, importableContracts
         .filter(contract => !cloudflareContracts.includes(contract))
         .map(contract => contract.specifier)),
@@ -1242,5 +1246,6 @@ describe.skipIf(process.env.VITEHUB_CONSUMER_CONTRACT !== "1")("public package e
     finally {
       await rm(root, { recursive: true, force: true })
     }
+    if (scratchBundleFailures.length) throw new Error(`SCRATCH ${scratchBundleFailures.length} packages\n${scratchBundleFailures.join("\n")}`)
   }, 1_800_000)
 })
