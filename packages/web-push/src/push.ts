@@ -101,7 +101,7 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
     if (!sessions || !rows.some(row => row.session)) return rows
     const open = await sessions(user, event)
     const ended = rows.filter(row => row.session && !open.includes(row.session))
-    await Promise.all(ended.map(row => store.removeUnchanged(row).catch((error: unknown) => console.error("[vitehub] Web Push could not remove the subscription of an ended session", error))))
+    await Promise.all(ended.map(row => store.removeUnchanged(row).catch(() => console.error("[vitehub] Web Push could not remove the subscription of an ended session"))))
     return rows.filter(row => !ended.includes(row))
   }
 
@@ -121,12 +121,17 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
       const rows = await live(await store.find(message.to), message.to.user, event)
       if (!rows.length) return report
       const authorize = await createVapidSigner({ ...await vapidKeys(), subject: subject() })
-      await mapWithLimit(rows, maxParallelSends, async (row) => {
+      await mapWithLimit(rows, maxParallelSends, async (row, index) => {
         const post = () => sendWebPush(row, payload, authorize, ttlSeconds)
         try {
+          if (index >= maxParallelSends && !await store.unchanged(row)) return
           let response = await post()
           if (isGone(response) && Date.now() - row.createdAt < settlingMs) {
             await new Promise(resolve => setTimeout(resolve, 1000))
+            if (!await store.unchanged(row)) {
+              report.gone++
+              return
+            }
             response = await post()
           }
           if (response.ok) report.sent++
@@ -140,9 +145,9 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
             console.error(`[vitehub] Web Push could not reach a device: ${new URL(row.endpoint).host} answered ${response.status}: ${answer}`)
           }
         }
-        catch (error) {
+        catch {
           report.failed++
-          console.error("[vitehub] Web Push could not reach a device", error)
+          console.error("[vitehub] Web Push could not reach a device")
         }
       })
       return report

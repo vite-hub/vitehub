@@ -66,15 +66,30 @@ it("a device that signs in again while a send checks its old session stays saved
 })
 
 it("a device that saves itself again before a late 410 stays saved", async () => {
-  const { client, count, webPush } = await start()
+  vi.spyOn(Date, "now").mockReturnValue(Date.now())
+  const { count, webPush } = await start()
   await webPush.save(subscription("phone"), { user: "ada" })
-  await client.execute("update vitehub_web_push_subscriptions set created_at = 0")
+  let attempts = 0
   answer = async () => {
+    attempts++
     await webPush.save(subscription("phone"), { user: "ada" })
     return new Response(null, { status: 410 })
   }
-  await webPush.send(hi)
+  expect(await webPush.send(hi)).toEqual([undefined, { sent: 0, gone: 1, failed: 0 }])
+  expect(attempts).toBe(1)
   expect(await count()).toBe(1)
+})
+
+it("a queued delivery skips a device that changed owners", async () => {
+  const { webPush } = await start()
+  for (let i = 0; i < 51; i++) await webPush.save(subscription(`d${i}`), { user: "ada" })
+  let changed: ReturnType<typeof webPush.save> | undefined
+  answer = async () => {
+    changed ??= webPush.save(subscription("d50"), { user: "bob" })
+    await changed
+    return new Response(null, { status: 201 })
+  }
+  expect(await webPush.send(hi)).toEqual([undefined, { sent: 50, gone: 0, failed: 0 }])
 })
 
 it("an ended session that the Database cannot delete does not stop the other devices", async () => {
@@ -83,6 +98,11 @@ it("an ended session that the Database cannot delete does not stop the other dev
   await webPush.save(subscription("dead"), { user: "ada", session: "ended" })
   await client.execute("create trigger ro before delete on vitehub_web_push_subscriptions begin select raise(abort, 'read only'); end")
   expect(await webPush.send(hi)).toEqual([undefined, { sent: 1, gone: 0, failed: 0 }])
+  expect(console.error).toHaveBeenCalledWith("[vitehub] Web Push could not remove the subscription of an ended session")
+  await client.execute("update vitehub_web_push_subscriptions set created_at = 0")
+  answer = () => new Response(null, { status: 410 })
+  expect(await webPush.send(hi)).toEqual([undefined, { sent: 0, gone: 0, failed: 1 }])
+  expect(console.error).toHaveBeenCalledWith("[vitehub] Web Push could not reach a device")
 })
 
 it("a send reaches every device with at most 50 requests at once", async () => {

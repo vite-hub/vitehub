@@ -1,4 +1,4 @@
-import { and, eq, isNull, or } from "drizzle-orm"
+import { and, eq, isNull, or, sql } from "drizzle-orm"
 
 import { webPushSchema } from "./database-sqlite.ts"
 
@@ -41,6 +41,13 @@ export function createWebPushStore(connect: () => WebPushDatabase) {
     device === undefined ? undefined : eq(table.device, device),
   )
 
+  const unchanged = (table: WebPushSchema["webPushSubscriptions"], { createdAt, endpoint, session, user }: StoredSubscription) => and(
+    eq(table.endpoint, endpoint),
+    eq(table.user, user),
+    eq(table.createdAt, createdAt),
+    session === null ? isNull(table.session) : eq(table.session, session),
+  )
+
   return {
     async find(target: WebPushTarget): Promise<StoredSubscription[]> {
       const { db, subscriptions } = await open()
@@ -53,7 +60,9 @@ export function createWebPushStore(connect: () => WebPushDatabase) {
     },
     async save(row: StoredSubscription): Promise<void> {
       const { db, subscriptions } = await open()
-      await db.insert(subscriptions).values(row).onConflictDoUpdate({ target: subscriptions.endpoint, set: row })
+      const previous = subscriptions.createdAt
+      const createdAt = sql`case when ${previous} >= excluded.created_at then ${previous} + 1 else excluded.created_at end`
+      await db.insert(subscriptions).values(row).onConflictDoUpdate({ target: subscriptions.endpoint, set: { ...row, createdAt } })
     },
     async remove(target: WebPushTarget): Promise<void> {
       const { db, subscriptions } = await open()
@@ -63,10 +72,13 @@ export function createWebPushStore(connect: () => WebPushDatabase) {
       const { db, subscriptions } = await open()
       await db.delete(subscriptions).where(and(eq(subscriptions.endpoint, endpoint), eq(subscriptions.user, user)))
     },
-    async removeUnchanged({ createdAt, endpoint, session, user }: StoredSubscription): Promise<void> {
+    async unchanged(row: StoredSubscription): Promise<boolean> {
       const { db, subscriptions } = await open()
-      const sameSession = session === null ? isNull(subscriptions.session) : eq(subscriptions.session, session)
-      await db.delete(subscriptions).where(and(eq(subscriptions.endpoint, endpoint), eq(subscriptions.user, user), eq(subscriptions.createdAt, createdAt), sameSession))
+      return await db.$count(subscriptions, unchanged(subscriptions, row)) > 0
+    },
+    async removeUnchanged(row: StoredSubscription): Promise<void> {
+      const { db, subscriptions } = await open()
+      await db.delete(subscriptions).where(unchanged(subscriptions, row))
     },
     async readKeys(): Promise<StoredKeys | undefined> {
       const { db, keys } = await open()
