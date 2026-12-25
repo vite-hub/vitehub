@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+
 import postgres from "postgres"
 import { afterAll, describe, expect, it, onTestFinished } from "vitest"
 
@@ -15,42 +17,75 @@ function open(connection: ReturnType<typeof postgres>) {
   return createDatabaseKVDriver({ driver: "database", database: "default", namespace: "default" }, async () => client)
 }
 
-const prefixIndexes = async () => (await admin!`select indexdef from pg_indexes where tablename = 'vitehub_kv' and indexname = 'vitehub_kv_key_bytes'`).length
+function connect(address: string, schema?: string) {
+  const connection = postgres(address, { max: 1, onnotice: () => {}, ...schema ? { connection: { search_path: schema } } : {} })
+  onTestFinished(() => connection.end())
+  return connection
+}
 
 describe.skipIf(!url)("database KV on a Postgres table from an earlier version", { timeout: 60_000 }, () => {
   async function earlierTable() {
+    const schema = `kv_upgrade_${randomUUID().replaceAll("-", "")}`
     await admin!.unsafe(`
-      drop table if exists vitehub_kv;
-      create table vitehub_kv (namespace text not null, "key" text not null, value text not null, expires_at bigint, metadata text, primary key (namespace, "key"));
-      create index vitehub_kv_expires_at on vitehub_kv (expires_at);
-      insert into vitehub_kv (namespace, "key", value) values ('default', 'rare-1', '1'), ('default', 'rare-2', '1'), ('default', 'other', '1');
+      create schema ${schema};
+      create table ${schema}.vitehub_kv (namespace text not null, "key" text not null, value text not null, expires_at bigint, metadata text, primary key (namespace, "key"));
+      create index vitehub_kv_expires_at on ${schema}.vitehub_kv (expires_at);
+      insert into ${schema}.vitehub_kv (namespace, "key", value) values ('default', 'rare-1', '1'), ('default', 'rare-2', '1'), ('default', 'other', '1');
     `)
+    onTestFinished(async () => { await admin!.unsafe(`drop schema ${schema} cascade`) })
+    const prefixIndexes = async () => (await admin!`select 1 from pg_indexes where schemaname = ${schema} and indexname = 'vitehub_kv_key_bytes'`).length
+    return { schema, prefixIndexes }
   }
 
   it("builds the prefix index once when two servers start together", async () => {
-    await earlierTable()
-    const connections = [postgres(url!, { max: 1, onnotice: () => {} }), postgres(url!, { max: 1, onnotice: () => {} })]
-    onTestFinished(async () => { await Promise.all(connections.map(connection => connection.end())) })
+    const { schema, prefixIndexes } = await earlierTable()
+    const connections = [connect(url!, schema), connect(url!, schema)]
     const lists = await Promise.all(connections.map(connection => open(connection).listKeys({ limit: 10, prefix: "rare-" })))
     expect(lists.map(page => page.keys)).toEqual([["rare-1", "rare-2"], ["rare-1", "rare-2"]])
     expect(await prefixIndexes()).toBe(1)
   })
 
   it("keeps working without the index when the app role does not own the table", async () => {
-    await earlierTable()
-    const role = `kv_reader_${Date.now()}`
-    await admin!.unsafe(`create role ${role} login password 'pw'; grant select, insert, update, delete on vitehub_kv to ${role}`)
+    const { schema, prefixIndexes } = await earlierTable()
+    const role = `kv_reader_${randomUUID().replaceAll("-", "")}`
+    await admin!.unsafe(`create role ${role} login password 'pw'; grant usage on schema ${schema} to ${role}; grant select, insert, update, delete on ${schema}.vitehub_kv to ${role}`)
     onTestFinished(async () => { await admin!.unsafe(`drop owned by ${role}; drop role ${role}`) })
     const guest = new URL(url!)
     guest.username = role
     guest.password = "pw"
-    const connection = postgres(guest.href, { max: 1, onnotice: () => {} })
-    onTestFinished(() => connection.end())
-    const driver = open(connection)
+    const driver = open(connect(guest.href, schema))
 
     expect((await driver.listKeys({ limit: 10, prefix: "rare-" })).keys).toEqual(["rare-1", "rare-2"])
     await driver.clear!("rare-", {})
     expect(await driver.getKeys("", {})).toEqual(["other"])
     expect(await prefixIndexes()).toBe(0)
+  })
+})
+
+describe.skipIf(!url)("database KV on a Postgres database that sorts with ICU", { timeout: 60_000 }, () => {
+  it("pages keys in the order of the database even when its libc locale is C.UTF-8", async (context) => {
+    const name = `kv_icu_${randomUUID().replaceAll("-", "")}`
+    try {
+      await admin!.unsafe(`create database ${name} template template0 encoding 'UTF8' locale 'C.UTF-8' locale_provider icu icu_locale 'en-US'`)
+    }
+    catch {
+      context.skip()
+    }
+    onTestFinished(async () => { await admin!.unsafe(`drop database ${name} with (force)`) })
+    const address = new URL(url!)
+    address.pathname = `/${name}`
+    const driver = open(connect(address.href))
+    await driver.setItems!([{ key: "p:Z", value: "1" }, { key: "p:a", value: "1" }, { key: "Z", value: "1" }, { key: "a", value: "1" }], {})
+
+    for (const prefix of [undefined, "p:"]) {
+      const seen: string[] = []
+      let cursor: string | undefined
+      do {
+        const page = await driver.listKeys({ limit: 1, prefix, ...cursor === undefined ? {} : { cursor } })
+        seen.push(...page.keys)
+        cursor = page.cursor
+      } while (cursor)
+      expect(seen).toEqual(prefix ? ["p:a", "p:Z"] : ["a", "p:a", "p:Z", "Z"])
+    }
   })
 })

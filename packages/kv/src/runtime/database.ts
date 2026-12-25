@@ -169,8 +169,9 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
    */
   async function preparePostgres(client: KVSqlClient): Promise<void> {
     const name = `${table}_key_bytes`
-    const [state] = await client.query(`select to_regclass('${name}') as found, (select datcollate from pg_database where datname = current_database()) as collation`, [])
-    if (/^(?:C|POSIX|C\.UTF-?8)$/i.test(String(state?.collation))) keyOrder = `"key" collate "C"`
+    const [state] = await client.query(`select to_regclass('${name}') as found, to_jsonb(d)->>'datlocprovider' as provider, d.datcollate as collation from pg_database d where d.datname = current_database()`, [])
+    const provider = state?.provider ?? "c"
+    if (provider === "b" || (provider === "c" && /^(?:C|POSIX|C\.UTF-?8)$/i.test(String(state?.collation)))) keyOrder = `"key" collate "C"`
     if (state?.found) return
     await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create index if not exists ${name} on ${table} (namespace, "key" collate "C"); exception when insufficient_privilege then null; end $$`, [])
   }
@@ -252,8 +253,8 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   }
 
   async function prefixFilter(prefix: string | undefined, after?: string): Promise<[string, KVSqlParam[]]> {
-    if (!prefix) return ["", []]
     const postgresql = (await ready()).dialect === "postgresql"
+    if (!prefix) return ["", []]
     const column = postgresql ? `"key" collate "C"` : `"key"`
     const end = prefixEnd(prefix)
     const upper: [string, KVSqlParam[]] = end === undefined ? ["", []] : [` and ${column} < ?`, [end]]
