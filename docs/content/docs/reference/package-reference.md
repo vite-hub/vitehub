@@ -50,6 +50,7 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 | `@vite-hub/i18n` | [i18n](/docs/i18n) with source-language messages and no keys, PO catalogs, build-time message IDs, and one locale for each request on Nitro 3 | `@vite-hub/i18n`, `@vite-hub/i18n/vue`, `@vite-hub/i18n/vite`, `@vite-hub/i18n/nuxt` |
 | `@vite-hub/kit` | Headless Vue parts missing from [ui-sdk](https://ui-sdk.dev), a Nuxt module that auto-imports them, and a style family for apps without Nuxt UI that maps ui-sdk's `web.css` onto shadcn token names. Import every other part from `@ui-sdk/vue`. | The `tags-input`, `form`, and `nuxt` subpaths, and `styles/tokens.css` and `styles/default.css` |
 | `@vite-hub/kv` | KV Runtime Helper and configured KV Stores | `@vite-hub/kv`, `@vite-hub/kv/vite` |
+| `@vite-hub/lock` | Coordinate Node.js processes with `lock()` on a local SQLite file | `@vite-hub/lock` |
 | `@vite-hub/markdown-template` | [Markdown templates](/docs/markdown-template) with data bindings, conditions, and fragments | `@vite-hub/markdown-template` |
 | `@vite-hub/mcp` | [MCP server](/docs/mcp) for your app, tool Definitions, Standard Schema validation, and MCP OAuth integration | `@vite-hub/mcp`, `@vite-hub/mcp/vite` |
 | `@vite-hub/payments` | [Payments](/docs/payments): `definePayments()` in `server/payments.ts`, Stripe Checkout with `payments.checkout()`, a signed webhook, `onPaid` that runs once for each paid order, and orders in Database | `@vite-hub/payments`, `@vite-hub/payments/database` |
