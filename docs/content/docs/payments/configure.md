@@ -75,22 +75,35 @@ export default defineConfig({
 :::
 ::
 
-Then read them in the Auth callback:
+Read the keys in the Auth callback and enable subscriptions so the plugin saves subscription updates. Replace `price_pro` and `price_team` with the Stripe price IDs for your recurring plans.
 
 ```ts [server/auth.ts]
 import { stripe } from '@better-auth/stripe'
 import Stripe from 'stripe'
 import { defineAuth } from 'vite-hub/auth'
+import { authDatabase } from 'vite-hub/auth/database'
 
 export default defineAuth(({ env }) => ({
+  database: authDatabase(),
   plugins: [
     stripe({
       stripeClient: new Stripe(env.stripe.secretKey.unseal()),
       stripeWebhookSecret: env.stripe.authWebhookSecret.unseal(),
+      subscription: {
+        enabled: true,
+        plans: [
+          { name: 'pro', priceId: 'price_pro' },
+          { name: 'team', priceId: 'price_team' },
+        ],
+      },
     }),
   ],
 }))
 ```
+
+Run `pnpm vitehub database generate` to create the migration for the Auth tables, including `subscription`. Review the migration, then run `pnpm vitehub database migrate` to apply it.
+
+To read the user's subscription from the generated `subscription` table as their plan in Quotas, see [Plan from a Better Auth subscription](/docs/quotas/configure#plan-from-a-better-auth-subscription).
 
 ## onPaid
 
