@@ -101,6 +101,7 @@ describe("Connections store on D1", () => {
   it("reads no kept activity on an event that skips the maxRecords cutoff", async () => {
     const d1 = await worker.getD1Database("DB")
     const db = drizzle(d1)
+    await createDatabaseConnectionStore({ db, encryptionKeys }).access.append(gmailEvent("creates-tables"))
     await d1.prepare(`WITH RECURSIVE seed(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM seed WHERE i < 10000)
       INSERT INTO vitehub_env_activity (namespace, key, id, payload) SELECT 'connections', 'connection/gmail', 'seed-' || i, json_object('timestamp', ?) FROM seed`).bind(new Date().toISOString()).run()
     const rowsRead: number[] = []
