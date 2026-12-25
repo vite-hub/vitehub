@@ -12,7 +12,7 @@ const surfaces: WorkbenchSurface[] = [
 
 <template>
   <div data-slot="example-workbench" class="example-workbench">
-    <Workbench :surfaces="surfaces" default-surface="browser" default-panel-open>
+    <Workbench :surfaces default-surface="browser" default-panel-open>
       <main>Editor</main>
       <template #surface="{ surface }">
         <label>{{ surface.label }} <input :data-surface="surface.id"></label>

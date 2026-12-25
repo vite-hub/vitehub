@@ -183,7 +183,7 @@ export function dropZoneAt(root: HTMLElement, x: number, y: number, id: string, 
     (rules.allowed(id, place) ? { place, box: { left: box.left - frame.left, top: box.top - frame.top, width: box.width, height: box.height }, mark } : null);
   const inside = (box: DOMRect) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
   const slotIn = (strip: Element) => {
-    const tabs = [...strip.querySelectorAll<HTMLElement>("[data-tab]")].filter(tab => tab.dataset.tab !== id).map(tab => tab.getBoundingClientRect());
+    const tabs = [...strip.querySelectorAll<HTMLElement>("[data-tab]")].flatMap(tab => tab.dataset.tab === id ? [] : [tab.getBoundingClientRect()]);
     const index = tabs.filter(tab => tab.left + tab.width / 2 < x).length;
     return { index, mark: (tabs[index]?.left ?? tabs.at(-1)?.right ?? strip.getBoundingClientRect().left) - strip.getBoundingClientRect().left };
   };
@@ -328,7 +328,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
         { place: { kind: "panel" }, label: "Move to panel", show: !!column },
         { place: { kind: "window" }, label: "Open in a window", show: !!column },
       ];
-      return places.filter(item => item.show && allowed(id, item.place)).map(({ place, label }) => ({ kind: place.kind, label }));
+      return places.flatMap(({ place, label, show }) => show && allowed(id, place) ? [{ kind: place.kind, label }] : []);
     };
     const label = props.panelLabel ?? "Right panel";
     return {
