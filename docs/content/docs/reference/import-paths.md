@@ -37,6 +37,7 @@ the same behavior.
 | `vite-hub/logs/host` | Install and resolve a project's LogSource in the process-wide registry, without Evlog. |
 | `vite-hub/logs/client` | `reportBrowserError()`: send an error that the page caught, or a warning, to the server logs. Needs `observability.browserErrors`. |
 | `vite-hub/agent/cloudflare` | Cloudflare Agent state helpers. |
+| `vite-hub/agent/cloudflare/tracing` | [`cloudflareTracing()`](/docs/agents/observability): sends Agent spans to the Cloudflare `otlp` binding. |
 | `vite-hub/agent/vue` | Vue Agent client handle and AI SDK chat composable. `useChat(agent, { page })` connects the page's ui-sdk bridge. |
 | `vite-hub/agent/react` | The same Agent client as hooks for React: `useAgent()`, `useChat()`, `useAgentInvocation()`, and `useAgentInvocations()`. Needs `react` and `@ai-sdk/react`. |
 | `vite-hub/agent/svelte` | The same Agent client for Svelte 5. Each function returns an object whose properties read `$state`. Needs `svelte` and `@ai-sdk/svelte`. |
@@ -151,7 +152,7 @@ the same behavior.
 | `vite-hub/connections`, `vite-hub/connections/google`, and `vite-hub/connections/server` | Connection Definitions and `createConnectionsHandler()` (the management and OAuth routes that `connections.management` mounts), the Google preset with typed Gmail Operations, and runtime access. |
 | `vite-hub/connections/chatgpt` | The `chatgpt()` Connection provider for signing in with a ChatGPT plan. |
 | `vite-hub/connections/bluesky` | The `bluesky()` Connection provider for a Bluesky account with an app password, and the XRPC types. |
-| `vite-hub/connections/aws` and `vite-hub/connections/google-cloud` | The `aws()` and `googleCloud()` Connection providers, which call AWS and Google Cloud without a stored key. |
+| `vite-hub/connections/aws`, `vite-hub/connections/azure`, and `vite-hub/connections/google-cloud` | The `aws()`, `azure()`, and `googleCloud()` Connection providers, which call AWS, Azure, and Google Cloud without a stored key. |
 | `vite-hub/connections/operations` | The `connections.list`, `connections.connect`, and `connections.revoke` operations of the Console and MCP. Re-exports `@vite-hub/connections/operations`. |
 | `vite-hub/sandbox` | Sandbox Definitions and built-in runtime selection for trusted-host, Crabbox, Cloudflare Sandbox, and Vercel Sandbox execution. |
 | `vite-hub/sandbox/ssh` | `sshLaunch` for provider Driver launch callbacks and `serveSsh` for a trusted SSH runner. |

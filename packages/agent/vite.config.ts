@@ -98,6 +98,7 @@ export default defineConfig({
       "src/state.ts",
       "src/state/postgres.ts",
       "src/cloudflare/state.ts",
+      "src/cloudflare/tracing.ts",
       "src/runtime/registry.ts",
       "src/runtime/invocations-dev.ts",
       "src/runtime/recovery-leases.ts",

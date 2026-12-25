@@ -1,7 +1,5 @@
-import type { CommentStatus, CommentThread, CommentUser } from "@vite-hub/comments/client";
-import type { CommentsState } from "@vite-hub/ui/headless";
-import type { AvatarStackPerson } from "../avatar-stack/types.ts";
-import type { VNode } from "vue";
+import type { CommentDelivery, CommentMessage, CommentStatus, CommentThread, CommentUser } from "@vite-hub/comments/client";
+import type { CommentCan, CommentComposerSubmit, CommentComposerVariant } from "@vite-hub/ui/comments/core";
 
 export interface CommentPinProps {
   number?: number;
@@ -40,9 +38,9 @@ export interface CommentRowSlotScope {
   text: string;
 }
 
-export interface CommentRowSlots {
-  row?: (scope: CommentRowSlotScope) => VNode[];
-  preview?: (scope: CommentRowSlotScope) => VNode[];
+export interface CommentRowSlots<Children = unknown> {
+  row?: (scope: CommentRowSlotScope) => Children;
+  preview?: (scope: CommentRowSlotScope) => Children;
 }
 
 export interface CommentRowProps {
@@ -56,26 +54,11 @@ export interface CommentRowPartSlots {
   preview?: () => unknown;
 }
 
-export interface CommentFiltersProps {
-  comments?: CommentsState;
-}
-
-export interface CommentListProps {
-  comments?: CommentsState;
-  navigate?: (href: string) => void;
-}
-
 export interface CommentListEmits {
   select: [event: { thread: CommentThread }];
 }
 
-export type CommentListSlots = CommentRowSlots;
-
-export interface CommentToolbarProps {
-  comments?: CommentsState;
-  pageComposerOnEntry?: boolean;
-  people?: AvatarStackPerson[];
-}
+export type CommentListSlots<Children = unknown> = CommentRowSlots<Children>;
 
 export interface CommentToolbarSlots {
   default?: () => unknown;
@@ -96,4 +79,162 @@ export interface CommentTriggerSlots {
   default?: () => unknown;
   icon?: () => unknown;
   count?: (scope: { count: number }) => unknown;
+}
+
+type Done = Promise<unknown> | void;
+
+export type CommentComposerSize = "sm" | "md";
+
+export type CommentComposerFrame = "field" | "none";
+
+export interface CommentMentionItemScope {
+  person: CommentUser;
+  active: boolean;
+}
+
+export interface CommentMentionEmptyScope {
+  query: string;
+  failed: boolean;
+}
+
+export type CommentComposerSlots<Children = unknown> = {
+  extra?: () => Children;
+  actions?: () => Children;
+  "mention-item"?: (scope: CommentMentionItemScope) => Children;
+  "mention-empty"?: (scope: CommentMentionEmptyScope) => Children;
+};
+
+export interface CommentComposerProps {
+  modelValue?: string;
+  mentions?: string[];
+  files?: File[];
+  user?: CommentUser;
+  variant?: CommentComposerVariant;
+  placeholder?: string;
+  label?: string;
+  maxlength?: number;
+  attachLabel?: string;
+  submitLabel?: string;
+  submitTitle?: string;
+  previewImage?: (image: HTMLImageElement, name: string) => void;
+  bubbleEscape?: boolean;
+  busy?: boolean;
+  error?: string;
+  autofocus?: boolean;
+  guard?: boolean;
+  people?: CommentUser[];
+  participants?: string[];
+  users?: (query: string) => Promise<CommentUser[]>;
+  attachments?: boolean;
+  accept?: string;
+  allowEmpty?: boolean;
+  layout?: "box" | "row";
+  size?: CommentComposerSize;
+  frame?: CommentComposerFrame;
+}
+
+export interface CommentComposerEmits {
+  "update:modelValue": [value: string];
+  "update:mentions": [value: string[]];
+  "update:files": [value: File[]];
+  submit: [value: CommentComposerSubmit];
+  cancel: [];
+}
+
+export interface CommentAttachmentLink {
+  url: string;
+  name?: string;
+  type?: string;
+}
+
+export type CommentAttachmentUrl = (key: string) => string | CommentAttachmentLink | undefined;
+
+export interface CommentReplySlotScope {
+  message: CommentMessage;
+}
+
+export interface CommentStatusSlotScope {
+  message: CommentMessage;
+  delivery: CommentDelivery;
+  retry?: () => Promise<void>;
+  dismiss?: () => Promise<boolean>;
+  edit?: (body: string, mentions?: string[]) => Promise<boolean>;
+}
+
+export type CommentReplySlots<Children = unknown> = {
+  body?: (scope: CommentReplySlotScope) => Children;
+  attachments?: (scope: CommentReplySlotScope) => Children;
+  footer?: (scope: CommentReplySlotScope) => Children;
+  status?: (scope: CommentStatusSlotScope) => Children;
+};
+
+export interface CommentReplyProps {
+  message: CommentMessage;
+  user?: CommentUser;
+  editable?: boolean;
+  deletable?: boolean;
+  compact?: boolean;
+  confirmDelete?: boolean;
+  size?: CommentComposerSize;
+  people?: CommentUser[];
+  users?: (query: string) => Promise<CommentUser[]>;
+  attachmentUrl?: CommentAttachmentUrl;
+  onEdit?: (messageId: string, body: string, mentions: string[]) => Done;
+  onDelete?: (messageId: string) => Done;
+}
+
+export interface CommentThreadMenuItem {
+  label: string;
+  icon?: string;
+  onSelect: () => void | Promise<void>;
+}
+
+export interface CommentThreadSlotScope {
+  thread: CommentThread;
+}
+
+export type CommentThreadSlots<Children = unknown> = CommentReplySlots<Children> & CommentComposerSlots<Children> & {
+  actions?: (scope: CommentThreadSlotScope) => Children;
+  anchor?: (scope: CommentThreadSlotScope) => Children;
+  after?: (scope: CommentThreadSlotScope) => Children;
+};
+
+export interface CommentThreadProps {
+  thread: CommentThread;
+  user?: CommentUser;
+  preview?: boolean;
+  readOnly?: boolean;
+  can?: CommentCan;
+  busy?: boolean;
+  error?: string;
+  detached?: boolean;
+  people?: CommentUser[];
+  users?: (query: string) => Promise<CommentUser[]>;
+  attachments?: boolean;
+  accept?: string;
+  attachmentUrl?: CommentAttachmentUrl;
+  navigation?: "close" | "back";
+  dismissible?: boolean;
+  size?: CommentComposerSize;
+  reply?: string;
+  defaultReply?: string;
+  mentions?: string[];
+  defaultMentions?: string[];
+  files?: File[];
+  defaultFiles?: File[];
+  onReply?: (body: string, mentions: string[], files: File[]) => Done;
+  onEdit?: (messageId: string, body: string, mentions: string[]) => Done;
+  onDelete?: (messageId: string) => Done;
+  onCopyLink?: () => void | Promise<void>;
+  onDeleteThread?: () => void | Promise<void>;
+  menu?: CommentThreadMenuItem[];
+  onResolve?: () => Done;
+  onReopen?: () => Done;
+}
+
+export interface CommentThreadEmits {
+  close: [];
+  "update:reply": [value: string];
+  "update:mentions": [value: string[]];
+  "update:files": [value: File[]];
 }

@@ -590,6 +590,12 @@ export interface ViteHubOptions {
   /** Add `Built-With: ViteHub` without a version to built responses and static files. Default: `true`. */
   poweredBy?: boolean
   /**
+   * Nuxt only. `vite-hub/nuxt` adds the ViteHub UI plugin and the kit styles to every page when the app installed
+   * `@vite-hub/ui` and `@vite-hub/kit`. `false` adds neither, for an app that renders the parts on one page and imports
+   * their styles there. Default: `true`.
+   */
+  ui?: boolean
+  /**
    * Response headers and a request body limit for every route. By default, built output sends
    * `Strict-Transport-Security: max-age=31536000`, `X-Content-Type-Options: nosniff`, and
    * `Referrer-Policy: strict-origin-when-cross-origin` on each response that does not set them itself, and on static

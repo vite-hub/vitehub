@@ -50,6 +50,11 @@
       "import": "./dist/aws.js",
       "default": "./dist/aws.js"
     },
+    "./azure": {
+      "types": "./dist/azure.d.ts",
+      "import": "./dist/azure.js",
+      "default": "./dist/azure.js"
+    },
     "./bluesky": {
       "types": "./dist/bluesky.d.ts",
       "import": "./dist/bluesky.js",
