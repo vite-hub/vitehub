@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
+import { renameSync } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, rename, rm, statfs, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { invariantError } from "@vite-hub/internal/invariant";
+import { installStoreActivity } from "../github/install.ts";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import { removeTree } from "./remove-tree.ts";
 
@@ -18,7 +20,11 @@ export interface BabysitterWarmWorkspaces {
    * same base branch, release and model, after a pass that pushed or recorded a wait. Defaults to `false`.
    */
   resumeThreads?: boolean;
-  /** Disk the kept workspaces may use, in GiB. Least recently used entries go first. Defaults to 60. */
+  /**
+   * Disk the kept workspaces may use, in GiB. Least recently used entries go first. Defaults to 60.
+   * A quarter of it also bounds the shared install store: over that, the whole store is removed
+   * between installs and the next installs refill it.
+   */
   budgetGb?: number;
   /** Days without a pass after which a PR's workspace is removed. Defaults to 7. */
   idleDays?: number;
@@ -79,13 +85,14 @@ export interface PullRequestWorkspaces {
   /** Locks the PR's entry for one pass. A pass that ends without `record()` leaves a failed record. */
   acquire(repository: string, number: number, signal?: AbortSignal): Promise<PullRequestWorkspaceEntry>;
   /** Removes terminal, unknown and idle entries, then least recently used ones while over budget or low on disk. */
-  sweep(status: (repository: string, number: number) => Promise<PullRequestWorkspaceStatus>): Promise<{ removed: { name: string; reason: string }[]; keptBytes: number; kept: number }>;
+  sweep(status: (repository: string, number: number) => Promise<PullRequestWorkspaceStatus>): Promise<{ removed: { name: string; reason: string }[]; keptBytes: number; kept: number; store?: { bytes: number; measured: boolean; removed: boolean } }>;
 }
 
 const GiB = 1024 ** 3;
 const DAY = 24 * 60 * 60_000;
 const sweepInspectConcurrency = 8;
 const sweepIoConcurrency = 4;
+const storeMeasureMs = 15 * 60_000;
 
 /** Validates `warmWorkspaces`. */
 export function validWarmWorkspaces(value: unknown): value is boolean | BabysitterWarmWorkspaces {
@@ -181,6 +188,8 @@ export function createPullRequestWorkspaces(options: {
    * record names, so the workspaces delete every other session they see: on each record and on each removal.
    */
   deleteSession?: (repository: string, number: number, session: string) => Promise<void>;
+  /** The shared install store (`installGitHubPullRequestWorkspace`'s `store`). Must be on the filesystem of `root`. */
+  store?: string;
 } & BabysitterWarmWorkspaces): PullRequestWorkspaces {
   const root = resolve(options.root);
   const now = options.now ?? Date.now;
@@ -191,6 +200,38 @@ export function createPullRequestWorkspaces(options: {
   const mutexes = new Map<string, Promise<void>>();
   const held = new Set<string>();
   let sweeping: ReturnType<PullRequestWorkspaces["sweep"]> | undefined;
+  const storeBoundBytes = budgetBytes / 4;
+  let storeSeen: { bytes: number; finished: number; at: number } | undefined;
+
+  /**
+   * Keeps the shared install store under a quarter of the workspace budget. The size comes from one
+   * `du` walk, repeated only when an install has finished since the last walk and 15 minutes have
+   * passed. An over-bound store is renamed into the trash while no install uses it, then deleted. The
+   * check and the rename run without an await between them, so no install starts in between. The next installs fill it again.
+   */
+  const sweepStore = async (store: string) => {
+    const activity = installStoreActivity(store);
+    const exists = Boolean(await lstat(store).catch(() => undefined));
+    let measured = false;
+    if (!exists) storeSeen = { bytes: 0, finished: activity.finished, at: now() };
+    else if (!storeSeen || (storeSeen.finished !== activity.finished && now() - storeSeen.at >= storeMeasureMs)) {
+      const finished = activity.finished;
+      storeSeen = { bytes: await diskUsage(store), finished, at: now() };
+      measured = true;
+    }
+    let removed = false;
+    if (exists && storeSeen!.bytes > storeBoundBytes) {
+      await mkdir(root, { recursive: true });
+      if (installStoreActivity(store).running === 0) {
+        const trash = join(root, `.trash-store-${randomUUID()}`);
+        try { renameSync(store, trash); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        removed = true;
+        storeSeen = { bytes: 0, finished: installStoreActivity(store).finished, at: now() };
+        await removeTree(trash);
+      }
+    }
+    return { bytes: storeSeen!.bytes, measured, removed };
+  };
 
   const lockMutex = async (name: string) => {
     const previous = mutexes.get(name) ?? Promise.resolve();
@@ -490,7 +531,7 @@ export function createPullRequestWorkspaces(options: {
           keptBytes += entry.bytes ?? 0;
           kept++;
         }
-        return { removed, keptBytes, kept };
+        return { removed, keptBytes, kept, ...(options.store ? { store: await sweepStore(options.store) } : {}) };
       })().finally(() => { sweeping = undefined; });
       return await sweeping;
     },
