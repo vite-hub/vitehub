@@ -93,11 +93,10 @@ async function seededLocalStoreWithLinksAndIgnoredFolders(options: { ignore?: "g
   for (const path of files) await store.writeFile(path, { path, content: path })
   await symlink(join(root, "src/d1"), join(root, "src/link"))
   await symlink(join(root, "src"), join(root, "link"))
-  if (options.ignore) {
-    for (const [folder, rule] of [["", "src/out/"], ["src/nested", "tmp/"]] as const) {
-      await promisify(execFile)("git", ["init", "-q", join(root, folder)])
-      await writeFile(join(root, folder, ".gitignore"), `${rule}\n`)
-    }
+  for (const [folder, rule] of [["", "src/out/"], ["src/nested", "tmp/"]] as const) {
+    if (!folder && !options.ignore) continue
+    await promisify(execFile)("git", ["init", "-q", join(root, folder)])
+    await writeFile(join(root, folder, ".gitignore"), `${rule}\n`)
   }
   return store
 }
@@ -152,6 +151,13 @@ describe("Workspace glob walks only the folder its patterns name", () => {
       const expected = await outcome(async () => (await (await create()).glob("**", options)).filter(entry => matches(entry.path)))
       expect(actual).toEqual(expected)
     }), propertyRuns())
+  })
+
+  it("keeps nested Git exclusions with default Local Store options", async () => {
+    const store = await seededLocalStoreWithLinksAndIgnoredFolders()
+    expect((await store.glob("**/*.ts")).map(entry => entry.path)).not.toContain("src/nested/tmp/x.ts")
+    expect(await store.glob("src/nested/tmp/*.ts")).toEqual([])
+    expect(await store.glob("tmp/*.ts", { cwd: "src/nested" })).toEqual([])
   })
 
   it("lists one folder for a pattern that names it", async () => {

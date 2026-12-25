@@ -1283,13 +1283,14 @@ class LocalWorkspaceStore implements WorkspaceStore {
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
     const { cwd, root, matches } = createWorkspaceGlobMatcher(pattern, options)
-    if (!await this.#walkReachesExactFolder(cwd, root)) return []
-    const entries = await this.list(root, { recursive: true })
+    const prefix = await this.#globListPrefix(cwd, root)
+    if (prefix === undefined) return []
+    const entries = await this.list(prefix, { recursive: true })
     return entries.filter(entry => entry.type === "file" && matches(entry.path))
   }
 
-  async #walkReachesExactFolder(from: string, to: string): Promise<boolean> {
-    if (to === from) return true
+  async #globListPrefix(from: string, to: string): Promise<string | undefined> {
+    if (to === from) return from
     await this.#assertPathComponents(from)
     let current = resolveInside(this.root, from)
     for (const name of to.slice(from ? from.length + 1 : 0).split("/")) {
@@ -1297,10 +1298,11 @@ class LocalWorkspaceStore implements WorkspaceStore {
         if (error.code === "ENOENT" || error.code === "ENOTDIR") return []
         throw error
       })
-      if (!dirents.some(dirent => dirent.name === name && dirent.isDirectory())) return false
+      if (!dirents.some(dirent => dirent.name === name && dirent.isDirectory())) return undefined
+      if (current !== this.root && dirents.some(dirent => isGitMetadataName(dirent.name))) return from
       current = join(current, name)
     }
-    return true
+    return to
   }
 
   async stat(path: string): Promise<WorkspaceStat | undefined> {
