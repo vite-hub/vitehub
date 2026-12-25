@@ -97,6 +97,18 @@ describe("pluginArchive and pluginDigest", () => {
     expect(await first).toBe(await second)
   })
 
+  it("snapshots nested manifest and command inputs before caching", () => {
+    const keywords = ["tools"]
+    const command = { command: "node", args: ["check.js"] }
+    const demo = definePlugin({ name: "demo", keywords, hooks: { PreToolUse: [command] } })
+    keywords.push("edited")
+    command.command = "other"
+    expect(demo.manifest.keywords).toEqual(["tools"])
+    expect(Object.isFrozen(demo.manifest.keywords)).toBe(true)
+    expect(demo.hooks.PreToolUse![0]).toMatchObject({ command: "node" })
+    expect(Object.isFrozen(demo.hooks.PreToolUse![0])).toBe(true)
+  })
+
   it("archives exactly the files of the package", async () => {
     const entries = await readArchive(await pluginArchive(plugin))
     expect(entries).toEqual(pluginFiles(plugin))

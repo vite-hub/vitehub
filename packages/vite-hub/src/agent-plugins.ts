@@ -281,7 +281,7 @@ export function definePlugin(definition: PluginDefinition): Plugin {
     entries.set("assets/icon.png", new Uint8Array(icon))
   }
 
-  const hooks: PluginHooks = Object.fromEntries(Object.entries(hookDefinitions).flatMap(([event, list]) => list ? [[event, Object.freeze([...list])]] : []))
+  const hooks: PluginHooks = Object.fromEntries(Object.entries(hookDefinitions).flatMap(([event, list]) => list ? [[event, [...list]]] : []))
   const route = mcp?.route ?? "/mcp"
   if (mcp) checkRoute(route)
   const handlers = Object.values(hooks).flat()
@@ -295,13 +295,17 @@ export function definePlugin(definition: PluginDefinition): Plugin {
 
   return Object.freeze({
     files: Object.freeze(sortedByPath(entries)),
-    hooks: Object.freeze(hooks),
-    manifest: Object.freeze({ $schema, ...value.manifest }),
+    hooks: frozenJson(hooks),
+    manifest: frozenJson({ $schema, ...value.manifest }),
     mcp: mcp ? Object.freeze({ route }) : undefined,
     name,
     skills: Object.freeze([...skills]),
     version: definition.version,
   })
+}
+
+function frozenJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value), (_, field) => Object.freeze(field))
 }
 
 function json(value: unknown): Uint8Array<ArrayBuffer> {

@@ -199,16 +199,15 @@ async function materializePluginFiles(directory: string, files: PluginFiles): Pr
   const staging = `${directory}.${crypto.randomUUID()}.tmp`
   const dirs = new Set<string>([staging])
   for (const path of files.keys()) dirs.add(dirname(join(staging, path)))
-  await Promise.all([...dirs].map(dir => mkdir(dir, { recursive: true })))
-  const entries = [...files.entries()]
-  let next = 0
-  const writeWorker = async () => {
-    while (next < entries.length) {
-      const [path, file] = entries[next++]!
-      await writeFile(join(staging, path), file.bytes, { mode: file.mode })
+  async function runWorkers<T>(items: T[], operation: (item: T) => Promise<unknown>) {
+    let next = 0
+    const worker = async () => {
+      while (next < items.length) await operation(items[next++]!)
     }
+    await Promise.all(Array.from({ length: Math.min(16, items.length) }, worker))
   }
-  await Promise.all(Array.from({ length: Math.min(16, entries.length) }, writeWorker))
+  await runWorkers([...dirs], dir => mkdir(dir, { recursive: true }))
+  await runWorkers([...files.entries()], ([path, file]) => writeFile(join(staging, path), file.bytes, { mode: file.mode }))
   try {
     await rename(staging, directory)
   }
