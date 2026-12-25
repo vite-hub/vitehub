@@ -70,6 +70,7 @@ jobs:
       - docs-demo
       - docs-demo-deploy
       - console
+      - console-pixels-capture
       - console-pixels
       - console-deploy
       - schedule-os
@@ -143,7 +144,7 @@ jobs:
               || (process.env.GITHUB_EVENT_NAME !== "push" && deployJobs.has(name))
               || (docsDeployHeld && name === "docs-deploy")
               || (process.env.GITHUB_EVENT_NAME !== "pull_request" && pullRequestOnlyJobs.has(name))
-              || selection[name] === "false"
+              || selection[name === "console-pixels-capture" ? "console-pixels" : name] === "false"
               || (process.env.GITHUB_EVENT_NAME === "pull_request" && markerJobs.has(name))
               || (stacked && stackedSkippedJobs.has(name))
             return job.result !== "success" && !(maySkip && job.result === "skipped")
@@ -1383,56 +1384,91 @@ jobs:
   # styles, or the oracle. It captures the base branch and the pull request in the same job, so both sides
   # have the same Chromium and fonts, and it fails when a shot changes. A pull request that changes pixels on purpose
   # gets the console-pixels:expected label: the job then passes and still uploads the shots and the diff images.
-  console-pixels:
-    name: console pixels
+  console-pixels-capture:
+    name: console pixels capture (${{ matrix.side }})
     needs:
       - select
     if: ${{ needs.select.outputs.console-pixels == 'true' }}
     permissions:
       contents: read
-      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      matrix:
+        side:
+          - base
+          - head
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+          fetch-depth: 2
+      # The base runs the oracle of the pull request, so a change to the oracle applies to both sides.
+      - name: Check out the base
+        if: ${{ matrix.side == 'base' }}
+        run: |
+          git checkout --quiet --detach HEAD^1
+          git checkout --quiet "$GITHUB_SHA" -- packages/vite-hub/test/console-pixels.browser.mjs
+      - &pixels-setup-vp
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: "24"
           cache: false
           run-install: false
-      - name: Install pull request dependencies
+      - &pixels-install
+        name: Install dependencies
         env:
           VITEHUB_SKIP_DOCS_PREPARE: "1"
         run: vp install --frozen-lockfile
-      - name: Install Chromium
+      - &pixels-chromium
+        name: Install Chromium
         run: ./packages/vite-hub/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
       # The playground loads the Console from source, and the packages it imports, such as Auth and the kit styles,
       # from dist. One `vp run` takes one task.
-      - name: Capture the pull request
-        run: |
-          for task in vite-hub#build @vite-hub/kit#build @vite-hub/ui#build; do vp run --cache -t "$task"; done
-          node packages/vite-hub/test/console-pixels.browser.mjs capture "$RUNNER_TEMP/console-pixels/head"
-      # The base runs the oracle of the pull request, so a change to the oracle applies to both sides.
-      - name: Capture the base
+      - name: Capture
         env:
-          VITEHUB_SKIP_DOCS_PREPARE: "1"
+          SIDE: ${{ matrix.side }}
         run: |
-          BASE_SHA="$(git rev-parse HEAD^1)"
-          oracle=packages/vite-hub/test/console-pixels.browser.mjs
-          cp "$oracle" "$RUNNER_TEMP/console-pixels.browser.mjs"
-          install=false
-          git diff --quiet HEAD "$BASE_SHA" -- pnpm-lock.yaml pnpm-workspace.yaml patches || install=true
-          git checkout --quiet --detach "$BASE_SHA"
-          cp "$RUNNER_TEMP/console-pixels.browser.mjs" "$oracle"
-          if [ "$install" = "true" ]; then
-            vp install --frozen-lockfile
-            ./packages/vite-hub/node_modules/.bin/playwright-core install --only-shell chromium
-          fi
           for task in vite-hub#build @vite-hub/kit#build @vite-hub/ui#build; do vp run --cache -t "$task"; done
-          node "$oracle" capture "$RUNNER_TEMP/console-pixels/base"
+          node packages/vite-hub/test/console-pixels.browser.mjs capture "$RUNNER_TEMP/console-pixels/$SIDE"
+      - name: Upload the shots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: console-pixels-${{ matrix.side }}
+          path: ${{ runner.temp }}/console-pixels/${{ matrix.side }}
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+
+  # A separate job, so a rerun after the console-pixels:expected label compares the same shots again.
+  console-pixels:
+    name: console pixels
+    needs:
+      - select
+      - console-pixels-capture
+    if: ${{ needs.select.outputs.console-pixels == 'true' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *pixels-setup-vp
+      - *pixels-install
+      - *pixels-chromium
+      - name: Download the base shots
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: console-pixels-base
+          path: ${{ runner.temp }}/console-pixels/base
+      - name: Download the pull request shots
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: console-pixels-head
+          path: ${{ runner.temp }}/console-pixels/head
       - name: Compare
         id: compare
         env:

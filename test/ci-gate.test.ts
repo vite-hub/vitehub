@@ -120,7 +120,7 @@ describe("CI merge gate", () => {
   const protectedBases = ["main", "release/**"]
   const skippedOnStacked = [
     "ui-sdk", "ui-frameworks", "registry", "service-tests", "agent-codex-emulator", "consumer-contracts", "consumer-contracts-success", "consumer-nuxt-4-7",
-    "codemods-node-22", "dev-start", "docs", "docs-snippets", "docs-demo", "console", "console-pixels", "package-exports", "schedule-os", "schedule-os-success",
+    "codemods-node-22", "dev-start", "docs", "docs-snippets", "docs-demo", "console", "console-pixels-capture", "console-pixels", "package-exports", "schedule-os", "schedule-os-success",
     "workflow-lint", "formal", "contracts-examples", "node-floor", "prepublish-contracts", "verify-providers", "docs-release-gate", "docs-deploy", "docs-demo-deploy", "console-deploy",
   ]
   const stackedJobs = {
