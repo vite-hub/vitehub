@@ -62,6 +62,7 @@ export function isArrayBufferView(value: unknown): value is ArrayBufferView {
 }
 
 export function isAggregateErrorValue(value: Error): value is AggregateError {
+  // SAFETY: Partial marks errors as optional, and isArray() checks it.
   return isInstance(value, AggregateError) || isArray((value as Partial<AggregateError>).errors)
 }
 

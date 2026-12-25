@@ -38,11 +38,13 @@ export async function drainAgentRunOutput(result: unknown): Promise<unknown> {
   return result
 }
 
+// doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- runAgent() passes the output type of the Agent that produced the value.
 export async function toPublicAgentRunResult<TOutput>(value: unknown): Promise<AgentRunResult<TOutput>> {
   if (isDrainableAgentOutput(value)) {
     // SAFETY: Draining collects the run result while preserving the Driver's output value.
     const result = await drainAgentRunOutput(value) as AgentRunResult<TOutput>
     if (isRuntimeRecord(value) && renderedAgentRunResults.has(value)) return result
+    // SAFETY: The drained value is the output that the Agent declared as TOutput.
     return { ...result, output: value as TOutput }
   }
   if (isRuntimeRecord(value) && renderedAgentRunResults.has(value)) return value

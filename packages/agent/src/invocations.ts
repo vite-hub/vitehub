@@ -1920,7 +1920,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       return "deleted"
     },
     deleteUser(userId) {
-      const ids = [...records.values()].filter(record => record.authUserId === userId).map(record => record.id)
+      const ids = [...records.values()].flatMap(record => record.authUserId === userId ? [record.id] : [])
       for (const id of ids) remove(id)
       return ids
     },

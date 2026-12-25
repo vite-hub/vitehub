@@ -21,10 +21,10 @@ async function journal() {
   return { client, store, invocations: defineAgentInvocations({ store }) }
 }
 
-function agentFor(invocations: ReturnType<typeof defineAgentInvocations>, run: (invoker: AgentInvoker) => unknown = () => "done") {
+function agentFor(invocations: ReturnType<typeof defineAgentInvocations>, run: (invoker: AgentInvoker) => string | Promise<string> = () => "done") {
   let invoker: AgentInvoker = { id: "anonymous", kind: "anonymous" }
   const agent = defineAgent({
-    driver: { run: ({ invoker }) => run(invoker) as string },
+    driver: { run: ({ invoker }) => run(invoker) },
     invocations,
     invoker: { resolve: () => invoker },
     runtime: false,
