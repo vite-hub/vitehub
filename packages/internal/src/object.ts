@@ -58,7 +58,7 @@ export function markSourceOrigin<T extends SourceReaders>(source: T, kind: strin
   return Object.assign(source, { [sourceOrigin]: Object.freeze({ kind, ref, prepare, getKeys, getItem, getItems }) })
 }
 
-export function readSourceOrigin(source: SourceReaders) {
+export function readSourceOrigin(source: SourceReaders): Record<string, unknown> | undefined {
   if (!(sourceOrigin in source) || !Object.hasOwn(source, sourceOrigin)) return
   const origin = source[sourceOrigin]
   if (isRecord(origin) && origin.prepare === source.prepare && origin.getKeys === source.getKeys
