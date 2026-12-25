@@ -15,7 +15,7 @@ export function createCiQueueLimit(
   readPage: (path: string, signal: AbortSignal) => Promise<unknown>,
   onReadError: (error: unknown, repository: string) => void,
 ): (repository: string, pullRequest: number, signal: AbortSignal, hold?: boolean) => Promise<boolean> {
-  const queuedRuns = new Map<string, { at: number; count: number; held: Set<number> }>();
+  const queuedRuns = new Map<string, { at: number; count: number | undefined; held: Set<number> }>();
   return async (repository, pullRequest, signal, hold = false) => {
     let queue = queuedRuns.get(repository);
     if (!queue || queue.at < Date.now() - 60_000) {
@@ -27,10 +27,11 @@ export function createCiQueueLimit(
       const concurrentQueue = queuedRuns.get(repository);
       if (concurrentQueue && concurrentQueue !== queue) queue = concurrentQueue;
       else {
-        queue = { at: Date.now(), count: isRuntimeRecord(page) && hasRuntimeType(page.total_count, "number") ? page.total_count : 0, held: new Set() };
+        queue = { at: Date.now(), count: isRuntimeRecord(page) && hasRuntimeType(page.total_count, "number") ? page.total_count : undefined, held: new Set() };
         queuedRuns.set(repository, queue);
       }
     }
+    if (queue.count === undefined) return true;
     if (queue.held.has(pullRequest)) {
       if (!hold) queue.held.delete(pullRequest);
       return true;

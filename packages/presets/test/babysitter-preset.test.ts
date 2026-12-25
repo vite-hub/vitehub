@@ -3127,6 +3127,29 @@ describe("Babysitter preset runtime", () => {
     } finally { now.mockRestore(); await f.runtime.inbox.close(); }
   }, 60_000);
 
+  it("keeps a known inherited failure parked during CI recovery while the queue is full", async () => {
+    const f = await fixture(false, false, { merge: { strategy: "direct", bypassInheritedChecks: { "acme/app": ["test"] } }, mergeableState: "behind", options: { ciRecovery: false } });
+    inheritFailure(f, failedLog([" FAIL  test/a.test.ts > adds"]));
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) return { stdout: JSON.stringify({ total_count: 20 }), stderr: "" };
+      return command(args, request);
+    });
+    let time = Date.now();
+    const now = vi.spyOn(Date, "now").mockImplementation(() => time);
+    try {
+      await f.reconcile();
+      expect((await f.runtime.inbox.get("acme/app", 12))?.wait).toMatchObject({ reasonCode: "ci-queue", knownFailures: ["1:failure"] });
+      time += 11 * 60_000;
+      await f.reconcile();
+      expect(f.events.mock.calls.filter(([event]) => event === "babysitter.owner.started")).toHaveLength(1);
+      await f.runtime.inbox.ingest("new-failure", "check_run", { repository: { full_name: "acme/app" }, action: "completed",
+        check_run: { id: 33, name: "lint", head_sha: f.pr().head.sha, status: "completed", conclusion: "failure", app: { id: 15368 }, pull_requests: [{ number: 12 }] } });
+      await f.reconcile();
+      expect(f.events.mock.calls.filter(([event]) => event === "babysitter.owner.started")).toHaveLength(2);
+    } finally { now.mockRestore(); await f.runtime.inbox.close(); }
+  }, 30_000);
+
   it("treats a PR parked without the ci-queue reason code as before", async () => {
     const root = await mkdtemp(join(tmpdir(), "ci-queue-legacy-"));
     roots.push(root);

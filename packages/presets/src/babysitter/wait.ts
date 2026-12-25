@@ -300,6 +300,7 @@ export function wakeReasons(s: Snapshot, requiredChecks: GitHubRequiredCheckStat
   }
   const reasons: string[] = [];
   if (wait.evidenceKey !== repairContextKey(s, policy)) reasons.push("feedback-changed");
+  if (wait.reasonCode === "ci-queue" && actionableFailureKeys(s, policy).some(key => !known.has(key))) reasons.push("new-failure");
   if (wait.kind === "external" || wait.wake) return reasons;
   if (s.pr.mergeable === false || s.pr.mergeable_state === "dirty") reasons.push("merge-conflict");
   if (hasActionableThread(s, policy)) reasons.push("unresolved-thread");

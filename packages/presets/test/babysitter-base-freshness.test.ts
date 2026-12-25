@@ -158,6 +158,19 @@ describe("Babysitter base freshness", () => {
     expect(admitted.filter(Boolean)).toHaveLength(1);
   });
 
+  it("admits all waits on a failed read but limits an empty queue", async () => {
+    const read = vi.fn(async (path: string) => {
+      if (path.includes("acme/app/")) throw new Error("HTTP 502");
+      return { total_count: 0 };
+    });
+    const room = createCiQueueLimit(read, () => {});
+    for (let number = 1; number <= 21; number++) {
+      expect(await room("acme/app", number, signal, true)).toBe(true);
+      expect(await room("acme/library", number, signal, true)).toBe(number <= 20);
+    }
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   describe("a held place", () => {
     const setup = (total: () => number = () => 19) => {
       let time = Date.parse("2026-12-01T00:00:00Z");

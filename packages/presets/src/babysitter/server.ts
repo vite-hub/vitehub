@@ -1555,6 +1555,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     for (const snapshot of await pullRequestInbox.waitsToEvaluate(false, true)) {
       step("ci-recovery", `${snapshot.repository}#${snapshot.number}`);
       if (snapshot.generation > snapshot.handled || snapshot.wait?.diagnosis || isWorkerBlocker(snapshot) || !hasFailedActions(snapshot)) continue;
+      if (snapshot.wait?.reasonCode === "ci-queue" && failureKeys(snapshot).every(key => snapshot.wait?.knownFailures?.includes(key))) continue;
       const head = snapshot.pr?.head?.sha;
       if (!head) continue;
       if (snapshot.progressBudget?.exhausted && snapshot.progressBudget.head === head && (snapshot.wait?.retryAt ?? 0) > Date.now()) continue;
@@ -1601,14 +1602,14 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   /** Retests deferred checks on a fixed base, or wakes a parked PR when its new events need work. */
   async function evaluateWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
     signal.throwIfAborted();
-    let ciQueueReadable = true;
+    const unreadableQueues = new Set<string>();
     const ciQueueFull = async (snapshot: Snapshot) => {
-      if (!ciQueueReadable) return false;
+      if (unreadableQueues.has(snapshot.repository)) return false;
       try {
         return !await ciHasRoom(snapshot.repository, snapshot.number, AbortSignal.any([signal, AbortSignal.timeout(5_000)]), true);
       } catch (error) {
         signal.throwIfAborted();
-        ciQueueReadable = false;
+        unreadableQueues.add(snapshot.repository);
         schedulerError("babysitter.ci_queue.read_failed", error, { repository: snapshot.repository });
         return false;
       }
