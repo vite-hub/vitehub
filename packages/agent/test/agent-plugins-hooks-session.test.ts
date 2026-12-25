@@ -92,10 +92,12 @@ describe("openPluginHookTurn", () => {
     const denied = fakeHooks(true, true)
     await expect(openPluginHookTurn(denied.hooks, { cwd: "/w", newSession: true, sessionId }).submit("Hi.")).rejects.toMatchObject({ code: "AGENT_PLUGIN_PROMPT_DENIED" })
     const accepted = fakeHooks()
+    accepted.hooks.sessionContext = () => []
     await expect(openPluginHookTurn(accepted.hooks, { cwd: "/w", newSession: true, sessionId }).submit("Hi again.")).resolves.toEqual(["started"])
+    await expect(openPluginHookTurn(accepted.hooks, { cwd: "/w", newSession: true, sessionId }).submit("Fallback.")).resolves.toEqual(["started"])
     const later = fakeHooks()
     await expect(openPluginHookTurn(later.hooks, { cwd: "/w", newSession: true, sessionId }).submit("Third.")).resolves.toEqual([])
-    expect([events(denied.run), events(accepted.run), events(later.run)]).toEqual([["SessionStart", "UserPromptSubmit"], ["UserPromptSubmit"], ["UserPromptSubmit"]])
+    expect([events(denied.run), events(accepted.run), events(later.run)]).toEqual([["SessionStart", "UserPromptSubmit"], ["UserPromptSubmit", "UserPromptSubmit"], ["UserPromptSubmit"]])
   })
 
   it("delivers startup context once per caller even when prompts overlap", async () => {

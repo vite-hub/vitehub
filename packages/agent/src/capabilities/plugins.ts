@@ -139,6 +139,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     ...(usesConnections ? { requires: [{ primitive: "connections" }] } : {}),
     async resolve(context) {
       const agent = context.agentIdentity?.name ?? "agent"
+      const root = activeAgentInvocationScope() === undefined
       const native = nativePluginKeys(context.agentDriver)
       const plugins: LoadedPlugin[] = await Promise.all(entries.map(async ({ components, key, mcp: servers, source }) => {
         if (native.has(key) && servers && Object.values(servers).some(server => server.connection !== undefined)) {
@@ -151,7 +152,12 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
           opened.set(cacheKey, pending)
           pending.catch(() => opened.delete(cacheKey))
         }
-        return { ...await loadPlugin({ ...await pending, components, key }), native: native.has(key) }
+        const plugin = await loadPlugin({ ...await pending, components, key })
+        if (!root && plugin.hooks) {
+          delete plugin.hooks.hooks.SessionStart
+          delete plugin.hooks.hooks.Stop
+        }
+        return { ...plugin, native: native.has(key) }
       }))
       const driver = context.agentDriver
       const drivers = isRecord(driver) && Array.isArray(driver.fallbacks) ? [driver, ...driver.fallbacks] : [driver]
@@ -184,7 +190,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
         await refreshInspection()
       })
       if (hooks) {
-        hooks.root = activeAgentInvocationScope() === undefined
+        hooks.root = root
         hooks.sessionScope = JSON.stringify([capabilityId, agent, context.run?.origin, context.invoker.kind, context.invoker.id])
         setPluginHooks(context.context, hooks)
       }

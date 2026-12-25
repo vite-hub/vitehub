@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { PluginHookHandler, PluginHookInput } from "@vite-hub/internal/agent-plugins"
 import type { SandboxSession } from "@vite-hub/sandbox"
 
+import { spawnPluginProcess } from "../src/internal/plugin-stdio-transport.ts"
 import { runPluginHookEvent } from "../src/internal/plugin-hook-runner.ts"
 
 import type { PluginHookTarget } from "../src/internal/plugin-hook-runner.ts"
@@ -82,6 +83,21 @@ describe("runPluginHookEvent", () => {
     const env = JSON.parse((run.result as string[])[0]!) as Record<string, string>
     expect(env).not.toHaveProperty("VITEHUB_PLUGIN_HOOK_CANARY")
     expect(env).toMatchObject({ LANG: "C.UTF-8", PATH: process.env.PATH, PLUGIN_ROOT: join(base, "plugins/env"), PLUGIN_DATA: join(base, "data/env") })
+  })
+
+  it("applies configured HOME and XDG values literally inside the session", async () => {
+    const { session } = await setup()
+    const env = { HOME: "/configured home", XDG_CONFIG_HOME: "$(echo literal)" }
+    const child = await spawnPluginProcess(session, {
+      command: "node",
+      args: ["-e", "console.log(JSON.stringify(process.env))"],
+      cwd: session.cwd,
+      directories: { root: session.cwd, data: session.cwd },
+      env,
+    })
+    await child.stdin?.getWriter().close()
+    expect(await new Response(child.stdout).json()).toMatchObject(env)
+    expect((await child.wait()).code).toBe(0)
   })
 
   it("starts a command whose path contains `=` as that command", async () => {

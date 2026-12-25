@@ -63,6 +63,7 @@ function remoteObservation(server: string, message: string | undefined) {
 
 describe("plugin MCP servers", () => {
   it("passes every MCP case of the Agent Plugins conformance suite", { timeout: 60_000 }, async () => {
+    vi.stubEnv("USER", "vitehub-control-user")
     vi.stubEnv("PATH", `${join(process.execPath, "..")}:/usr/bin:/bin`)
     const capability = agentPlugins({
       dataDir: join(scratch, "data"),

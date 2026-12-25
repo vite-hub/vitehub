@@ -13,6 +13,7 @@ import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
 import { claudeCodeDriver, codexDriver, fallbackDriver } from "../src/index.ts"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts"
 import { claudeBuiltinPlugins, stageClaudePlugins } from "../src/internal/claude-plugin.ts"
+import { runInAgentInvocationScope } from "../src/internal/invocation-scope.ts"
 import { getLoadedPlugins, loadPlugin } from "../src/internal/plugin-loader.ts"
 import { openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
 import { createAgentEnvIdentity } from "../src/internal/env-identity.ts"
@@ -222,24 +223,30 @@ describe("claudeCodeDriver({ plugins })", () => {
   it.each([
     { provider: "Claude Code", driver: claudeCodeDriver({ plugins: ["release"] }), native: true },
     { provider: "Codex", driver: codexDriver({ isolated: true, plugins: ["release"] }), native: false },
-  ])("resolves plugin Skills for $provider", async ({ driver, native }) => {
+  ].flatMap(entry => [true, false].map(child => ({ ...entry, child }))))("resolves plugin Skills and hooks for $provider (child $child)", async ({ driver, native, child }) => {
     const name = `claude-plugins-${crypto.randomUUID()}`
     const definition = defineWorkspace({ store: { driver: "memory" }, sources: {} })
     registerWorkspace(name, definition)
     const context = createAgentInvocationContextStore()
     const host = { agentIdentity: createAgentEnvIdentity({ name: "agent" }), capabilities: {}, memo: vi.fn(), runtime: "unknown" as const, runtimeConfig: {}, waitUntil: vi.fn() }
     const capability = agentPlugins({ dataDir: join(scratch, "capability"), plugins: { release: native ? root : { source: root, components: { mcp: false } } } })
-    const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, host, {}, useWorkspaceFacade(name, { mode: "write" }) as never, "write", {
+    const resolve = () => resolveAgentCapabilities({ capabilities: [capability] }, host, {}, useWorkspaceFacade(name, { mode: "write" }) as never, "write", {
       context,
       driver: normalizeAgentDriver({ driver } as never),
       driverKind: "provider",
       invocationKind: "run",
       workspaceDefinition: { ...definition, name },
     })
+    const resolved = await (child ? runInAgentInvocationScope({ agentName: "parent", trace: async () => {} }, resolve) : resolve())
     try {
+      const events = Object.keys(getLoadedPlugins(context)[0]!.hooks!.hooks)
+      expect(events).toContain("UserPromptSubmit")
+      expect(events).toContain("PreToolUse")
+      expect(events.includes("SessionStart")).toBe(!child)
+      expect(events.includes("Stop")).toBe(!child)
       expect(getLoadedPlugins(context)).toEqual([expect.objectContaining({ key: "release", native })])
       if (native) {
-        await stageClaudePlugins(getLoadedPlugins(context), join(scratch, "resolved"))
+        await stageClaudePlugins(getLoadedPlugins(context), join(scratch, child ? "resolved-child" : "resolved"))
         expect(getPluginReports(resolved.input)).toContainEqual(expect.objectContaining({ code: "mcp.server-invalid", plugin: "release" }))
       }
       await expect(resolved.workspace!.fs.exists(".agents/skills/ship/SKILL.md")).resolves.toBe(!native)

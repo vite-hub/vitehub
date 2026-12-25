@@ -1,13 +1,9 @@
 /*
  * Starts plugin processes and speaks MCP over their stdio (Agent Plugins specification 1.1.0, sections 7.2.1 and 9).
  *
- * A plugin process starts through a `SandboxSession` as `sh -c 'exec "$0" "$@"' <command> <args>`: the session runs
- * a command without arguments as shell text, and the wrapper keeps the command one word. The environment goes to the
- * session as an object, never as `NAME=value` words, so no name or value can be read as an option. It is the base
- * environment of the session, which the trusted-host driver builds from a short list of host variables and its own
- * `HOME`, then the configured `env`, then `PLUGIN_ROOT` and `PLUGIN_DATA`. Later values win. The session refuses an
- * `env` name that is not a portable variable name or that it reserves, such as `HOME` or `PWD`, which fails the start
- * of that process. The MCP transport writes one JSON-RPC message per line to stdin and reads one per line from stdout.
+ * The shell exports configured variables inside the session so plugins can set HOME and XDG directories without
+ * changing the sandbox environment. The option terminator protects export and the second separator keeps assignments
+ * apart from executable paths containing equals signs. The plugin directories always take precedence.
  * Drain standard error without copying it into reports.
  */
 import type { MCPTransport } from "@ai-sdk/mcp"
@@ -43,9 +39,11 @@ export async function resolvePluginCommand(command: string, root: string, realpa
 /** Start a plugin process with stdin open. */
 export async function spawnPluginProcess(session: SandboxSession, options: PluginProcessOptions): Promise<SandboxProcess> {
   if (!session.spawn) throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "cannot start processes" })
-  return await session.spawn("sh", ["-c", "exec \"$0\" \"$@\"", options.command, ...options.args], {
+  const env = { ...options.env, PLUGIN_ROOT: options.directories.root, PLUGIN_DATA: options.directories.data }
+  const assignments = Object.entries(env).map(([name, value]) => `${name}=${value}`)
+  const launch = 'while [ "$1" != -- ]; do export -- "$1" || exit 1; shift; done; shift; exec "$@"'
+  return await session.spawn("sh", ["-c", launch, "sh", ...assignments, "--", options.command, ...options.args], {
     cwd: options.cwd,
-    env: { ...options.env, PLUGIN_ROOT: options.directories.root, PLUGIN_DATA: options.directories.data },
     stdin: true,
   })
 }

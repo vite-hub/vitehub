@@ -123,6 +123,7 @@ export interface PluginHookTurnOptions {
 
 const sessionStarts = new Map<string, { context: Promise<string[]>, delivered: boolean }>()
 const maxSessionStarts = 1000
+const invocationStarts = new WeakMap<PluginHooks, Map<string, string[]>>()
 
 export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOptions): PluginHookTurn {
   const common = { cwd: options.cwd, session_id: options.sessionId }
@@ -130,10 +131,12 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
     // SAFETY: `fields` and `common` together are the fields of `event` other than `hook_event_name`.
     hooks.run(event, { ...common, ...fields } as Omit<PluginHookInput<TEvent>, "hook_event_name">, options.signal, options.nativePlugins)
   let submitted = false
+  const key = JSON.stringify([hooks.sessionScope, options.sessionId, options.nativePlugins])
   function sessionStart(resumed: boolean) {
     if (submitted || hooks.root === false || !options.newSession || resumed) return
     submitted = true
-    const key = JSON.stringify([hooks.sessionScope, options.sessionId, options.nativePlugins])
+    const recovered = invocationStarts.get(hooks)?.get(key)
+    if (recovered) return { context: Promise.resolve(recovered), delivered: false }
     let state = hooks.sessionScope ? sessionStarts.get(key) : undefined
     if (!state) {
       const context = run("SessionStart", {}).then(start => hooks.sessionContext?.(options.nativePlugins) ?? start?.result ?? [])
@@ -171,7 +174,14 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
       const context = state?.delivered ? reviewed.context : [...started, ...reviewed.context]
-      if (state) state.delivered = true
+      if (state && !state.delivered) {
+        state.delivered = true
+        if (hooks.sessionContext) {
+          const starts = invocationStarts.get(hooks) ?? new Map<string, string[]>()
+          starts.set(key, started)
+          invocationStarts.set(hooks, starts)
+        }
+      }
       return addContext(context)
     },
     review,
