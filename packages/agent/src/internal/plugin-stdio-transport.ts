@@ -1,9 +1,8 @@
 /*
  * Starts plugin processes and speaks MCP over their stdio (Agent Plugins specification 1.1.0, sections 7.2.1 and 9).
  *
- * The shell exports configured variables inside the session so plugins can set HOME and XDG directories without
- * changing the sandbox environment. The option terminator protects export and the second separator keeps assignments
- * apart from executable paths containing equals signs. The plugin directories always take precedence.
+ * Configured MCP environments are applied inside the trusted-host session. Node passes the environment separately
+ * from the command and arguments, including keys that are not shell identifiers or that the sandbox reserves.
  * Drain standard error without copying it into reports.
  */
 import type { MCPTransport } from "@ai-sdk/mcp"
@@ -36,16 +35,25 @@ export async function resolvePluginCommand(command: string, root: string, realpa
   return await resolveContainedPath(contained, realpath).catch(() => undefined)
 }
 
+const launchWithEnvironment = `
+const { spawn } = require("node:child_process")
+const [config, command, ...args] = process.argv.slice(1)
+const env = { ...process.env, ...JSON.parse(config) }
+const child = spawn(command, args, { env, stdio: "inherit" })
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal))
+child.on("error", () => process.exit(1))
+child.on("exit", code => process.exit(code ?? 1))
+`
+
 /** Start a plugin process with stdin open. */
 export async function spawnPluginProcess(session: SandboxSession, options: PluginProcessOptions): Promise<SandboxProcess> {
   if (!session.spawn) throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "cannot start processes" })
   const env = { ...options.env, PLUGIN_ROOT: options.directories.root, PLUGIN_DATA: options.directories.data }
-  const assignments = Object.entries(env).map(([name, value]) => `${name}=${value}`)
-  const launch = 'while [ "$1" != -- ]; do export -- "$1" || exit 1; shift; done; shift; exec "$@"'
-  return await session.spawn("sh", ["-c", launch, "sh", ...assignments, "--", options.command, ...options.args], {
-    cwd: options.cwd,
-    stdin: true,
-  })
+  const spawnOptions = { cwd: options.cwd, stdin: true }
+  if (options.env && Object.keys(options.env).length) {
+    return await session.spawn(process.execPath, ["-e", launchWithEnvironment, "--", JSON.stringify(env), options.command, ...options.args], spawnOptions)
+  }
+  return await session.spawn("sh", ["-c", 'exec "$@"', "sh", options.command, ...options.args], { ...spawnOptions, env })
 }
 
 export interface PluginStdioTransport extends MCPTransport {

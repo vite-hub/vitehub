@@ -211,7 +211,9 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       return await mcpSkillsWorkspaceContribution(servers, context.workspaceDefinition, context.workspaceMaterializationPaths, context.context.get(colocatedAgentSkillsContextKey), "plugin.skills")
     },
     async close(context) {
-      await Promise.all([mcp.close(context), getPluginHooks(context.context)?.close()])
+      const hooks = getPluginHooks(context.context)
+      hooks?.releaseStartup?.()
+      await Promise.all([mcp.close(context), hooks?.close()])
     },
   })
   return Object.assign(capability, { [workspaceMaterializationPathsSymbol]: [mcpSkillsRoot] })

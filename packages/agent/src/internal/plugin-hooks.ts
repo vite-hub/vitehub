@@ -34,6 +34,7 @@ import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
 
 export interface PluginHooks {
+  releaseStartup?: () => void
   root?: boolean
   sessionScope?: string
   hasStop?: (nativePlugins?: readonly string[]) => boolean
@@ -56,6 +57,7 @@ export interface PluginToolCall {
 export type PluginPromptReview = { denied: string } | { context: string[] }
 
 export interface PluginHookTurn {
+  confirmStartup?: () => void
   pendingContext: string[]
   reviewedPrompt: (texts: string[]) => void
   fallbackPrompt: () => string
@@ -166,6 +168,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
   }
   return {
     pendingContext,
+    confirmStartup() { hooks.releaseStartup = undefined },
     reviewedPrompt(texts) { fallback = texts },
     fallbackPrompt: () => [...fallback, ...pendingContext].join("\n\n"),
     async submit(prompt, resumed = false) {
@@ -176,6 +179,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       const context = state?.delivered ? reviewed.context : [...started, ...reviewed.context]
       if (state && !state.delivered) {
         state.delivered = true
+        if (sessionStarts.get(key) === state) hooks.releaseStartup = () => { state.delivered = false }
         if (hooks.sessionContext) {
           const starts = invocationStarts.get(hooks) ?? new Map<string, string[]>()
           starts.set(key, started)
@@ -241,7 +245,7 @@ export function pluginReminderMessages(transcript: object, messages: ModelMessag
 }
 
 /** Review the effective messages before steering adds context and wrap tools added by prepareCall. */
-export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "reviewedPrompt">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet, context: object, steer: PrepareStepFunction<ToolSet>, {
+export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "reviewedPrompt" | "confirmStartup">, prepare: unknown, toolSet: AgentToolSet, wrap: (tools: AgentToolSet) => AgentToolSet, context: object, steer: PrepareStepFunction<ToolSet>, {
   initialMessages = [], setup, pendingContext = [],
 }: { initialMessages?: ModelMessage[], setup?: () => Promise<void>, pendingContext?: string[] } = {}) {
   const lastUser = initialMessages.findLastIndex(message => message.role === "user")
@@ -285,6 +289,7 @@ export function preparePluginCalls(plugins: Pick<PluginHookTurn, "submit" | "rev
     }
   }
   function completeStep(response: ModelMessage[] = []) {
+    plugins.confirmStartup?.()
     if (!reviewedInput.messages || !response.some(message => message.role === "tool")) return
     const extra = pendingContext.map<ModelMessage>(content => ({ role: "user", content }))
     reviewedHistory.set(context, [...reviewedInput.messages, ...response, ...extra])

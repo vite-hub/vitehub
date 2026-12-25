@@ -100,6 +100,20 @@ describe("openPluginHookTurn", () => {
     expect([events(denied.run), events(accepted.run), events(later.run)]).toEqual([["SessionStart", "UserPromptSubmit"], ["UserPromptSubmit", "UserPromptSubmit"], ["UserPromptSubmit"]])
   })
 
+  it("releases startup context for retry when the first request never starts", async () => {
+    const options = { cwd: "/w", newSession: true, sessionId: crypto.randomUUID() }
+    const first = fakeHooks()
+    await openPluginHookTurn(first.hooks, options).submit("Hi.")
+    first.hooks.releaseStartup?.()
+    const retry = fakeHooks()
+    const turn = openPluginHookTurn(retry.hooks, options)
+    await expect(turn.submit("Retry.")).resolves.toEqual(["started"])
+    turn.confirmStartup?.()
+    retry.hooks.releaseStartup?.()
+    expect(events(retry.run)).toEqual(["UserPromptSubmit"])
+    await expect(openPluginHookTurn(fakeHooks().hooks, options).submit("Later.")).resolves.toEqual([])
+  })
+
   it("delivers startup context once per caller even when prompts overlap", async () => {
     const options = { cwd: "/w", newSession: true, sessionId: crypto.randomUUID() }
     const { hooks } = fakeHooks()

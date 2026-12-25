@@ -267,7 +267,13 @@ process.exitCode = ${exitCode}
   })
 
   posix("stops a handler that exceeds its timeout", async () => {
-    const { command } = await shim("SessionStart", "", 0, { handler: "await new Promise(() => setInterval(() => {}, 1000))", timeout: 100 })
+    const { command } = await shim("SessionStart", "", 0, { handler: "(await import('node:child_process')).spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: 'inherit' })", timeout: 500 })
+    await expect(runHook(command, nativeInput)).resolves.toEqual({ code: 1, stdout: "" })
+  })
+
+  posix("rejects invalid UTF-8 inside a JSON string", async () => {
+    const handler = `process.stdout.write(Buffer.concat([Buffer.from('{"additional_context":"'), Buffer.from([255]), Buffer.from('"}')]))`
+    const { command } = await shim("SessionStart", "", 0, { handler })
     await expect(runHook(command, nativeInput)).resolves.toEqual({ code: 1, stdout: "" })
   })
 

@@ -87,7 +87,7 @@ describe("runPluginHookEvent", () => {
 
   it("applies configured HOME and XDG values literally inside the session", async () => {
     const { session } = await setup()
-    const env = { HOME: "/configured home", XDG_CONFIG_HOME: "$(echo literal)" }
+    const env = { "A-B": "dash", "-i": "literal", HOME: "/configured home", XDG_CONFIG_HOME: "$(echo literal)" }
     const child = await spawnPluginProcess(session, {
       command: "node",
       args: ["-e", "console.log(JSON.stringify(process.env))"],

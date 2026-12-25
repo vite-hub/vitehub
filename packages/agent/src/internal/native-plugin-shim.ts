@@ -84,10 +84,21 @@ else {
   if (event === "Stop") input.continuation_active = native.stop_hook_active === true
   const limit = 1048576
   const timeout = config.timeout ?? 60000
-  const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "inherit"] })
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal))
-  let stopped
-  const stop = (reason) => { stopped ??= reason; child.kill("SIGKILL") }
+  const grouped = process.platform !== "win32"
+  const child = spawn(command, args, { cwd, env, detached: grouped, stdio: ["pipe", "pipe", "inherit"] })
+  const kill = signal => {
+    if (grouped && child.pid) {
+      try { process.kill(-child.pid, signal) } catch {}
+    }
+    else child.kill(signal)
+  }
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => kill(signal))
+  const stop = reason => {
+    kill("SIGKILL")
+    child.stdout.destroy()
+    child.stdin.destroy()
+    fail(reason)
+  }
   const timer = setTimeout(() => stop("The hook handler ran longer than " + timeout + " ms."), timeout)
   const output = []
   let size = 0
@@ -100,9 +111,10 @@ else {
   child.stdin.end(JSON.stringify(input))
   const code = await new Promise(done => { child.on("error", () => done(-1)); child.on("close", done) })
   clearTimeout(timer)
-  if (stopped) fail(stopped)
   if (code !== 0) fail("The hook handler exited with " + code + ".")
-  const text = Buffer.concat(output).toString("utf8")
+  let text
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(output)) }
+  catch { fail("The hook handler wrote invalid UTF-8.") }
   if (/^[ \t\n\r]*$/.test(text)) process.exit(0)
   let result
   try { result = JSON.parse(text) }
