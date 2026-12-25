@@ -227,9 +227,9 @@
   {
     "framework": "svelte",
     "field": "resources",
-    "match": "resize observers: 6",
+    "match": "resize observers: 8",
     "example": "comments-list",
-    "reason": "The Svelte MotionList watches its children with a ResizeObserver, and each of the two picture stacks in this example (the box and the reply) keeps one. Vue's MotionList has none. Each is removed when its stack unmounts."
+    "reason": "The Svelte MotionList watches its children with a ResizeObserver. This example has three comment lists (the plain one and the ones with a custom preview and a custom row) and two picture stacks (the box and the reply), and the lists and stacks that use it keep one each. Vue's MotionList has none. Each is removed when its list or stack unmounts."
   },
   {
     "framework": "vue",

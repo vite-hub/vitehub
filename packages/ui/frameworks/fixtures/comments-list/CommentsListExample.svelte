@@ -2,6 +2,7 @@
   import { createCommentsClient } from "@vite-hub/comments/client";
   import type { CommentMessage, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
   import { createMemoryTransport } from "@vite-hub/comments/testing";
+  import Hint from "./Hint.svelte";
   import { CommentComposer, CommentList, CommentPin, CommentSelectionBar, CommentThread, CommentToolbar, CommentTrigger, provideComments, useComments } from "../../.generated/svelte/components/vitehub/comments/index.ts";
 
   const ana: CommentUser = { id: "ana", name: "Ana Ruiz", username: "ana" };
@@ -32,6 +33,12 @@
   let reply = $state.raw(thread("thread-4", 4, [message("message-4", "thread-4", "See the screenshots.", ben, 1_700_000_180_000)], "open"));
 
   const attachmentUrl = (key: string) => ({ name: key, type: "image/png", url: `/pictures/${key}` });
+  let pinHover = $state("idle");
+  let hovers = 0;
+  function hovered() {
+    hovers += 1;
+    pinHover = `hovered ${hovers}`;
+  }
 </script>
 
 <div data-slot="example-comments-list" style="display: flex; flex-direction: column; gap: 0.5rem; max-width: 32rem">
@@ -39,10 +46,17 @@
   <p data-slot="example-comments-list-log" role="status">{log}</p>
   <CommentToolbar people={avatars} />
   <CommentList />
+  <div data-slot="example-comments-list-preview" style="pointer-events: none">
+    <CommentList>{#snippet preview({ thread, text })}<em data-slot="example-preview">#{thread.n} {text}</em>{/snippet}</CommentList>
+  </div>
+  <div data-slot="example-comments-list-row" style="pointer-events: none">
+    <CommentList>{#snippet row({ thread, text })}<span data-slot="example-row">{thread.id}: {text}</span>{/snippet}</CommentList>
+  </div>
   <div data-slot="example-comments-list-parts" style="display: flex; gap: 0.5rem; align-items: center">
-    <CommentPin number={1} author={ana} excerpt="Check the price" active={comments.openId === "thread-1"} onSelect={() => comments.open("thread-1", { scroll: false })} />
-    <CommentTrigger count={2} unseen={1} onclick={() => (log = "Trigger pressed.")} />
-    <CommentSelectionBar suggest onComment={() => (log = "Comment on the selection.")} onSuggest={() => (log = "Suggest on the selection.")} />
+    <CommentPin number={1} author={ana} excerpt="Check the price" active={comments.openId === "thread-1"} onSelect={() => comments.open("thread-1", { scroll: false })} onHover={hovered} onLeave={() => (pinHover = "left")} />
+    <span data-slot="example-comments-list-pin">{pinHover}</span>
+    <CommentTrigger count={2} unseen={1} onclick={() => (log = "Trigger pressed.")}>{#snippet countBadge({ count })}<span data-slot="comment-count" data-example="">{count} open</span>{/snippet}</CommentTrigger>
+    <CommentSelectionBar suggest tooltip={Hint} onComment={() => (log = "Comment on the selection.")} onSuggest={() => (log = "Suggest on the selection.")} />
   </div>
   <div data-slot="example-comments-list-composer">
     <CommentComposer user={ana} {people} accept="image/*" onSubmit={(sent) => { log = `Sent: ${sent.body}, ${sent.files.length} files`; }} />

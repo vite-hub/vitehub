@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { createCommentsClient, type CommentMessage, type CommentThread as CommentThreadModel, type CommentUser } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
-import { ref } from "vue";
+import { type FunctionalComponent, h, ref } from "vue";
 import "../../../registry/core/vitehub.css";
 import "../../../registry/comments/comments.css";
 import { CommentComposer, CommentThread } from "../../../src/components/comments.ts";
@@ -42,6 +42,13 @@ function addPictures() {
 }
 
 const attachmentUrl = (key: string) => ({ name: key, type: "image/png", url: `/pictures/${key}` });
+const pinHover = ref("idle");
+let hovers = 0;
+function hovered() {
+  hovers += 1;
+  pinHover.value = `hovered ${hovers}`;
+}
+const Hint: FunctionalComponent<{ side: string; hint: string; shortcut: string }> = (props, { slots }) => h("span", { "data-slot": "example-hint", "data-side": props.side, "data-shortcut": props.shortcut, title: props.hint }, slots.default?.());
 </script>
 
 <template>
@@ -50,10 +57,17 @@ const attachmentUrl = (key: string) => ({ name: key, type: "image/png", url: `/p
     <p data-slot="example-comments-list-log" role="status">{{ log }}</p>
     <CommentToolbar :people="avatars" />
     <CommentList />
+    <div data-slot="example-comments-list-preview" style="pointer-events: none">
+      <CommentList><template #preview="{ thread, text }"><em data-slot="example-preview">#{{ thread.n }} {{ text }}</em></template></CommentList>
+    </div>
+    <div data-slot="example-comments-list-row" style="pointer-events: none">
+      <CommentList><template #row="{ thread, text }"><span data-slot="example-row">{{ thread.id }}: {{ text }}</span></template></CommentList>
+    </div>
     <div data-slot="example-comments-list-parts" style="display: flex; gap: 0.5rem; align-items: center">
-      <CommentPin :number="1" :author="ana" excerpt="Check the price" :active="comments.openId.value === 'thread-1'" @select="comments.open('thread-1', { scroll: false })" />
-      <CommentTrigger :count="2" :unseen="1" @click="log = 'Trigger pressed.'" />
-      <CommentSelectionBar suggest @comment="log = 'Comment on the selection.'" @suggest="log = 'Suggest on the selection.'" />
+      <CommentPin :number="1" :author="ana" excerpt="Check the price" :active="comments.openId.value === 'thread-1'" @select="comments.open('thread-1', { scroll: false })" @hover="hovered" @leave="pinHover = 'left'" />
+      <span data-slot="example-comments-list-pin">{{ pinHover }}</span>
+      <CommentTrigger :count="2" :unseen="1" @click="log = 'Trigger pressed.'"><template #count="{ count }"><span data-slot="comment-count" data-example="">{{ count }} open</span></template></CommentTrigger>
+      <CommentSelectionBar suggest :tooltip="Hint" @comment="log = 'Comment on the selection.'" @suggest="log = 'Suggest on the selection.'" />
     </div>
     <div data-slot="example-comments-list-composer">
       <CommentComposer :user="ana" :people="people" accept="image/*" @submit="log = `Sent: ${$event.body}, ${$event.files.length} files`" />

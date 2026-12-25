@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { quiet } from "./quiet.mjs"
 
 const png = [...Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64")]
-const list = '[data-slot="comment-list"]'
+const list = '[data-slot="example-comments-list"] > [data-slot="comment-list"]'
 const rows = `${list} [data-slot="comment-list-item"]`
 const state = '[data-slot="example-comments-list-state"]'
 const composer = '[data-slot="example-comments-list-composer"]'
@@ -12,7 +12,15 @@ const dialog = ".vh-image-gallery__body"
 const prepared = new WeakSet()
 const readout = (page, selector, text) => page.waitForFunction(([target, expected]) => document.querySelector(target)?.textContent === expected, [selector, text])
 const count = (page, selector, wanted) => page.waitForFunction(([target, expected]) => document.querySelectorAll(target).length === expected, [selector, wanted])
-const filter = (page, name) => page.locator('[data-slot="comment-filter"]', { hasText: name })
+const filter = (page, name) => page.locator(`${list} [data-slot="comment-filter"]`, { hasText: name })
+const parts = '[data-slot="example-comments-list-parts"]'
+const pin = `${parts} [data-slot="comment-pin"]`
+const pinState = '[data-slot="example-comments-list-pin"]'
+const settle = page => page.evaluate(() => new Promise(resolve => setTimeout(resolve, 150)))
+const stillHovered = async (page) => {
+  await settle(page)
+  assert.match(await page.locator(pinState).textContent(), /^hovered \d+$/)
+}
 const prepare = async (page) => {
   if (prepared.has(page)) return
   prepared.add(page)
@@ -88,14 +96,51 @@ export default quiet([
   {
     name: "a pin opens its thread",
     run: async (page) => {
-      await page.locator('[data-slot="comment-pin"]').click()
+      await page.locator(pin).click()
       await readout(page, state, "open thread-1, mode off, list open")
-      assert.equal(await page.locator('[data-slot="comment-pin"]').getAttribute("data-active"), "true")
+      assert.equal(await page.locator(pin).getAttribute("data-active"), "true")
+    },
+  },
+  {
+    name: "the pin leaves only when the pointer and the focus are both gone",
+    run: async (page) => {
+      await page.locator(pin).hover()
+      await page.locator(pin).focus()
+      await page.mouse.move(0, 0)
+      await stillHovered(page)
+      await page.locator(pin).blur()
+      await readout(page, pinState, "left")
+      await page.locator(pin).focus()
+      await page.locator(pin).hover()
+      await page.locator(pin).blur()
+      await stillHovered(page)
+      await page.mouse.move(0, 0)
+      await readout(page, pinState, "left")
+    },
+  },
+  {
+    name: "the list renders a custom preview in each row",
+    run: async (page) => {
+      const previews = '[data-slot="example-comments-list-preview"] [data-slot="comment-list-item"] [data-slot="example-preview"]'
+      await count(page, previews, 2)
+      assert.equal(await page.locator(previews).first().textContent(), "#1 Check the price on this page.")
+      assert.match(await page.locator('[data-slot="example-comments-list-preview"] [data-slot="comment-list-item"]').first().textContent(), /Ana Ruiz/)
+    },
+  },
+  {
+    name: "the list renders a custom row in place of the row",
+    run: async (page) => {
+      const custom = '[data-slot="example-comments-list-row"] [data-slot="comment-list-item"]'
+      await count(page, `${custom} [data-slot="example-row"]`, 2)
+      assert.equal(await page.locator(custom).first().textContent(), "thread-1: Check the price on this page.")
     },
   },
   {
     name: "the selection bar comments and suggests",
     run: async (page) => {
+      const hints = page.locator('[data-slot="comment-selection-bar"] [data-slot="example-hint"]')
+      assert.equal(await hints.count(), 2)
+      assert.deepEqual(await hints.evaluateAll(nodes => nodes.map(node => [node.dataset.side, node.dataset.shortcut, node.title, node.firstElementChild?.getAttribute("title") ?? null])), [["top", "C", "Comment on the selected text", null], ["top", "E", "Suggest new words", null]])
       await page.locator('[data-slot="comment-selection-bar"] [data-action="comment"]').click()
       await readout(page, '[data-slot="example-comments-list-log"]', "Comment on the selection.")
       await page.locator('[data-slot="comment-selection-bar"] [data-action="suggest"]').click()
@@ -106,6 +151,7 @@ export default quiet([
     name: "the trigger names its count and the new comments",
     run: async (page) => {
       const trigger = page.locator('[aria-label="Comments, 2 open, 1 new since you last looked"]')
+      assert.equal(await trigger.locator('[data-slot="comment-count"][data-example]').textContent(), "2 open")
       await trigger.click()
       await readout(page, '[data-slot="example-comments-list-log"]', "Trigger pressed.")
     },
