@@ -168,8 +168,6 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/setup
-        with:
-          prepare-docs: "false"
 
       - name: Require release notes for the candidate version
         if: startsWith(github.ref, 'refs/heads/release/v') || startsWith(github.head_ref, 'release/v')
