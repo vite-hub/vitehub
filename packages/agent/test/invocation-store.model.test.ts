@@ -405,6 +405,18 @@ function countedStore(store: Store, failAt = Infinity) {
   return { counts, store: counted }
 }
 
+it("retries OTLP observations individually when a custom store returns undefined for batches", async () => {
+  const memory = createMemoryAgentInvocationStore()
+  const store: Store = {
+    ...memory,
+    update: (id, input, claimId) => input.appendObservations ? undefined : memory.update(id, input, claimId),
+  }
+  const payload = otlpPayload(otlpTrace(1, 2))
+  await expect(ingestOtlpTraces(store, payload)).resolves.toMatchObject({ acceptedSpans: 2, addedSpans: 2 })
+  await expect(ingestOtlpTraces(store, payload)).resolves.toMatchObject({ addedSpans: 0 })
+  expect(storedObservationIds(await store.get(`otlp_${hex(1, 32)}`))).toEqual(otlpObservationIds(1, 2))
+})
+
 describe("Agent Invocation stores against one model", () => {
   const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-model-"))
   let libsql = createClient({ url: "file::memory:" })
