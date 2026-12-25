@@ -123,6 +123,12 @@ const defaultInstallSlots = createGitHubInstallSlots();
 export interface GitHubInstallOptions {
   /** Install capacity shared with other installs. Defaults to one install at a time, queued for two minutes. */
   slots?: GitHubInstallSlots;
+  /**
+   * A pnpm package store outside the workspaces, kept between installs so a new workspace downloads nothing.
+   * Installs copy files out of it and never link them, so a pass that edits `node_modules` cannot
+   * change what another pull request receives. Defaults to a store inside each workspace.
+   */
+  store?: string;
 }
 
 const pnpmProtectedFlags = ["--ignore-scripts", "--ignore-pnpmfile", "--config.manage-package-manager-versions=false"];
@@ -175,13 +181,13 @@ export async function installGitHubPullRequestWorkspace(target: string, signal?:
   const release = await (options.slots ?? defaultInstallSlots).acquire(signal);
   try {
     signal?.throwIfAborted();
-    await installWorkspace(target, signal, run);
+    await installWorkspace(target, signal, run, options.store);
   } finally {
     release();
   }
 }
 
-async function installWorkspace(target: string, signal?: AbortSignal, run?: GitHubInstallRunner): Promise<void> {
+async function installWorkspace(target: string, signal?: AbortSignal, run?: GitHubInstallRunner, store?: string): Promise<void> {
   if (!(await exists(join(target, "package.json"))) && !(await exists(join(target, "pnpm-workspace.yaml")))) return;
   signal?.throwIfAborted();
   const env = await packageManagerEnvironment(target);
@@ -213,7 +219,7 @@ async function installWorkspace(target: string, signal?: AbortSignal, run?: GitH
       const documents = parseAllDocuments(await readFile(lockfile, "utf8"));
       if (documents.map(document => document.delete("pnpmfileChecksum")).some(Boolean)) await writeFile(lockfile, documents.map(String).join(""));
       command = "corepack";
-      args = [`pnpm@${version("pnpm", "10.34.6")}`, "install", "--frozen-lockfile", ...pnpmProtectedFlags];
+      args = [`pnpm@${version("pnpm", "10.34.6")}`, "install", "--frozen-lockfile", ...pnpmProtectedFlags, ...store ? [`--store-dir=${store}`, "--package-import-method=copy"] : []];
     }
     else if (await exists(join(source, "package-lock.json")) || await exists(join(source, "npm-shrinkwrap.json"))) {
       const npmVersion = version("npm", "11.6.3");

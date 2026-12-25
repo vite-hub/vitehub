@@ -150,6 +150,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
   const inboxStorage = context.state.extension("babysitter");
   runtime = createBabysitterRuntime({
     workspaces,
+    installStore: join(context.dataDir, "pnpm-store"),
     agent: worker,
     agentName: context.agentName,
     github,
