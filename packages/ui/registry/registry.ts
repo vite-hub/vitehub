@@ -70,8 +70,10 @@ export type Framework = keyof typeof frameworks;
 export type Port = Exclude<Framework, "vue">;
 export const ports: readonly Port[] = ["react", "svelte"];
 
-const vueOnly = /(?:^|[/@])vue(?:$|[/-])|\.vue$/;
+const vueOnly = /(?:^|[/@])vue(?:$|[/-])|\.vue$|^@vite-hub\/ui\/headless$/;
 const sharedTypes = new Set(["registry:base", "registry:theme", "registry:file"]);
+
+export const unfinishedPorts = new Set(["comments"]);
 
 const companionFiles: Record<string, string[]> = {
   "filter-search": ["src/headless/choices-input.ts", "src/internal/choices-input-core.ts", "src/error-diagnostics.ts"],
@@ -123,7 +125,7 @@ export function importsOf(content: string): string[] {
 
 const selfName = "@vite-hub/ui";
 const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`, `${selfName}/message-parts`]);
-const coreImports = new Set([`${selfName}/diffs/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
+const coreImports = new Set([`${selfName}/comments/core`, `${selfName}/diffs/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
 const uiRanges = ["^0.6.1", ">=0.6.2 <1.0.0", ">0.17.0 <1.0.0"];
 const rangeThatFitsNextToCoreEntries = ">=0.6.1 <1.0.0";
 
@@ -185,7 +187,7 @@ function portItem(item: RegistryItem, port: Port): Record<string, unknown> {
   };
 }
 
-export function registryItems({ list, read }: RegistrySource, framework: Framework = "vue"): { registry: Registry; items: RegistryItem[] } {
+export function registryItems({ list, read }: RegistrySource, framework: Framework = "vue", { unfinished = false }: { unfinished?: boolean } = {}): { registry: Registry; items: RegistryItem[] } {
   const port = framework === "vue" ? undefined : framework;
   const flat = (source: string) => (port ? source.replace(`/${port}/`, "/") : source);
   const registry: unknown = JSON.parse(read("registry/registry.json"));
@@ -195,7 +197,7 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
   const items: RegistryItem[] = [];
   for (const item of registry.items) {
     const directory = `registry/${item.name}/`;
-    const ported = port ? list(`${directory}${port}/`).sort().map((name) => `${directory}${port}/${name}`) : [];
+    const ported = port && (unfinished || !unfinishedPorts.has(item.name)) ? list(`${directory}${port}/`).sort().map((name) => `${directory}${port}/${name}`) : [];
     if (port && !ported.length && !sharedTypes.has(item.type)) continue;
     const companions = companionFiles[item.name] ?? [];
     const rootFiles = item.files ? [] : [...list(directory).sort().map((name) => `${directory}${name}`), ...companions];
