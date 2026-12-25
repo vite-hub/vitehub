@@ -272,7 +272,10 @@ export async function finishAgentInvocation<
     context.settleQuota = undefined
     try {
       const reported = usage ?? invocationUsageWithAuxiliaryCalls(context.context,
-        outcome.usage ?? immediateAgentUsageRecord(outcome.result, context.run) ?? immediateAgentUsageRecord(error, context.run))
+        outcome.usage ?? immediateAgentUsageRecord(outcome.result, context.run) ?? (error === undefined ? undefined : await Promise.race([
+          resolveAgentUsageRecord(error, context.run).catch(() => undefined),
+          new Promise<undefined>(resolve => setTimeout(resolve, 0)),
+        ])))
       const previous = context.pendingReminderUsage
       const record = previous && reported ? { calls: [previous, reported] } : previous ?? reported
       await settle(context.input.abortSignal?.aborted ? "cancelled" : status, record)

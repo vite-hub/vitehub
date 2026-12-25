@@ -13,7 +13,7 @@ import { createChannelChatRouteHandler } from "../src/server/internal.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
 import { defineAgent, defineCapability } from "../src/index.ts"
-import { runAgentInline, runAgentWithContext } from "../src/internal/agent-run.ts"
+import { runAgentInline, runAgentWithContext, streamAgentInline } from "../src/internal/agent-run.ts"
 
 const runtime = { memo: vi.fn(), runtime: "unknown" as const, runtimeConfig: {}, waitUntil: vi.fn() }
 const input = { context: { invoker: { id: "alice", kind: "authUser" } } }
@@ -275,4 +275,39 @@ it("charges the estimate when provider usage rejects", async () => {
   const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run } })
   await runAgentWithContext(agent, runtime, input)
   expect(await counts()).toEqual([1, 100])
+})
+
+it("waits for a lazy fullStream before settling quotas", async () => {
+  async function* chunks() {
+    yield { type: "usage", usageRecord: { usage: { totalTokens: 7 } } }
+  }
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ get fullStream() { return chunks() } }) } })
+  const result = await runAgentWithContext(agent, runtime, input)
+  if (!result || typeof result !== "object" || !("fullStream" in result) || !isAsyncIterable(result.fullStream)) throw new Error("Expected fullStream")
+  for await (const _chunk of result.fullStream) {}
+  expect(await counts()).toEqual([1, 7])
+})
+
+it.each(["stream", "fullStream"])("counts buffered usage when the caller closes %s event output early", async (property) => {
+  async function* chunks() {
+    yield { type: "usage", usageRecord: { usage: { totalTokens: 9 } } }
+    yield { type: "text-delta", text: "first" }
+    yield { type: "text-delta", text: "second" }
+  }
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ [property]: chunks() }) } })
+  const stream = await streamAgentInline(agent, runtime, input)
+  if (!isAsyncIterable(stream)) throw new Error("Expected an Agent stream")
+  for await (const _chunk of stream) break
+  expect(await counts()).toEqual([0, 9])
+})
+
+it("counts settled deferred usage on a Driver failure", async () => {
+  const agent = defineAgent({
+    capabilities: [quotas(limits)],
+    driver: { run() {
+      throw Object.assign(new Error("driver failed"), { usage: Promise.resolve({ totalTokens: 11 }) })
+    } },
+  })
+  await expect(runAgentWithContext(agent, runtime, input)).rejects.toThrow("driver failed")
+  expect(await counts()).toEqual([0, 11])
 })

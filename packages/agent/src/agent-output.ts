@@ -899,6 +899,7 @@ async function* streamChunksToEvents(
   chunks: AsyncIterable<unknown>,
   usageSource?: unknown,
   observation?: { explicitTextPhaseSeen: boolean },
+  onUsage?: (record: AgentUsageRecord) => void,
 ): AsyncIterable<StreamEvent> {
   const toolNames = new Map<string, string>()
   const textPhases = new Map<string, AgentMessagePhase>()
@@ -912,14 +913,21 @@ async function* streamChunksToEvents(
         && "phase" in chunk && chunk.phase !== undefined
         && "type" in chunk && ["text", "text-delta", "text-end", "text-start"].includes(String(chunk.type))
       if (explicitlyPhasedTextChunk && observation) observation.explicitTextPhaseSeen = true
-      if (!explicitUsageEvent) usageRecord = usageRecordFromStreamChunk(chunk, usageSource) ?? usageRecord
       const event = toAgentStreamEvent(chunk, toolNames, textPhases, undefined, messageState)
+      if (!explicitUsageEvent && event?.type !== "usage") {
+        const reported = usageRecordFromStreamChunk(chunk, usageSource)
+        if (reported) {
+          usageRecord = reported
+          onUsage?.(reported)
+        }
+      }
       if (!event) continue
       if (event.type === "text-delta" && event.phase !== undefined && observation) {
         observation.explicitTextPhaseSeen = true
       }
       if (event.type === "usage") {
         usageRecord = withFallbackUsageMetadata(event.usageRecord, usageSource)
+        onUsage?.(usageRecord)
         explicitUsageEvent = true
         continue
       }
@@ -949,6 +957,7 @@ async function* streamChunksToEventsWithTextFallback(
   usageSource: unknown,
   getTextIterator: () => AsyncIterator<unknown> | undefined,
   initialTextIterator?: AsyncIterator<unknown>,
+  onUsage?: (record: AgentUsageRecord) => void,
 ): AsyncIterable<StreamEvent> {
   let hasText = false
   const observation = { explicitTextPhaseSeen: false }
@@ -956,7 +965,7 @@ async function* streamChunksToEventsWithTextFallback(
   let textIterator = initialTextIterator
   let textIteratorClosed = false
   try {
-    for await (const event of streamChunksToEvents(chunks, usageSource, observation)) {
+    for await (const event of streamChunksToEvents(chunks, usageSource, observation, onUsage)) {
       if (event.type === "text-delta" && event.text) hasText = true
       if (event.type === "finish" || event.type === "usage") {
         terminalEvents.push(event)
@@ -1017,7 +1026,7 @@ function hasPropertyGetter(value: unknown, key: PropertyKey): boolean {
   return false
 }
 
-export async function* streamAgentOutputToEvents(value: unknown): AsyncIterable<StreamEvent> {
+export async function* streamAgentOutputToEvents(value: unknown, onUsage?: (record: AgentUsageRecord) => void): AsyncIterable<StreamEvent> {
   if (typeof value === "string") {
     if (value) yield { text: value, type: "text-delta" }
     yield { type: "finish" }
@@ -1049,13 +1058,13 @@ export async function* streamAgentOutputToEvents(value: unknown): AsyncIterable<
   }
   if (isAsyncIterable(result?.stream)) {
     const initialTextIterator = textStreamIsLazy ? undefined : getTextIterator()
-    yield* streamChunksToEventsWithTextFallback(result.stream, result, getTextIterator, initialTextIterator)
+    yield* streamChunksToEventsWithTextFallback(result.stream, result, getTextIterator, initialTextIterator, onUsage)
     return
   }
   const fullStream = result?.fullStream
   if (isAsyncIterable(fullStream)) {
     const initialTextIterator = textStreamIsLazy ? undefined : getTextIterator()
-    yield* streamChunksToEventsWithTextFallback(fullStream, result, getTextIterator, initialTextIterator)
+    yield* streamChunksToEventsWithTextFallback(fullStream, result, getTextIterator, initialTextIterator, onUsage)
     return
   }
   const textStream = getTextStream()
@@ -1071,7 +1080,7 @@ export async function* streamAgentOutputToEvents(value: unknown): AsyncIterable<
     return
   }
   if (isAsyncIterable(value)) {
-    yield* streamChunksToEvents(value)
+    yield* streamChunksToEvents(value, undefined, undefined, onUsage)
     return
   }
   const text = result ? textFromResult(result) : undefined

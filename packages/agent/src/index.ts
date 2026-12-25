@@ -3316,7 +3316,7 @@ async function executeAgentInvocationWithCapacityLease<
           }
         }
         preserved = resultWithPreservedProperties(renderedTarget, descriptors)
-        if (!streamProperties.length && !textStreamDescriptor && !isUIMessageStreamResult(rendered)) {
+        if (!streamProperties.length && !lazyPrimaryDescriptors.size && !textStreamDescriptor && !isUIMessageStreamResult(rendered)) {
           return {
             finishResult: preserved,
             value: preserved,
@@ -3577,10 +3577,11 @@ async function executeAgentInvocationWithCapacityLease<
         value,
       }
     }
-    const stream = isStreamResult
-      ? streamAgentOutputToEvents(streamResult)
+    let bufferedUsage: AgentUsageRecord | undefined
+    const stream = customRun && !isStreamResult
       // SAFETY: Custom driver.run stream outputs yield normalized StreamEvent values directly.
-      : customRun ? rendered as AsyncIterable<StreamEvent> : streamAgentOutputToEvents(rendered)
+      ? rendered as AsyncIterable<StreamEvent>
+      : streamAgentOutputToEvents(isStreamResult ? streamResult : rendered, record => { bufferedUsage = record })
     const shouldWrapOutput = shouldHoldInvocationOutput()
     const source = shouldWrapOutput ? cancellableAsyncIterableSource(stream) : undefined
     const streamed = withStreamedResult(withEagerStreamUsageExtensions(source?.stream ?? stream, invocation, rendered), rendered, driverUsageFallback, invocation.toolResults, invocation.tools)
@@ -3592,7 +3593,7 @@ async function executeAgentInvocationWithCapacityLease<
           const rejected = cancellations.find((result): result is PromiseRejectedResult => result.status === "rejected")
           if (rejected) outcome = { error: rejected.reason, failed: true }
           const finishResult = await streamed.finishResult(rendered, !outcome.failed && outcome.completed === true)
-          const finishUsageRecord = streamed.finishUsage()
+          const finishUsageRecord = streamed.finishUsage() ?? bufferedUsage
           if (!outcome.failed && !outcome.completed) {
             const usage = finishUsageRecord
               ? await resolveAgentUsageRecord({ usageRecord: finishUsageRecord }, invocation.run)
@@ -3618,7 +3619,7 @@ async function executeAgentInvocationWithCapacityLease<
                       : undefined,
                     usageResolved: true,
                   }
-                : finishOutcome,
+                : { ...finishOutcome, usage: finishUsageRecord },
               streamFailureMessage,
               outputExtensions,
             )
