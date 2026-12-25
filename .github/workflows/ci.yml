@@ -663,12 +663,21 @@ jobs:
   # example with Vue in Chromium, on the client and after hydration. React and Svelte have their own lockfile in
   # packages/ui/frameworks, so the job installs them only when the registry, the kit tokens, ui-sdk or the check change.
   ui-frameworks:
-    name: UI React and Svelte ports
+    name: UI React and Svelte ports (${{ matrix.shard }})
     needs:
       - select
     if: ${{ needs.select.outputs.ui-frameworks == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      matrix:
+        shard:
+          - 1/6
+          - 2/6
+          - 3/6
+          - 4/6
+          - 5/6
+          - 6/6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -683,11 +692,12 @@ jobs:
       - name: Install Chromium
         run: ./packages/ui/frameworks/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
       - name: Typecheck the ports
+        if: ${{ matrix.shard == '1/6' }}
         working-directory: packages/ui/frameworks
         run: corepack pnpm run typecheck
       - name: Compare the ports with Vue
         working-directory: packages/ui/frameworks
-        run: corepack pnpm test
+        run: corepack pnpm test --shard ${{ matrix.shard }}
 
   # Installs every @vitehub registry item with shadcn-vue into four new apps (Vite + Vue + Tailwind 4, Nuxt 5,
   # stock shadcn-vue with Reka UI, and Nuxt 5 with Nuxt UI), builds each one, and renders the examples in Chromium.
