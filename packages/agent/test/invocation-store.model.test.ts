@@ -551,6 +551,23 @@ describe("Agent Invocation stores against one model", () => {
     expect(store.counts.updates).toBe(2)
   })
 
+  it("rejects a batch observation without a stable identity", async () => {
+    const store = createMemoryAgentInvocationStore()
+    await store.create({ createdAt: at(0), id: "a", observations: [], status: "pending", traceId: "a", updatedAt: at(0) })
+    expect(() => store.update("a", { appendObservations: [{ attributes: {}, name: "invalid", timestamp: at(1), type: "run" }], timestamp: at(1) })).toThrow(expect.objectContaining({ code: "AGENT_R0899" }))
+  })
+
+  it("d1 preserves the fitting OTLP prefix when metadata fills the row", async () => {
+    const store = await harnesses.find(harness => harness.name === "d1")!.fresh()
+    const id = `otlp_${hex(1, 32)}`
+    await store.create({ annotations: { padding: "x".repeat(935_000) }, createdAt: at(0), id, observations: [], origin: "otlp", status: "completed", traceId: hex(1, 32), updatedAt: at(0) })
+    await expect(ingestOtlpTraces(store, otlpPayload(otlpTrace(1, 32, "n".repeat(2000))))).rejects.toMatchObject({ code: "AGENT_R0913" })
+    const stored = storedObservationIds(await store.get(id))!
+    expect(stored.length).toBeGreaterThan(0)
+    expect(stored.length).toBeLessThan(64)
+    expect(stored).toEqual(otlpObservationIds(1, 32).slice(0, stored.length))
+  })
+
   it("d1 keeps the observations of an OTLP trace that fit in its byte limit", async () => {
     const store = countedStore(await harnesses.find(harness => harness.name === "d1")!.fresh())
     const ids = otlpObservationIds(1, 512)

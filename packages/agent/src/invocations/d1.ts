@@ -277,7 +277,14 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         const updated = applyAgentInvocationStoreUpdate(current, input)
         if (updated === current) return current
         const { cursor: _cursor, ...inputRecord } = updated
-        const { values } = fitRecord(inputRecord, input.appendObservation !== undefined || input.appendObservations !== undefined)
+        let values: string[]
+        try {
+          values = fitRecord(inputRecord, input.appendObservation !== undefined || input.appendObservations !== undefined).values
+        }
+        catch (error) {
+          if (input.appendObservations && agentDiagnostics.is(error) && error.code === "AGENT_R0913") return current
+          throw error
+        }
         const result = await db.batch<RecordRow>([
           db.prepare(`UPDATE ${table} SET status = ?, agent_name = ?, search = ?, summary = ?, updated_at = ?, record = ?, revision = revision + 1
             WHERE id = ?${claimFilter} AND sequence = ? AND revision = ? RETURNING sequence, record, revision`).bind(...values, ...identity, row.sequence, row.revision),

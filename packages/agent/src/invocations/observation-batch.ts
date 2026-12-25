@@ -1,3 +1,4 @@
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { serializedObservationsByteLength } from "../internal/invocation-observation-bytes.ts"
 
 import type { AgentInvocationObservationBudgetState, AgentInvocationRecord, AgentInvocationStoreUpdateInput } from "../invocations.ts"
@@ -20,7 +21,8 @@ export function appendObservationBatch(
     try {
       updated = apply(updated, { appendObservation, otlpAgentName: input.otlpAgentName, otlpHarness: input.otlpHarness, timestamp: appendObservation.timestamp }, budget)
     }
-    catch {
+    catch (error) {
+      if (!agentDiagnostics.is(error) || !["AGENT_R0900", "AGENT_R0908", "AGENT_R0909"].includes(error.code)) throw error
       break
     }
   }
