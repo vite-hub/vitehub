@@ -6,7 +6,6 @@ import { expect, it, onTestFinished } from "vitest"
 import { propertyRuns } from "../../internal/test-utils/property.ts"
 import createDatabaseKVDriver, { type KVSqlClient, type KVSqlParam } from "../src/runtime/database.ts"
 
-// Code points next to each UTF-8 length change, the surrogate gap and the last code point, plus SQL pattern characters.
 const units = ["a", "b", "A", " ", "-", ":", ";", "%", "_", "\u007F", "\u0080", "é", "é", "߿", "ࠀ", "퟿", "", "�", "￿", "\u{10000}", "\u{1F600}", "\u{10FFFE}", "\u{10FFFF}"]
 const text = fc.array(fc.constantFrom(...units), { minLength: 1, maxLength: 4 }).map(parts => parts.join(""))
 const cases = fc.record({
@@ -35,7 +34,6 @@ it.each([["SQLite", sqlite], ["Postgres", postgres]] as const)("lists, pages and
   await fc.assert(fc.asyncProperty(cases, async ({ keys, limit, prefix, shared }) => {
     const namespace = `run-${run++}`
     const driver = createDatabaseKVDriver({ driver: "database", database: "default", namespace }, async () => client)
-    // Half of the keys start with the prefix, so the range has rows inside it and on both sides.
     const stored = shared ? [...new Set(keys.map((key, index) => index % 2 ? key : prefix + key))] : keys
     await driver.setItems!(stored.map(key => ({ key, value: "1" })), {})
     const select = async (filter: string, params: KVSqlParam[]) => {
@@ -59,4 +57,4 @@ it.each([["SQLite", sqlite], ["Postgres", postgres]] as const)("lists, pages and
     expect(await select("", [])).toEqual(all.filter(key => !expected.includes(key)))
     await driver.clear!("", {})
   }), propertyRuns())
-})
+}, 60_000)

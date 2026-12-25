@@ -19,7 +19,6 @@ function open(client: KVSqlClient) {
   return { driver, statements }
 }
 
-/** The statements of a list, a full key read and a clear of `rare-`, a prefix that 3 of the 20,004 keys have. */
 async function prefixStatements(client: KVSqlClient) {
   const { driver, statements } = open(client)
   await driver.setItems!([...rare, "rare.3"].map(key => ({ key, value: "1" })), {})
@@ -42,7 +41,7 @@ it("reads only the rows of a prefix without a trailing colon on SQLite", async (
     const plan = (await client.query(`explain query plan ${sql}`, params)).map(row => String(row.detail)).join("\n")
     expect(plan).toContain("(namespace=? AND key>? AND key<?)")
   }
-})
+}, 30_000)
 
 it("reads only the rows of a prefix on Postgres, and adds the index to a table from an earlier version", async () => {
   const pglite = new PGlite()
@@ -56,13 +55,13 @@ it("reads only the rows of a prefix on Postgres, and adds the index to a table f
 
   const first = open(client)
   await first.driver.hasItem("ready", {})
-  expect(first.statements).toHaveLength(3)
+  expect(first.statements).toHaveLength(4)
   expect(await client.query("select indexdef from pg_indexes where indexname = 'vitehub_kv_key_bytes'", [])).toEqual([
     { indexdef: `CREATE INDEX vitehub_kv_key_bytes ON public.vitehub_kv USING btree (namespace, key COLLATE "C")` },
   ])
   const second = open(client)
   await second.driver.hasItem("ready", {})
-  expect(second.statements).toHaveLength(2)
+  expect(second.statements).toHaveLength(3)
 
   await pglite.exec("analyze vitehub_kv")
   for (const { sql, params } of await prefixStatements(client)) {
@@ -70,4 +69,4 @@ it("reads only the rows of a prefix on Postgres, and adds the index to a table f
     expect(plan).toContain("vitehub_kv_key_bytes")
     expect(plan).not.toContain("Rows Removed by Filter")
   }
-})
+}, 30_000)

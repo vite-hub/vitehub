@@ -141,10 +141,6 @@ function decodeCursor(cursor: string | undefined): string | undefined {
   throw kvErrorDiagnostics.KV_INVALID_CURSOR({ problem: "invalid" })
 }
 
-/**
- * The first string after every string that starts with `prefix`, in code point order. That is the order of UTF-8
- * bytes, which SQLite and the Postgres "C" collation compare. `undefined` when no string comes after them.
- */
 function prefixEnd(prefix: string): string | undefined {
   const points = Array.from(prefix, character => character.codePointAt(0)!)
   while (points.at(-1) === 0x10FFFF) points.pop()
@@ -165,31 +161,37 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   let sweptAt = 0
   let sweeping = false
   let sweepFailing = false
+  let keyOrder = `"key"`
+
+  /**
+   * Prefix ranges compare bytes, so Postgres needs an index in that order. It only makes lists faster, so an app role
+   * that does not own the table keeps working without it. The lock makes two servers that start together build it once.
+   */
+  async function preparePostgres(client: KVSqlClient): Promise<void> {
+    const name = `${table}_key_bytes`
+    const [state] = await client.query(`select to_regclass('${name}') as found, (select datcollate from pg_database where datname = current_database()) as collation`, [])
+    if (/^(?:C|POSIX|C\.UTF-?8)$/i.test(String(state?.collation))) keyOrder = `"key" collate "C"`
+    if (state?.found) return
+    await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create index if not exists ${name} on ${table} (namespace, "key" collate "C"); exception when insufficient_privilege then null; end $$`, [])
+  }
 
   async function ready(): Promise<KVSqlClient> {
     pending ??= (async () => {
       const client = await connect()
       const columns = `(namespace text not null, "key" text not null, value text not null, expires_at bigint, metadata text, primary key (namespace, "key"))`
       const index = `create index if not exists ${table}_expires_at on ${table} (expires_at)`
-      // The cast fails while the index of prefix ranges is missing, so a table from an earlier version gets it below.
-      const prefixIndex = `${table}_key_bytes`
-      try {
-        await client.query(`select metadata${client.dialect === "postgresql" ? `, '${prefixIndex}'::regclass` : ""} from ${table} limit 0`, [])
-        return client
+      const migrated = await client.query(`select metadata from ${table} limit 0`, []).then(() => true, () => false)
+      if (!migrated && client.dialect === "postgresql") {
+        await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create table if not exists ${table} ${columns}; alter table ${table} add column if not exists metadata text; ${index}; end $$`, [])
       }
-      catch {
-        // Missing table or metadata column triggers schema migration below.
-      }
-      if (client.dialect === "postgresql") {
-        await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create table if not exists ${table} ${columns}; alter table ${table} add column if not exists metadata text; ${index}; create index if not exists ${prefixIndex} on ${table} (namespace, "key" collate "C"); end $$`, [])
-      }
-      else {
+      else if (!migrated) {
         await client.query(`create table if not exists ${table} ${columns}`, [])
         await client.query(`select metadata from ${table} limit 0`, []).catch(async () => {
           await client.query(`alter table ${table} add column metadata text`, []).catch(() => client.query(`select metadata from ${table} limit 0`, []))
         })
         await client.query(index, [])
       }
+      if (client.dialect === "postgresql") await preparePostgres(client)
       return client
     })()
     pending.catch(() => {
@@ -251,7 +253,6 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
 
   async function prefixFilter(prefix: string | undefined, after?: string): Promise<[string, KVSqlParam[]]> {
     if (!prefix) return ["", []]
-    // Postgres orders and pages by the collation of the Database, so the range reads its own byte-order index.
     const postgresql = (await ready()).dialect === "postgresql"
     const column = postgresql ? `"key" collate "C"` : `"key"`
     const end = prefixEnd(prefix)
@@ -262,7 +263,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
 
   async function keys(prefix: string | undefined): Promise<string[]> {
     const [filter, params] = await prefixFilter(prefix)
-    const rows = await queryText(`select {text} from ${table} where namespace = ? and ${live}${filter} order by ${table}."key"`, [namespace, ...params], ["key"])
+    const rows = await queryText(`select {text} from ${table} where namespace = ? and ${live}${filter} order by ${table}.${keyOrder}`, [namespace, ...params], ["key"])
     return rows.map(row => String(row.key))
   }
 
@@ -325,7 +326,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
       const after = decodeCursor(cursor)
       const [filter, params] = await prefixFilter(prefix, after)
       const rows = await queryText(
-        `select {text}, expires_at, metadata from ${table} where namespace = ? and ${live}${filter}${after === undefined ? "" : ` and "key" > ?`} order by ${table}."key" limit ?`,
+        `select {text}, expires_at, metadata from ${table} where namespace = ? and ${live}${filter}${after === undefined ? "" : ` and ${keyOrder} > ?`} order by ${table}.${keyOrder} limit ?`,
         [namespace, ...params, ...after === undefined ? [] : [after], limit + 1],
         ["key"],
       )
