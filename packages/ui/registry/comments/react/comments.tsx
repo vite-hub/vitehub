@@ -66,6 +66,7 @@ export type CommentReplyProps = ReactProps<CommentReplyContract, NoEmits, Commen
 export type CommentThreadProps = ReactProps<CommentThreadContract, CommentThreadEmits, Omit<CommentThreadSlots<ReactNode>, "attachments">> & { replyAttachments?: CommentReplyProps["attachments"]; ref?: Ref<CommentThreadHandle> };
 export type CommentRowProps = ReactProps<CommentRowContract, NoEmits, CommentRowPartSlots>;
 
+// SAFETY: CSSProperties has no index for custom properties, so the literal needs the type.
 const emptyStack = { "--vh-fan-count": 0, "--vh-fan-left": "0px", "--vh-fan-offset": "0px", "--vh-fan-room": "0px" } as CSSProperties;
 
 export function CommentComposer(props: CommentComposerProps) {
@@ -78,7 +79,7 @@ export function CommentComposer(props: CommentComposerProps) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const [text, setText] = useModel(value, "", props.onValueChange);
-  const [ids, setIds] = useModel(mentions, none as string[], props.onMentionsChange);
+  const [ids, setIds] = useModel<string[]>(mentions, none, props.onMentionsChange);
   const latest = useRef({ ...props, text, ids, setText, setIds, comments });
   latest.current = { ...props, text, ids, setText, setIds, comments };
   const waiting = useRef<Array<() => void>>([]);
@@ -154,15 +155,18 @@ export function CommentComposer(props: CommentComposerProps) {
       ["drop", on.drop, false],
       ["change", on.changeCapture, true],
     ];
+    // SAFETY: the listener table holds handlers of several event types, and each one is added under its own type.
     for (const [type, handler, capture] of listeners) element.addEventListener(type, handler as EventListener, capture);
     const stop = core.connect();
     if (latest.current.autofocus ?? true) core.focus();
     return () => {
       stop();
+      // SAFETY: the same table entry that was added.
       for (const [type, handler, capture] of listeners) element.removeEventListener(type, handler as EventListener, capture);
     };
   }, [core]);
   useChange([text, list], () => core.sync.content());
+  // SAFETY: useChange keeps the previous dependencies as a tuple whose first item is `list`.
   useChange([list], (previous) => core.sync.files(list, previous[0] as File[]));
   useChange([shown, layout, size], () => core.sync.lines(), true);
   useChange([busy], () => core.sync.busy());
@@ -457,8 +461,8 @@ export function CommentThread(props: CommentThreadProps) {
   const confirmation = useRef<HTMLDivElement>(null);
   const composer = useRef<CommentComposerHandle>(null);
   const [reply, setReply] = useModel(props.reply, defaultReply, props.onReplyChange);
-  const [picked, setPicked] = useModel(props.mentions, defaultMentions as string[], props.onMentionsChange);
-  const [files, setFiles] = useModel(props.files, defaultFiles as File[], props.onFilesChange);
+  const [picked, setPicked] = useModel<string[]>(props.mentions, defaultMentions, props.onMentionsChange);
+  const [files, setFiles] = useModel<File[]>(props.files, defaultFiles, props.onFilesChange);
   const [confirmingThread, setConfirmingThread] = useState<string>();
   const [refocus, setRefocus] = useState(0);
   const { run, view: task } = useTask();

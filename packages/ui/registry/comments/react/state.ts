@@ -1,7 +1,7 @@
 "use client";
 
 import { createCommentsClient, readCommentsGuest } from "@vite-hub/comments/client";
-import type { AnchorPosition, CommentsClient, CommentsClientStatus, CommentsOutboxEntry, CommentsPageCan, CommentSubject, CommentThread, CommentUser } from "@vite-hub/comments/client";
+import type { AnchorPosition, CommentsClient, CommentsClientStatus, CommentsOutboxEntry, CommentSubject, CommentThread, CommentUser } from "@vite-hub/comments/client";
 import {
   commentPeople,
   commentsSessionUser,
@@ -27,14 +27,18 @@ const none: never[] = [];
 
 const rawOf = new WeakMap<object, object>();
 
-const isPlain = (value: unknown): value is object => typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+const isPlainPrototype = (proto: object | null): boolean => proto === null || Object.getPrototypeOf(proto) === null;
 
+const isPlain = (value: unknown): value is object => typeof value === "object" && value !== null && isPlainPrototype(Object.getPrototypeOf(value));
+
+// SAFETY: a proxy is registered under its target, which has the type of the value it wraps.
 export const plain = <Value,>(value: Value): Value => (rawOf.get(value as object) as Value | undefined) ?? value;
 
 export function observe<Target extends object>(target: Target, notify: () => void): Target {
   const wrapped = new WeakMap<object, object>();
   const wrap = <Value extends object>(value: Value): Value => {
     const known = wrapped.get(value);
+    // SAFETY: the cache holds the proxy of this very value.
     if (known) return known as Value;
     const proxy = new Proxy(value, {
       get(object, key, receiver) {
@@ -57,7 +61,7 @@ export function observe<Target extends object>(target: Target, notify: () => voi
 }
 
 export function useRerender(): () => void {
-  return useReducer((count: number) => count + 1, 0)[1] as () => void;
+  return useReducer((count: number) => count + 1, 0)[1];
 }
 
 export function useTask() {
@@ -204,7 +208,7 @@ export function useComments(options: UseCommentsOptions): CommentsState {
       found: new Map(),
       serverUser: undefined,
       savedGuest: options.client ? undefined : readCommentsGuest(),
-      pageCan: undefined as CommentsPageCan | undefined,
+      pageCan: undefined,
     }, rerender);
     const keys = keysOf();
     let selection: CommentSelection = { id: null, thread: undefined };

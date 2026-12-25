@@ -93,6 +93,7 @@ export interface DropdownMenuProps {
 export function DropdownMenu({ items, className, trigger }: DropdownMenuProps) {
   return (
     <Menu>
+      // SAFETY: the part passes the props of its button, typed wider than a button.
       <MenuTrigger render={({ "data-slot": _slot, children: _children, ...props }) => trigger(props as ComponentProps<"button">)} />
       <MenuContent align="end" className={className} sideOffset={8}>
         {items.flatMap((group, index) => [
