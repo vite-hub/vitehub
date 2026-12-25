@@ -266,7 +266,7 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
             if (item && before !== undefined) viewport.scrollTop += offset(item, viewport) - before;
             else viewport.scrollTop = calculatePrependScrollTop(previousTop, previousHeight, viewport.scrollHeight);
             prependAnchor = item ? { id, offset: offset(item, viewport), scrollTop: viewport.scrollTop } : undefined;
-          } else if (first !== previousFirst) prependAnchor = undefined;
+          } else if (first !== previousFirst && !itemAnchored) prependAnchor = undefined;
           previousFirst = first;
           refresh();
         },
@@ -283,10 +283,12 @@ export function createMessageScrollerCore(host: MessageScrollerHost): MessageScr
           if (element) items.set(options.messageId(), element);
           if (options.scrollAnchor() && element) {
             itemAnchored = true;
-            prependAnchor = undefined;
             following = false;
             const viewport = view.viewport;
-            if (viewport) viewport.scrollTop += element.getBoundingClientRect().top - viewport.getBoundingClientRect().top - host.previousItemPeek();
+            if (viewport) {
+              viewport.scrollTop += offset(element, viewport) - host.previousItemPeek();
+              prependAnchor = { id: options.messageId(), offset: offset(element, viewport), scrollTop: viewport.scrollTop };
+            } else prependAnchor = undefined;
           }
           return () => {
             items.delete(options.messageId());
