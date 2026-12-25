@@ -47,7 +47,7 @@ Create the two pages that Stripe and the local pay page redirect to after paymen
 ```ts [server/routes/thanks.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
 
-export default defineEventHandler(() => 'Payment received.')
+export default defineEventHandler(() => 'Thank you for your order.')
 ```
 
 ```ts [server/routes/cart.get.ts]
@@ -103,7 +103,7 @@ Without `STRIPE_SECRET_KEY`, the dev server answers with a local pay page:
 { "url": "http://localhost:3000/_vitehub/payments/local/cs_local_…?success=http%3A%2F%2Flocalhost%3A3000%2Fthanks&cancel=http%3A%2F%2Flocalhost%3A3000%2Fcart", "session": "cs_local_…" }
 ```
 
-Open `url` in your browser and press **Pay** (ViteHub builds the local URL from the origin of `successUrl`). ViteHub runs `onPaid`, logs `paid order-… 1990 eur` in the server terminal, and redirects to `http://localhost:3000/thanks` (`Payment received.`).
+Open `url` in your browser and press **Pay** (ViteHub builds the local URL from the origin of `successUrl`). ViteHub runs `onPaid`, logs `paid order-… 1990 eur` in the server terminal, and redirects to `http://localhost:3000/thanks` (`Thank you for your order.`).
 
 ::
 
