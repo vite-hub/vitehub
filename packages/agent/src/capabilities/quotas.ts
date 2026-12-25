@@ -1,7 +1,7 @@
 import { capabilityQuotaSymbol, defineCapability } from "../capability-runtime.ts"
 import type { SettleAgentQuota } from "../capability-runtime.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
-import type { AgentCapabilityDefinition, AgentCapabilityRuntimeContext, AgentInvoker, AgentUsage, MaybePromise } from "../types.ts"
+import type { AgentCapabilityDefinition, AgentCapabilityRuntimeContext, AgentInvoker, AgentUsageRecord, MaybePromise } from "../types.ts"
 
 type TokenMeter = { meter: string, reserve: number }
 
@@ -18,12 +18,27 @@ function defaultSubject(invoker: AgentInvoker) {
   if (invoker.kind !== "anonymous" && invoker.kind !== "chat") return invoker.id
 }
 
-function tokenCount(usage: AgentUsage | undefined, reserve: number) {
-  if (usage?.totalTokens !== undefined) return usage.totalTokens
-  const { inputTokens, outputTokens } = usage ?? {}
-  if (inputTokens === undefined && outputTokens === undefined) return
-  if (inputTokens !== undefined && outputTokens !== undefined) return inputTokens + outputTokens
-  return Math.max(reserve, inputTokens ?? 0, outputTokens ?? 0)
+function tokenCount(record: AgentUsageRecord | undefined, reserve: number) {
+  let total = 0
+  let reported = false
+  let complete = true
+  function add(call: AgentUsageRecord) {
+    const { totalTokens, inputTokens, outputTokens } = call.usage ?? {}
+    if (totalTokens !== undefined || (inputTokens !== undefined && outputTokens !== undefined)) {
+      total += totalTokens ?? ((inputTokens ?? 0) + (outputTokens ?? 0))
+      reported = true
+    }
+    else if (call.calls?.length) {
+      call.calls.forEach(add)
+    }
+    else {
+      complete = false
+      reported ||= inputTokens !== undefined || outputTokens !== undefined
+      total += inputTokens ?? outputTokens ?? 0
+    }
+  }
+  if (record) add(record)
+  if (reported) return complete ? total : Math.max(reserve, total)
 }
 
 export function quotas({ runs, tokens, subject }: QuotasOptions): AgentCapabilityDefinition {

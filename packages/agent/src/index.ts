@@ -2625,7 +2625,6 @@ async function executeAgentInvocationWithCapacityLease<
   catch (error) {
     return await lifecycle.fail({ error, status: "error" }, error, executionFailureMessage)
   }
-
   let reminderTranscript: Message[] | undefined
   if (invocation.finishDeliveryReminderProviders.length) {
     try {
@@ -2633,8 +2632,8 @@ async function executeAgentInvocationWithCapacityLease<
         while (isSettledAgentResult(result)) {
           const reminder = provider.next(invocation.context)
           if (!reminder) break
+          invocation.pendingReminderUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(result)
           invocation.input.abortSignal?.throwIfAborted()
-          const previousUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(result)
           const previousText = finalTextFromAgentOutput(result)?.trim() || undefined
           reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
           await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
@@ -2668,7 +2667,8 @@ async function executeAgentInvocationWithCapacityLease<
             if (options.kind === "run" && !options.renderOutput) reminderContext.nativeStructuredOutput = false
             result = await runInAgentInvocationScope(agentInvocationScope(invocation), () => adapter!.generate(reminderContext as never))
           }
-          if (!hasRecordedDriverUsage(invocation.context) && isSettledAgentResult(result)) result = await includeReminderUsage(previousUsage, result)
+          if (!hasRecordedDriverUsage(invocation.context) && isSettledAgentResult(result)) result = await includeReminderUsage(invocation.pendingReminderUsage, result)
+          invocation.pendingReminderUsage = undefined
         }
       }
     }
@@ -2676,7 +2676,6 @@ async function executeAgentInvocationWithCapacityLease<
       return await lifecycle.fail({ error, status: "error" }, error, executionFailureMessage)
     }
   }
-
   if (invocation.finishDeliveryReminderProviders.length) {
     invocation.deliveryReminderRunner = async (settledResult) => {
       let nextResult = settledResult
@@ -2688,8 +2687,8 @@ async function executeAgentInvocationWithCapacityLease<
           if (!reminder) break
           firstReminder = false
           reminderResultSettled = false
+          invocation.pendingReminderUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(nextResult)
           invocation.input.abortSignal?.throwIfAborted()
-          const previousUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(nextResult)
           const previousText = finalTextFromAgentOutput(nextResult)?.trim() || undefined
           reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
           await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
@@ -2721,7 +2720,8 @@ async function executeAgentInvocationWithCapacityLease<
             nextResult = settled.result
             reminderResultSettled = true
           }
-          if (!hasRecordedDriverUsage(invocation.context)) nextResult = await includeReminderUsage(previousUsage, nextResult)
+          if (!hasRecordedDriverUsage(invocation.context)) nextResult = await includeReminderUsage(invocation.pendingReminderUsage, nextResult)
+          invocation.pendingReminderUsage = undefined
         }
       }
       return nextResult
@@ -2837,6 +2837,7 @@ async function executeAgentInvocationWithCapacityLease<
       const shouldPreserveStreamResult = (hasTraceableStreamResult(rendered) || isUIMessageStreamResult(rendered))
         && !(options.renderOutput && invocation.output)
         && (options.holdCapacity === true
+          || invocation.settleQuota
           || (hasFinishConsumer(invocation)
             && rendered !== rawDriverResult
             && (rawDriverHasDeferredUsage || isUIMessageStreamResult(rendered)))

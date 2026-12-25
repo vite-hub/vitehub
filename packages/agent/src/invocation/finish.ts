@@ -95,12 +95,10 @@ export async function finishStreamAgentInvocation<
     return
   }
   const beforeReminder = result
-  if (context.deliveryReminderRunner) {
-    result = await context.deliveryReminderRunner(result)
-  }
   let finishResult: unknown
   let finishUsage: AgentUsageRecord | undefined
   try {
+    if (context.deliveryReminderRunner) result = await context.deliveryReminderRunner(result)
     const usageRecord = outcome.usageResolved && result === beforeReminder
       ? outcome.usage && await resolveAgentUsageRecord({ usageRecord: outcome.usage }, context.run)
       : await resolveFinishUsageRecord(context, result)
@@ -275,7 +273,9 @@ export async function finishAgentInvocation<
     try {
       const reported = usage ?? invocationUsageWithAuxiliaryCalls(context.context,
         outcome.usage ?? immediateAgentUsageRecord(outcome.result, context.run) ?? immediateAgentUsageRecord(error, context.run))
-      await settle(context.input.abortSignal?.aborted ? "cancelled" : status, reported?.usage)
+      const previous = context.pendingReminderUsage
+      const record = previous && reported ? { calls: [previous, reported] } : previous ?? reported
+      await settle(context.input.abortSignal?.aborted ? "cancelled" : status, record)
     }
     catch {
       console.warn("[vitehub] Could not settle the Agent quota. The hold will expire.")

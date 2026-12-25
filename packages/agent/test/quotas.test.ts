@@ -5,6 +5,7 @@ import { installQuotas } from "@vite-hub/quotas/runtime"
 import { drizzle } from "drizzle-orm/libsql"
 import { beforeEach, expect, it, vi } from "vitest"
 
+import { capabilityFinishDeliveryReminderSymbol } from "../src/capability-runtime.ts"
 import { quotas } from "../src/capabilities.ts"
 import { isAsyncIterable } from "../src/agent-output.ts"
 import { defineChatCapability } from "../src/chat-trigger.ts"
@@ -212,4 +213,44 @@ it("does not charge a completed Workflow again on redelivery", async () => {
   await runAgentWorkflowDefinition(agent, attempt, runAgentInline)
   expect(run).toHaveBeenCalledOnce()
   expect(await counts()).toEqual([1, 18])
+})
+
+it("releases the run when a stream inside a Driver result closes early", async () => {
+  async function* chunks() {
+    yield "first"
+    yield "second"
+  }
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ fullStream: chunks() }) } })
+  const result = await runAgentWithContext(agent, runtime, input)
+  if (!result || typeof result !== "object" || !("fullStream" in result) || !isAsyncIterable(result.fullStream)) throw new Error("Expected fullStream")
+  for await (const _chunk of result.fullStream) break
+  expect(await counts()).toEqual([0, 100])
+})
+
+it("counts each call when token formats differ", async () => {
+  const calls = [{ usage: { totalTokens: 150 } }, { usage: { inputTokens: 3, outputTokens: 2 } }]
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ text: "ok", usageRecord: { calls, usage: {} } }) } })
+  await runAgentWithContext(agent, runtime, input)
+  expect(await counts()).toEqual([1, 155])
+})
+
+it("counts the first turn when a delivery reminder fails", async () => {
+  const reminder = Object.assign(defineCapability({ id: "delivery" }), {
+    [capabilityFinishDeliveryReminderSymbol]: {
+      capabilityId: "delivery",
+      tool: "send",
+      next: () => ({ instruction: "Send the reply.", turn: 1, turns: 1 }),
+    },
+  })
+  let first = true
+  const agent = defineAgent({
+    capabilities: [quotas(limits), reminder],
+    driver: { run() {
+      if (!first) throw new Error("reminder failed")
+      first = false
+      return { text: "ok", usage: { totalTokens: 12 } }
+    } },
+  })
+  await expect(runAgentWithContext(agent, runtime, input)).rejects.toThrow("reminder failed")
+  expect(await counts()).toEqual([0, 12])
 })
