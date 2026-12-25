@@ -43,8 +43,11 @@ describe("Console section icon", () => {
     finally { app.unmount() }
   })
 
-  it("keeps a colored logo whose id mentions currentColor", () => {
-    const { app, root } = render(`data:image/svg+xml,${encodeURIComponent('<svg id="currentColor" fill="red"/>')}`)
+  it.each([
+    '<svg id="currentColor" fill="red"/>',
+    '<svg><style>/* fill: currentColor */ path { fill: red }</style><path/></svg>',
+  ])("keeps a colored logo with a non-paint mention of currentColor in %s", (svg) => {
+    const { app, root } = render(`data:image/svg+xml,${encodeURIComponent(svg)}`)
     try { expect(root.querySelector("img.vh-section-logo")).toBeTruthy() }
     finally { app.unmount() }
   })

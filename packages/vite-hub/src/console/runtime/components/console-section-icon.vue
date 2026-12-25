@@ -15,7 +15,7 @@ const mask = computed(() => logo.value && usesCurrentColor(logo.value) ? `url("$
 
 function usesCurrentColor(url: string) {
   try {
-    const svg = decodeURIComponent(url).replace(/<!--[\s\S]*?-->/g, "");
+    const svg = decodeURIComponent(url).replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\//g, "");
     return /(?:^|[\s;{"'])(?:fill|stroke|stop-color|flood-color|lighting-color)\s*(?:=\s*["']|:)\s*currentcolor\b/i.test(svg);
   } catch {
     return false;
