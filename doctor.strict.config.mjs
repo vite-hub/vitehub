@@ -33,6 +33,10 @@ export default {
     ...changedLines.overrides,
     portsCopyTheStylesAndImportsOfTheirVueItemForTheParityCheck,
     {
+      files: ["packages/vite-hub/src/agent/cloudflare/tracing.ts"],
+      rules: { "vitehub/prefer-vite-hub-imports": "off" },
+    },
+    {
       files: ["packages/*/src/**", "packages/*/test/**"],
       rules: { "vitehub/no-internal-imports": "off" },
     },
