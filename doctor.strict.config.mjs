@@ -12,6 +12,11 @@ const portsCopyTheStylesAndImportsOfTheirVueItemForTheParityCheck = {
   },
 };
 
+const facadesAreTheReExportsThatTheRuleTellsAppsToImport = {
+  files: ["packages/vite-hub/src/connections/azure.ts"],
+  rules: { "vitehub/prefer-vite-hub-imports": "off" },
+};
+
 const theUiPackageCannotImportViteHubBecauseViteHubDependsOnIt = {
   files: ["packages/ui/src/**", "packages/ui/registry/**"],
   rules: { "vitehub/prefer-vite-hub-imports": "off" },
@@ -37,6 +42,7 @@ export default {
   overrides: [
     ...changedLines.overrides,
     portsCopyTheStylesAndImportsOfTheirVueItemForTheParityCheck,
+    facadesAreTheReExportsThatTheRuleTellsAppsToImport,
     theUiPackageCannotImportViteHubBecauseViteHubDependsOnIt,
     {
       files: ["packages/*/src/**", "packages/*/test/**"],
