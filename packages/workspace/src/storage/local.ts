@@ -1282,9 +1282,25 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
-    const { cwd, matches } = createWorkspaceGlobMatcher(pattern, options)
-    const entries = await this.list(cwd, { recursive: true })
+    const { cwd, root, matches } = createWorkspaceGlobMatcher(pattern, options)
+    if (!await this.#walkReachesExactFolder(cwd, root)) return []
+    const entries = await this.list(root, { recursive: true })
     return entries.filter(entry => entry.type === "file" && matches(entry.path))
+  }
+
+  async #walkReachesExactFolder(from: string, to: string): Promise<boolean> {
+    if (to === from) return true
+    await this.#assertPathComponents(from)
+    let current = resolveInside(this.root, from)
+    for (const name of to.slice(from ? from.length + 1 : 0).split("/")) {
+      const dirents = await readdir(current, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") return []
+        throw error
+      })
+      if (!dirents.some(dirent => dirent.name === name && dirent.isDirectory())) return false
+      current = join(current, name)
+    }
+    return true
   }
 
   async stat(path: string): Promise<WorkspaceStat | undefined> {
