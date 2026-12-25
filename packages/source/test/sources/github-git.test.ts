@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 import { gzipSync } from "node:zlib"
 
-import { describe, expect, it, onTestFinished } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest"
 
 import { tempRoot } from "../support/temp-root.ts"
 import { parseGitHubArchive } from "../../src/sources/github/archive.ts"
@@ -16,6 +16,16 @@ import { getGitSparsePatterns, loadGitArchiveFiles } from "../../src/sources/git
 import { createTarGz } from "./fixtures/github.ts"
 
 describe("@vite-hub/source GitHub git materialization", () => {
+  let fixture: Awaited<ReturnType<typeof createGitRemote>>
+
+  beforeAll(async () => {
+    fixture = await createGitRemote()
+  })
+
+  afterAll(async () => {
+    await rm(fixture.root, { force: true, recursive: true })
+  })
+
   it.each(["../secret.md", "/secret.md", "C:/secret.md", "./secret.md"])("rejects unsafe full archive path %s", (path) => {
     const files = parseGitHubArchive(createTarGz({ [path]: "secret\n", "archive-main/docs/guide.md": "safe\n" }, ""))
 
@@ -188,9 +198,7 @@ describe("@vite-hub/source GitHub git materialization", () => {
   })
 
   it("honors Git archive attributes without running ambient smudge filters", { timeout: 15_000 }, async () => {
-    const fixture = await createGitRemote()
     const marker = join(fixture.root, "smudge-ran")
-    onTestFinished(() => rm(fixture.root, { force: true, recursive: true }))
     const files = await loadGitArchiveFiles({
       env: {
         ...process.env,
@@ -216,8 +224,6 @@ describe("@vite-hub/source GitHub git materialization", () => {
   })
 
   it("treats selected Source paths beginning with a colon as literal Git paths", async () => {
-    const fixture = await createGitRemote()
-    onTestFinished(() => rm(fixture.root, { force: true, recursive: true }))
     const files = await loadGitArchiveFiles({
       keyForRepoPath: path => path,
       ref: "main",
@@ -233,8 +239,6 @@ describe("@vite-hub/source GitHub git materialization", () => {
   })
 
   it("falls back instead of returning a Git LFS pointer", async () => {
-    const fixture = await createGitRemote()
-    onTestFinished(() => rm(fixture.root, { force: true, recursive: true }))
     await expect(loadGitArchiveFiles({
       keyForRepoPath: path => path,
       ref: "main",

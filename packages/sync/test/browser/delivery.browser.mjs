@@ -1,25 +1,30 @@
 import assert from "node:assert/strict"
-import { test } from "node:test"
+import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { chromium } from "playwright-core"
 import { build } from "vite"
 
-async function fixture(t) {
+const shared = (async () => {
   const bundle = await build({
     configFile: false, logLevel: "silent",
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
     build: { write: false, lib: { entry: fileURLToPath(new URL("../../src/vue.ts", import.meta.url)), formats: ["iife"], name: "sync" } },
   })
   const [output] = Array.isArray(bundle) ? bundle : [bundle]
-  const browser = await chromium.launch()
-  t.after(() => browser.close())
+  return { browser: await chromium.launch(), output }
+})()
+
+after(async () => (await shared).browser.close())
+
+async function fixture() {
+  const { browser, output } = await shared
   const context = await browser.newContext()
   await context.route("https://example.test/**", route => route.fulfill({ contentType: "text/html", body: "<main></main>" }))
   return { context, output }
 }
 
-test("a second tab delivers a committed draft and never sends unsubmitted edits", async (t) => {
-  const { context, output } = await fixture(t)
+test("a second tab delivers a committed draft and never sends unsubmitted edits", async () => {
+  const { context, output } = await fixture()
   async function tab() {
     const page = await context.newPage()
     await page.goto("https://example.test/")
@@ -84,8 +89,8 @@ test("a second tab delivers a committed draft and never sends unsubmitted edits"
   assert.deepEqual(await reopened.evaluate(() => window.attempts), [retry, retry])
 })
 
-test("an account reopened offline resumes a paused operation only after reconnecting", async (t) => {
-  const { context, output } = await fixture(t)
+test("an account reopened offline resumes a paused operation only after reconnecting", async () => {
+  const { context, output } = await fixture()
   const page = await context.newPage()
   await page.goto("https://example.test/")
   await page.addScriptTag({ content: output.output[0].code })
