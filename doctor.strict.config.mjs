@@ -10,30 +10,26 @@ const portsCopyTheInlineStylesOfTheirVueItemForTheParityCheck = {
 export default {
   ...changedLines,
   extensions: [vitehub],
-  extends: [
-    "vite/strict",
-    "typescript/strict",
-    "mcp/strict",
-    "vue/strict",
-    "nitro/strict",
-    "h3/strict",
-    "nuxt/strict",
-    "design-system/recommended",
-  ],
+  extends: "strict",
   exclude: [
     "docs/**",
     "packages/codemods/examples/nuxt-safe-runtime-config/**",
     "packages/flags/examples/nuxt/**",
+    "packages/agent/frameworks/**",
+    "packages/ui/frameworks/**",
     "packages/docs/playground/**",
+    "playground/chatgpt/**",
     "playground/docs/**",
+    "playground/vite/**",
+    "scripts/console-weight/fixture/**",
     "templates/nuxt/**",
   ],
   overrides: [
     ...changedLines.overrides,
     portsCopyTheInlineStylesOfTheirVueItemForTheParityCheck,
     {
-      files: ["playground/_shared/**"],
-      extends: ["vitehub/recommended"],
+      files: ["packages/agent/examples/vite/server/**", "playground/content/server/**"],
+      rules: { "vitehub/definition-location": "off" },
     },
   ],
 };
