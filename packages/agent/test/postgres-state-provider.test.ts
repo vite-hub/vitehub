@@ -122,6 +122,7 @@ describe("Postgres Agent State on PGlite", () => {
 
   describeAgentStateBehavior({
     name: "PGlite",
+    explain: "EXPLAIN",
     fakeTimers: { toFake: ["Date"] },
     async create(tablePrefix = tablePrefixDefault): Promise<AgentStateFixture> {
       schema = schemaName()
@@ -177,6 +178,7 @@ describe.skipIf(!url)("Postgres Agent State on a Postgres server", () => {
 
   describeAgentStateBehavior({
     name: "Postgres",
+    explain: "EXPLAIN",
     fakeTimers: { toFake: ["Date"] },
     async create(tablePrefix = tablePrefixDefault): Promise<AgentStateFixture> {
       const schema = await freshSchema()

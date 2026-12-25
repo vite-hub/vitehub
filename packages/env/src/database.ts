@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import * as drizzle from "drizzle-orm";
 import * as v from "valibot";
 import type { SQL } from "drizzle-orm";
 import { envBridgeError } from "./bridge-error.ts";
@@ -6,6 +6,8 @@ import type { EnvAccessStore, EnvSecretMetadata, EnvSecretStore } from "./bridge
 import { ViteHubError } from "@vite-hub/runtime";
 import { importSealKey, sealedPayloadPattern, sealKeyId, sealWithKey, unsealWithKey } from "./seal.ts";
 import type { SealKey } from "./seal.ts";
+
+const sql = drizzle.sql;
 
 /** A Drizzle SQLite database: libSQL or D1. */
 export interface EnvDatabase {

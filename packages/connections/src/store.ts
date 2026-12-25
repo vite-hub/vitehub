@@ -1,7 +1,7 @@
 import { createEnvBridge } from "@vite-hub/env/bridge"
 import { createDatabaseEnvStore, envSqlRunner } from "@vite-hub/env/database"
 import type { EnvStoreRotation } from "@vite-hub/env/database"
-import { sql } from "drizzle-orm"
+import * as drizzle from "drizzle-orm"
 import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -10,6 +10,8 @@ import { resolveActivityRetention, type ResolvedActivityRetention } from "./inte
 import type { EnvAccessStore, EnvBridge, EnvSecretStore } from "@vite-hub/env/bridge"
 import type { EnvStoreDatabase } from "@vite-hub/env/database"
 import type { ConnectionActivityRetention, ConnectionApproval, ConnectionApprovalPage, ConnectionApprovalStatus } from "./types.ts"
+
+const sql = drizzle.sql
 
 export interface ConnectionState {
   chatgpt?: { clientId: string, expiresAt?: number }

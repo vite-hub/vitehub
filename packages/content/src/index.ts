@@ -55,7 +55,7 @@ import { contentLabel, contentMarkdownCopy, contentMarkdownCopyExists, contentMa
 import { contentPageCharacters, contentPageKey, contentPagePath, contentPagesLimit, contentPageSummary, registerContentPageCatalog } from "./mcp.ts"
 import { contentSearchSections } from "./search-sections.ts"
 import { contentRssChannel, contentRssItems, contentRssLimit, renderContentRss } from "./rss.ts"
-import { contentLlmsFile } from "./llms.ts"
+import { contentLlmsFile, createLlmsFullCache } from "./llms.ts"
 import { contentReadDenied, contentReadGated, contentReadResponse } from "./read-gate.ts"
 import { contentRouteLogger, withContentRouteErrors } from "./route-errors.ts"
 import type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
@@ -957,8 +957,7 @@ export function defineContent<
     }
     const documents = scoped().documents
     if (!documents) return null
-    const collection = documents.collection(page.collection)
-    const document = await collection.get(page.id, { ref: "published", ...(page.locale === undefined ? {} : { locale: page.locale }) })
+    const document = await documents.published(page.collection, page.id, page.locale)
     if (!document) return null
     return await documentCopy({
       collection: page.collection,
@@ -986,6 +985,20 @@ export function defineContent<
     if (page === undefined || !routedSources.length) return
     const key = contentPageKey(page)
     return (await contentRoutedPages([], site, routedSources, { all: true })).find(candidate => candidate.markdown && contentPageKey(contentPagePath(candidate.loc, site)) === key)
+  }
+  const llmsFull = createLlmsFullCache()
+  /**
+   * What the text of `llms-full.txt` is made from: the tenant, the site, the locale, the published revision of the
+   * collections, and the head commit of each routed Source. Undefined when the text has no such name: a Source without
+   * commits is read as it is, and a `markdown` function of the app can render anything, such as text for one reader.
+   */
+  async function llmsFullState(site: string | undefined, locale: string | undefined): Promise<string | undefined> {
+    if (collectionEntries.some(([, definition]) => definition.markdown) || routedSources.some(source => source.markdown || !sourceCommits.has(source.name))) return
+    const documents = scoped().documents
+    const commits = await Promise.all(routedSources.map(async source => (await sourceCommits.get(source.name)?.revision())?.id))
+    if (commits.includes(undefined)) return
+    const translated = locale !== undefined && documents !== undefined && [...documents.collections.values()].some(collection => (collection.locales?.indexOf(locale) ?? 0) > 0)
+    return JSON.stringify([tenantRequests.require(), site ?? null, translated ? locale : null, await documents?.head("published") ?? null, ...commits])
   }
   /** Compute the page dates of a `github()` Source at its new head, so no feed or sitemap request waits for them. */
   async function warmDates(name: string): Promise<void> {
@@ -1082,7 +1095,7 @@ export function defineContent<
       })) return true
       return await sourceCopyPage(path, configuredSite) !== undefined
     },
-    llms: async (llmsOptions: ContentLlmsOptions = {}) => {
+    llms: async (llmsOptions: ContentLlmsOptions = {}) => await llmsFull(llmsOptions.file !== "llms-full.txt" ? undefined : () => llmsFullState(siteFor(llmsOptions), llmsOptions.locale), async () => {
       const llms = seo?.llms
       const site = siteFor(llmsOptions)
       const documents = scoped().documents
@@ -1095,7 +1108,7 @@ export function defineContent<
         return { ...page, path: contentPagePath(page.loc, site), section: label(page), ...locale === undefined ? {} : { translation: locale } }
       })
       return await contentLlmsFile(pages, page => pageMarkdown(page, site), typeof llms === "object" ? llms : {}, site, llmsOptions.file ?? "llms.txt", markdownPrefix(seo), llmsOptions.locale)
-    },
+    }),
     robots: (sitemapOptions?: ContentSitemapOptions) => {
       const robots = seo?.robots
       return renderContentRobots({

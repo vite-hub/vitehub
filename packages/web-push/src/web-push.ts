@@ -25,9 +25,7 @@ const enc = new TextEncoder()
 type Bytes = Uint8Array<ArrayBuffer>
 
 export function toBase64Url(bytes: Uint8Array) {
-  let binary = ""
-  for (const b of bytes) binary += String.fromCharCode(b)
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
 }
 
 export function fromBase64Url(text: string): Bytes {
@@ -45,38 +43,52 @@ function concat(...parts: Bytes[]): Bytes {
   return out
 }
 
-async function hmac(key: Bytes, data: Bytes) {
-  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
-  return new Uint8Array(await crypto.subtle.sign("HMAC", k, data))
+function importSecret(secret: Bytes) {
+  return crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveBits"])
 }
 
-async function generateKeyPair(name: "ECDH" | "ECDSA", usages: KeyUsage[]): Promise<CryptoKeyPair> {
-  // SAFETY: Web Crypto returns a single key for symmetric algorithms only, and both names are elliptic-curve algorithms.
-  return await crypto.subtle.generateKey({ name, namedCurve: "P-256" }, true, usages) as CryptoKeyPair
+async function hkdf(key: CryptoKey, salt: Bytes, info: Bytes, length: number) {
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, key, length * 8))
+}
+
+function importUserAgentKey(raw: Bytes) {
+  return crypto.subtle.importKey("raw", raw, { name: "ECDH", namedCurve: "P-256" }, false, [])
 }
 
 /** A new VAPID key pair. */
 export async function generateVapidKeys() {
-  const pair = await generateKeyPair("ECDSA", ["sign", "verify"])
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])
   const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey)
   const raw = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))
   return { publicKey: toBase64Url(raw), privateKey: jwk.d! }
 }
 
-/** The `Authorization` header that proves this server sent the push: a 12-hour ES256 JWT for the endpoint's origin. */
-export async function vapidAuthorization(endpoint: string, vapid: VapidKeys, now = Date.now()) {
-  const raw = fromBase64Url(vapid.publicKey)
+/** Gives the `Authorization` header that proves this server sent the push: a 12-hour ES256 JWT for the endpoint's origin. */
+export type VapidSigner = (endpoint: string) => Promise<string>
+
+/** Imports the key once and signs one JWT for each push service. Make a new signer for each send. */
+export async function createVapidSigner({ privateKey, publicKey, subject }: VapidKeys): Promise<VapidSigner> {
+  const raw = fromBase64Url(publicKey)
   const key = await crypto.subtle.importKey(
     "jwk",
-    { kty: "EC", crv: "P-256", d: vapid.privateKey, x: toBase64Url(raw.slice(1, 33)), y: toBase64Url(raw.slice(33, 65)), ext: true },
+    { kty: "EC", crv: "P-256", d: privateKey, x: toBase64Url(raw.slice(1, 33)), y: toBase64Url(raw.slice(33, 65)), ext: true },
     { name: "ECDSA", namedCurve: "P-256" },
     false,
     ["sign"],
   )
   const part = (value: object) => toBase64Url(enc.encode(JSON.stringify(value)))
-  const unsigned = `${part({ typ: "JWT", alg: "ES256" })}.${part({ aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + 12 * 3600, sub: vapid.subject })}`
-  const signature = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(unsigned)))
-  return `vapid t=${unsigned}.${toBase64Url(signature)}, k=${vapid.publicKey}`
+  const sign = async (origin: string) => {
+    const unsigned = `${part({ typ: "JWT", alg: "ES256" })}.${part({ aud: origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: subject })}`
+    const signature = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(unsigned)))
+    return `vapid t=${unsigned}.${toBase64Url(signature)}, k=${publicKey}`
+  }
+  const signed = new Map<string, Promise<string>>()
+  return (endpoint) => {
+    const { origin } = new URL(endpoint)
+    const authorization = signed.get(origin) ?? sign(origin)
+    signed.set(origin, authorization)
+    return authorization
+  }
 }
 
 /**
@@ -86,9 +98,9 @@ export async function vapidAuthorization(endpoint: string, vapid: VapidKeys, now
 export async function encryptPayload(subscription: Pick<PushSubscriptionKeys, "p256dh" | "auth">, payload: Bytes, fixed?: { keys: CryptoKeyPair, salt: Bytes }) {
   const uaPublic = fromBase64Url(subscription.p256dh)
   const authSecret = fromBase64Url(subscription.auth)
-  const local = fixed?.keys ?? await generateKeyPair("ECDH", ["deriveBits"])
+  const local = fixed?.keys ?? await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])
   const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", local.publicKey))
-  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, [])
+  const uaKey = await importUserAgentKey(uaPublic)
   const ecdhSecret = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, local.privateKey, 256))
   const salt = fixed?.salt ?? crypto.getRandomValues(new Uint8Array(16))
   const { cek, nonce } = await contentKeys({ ecdhSecret, authSecret, uaPublic, asPublic, salt })
@@ -101,22 +113,24 @@ export async function encryptPayload(subscription: Pick<PushSubscriptionKeys, "p
 
 /** The content key and nonce of RFC 8291 section 3.4. Exported so tests can decrypt what `encryptPayload` wrote. */
 export async function contentKeys(input: { ecdhSecret: Bytes, authSecret: Bytes, uaPublic: Bytes, asPublic: Bytes, salt: Bytes }) {
-  const prkKey = await hmac(input.authSecret, input.ecdhSecret)
-  const ikm = await hmac(prkKey, concat(enc.encode("WebPush: info\0"), input.uaPublic, input.asPublic, new Uint8Array([1])))
-  const prk = await hmac(input.salt, ikm)
-  const cek = (await hmac(prk, enc.encode("Content-Encoding: aes128gcm\0\x01"))).slice(0, 16)
-  const nonce = (await hmac(prk, enc.encode("Content-Encoding: nonce\0\x01"))).slice(0, 12)
+  const secret = await hkdf(await importSecret(input.ecdhSecret), input.authSecret, concat(enc.encode("WebPush: info\0"), input.uaPublic, input.asPublic), 32)
+  const key = await importSecret(secret)
+  const cek = await hkdf(key, input.salt, enc.encode("Content-Encoding: aes128gcm\0"), 16)
+  const nonce = await hkdf(key, input.salt, enc.encode("Content-Encoding: nonce\0"), 12)
   return { cek, nonce }
 }
 
-const pushServices = /^(?:fcm\.googleapis\.com|jmt17\.google\.com|(?:.+\.)?push\.services\.mozilla\.com|(?:.+\.)?push\.apple\.com|.+\.notify\.windows\.com)$/
+const pushEndpoint = /^https:\/\/(?:fcm\.googleapis\.com|jmt17\.google\.com|(?:[^/@]+\.)?push\.services\.mozilla\.com|(?:[^/@]+\.)?push\.apple\.com|[^/@]+\.notify\.windows\.com)\/[^#]*$/
 
-/** Whether the subscription has valid keys and an endpoint on the push service of a browser. */
-export function isPushSubscription({ endpoint, p256dh, auth }: PushSubscriptionKeys): boolean {
+/**
+ * Whether the subscription has valid keys and an endpoint on the push service of a browser. Browsers and push services
+ * give the endpoint as a serialized URL, so any other spelling is refused: it would save one device as several rows.
+ */
+export async function isPushSubscription({ endpoint, p256dh, auth }: PushSubscriptionKeys): Promise<boolean> {
   try {
-    const { protocol, hostname, port, username } = new URL(endpoint)
     const key = fromBase64Url(p256dh)
-    return protocol === "https:" && !port && !username && endpoint.length <= 1000 && pushServices.test(hostname)
+    await importUserAgentKey(key)
+    return pushEndpoint.test(endpoint) && new URL(endpoint).href === endpoint && endpoint.length <= 1000
       && key.length === 65 && key[0] === 4 && fromBase64Url(auth).length === 16
   }
   catch {
@@ -131,12 +145,12 @@ export const maxPayloadBytes = 4096 - 86 - 17
  * Sends one push. The push service answers 201 when it took the message, and 404 or 410 when the subscription is gone,
  * which the caller should delete.
  */
-export async function sendWebPush(subscription: PushSubscriptionKeys, payload: Bytes, vapid: VapidKeys, ttlSeconds: number): Promise<Response> {
+export async function sendWebPush(subscription: PushSubscriptionKeys, payload: Bytes, authorize: VapidSigner, ttlSeconds: number): Promise<Response> {
   const body = await encryptPayload(subscription, payload)
   return fetch(subscription.endpoint, {
     method: "POST",
     headers: {
-      "authorization": await vapidAuthorization(subscription.endpoint, vapid),
+      "authorization": await authorize(subscription.endpoint),
       "content-encoding": "aes128gcm",
       "content-type": "application/octet-stream",
       "ttl": String(ttlSeconds),
