@@ -395,37 +395,70 @@ jobs:
   # Without a timeout a hung shard holds main's ci concurrency group for GitHub's 6-hour default, and
   # every later main run waits behind it: on 2026-10-20 "package tests (agent 3/3)" hung three
   # times with no Vitest output. 30 minutes is about 2.5 times the slowest healthy shard.
-  # Package tests were one 22-minute job. Workflow's playground builds take
-  # about 4 minutes and set the floor. Presets, Auth, Schedule, and the docs
-  # package's Nuxt builds run in the shorter shards, so "other packages" is
-  # not the slowest job. The last
-  # shard excludes the named packages, so a new package always runs
-  # somewhere. A pull request tests only the packages it changes and their
-  # dependents. A shard without one passes after checkout and does not
-  # install dependencies.
+  # Each shard checks out, installs and builds in about two minutes, so a
+  # shard groups packages until their tests take about four. Agent, Database,
+  # Workflow and vite-hub take longer than that alone, so test-args splits
+  # their files: Vitest divides Agent and Database, and the slowest file of
+  # Workflow and of vite-hub has a shard. The third vite-hub shard excludes
+  # projects by name, and the last shard excludes packages by name, so a new
+  # project or package always runs somewhere. A pull request tests only the
+  # packages it changes and their dependents. A shard without one passes
+  # after checkout and does not install dependencies.
   package-tests:
     name: package tests (${{ matrix.shard.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       NODE_OPTIONS: ${{ matrix.shard.node-options }}
+      TEST_ARGS: ${{ matrix.shard.test-args }}
     strategy:
       fail-fast: false
       matrix:
         shard:
-          - name: agent
+          - name: agent 1/2
             args: --packages @vite-hub/agent
+            test-args: "--shard=1/2"
+          - name: agent 2/2
+            args: --packages @vite-hub/agent
+            test-args: "--shard=2/2"
           - name: vite-hub
             args: --packages vite-hub
             node-options: --max-old-space-size=6144
-          - name: workspace and presets
-            args: --packages @vite-hub/workspace,@vite-hub/presets
-          - name: content, workflow, and docs
-            args: --packages @vite-hub/content,@vite-hub/workflow,@vite-hub/docs
-          - name: storage, delivery, and auth
-            args: --packages @vite-hub/blob,@vite-hub/sandbox,@vite-hub/database,@vite-hub/email,@vite-hub/kv,@vite-hub/markdown-template,@vite-hub/queue,@vite-hub/auth,@vite-hub/schedule
+            test-args: "--project=vite-hub"
+          - name: vite-hub large memory
+            args: --packages vite-hub
+            node-options: --max-old-space-size=6144
+            test-args: "--project=large-memory"
+          - name: vite-hub migration order
+            args: --packages vite-hub
+            node-options: --max-old-space-size=6144
+            test-args: "--project=!vite-hub --project=!large-memory"
+          - name: database 1/2
+            args: --packages @vite-hub/database
+            test-args: "--shard=1/2"
+          - name: database 2/2
+            args: --packages @vite-hub/database
+            test-args: "--shard=2/2"
+          - name: workflow output
+            args: --packages @vite-hub/workflow
+            test-args: "test/vite-output.test.ts"
+          - name: workflow
+            args: --packages @vite-hub/workflow
+            test-args: "--exclude test/vite-output.test.ts"
+          - name: workspace
+            args: --packages @vite-hub/workspace
+          - name: presets and content
+            args: --packages @vite-hub/presets,@vite-hub/content
+          - name: storage and delivery
+            args: --packages @vite-hub/blob,@vite-hub/sandbox,@vite-hub/email,@vite-hub/kv,@vite-hub/markdown-template,@vite-hub/queue
+          - name: auth and schedule
+            args: --packages @vite-hub/auth,@vite-hub/schedule,@vite-hub/channels,@vite-hub/sync
+          - name: internal and browser
+            args: --packages @vite-hub/internal,@vite-hub/browser,@vite-hub/comments
+          - name: docs, ui, and cli
+            args: --packages @vite-hub/docs,@vite-hub/ui,@vite-hub/cli
           - name: other packages
-            args: --exclude @vite-hub/agent,vite-hub,@vite-hub/workspace,@vite-hub/presets,@vite-hub/content,@vite-hub/workflow,@vite-hub/docs,@vite-hub/blob,@vite-hub/sandbox,@vite-hub/database,@vite-hub/email,@vite-hub/kv,@vite-hub/markdown-template,@vite-hub/queue,@vite-hub/auth,@vite-hub/schedule
+            args: --exclude @vite-hub/agent,vite-hub,@vite-hub/database,@vite-hub/workflow,@vite-hub/workspace,@vite-hub/presets,@vite-hub/content,@vite-hub/blob,@vite-hub/sandbox,@vite-hub/email,@vite-hub/kv,@vite-hub/markdown-template,@vite-hub/queue,@vite-hub/auth,@vite-hub/schedule,@vite-hub/channels,@vite-hub/sync,@vite-hub/internal,@vite-hub/browser,@vite-hub/comments,@vite-hub/docs,@vite-hub/ui,@vite-hub/cli
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -447,10 +480,10 @@ jobs:
       - if: ${{ env.FULL_SUITE == 'true' || steps.changed.outputs.packages != '' }}
         uses: ./.github/actions/setup-deno
       - if: ${{ env.FULL_SUITE == 'true' }}
-        run: node test/run-package-task.mjs test --cache ${{ matrix.shard.args }}
+        run: node test/run-package-task.mjs test --cache ${{ matrix.shard.args }} ${TEST_ARGS:+--test-args "$TEST_ARGS"}
       - name: Test changed packages
         if: ${{ steps.changed.outputs.packages != '' }}
-        run: node test/run-package-task.mjs test --cache --packages "$PACKAGES"
+        run: node test/run-package-task.mjs test --cache --packages "$PACKAGES" ${TEST_ARGS:+--test-args "$TEST_ARGS"}
         env:
           PACKAGES: ${{ steps.changed.outputs.packages }}
 
