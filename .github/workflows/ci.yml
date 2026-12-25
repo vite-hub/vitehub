@@ -394,7 +394,7 @@ jobs:
 
   # Without a timeout a hung shard holds main's ci concurrency group for GitHub's 6-hour default, and
   # every later main run waits behind it: on 2026-10-20 "package tests (agent 3/3)" hung three
-  # times with no Vitest output. 30 minutes is about 2.5 times the slowest healthy shard.
+  # times with no Vitest output. 30 minutes is about 4 times the slowest healthy shard.
   # Each shard checks out, installs and builds in about two minutes, so a
   # shard groups packages until their tests take about four. Agent, Database,
   # Workflow and vite-hub take longer than that alone, so test-args splits
