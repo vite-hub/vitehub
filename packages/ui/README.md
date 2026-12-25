@@ -509,6 +509,7 @@ cd packages/ui/frameworks
 corepack pnpm install --frozen-lockfile
 corepack pnpm test button     # parity of one example, client and SSR
 corepack pnpm test            # every ported example and the self-test
+corepack pnpm test --shard 1/4  # one of the four parts that CI runs
 corepack pnpm run typecheck   # tsc for React, svelte-check for Svelte
 ```
 

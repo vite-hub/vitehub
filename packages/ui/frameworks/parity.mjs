@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { isDeepStrictEqual } from "node:util"
+import { isDeepStrictEqual, parseArgs } from "node:util"
 import { svelte } from "@sveltejs/vite-plugin-svelte"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
@@ -27,11 +27,13 @@ const serverRendered = {
 }
 
 const ported = generate()
-const named = process.argv.slice(2)
+const { positionals: named, values: { shard } } = parseArgs({ allowPositionals: true, options: { shard: { type: "string", default: "1/1" } } })
+const [shardIndex, shardCount] = shard.split("/").map(Number)
+assert.ok(shardIndex >= 1 && shardIndex <= shardCount, `--shard must look like 1/4, not ${shard}.`)
 const known = [...new Set(Object.values(ported).flat())].sort()
 const unknown = named.filter(name => !known.includes(name))
 assert.ok(!unknown.length, `No port has the example ${unknown.join(", ")}. The ported examples are: ${known.join(", ")}.`)
-const examples = named.length ? named : known
+const examples = (named.length ? named : known).filter((_, index) => index % shardCount === shardIndex - 1)
 
 const vueCompiler = await import(createRequire(new URL("../package.json", import.meta.url)).resolve("vue/compiler-sfc"))
 const server = await createServer({
@@ -334,7 +336,8 @@ test("the server renders without loading the whole Lucide icon set", () => {
 
 if (!named.length) {
   test("each allowed difference still happens", () => {
-    const stale = allowed.filter(entry => !used.has(entry))
+    const ranEvery = entry => shardCount === 1 || (entry.example && [entry.example].flat().every(example => examples.includes(example)))
+    const stale = allowed.filter(entry => ranEvery(entry) && !used.has(entry))
     assert.ok(!stale.length, `These allowed differences no longer happen. Remove them:\n${JSON.stringify(stale, null, 2)}`)
   })
 
