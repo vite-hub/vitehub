@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { onShutdown } from "@vite-hub/runtime/internal/shutdown"
 
 import { describeOpenWorkflowStorage, detachOpenWorkflowRuntimes, getOpenWorkflowRuntime, registerOpenWorkflowDefinition, setOpenWorkflowDatabaseUrl, setOpenWorkflowImporter } from "./openworkflow.ts"
@@ -59,41 +60,73 @@ async function prepareOpenWorkflowWorker(options: CreateOpenWorkflowWorkerOption
 function newOpenWorkflowWorker({ concurrency, runtime }: Awaited<ReturnType<typeof prepareOpenWorkflowWorker>>): OpenWorkflowWorker {
   const source = runtime.client.newWorker({ concurrency })
   const worker: OpenWorkflowWorker = Object.create(source)
-  let started = false
+  let wake: (() => void) | undefined
+  let stopping: Promise<void> | undefined
   let wakeQueued = false
   let lastTick: Promise<unknown> = Promise.resolve()
 
-  const wake = (): void => {
-    if (!started || wakeQueued) return
+  const claims: Promise<unknown>[] = []
+  const claimKey = "claimAndProcessWorkflowRunInBackground"
+  const claim: unknown = Reflect.get(source, claimKey)
+  if (typeof claim === "function") {
+    Object.defineProperty(worker, claimKey, {
+      value(workerId: string) {
+        const pending: Promise<unknown> = Reflect.apply(claim, worker, [workerId])
+        claims.push(pending)
+        return pending
+      },
+    })
+  }
+
+  async function tick(): Promise<number> {
+    try {
+      return await source.tick.call(worker)
+    }
+    catch (error) {
+      await Promise.allSettled(claims)
+      throw error
+    }
+    finally {
+      claims.length = 0
+    }
+  }
+
+  function queueWake(): void {
+    if (!wake || wakeQueued) return
     wakeQueued = true
     lastTick = lastTick.then(() => {
       wakeQueued = false
-      return started ? source.tick.call(worker) : 0
+      return wake ? tick() : 0
     }).catch(() => {})
   }
 
   worker.tick = () => {
-    const claimed = lastTick.then(() => source.tick.call(worker))
+    const claimed = lastTick.then(() => stopping ? 0 : tick())
     lastTick = claimed.catch(() => {})
     return claimed
   }
   worker.start = async () => {
-    started = true
+    if (stopping) await stopping
+    wake ??= AsyncLocalStorage.bind(queueWake)
     runtime.wakeWorkers.add(wake)
     try {
       await source.start.call(worker)
     }
     catch (error) {
-      started = false
-      runtime.wakeWorkers.delete(wake)
+      unregisterWake()
       throw error
     }
   }
-  worker.stop = async () => {
-    started = false
-    runtime.wakeWorkers.delete(wake)
-    await lastTick
-    await source.stop.call(worker)
+  function unregisterWake(): void {
+    if (wake) runtime.wakeWorkers.delete(wake)
+    wake = undefined
+  }
+  worker.stop = () => {
+    unregisterWake()
+    stopping ??= lastTick.then(() => source.stop.call(worker)).finally(() => {
+      stopping = undefined
+    })
+    return stopping
   }
 
   const active: unknown = Reflect.get(source, "activeExecutions")
@@ -101,7 +134,7 @@ function newOpenWorkflowWorker({ concurrency, runtime }: Awaited<ReturnType<type
     const free = active.delete.bind(active)
     active.delete = (execution) => {
       const freed = free(execution)
-      wake()
+      wake?.()
       return freed
     }
   }

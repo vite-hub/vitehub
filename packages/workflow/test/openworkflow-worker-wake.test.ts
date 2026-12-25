@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { Worker } from "openworkflow"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
@@ -94,15 +95,25 @@ async function countClaims(): Promise<() => number> {
 it("claims a started run without waiting for the poll", async () => {
   const ticks = freezeWorkerLoop()
   const worker = await createOpenWorkflowWorker()
-  await worker.start()
+  const scope = new AsyncLocalStorage<string>()
+  const contexts: Array<string | undefined> = []
+  const { backend } = await getOpenWorkflowRuntime(config)
+  const claim = backend.claimWorkflowRun.bind(backend)
+  vi.spyOn(backend, "claimWorkflowRun").mockImplementation((params) => {
+    contexts.push(scope.getStore())
+    return claim(params)
+  })
+  await scope.run("worker", () => worker.start())
   await settle()
   expect(ticks()).toBe(1)
+  contexts.length = 0
 
-  await unwrap(useWorkflow("held").start({}, { id: "first" }))
+  await scope.run("request", () => unwrap(useWorkflow("held").start({}, { id: "first" })))
   await settle()
 
   expect(bodies.get("first")).toBe(1)
   expect(ticks()).toBe(2)
+  expect(contexts).toEqual(["worker", "worker"])
   finish.shift()?.()
   await stopWorker(worker)
 })
@@ -164,6 +175,29 @@ it("does not let two ticks at once fill the same slots", async () => {
   await stopWorker(worker)
 })
 
+it("waits for sibling claims when one slot fails", async () => {
+  const worker = await createOpenWorkflowWorker()
+  const { backend } = await getOpenWorkflowRuntime(config)
+  const held = Promise.withResolvers<void>()
+  const failure = new Error("claim failed")
+  const claim = vi.spyOn(backend, "claimWorkflowRun")
+    .mockRejectedValueOnce(failure)
+    .mockImplementationOnce(async () => {
+      await held.promise
+      return null
+    })
+
+  const first = expect(worker.tick()).rejects.toBe(failure)
+  const next = worker.tick()
+  await settle()
+  expect(claim).toHaveBeenCalledTimes(2)
+  held.resolve()
+  await first
+  expect(await next).toBe(0)
+  expect(claim).toHaveBeenCalledTimes(4)
+  await stopWorker(worker)
+})
+
 it("waits in stop() for a run that a wake is still claiming", async () => {
   freezeWorkerLoop()
   const worker = await createOpenWorkflowWorker()
@@ -180,9 +214,12 @@ it("waits in stop() for a run that a wake is still claiming", async () => {
   await unwrap(useWorkflow("held").start({}, { id: "late" }))
   await settle()
 
+  const queuedPoll = worker.tick()
   let stopped = false
   const stopping = stopWorker(worker).then(() => { stopped = true })
   release()
+  await queuedPoll
+  expect(backend.claimWorkflowRun).toHaveBeenCalledTimes(2)
   await settle()
   expect(bodies.get("late")).toBe(1)
   expect(stopped).toBe(false)
