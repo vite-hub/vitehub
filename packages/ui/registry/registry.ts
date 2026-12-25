@@ -93,7 +93,7 @@ const installedImports: Record<string, string> = {
   "src/motion/spring.ts": "./frame.ts",
 };
 
-const requiredPeers: Record<string, string[]> = { "comark-blocks": ["markshape"], "comark-ui": ["markshape"] };
+const requiredPeers = new Map([["comark-blocks", ["markshape"]], ["comark-ui", ["markshape"]]]);
 
 const themeTokens = new Set(["font-sans", "font-mono"]);
 
@@ -154,7 +154,7 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
     else if (name === selfName) {
       uiLevel = Math.max(uiLevel, coreImports.has(specifier) ? 2 : engineImports.has(specifier) ? 1 : 0);
     }
-    else for (const dependency of [name, ...(requiredPeers[name] ?? [])]) packages.add(dependency);
+    else for (const dependency of [name, ...(requiredPeers.get(name) ?? [])]) packages.add(dependency);
   }
   if (uiLevel >= 0) packages.add(`${selfName}@${uiLevel === 0 && implicit !== frameworks.vue.implicit ? rangeThatFitsNextToCoreEntries : uiRanges[uiLevel]}`);
   return { registry: [...registry].sort(), packages: [...packages].sort() };
