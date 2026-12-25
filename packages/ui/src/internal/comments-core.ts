@@ -14,6 +14,7 @@
  * The core changes `busy` and `error` of the draft in place, so the record must give a draft that the framework
  * observes deeply. It renders nothing and reads `window` and `document` only in an action or in `connect()`.
  */
+// doctor-disable-next-line vitehub/prefer-vite-hub-imports -- @vite-hub/ui is an owner package, so it imports the sibling owner package directly.
 import {
   appCommentsBase,
   commentsApiCan,
@@ -22,7 +23,7 @@ import {
   createCommentsRestRequest,
   onCommentsGuestSaved,
   readCommentsGuest,
-  resolveAnchor,
+  resolveAnchors,
   type AnchorPoint,
   type AnchorPosition,
   type AnchorTarget,
@@ -380,9 +381,9 @@ export function createCommentsCore(host: CommentsCoreHost) {
 
   function measure(): void {
     const marked = host.marked();
-    const next = new Map<string, AnchorPosition>();
-    for (const thread of view.threads.filter(thread => marked.has(thread.id))) next.set(thread.id, resolveAnchor(thread.anchor, root()));
-    if (view.draft) next.set(draftPositionKey, resolveAnchor(view.draft.anchor, root()));
+    const anchors = view.threads.filter(thread => marked.has(thread.id)).map(thread => [thread.id, thread.anchor] as const);
+    if (view.draft) anchors.push([draftPositionKey, view.draft.anchor]);
+    const next = resolveAnchors(anchors, root());
     const previous = view.positions;
     const same = next.size === previous.size && [...next].every(([key, position]) => samePosition(position, previous.get(key)));
     if (!same) view.positions = next;

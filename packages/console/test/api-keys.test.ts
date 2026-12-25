@@ -1,7 +1,10 @@
+import { createMcpHandler } from "@vite-hub/mcp/runtime"
+import { verifyMcpRequest } from "vite-hub/auth/mcp"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { jsonPost } from "./support/auth.ts"
 import { consoleOrigin, consoleTestSecret, openConsoleDatabase } from "./support/database.ts"
+import { callMcpJsonRpc, createMcpOAuthHarness, loadConsoleMcpTools } from "./support/mcp.ts"
 
 import type { Client } from "@libsql/client"
 import type { ConsoleOperationName, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
@@ -32,6 +35,7 @@ const { default: revoke } = await import("../server/api/api-keys/[id].delete.ts"
 const { default: runOperation } = await import("../server/api/operations/[name].post.ts")
 const { consoleOperationMember } = await import("../server/console-operations/context.ts")
 const { runConsoleOperation } = await import("../server/console-operations/index.ts")
+const { default: mcpHooks } = await import("../server/mcp.ts")
 
 beforeEach(() => {
   vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleTestSecret)
@@ -575,5 +579,60 @@ describe("Console key, MCP connection, and account operations", () => {
     const refused = await operation("account.update", { name: "Other name" }, { cookie: "session=ada", origin: "https://sibling.console.test" })
     expect(refused).toMatchObject({ body: { failure: { code: "CONSOLE_OPERATION_ORIGIN_FORBIDDEN" } }, status: 403 })
     expect((await rows("select name from user where id = 'u-ada'"))[0]!.name).toBe("Ada")
+  })
+})
+
+describe("Console API keys on /mcp/account", () => {
+  const tools = loadConsoleMcpTools()
+
+  async function setupMcp() {
+    const context = await setup()
+    const { auth } = createMcpOAuthHarness(context.db, consoleOrigin, `${consoleOrigin}/mcp/account`)
+    const server = createMcpHandler({ hooks: mcpHooks, name: "ViteHub", publicRoute: "/mcp", route: "/mcp/account", tools, verify: request => verifyMcpRequest(request, { auth }) })
+    const call = (key: string, name: string, args: Record<string, unknown> = {}) =>
+      callMcpJsonRpc<{ result: Record<string, unknown> }>(server, `${consoleOrigin}/mcp/account`, "tools/call", { arguments: args, name }, key)
+    return { ...context, call }
+  }
+  const refusal = (code: string) => ({ content: [{ text: expect.stringContaining(code) }], isError: true })
+
+  it("signs in without a browser and reaches only the apps of the key", async () => {
+    const { call, link, makeKey } = await setupMcp()
+    const [allowed, other] = [await link("t-ada", "https://key-allowed.example.com"), await link("t-ada", "https://key-other.example.com")]
+    const { apiKey, key } = await makeKey({ projectIds: [allowed.id] })
+    const whoami = (await call(key, "whoami")).body!.result.structuredContent
+    expect(whoami).toMatchObject({ key: { accountWide: false, id: apiKey.id }, projectIds: [allowed.id], team: { id: "t-ada" }, user: { id: "u-ada" } })
+    expect(whoami).not.toHaveProperty("scopes")
+    const listed = (await call(key, "list_apps")).body!.result.structuredContent as { apps: Array<{ id: string }> }
+    expect(listed.apps.map(app => app.id)).toEqual([allowed.id])
+    expect((await call(key, "read_operation", { id: other.id, operation: "kv.list" })).body!.result).toMatchObject(refusal("CONSOLE_PROJECT_NOT_FOUND"))
+    expect((await call(key, "list_apps", { team: "t-bob" })).body!.result).toMatchObject(refusal("CONSOLE_TEAM_REQUIRED"))
+  })
+
+  it("lets only an account-wide key make another key", async () => {
+    const { call, makeKey } = await setupMcp()
+    const make = { confirm: true, name: "Next", team: "t-ada" }
+    expect((await call((await makeKey()).key, "create_api_key", make)).body!.result).toMatchObject(refusal("CONSOLE_API_KEY_FORBIDDEN"))
+    expect((await call((await makeKey({ accountWide: true })).key, "create_api_key", make)).body!.result.isError).toBe(false)
+  })
+
+  it("answers 401 to an unknown, a revoked, and an expired key", async () => {
+    const { call, db, makeKey } = await setupMcp()
+    const revoked = await makeKey()
+    expect((await call(revoked.key, "whoami")).response.status).toBe(200)
+    await revokeConsoleApiKey(db, "u-ada", revoked.apiKey.id)
+    const expired = await createConsoleApiKey(db, { days: 1, name: "Old", teamId: "t-ada", userId: "u-ada" }, Date.now() - 2 * 24 * 60 * 60 * 1000)
+    for (const key of ["vhk_unknown", revoked.key, expired!.key]) {
+      const { response } = await call(key, "whoami")
+      expect(response.status).toBe(401)
+      expect(response.headers.get("www-authenticate")).toContain("invalid_token")
+    }
+  })
+
+  it("refuses the key of a person who no longer passes the member check", async () => {
+    const { call, makeKey } = await setupMcp()
+    const { key } = await makeKey()
+    state.checkAuthMember.mockResolvedValue([{ code: "AUTH_NOT_MEMBER", why: "Not a member." }, undefined])
+    await expect(call(key, "whoami")).rejects.toMatchObject({ message: "Not a member.", status: 403 })
+    expect(state.checkAuthMember).toHaveBeenCalledWith("u-ada", expect.any(Request))
   })
 })
