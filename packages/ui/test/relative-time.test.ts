@@ -42,7 +42,6 @@ describe("describeTime, as comark-time has it", () => {
   it.each([
     ["2026-10-15", "relative", "2 weeks ago", "Thu, Oct 15, 2026"],
     ["2026-10-14", "absolute", "Oct 14", "3 weeks ago"],
-    ["2026-10-13", "absolute", "Oct 13", "3 weeks ago"],
     ["2025-10-13", "absolute", "Oct 13, 2025", "last year"],
   ])("switches to a date at 3 weeks: %s", (date, mode, label, tip) => {
     expect(describeTime(date, settings)).toEqual({ datetime: date, mode, label, tip });

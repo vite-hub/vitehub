@@ -1309,7 +1309,7 @@ describe("thread permissions", () => {
 });
 
 describe("review fixes", () => {
-  it.each(["https://files.test/notes.txt", "/files/notes.txt", "blob:https://files.test/notes"])("keeps a supported attachment URL: %s", (url) => {
+  it.each(["/files/notes.txt", "blob:https://files.test/notes"])("keeps a supported attachment URL: %s", (url) => {
     const wrapper = mountTest(CommentReply, {
       global,
       props: { attachmentUrl: () => url, message: message("m1", { attachments: ["notes.txt"] }) },

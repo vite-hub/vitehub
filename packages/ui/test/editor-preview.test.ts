@@ -5,7 +5,7 @@ import type { Editor } from "@tiptap/vue-3";
 import { h } from "vue";
 import { describe, expect, it, vi } from "vitest";
 import { EditorPreview, focusSourceBlock, markSourceBlock, sourceBlock, sourceElement, sourcePathAt, sourcePathOfText, type EditorPreviewExposed } from "../src/editor-preview.ts";
-import { mountTest } from "./support/dom.ts";
+import { fakeTimers, mountTest } from "./support/dom.ts";
 import { editorGlobal } from "./support/stubs.ts";
 
 const global = editorGlobal();
@@ -201,17 +201,18 @@ describe("EditorPreview", () => {
 
   it("keeps Edit while it has focus and the pointer leaves the preview", async () => {
     await mounted();
+    fakeTimers();
     await preview("blockquote").trigger("pointerover");
     const edit = wrapper.find<HTMLButtonElement>('[data-slot="editor-preview-edit"]');
     edit.element.focus();
     block(1).dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
     await wrapper.find('[data-slot="editor-preview-editor-scroll"]').trigger("pointerleave");
     await preview("").trigger("pointerleave");
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await vi.advanceTimersByTimeAsync(200);
     await wrapper.find('[data-slot="editor-preview-edit"]').trigger("click");
     expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("2.0");
     edit.element.blur();
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await vi.advanceTimersByTimeAsync(200);
     expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(false);
   });
 

@@ -9,10 +9,6 @@ beforeEach(() => {
   vi.useFakeTimers();
 });
 
-beforeEach(() => {
-  vi.useFakeTimers();
-});
-
 afterEach(() => {
   try {
     if (label) discardMorph(label);

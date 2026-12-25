@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { h } from "vue";
 import { forceReducedMotion, installMotion } from "../src/motion.ts";
 import { PrimitiveRail, PrimitiveRailItem } from "../src/primitive-rail.ts";
-import { mountTest, stubAnimationFrames, stubMatchMedia, useBodyCleanup } from "./support/dom.ts";
+import { fakeTimers, mountTest, stubAnimationFrames, stubMatchMedia, useBodyCleanup } from "./support/dom.ts";
 
 let raf: ReturnType<typeof stubAnimationFrames>;
 
@@ -18,9 +18,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-
 async function hoverRail() {
+  fakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const wrapper = mountTest(() => h(PrimitiveRail, { label: "Sections" }, () => h(PrimitiveRailItem, { label: "Files" })), { attachTo: document.body });
   const surface = wrapper.get(".vh-primitive-rail__surface").element as HTMLElement;
   surface.style.boxSizing = "border-box";
@@ -29,7 +28,7 @@ async function hoverRail() {
   const stop = installMotion();
   onTestFinished(() => stop());
   await wrapper.get("nav").trigger("pointerenter", { pointerType: "mouse" });
-  await wait(250);
+  await vi.advanceTimersByTimeAsync(250);
   return { surface, wrapper };
 }
 

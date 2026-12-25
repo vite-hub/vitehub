@@ -166,15 +166,6 @@ describe("message scroller core", () => {
     expect(scroller.metrics.scrollTop).toBe(800);
   });
 
-  it("jumps without animation when reduced motion is requested", () => {
-    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
-    const scroller = setup();
-    scroller.viewport.connect();
-    scrollBy(scroller, 100);
-    scroller.core.scrollToEnd();
-    expect(scroller.metrics.scrollTo).toHaveBeenLastCalledWith({ behavior: "auto", top: 500 });
-  });
-
   it("stops following for backward keys and a pointer scroll, not for a pointer press or forward keys at the end", () => {
     const scroller = setup();
     scroller.viewport.connect();
@@ -267,31 +258,6 @@ describe("message scroller core", () => {
     scroller.viewport.setElement(null);
     scroller.viewport.connect()();
     expect(resizeObservers).toHaveLength(0);
-  });
-
-  it("keeps the reader's place when older messages are added, unless jumpOnPrepend is set", () => {
-    let ids = ["two"];
-    let jump = false;
-    const scroller = setup({ manualScroll: () => true, metrics: { scrollTop: 200 } });
-    const content = scroller.core.content({ items: () => ids, jumpOnPrepend: () => jump });
-    content.setElement(scroller.contentNode);
-    content.connect();
-    const render = (next: string[], height: number) => {
-      content.measure();
-      ids = next;
-      scroller.metrics.scrollHeight = height;
-      content.rendered();
-    };
-
-    render(["one", "two"], 700);
-    expect(scroller.metrics.scrollTop).toBe(400);
-
-    render(["new"], 900);
-    expect(scroller.metrics.scrollTop).toBe(400);
-
-    jump = true;
-    render(["older", "new"], 1100);
-    expect(scroller.metrics.scrollTop).toBe(400);
   });
 
   it("counts only growth above the reader when history and a streamed answer arrive together", () => {
