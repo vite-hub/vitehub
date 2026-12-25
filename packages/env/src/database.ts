@@ -68,12 +68,12 @@ function resolveSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
       },
     };
   }
-  const batch: unknown = Reflect.get(db, "batch");
   return {
     postgres: false,
     all: async (query) => await db.all(query),
     run: async (query) => void (await db.run(query)),
     async define(...queries) {
+      const batch: unknown = Reflect.get(db, "batch");
       if (typeof batch !== "function" || queries.length === 1) {
         for (const query of queries) await db.run(query);
         return;
