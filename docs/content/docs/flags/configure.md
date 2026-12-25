@@ -74,3 +74,44 @@ ViteHub reads the value in this order:
 ## Cached pages
 
 Values of one user never go into HTML that a cache can share. On a route with `swr`, `isr`, `cache`, or `prerender` rules, or when Auth fails while Nuxt renders on the server, the page renders with the values for a visitor who is not signed in, and the browser reads its own values after hydration. The flags route answers `Cache-Control: private, no-store`. In Nuxt, `useFlags()` clears the previous user's values and asks again after sign-in or sign-out, and refreshes after `setFlagChoice()`. In a plain Vite app, call `refreshFlags()` after sign-in or sign-out and catch errors: when the request fails, `refreshFlags()` clears the values and throws so the previous user's values do not stay on the page.
+
+## Measure a flag with Analytics
+
+Record a flag's value as a property on an [Analytics](/docs/analytics) event, then group by `props.<flag>` to compare outcomes:
+
+```ts [server/api/publish.post.ts]
+import { analytics } from 'vite-hub/analytics'
+import { useFlags } from 'vite-hub/flags'
+import { defineEventHandler } from 'vite-hub/server'
+
+export default defineEventHandler(async (event) => {
+  const flags = await useFlags(event)
+  const [error] = await analytics.track(
+    'document_published',
+    { newEditor: flags.newEditor },
+    { event },
+  )
+  if (error) console.error(error.code, error.why)
+  return { ok: true }
+})
+```
+
+Compare the counts per flag value with `analytics.query()`:
+
+```ts [server/api/analytics/editor-comparison.get.ts]
+import { analytics } from 'vite-hub/analytics'
+import { defineEventHandler } from 'vite-hub/server'
+
+export default defineEventHandler(async () => {
+  const [error, rows] = await analytics.query({
+    event: 'document_published',
+    by: 'props.newEditor',
+    since: '7d',
+  })
+  if (error) return { error: error.code }
+  // rows: [{ group: 'true', value: 42 }, { group: 'false', value: 18 }]
+  return { rows }
+})
+```
+
+Boolean flag values appear in `group` as `'true'` and `'false'`. Pass `metric: 'visitors'` or `metric: 'users'` to count distinct visitors or signed-in users instead of total events.
