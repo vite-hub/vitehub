@@ -225,14 +225,22 @@
     "reason": "The Svelte MotionList watches its children with a ResizeObserver to find their size changes, because Svelte has no child list to compare. The Vue MotionList does not use one. The observer is removed when the list unmounts."
   },
   {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 6",
+    "example": "comments-list",
+    "reason": "The Svelte MotionList watches its children with a ResizeObserver, and each of the two picture stacks in this example (the box and the reply) keeps one. Vue's MotionList has none. Each is removed when its stack unmounts."
+  },
+  {
     "framework": "vue",
     "field": "unmount",
     "match": "media query listeners: 2",
     "example": [
       "markdown-states",
-      "comments-thread"
+      "comments-thread",
+      "comments-list"
     ],
-    "reason": "markdown-states and comments-thread hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",
@@ -240,9 +248,10 @@
     "match": "media query listeners: 2",
     "example": [
       "markdown-states",
-      "comments-thread"
+      "comments-thread",
+      "comments-list"
     ],
-    "reason": "markdown-states and comments-thread hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "svelte",
@@ -250,9 +259,10 @@
     "match": "media query listeners: 2",
     "example": [
       "markdown-states",
-      "comments-thread"
+      "comments-thread",
+      "comments-list"
     ],
-    "reason": "markdown-states and comments-thread hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",

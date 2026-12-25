@@ -4,7 +4,8 @@ import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { ref } from "vue";
 import "../../../registry/core/vitehub.css";
 import "../../../registry/comments/comments.css";
-import { CommentComposer, CommentList, CommentPin, CommentSelectionBar, CommentThread, CommentToolbar, CommentTrigger } from "../../../src/components/comments.ts";
+import { CommentComposer, CommentThread } from "../../../src/components/comments.ts";
+import { CommentList, CommentPin, CommentSelectionBar, CommentToolbar, CommentTrigger } from "../../../registry/comments/index.ts";
 import { provideComments, useComments } from "../../../src/headless/comments.ts";
 
 const ana: CommentUser = { id: "ana", name: "Ana Ruiz", username: "ana" };
