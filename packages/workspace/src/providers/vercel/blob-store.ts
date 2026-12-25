@@ -325,8 +325,8 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
     const patterns = Array.isArray(pattern) ? pattern.map(normalizeSafeWorkspacePattern) : normalizeSafeWorkspacePattern(pattern)
-    const { cwd, matches } = createWorkspaceGlobMatcher(patterns, options)
-    return await this.#listEntries(cwd, { recursive: true }, matches)
+    const { root, matches } = createWorkspaceGlobMatcher(patterns, options)
+    return await this.#listEntries(root, { recursive: true }, matches)
   }
 
   async stat(path: string): Promise<WorkspaceStat | undefined> {

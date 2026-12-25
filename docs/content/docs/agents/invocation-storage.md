@@ -813,7 +813,7 @@ const record = await invocations.appendObservation(invocationId, {
 
 The observation ID is required, at most 512 characters, and stored once per Invocation, so retries are idempotent. The store assigns the sequence atomically. The append keeps the status and lease, applies the content policy, and returns the stored record, or `undefined` for a missing Invocation. A failed write or full capacity throws. If `redact` drops or fails, it returns the existing record without appending. Confirm your observation ID in the returned record.
 
-Appends use the limits saved with the record, also after a restart. If count, byte, or row capacity would drop evidence, the append rejects without changes. Accepted appends survive later trace pressure until retention removes the Invocation. Retry an unknown result with the same ID. Custom stores must implement `appendObservation` on `AgentInvocationStoreUpdateInput`, or fail explicitly.
+Appends use the limits saved with the record, also after a restart. If count, byte, or row capacity would drop evidence, the append rejects without changes. Accepted appends survive later trace pressure until retention removes the Invocation. Retry an unknown result with the same ID. Custom stores must implement `appendObservation` on `AgentInvocationStoreUpdateInput`, or fail explicitly. Trace ingest sends all observations of a trace as `appendObservations` in one update. `applyAgentInvocationStoreUpdate()` applies them in order and stops at the first one that does not fit. A store that ignores the field still works: ingest appends each observation missing from the returned record with `appendObservation`.
 
 ## Cancel an invocation
 
