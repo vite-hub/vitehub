@@ -8,6 +8,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { usedLogEntries } from "./steps/quiet.mjs"
 import { generate } from "./generate.ts"
 
 const reference = "vue"
@@ -334,7 +335,7 @@ test("the server renders without loading the whole Lucide icon set", () => {
 
 if (!named.length) {
   test("each allowed difference still happens", () => {
-    const stale = allowed.filter(entry => !used.has(entry))
+    const stale = allowed.filter(entry => !used.has(entry) && !usedLogEntries.has(JSON.stringify(entry)))
     assert.ok(!stale.length, `These allowed differences no longer happen. Remove them:\n${JSON.stringify(stale, null, 2)}`)
   })
 
