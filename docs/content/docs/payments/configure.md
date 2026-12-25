@@ -75,7 +75,7 @@ export default defineConfig({
 :::
 ::
 
-Then read them in the Auth callback:
+Read the keys in the Auth callback and enable subscriptions so the plugin saves subscription updates. Replace `price_pro` and `price_team` with the Stripe price IDs for your recurring plans.
 
 ```ts [server/auth.ts]
 import { stripe } from '@better-auth/stripe'
@@ -87,6 +87,13 @@ export default defineAuth(({ env }) => ({
     stripe({
       stripeClient: new Stripe(env.stripe.secretKey.unseal()),
       stripeWebhookSecret: env.stripe.authWebhookSecret.unseal(),
+      subscription: {
+        enabled: true,
+        plans: [
+          { name: 'pro', priceId: 'price_pro' },
+          { name: 'team', priceId: 'price_team' },
+        ],
+      },
     }),
   ],
 }))
