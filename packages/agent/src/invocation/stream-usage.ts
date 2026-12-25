@@ -12,7 +12,7 @@ import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { isUIMessageStreamResult } from "../stream-output.ts"
 import { cloneWithPropertyDescriptors, toReadableAsyncIterableStream } from "../internal/stream-result.ts"
 
-function immediateAgentUsageRecord(
+export function immediateAgentUsageRecord(
   value: unknown,
   run: Partial<AgentRunMetadata> | undefined,
 ): ReturnType<typeof usageRecordFromStreamChunk> {

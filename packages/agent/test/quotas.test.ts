@@ -1,0 +1,174 @@
+import { createClient } from "@libsql/client"
+import { defineQuotas, quotas as plans } from "@vite-hub/quotas"
+import { quotasTables } from "@vite-hub/quotas/database"
+import { installQuotas } from "@vite-hub/quotas/runtime"
+import { drizzle } from "drizzle-orm/libsql"
+import { beforeEach, expect, it, vi } from "vitest"
+
+import { quotas } from "../src/capabilities.ts"
+import { isAsyncIterable } from "../src/agent-output.ts"
+import { defineChatCapability } from "../src/chat-trigger.ts"
+import { createChannelChatRouteHandler } from "../src/server/internal.ts"
+import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
+import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
+import { defineAgent, defineCapability } from "../src/index.ts"
+import { runAgentInline, runAgentWithContext } from "../src/internal/agent-run.ts"
+
+const runtime = { memo: vi.fn(), runtime: "unknown" as const, runtimeConfig: {}, waitUntil: vi.fn() }
+const input = { context: { invoker: { id: "alice", kind: "authUser" } } }
+const limits = { runs: "agentRuns", tokens: { meter: "agentTokens", reserve: 100 } }
+
+beforeEach(async () => {
+  const client = createClient({ url: ":memory:" })
+  await client.executeMultiple(quotasTables.join(";"))
+  const db = drizzle({ client })
+  installQuotas(defineQuotas({
+    meters: { agentRuns: { per: "day" }, agentTokens: { per: "month" } },
+    plans: { free: { agentRuns: 1, agentTokens: 200 } },
+    plan: () => "free",
+  }), { useDatabase: () => ({ db }) })
+  return async () => {
+    const { rows } = await client.execute("SELECT id FROM vitehub_quota_holds")
+    client.close()
+    expect(rows).toHaveLength(0)
+  }
+})
+
+async function counts(subject = "alice") {
+  const [error, state] = await plans.read(subject)
+  if (error) throw error
+  return [state.meters.agentRuns.used, state.meters.agentTokens.used]
+}
+
+it("reserves both meters before concurrent calls and commits the reported tokens", async () => {
+  const run = vi.fn(() => ({ text: "ok", usage: { totalTokens: 12 } }))
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run } })
+  const results = await Promise.allSettled([runAgentWithContext(agent, runtime, input), runAgentWithContext(agent, runtime, input)])
+  expect(results).toContainEqual(expect.objectContaining({ status: "rejected", reason: expect.objectContaining({ code: "QUOTAS_EXCEEDED", status: 429 }) }))
+  expect(run).toHaveBeenCalledOnce()
+  expect(await counts()).toEqual([1, 12])
+})
+
+it("rejects ambiguous meters and invalid estimates", () => {
+  expect(() => quotas({ ...limits, runs: limits.tokens.meter })).toThrow()
+  expect(() => quotas({ tokens: { ...limits.tokens, reserve: 0 } })).toThrow()
+})
+
+it("frees a runs-only hold after a failure and counts missing token usage conservatively", async () => {
+  const run = () => { throw new Error("failed") }
+  for (const capability of [quotas({ runs: limits.runs }), quotas(limits)]) {
+    const agent = defineAgent({ capabilities: [capability], driver: { run } })
+    await expect(runAgentWithContext(agent, runtime, input)).rejects.toThrow("failed")
+  }
+  expect(await counts()).toEqual([0, 100])
+})
+
+it("reports the reset time and retry delay through the chat route", async () => {
+  const run = vi.fn(() => "ok")
+  const agent = defineAgent({
+    capabilities: [defineChatCapability(), quotas({ runs: "agentRuns", subject: () => "alice" })],
+    driver: { run },
+  })
+  await runAgentWithContext(agent, runtime, input)
+  const handler = createChannelChatRouteHandler(agent, {})
+  const response = await handler(new Request("https://example.com/chat", {
+    body: JSON.stringify({ id: "chat", messages: [{ id: "message", parts: [{ text: "hello", type: "text" }], role: "user" }] }),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  }), { agentName: "support" })
+  expect(response.status).toBe(429)
+  const retryAfter = Number(response.headers.get("retry-after"))
+  expect(retryAfter).toBeGreaterThan(0)
+  expect(await response.json()).toMatchObject({
+    code: "QUOTAS_EXCEEDED",
+    details: { resetAt: expect.stringMatching(/T00:00:00\.000Z$/), retryAfter },
+  })
+  expect(run).toHaveBeenCalledOnce()
+})
+
+it("requires a user for anonymous and unlinked channel calls", async () => {
+  const run = vi.fn(() => "ok")
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run } })
+  for (const request of [{}, { context: { invoker: { id: "slack:U1", kind: "chat" } } }]) {
+    await expect(runAgentWithContext(agent, runtime, request)).rejects.toMatchObject({ code: "AGENT_QUOTAS_SUBJECT_REQUIRED" })
+  }
+  expect(run).not.toHaveBeenCalled()
+  await runAgentWithContext(agent, runtime, { context: { invoker: { id: "slack:U1", kind: "chat", meta: { authUserId: "alice" } } } })
+  expect(await counts()).toEqual([1, 100])
+})
+
+it("does not reserve if a later input hook rejects the request", async () => {
+  const subject = vi.fn(() => "alice")
+  const agent = defineAgent({
+    capabilities: [quotas({ ...limits, subject }), defineCapability({ id: "reject", input() { throw new Error("invalid input") } })],
+    driver: { run: () => "ok" },
+  })
+  await expect(runAgentWithContext(agent, runtime, input)).rejects.toThrow("invalid input")
+  expect(subject).not.toHaveBeenCalled()
+  expect(await counts()).toEqual([0, 0])
+})
+
+it.each(["error", "abort", "finish"])("releases the run but counts reported tokens on %s", async (ending) => {
+  const controller = new AbortController()
+  const agent = defineAgent({
+    capabilities: [quotas(limits)],
+    driver: { run() {
+      const usage = { inputTokens: 10, outputTokens: 4 }
+      if (ending === "abort") controller.abort()
+      if (ending !== "finish") throw Object.assign(new Error("driver failed"), { usage })
+      return { text: "ok", usage }
+    } },
+    hooks: { "agent:finish"() { throw new Error("finish failed") } },
+  })
+  await expect(runAgentWithContext(agent, runtime, { ...input, abortSignal: controller.signal })).rejects.toThrow()
+  expect(await counts()).toEqual([0, 14])
+})
+
+it("settles the usage received before the caller closes the stream", async () => {
+  const agent = defineAgent({
+    capabilities: [quotas(limits)],
+    driver: { async *run() {
+      yield { type: "usage", usageRecord: { usage: { totalTokens: 7 } } }
+      yield { type: "text", text: "more" }
+    } },
+  })
+  const stream = await runAgentWithContext(agent, runtime, input)
+  if (!isAsyncIterable(stream)) throw new Error("Expected an Agent stream")
+  for await (const _chunk of stream) break
+  expect(await counts()).toEqual([0, 7])
+})
+
+it("commits actual usage above the estimate after the hold expires", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  try {
+    vi.setSystemTime(new Date("2026-03-10T12:00:00Z"))
+    const agent = defineAgent({
+      capabilities: [quotas({ tokens: limits.tokens, subject: async () => "alice" })],
+      driver: { run() {
+        vi.setSystemTime(new Date("2026-03-10T12:16:00Z"))
+        return { text: "ok", usage: { totalTokens: 120 } }
+      } },
+    })
+    await runAgentWithContext(agent, runtime, {})
+    expect(await counts()).toEqual([0, 120])
+  }
+  finally {
+    vi.useRealTimers()
+  }
+})
+
+it("does not charge a completed Workflow again on redelivery", async () => {
+  const run = vi.fn(() => ({ text: "ok", usage: { totalTokens: 18 } }))
+  const agent = defineAgent({
+    capabilities: [quotas({ ...limits, subject: () => "alice" })],
+    driver: { run },
+    invocations: defineAgentInvocations({ store: createMemoryAgentInvocationStore() }),
+    name: "metered",
+    runtime: false,
+  })
+  const attempt = { id: "metered-run", name: "metered", payload: { input: { prompt: "hello" } }, driver: "openworkflow" as const }
+  await runAgentWorkflowDefinition(agent, attempt, runAgentInline)
+  await runAgentWorkflowDefinition(agent, attempt, runAgentInline)
+  expect(run).toHaveBeenCalledOnce()
+  expect(await counts()).toEqual([1, 18])
+})

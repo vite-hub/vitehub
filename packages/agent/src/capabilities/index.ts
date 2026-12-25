@@ -96,6 +96,10 @@ export {
   inputCommands,
 } from "./input-commands.ts"
 export {
+  quotas,
+  type QuotasOptions,
+} from "./quotas.ts"
+export {
   rateLimit,
 } from "./rate-limit.ts"
 export {

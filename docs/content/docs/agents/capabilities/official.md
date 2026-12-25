@@ -67,11 +67,33 @@ Import factories from `vite-hub/agent/capabilities`. [Attach a Capability](/docs
 
 | Ability | Capability | Use it when |
 | --- | --- | --- |
-| Rate limit | [`rateLimit()`](/docs/rate-limit/agent-capability) | Consume a trusted invocation budget before the Agent runs. |
+| Rate limit | [`rateLimit()`](/docs/rate-limit/agent-capability) | Stop bursts of requests before the Agent runs. |
 | Invocation budget | [`budget()`](/docs/agents/capabilities/budget) | Observe or enforce per-invocation token and USD limits. |
+| Plan quota | [`quotas()`](#plan-quotas) | Limit runs or tokens per user across Invocations for a day or month. |
 | Title | [`title()`](/docs/agents/capabilities/title) | Generate a title for Agent output, finish extensions, or Channel threads. |
 | Progress summary | [`progressSummary()`](/docs/agents/capabilities/progress-summary) | Summarize reasoning and tool activity while streaming. |
 | Usage | [`usage()`](/docs/agents/capabilities/usage) | Normalized provider tokens and cost. |
+
+## Plan quotas
+
+Define two `per` meters in [`server/quotas.ts`](/docs/quotas/configure), for example `agentRuns` per day and `agentTokens` per month. Add this Capability to the Agent's `capabilities` array. Use either meter or both.
+
+```ts
+import { quotas } from "vite-hub/agent/capabilities"
+
+const limits = quotas({
+  runs: "agentRuns",
+  tokens: { meter: "agentTokens", reserve: 20_000 },
+})
+```
+
+Quotas passes the Invoker ID to `plan(userId)`. Keep it equal to the Auth user ID. A linked Invoker uses `meta.authUserId` even if its display ID differs. For a Channel without an Auth link, a Schedule without a user, or an anonymous request, supply `subject(context)` to return a stable account ID from trusted server data. Without one, the Agent refuses the call.
+
+After input checks, the Agent reserves one run and the token estimate together before it starts the Driver. If either meter is full, HTTP and web chat return `429` with `QUOTAS_EXCEEDED`, `details.resetAt` and a `Retry-After` header. The estimate does not cap generation. Use [`budget()`](/docs/agents/capabilities/budget) for that.
+
+A successful Invocation counts one run. A failure, abort or early stream close frees the run. In each case the Agent counts reported tokens, even above the estimate. It uses the total or the sum of input and output. If usage is incomplete, it counts at least the estimate.
+
+Each Driver attempt reserves separately. A retry of a completed Workflow skips the Driver and the charge. A child Agent needs its own Capability to meter its Invocation. A [hold](/docs/quotas/server-api) stops blocking other runs after 15 minutes. A late commit still counts in the original window while the hold row exists. If the process stops before it can settle, the hold expires.
 
 ## Next steps
 

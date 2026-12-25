@@ -821,6 +821,14 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ name }: { name: string }) => `[vitehub] Unknown Agent preset "${name}". Import the preset definition and pass it to extends.`,
       fix: "Import the preset Agent Definition and pass it to `defineAgent({ extends })` instead of its name.",
     },
+    AGENT_QUOTAS_METERS_INVALID: {
+      why: "Agent quotas need a runs meter or a tokens meter.",
+      fix: "Use distinct meter names and reserve a positive whole number of tokens.",
+    },
+    AGENT_QUOTAS_SUBJECT_REQUIRED: {
+      why: "Agent quotas need a stable user ID.",
+      fix: "Link the Invoker to an Auth user or pass subject(context) to quotas().",
+    },
     AGENT_REPLAY_TASK_OTHER_AGENT: {
       why: ({ task }: { task: string | undefined }) => `Task "${task}" runs another Agent. Replay and dispatch() run tasks with run, or tasks of the replaying Agent; send this item through the Channel's webhook queue.`,
       fix: "Send the item through the Channel webhook queue, or make the Channel trigger select a task of the replaying Agent.",

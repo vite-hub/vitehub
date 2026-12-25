@@ -2393,6 +2393,7 @@ async function createAgentInvocationContext<
     const invocation = {
       ...callbackContext,
       channels: definition?.channels,
+      reserveQuota: capabilities.registries.reserveQuota,
       close: capabilities.close,
       context: invocationContext,
       executionBudget,
@@ -2600,6 +2601,7 @@ async function executeAgentInvocationWithCapacityLease<
     if (invocationJournal && !invocationJournal.reusedTerminal && !invocationJournal.driverStarted()) {
       throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Invocation running state" })
     }
+    if (invocation.reserveQuota) invocation.settleQuota = await invocation.reserveQuota()
     const scope = agentInvocationScope(invocation)
     if (customRun) {
       result = await runInAgentInvocationScope(scope, () => agent.run(invocation))
@@ -3663,9 +3665,7 @@ async function executeAgentInvocationWithCapacityLease<
                 invocation,
                 lifecycle,
                 response,
-                finishOutcome.status === "success"
-                  ? { ...finishOutcome, usage, usageResolved: true }
-                  : finishOutcome,
+                { ...finishOutcome, usage, usageResolved: true },
                 streamFailureMessage,
                 outputExtensions,
               )

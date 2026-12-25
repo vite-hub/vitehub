@@ -13,6 +13,7 @@ import { type Message, createMessage } from "../messages.ts"
 import type {
   AgentCapabilityRegistries,
   AgentFinishDeliveryReminder,
+  SettleAgentQuota,
   ResolvedAgentFinishExtensionProvider,
   ResolvedAgentOutputExtensionProvider,
 } from "../capability-runtime.ts"
@@ -95,6 +96,8 @@ export function deliveryReminderUsageAttributes(result: unknown): Record<string,
 }
 
 type SharedInvocationContext<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS> = {
+  reserveQuota?: AgentCapabilityRegistries["reserveQuota"]
+  settleQuota?: SettleAgentQuota
   activity?: ActiveAgentActivity
   channels?: AgentChannels<TRuntimeConfig>
   close: () => Promise<void>

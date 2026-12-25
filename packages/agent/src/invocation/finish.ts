@@ -69,7 +69,7 @@ import {
   runWithinDurableFailureDeadline,
 } from "./finish-delivery.ts"
 import { agentInvocationScope, traceAgentInvocationChildFinish } from "./parent-scope.ts"
-import { withEagerStreamUsageExtensions } from "./stream-usage.ts"
+import { immediateAgentUsageRecord, withEagerStreamUsageExtensions } from "./stream-usage.ts"
 
 function agentStructuredResult(result: unknown, text: string | undefined): unknown {
   if (text !== undefined || result === undefined) return undefined
@@ -91,7 +91,7 @@ export async function finishStreamAgentInvocation<
   outputExtensions = new Map<string, unknown>(),
 ): Promise<void> {
   if (outcome.status !== "success") {
-    await lifecycle.finish(outcome)
+    await lifecycle.finish({ ...outcome, result })
     return
   }
   const beforeReminder = result
@@ -125,7 +125,7 @@ export async function finishStreamAgentInvocation<
       : resultWithUsageRecord(finishResult, usageRecord)
   }
   catch (finishError) {
-    await lifecycle.fail({ error: finishError, status: "error" }, finishError, failureMessage)
+    await lifecycle.fail({ error: finishError, status: "error", usage: finishUsage }, finishError, failureMessage)
   }
   const finishOutcome: Parameters<typeof lifecycle.finish>[0] = {
     result: finishResult,
@@ -147,7 +147,7 @@ export function hasFinishConsumer<
   TRuntimeConfig extends AgentRuntimeConfig,
   CALL_OPTIONS,
 >(context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>): boolean {
-  return Boolean(context.finishHook || context.finishDeliveryEffectProviders.length)
+  return Boolean(context.settleQuota || context.finishHook || context.finishDeliveryEffectProviders.length)
 }
 
 export function hasFinishWork<
@@ -174,13 +174,14 @@ export async function resolveFinishUsageRecord<
   }
 }
 
-export type AgentInvocationFinishOutcome =
-  | { result?: unknown, status: "cancelled", usage?: AgentUsageRecord, usageResolved?: boolean }
-  | { result?: unknown, status: "success", usage?: AgentUsageRecord, usageResolved?: boolean }
-  | { error: unknown, status: "error" }
+export type AgentInvocationFinishOutcome = {
+  result?: unknown
+  usage?: AgentUsageRecord
+  usageResolved?: boolean
+} & ({ status: "cancelled" } | { status: "success" } | { error: unknown, status: "error" })
 
 export function finishOutcomeFromCleanup(outcome: { completed?: boolean, failed: false } | { error: unknown, failed: true }, result?: unknown): AgentInvocationFinishOutcome {
-  if (outcome.failed) return { error: outcome.error, status: "error" }
+  if (outcome.failed) return { error: outcome.error, result, status: "error" }
   if (outcome.completed !== false) return { result, status: "success" }
   const usage = result && typeof result === "object"
     ? toAgentRunResult(result).usageRecord
@@ -267,6 +268,14 @@ export async function finishAgentInvocation<
   let result = outcome.status === "error" ? undefined : outcome.result
   let usage = outcome.status === "error" ? undefined : outcome.usage
   const usageResolved = outcome.status !== "error" && outcome.usageResolved
+  const settleQuota = async (completed: boolean) => {
+    const settle = context.settleQuota
+    if (!settle) return
+    context.settleQuota = undefined
+    const reported = usage ?? invocationUsageWithAuxiliaryCalls(context.context,
+      outcome.usage ?? immediateAgentUsageRecord(outcome.result, context.run) ?? immediateAgentUsageRecord(error, context.run))
+    await settle(completed && !context.input.abortSignal?.aborted, reported?.usage)
+  }
   let runResult = failed || result === undefined ? undefined : toAgentRunResult(result)
   let text = runResult?.text
   let closeError: unknown
@@ -503,6 +512,7 @@ export async function finishAgentInvocation<
     }
     await traceAgentInvocationChildFinish(context, status, durationMs, failed ? error : undefined)
     await context.activity?.update(status, error, text)
+    await settleQuota(status === "completed")
     await context.invocationJournal?.finish(status, error)
     if (closeError !== undefined) {
       throwingCloseError = true
@@ -510,6 +520,7 @@ export async function finishAgentInvocation<
     }
   }
   catch (finishError) {
+    await settleQuota(false)
     if (outcomeFailed) await traceFinishError(error, "outcome")
     if (closeError !== undefined) await traceFinishError(closeError, "teardown", teardownActivity)
     if (!throwingCloseError) await traceFinishError(finishError, "finish", finishFailureActivity)
@@ -641,7 +652,7 @@ export async function finalizeAgentInvocationResult<
     return finalized.value
   }
   catch (error) {
-    return await lifecycle.fail({ error, status: "error" }, error, failureMessage)
+    return await lifecycle.fail({ error, result, status: "error" }, error, failureMessage)
   }
 }
 

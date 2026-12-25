@@ -72,6 +72,7 @@ import type {
   AgentOutputRenderer,
   AgentProviderToolContribution,
   AgentRunInput,
+  AgentUsage,
   AgentRuntimeConfig,
   AgentStaticCapabilitiesList,
   AgentToolInspection,
@@ -90,6 +91,8 @@ type ResolvedAgentOutputRenderer = ((result: unknown, extensions?: AgentOutputEx
 }
 export const workspacePersistencePathsSymbol: unique symbol = Symbol("vitehub.agent.workspacePersistencePaths")
 export const workspaceMaterializationPathsSymbol: unique symbol = Symbol("vitehub.agent.workspaceMaterializationPaths")
+export type SettleAgentQuota = (completed: boolean, usage?: AgentUsage) => Promise<void>
+export const capabilityQuotaSymbol: unique symbol = Symbol.for("vitehub.agent.quota")
 export const capabilityInvocationStartSymbol: unique symbol = Symbol("vitehub.agent.capabilityInvocationStart")
 const trustedGitHubPullRequestWorkspaceCapabilities = new WeakSet<object>()
 export function trustGitHubPullRequestWorkspaceCapability<T extends object>(capability: T): T {
@@ -109,6 +112,7 @@ type InternalAgentCapabilityDefinition<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   Name extends WorkspaceName = WorkspaceName,
 > = AgentCapabilityDefinition<TRuntimeConfig, Name> & {
+  [capabilityQuotaSymbol]?: (context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>) => Promise<SettleAgentQuota>
   [capabilityInvocationStartSymbol]?: (context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>) => MaybePromise<void>
   [capabilityFinishDeliveryEffectSymbol]?: AgentChannelDeliveryFinishEffect
   [capabilityFinishDeliveryReminderSymbol]?: AgentFinishDeliveryReminder
@@ -157,6 +161,7 @@ export interface ResolvedAgentOutputExtensionProvider {
 }
 
 export interface AgentCapabilityRegistries {
+  reserveQuota?: () => Promise<SettleAgentQuota>
   deliveryEffectIntents: AgentChannelDeliveryEffectIntent[]
   finishDeliveryEffectProviders: AgentChannelDeliveryFinishEffect[]
   finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
@@ -1454,17 +1459,14 @@ export async function resolveAgentCapabilities<
         if (inspection) {
           markCapabilityInspection(capabilityContext)
         }
+        const internal: InternalAgentCapabilityDefinition<TRuntimeConfig, Name> = capability
+        const reserve = internal[capabilityQuotaSymbol]
+        if (reserve) registries.reserveQuota = () => reserve(capabilityContext)
         capabilityContexts.push({ capability, context: capabilityContext })
         if (capability.telemetry) {
           registries.telemetry.push({ capabilityId: capability.id, registration: capability.telemetry })
         }
-        if (capability.finish) {
-          addFinishExtensionProvider(
-            capability.id,
-            capability.finish,
-            (capability as InternalAgentCapabilityDefinition<TRuntimeConfig, Name>)[eagerFinishExtensionSymbol],
-          )
-        }
+        if (capability.finish) addFinishExtensionProvider(capability.id, capability.finish, internal[eagerFinishExtensionSymbol])
 
         for (const [name, trigger] of Object.entries(capability.triggers || {})) {
           assertTriggerName(name, capability.id)
