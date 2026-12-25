@@ -32,7 +32,7 @@ export function github(resolve: GitHubSourceResolver): WorkspaceSource
 export function github(input: GitHubSourceInput): WorkspaceSource {
   if (typeof input === "function") return resolvableGitHubSource(input)
 
-  const options = input
+  const options = { ...input }
   const resolvedOptions = {
     ...options,
     ignore: resolveGitHubIgnore(options.ignore),
@@ -99,13 +99,14 @@ export function github(input: GitHubSourceInput): WorkspaceSource {
       if (!sourceInclude) return subset
       const holds = (key: string) => matchesAny(key, typeof sourceInclude === "string" ? sourceInclude : [...sourceInclude])
       const getKeys = async (ctx: Parameters<WorkspaceSource["getKeys"]>[0]) => (await subset.getKeys(ctx)).filter(holds)
-      return {
+      const filtered: WorkspaceSource = {
         ...subset,
         getKeys,
         async getItems(ctx) {
           return await Promise.all((await getKeys(ctx)).map(key => subset.getItem(key, ctx)))
         },
       }
+      return markSourceOrigin(filtered, "github", ref)
     },
   }, resolvedOptions)
   return markSourceOrigin(bound, "github", resolvedOptions.ref)

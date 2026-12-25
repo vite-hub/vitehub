@@ -421,7 +421,7 @@ export function pluginArchive(plugin: Plugin, options: PluginPackageOptions = {}
   const cached = archives.get(plugin)
   if (cached && cached.origin === origin && matchesFiles(plugin.files, cached.snapshot)) return cached.archive
   const files = pluginFiles(plugin, options)
-  const snapshot = Object.create(null) as Record<string, Uint8Array<ArrayBuffer>>
+  const snapshot: Record<string, Uint8Array<ArrayBuffer>> = Object.create(null)
   for (const path of Object.keys(plugin.files)) {
     snapshot[path] = new Uint8Array(plugin.files[path]!)
     files[path] = snapshot[path]

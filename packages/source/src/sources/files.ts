@@ -49,5 +49,8 @@ export function files(entries: Record<string, FilesSourceEntry>, options: FilesS
       return { key, path: normalizeSourcePath(prefix ? `${prefix}/${key}` : key), content, mediaType: lookup(key) }
     },
   }
+  for (const entry of items.values()) {
+    if (typeof entry === "function" && Reflect.get(entry, Symbol.for("vitehub.source.bundled-file")) !== entry) return source
+  }
   return markSourceOrigin(source, "files")
 }
