@@ -997,6 +997,7 @@ describe("published declaration diagnostics", () => {
   it("uses local tarballs for transitive workspace peers in mixed fixtures", async () => {
     const specs = Object.fromEntries(packageInfos.map(info => [info.packageName, `file:${info.name}.tgz`]))
     const dependencies = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), true)
+    expect(dependencies.has("@vite-hub/shell")).toBe(true)
     const fixture = mixedPeerFixtureSpecs("@vite-hub/agent", "@emulators/ai", [], [...dependencies, "@emulators/ai"], specs, { "@types/node": "1.0.0" })
     expect(fixture["@vite-hub/shell"]).toBe("file:shell.tgz")
     expect(fixture).not.toHaveProperty("@emulators/ai")
