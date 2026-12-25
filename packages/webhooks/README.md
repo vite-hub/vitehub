@@ -21,7 +21,7 @@ export default defineWebhook({
 | `secret` | The name of the server variable that holds the signing secret. |
 | `signature` | `"github"` (default) sends `x-hub-signature-256: sha256=<hex>`. `"stripe"` sends `stripe-signature: t=<time>,v1=<hex>`. `verifyWebhook()` from `@vite-hub/env` checks both. |
 | `debounce` | Optional. Waits this long after the last send, then delivers once. A duration such as `"30 minutes"` or `"10s"`, at most 24 hours, the longest delay of Cloudflare Queues. |
-| `events` | Optional. Events that ViteHub sends by itself: `"invocation.failed"`, `"workflow.failed"`, `"schedule.failed"`, `"queue.failed"`, and `"payment.failed"`. See [Failure alerts](#failure-alerts). |
+| `events` | Optional. Events that ViteHub sends by itself: `"invocation.failed"`, `"workflow.failed"`, `"schedule.failed"`, `"@queue.failed"`, and `"@payment.failed"`. See [Failure alerts](#failure-alerts). |
 
 The build declares each variable in Server Env as `env.server.webhooks.<name>.url` and `.secret`, optional and secret, so the Console Env section, `inspectServerEnv()` and `vitehub env push` list them. The group key is the file name without its extension, including any dashes. The build reads the names only when they are string literals in the default webhook definition.
 
@@ -91,7 +91,7 @@ import { defineWebhook } from "@vite-hub/webhooks"
 export default defineWebhook({
   url: "ALERTS_WEBHOOK_URL",
   secret: "ALERTS_WEBHOOK_SECRET",
-  events: ["invocation.failed", "workflow.failed", "schedule.failed", "queue.failed", "payment.failed"],
+  events: ["invocation.failed", "workflow.failed", "schedule.failed", "@queue.failed", "@payment.failed"],
   debounce: "10 minutes",
 })
 ```

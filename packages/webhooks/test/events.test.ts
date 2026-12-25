@@ -1,3 +1,4 @@
+import { emitRunFailed } from "@vite-hub/runtime/internal/run-failed"
 import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -108,7 +109,9 @@ afterEach(() => {
 
 describe("events to a webhook of the app", () => {
   it("takes listed events in a code-only app and leaves failed runs to onRunFailed", async () => {
-    install(["forms.submit", "workflow.failed"])
+    install(["forms.submit", "workflow.failed", "@payment.failed", "@queue.failed"])
+    expect(hubEventListener("@webhooks")?.matches("payment.failed")).toBe(false)
+    expect(hubEventListener("@webhooks")?.matches("queue.failed")).toBe(false)
     const listener = hubEventListener("@webhooks")
     expect(listener?.matches("forms.submit")).toBe(true)
     expect(listener?.matches("comments.comment")).toBe(false)
@@ -117,6 +120,10 @@ describe("events to a webhook of the app", () => {
 
   it.each(["payment.failed", "queue.failed"])("still delivers an app event named %s", async (name) => {
     install([name])
+    const failure = { error: { message: "failed" }, failedAt: "2026-11-18T03:00:00.000Z" }
+    await emitRunFailed({ ...failure, event: "payment.failed", order: "order-1" })
+    await emitRunFailed({ ...failure, event: "queue.failed", queue: "mail", jobId: "job-1" })
+    expect(wakes).toHaveLength(0)
     expect(hubEventListener("@webhooks")?.matches(name)).toBe(true)
     await emit(event({ name }))
     for (const wake of wakes.slice()) await deliverWebhookWake(wake)

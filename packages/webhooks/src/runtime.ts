@@ -1,7 +1,7 @@
 import { signWebhook } from "@vite-hub/env"
 import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
-import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
+import { failureSubscription, isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
 import { jsonStringify, tryStore, webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
 import { webhooksQueueName } from "./queue-name.ts"
@@ -162,7 +162,7 @@ async function sendRunFailed(event: RunFailedEvent): Promise<void> {
   if (event.event === "queue.failed" && event.queue === webhooksQueueName) return
   const body = toWebhookEventBody(event)
   for (const [name, definition] of installed.webhooks) {
-    if (!definition.events.includes(event.event)) continue
+    if (!definition.events.includes(failureSubscription(event.event))) continue
     const key = definition.debounceMs > 0 ? `${event.event}:${failedSubject(event)}` : null
     const [error] = await enqueue(name, body, { event: event.event, key, delayMs: definition.debounceMs })
     if (error) console.error(`[vitehub] The webhook ${name} did not store the ${event.event} event.`, error)

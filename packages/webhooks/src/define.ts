@@ -20,7 +20,7 @@ export type WebhookEvent = RunFailedEventName
  * An event name a webhook can list: a failed run, a built-in Hub event such as `"forms.submit"`, or an event of the app,
  * declared in `HubEvents` of `vite-hub/events`.
  */
-export type WebhookEventName = RunFailedEventName | keyof BuiltinHubEvents | (string & {})
+export type WebhookEventName = "@queue.failed" | "@payment.failed" | RunFailedEventName | keyof BuiltinHubEvents | (string & {})
 
 /** What `defineWebhook()` accepts. */
 export interface WebhookOptions {
@@ -44,7 +44,7 @@ export interface WebhookOptions {
   debounce?: Duration
   /**
    * Events that ViteHub sends to this webhook by itself. A failed run, `"invocation.failed"`, `"workflow.failed"`,
-   * `"schedule.failed"`, `"queue.failed"`, or `"payment.failed"`, is sent once, on the first payment failure or when no retry is left. Any other
+   * `"schedule.failed"`, `"@queue.failed"`, or `"@payment.failed"`, is sent once, on the first payment failure or when no retry is left. Any other
    * name is an event of `vite-hub/events`, such as `"forms.submit"` or one that the app declares: each is sent once,
    * signed, with `x-vitehub-event` set to its name, and needs no file in `server/events/`.
    */
@@ -71,9 +71,13 @@ const variableName = /^[A-Z_][A-Z0-9_]*$/i
 
 const eventName = /^[a-z0-9][a-z0-9._:-]{0,127}$/
 
-/** Queue and payment failure names can also name app events. Only the original three names are reserved. */
-export function isExclusiveFailureEvent(name: string): name is WebhookEvent {
-  return name !== "queue.failed" && name !== "payment.failed" && runFailedEventNames.some(failed => failed === name)
+/** The two newer alerts need an explicit opt-in because apps can already use their names. */
+export function failureSubscription(name: RunFailedEventName): string {
+  return name === "queue.failed" || name === "payment.failed" ? `@${name}` : name
+}
+
+export function isExclusiveFailureEvent(name: string): boolean {
+  return runFailedEventNames.some(failed => failureSubscription(failed) === name)
 }
 
 function invalid(message: string): Error {
@@ -111,7 +115,7 @@ export function defineWebhook(options: WebhookOptions): WebhookDefinition {
   const items: readonly unknown[] = listed
   const events = new Set<string>()
   for (const event of items) {
-    if (typeof event !== "string" || !eventName.test(event)) throw invalid(`\`events\` lists ${JSON.stringify(event)}. Use an event name of lowercase letters, digits, dots, dashes, and colons, such as "forms.submit" or "workflow.failed".`)
+    if (typeof event !== "string" || (!eventName.test(event) && !isExclusiveFailureEvent(event))) throw invalid(`\`events\` lists ${JSON.stringify(event)}. Use an event name of lowercase letters, digits, dots, dashes, and colons, such as "forms.submit" or "workflow.failed".`)
     events.add(event)
   }
   return Object.defineProperty({ url: options.url, secret: options.secret, signature, debounceMs, events: [...events] }, definitionBrand, { value: true })

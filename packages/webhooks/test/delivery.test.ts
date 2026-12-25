@@ -100,7 +100,7 @@ beforeAll(async () => {
       unset: defineWebhook({ url: "WEBHOOK_UNSET_URL", secret: "WEBHOOK_TEST_SECRET" }),
       "alerts": defineWebhook({ ...target, events: ["workflow.failed", "invocation.failed"] }),
       "alerts-digest": defineWebhook({ ...target, debounce: "300ms", events: ["schedule.failed"] }),
-      "failures": defineWebhook({ ...target, debounce: "300ms", events: ["queue.failed", "payment.failed"] }),
+      "failures": defineWebhook({ ...target, debounce: "300ms", events: ["@queue.failed", "@payment.failed"] }),
     },
     store: createDrizzleWebhookStore(drizzle({ client })),
     wake: (wake, options) => queue.send(wake, options),

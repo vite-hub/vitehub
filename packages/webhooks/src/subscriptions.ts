@@ -179,9 +179,6 @@ async function deliverToWebhooks(installed: InstalledWebhooks, event: HubPackage
   const text = JSON.stringify(eventBody(event))
   for (const [name, definition] of installed.webhooks) {
     if (!definition.events.includes(event.name)) continue
-    if (event.name === "queue.failed" || event.name === "payment.failed") {
-      console.warn(`[vitehub] Webhook ${name} receives both app events and failure alerts named ${event.name}. Rename the app event to separate them.`)
-    }
     try {
       const now = Date.now()
       const recorded = await installed.store.recordOnce({ id: createDeliveryId(), webhook: name, key: event.id, keepTerminal: true, event: event.name, body: text, dueAt: now, now })

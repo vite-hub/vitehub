@@ -58,6 +58,8 @@ describe("Events at build time", () => {
     for (const name of ["payment.failed", "queue.failed"]) {
       const shared = await configure(await project({ "server/webhooks/a.ts": hook(JSON.stringify([name])) }), queue, [])
       expect(shared.plugin.vitehub.events).toBe(true)
+      const alert = await configure(await project({ "server/webhooks/a.ts": hook(JSON.stringify([`@${name}`])) }), queue, [])
+      expect(alert.plugin.vitehub.events).toBe(false)
     }
     const failed = await configure(await project({ "server/webhooks/a.ts": hook("[\"workflow.failed\"]") }), queue, [])
     expect(failed.plugin.vitehub.events).toBe(false)

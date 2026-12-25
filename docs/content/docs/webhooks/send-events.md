@@ -27,7 +27,7 @@ The built-in events are `forms.submit`, `comments.comment`, `auth.event`, `blob.
 - Each event id is one delivery per webhook. A retry of the fan-out finds the same delivery and posts nothing twice.
 - Webhooks is the ledger of the attempts: `listWebhookDeliveries()`, the Console, the CLI, and MCP show them and can redeliver them.
 - `debounce` does not apply to these events.
-- `invocation.failed`, `workflow.failed`, `schedule.failed`, `queue.failed`, and `payment.failed` use a separate channel for failure alerts. If your app also emits `queue.failed` or `payment.failed`, a webhook that lists the name receives both kinds of posts. App events have `data`. Alerts have `failedAt`. To receive only app events, rename the app event in `HubEvents`, the emitter, and the webhook before you upgrade. See [Failure alerts](/docs/webhooks/failure-alerts).
+- To get Queue and Payments failure alerts, list `@queue.failed` and `@payment.failed`. The names without `@` select only app events. See [Failure alerts](/docs/webhooks/failure-alerts).
 
 To send to the members of your app, with the app deciding who may receive what, see [Member subscriptions](/docs/webhooks/member-endpoints#member-subscriptions).
 

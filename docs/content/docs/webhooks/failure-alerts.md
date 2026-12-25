@@ -14,10 +14,12 @@ import { defineWebhook } from 'vite-hub/webhooks'
 export default defineWebhook({
   url: 'ALERTS_WEBHOOK_URL',
   secret: 'ALERTS_WEBHOOK_SECRET',
-  events: ['invocation.failed', 'workflow.failed', 'schedule.failed', 'queue.failed', 'payment.failed'],
+  events: ['invocation.failed', 'workflow.failed', 'schedule.failed', '@queue.failed', '@payment.failed'],
   debounce: '10 minutes',
 })
 ```
+
+Use `@` in the subscription for Queue and Payments alerts. The signed body and header omit the `@`. Without it, you subscribe to an app event of the same name.
 
 | Event | ViteHub sends it when |
 | --- | --- |
@@ -73,7 +75,7 @@ With `createCloudflareQueueBatchHandler()`, pass the same `deadLetter` as the Qu
 
 ViteHub sends `payment.failed` when `onPaid` throws for the first time for an order. Stripe sends the event again and `payments.retry()` runs `onPaid` again, but these later runs do not send it, so one broken order gives one alert. ViteHub does not wait for the last Stripe retry, which can come 3 days later. The order stays `paid` until a run succeeds. See [When Stripe stops sending an event](/docs/payments/limits-and-errors#when-stripe-stops-sending-an-event).
 
-The body has the order. It includes a ViteHub error code only if it starts with an uppercase letter and contains only uppercase letters, digits, and underscores. Use a fixed code and keep customer data out of the code and order ID. The message that `onPaid` threw can quote an email, so `error.message` is a fixed text. Read the reason in `lastError` of the order with `vitehub payments list --status paid`. A run that stops without a throw, such as a process crash, sends no alert, and the next run that throws sends it.
+The body has the order. It includes a ViteHub error code only if it starts with an uppercase letter and contains only uppercase letters, digits, and underscores. Use a fixed code and keep customer data out of the code and order ID. The message that `onPaid` threw can quote an email, so `error.message` is a fixed text. Read the reason in `lastError` of the order with `vitehub payments get <order>`. A run that stops without a throw, such as a process crash, sends no alert, and the next run that throws sends it.
 
 ## Slack and Discord
 

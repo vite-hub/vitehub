@@ -115,7 +115,7 @@ function toPayment(row: Row): Payment {
     session: row.session,
     paymentIntent: row.paymentIntent,
     attempts: row.attempts,
-    lastError: row.forgottenAt === null ? row.lastError : null,
+    lastError: row.forgottenAt !== null && row.lastError === "" ? null : row.lastError,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     paidAt: row.paidAt,
