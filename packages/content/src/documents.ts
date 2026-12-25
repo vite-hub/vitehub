@@ -1,4 +1,4 @@
-import { isStandardSchema, standardIssuePath, standardJsonSchema, standardJsonSchemaDateOptions } from "@vite-hub/internal/standard-schema"
+import { isStandardSchema, standardIssuePath, standardJsonSchema } from "@vite-hub/internal/standard-schema"
 import { withValibotJsonSchema } from "@vite-hub/internal/valibot"
 import { ViteHubError } from "@vite-hub/runtime"
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml"
@@ -142,6 +142,12 @@ export interface DocumentsOptions<TFields extends ContentFields> {
    * presence still shows who is there, and `ifDigest` still guards each save.
    */
   editing?: ContentEditingOptions
+  /**
+   * What a tenant of `defineContent({ tenants })` reads. `own` (default): only the documents the tenant saved.
+   * `override`: the published documents of the base content, and in their place the documents the tenant saved at the
+   * same path.
+   */
+  tenants?: "own" | "override"
 }
 
 /** The display names of a collection: one document, and the collection. */
@@ -262,6 +268,8 @@ export interface DocumentsDefinition<TFields extends ContentFields = ContentFiel
   readonly search?: ReadonlyArray<string>
   readonly sort?: { readonly field: string, readonly direction: "asc" | "desc" }
   readonly components?: Readonly<Record<string, DocumentComponent>>
+  /** `override` when each tenant reads the base documents under its own. */
+  readonly tenants?: "override"
 }
 
 /** A singleton definition created by `singleton()`: one document at a fixed path, such as site settings. */
@@ -335,6 +343,10 @@ export function documents<const TFields extends ContentFields>(options: Document
     definition.localePaths = [...globs]
   }
   if (options.search) definition.search = [...options.search]
+  if (options.tenants !== undefined && options.tenants !== "own" && options.tenants !== "override") {
+    throw contentErrorDiagnostics.CONTENT_DOCUMENTS_OPTIONS_INVALID({ problem: `documents(${JSON.stringify(display)}) tenants must be "own" or "override".` })
+  }
+  if (options.tenants === "override") definition.tenants = "override"
   if (sort) definition.sort = sort
   if (options.components !== undefined) definition.components = documentComponents("documents", display, options.components)
   if (options.url !== undefined) definition.url = options.url
@@ -771,22 +783,6 @@ export function orderFrontmatter(values: Record<string, unknown>, fields: Iterab
   return Object.assign(ordered, values)
 }
 
-/**
- * JSON Schema for the frontmatter, for forms and tools. A Zod `Date` field, such as `z.coerce.date()`, becomes a
- * `date-time` string. Fields without a Standard JSON Schema, such as plain Valibot schemas, become `{}`.
- */
-export function fieldsJsonSchema(fields: ContentFields): Record<string, unknown> {
-  const properties: Record<string, unknown> = {}
-  const required: string[] = []
-  for (const [name, field] of Object.entries(fields)) {
-    const schema = standardJsonSchema(field, "input", "draft-2020-12", standardJsonSchemaDateOptions) ?? {}
-    delete schema.$schema
-    properties[name] = schema
-    if (!acceptsUndefined(field)) required.push(name)
-  }
-  return required.length ? { type: "object", properties, required } : { type: "object", properties }
-}
-
 const annotationKeywords: ReadonlySet<string> = new Set(["$schema", "default", "deprecated", "description", "examples", "readOnly", "title", "writeOnly"])
 const warnedUntypedFields = new Set<string>()
 
@@ -812,16 +808,6 @@ export function warnUntypedFields(collection: string, schema: Record<string, unk
       `[vitehub] Content collection ${JSON.stringify(collection)} field ${JSON.stringify(field)} has no JSON Schema, so forms and tools get no hint for it. `
       + "Use a synchronous validator that has a Standard JSON Schema, such as Zod or Valibot. See https://vitehub.dev/docs/content/configure#json-schema",
     )
-  }
-}
-
-function acceptsUndefined(field: ContentField): boolean {
-  try {
-    const result = field["~standard"].validate(undefined)
-    return !(result instanceof Promise) && !result.issues
-  }
-  catch {
-    return false
   }
 }
 

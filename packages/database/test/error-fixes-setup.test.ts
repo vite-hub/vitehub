@@ -1,11 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { expect, it } from "vitest"
 
 import { databaseErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { migratePostgresDatabases } from "../src/internal/migration-plan.ts"
+import { tempDir, writeProjectFile } from "./support/temp.ts"
 
 import type { ResolvedDrizzleDatabaseConfig } from "../src/types.ts"
 
@@ -24,22 +24,16 @@ it.each(codes)("gives %s a fix and its own docs page", (code) => {
 })
 
 it("reports a missing Postgres driver of `vitehub database migrate` with its code and fix", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-database-driver-"))
-  try {
-    await writeFile(join(root, "package.json"), "{\"private\":true}")
-    await mkdir(join(root, "node_modules/pg"), { recursive: true })
-    await writeFile(join(root, "node_modules/pg/package.json"), JSON.stringify({ main: "index.js", name: "pg" }))
-    await writeFile(join(root, "node_modules/pg/index.js"), "throw new Error('pg is not installed')\n")
-    await mkdir(join(root, "migrations"))
-    const database = { connection: { url: "postgres://127.0.0.1:1/app" }, dialect: "postgresql", driver: "node-postgres", migrationsDir: join(root, "migrations"), name: "default" } as ResolvedDrizzleDatabaseConfig
-    const error = await migratePostgresDatabases([database], { allowDataLoss: false, env: {}, projectRoot: root }, () => {})
-    expect(error).toMatchObject({
-      code: "DATABASE_POSTGRES_DRIVER_MISSING",
-      fix: expect.stringContaining("pnpm add pg"),
-      message: "Cannot load the `pg` package from the project. Install it, for example with `pnpm add pg`.",
-    })
-  }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  const root = await tempDir("vitehub-database-driver-")
+  await writeFile(join(root, "package.json"), "{\"private\":true}")
+  await writeProjectFile(join(root, "node_modules/pg/package.json"), JSON.stringify({ main: "index.js", name: "pg" }))
+  await writeFile(join(root, "node_modules/pg/index.js"), "throw new Error('pg is not installed')\n")
+  await mkdir(join(root, "migrations"))
+  const database = { connection: { url: "postgres://127.0.0.1:1/app" }, dialect: "postgresql", driver: "node-postgres", migrationsDir: join(root, "migrations"), name: "default" } as ResolvedDrizzleDatabaseConfig
+  const error = await migratePostgresDatabases([database], { allowDataLoss: false, env: {}, projectRoot: root }, () => {})
+  expect(error).toMatchObject({
+    code: "DATABASE_POSTGRES_DRIVER_MISSING",
+    fix: expect.stringContaining("pnpm add pg"),
+    message: "Cannot load the `pg` package from the project. Install it, for example with `pnpm add pg`.",
+  })
 })

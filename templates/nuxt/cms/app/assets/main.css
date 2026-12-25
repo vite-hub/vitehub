@@ -40,4 +40,6 @@ nav a:hover, footer a:hover, .story a {
   ol { list-style: decimal; padding-left: 1em; }
   blockquote { border-inline-start: 2px solid var(--sun); padding-inline-start: 1em; }
   pre { font-size: 0.8em; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.8em; text-align: start; }
+  :is(th, td) { border-bottom: 1px solid var(--border); padding: 0.6em 0.8em 0.6em 0; text-align: start; }
 }

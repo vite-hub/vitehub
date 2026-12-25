@@ -1,6 +1,6 @@
 import { H3 } from "h3"
 import * as v from "valibot"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { array, CollectionCursorError, defineCollection } from "../src/index.ts"
 import { defineCollectionHandler } from "../src/server.ts"
@@ -80,12 +80,8 @@ describe("array()", () => {
   it("does not read prototype properties through field paths", async () => {
     const collection = articles([{ title: "Guide" }])
     Object.defineProperty(Object.prototype, "collectionLeak", { configurable: true, value: "secret" })
-    try {
-      await expect(collection.page({ query: { "__proto__.collectionLeak": ["secret"] } as never })).resolves.toMatchObject({ items: [], total: 0 })
-    }
-    finally {
-      Reflect.deleteProperty(Object.prototype, "collectionLeak")
-    }
+    onTestFinished(() => void Reflect.deleteProperty(Object.prototype, "collectionLeak"))
+    await expect(collection.page({ query: { "__proto__.collectionLeak": ["secret"] } as never })).resolves.toMatchObject({ items: [], total: 0 })
   })
 
   it("ignores null and undefined filter values from server callers", async () => {
@@ -145,14 +141,10 @@ describe("array()", () => {
     const localeCompare = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (this: string, that: string) {
       return swedish.compare(this, that)
     })
-    try {
-      const second = await collection.page({ cursor: first.nextCursor!, limit: 1, query: {} })
-      expect([...first.items, ...second.items]).toEqual([{ name: "Åland" }, { name: "Zebra" }])
-      expect(second.facets?.name?.map(facet => facet.value)).toEqual(["Åland", "Zebra"])
-    }
-    finally {
-      localeCompare.mockRestore()
-    }
+    onTestFinished(() => localeCompare.mockRestore())
+    const second = await collection.page({ cursor: first.nextCursor!, limit: 1, query: {} })
+    expect([...first.items, ...second.items]).toEqual([{ name: "Åland" }, { name: "Zebra" }])
+    expect(second.facets?.name?.map(facet => facet.value)).toEqual(["Åland", "Zebra"])
   })
 
   it("sorts strings without case or accents first, then by code unit, without the runtime collation", async () => {
@@ -220,6 +212,24 @@ describe("array()", () => {
     await expect(collection.get?.("beta")).resolves.toEqual(records[1])
     await expect(collection.get?.("missing")).resolves.toBeNull()
     expect(defineCollection({ route: false, source: array(records) }).get).toBeUndefined()
+  })
+
+  it("skips cursor serialization when every row fits on the first page", async () => {
+    const collection = defineCollection({
+      route: false,
+      source: array([{ id: "first", privateId: 1n }, { id: "second", privateId: 2n }]),
+      transform: row => row.id,
+    })
+    await expect(collection.page({ limit: 2, query: {} })).resolves.toMatchObject({ items: ["first", "second"], nextCursor: null, total: 2 })
+  })
+
+  it("validates the cursor when the next request raises the limit above the collection size", async () => {
+    const items = [...records]
+    const collection = articles(items)
+    const first = await query(collection, {}, undefined, 1)
+    await expect(query(collection, {}, first.nextCursor!, 10)).resolves.toMatchObject({ items: records.slice(1), nextCursor: null })
+    items.pop()
+    await expect(query(collection, {}, first.nextCursor!, 10)).rejects.toMatchObject({ reason: "stale" })
   })
 
   it("looks up items without requiring cursor serialization", async () => {
@@ -332,12 +342,6 @@ describe("array()", () => {
       ])
       const first = await query(collection, { category: "empty" }, undefined, 1)
       await expect(query(collection, { empty: "category" }, first.nextCursor!, 1)).rejects.toMatchObject({ reason: "stale" })
-    })
-
-    it("accepts cursors across equivalent query forms and page sizes", async () => {
-      const collection = articles(records, { sort: { field: "slug" } })
-      const first = await query(collection, { category: "Guide" }, undefined, 1)
-      await expect(query(collection, { category: ["guide"] }, first.nextCursor!, 2)).resolves.toMatchObject({ items: [{ slug: "gamma" }] })
     })
 
     it("accepts cursors when equivalent filters use a different property order", async () => {

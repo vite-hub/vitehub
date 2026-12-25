@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createBabysitterPreflight } from "../src/babysitter/preflight.ts";
+import { tempDir } from "./support/git.ts";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -54,15 +54,11 @@ describe("Babysitter host prerequisites", () => {
   });
 
   it("resolves env shebangs past assignments", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "vitehub-preflight-"));
+    const directory = await tempDir("vitehub-preflight-");
     const executable = join(directory, "installer");
-    try {
-      await writeFile(executable, "#!/usr/bin/env FOO=bar node\nconsole.log('ok')\n");
-      await chmod(executable, 0o755);
-      const result = await createBabysitterPreflight({ command: executable })();
-      expect(result.pause).toBeUndefined();
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+    await writeFile(executable, "#!/usr/bin/env FOO=bar node\nconsole.log('ok')\n");
+    await chmod(executable, 0o755);
+    const result = await createBabysitterPreflight({ command: executable })();
+    expect(result.pause).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { storeError, webhooksErrors } from "./errors.ts"
+import { tryStore, webhooksErrors } from "./errors.ts"
 import { createMemberEndpoint, memberEndpointHosts } from "./members.ts"
 import { requireMemberEndpoints } from "./runtime.ts"
 import { sealWebhooksText, unsealWebhooksText } from "./sealing.ts"
@@ -92,13 +92,10 @@ export async function startMemberPairing(owner: string): Promise<Result<{ code: 
   if (keyError) return [keyError, undefined]
   const now = Date.now()
   const expiresAt = now + memberPairingLifetime
-  try {
+  return tryStore(async () => {
     await endpoints.insertPairing({ id, owner, state: "waiting", agent: null, host: null, address: null, sealed, expiresAt, createdAt: now })
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
-  return [undefined, { code, secret, expiresAt }]
+    return [undefined, { code, secret, expiresAt }]
+  })
 }
 
 /**
@@ -121,7 +118,7 @@ export async function pairMemberEndpoint(input: unknown, options: { hosts?: read
   if (!agent) return invalid("`inbox` must be \"Claude Code\" or \"Codex\"")
   const now = Date.now()
   const id = await codeKey(code)
-  try {
+  return tryStore(async () => {
     const row = await endpoints.pairing(id)
     if (!row || row.expiresAt < now) return [undefined, { status: "expired" }]
     if (row.state !== "waiting") return [undefined, { status: "used" }]
@@ -140,10 +137,7 @@ export async function pairMemberEndpoint(input: unknown, options: { hosts?: read
     if (sealError) return [sealError, undefined]
     const moved = await endpoints.movePairing(id, "waiting", "paired", now, { agent, host: checked.host, address: memberPairingAddress(field("thread")), sealed })
     return [undefined, moved ? { status: "paired", pairing: toPairing(moved) } : { status: "used" }]
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  })
 }
 
 /**
@@ -152,36 +146,25 @@ export async function pairMemberEndpoint(input: unknown, options: { hosts?: read
  */
 export async function refuseMemberPairing(code: string): Promise<Result<boolean, MemberPairingErrorCode>> {
   const { endpoints } = requireMemberEndpoints()
-  try {
-    return [undefined, Boolean(await endpoints.movePairing(await codeKey(code), "waiting", "refused", Date.now()))]
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  return tryStore(async () => [undefined, Boolean(await endpoints.movePairing(await codeKey(code), "waiting", "refused", Date.now()))])
 }
 
 /** The pairing of `code` while it works, when `owner` minted it, as `[error, pairing]`; `null` otherwise. */
 export async function getMemberPairing(owner: string, code: string): Promise<Result<MemberPairing | null, MemberPairingErrorCode>> {
   const { endpoints } = requireMemberEndpoints()
-  try {
+  return tryStore(async () => {
     const row = await endpoints.pairing(await codeKey(code))
     return [undefined, row && row.owner === owner && row.expiresAt >= Date.now() ? toPairing(row) : null]
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  })
 }
 
 /** Deletes the code of `owner`, such as when they close the setup prompt. */
 export async function cancelMemberPairing(owner: string, code: string): Promise<Result<void, MemberPairingErrorCode>> {
   const { endpoints } = requireMemberEndpoints()
-  try {
+  return tryStore(async () => {
     await endpoints.removePairing(await codeKey(code), owner)
     return [undefined, undefined]
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
+  })
 }
 
 /** What `allowMemberPairing()` returns. */
@@ -216,17 +199,15 @@ export interface AllowMemberPairingOptions {
 export async function allowMemberPairing(owner: string, code: string, options: AllowMemberPairingOptions): Promise<Result<MemberAllowResult, MemberPairingErrorCode | CreateMemberEndpointErrorCode>> {
   const { endpoints, developmentKey } = requireMemberEndpoints()
   const id = await codeKey(code)
-  let used: StoredMemberPairing | undefined
-  try {
+  const [readError, found] = await tryStore(async () => {
     const row = await endpoints.pairing(id)
-    if (row && row.owner !== owner) return [undefined, { status: "not-owner" }]
-    if (!row) return [undefined, { status: "expired" }]
-    used = await endpoints.movePairing(id, "paired", "used", Date.now())
-  }
-  catch (error) {
-    return [storeError(error), undefined]
-  }
-  if (!used) return [undefined, { status: "expired" }]
+    if (row && row.owner !== owner) return [undefined, "not-owner" as const] as const
+    if (!row) return [undefined, "expired" as const] as const
+    return [undefined, await endpoints.movePairing(id, "paired", "used", Date.now()) ?? ("expired" as const)] as const
+  })
+  if (readError) return [readError, undefined]
+  if (typeof found === "string") return [undefined, { status: found }]
+  const used = found
   const pairing = toPairing(used)
   const name = typeof options.name === "function" ? options.name(pairing) : options.name
   const member = { owner, name, ...(options.ownerName ? { ownerName: options.ownerName } : {}), ...(options.ownerEmail ? { ownerEmail: options.ownerEmail } : {}) }

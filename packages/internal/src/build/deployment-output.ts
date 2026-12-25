@@ -14,7 +14,7 @@ import { createVercelFunctionRuntimePackagesPass } from "./vercel-runtime-packag
 import type { ProviderOutputConfigOwnership } from "./provider-output-config.ts"
 import type { VercelFunctionRuntimePackagesRequest } from "./vercel-runtime-packages.ts"
 import type { ProviderDeploymentOutputGeneration, ProviderOutputCatalog as ProviderOutputCatalogType } from "./provider-output-catalog.ts"
-import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { buildDiagnostics } from "../build-diagnostics.ts"
 import { invariant, invariantError } from "../invariant.ts"
 import { isPathInside } from "../paths.ts"
 
@@ -263,7 +263,7 @@ async function readProviderOutputOwnershipFile(outputRoot: string, fileName: str
   try {
     const parsed: unknown = JSON.parse(await readFile(resolveProviderOutputOwnershipFile(outputRoot, fileName), "utf8"))
     if (!Array.isArray(parsed) || !parsed.every(value => typeof value === "string")) {
-      throw internalErrorDiagnostics.INTERNAL_B0035({ message: `Invalid Provider Output ownership file schema: ${JSON.stringify(fileName)}` })
+      throw buildDiagnostics.INTERNAL_B0035({ message: `Invalid Provider Output ownership file schema: ${JSON.stringify(fileName)}` })
     }
     return parsed
   }
@@ -531,7 +531,7 @@ async function writeVercelDeploymentOutput(options: VercelDeploymentOutputOption
   signal?.throwIfAborted()
   const { clientDir, staticIndex } = resolveClientOutput(options.rootDir, options.clientOutDir)
   const outputRoot = options.outputRoot ?? createDefaultVercelOutputRoot(options.rootDir)
-  const stagedOutputRoot = `${outputRoot}.pending`
+  const stagedOutputRoot = resolve(`${outputRoot}.pending`)
   const previousOutputRoot = `${outputRoot}.previous`
   const functionOutput = options.function ?? { kind: "root" }
   const serverFunctionName = functionOutput.kind === "root" ? "__server.func" : functionOutput.name
@@ -556,12 +556,14 @@ async function writeVercelDeploymentOutput(options: VercelDeploymentOutputOption
   try {
     await rm(stagedOutputRoot, { force: true, recursive: true })
     try {
-      await cp(outputRoot, stagedOutputRoot, { recursive: true })
+      await cp(outputRoot, stagedOutputRoot, {
+        recursive: true,
+        filter: (_, target) => target !== serverDir && (!staticIndex || target !== stagedStaticOutputDir),
+      })
     }
     catch (error) {
       if (!(error instanceof Error) || !("code" in error) || error.code !== "ENOENT") throw error
     }
-    await mkdir(serverDir, { recursive: true })
     await rm(serverDir, { force: true, recursive: true })
     await mkdir(serverDir, { recursive: true })
     try {
@@ -1145,7 +1147,7 @@ export async function resetProviderDeploymentOutputs(
   const resetsActiveFinalization = active && (!generation || active.state.generations.has(generation))
   if (resetsActiveFinalization) {
     active.state.rollback = true
-    active.controller.abort(internalErrorDiagnostics.INTERNAL_B0039({ message: "Provider Output finalization reset" }))
+    active.controller.abort(buildDiagnostics.INTERNAL_B0039({ message: "Provider Output finalization reset" }))
     active.reset = {
       failures: new Set([failure]),
       promise: active.promise.catch(() => undefined),

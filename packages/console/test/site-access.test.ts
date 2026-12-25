@@ -1,19 +1,15 @@
-import { fileURLToPath } from "node:url"
-
-import { createClient } from "@libsql/client"
-import { drizzle } from "drizzle-orm/libsql"
-import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { readConsolePublicKeys } from "@vite-hub/internal/console-signature"
 import { createSiteState, siteStateHash, verifySiteToken } from "@vite-hub/internal/site-token"
 
 import { createConsoleSiteStore, readSiteIntent, siteIntentCookie, siteIntentLifetime, siteIntentSetCookie, siteMember } from "../src/site-access.ts"
 
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { decodeCallerHeader, firstCookie, jsonPost, publicKeysFor } from "./support/auth.ts"
+import { consoleOrigin, consoleTestSecret, openConsoleDatabase, seedConsole } from "./support/database.ts"
 
 import type { OperationRpcTestResult } from "../../internal/test-utils/operation-rpc.ts"
-import type { ConsoleDatabase, LinkedConsoleProject } from "../src/projects.ts"
+import type { LinkedConsoleProject } from "../src/projects.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown, user: null as { id: string } | null }))
 
@@ -37,22 +33,18 @@ const { default: visit } = await import("../server/routes/visit.ts")
 const { default: invitePage } = await import("../server/routes/i/[id].ts")
 const { default: codePage } = await import("../server/routes/go/[code].ts")
 
-const consoleSecret = "c".repeat(64)
-const consoleOrigin = "https://console.test"
 const appUrl = "https://app.example.com/portal"
 const lanAppUrl = "http://192.168.0.43:4749"
 let rpcAppUrl = appUrl
-const clients: ReturnType<typeof createClient>[] = []
 const commentRoles = ["comments-read", "comments-write", "comments-resolve", "comments-delete"].map(id => ({ id, label: id }))
 const app: { answer: OperationRpcTestResult, mcp: string[], name?: string, calls: { operation: string, user: string }[] } = { answer: { ok: true, output: { write: true, roles: commentRoles } }, mcp: [], calls: [] }
 
 function callerOf(headers: Headers): string {
-  const caller: unknown = JSON.parse(Buffer.from(headers.get("x-vitehub-caller") ?? "", "base64url").toString())
-  return String(Reflect.get(Object(Reflect.get(Object(caller), "user")), "id"))
+  return String(Reflect.get(Object(decodeCallerHeader(headers).user), "id"))
 }
 
 beforeEach(() => {
-  vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleSecret)
+  vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleTestSecret)
   app.answer = { ok: true, output: { write: true, roles: commentRoles } }
   app.mcp = []
   delete app.name
@@ -65,8 +57,7 @@ beforeEach(() => {
     const headers = new Headers(init?.headers)
     app.calls.push({ operation, user: callerOf(headers) })
     if (operation === "project.get") {
-      const caller: unknown = JSON.parse(Buffer.from(headers.get("x-vitehub-caller") ?? "", "base64url").toString())
-      expect(caller).toMatchObject({ surface: "mcp" })
+      expect(decodeCallerHeader(headers)).toMatchObject({ surface: "mcp" })
       return operationRpcResponse(target, { ok: true, output: { ...(app.name ? { name: app.name } : {}), reference: app.mcp.map(name => ({ name })) } })
     }
     return operationRpcResponse(target, app.answer)
@@ -76,64 +67,55 @@ afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   state.user = null
-  clients.splice(0).forEach(client => client.close())
 })
 
 async function setup(url = appUrl) {
   rpcAppUrl = url
-  const client = createClient({ url: ":memory:" })
-  clients.push(client)
-  await client.execute("PRAGMA foreign_keys = ON")
-  const db = drizzle({ client })
-  await migrate(db, { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
+  const { client, count, db } = await openConsoleDatabase({
+    seed: {
+      users: [["u-ada", "Ada"], ["u-bob", "Bob"]],
+      teams: [["t-ada", "Ada's team", "t-ada"]],
+      members: [["m1", "t-ada", "u-ada", "owner"]],
+    },
+  })
   state.db = db
-  const now = Date.now()
-  for (const [id, name] of [["u-ada", "Ada"], ["u-bob", "Bob"]]) {
-    await client.execute({ sql: "insert into user (id, name, email, email_verified, created_at, updated_at) values (?, ?, ?, 0, ?, ?)", args: [id!, name!, `${name!.toLowerCase()}@example.com`, now, now] })
-  }
-  await client.execute({ sql: "insert into organization (id, name, slug, created_at) values (?, ?, ?, ?)", args: ["t-ada", "Ada's team", "t-ada", now] })
-  await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)", args: ["m1", "t-ada", "u-ada", "owner", now] })
-  const project = (await createConsoleProjectStore(db as ConsoleDatabase, consoleSecret, "t-ada").create({ url, createdBy: "u-ada" }))!
-  const { key: apiKey } = (await createConsoleApiKey(db as ConsoleDatabase, { userId: "u-ada", teamId: "t-ada", name: "Test" }))!
+  const project = (await createConsoleProjectStore(db, consoleTestSecret, "t-ada").create({ url, createdBy: "u-ada" }))!
+  const { key: apiKey } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "Test" }))!
   const api = async (method: string, path: string, body?: unknown, surface = "site", cookie = "") => {
     const request = new Request(`${consoleOrigin}/api/projects/${project.id}/${surface}${path}`, { method, headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json", cookie }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
     const endpoints = surface === "site" ? { item: siteApi, list: siteOverview } : { item: commentsApi, list: commentsOverview }
     const response = await (path ? endpoints.item : endpoints.list).fetch(request)
     return { status: response.status, body: await response.json() as Record<string, unknown>, headers: response.headers }
   }
-  const open = async (body: unknown, headers: Record<string, string> = {}) => await siteApi.fetch(new Request(`${consoleOrigin}/api/projects/${project.id}/site/open`, { method: "POST", headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json", ...headers }, body: JSON.stringify(body) }))
-  return { client, project, api, open }
-}
-
-function cookieOf(response: Response): string {
-  return response.headers.getSetCookie()[0]!.split(";")[0]!
+  const open = async (body: unknown, headers: Record<string, string> = {}) =>
+    await siteApi.fetch(jsonPost(`${consoleOrigin}/api/projects/${project.id}/site/open`, body, { authorization: `Bearer ${apiKey}`, ...headers }))
+  return { client, count, db, project, api, open }
 }
 
 async function visitApp(cookie: string | undefined, project?: string) {
   const appState = createSiteState()
-  const query = new URLSearchParams({ app: "https://app.example.com/portal", state: await siteStateHash(appState), return: "/docs", ...(project ? { project } : {}) })
+  const query = new URLSearchParams({ app: appUrl, state: await siteStateHash(appState), return: "/docs", ...(project ? { project } : {}) })
   const response = await visit.fetch(new Request(`${consoleOrigin}/visit?${query}`, { headers: cookie ? { cookie } : {} }))
   return { response, appState, location: response.headers.get("location") ?? "" }
 }
 
-async function verifyAt(project: LinkedConsoleProject, location: string, appState: string, kind: "site" | "preview" = "site") {
+async function verifyAt(project: LinkedConsoleProject, location: string, appState: string, kind: "site" | "preview" | "impersonate" = "site", origin = appUrl) {
   const url = new URL(location)
-  expect(`${url.origin}${url.pathname}`).toBe("https://app.example.com/portal/_vitehub/site")
-  const keys = readConsolePublicKeys({ [project.keyVariable]: project.publicKey })
-  if (!(keys instanceof Map)) throw new Error(keys.message)
-  return await verifySiteToken({ token: url.searchParams.get("token")!, keys, origin: "https://app.example.com/portal", state: appState, kinds: [kind] })
+  expect(`${url.origin}${url.pathname}`).toBe(`${origin}/_vitehub/site`)
+  const keys = publicKeysFor({ [project.keyVariable]: project.publicKey })
+  return await verifySiteToken({ token: url.searchParams.get("token")!, keys, origin, state: appState, kinds: [kind] })
 }
 
 describe("Site access in the Console", () => {
   it("does not issue Site access links for a LAN HTTP app, but still issues Hosted Comments invites", async () => {
     vi.stubEnv("VITEHUB_CONSOLE_ALLOW_PRIVATE", "true")
-    const { api, client, project } = await setup(lanAppUrl)
+    const { api, count, project } = await setup(lanAppUrl)
     const invite = { name: "Grace", grants: ["comments-read"] }
     const stateHash = await siteStateHash(createSiteState())
     for (const [path, body] of [["/invites", invite], ["/codes", {}], ["/token", { state: stateHash }]] as const) {
       expect.soft(await api("POST", path, body)).toMatchObject({ status: 403, body: { code: "CONSOLE_SITE_ORIGIN_INSECURE" } })
     }
-    expect((await client.execute("select count(*) as count from console_site_links")).rows[0]!.count).toBe(0)
+    expect(await count("console_site_links")).toBe(0)
     const hosted = await api("POST", "/invites", invite, "comments-access")
     expect(hosted.status).toBe(201)
     const opened = await commentsInvite.fetch(new Request(String(hosted.body.url)))
@@ -146,7 +128,7 @@ describe("Site access in the Console", () => {
     { path: "/codes", body: {}, page: codePage },
   ])("does not spend $path when the linked app uses LAN HTTP", async ({ path, body, page }) => {
     vi.stubEnv("VITEHUB_CONSOLE_ALLOW_PRIVATE", "true")
-    const { api, client, project } = await setup()
+    const { api, client, count, project } = await setup()
     const created = await api("POST", path, body)
     expect(created.status).toBe(201)
     const open = () => page.fetch(new Request(String(created.body.url)))
@@ -159,7 +141,7 @@ describe("Site access in the Console", () => {
     expect.soft(refused.status).toBe(403)
     expect.soft(await refused.text()).toContain("Site access needs HTTPS")
     expect.soft(refused.headers.has("set-cookie")).toBe(false)
-    expect.soft((await client.execute("select count(*) as count from console_site_grants")).rows[0]!.count).toBe(0)
+    expect.soft(await count("console_site_grants")).toBe(0)
     await setUrl(appUrl)
     expect((await open()).status).toBe(303)
     expect((await open()).status).toBe(410)
@@ -176,7 +158,7 @@ describe("Site access in the Console", () => {
     const opened = await commentsInvite.fetch(new Request(link))
     expect(opened.status).toBe(303)
     expect(opened.headers.get("location")).toBe(`${project.url}?comment=`)
-    expect(cookieOf(opened)).toMatch(new RegExp(`^__Host-vitehub-comments-pass-${project.id}=[\\w-]{43}$`))
+    expect(firstCookie(opened)).toMatch(new RegExp(`^__Host-vitehub-comments-pass-${project.id}=[\\w-]{43}$`))
     expect((await commentsInvite.fetch(new Request(link))).status).toBe(410)
     const { body } = await api("GET", "", undefined, "comments-access")
     expect(body.sessions).toMatchObject([{ kind: "guest", person: { name: "Grace" }, grants: ["comments-write"] }])
@@ -187,11 +169,11 @@ describe("Site access in the Console", () => {
   })
 
   it("lets only owners and admins invite and remove hosted Comments guests", async () => {
-    const { client, project, api } = await setup()
+    const { client, db, project, api } = await setup()
     const created = await api("POST", "/invites", { name: "Grace", grants: ["comments-write"], expiresInDays: 1 }, "comments-access")
     expect(created.status).toBe(201)
-    await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)", args: ["m2", "t-ada", "u-bob", "member", Date.now()] })
-    const { key } = (await createConsoleApiKey(state.db as ConsoleDatabase, { userId: "u-bob", teamId: "t-ada", name: "Bob" }))!
+    await seedConsole(client, { members: [["m2", "t-ada", "u-bob", "member"]] })
+    const { key } = (await createConsoleApiKey(db, { userId: "u-bob", teamId: "t-ada", name: "Bob" }))!
     const asBob = async (method: string, path: string, body?: unknown) => {
       const request = new Request(`${consoleOrigin}/api/projects/${project.id}/comments-access${path}`, { method, headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
       return (path ? commentsApi : commentsOverview).fetch(request)
@@ -227,9 +209,9 @@ describe("Site access in the Console", () => {
     expect(again.status).toBe(410)
     expect((await api("GET", "")).body.invites).toEqual([])
 
-    const { location, appState } = await visitApp(cookieOf(opened))
+    const { location, appState } = await visitApp(firstCookie(opened))
     const verified = await verifyAt(project, location, appState)
-    expect(verified).toMatchObject({ ok: true, destination: "https://app.example.com/portal/docs", claims: { name: "Grace", roles: ["comments-write"], kind: "site", path: "/docs" } })
+    expect(verified).toMatchObject({ ok: true, destination: `${appUrl}/docs`, claims: { name: "Grace", roles: ["comments-write"], kind: "site", path: "/docs" } })
     expect(verified.ok && verified.claims.sub).toMatch(/^site-guest:/)
     expect(verified.ok && verified.claims.email).toBeUndefined()
   })
@@ -237,32 +219,32 @@ describe("Site access in the Console", () => {
   it("stops new tokens after a revoke", async () => {
     const { api } = await setup()
     const created = await api("POST", "/invites", { name: "Grace", grants: ["comments-read"] })
-    const cookie = cookieOf(await invitePage.fetch(new Request(String(created.body.url))))
+    const cookie = firstCookie(await invitePage.fetch(new Request(String(created.body.url))))
     const sessions = (await api("GET", "")).body.sessions as { id: string, kind: string }[]
     expect(sessions).toMatchObject([{ kind: "guest", person: { name: "Grace" }, grants: ["comments-read"] }])
     expect(await api("DELETE", `/sessions/${sessions[0]!.id}`)).toMatchObject({ status: 200, body: { revoked: true, removedUser: true } })
     expect((await api("GET", "")).body.sessions).toEqual([])
     const { location } = await visitApp(cookie)
     expect(location).toMatch(/^\/open\?/)
-    expect(Object.fromEntries(new URL(location, consoleOrigin).searchParams)).toMatchObject({ project: "https://app.example.com/portal", site: "/docs" })
+    expect(Object.fromEntries(new URL(location, consoleOrigin).searchParams)).toMatchObject({ project: appUrl, site: "/docs" })
     expect(await api("DELETE", `/sessions/${sessions[0]!.id}`)).toMatchObject({ status: 404 })
   })
 
   it("gives the app no email for a passkey account", async () => {
-    const { client, project } = await setup()
-    const now = Date.now()
-    await client.execute({ sql: "insert into user (id, name, email, email_verified, created_at, updated_at) values (?, ?, ?, 0, ?, ?)", args: ["u-cy", "Cy", "u-cy@passkey.invalid", now, now] })
-    await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)", args: ["m2", "t-ada", "u-cy", "member", now] })
-    const db = state.db as ConsoleDatabase
+    const { client, db, project } = await setup()
+    await seedConsole(client, {
+      users: [["u-cy", "Cy", "u-cy@passkey.invalid"]],
+      members: [["m2", "t-ada", "u-cy", "member"]],
+    })
     expect(await siteMember(db, project, "u-cy")).toEqual({ id: "u-cy", name: "Cy" })
     expect(await siteMember(db, project, "u-ada")).toEqual({ id: "u-ada", name: "Ada", email: "ada@example.com" })
   })
 
   it("keeps passkey placeholders out of Site tokens and member sessions", async () => {
-    const { client, project, api } = await setup()
+    const { client, db, project, api } = await setup()
     const placeholder = "u-ada@passkey.invalid"
     await client.execute({ sql: "update user set email = ? where id = 'u-ada'", args: [placeholder] })
-    const store = createConsoleSiteStore(state.db as ConsoleDatabase, project.id)
+    const store = createConsoleSiteStore(db, project.id)
     await store.rememberMember({ id: "u-ada", name: placeholder }, [], "")
     const sessions = async () => ((await api("GET", "")).body.sessions as { person: unknown }[]).map(session => session.person)
     expect.soft(await sessions()).toEqual([{ id: "u-ada", name: "Ada" }])
@@ -287,7 +269,7 @@ describe("Site access in the Console", () => {
     expect(opened.status).toBe(303)
     expect(Object.fromEntries(new URL(opened.headers.get("location")!).searchParams)).toMatchObject({ return: "/runs/42", project: project.id, issuer: consoleOrigin, handoff: expect.any(String) })
     expect((await codePage.fetch(new Request(link))).status).toBe(410)
-    const cookie = cookieOf(opened)
+    const cookie = firstCookie(opened)
     const { location, appState } = await visitApp(cookie)
     expect(await verifyAt(project, location, appState)).toMatchObject({ ok: true, claims: { sub: "u-ada", name: "Ada", email: "ada@example.com", roles: ["console", "comments-read", "comments-write", "comments-resolve", "comments-delete"] } })
     expect((await api("GET", "")).body.sessions).toMatchObject([{ kind: "member", person: { id: "u-ada", name: "Ada" } }])
@@ -321,13 +303,13 @@ describe("Site access in the Console", () => {
     state.user = { id: "u-ada" }
     const visited = await visitApp(undefined)
     expect(await verifyAt(project, visited.location, visited.appState)).toMatchObject({ ok: true, claims: { sub: "u-ada", roles: expect.arrayContaining(["console"]) } })
-    const visitPass = cookieOf(visited.response)
+    const visitPass = firstCookie(visited.response)
     expect((await api("GET", "")).body.sessions).toMatchObject([{ kind: "member", person: { id: "u-ada" }, grants: expect.arrayContaining(["console"]) }])
 
     const appState = createSiteState()
     const input = { path: "/runs/42", state: await siteStateHash(appState) }
     const token = await api("POST", "/token", input)
-    expect(await verifyAt(project, String(token.body.url), appState)).toMatchObject({ ok: true, claims: { path: "/runs/42", aud: "https://app.example.com/portal" } })
+    expect(await verifyAt(project, String(token.body.url), appState)).toMatchObject({ ok: true, claims: { path: "/runs/42", aud: appUrl } })
     const tokenPass = token.headers.getSetCookie()[0]!.split(";")[0]!
     expect(tokenPass).not.toBe(visitPass)
     expect((await api("POST", "/token", input, "site", tokenPass)).headers.getSetCookie()[0]).toContain(`${tokenPass};`)
@@ -349,10 +331,10 @@ describe("Site access in the Console", () => {
     vi.stubGlobal("fetch", async (target: Request | string | URL, init?: RequestInit) => {
       const body = new TextDecoder().decode(init?.body as ArrayBuffer)
       const { operation } = operationRpcRequest(target, body)
-      const caller: unknown = JSON.parse(Buffer.from(new Headers(init?.headers).get("x-vitehub-caller") ?? "", "base64url").toString())
+      const caller = decodeCallerHeader(new Headers(init?.headers))
       if (operation === "project.get") return operationRpcResponse(target, { ok: true, output: { reference: [] } })
       expect(operation).toBe("site.access")
-      return operationRpcResponse(target, Object.hasOwn(Object(caller), "sections")
+      return operationRpcResponse(target, Object.hasOwn(caller, "sections")
         ? { failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: "No Site section." }, ok: false }
         : app.answer)
     })
@@ -360,7 +342,7 @@ describe("Site access in the Console", () => {
     const first = await visitApp(undefined)
     expect(await verifyAt(project, first.location, first.appState)).toMatchObject({ ok: true, claims: { sub: "u-bob", roles: ["console", "comments-read"] } })
     state.user = null
-    const pass = cookieOf(first.response)
+    const pass = firstCookie(first.response)
     const renewed = await visitApp(pass)
     expect(await verifyAt(project, renewed.location, renewed.appState)).toMatchObject({ ok: true, claims: { sub: "u-bob", roles: ["console", "comments-read"] } })
 
@@ -428,7 +410,7 @@ describe("Site access in the Console", () => {
   })
 
   it("names the app in the Comments handoff by the label of the link, else by the name the app reports", async () => {
-    const { project, api } = await setup()
+    const { db, project, api } = await setup()
     app.mcp = ["comments.get"]
     app.name = "acme-docs"
     const signed = async () => {
@@ -439,18 +421,18 @@ describe("Site access in the Console", () => {
       return match.claims.commentsAgent
     }
     expect(await signed()).toEqual({ projectId: project.id, teamId: project.teamId, resolve: false, name: "acme-docs" })
-    await createConsoleProjectStore(state.db as ConsoleDatabase, consoleSecret, "t-ada").rename(project.id, "Acme Docs")
+    await createConsoleProjectStore(db, consoleTestSecret, "t-ada").rename(project.id, "Acme Docs")
     expect(await signed()).toEqual({ projectId: project.id, teamId: project.teamId, resolve: false, name: "Acme Docs" })
   })
 
   it("keeps a pass to the project that issued it when two teams link the same app", async () => {
-    const { client, project, api } = await setup()
-    await client.execute({ sql: "insert into organization (id, name, slug, created_at) values (?, ?, ?, ?)", args: ["t-bob", "Bob's team", "t-bob", Date.now()] })
-    const other = (await createConsoleProjectStore(state.db as ConsoleDatabase, consoleSecret, "t-bob").create({ url: "https://app.example.com/portal", createdBy: "u-bob" }))!
+    const { client, db, project, api } = await setup()
+    await seedConsole(client, { teams: [["t-bob", "Bob's team", "t-bob"]] })
+    const other = (await createConsoleProjectStore(db, consoleTestSecret, "t-bob").create({ url: appUrl, createdBy: "u-bob" }))!
     const created = await api("POST", "/invites", { name: "Grace", grants: ["comments-read"] })
     const opened = await invitePage.fetch(new Request(String(created.body.url)))
     expect(new URL(opened.headers.get("location")!).searchParams.get("project")).toBe(project.id)
-    const cookie = cookieOf(opened)
+    const cookie = firstCookie(opened)
     const fallback = (await visitApp(cookie, other.id)).location
     expect(new URL(fallback, consoleOrigin).searchParams.get("app")).toBe(other.id)
     const { location, appState } = await visitApp(cookie, project.id)
@@ -459,14 +441,14 @@ describe("Site access in the Console", () => {
   })
 
   it("refuses the code of a removed member in one step, without a pass and without using the code", async () => {
-    const { client, api } = await setup()
+    const { client, count, api } = await setup()
     const code = await api("POST", "/codes", { path: "/runs/42" })
     await client.execute("delete from member where id = 'm1'")
     const opened = await codePage.fetch(new Request(String(code.body.url)))
     expect(opened.status).toBe(403)
     expect(opened.headers.getSetCookie()).toEqual([])
-    expect((await client.execute("select count(*) as count from console_site_grants")).rows[0]!.count).toBe(0)
-    await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)", args: ["m2", "t-ada", "u-ada", "owner", Date.now()] })
+    expect(await count("console_site_grants")).toBe(0)
+    await seedConsole(client, { members: [["m2", "t-ada", "u-ada", "owner"]] })
     expect((await codePage.fetch(new Request(String(code.body.url)))).status).toBe(303)
   })
 
@@ -496,7 +478,7 @@ describe("Site access in the Console", () => {
   it("applies the current app policy of the inviter before each guest token", async () => {
     const { api } = await setup()
     const created = await api("POST", "/invites", { name: "Grace", grants: ["comments-write"] })
-    const cookie = cookieOf(await invitePage.fetch(new Request(String(created.body.url))))
+    const cookie = firstCookie(await invitePage.fetch(new Request(String(created.body.url))))
     app.calls.length = 0
     expect((await visitApp(cookie)).location).toMatch(/^https:\/\/app\.example\.com\//)
     expect(app.calls).toEqual([{ operation: "site.access", user: "u-ada" }])
@@ -525,7 +507,7 @@ describe("Site access in the Console", () => {
   it("shows the roles of the last token of each member browser", async () => {
     const { api } = await setup()
     const code = await api("POST", "/codes", {})
-    const cookie = cookieOf(await codePage.fetch(new Request(String(code.body.url))))
+    const cookie = firstCookie(await codePage.fetch(new Request(String(code.body.url))))
     await visitApp(cookie)
     app.answer = { ok: true, output: { write: true, roles: commentRoles.slice(0, 1) } }
     expect((await api("GET", "")).body.sessions).toMatchObject([{ kind: "member", grants: ["console", ...commentRoles.map(role => role.id)] }])
@@ -548,15 +530,11 @@ describe("Site access in the Console", () => {
     vi.stubEnv("VITEHUB_CONSOLE_ALLOW_PRIVATE", "true")
     const response = await visit.fetch(new Request(`${consoleOrigin}/visit?${query}`))
     expect(response.status).toBe(303)
-    const location = new URL(response.headers.get("location")!)
-    expect(`${location.origin}${location.pathname}`).toBe(`${origin}/_vitehub/site`)
-    const keys = readConsolePublicKeys({ [project.keyVariable]: project.publicKey })
-    if (!(keys instanceof Map)) throw new Error(keys.message)
-    expect(await verifySiteToken({ token: location.searchParams.get("token")!, keys, origin, state: appState })).toMatchObject({ ok: true, claims: { sub: "u-ada" } })
+    expect(await verifyAt(project, response.headers.get("location")!, appState, "site", origin)).toMatchObject({ ok: true, claims: { sub: "u-ada" } })
   })
 
   it("refuses LAN HTTP visits without issuing a member pass", async () => {
-    const { client } = await setup(lanAppUrl)
+    const { count } = await setup(lanAppUrl)
     state.user = { id: "u-ada" }
     const query = new URLSearchParams({ app: lanAppUrl, state: await siteStateHash(createSiteState()), return: "/" })
     expect((await visit.fetch(new Request(`${consoleOrigin}/visit?${query}`))).status).toBe(400)
@@ -565,14 +543,14 @@ describe("Site access in the Console", () => {
     expect.soft(response.status).toBe(403)
     expect.soft(await response.text()).toContain("Site access needs HTTPS")
     expect.soft(response.headers.has("set-cookie")).toBe(false)
-    expect((await client.execute("select count(*) as count from console_site_grants")).rows[0]!.count).toBe(0)
+    expect(await count("console_site_grants")).toBe(0)
   })
 })
 
 describe("Impersonation and Content preview in the Console", () => {
   const start = { kind: "impersonate", target: { action: "start", userId: "app-user-1" } }
 
-  async function intentVisit(url: string, cookie: string, app = "https://app.example.com/portal") {
+  async function intentVisit(url: string, cookie: string, app = appUrl) {
     const link = new URL(url)
     const appState = createSiteState()
     const query = new URLSearchParams({ app, state: await siteStateHash(appState), return: link.searchParams.get("return")!, project: link.searchParams.get("project")!, intent: link.searchParams.get("intent")! })
@@ -587,7 +565,7 @@ describe("Impersonation and Content preview in the Console", () => {
     expect(opened.status).toBe(201)
     const body = await opened.json() as { url: string, expiresAt: string }
     const url = new URL(body.url)
-    expect(`${url.origin}${url.pathname}`).toBe("https://app.example.com/portal/_vitehub/site")
+    expect(`${url.origin}${url.pathname}`).toBe(`${appUrl}/_vitehub/site`)
     expect(Object.fromEntries(url.searchParams)).toEqual({ return: "/", project: project.id, intent: expect.stringMatching(/^[\w-]{43}$/) })
     expect(Date.parse(body.expiresAt) - Date.now()).toBeLessThanOrEqual(siteIntentLifetime)
     const [cookieLine] = opened.headers.getSetCookie()
@@ -595,15 +573,12 @@ describe("Impersonation and Content preview in the Console", () => {
     expect(app.calls).toEqual([{ operation: "auth.impersonate", user: "u-ada" }])
 
     state.user = { id: "u-ada" }
-    const visited = await intentVisit(body.url, cookieOf(opened))
+    const visited = await intentVisit(body.url, firstCookie(opened))
     expect(visited.response.status).toBe(303)
-    const keys = readConsolePublicKeys({ [project.keyVariable]: project.publicKey })
-    if (!(keys instanceof Map)) throw new Error(keys.message)
     const location = new URL(visited.location)
     expect(location.searchParams.get("intent")).toBe(url.searchParams.get("intent"))
-    const verified = await verifySiteToken({ token: location.searchParams.get("token")!, keys, origin: "https://app.example.com/portal", state: visited.appState, kinds: ["impersonate"] })
-    expect(verified).toMatchObject({ ok: true, claims: { kind: "impersonate", target: start.target, roles: [], path: "/", sub: "u-ada" } })
-    expect(await verifySiteToken({ token: location.searchParams.get("token")!, keys, origin: "https://app.example.com/portal", state: visited.appState })).toMatchObject({ ok: false, code: "SITE_TOKEN_KIND" })
+    expect(await verifyAt(project, visited.location, visited.appState, "impersonate")).toMatchObject({ ok: true, claims: { kind: "impersonate", target: start.target, roles: [], path: "/", sub: "u-ada" } })
+    expect(await verifyAt(project, visited.location, visited.appState, "site")).toMatchObject({ ok: false, code: "SITE_TOKEN_KIND" })
     expect(visited.response.headers.getSetCookie()).toEqual([expect.stringMatching(/^__Host-vitehub-site-intent-[\w-]{43}=; .*Max-Age=0/)])
     expect(app.calls).toEqual([{ operation: "auth.impersonate", user: "u-ada" }, { operation: "auth.impersonate", user: "u-ada" }])
 
@@ -620,8 +595,8 @@ describe("Impersonation and Content preview in the Console", () => {
     expect(opened.status).toBe(201)
     state.user = { id: "u-ada" }
     const link = new URL((await opened.json() as { url: string }).url)
-    const query = new URLSearchParams({ app: "https://app.example.com/portal", state: await siteStateHash(createSiteState()), return: "/", project: link.searchParams.get("project")!, intent: link.searchParams.get("intent")! })
-    expect((await visit.fetch(new Request(`${consoleOrigin}/visit?${query}`, { method: "HEAD", headers: { cookie: cookieOf(opened) } }))).status).toBe(405)
+    const query = new URLSearchParams({ app: appUrl, state: await siteStateHash(createSiteState()), return: "/", project: link.searchParams.get("project")!, intent: link.searchParams.get("intent")! })
+    expect((await visit.fetch(new Request(`${consoleOrigin}/visit?${query}`, { method: "HEAD", headers: { cookie: firstCookie(opened) } }))).status).toBe(405)
   })
 
   it("answers the path of a document preview from the app", async () => {
@@ -655,7 +630,7 @@ describe("Impersonation and Content preview in the Console", () => {
     app.answer = { ok: true, output: { path: "/" } }
     const opened = await open(start)
     const { url } = await opened.json() as { url: string }
-    const cookie = cookieOf(opened)
+    const cookie = firstCookie(opened)
 
     state.user = { id: "u-bob" }
     const bob = await intentVisit(url, cookie)
@@ -686,11 +661,12 @@ describe("Impersonation and Content preview in the Console", () => {
     }
 
     async function addProject(kind: "site" | "signed") {
-      const { client, project } = await setup()
-      const now = Date.now()
-      await client.execute({ sql: "insert into organization (id, name, slug, created_at) values (?, ?, ?, ?)", args: ["t-other", "Other team", "t-other", now] })
-      await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values (?, ?, ?, ?, ?)", args: ["m2", "t-other", "u-ada", "owner", now] })
-      const store = createConsoleProjectStore(state.db as ConsoleDatabase, consoleSecret, "t-other")
+      const { client, db, project } = await setup()
+      await seedConsole(client, {
+        teams: [["t-other", "Other team", "t-other"]],
+        members: [["m2", "t-other", "u-ada", "owner"]],
+      })
+      const store = createConsoleProjectStore(db, consoleTestSecret, "t-other")
       const input = { url: appUrl, createdBy: "u-ada" }
       const other = (await (kind === "site" ? store.registerSite(input) : store.create(input)))!
       await client.execute({ sql: "update console_projects set created_at = 0 where id = ?", args: [other.id] })
@@ -730,27 +706,24 @@ describe("Impersonation and Content preview in the Console", () => {
       const { project } = await setup()
       app.answer = { ok: true, output: { path: "/blog/hello" } }
       state.user = { id: "u-ada" }
-      const visited = await draftVisit("https://app.example.com/portal")
+      const visited = await draftVisit(appUrl)
       expect(visited.response.status).toBe(303)
       expect(visited.response.headers.getSetCookie()).toEqual([])
       expect(app.calls).toEqual([{ operation: "documents.preview", user: "u-ada" }])
       const location = new URL(visited.location)
-      expect(`${location.origin}${location.pathname}`).toBe("https://app.example.com/portal/_vitehub/site")
       expect(location.searchParams.get("intent")).toBe(visited.intent)
-      const keys = readConsolePublicKeys({ [project.keyVariable]: project.publicKey })
-      if (!(keys instanceof Map)) throw new Error(keys.message)
-      expect(await verifySiteToken({ token: location.searchParams.get("token")!, keys, origin: "https://app.example.com/portal", state: visited.appState, kinds: ["preview"] }))
+      expect(await verifyAt(project, visited.location, visited.appState, "preview"))
         .toMatchObject({ ok: true, claims: { kind: "preview", target, path: "/blog/hello", sub: "u-ada" } })
     })
 
     it("sends a visitor who is not signed in to the document in the Console, and signs nothing", async () => {
       await setup()
       state.user = null
-      const visited = await draftVisit("https://app.example.com/portal")
+      const visited = await draftVisit(appUrl)
       expect(visited.response.status).toBe(303)
       const location = new URL(visited.location, consoleOrigin)
       expect(location.pathname).toBe("/open")
-      expect(Object.fromEntries(location.searchParams)).toEqual({ project: "https://app.example.com/portal", path: "/content/posts/blog/hello?draft" })
+      expect(Object.fromEntries(location.searchParams)).toEqual({ project: appUrl, path: "/content/posts/blog/hello?draft" })
       expect(app.calls).toEqual([])
     })
 
@@ -758,11 +731,11 @@ describe("Impersonation and Content preview in the Console", () => {
       await setup()
       app.answer = { ok: true, output: { path: "/blog/hello" } }
       state.user = { id: "u-bob" }
-      expect((await draftVisit("https://app.example.com/portal")).response.status).toBe(403)
+      expect((await draftVisit(appUrl)).response.status).toBe(403)
       state.user = { id: "u-ada" }
       expect((await draftVisit("https://other.example.com")).response.status).toBe(403)
       app.answer = { failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: "No draft access." }, ok: false }
-      const refused = await draftVisit("https://app.example.com/portal")
+      const refused = await draftVisit(appUrl)
       expect(refused.response.status).toBe(403)
       expect(refused.location).toBe("")
       expect(await refused.response.text()).toContain("No draft access. (CONSOLE_ACCESS_DENIED)")

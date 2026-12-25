@@ -5,7 +5,7 @@
  * The harness runs `node <shim> <processes.json> <index>`. The file holds `{ allow, processes }`. The shim starts one
  * process with `PATH`, `HOME`, `LANG` and `TMPDIR` from the harness, then the configured `env`, then `PLUGIN_ROOT` and
  * `PLUGIN_DATA`, and creates `PLUGIN_DATA` first. A `./` command resolves in the plugin root and must stay there after
- * links are resolved. Without a `root`, the plugin root is the parent of the directory that holds the file, which is
+ * links are resolved. Without a `root`, the plugin root is the `root` directory beside the file, which is
  * where Codex copies a staged plugin.
  *
  * A hook handler gets the portable input of its event, and its output maps back to the native output that both harnesses
@@ -48,7 +48,7 @@ const [file, index] = process.argv.slice(2)
 const config = JSON.parse(readFileSync(file, "utf8"))
 const entry = config.processes[Number(index)]
 if (!entry) fail("No plugin process " + index + ".")
-const root = entry.root ?? realpathSync(dirname(dirname(file)))
+const root = entry.root ?? realpathSync(resolve(dirname(file), "root"))
 let command = entry.command
 if (command.startsWith("./")) {
   let real
@@ -84,10 +84,21 @@ else {
   if (event === "Stop") input.continuation_active = native.stop_hook_active === true
   const limit = 1048576
   const timeout = config.timeout ?? 60000
-  const child = spawn(command, args, { cwd, env, stdio: ["pipe", "pipe", "inherit"] })
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal))
-  let stopped
-  const stop = (reason) => { stopped ??= reason; child.kill("SIGKILL") }
+  const grouped = process.platform !== "win32"
+  const child = spawn(command, args, { cwd, env, detached: grouped, stdio: ["pipe", "pipe", "inherit"] })
+  const kill = signal => {
+    if (grouped && child.pid) {
+      try { process.kill(-child.pid, signal) } catch {}
+    }
+    else child.kill(signal)
+  }
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => kill(signal))
+  const stop = reason => {
+    kill("SIGKILL")
+    child.stdout.destroy()
+    child.stdin.destroy()
+    fail(reason)
+  }
   const timer = setTimeout(() => stop("The hook handler ran longer than " + timeout + " ms."), timeout)
   const output = []
   let size = 0
@@ -100,9 +111,10 @@ else {
   child.stdin.end(JSON.stringify(input))
   const code = await new Promise(done => { child.on("error", () => done(-1)); child.on("close", done) })
   clearTimeout(timer)
-  if (stopped) fail(stopped)
   if (code !== 0) fail("The hook handler exited with " + code + ".")
-  const text = Buffer.concat(output).toString("utf8")
+  let text
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(output)) }
+  catch { fail("The hook handler wrote invalid UTF-8.") }
   if (/^[ \t\n\r]*$/.test(text)) process.exit(0)
   let result
   try { result = JSON.parse(text) }

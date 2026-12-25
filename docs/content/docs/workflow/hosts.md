@@ -48,6 +48,7 @@ ViteHub picks the `cloudflare` driver on the `cloudflare` host. The build writes
 - `concurrency` uses the `ViteHubWorkflowConcurrency` Durable Object, bound as `VITEHUB_WORKFLOW_CONCURRENCY`. The build adds it.
 - A deployed Worker without the Workflow binding fails with `WORKFLOW_R0036`. Only `vite dev` runs the Workflow inline without it.
 - Set `binding` and `name` only to use an existing Cloudflare Workflow, in an app with one Workflow.
+- Cloudflare Workflow names are per account. When two apps deploy to one account, set [`namePrefix`](/docs/workflow/configure#share-a-cloudflare-account) in each.
 
 Local dev on workerd keeps a sleeping run in `running`, and a run that fails with `NonRetryableError` loses the error name and message. A deployed Worker reports both.
 :::
@@ -62,7 +63,6 @@ pnpm add @vercel/functions workflow @workflow/builders
 ViteHub needs `workflow` 5.7.1 or a later 5.x and `@workflow/builders` 5.1.4 or a later 5.x. Without them, the build fails with `WORKFLOW_R0006`.
 
 - `run` replays in the DevKit sandbox. Code outside `step.do()` must follow the [rules for code in `run`](/docs/workflow/steps#rules-for-code-in-run) and must not use Node APIs. Step callbacks run in a normal function and can use Node APIs.
-- `pause()`, `resume()`, and `restart()` are not supported.
 - A custom run id (`start({ id })`) reserves the run for 30 days after it starts, the longest that the Workflow DevKit hook allows, or until the run ends when it runs longer. After that, the same id starts a new run.
 - `list({ status })` filters after it reads a page, so a page can be shorter than `limit` while `cursor` is set. Keep paging until `cursor` is null.
 - `concurrency` fails the build with `WORKFLOW_CONCURRENCY_VERCEL_UNSUPPORTED`.
@@ -91,9 +91,8 @@ OpenWorkflow picks its storage in this order:
 - Each retry wait lasts at most 365 days.
 - Run views omit `payload`: OpenWorkflow stores the original input for execution and restart, not the schema output that `run` receives.
 - `list({ status })` filters after it reads a page, so a page can be shorter than `limit` while `cursor` is set. Keep paging until `cursor` is null.
-- `pause()` and `resume()` are not supported.
 - `vite dev` keeps runs in the local SQLite file, also when `.env` has a Postgres URL. Set `remote: true` to use that database in dev.
-- Set `worker: false` to start no worker in the web servers. Then start one in its own process with `startOpenWorkflowWorker()` from `@vite-hub/workflow/openworkflow`, on the same storage.
+- Set `workflow: { worker: false }` (as in [Configure the host](/docs/workflow/configure#configure-the-host)) to start no worker in the web servers, then run one in its own process with `startOpenWorkflowWorker()` from `@vite-hub/workflow/openworkflow` on the same storage. See the [Workflow package README](https://github.com/vite-hub/vitehub/tree/main/packages/workflow#openworkflow-storage-and-worker).
 :::
 
 :::tabs-item{label="Dev and other hosts"}
@@ -104,29 +103,3 @@ In `vite dev` without a durable driver, such as for the `cloudflare` host withou
 Netlify has no Workflow driver of its own. Set `driver`, or the build fails. Deno and other hosts need `driver: 'openworkflow'` with `postgres.url` or `sqlite.path`, or the build fails with `WORKFLOW_C0020`.
 :::
 ::
-
-## Turn the worker off on Node
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { host: 'node', workflow: { worker: false } },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ host: 'node', workflow: { worker: false } })],
-})
-```
-:::
-::
-
-The [Workflow package README](https://github.com/vite-hub/vitehub/tree/main/packages/workflow#openworkflow-storage-and-worker) shows the worker process.

@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { readdir, readFile } from "node:fs/promises"
+import { resolve } from "node:path"
 
 import { defineContent } from "@vite-hub/content"
 import { useSource, glob } from "@vite-hub/source"
@@ -9,6 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 import { createDocsManifest } from "../src/manifest.ts"
 import { docsMarkdown, docsSearchSections } from "../src/markdown.ts"
 import { createDocsSearch, docsIndexedPages, docsManifestPages, docsPanelSearchSections, docsUnindexedSearchSections } from "../src/navigation.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { DocsSearchSection } from "../src/types.ts"
 
@@ -120,33 +120,23 @@ describe("docs search on the vitehub.dev content", () => {
   })
 
   it("lists a panel's Overview and pages, such as error codes, after the section's own pages", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "vitehub-docs-panel-search-"))
-    try {
-      const files: Record<string, string> = {
-        "docs/kv/.navigation.yml": "title: KV\n",
-        "docs/kv/index.md": "---\ntitle: KV\n---\nKV.\n",
-        "docs/kv/server-api.md": "---\ntitle: Server API\n---\nRead and write keys.\n",
-        "docs/kv/diagnostics/index.md": "---\ntitle: KV diagnostics\nnavigation.panel: true\n---\nKV codes.\n",
-        "docs/kv/diagnostics/kv_disabled.md": "---\ntitle: KV_DISABLED\n---\nKV is off.\n",
-      }
-      for (const [file, source] of Object.entries(files)) {
-        await mkdir(dirname(join(dir, file)), { recursive: true })
-        await writeFile(join(dir, file), source)
-      }
-      const manifest = await createDocsManifest({ dir, base: "/" })
-      const records: DocsSearchSection[] = [
-        ...docsManifestPages(manifest).map(page => ({ id: page.path, title: page.sourceTitle, titles: ["KV"], level: 1, content: "" })),
-        { id: "/docs/kv/server-api#kv_disabled", title: "KV_DISABLED", titles: ["KV", "Server API"], level: 3, content: "KV is off." },
-      ]
-      const order = (index: readonly DocsSearchSection[], query = "kv") => createDocsSearch(index)(query, 12).map(record => record.id)
-      expect(order(records).indexOf("/docs/kv/server-api")).toBeGreaterThan(order(records).indexOf("/docs/kv/diagnostics/kv_disabled"))
-      const marked = docsPanelSearchSections(manifest, records)
-      expect(order(marked).filter(id => !id.includes("#"))).toEqual(["/docs/kv", "/docs/kv/server-api", "/docs/kv/diagnostics", "/docs/kv/diagnostics/kv_disabled"])
-      expect(order(marked, "KV_DISABLED")[0]).toBe("/docs/kv/diagnostics/kv_disabled")
-    }
-    finally {
-      await rm(dir, { recursive: true, force: true })
-    }
+    const dir = await tempDir("vitehub-docs-panel-search-", {
+      "docs/kv/.navigation.yml": "title: KV\n",
+      "docs/kv/index.md": "---\ntitle: KV\n---\nKV.\n",
+      "docs/kv/server-api.md": "---\ntitle: Server API\n---\nRead and write keys.\n",
+      "docs/kv/diagnostics/index.md": "---\ntitle: KV diagnostics\nnavigation.panel: true\n---\nKV codes.\n",
+      "docs/kv/diagnostics/kv_disabled.md": "---\ntitle: KV_DISABLED\n---\nKV is off.\n",
+    })
+    const manifest = await createDocsManifest({ dir, base: "/" })
+    const records: DocsSearchSection[] = [
+      ...docsManifestPages(manifest).map(page => ({ id: page.path, title: page.sourceTitle, titles: ["KV"], level: 1, content: "" })),
+      { id: "/docs/kv/server-api#kv_disabled", title: "KV_DISABLED", titles: ["KV", "Server API"], level: 3, content: "KV is off." },
+    ]
+    const order = (index: readonly DocsSearchSection[], query = "kv") => createDocsSearch(index)(query, 12).map(record => record.id)
+    expect(order(records).indexOf("/docs/kv/server-api")).toBeGreaterThan(order(records).indexOf("/docs/kv/diagnostics/kv_disabled"))
+    const marked = docsPanelSearchSections(manifest, records)
+    expect(order(marked).filter(id => !id.includes("#"))).toEqual(["/docs/kv", "/docs/kv/server-api", "/docs/kv/diagnostics", "/docs/kv/diagnostics/kv_disabled"])
+    expect(order(marked, "KV_DISABLED")[0]).toBe("/docs/kv/diagnostics/kv_disabled")
   })
 
   it("needs every word and returns nothing for an unknown word", () => {

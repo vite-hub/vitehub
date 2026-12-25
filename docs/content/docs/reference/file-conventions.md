@@ -26,6 +26,7 @@ A file in the directory convention also turns its feature on, so the app needs n
 | Realtime | `server/realtime/<path>.ts` | None | Normalized relative path. |
 | Workflow | `server/workflows/<path>.ts`, or a folder with `index.ts` | `<path>.workflow.ts` | Relative file or folder path. Agent Definitions use their Agent name by default. `agentWorkflow(...)` overrides it, and `runtime: false` opts out. |
 | Schedule | `server/schedules/<path>.ts` | `<path>.schedule.ts` | Relative path. |
+| Search | `server/search/<name>.ts` | None | The file name. A name has lowercase letters, digits, and dashes, so `server/search/posts.ts` is `useSearch('posts')`. |
 | Source | `server/sources/<path>.ts` | None | Relative path, so `server/sources/docs.ts` is `useSource('docs')`. The file default-exports a Source, such as `glob()` or `github()`. Source is always on, so the file needs no key. |
 | Task | `server/tasks/<path>.ts` | None | Nitro task name: the relative path with `/` changed to `:`, so `server/tasks/db/seed.ts` is `db:seed`. An `index` file uses its folder name. Only `vitehub()` on a Vite + Nitro host registers these files. |
 | Sandbox Task | `server/sandbox-tasks/<path>/{package.json,index.ts}` | `<path>.sandbox-task.ts` outside `server/sandbox-tasks/` | Folder or suffix path, without the trailing `.sandbox-task`. |
@@ -34,6 +35,7 @@ A file in the directory convention also turns its feature on, so the app needs n
 - ViteHub normalizes every path. Suffix names drop a leading `src/`.
 - In Nuxt, `server/` means the server directory of the app and of each layer it extends. Read [Nuxt layers](/docs/frameworks/nuxt#nuxt-layers).
 - The table shows `.ts`. Other JavaScript and TypeScript module extensions work where the package allows them. The default Database suffix file is exactly `src/database.ts`.
+- A suffix file that exports names and no default is not a Definition. A framework route file such as React Router's `app/routes/jobs.queue.ts`, which exports `loader` or `action`, stays a route. Files in the directory convention are always Definitions.
 - Test and declaration files are never Definitions, so `server/schedules/digest.test.ts`, `digest.spec.ts`, and `digest.d.ts` can sit next to `digest.ts`.
 - Rate Limit has no file convention on purpose. Call `requireRateLimit(event, id, options)` in a normal H3 handler. Its ID is the provider identity.
 
@@ -71,6 +73,8 @@ A define function takes one object with its function and the options. The file d
 | Workflow | `defineWorkflow({ schema, concurrency, run(event, step) })` |
 | Content | `export default defineContent({ ... })` |
 | Database | `export default defineDatabase({ schema })` in `server/databases/<name>.ts` |
+| Flags | `export default defineFlags({ <flag>: { default, values, public, userChoice } })` in `server/flags.ts` |
+| Search | `export default defineSearch({ fields, rows })` in `server/search/<name>.ts` |
 
 Avoid aggregate named exports for discovered Definitions. The generated Runtime Registry expects one discovered boundary per file convention.
 
@@ -121,14 +125,6 @@ Names need non-empty path segments, and no `.` or `..` segments, query strings, 
 
 ## Cloudflare Worker exports
 
-On Cloudflare, the named exports of `server/cloudflare.ts` become exports of the Worker entry, so a Durable Object, Workflow, or `WorkerEntrypoint` class in your app can run. Bindings and migrations stay in your project Wrangler config. Other hosts ignore the file. Read [Your own Worker classes](/docs/hosts/cloudflare#your-own-worker-classes).
+On Cloudflare, the named exports of `server/cloudflare.ts` become exports of the Worker entry, so a Durable Object, Workflow, or `WorkerEntrypoint` class in your app can run. Declare their bindings and migrations in `nitro.cloudflare.wrangler`. Other hosts ignore the file. Read [Your own Worker classes](/docs/hosts/cloudflare#your-own-worker-classes).
 
-## Generated files
-
-Generated files in `.vitehub/**` and host output folders show what discovery and Provider Output made. Edit your Definition files, not these.
-
-## Related
-
-- [Generated files](/docs/development/generated-files)
-- [Definitions and discovery](/docs/development/definition-discovery)
-- [Import paths](/docs/reference/import-paths)
+Edit your Definition files, not generated files under `.vitehub/**` or host output folders. See [Generated files](/docs/development/generated-files), [Definitions and discovery](/docs/development/definition-discovery), and [Import paths](/docs/reference/import-paths).

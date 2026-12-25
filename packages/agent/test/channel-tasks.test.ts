@@ -1,25 +1,19 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { ignored } from "@vite-hub/channels"
 import { agentInvocationId, defineAgent, resolveAgentTriggerInvocation, runAgentTrigger, streamAgentTrigger } from "../src/index.ts"
-import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
+import { markDiscoveredAgentName, withDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
 import { setWorkflowJournalName } from "../src/internal/workflow-journal-name.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/invocations.ts"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempState } from "./support/temp-state.ts"
 import type { AgentTriggerAcceptedInvocation, AgentTriggerFailedEvent, AgentTriggerPrepareResult, AgentTriggerRunInvokeResult } from "../src/types.ts"
 
 const hostedConsoleLink = (project: string, path: string): string => `https://console.vitehub.dev/open?project=${encodeURIComponent(project)}&path=${encodeURIComponent(path)}`
 
-const cleanups: Array<() => Promise<void> | void> = []
-
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   vi.unstubAllGlobals()
 })
 
@@ -32,6 +26,7 @@ function ticketsAgent(options: {
   delayMs?: number
   inline?: boolean
   lazyTarget?: "definition" | "module"
+  triageName?: "file" | "none"
   failed?: (event: AgentTriggerFailedEvent) => void
   taskFailed?: (event: AgentTriggerFailedEvent) => void
   hostThrows?: boolean
@@ -43,7 +38,10 @@ function ticketsAgent(options: {
   })
   const triage = vi.fn((context: { input: { data?: unknown, prompt?: unknown }, run?: { runId?: string } }) => ({ data: context.input.data, prompt: context.input.prompt, runId: context.run?.runId }))
   const mirror = vi.fn((input: { data?: unknown }) => input.data)
-  const triageAgent = defineAgent({ name: "triage", driver: { run: triage }, runtime: false })
+  const unnamedTriage = defineAgent({ driver: { run: triage }, runtime: false })
+  const triageAgent = options.triageName === "file" ? withDiscoveredAgentName(unnamedTriage, "triage")
+    : options.triageName === "none" ? unnamedTriage
+      : defineAgent({ name: "triage", driver: { run: triage }, runtime: false })
   const agent = defineAgent({
     name: "support",
     channels: {
@@ -90,21 +88,15 @@ function ticketsAgent(options: {
   return { agent, host, mirror, triage }
 }
 
-async function stateFile() {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-channel-tasks-"))
-  const state = createLibsqlAgentState({ url: `file:${join(dir, "state.sqlite")}` })
-  cleanups.push(async () => {
-    await state.disconnect()
-    await rm(dir, { force: true, recursive: true })
-  })
-  return state
+function stateFile() {
+  return tempState("vitehub-channel-tasks-")
 }
 
 function serve(agent: ReturnType<typeof ticketsAgent>["agent"], state: Awaited<ReturnType<typeof stateFile>>) {
   const handler = createChannelWebhookRouteHandler(agent as never)
   const options = { agentName: "support", webhookState: state }
   const stop = handler.resume(options)
-  cleanups.push(stop)
+  onTestFinished(stop)
   const send = (ticket: Ticket) => handler(new Request("https://example.com/_vitehub/agents/support/webhooks/tickets", {
     body: JSON.stringify(ticket),
     headers: { "content-type": "application/json" },
@@ -312,6 +304,35 @@ describe("Channel trigger tasks", () => {
     await runAgentTrigger(agent, runtime, "tickets.opened", { payload: { id: "7", kind: "triage" } })
     expect(triage).toHaveBeenCalledOnce()
     expect(host).not.toHaveBeenCalled()
+  })
+
+  it("names a lazy task Agent after its discovered file", async () => {
+    const state = await stateFile()
+    const stored: unknown[] = []
+    const taskPrepare = vi.fn(async () => {
+      const [scope] = await state.webhookDeliveryScopes()
+      stored.push(...(await state.webhookDeliveries(scope ?? "")).map(delivery => delivery.invocation?.agentName))
+    })
+    const { agent, host, triage } = ticketsAgent({ lazyTarget: "module", taskPrepare, triageName: "file" })
+    const { send } = serve(agent, state)
+
+    expect(await (await send({ id: "20", kind: "triage" })).json()).toMatchObject({ accepted: true, queued: true })
+    await vi.waitFor(() => expect(triage).toHaveBeenCalledOnce(), { timeout: 10_000 })
+    expect(stored).toEqual(["triage"])
+    expect(host).not.toHaveBeenCalled()
+  })
+
+  it("reports a task Agent without a name when the task is selected, and keeps the other routes", async () => {
+    const { agent, host, triage } = ticketsAgent({ lazyTarget: "module", triageName: "none" })
+    const runtime = { ...createAgentRuntimeContext({ runtime: "unknown", waitUntil: vi.fn() }), capabilities: {} }
+    const matches = await createChannelWebhookRouteHandler(agent as never).declaredPathMatcher(new Request("https://example.com/hello"))
+
+    expect(matches("/hello")).toBe(false)
+    await runAgentTrigger(agent, runtime, "tickets.opened", { payload: { id: "21", kind: "plain" } })
+    expect(host).toHaveBeenCalledOnce()
+    await expect(runAgentTrigger(agent, runtime, "tickets.opened", { payload: { id: "22", kind: "triage" } }))
+      .rejects.toThrow('Task "triage" of trigger "tickets.opened" needs an Agent with a stable non-empty name.')
+    expect(triage).not.toHaveBeenCalled()
   })
 
   it("rejects a task that is not declared or declares both agent and run", async () => {

@@ -12,31 +12,7 @@ Use it to find what makes a Worker slow to start, to check that a change makes t
 
 ## Turn it on
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    bundle: true,
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ bundle: true })],
-})
-```
-:::
-::
-
-Then build your app and read the report:
+Set `bundle: true` in `vitehub()` or `nuxt.config.ts` (see [Get started](/docs/bundle/get-started#turn-on-the-report)), then build your app and read the report:
 
 ```bash [Terminal]
 vite build                         # or nuxt build
@@ -55,22 +31,4 @@ These commands read `.vitehub/bundle/` directly and do not need a running server
 - **Against.** The change from a saved report, side by side.
 - **Checks.** Problems that the report proves, such as a server that is too large for the host.
 
-Vite apps with Nitro 3, Nuxt 4.7 apps with the `nitro` package, and Nuxt 5 apps are supported.
-
-::card-group
-  :::card{title="Get started" icon="i-lucide-rocket" to="/docs/bundle/get-started"}
-  Measure a build, find why a package is in it, and compare two builds.
-  :::
-
-  :::card{title="Read the report" icon="i-lucide-chart-bar" to="/docs/bundle/report"}
-  What startup, groups, and routes mean, and how the plugin measures them.
-  :::
-
-  :::card{title="Checks" icon="i-lucide-shield-check" to="/docs/bundle/checks"}
-  Fail CI when the server is over the host limit.
-  :::
-
-  :::card{title="Reference" icon="i-lucide-book-open" to="/docs/bundle/reference"}
-  Every command, flag, file, and export.
-  :::
-::
+Vite apps with Nitro 3, Nuxt 4.7 apps with the `nitro` package, and Nuxt 5 apps are supported. Continue with [Get started](/docs/bundle/get-started), [Read the report](/docs/bundle/report), [Checks](/docs/bundle/checks), or [Reference](/docs/bundle/reference).

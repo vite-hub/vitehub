@@ -3,7 +3,7 @@ import { resolve } from "node:path"
 
 import { selectContentStorage } from "@vite-hub/internal/build/content-storage"
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { findDefinitionActivations } from "@vite-hub/internal/definition-catalog"
+import { findDefinitionActivations } from "@vite-hub/internal/build/suffix-definitions"
 import { featureDiscovery } from "@vite-hub/internal/features"
 import { findContentEntry } from "@vite-hub/source/vite"
 import { parseAst } from "vite"
@@ -15,6 +15,7 @@ import type { Plugin } from "vite"
 
 const [
   agentVite,
+  analyticsVite,
   authConsole,
   authVite,
   blobVite,
@@ -29,18 +30,23 @@ const [
   databaseConfig,
   databaseVite,
   emailVite,
+  flagsVite,
   formsVite,
   i18nNuxt,
   i18nVite,
   kvVite,
   markdownTemplateVite,
   mcpVite,
+  paymentsVite,
+  webPushVite,
   queueVite,
+  quotasVite,
   rateLimitVite,
   realtimeVite,
   sandboxTaskVite,
   sandboxVite,
   scheduleVite,
+  searchVite,
   syncVite,
   webContainerVite,
   webhooksVite,
@@ -48,6 +54,7 @@ const [
   workspaceVite,
 ] = await Promise.all([
   importOptionalOwner("@vite-hub/agent", () => import("@vite-hub/agent/vite")),
+  importOptionalOwner("@vite-hub/analytics", () => import("@vite-hub/analytics/vite")),
   importOptionalOwner("@vite-hub/auth", () => import("@vite-hub/auth/console")),
   importOptionalOwner("@vite-hub/auth", () => import("@vite-hub/auth/vite")),
   importOptionalOwner("@vite-hub/blob", () => import("@vite-hub/blob/vite")),
@@ -62,18 +69,23 @@ const [
   importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/config")),
   importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/vite")),
   importOptionalOwner("@vite-hub/email", () => import("@vite-hub/email/vite")),
+  importOptionalOwner("@vite-hub/flags", () => import("@vite-hub/flags/vite")),
   importOptionalOwner("@vite-hub/forms", () => import("@vite-hub/forms/vite")),
   importOptionalOwner("@vite-hub/i18n", () => import("@vite-hub/i18n/nuxt")),
   importOptionalOwner("@vite-hub/i18n", () => import("@vite-hub/i18n/vite")),
   importOptionalOwner("@vite-hub/kv", () => import("@vite-hub/kv/vite")),
   importOptionalOwner("@vite-hub/markdown-template", () => import("@vite-hub/markdown-template/vite")),
   importOptionalOwner("@vite-hub/mcp", () => import("@vite-hub/mcp/vite")),
+  importOptionalOwner("@vite-hub/payments", () => import("@vite-hub/payments/vite")),
+  importOptionalOwner("@vite-hub/web-push", () => import("@vite-hub/web-push/vite")),
   importOptionalOwner("@vite-hub/queue", () => import("@vite-hub/queue/vite")),
+  importOptionalOwner("@vite-hub/quotas", () => import("@vite-hub/quotas/vite")),
   importOptionalOwner("@vite-hub/rate-limit", () => import("@vite-hub/rate-limit/vite")),
   importOptionalOwner("@vite-hub/realtime", () => import("@vite-hub/realtime/vite")),
   importOptionalOwner("@vite-hub/sandbox", () => import("@vite-hub/sandbox/task/vite")),
   importOptionalOwner("@vite-hub/sandbox", () => import("@vite-hub/sandbox/vite")),
   importOptionalOwner("@vite-hub/schedule", () => import("@vite-hub/schedule/vite")),
+  importOptionalOwner("@vite-hub/search", () => import("@vite-hub/search/vite")),
   importOptionalOwner("@vite-hub/sync", () => import("@vite-hub/sync/vite")),
   importOptionalOwner("@vite-hub/web-container", () => import("@vite-hub/web-container/vite")),
   importOptionalOwner("@vite-hub/webhooks", () => import("@vite-hub/webhooks/vite")),
@@ -81,8 +93,16 @@ const [
   importOptionalOwner("@vite-hub/workspace", () => import("@vite-hub/workspace/vite")),
 ])
 
+export const flagsImports = {
+  runtime: "vite-hub/flags/runtime",
+  operations: "vite-hub/flags/operations",
+  database: "vite-hub/flags/database",
+  types: "vite-hub/flags",
+}
+
 export const ownerModules = {
   agentVite,
+  analyticsVite,
   authConsole,
   authVite,
   blobVite,
@@ -97,18 +117,23 @@ export const ownerModules = {
   databaseConfig,
   databaseVite,
   emailVite,
+  flagsVite,
   formsVite,
   i18nNuxt,
   i18nVite,
   kvVite,
   markdownTemplateVite,
   mcpVite,
+  paymentsVite,
+  webPushVite,
   queueVite,
+  quotasVite,
   rateLimitVite,
   realtimeVite,
   sandboxTaskVite,
   sandboxVite,
   scheduleVite,
+  searchVite,
   syncVite,
   webContainerVite,
   webhooksVite,
@@ -132,10 +157,11 @@ function asResolvedViteHubConfig<T extends object>(config: T): T & { [VITEHUB_PR
 }
 
 /**
- * Comments, Forms, Sync, Webhooks, and Content are on when the app has `server/comments.ts`, a Definition file directly
- * in `server/forms/`, `server/sync/`, or `server/webhooks/`, or `server/content.ts`, as the owner packages read them. A
- * `server/content.ts` whose `defineContent()` has `collections` and no `workspace` also needs `@vite-hub/cms`, which
- * adds the default store. This plugin fails the build when such a file exists but its package is not installed.
+ * Comments, Forms, Payments, Quotas, Search, Sync, Webhooks, and Content are on when the app has `server/comments.ts`,
+ * `server/payments.ts`, `server/quotas.ts`, a Definition file directly in `server/forms/`, `server/search/`,
+ * `server/sync/`, or `server/webhooks/`, or `server/content.ts`, as the owner packages read them. A `server/content.ts`
+ * whose `defineContent()` has `collections` and no `workspace` also needs `@vite-hub/cms`, which adds the default store.
+ * This plugin fails the build when such a file exists but its package is not installed.
  */
 export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {}): Plugin {
   return {
@@ -146,13 +172,17 @@ export function optionalOwnerEntriesPlugin(options: { database?: boolean } = {})
       const serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
       const content = await findContentEntry({ projectRoot, serverDirs: serverDirs?.slice() })
       const features: OptionalFeature[] = []
-      const has = (id: "comments" | "forms" | "sync" | "webhooks") => findDefinitionActivations(featureDiscovery(id), projectRoot, serverDirs ?? ["server"]).length > 0
+      const has = (id: "comments" | "flags" | "forms" | "payments" | "quotas" | "search" | "sync" | "webhooks") => findDefinitionActivations(featureDiscovery(id), projectRoot, serverDirs ?? ["server"]).length > 0
       if (has("comments")) features.push("comments", "database")
+      if (has("flags")) features.push("flags", "database")
       if (has("forms")) {
         features.push("forms")
         if (options.database !== false) features.push("database")
       }
+      if (has("payments")) features.push("payments", "database")
+      if (has("search")) features.push("search", "database")
       if (has("sync")) features.push("sync", "database")
+      if (has("quotas")) features.push("quotas", "database")
       if (has("webhooks")) features.push("webhooks")
       if (hasEventsDirectory(projectRoot, serverDirs)) features.push("database")
       if (content) {
@@ -182,6 +212,7 @@ export function commentsOffPlugin(): Plugin {
 }
 
 const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
+  "analytics": "analytics",
   "blob": "blob",
   "browser": "browser",
   "channels": "channels",
@@ -194,15 +225,20 @@ const ownerFacadeFeatures = new Map<string, OptionalFeature>(Object.entries({
   "email": "email",
   "events": "database",
   "forge": "forge",
+  "flags": "flags",
   "forms": "forms",
+  "quotas": "quotas",
   "gateways": "gateways",
   "kv": "kv",
   "markdown-template": "markdown-template",
   "mcp": "mcp",
+  "payments": "payments",
   "presets": "presets",
+  "web-push": "webPush",
   "queue": "queue",
   "rate-limit": "rateLimit",
   "sandbox": "sandbox",
+  "search": "search",
   "shell": "shell",
   "sync": "sync",
   "ui": "ui",

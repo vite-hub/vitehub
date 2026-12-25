@@ -21,10 +21,6 @@ import { useAgentAttachments } from "vite-hub/ui";
 
 ## Usage
 
-```ts
-import { useAgentAttachments } from "vite-hub/ui";
-```
-
 ```ts fragment
 const attachments = useAgentAttachments({
   accept: "image/*,.pdf",
@@ -40,12 +36,6 @@ async function submit(text: string) {
   attachments.clear();
 }
 ```
-
-## Features
-
-- Keeps raw `File` values until you send.
-- Creates a preview URL for images.
-- Gives file input attributes in `inputProps`.
 
 ## File Input
 
@@ -127,6 +117,4 @@ function useAgentAttachments(options?: UseAgentAttachmentsOptions): AgentAttachm
 
 ## Related
 
-- [Prompt input](/docs/ui/prompt-input) has an attachment row and paste support.
-- [Message parts](/docs/ui/message-parts) renders file parts in messages.
-- [Attachment](/docs/ui/attachment) shows one file with its upload state and actions.
+See [Prompt input](/docs/ui/prompt-input), [Message parts](/docs/ui/message-parts), and [Attachment](/docs/ui/attachment).

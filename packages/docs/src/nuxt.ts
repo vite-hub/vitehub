@@ -81,6 +81,16 @@ export interface DocsStartOptions {
   links?: DocsLink[]
 }
 
+/** Which parts of the docs shell an app with its own `app.vue` draws. The docs shell is whole when the docs own the app. */
+export interface DocsEmbedOptions {
+  /** The site header. Defaults to `false`: the host draws its own, and the mobile menu goes with the header. */
+  header?: boolean
+  /** The rail of sections beside the sidebar. Defaults to `false`: the sidebar then lists every section. */
+  rail?: boolean
+  /** `"own"` keeps the docs search dialog. `"host"`, the default, leaves the dialog to the host, which opens it with the `docs:search` state. */
+  search?: "own" | "host"
+}
+
 export interface DocsModuleOptions {
   /** Folder of Markdown pages, relative to the app root. Defaults to `content`. A page's URL is its path in the folder. */
   dir?: string
@@ -112,6 +122,8 @@ export interface DocsModuleOptions {
    */
   groups?: DocsGroup[]
   start?: DocsStartOptions
+  /** What the docs draw when the app has its own `app.vue`. Ignored when the docs own the app. */
+  embed?: DocsEmbedOptions
   /** Community links in the header on every page, such as a chat server. GitHub comes from `github`. */
   socials?: DocsLink[]
   /** Site pages linked at the end of every docs page, such as About and Privacy, so each one has a link to it. */
@@ -398,8 +410,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       }
     })
     const articleLayout = ownsApp ? "default" : "docs-article"
-    nuxt.options.alias["#docs/shell"] = addTemplate({ filename: "docs/shell.mjs", write: true, getContents: () => `export const ownsApp = ${ownsApp}\nexport const articleLayout = ${JSON.stringify(articleLayout)}\n` }).dst
-    addTemplate({ filename: "docs/shell.d.mts", write: true, getContents: () => `export declare const ownsApp: boolean\nexport declare const articleLayout: ${JSON.stringify(articleLayout)}\n` })
+    const embed = ownsApp
+      ? { header: true, rail: true, search: "own" as const }
+      : { header: options.embed?.header ?? false, rail: options.embed?.rail ?? false, search: options.embed?.search ?? "host" }
+    nuxt.options.alias["#docs/shell"] = addTemplate({ filename: "docs/shell.mjs", write: true, getContents: () => `export const ownsApp = ${ownsApp}\nexport const articleLayout = ${JSON.stringify(articleLayout)}\nexport const embed = ${JSON.stringify(embed)}\n` }).dst
+    addTemplate({ filename: "docs/shell.d.mts", write: true, getContents: () => `export declare const ownsApp: boolean\nexport declare const articleLayout: ${JSON.stringify(articleLayout)}\nexport declare const embed: { header: boolean, rail: boolean, search: "own" | "host" }\n` })
     nuxt.hook("vite:extend", async ({ config }) => {
       const { default: tailwind } = await import("@tailwindcss/vite")
       const plugins = config.plugins ??= []

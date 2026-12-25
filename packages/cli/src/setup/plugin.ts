@@ -6,11 +6,12 @@
  */
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import { parseArgs } from "node:util"
+import { parseArgs, types } from "node:util"
 
-import { parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp, checkSkillFrontmatter, skillFrontmatterBlock } from "@vite-hub/internal/agent-plugins/format"
+import { resolvePluginRelativePath } from "@vite-hub/internal/agent-plugins"
+import { checkSkillFrontmatter, skillFrontmatterBlock, parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
 import { isPlainRecord } from "@vite-hub/internal/object"
-import { archivePackagePaths, isSafeRelativePath, readTarGzip } from "@vite-hub/internal/tar"
+import { isSafeRelativePath, readTarGzip, unwrapTarFiles } from "@vite-hub/internal/tar"
 import { parse as parseYaml } from "yaml"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
@@ -21,6 +22,11 @@ import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cl
 
 /** The files of a plugin package by path from its root, such as the result of `pluginFiles()`. */
 export type PluginPackageFiles = ReadonlyMap<string, Uint8Array> | Readonly<Record<string, Uint8Array>>
+
+function pluginFileMap(files: PluginPackageFiles): ReadonlyMap<string, Uint8Array> {
+  const isFileMap = (value: PluginPackageFiles): value is ReadonlyMap<string, Uint8Array> => types.isMap(value)
+  return isFileMap(files) ? files : new Map(Object.entries(files))
+}
 
 /** A problem of the package, in `file`. */
 export interface PluginPackageReport extends PluginReport {
@@ -69,8 +75,8 @@ function isInside(root: string, path: string): boolean {
  * `hooks.json`, the files of `./` commands, and `assets/`. `reports` lists `extra` first, such as the problems of
  * reading the package.
  */
-export function validatePluginPackage(input: PluginPackageFiles, extra: readonly PluginPackageReport[] = []): PluginValidation {
-  const files: ReadonlyMap<string, Uint8Array> = input instanceof Map ? input : new Map(Object.entries(input))
+export function validatePluginPackage(input: PluginPackageFiles, extra: readonly PluginPackageReport[] = [], modes?: ReadonlyMap<string, number>): PluginValidation {
+  const files: ReadonlyMap<string, Uint8Array> = pluginFileMap(input)
   const reports = [...extra]
   const result: PluginValidation = { executables: [], hooks: [], mcpServers: [], reports, skills: [], valid: false }
   const report = (file: string, code: string, message: string, path: PluginReport["path"] = []) => reports.push({ code, file, message, path })
@@ -86,13 +92,16 @@ export function validatePluginPackage(input: PluginPackageFiles, extra: readonly
 
   function command(file: string, value: string, path: PluginReport["path"]): void {
     if (!value.startsWith("./")) return
-    if (files.has(value.slice(2))) result.executables.push(value.slice(2))
+    const resolved = resolvePluginRelativePath(value, resolve("/plugin"))
+    const key = resolved && relative(resolved.base, resolved.path).split(sep).join("/")
+    if (key && files.has(key)) {
+      result.executables.push(key)
+      const mode = modes?.get(key)
+      if (mode !== undefined && !(mode & 0o111)) report(file, `${file === "mcp.json" ? "mcp" : "hooks"}.command-not-executable`, `The file at ${JSON.stringify(value)} is not executable.`, path)
+    }
     else report(file, `${file === "mcp.json" ? "mcp" : "hooks"}.command-missing`, `The package has no file at ${JSON.stringify(value)}.`, path)
   }
 
-  for (const path of files.keys()) {
-    if (!isSafeRelativePath(path)) report(path, "package.path-escapes-root", "The path is not a relative path inside the plugin root. Clients reject it.")
-  }
   if (!files.has("plugin.json")) report("plugin.json", "manifest.missing", "The package has no plugin.json at its root.")
   const manifest = document("plugin", "plugin.json", parsePluginManifest)
   if (!manifest) return result
@@ -100,6 +109,15 @@ export function validatePluginPackage(input: PluginPackageFiles, extra: readonly
   Object.assign(result, { name: manifest.manifest.name, specVersion, ...manifest.manifest.version === undefined ? {} : { version: manifest.manifest.version } })
 
   const paths = [...files.keys()]
+  for (const path of paths) {
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      if (files.has(path.slice(0, slash))) {
+        report(path, "package.path-conflict", "A parent directory is also a file.")
+        break
+      }
+    }
+    if (!isSafeRelativePath(path)) report(path, "package.path-escapes-root", "The package needs a safe relative path.")
+  }
   for (const [location, component, directory] of [["skills", "skills", true], ["mcp.json", "mcp", false], ["hooks.json", "hooks", false]] as const) {
     const isDirectory = paths.some(path => path.startsWith(`${location}/`))
     if (directory ? files.has(location) : isDirectory) report(location, `${component}.location-invalid`, `Expected ${JSON.stringify(location)} to be a ${directory ? "directory" : "file"}. Clients do not load the component type.`)
@@ -133,9 +151,20 @@ export function validatePluginPackage(input: PluginPackageFiles, extra: readonly
   return { ...result, valid: reports.length === 0 }
 }
 
-async function readPluginDirectory(directory: string): Promise<{ files: Map<string, Uint8Array>, reports: PluginPackageReport[] }> {
+function componentDirectory(file: string): PluginPackageReport {
+  return { code: file === "mcp.json" ? "mcp.location-invalid" : "hooks.location-invalid", file, message: `Expected ${JSON.stringify(file)} to be a file. Clients do not load the component type.`, path: [] }
+}
+
+interface PluginSource {
+  files: Map<string, Uint8Array>
+  modes: Map<string, number>
+  reports: PluginPackageReport[]
+}
+
+async function readPluginDirectory(directory: string): Promise<PluginSource> {
   const root = await realpath(directory)
   const files = new Map<string, Uint8Array>()
+  const modes = new Map<string, number>()
   const reports: PluginPackageReport[] = []
   const visited = new Set([root])
   const walk = async (relative: string): Promise<void> => {
@@ -151,28 +180,43 @@ async function readPluginDirectory(directory: string): Promise<{ files: Map<stri
         continue
       }
       const stats = await stat(resolved)
-      if (stats.isFile()) files.set(path, await readFile(resolved))
+      if (stats.isFile()) {
+        files.set(path, await readFile(resolved))
+        modes.set(path, stats.mode)
+      }
       else if (stats.isDirectory() && !visited.has(resolved)) {
+        if (path === "mcp.json" || path === "hooks.json") {
+          reports.push(componentDirectory(path))
+          continue
+        }
         visited.add(resolved)
         await walk(path)
+        visited.delete(resolved)
       }
     }
   }
   await walk("")
-  return { files, reports }
+  return { files, modes, reports }
 }
 
-async function readPluginArchive(archive: Uint8Array<ArrayBuffer>): Promise<{ files: Map<string, Uint8Array>, reports: PluginPackageReport[] }> {
-  const entries = await readTarGzip(archive)
-  const paths = archivePackagePaths(entries.map(entry => entry.path))
+async function readPluginArchive(archive: Uint8Array<ArrayBuffer>): Promise<PluginSource> {
+  const entries = unwrapTarFiles(await readTarGzip(archive, true))
   const files = new Map<string, Uint8Array>()
+  const modes = new Map<string, number>()
   const reports: PluginPackageReport[] = []
-  for (const [index, entry] of entries.entries()) {
-    const path = paths[index]
-    if (path !== undefined) files.set(path, entry.bytes)
-    else reports.push({ code: "package.path-escapes-root", file: entry.path, message: "The archive path leaves the plugin root. Clients reject it.", path: [] })
+  for (const { path, bytes, directory, mode } of entries) {
+    if (directory) {
+      const file = path.replace(/\/$/, "")
+      if (file === "mcp.json" || file === "hooks.json") reports.push(componentDirectory(file))
+      continue
+    }
+    if (isSafeRelativePath(path)) {
+      files.set(path, bytes)
+      modes.set(path, mode)
+    }
+    else reports.push({ code: "package.path-escapes-root", file: path, message: "The archive path leaves the plugin root. Clients reject it.", path: [] })
   }
-  return { files, reports }
+  return { files, modes, reports }
 }
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -205,7 +249,7 @@ async function fetchPluginArchive(from: string, context: Pick<ViteHubCliContext,
  * `/.well-known/agent-plugin/index.json` names, checked against its digest. A link or an archive path that leaves the
  * root is reported and not read, and a single wrapper folder of an archive is removed, as `agentPlugins()` does.
  */
-export async function readPluginPackage(source: string, context: Pick<ViteHubCliContext, "cwd" | "fetch">): Promise<{ files: Map<string, Uint8Array>, reports: PluginPackageReport[] }> {
+export async function readPluginPackage(source: string, context: Pick<ViteHubCliContext, "cwd" | "fetch">): Promise<PluginSource> {
   if (/^https?:\/\//i.test(source)) return await readPluginArchive(await fetchPluginArchive(source, context))
   const path = resolve(context.cwd, source)
   const stats = await stat(path).catch(() => undefined)
@@ -214,23 +258,26 @@ export async function readPluginPackage(source: string, context: Pick<ViteHubCli
 }
 
 /**
- * Validate a package and write it to `directory` when it is valid, with mode 755 for the files of `./` commands.
- * `directory` must be missing or empty. Returns the validation; nothing is written when it is not valid, such as when a
- * path is absolute or has a `..` segment and would leave `directory`.
+ * Validate a package and write it to `directory` when it is valid, with mode 755 for executable files and `./` commands.
+ * `directory` must be missing or empty. Returns the validation; nothing is written when it is not valid.
  *
  * ```ts
  * await emitPlugin(pluginFiles(plugin, { origin: "https://app.example.com" }), "dist/plugin")
  * ```
  */
-export async function emitPlugin(files: PluginPackageFiles, directory: string, extra: readonly PluginPackageReport[] = []): Promise<PluginValidation> {
-  const validation = validatePluginPackage(files, extra)
+export async function emitPlugin(files: PluginPackageFiles, directory: string, extra: readonly PluginPackageReport[] = [], modes?: ReadonlyMap<string, number>): Promise<PluginValidation> {
+  const entries = new Map<string, Uint8Array>(pluginFileMap(files))
+  const validation = validatePluginPackage(entries, extra)
   if (!validation.valid) return validation
-  const existing = await readdir(directory).catch(() => [])
+  const existing = await readdir(directory).catch((error: unknown) => {
+    if (types.isNativeError(error) && "code" in error && error.code === "ENOENT") return []
+    throw error
+  })
   if (existing.length > 0) throw cliErrorDiagnostics.CLI_PLUGIN_OUT_NOT_EMPTY({ directory })
   const executables = new Set(validation.executables)
-  for (const [path, bytes] of files instanceof Map ? files : Object.entries(files)) {
+  for (const [path, bytes] of entries) {
     await mkdir(dirname(join(directory, path)), { recursive: true })
-    await writeFile(join(directory, path), bytes, { mode: executables.has(path) ? 0o755 : 0o644 })
+    await writeFile(join(directory, path), bytes, { flag: "wx", mode: executables.has(path) || ((modes?.get(path) ?? 0) & 0o111) !== 0 ? 0o755 : 0o644 })
   }
   return validation
 }
@@ -252,7 +299,7 @@ const usage = "vitehub plugin emit --from <url> --out <dir> [--json]\n       vit
  * package. Both exit with 1 when the package is not valid.
  */
 export const pluginCommand: ViteHubCliCommand = {
-  description: "Write the Agent Plugins package that a ViteHub app serves with `servePlugin()` to a directory, or check a package directory, `.tar.gz`, or URL against Agent Plugins 1.0.0 and 1.1.0. Exits with 1 when the package is not valid. Does not load the project config.",
+  description: "Emit or validate an Agent Plugins package. `emit` writes the package served by `servePlugin()` to a directory. `validate` checks a directory, `.tar.gz`, or URL against Agent Plugins 1.0.0 and 1.1.0. Exits with 1 when the package is not valid. Does not load the project config.",
   name: "plugin",
   run: async (args, context) => {
     const json = args.includes("--json")
@@ -262,7 +309,7 @@ export const pluginCommand: ViteHubCliCommand = {
         parsed = parseArgs({ allowPositionals: true, args, options: { from: { type: "string" }, help: { short: "h", type: "boolean" }, json: { type: "boolean" }, out: { type: "string" } }, strict: true })
       }
       catch (error: unknown) {
-        throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] ${error instanceof Error ? error.message : String(error)} Usage: ${usage}` })
+        throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] ${types.isNativeError(error) ? error.message : String(error)} Usage: ${usage}` })
       }
       const { positionals: [action, ...rest], values } = parsed
       if (values.help || action === undefined) {
@@ -273,7 +320,7 @@ export const pluginCommand: ViteHubCliCommand = {
       if (misuse) throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] \`vitehub plugin ${action}\` got other arguments than it takes. Usage: ${usage}` })
       const source = await readPluginPackage(action === "emit" ? values.from! : rest[0]!, context)
       const out = values.out === undefined ? undefined : resolve(context.cwd, values.out)
-      const validation = out ? await emitPlugin(source.files, out, source.reports) : validatePluginPackage(source.files, source.reports)
+      const validation = out ? await emitPlugin(source.files, out, source.reports, source.modes) : validatePluginPackage(source.files, source.reports, source.modes)
       if (json) writeSetupJson(context, { ...validation, ...(out && validation.valid ? { out } : {}) })
       else writeValidation(validation, context, out ? `Wrote ${out}.\n` : "The package is valid.\n")
       return validation.valid ? setupExitCodes.done : setupExitCodes.error

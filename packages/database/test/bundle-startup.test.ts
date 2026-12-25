@@ -1,31 +1,20 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { resolveDBViteConfig } from "../src/config.ts"
 import { libsqlStartupRule } from "../src/internal/bundle-startup.ts"
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
+import { tempDir, writeProjectFile } from "./support/temp.ts"
 
 async function project(definitions: Record<string, string> = {}, extension = "ts") {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-db-bundle-"))
-  tempDirs.push(rootDir)
+  const rootDir = await tempDir("vitehub-db-bundle-")
   for (const [name, body] of Object.entries(definitions)) {
-    const file = join(rootDir, "server", "databases", `${name}.${extension}`)
-    await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, [
+    await writeProjectFile(join(rootDir, "server", "databases", `${name}.${extension}`), [
       "import { defineDatabase } from '@vite-hub/database'",
       "import { sqliteTable, text } from 'drizzle-orm/sqlite-core'",
       "const items = sqliteTable('items', { title: text('title') })",
       ...body.startsWith("export") ? [body] : [`export default defineDatabase({ name: ${JSON.stringify(name)}, schema: { items }, ${body} })`],
-      "",
-    ].join("\n"))
+    ])
   }
   return rootDir
 }

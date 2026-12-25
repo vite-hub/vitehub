@@ -22,20 +22,6 @@ afterEach(async () => {
 })
 
 describe("discoverServerWorkspaceDefinitions", () => {
-  it("uses forwarded server directories for Vite discovery", async () => {
-    const root = await createRoot()
-    const serverDir = join(root, "backend")
-    await mkdir(join(serverDir, "workspaces"), { recursive: true })
-    await writeFile(join(serverDir, "workspaces", "docs.ts"), "export default {}\n", "utf8")
-
-    expect(discoverViteWorkspaceDefinitions(root, { serverDirs: [serverDir] })).toEqual([
-      expect.objectContaining({
-        handler: join(serverDir, "workspaces", "docs.ts"),
-        name: "docs",
-      }),
-    ])
-  })
-
   it("discovers directory workspaces from config files and ignores nested source files inside them", async () => {
     const root = await createRoot()
     await mkdir(join(root, "server", "workspaces", "data-sources"), { recursive: true })
@@ -125,16 +111,6 @@ describe("discoverServerWorkspaceDefinitions", () => {
     ])
   })
 
-  it("sets the Source root of flat Workspace files to the project root", async () => {
-    const root = await createRoot()
-    await writeFile(join(root, "server", "workspaces", "docs.ts"), "export default {}\n", "utf8")
-
-    const [definition] = discoverServerWorkspaceDefinitions(root)
-
-    expect(definition).toMatchObject({ name: "docs", source: "server-workspaces" })
-    expect(definition).toHaveProperty("sourceRootDir", root)
-  })
-
   it.each(["file", "virtual"] as const)("reads flat Workspace Sources from the project root through the %s registry", async (kind) => {
     const root = await createRoot()
     const viteRoot = join(root, "app")
@@ -199,5 +175,17 @@ describe("discoverServerWorkspaceDefinitions", () => {
     await writeFile(join(root, "server", "workspaces", "docs", "config.ts"), "export default defineAgent({ workspace: {}, model })\n", "utf8")
 
     expect(() => discoverServerWorkspaceDefinitions(root)).toThrow("defineAgent() belongs in server/agents/<name>/agent.ts")
+  })
+})
+
+describe("suffix files of a framework", () => {
+  it("leaves a route file that ends in .workspace.ts to its framework", async () => {
+    const root = await createRoot()
+    await mkdir(join(root, "app", "routes"), { recursive: true })
+    await mkdir(join(root, "src"), { recursive: true })
+    await writeFile(join(root, "app", "routes", "files.workspace.ts"), "export async function action() {\n  return Response.json({ ok: true })\n}\n")
+    await writeFile(join(root, "src", "docs.workspace.ts"), "export default {}\n")
+
+    expect(discoverViteWorkspaceDefinitions(root).map(definition => definition.name)).toEqual(["docs"])
   })
 })

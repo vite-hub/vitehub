@@ -5,17 +5,21 @@ import { pathToFileURL } from "node:url"
 import { build } from "esbuild"
 import { expect, it } from "vitest"
 
-it("keeps build dependencies out of the published application entry", async () => {
+async function entryImports(entry: string): Promise<string[]> {
   const result = await build({
     bundle: true,
-    entryPoints: [resolve(import.meta.dirname, "../dist/index.js")],
+    entryPoints: [resolve(import.meta.dirname, entry)],
     format: "esm",
     metafile: true,
     packages: "external",
     platform: "node",
     write: false,
   })
-  const imports = Object.values(result.metafile.outputs).flatMap(output => output.imports.map(entry => entry.path))
+  return Object.values(result.metafile.outputs).flatMap(output => output.imports.map(entry => entry.path))
+}
+
+it("keeps build dependencies out of the published application entry", async () => {
+  const imports = await entryImports("../dist/index.js")
 
   expect(imports).not.toContain("esbuild")
   expect(imports).not.toContain("vite")
@@ -25,16 +29,7 @@ it("keeps build dependencies out of the published application entry", async () =
 })
 
 it("keeps build dependencies out of the runtime Process entry", async () => {
-  const result = await build({
-    bundle: true,
-    entryPoints: [resolve(import.meta.dirname, "../dist/runtime/process.js")],
-    format: "esm",
-    metafile: true,
-    packages: "external",
-    platform: "node",
-    write: false,
-  })
-  const imports = Object.values(result.metafile.outputs).flatMap(output => output.imports.map(entry => entry.path))
+  const imports = await entryImports("../dist/runtime/process.js")
 
   expect(imports).not.toContain("esbuild")
   expect(imports).not.toContain("vite")

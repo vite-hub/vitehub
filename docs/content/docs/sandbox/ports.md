@@ -43,15 +43,10 @@ export default defineEventHandler(async () => {
 
 `expose(port, { protocol? })` returns a `URL` that reaches the port. `protocol` is `'http'`, `'https'`, or `'ws'`.
 
-```ts [server/utils/preview-url.ts]
-import { useSandbox } from 'vite-hub/sandbox'
-
-export async function previewUrl(id: string) {
-  const sandbox = useSandbox(id, { driver: { kind: 'vercel', ports: [3000] } })
-  const [error, url] = await sandbox.expose(3000)
-  if (error) throw error
-  return url.href
-}
+```ts [server/utils/preview-url.ts] fragment
+const [error, url] = await sandbox.expose(3000)
+if (error) throw error
+return url.href
 ```
 
 The URL reaches a process that your code started, so treat it as public unless the driver says otherwise. Close the Sandbox when the preview ends.

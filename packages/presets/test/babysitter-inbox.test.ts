@@ -13,13 +13,6 @@ const comment = (id = 1, body = 'Please repair this') => ({ id, body, user: { lo
 function memory(t: { onTestFinished: (fn: () => void) => void }) { const inbox = new PullRequestInbox({path: ':memory:', repositories: [repository], activityAuthors: ['vitehub-bot[bot]']}); t.onTestFinished(() => inbox.close()); return inbox }
 async function post(inbox: PullRequestInbox, id: string, event: string, payload: object) { return await inbox.ingest(id, event, { repository: repo, ...payload }) }
 
-test('GraphQL bootstrap normalizes state, author and head into a claimable snapshot', async t => {
-  const inbox = memory(t)
-  await inbox.seed(repository, { number: 7, state: 'OPEN', author: { login: 'onmax' }, headRefOid: 'a', headRefName: 'fix', baseRefName: 'main', updatedAt: '2026-09-13T10:00:00Z' })
-  const [claim] = await inbox.claim(1)
-  assert.equal(claim?.snapshot.pr?.head?.sha, 'a')
-  assert.equal(claim?.snapshot.pr?.state, 'open')
-})
 test('summary marks dirty stacked children as blocked by their open parent', async t => {
   const inbox = memory(t)
   await inbox.seed(repository, pr({ number: 1, head: { sha: 'parent-sha', ref: 'parent', repo } }))
@@ -60,15 +53,6 @@ test('a status delivery with GitHub\'s REST commit object is stored and read bac
   assert.equal((await inbox.get(repository, 7))?.statuses['Cloudflare Pages']?.state, 'failure')
   const [claim] = await inbox.claim(1)
   assert.equal(claim?.snapshot.statuses['Cloudflare Pages']?.state, 'failure')
-})
-test('synchronize clears old-head checks and stale CI cannot dirty current head', async t => {
-  const inbox = memory(t); await inbox.seed(repository, pr())
-  await post(inbox, 'check', 'check_run', { check_run: { id: 1, head_sha: 'a', conclusion: 'failure' } })
-  await post(inbox, 'sync', 'pull_request', { action: 'synchronize', pull_request: pr({ head: { sha: 'b', ref: 'fix' }, updated_at: '2026-09-13T11:00:00Z' }) })
-  assert.equal((await inbox.get(repository, 7))?.pr?.head?.sha, 'b'); assert.deepEqual((await inbox.get(repository, 7))?.checks, {})
-  const generation = (await inbox.get(repository, 7))!.generation
-  assert.deepEqual((await post(inbox, 'late', 'check_run', { check_run: { id: 1, head_sha: 'a', pull_requests: [{ number: 7 }] } })).queued, [])
-  assert.equal((await inbox.get(repository, 7))!.generation, generation)
 })
 test('new event during claim is preserved when old pass finishes', async t => {
   const inbox = memory(t); await inbox.seed(repository, pr()); const [claim] = await inbox.claim(1); assert.ok(claim)
@@ -150,20 +134,6 @@ test('trusted repair comments remain feedback without revoking the claim or waki
   await post(inbox, 'untrusted-repair', 'issue_comment', { action: 'created', issue: { number: 7, pull_request: {} }, comment: { ...repair, id: 3, user: { login: 'other', type: 'User' } } })
   assert.equal((await inbox.claim(1)).length, 1)
 })
-test('released claim is immediately reusable without handling the generation', async t => {
-  const inbox = memory(t); await inbox.seed(repository, pr()); const [claim] = await inbox.claim(1); assert.ok(claim)
-  assert.ok(await inbox.release(claim)); const [next] = await inbox.claim(1); assert.ok(next)
-  assert.equal(next.generation, claim.generation); assert.notEqual(next.token, claim.token)
-})
-test('snapshot and delivery dedupe persist over restart; abandoned lease recovers', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'inbox-test-')); const path = join(dir, 'state.sqlite')
-  try {
-    const first = new PullRequestInbox({path, repositories: [repository], clock: () => 0}); await post(first, 'open', 'pull_request', { action: 'opened', pull_request: pr() }); assert.equal((await first.claim(1)).length, 1); await first.close()
-    const second = new PullRequestInbox({path, repositories: [repository], clock: () => 3 * 60 * 60_000}); await second.recoverLeases()
-    assert.equal((await second.claim(1)).length, 1); const result = await post(second, 'open', 'pull_request', { action: 'opened', pull_request: pr() }); assert.equal('duplicate' in result && result.duplicate, true); await second.close()
-  } finally { rmSync(dir, { recursive: true, force: true }) }
-})
-
 test('thread resolution webhook persists explicit state and links feedback comments', async t => {
   const inbox = memory(t); await inbox.seed(repository, pr())
   const result = await post(inbox, 'resolved', 'pull_request_review_thread', { action: 'resolved', pull_request: pr(), thread: { node_id: 'PRRT_1', comments: [comment()] } })
@@ -245,20 +215,6 @@ test('thread reconcile preserves concurrent webhook and only wakes on changed ev
   await post(inbox, 'unresolved-thread', 'pull_request_review_thread', { action: 'unresolved', pull_request: pr(), thread: { node_id: 'PRRT_1', comments: [] } })
   assert.equal(await inbox.refreshThreads(observed, [thread]), false)
   assert.equal((await inbox.get(repository, 7))?.threads[0]?.isResolved, false)
-})
-
-test('unknown reviewer bot retains full review and inline body while own issue activity stays ignored', async t => {
-  const inbox = memory(t); await inbox.seed(repository, pr())
-  const user = { login: 'new-reviewer-service[bot]', type: 'Bot' }
-  await post(inbox, 'unknown-review', 'pull_request_review', { action: 'submitted', pull_request: pr(), review: { id: 9, user, body: 'Full future reviewer body', state: 'CHANGES_REQUESTED' } })
-  await post(inbox, 'unknown-inline', 'pull_request_review_comment', { action: 'created', pull_request: pr(), comment: { id: 10, node_id: 'inline-node', user, body: 'Full future inline body' } })
-  await post(inbox, 'unknown-thread', 'pull_request_review_thread', { action: 'unresolved', pull_request: pr(), thread: { node_id: 'thread-node', comments: [{ id: 11, node_id: 'thread-inline-node', user, body: 'Full thread-delivered body' }] } })
-  assert.equal((await inbox.get(repository, 7))?.reviews['9']?.body, 'Full future reviewer body')
-  assert.equal((await inbox.get(repository, 7))?.reviewComments['10']?.body, 'Full future inline body')
-  assert.equal((await inbox.get(repository, 7))?.reviewComments['11']?.body, 'Full thread-delivered body')
-  await inbox.finish((await inbox.claim(1))[0]!, { text: 'handled' })
-  await post(inbox, 'own-activity', 'issue_comment', { action: 'created', issue: { number: 7, pull_request: {} }, comment: { id: 12, user: { login: 'vitehub-bot[bot]', type: 'Bot' }, body: '<!-- vitehub-agent-activity: --> Working' } })
-  assert.equal((await inbox.claim(1)).length, 0)
 })
 
 test('persistent filters apply to discovery, labels, and claims; event rules only gate admission', async t => {

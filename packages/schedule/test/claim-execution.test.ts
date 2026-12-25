@@ -3,21 +3,26 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
 import { occurrenceDoneKey } from "../src/runtime/claims.ts"
-import { installProcessScheduleRuntime } from "../src/runtime/process.ts"
 import { resetScheduleRuntime, setScheduleRunStore } from "../src/runtime/state.ts"
 import { createMemoryScheduleRunStore } from "../src/runtime/store.ts"
 import { useSchedule } from "../src/schedule.ts"
 import { advanceTo, installInlineStartedSchedules } from "./started-runtime.ts"
+import { installManagedProcessRuntime } from "./support/setup.ts"
 
-const controllers: Array<{ close(): Promise<void> }> = []
+import type { ScheduleRunStore } from "../src/types.ts"
+
 const scheduledAt = new Date("2026-11-09T08:00:00.000Z")
 
-afterEach(async () => {
-  await Promise.all(controllers.splice(0).map(controller => controller.close()))
+afterEach(() => {
   resetScheduleRuntime()
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
+
+async function seedRunningAttempt(store: ScheduleRunStore, runId: string, scheduleId: string) {
+  await store.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId, scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
+  await store.createAttempt({ createdAt: scheduledAt, id: "stopped", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
+}
 
 describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handler recovery", (source) => {
   it.each(["getRun", "createRun", "createAttempt", "updateRun", "listAttempts", "updateAttempt"] as const)("retries after %s fails without publishing completion", async (operation) => {
@@ -30,21 +35,19 @@ describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handl
     let runId = `srun_static_daily_${scheduledAt.toISOString()}`
     let scheduleId: string | undefined
     const failure = new Error(`${operation} unavailable`)
+    const needsAttempt = operation === "listAttempts" || operation === "updateAttempt"
 
     if (source === "static") {
-      if (operation === "listAttempts" || operation === "updateAttempt") {
-        await store.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId: "daily", scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
-        await store.createAttempt({ createdAt: scheduledAt, id: "stopped", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
-      }
+      if (needsAttempt) await seedRunningAttempt(store, runId, "daily")
       vi.spyOn(store, operation).mockRejectedValueOnce(failure)
-      controllers.push(await installProcessScheduleRuntime({
+      await installManagedProcessRuntime({
         catchUp: "1m",
         interval: "1m",
         leases,
         onError,
         registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", run: handler }) },
         scheduleRunStore: store,
-      }))
+      })
       await vi.advanceTimersByTimeAsync(0)
       expect(onError).toHaveBeenCalledWith(failure)
     }
@@ -54,10 +57,7 @@ describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handl
       const [, schedule] = await useSchedule("daily").start(source === "started-once" ? { at: scheduledAt } : { cron: "0 8 * * *" })
       scheduleId = schedule!.id
       runId = `srun_started_${scheduleId}_${scheduledAt.toISOString()}`
-      if (operation === "listAttempts" || operation === "updateAttempt") {
-        await store.createRun({ attemptCount: 1, createdAt: scheduledAt, id: runId, scheduleId, scheduledAt, status: "running", target: "daily", updatedAt: scheduledAt })
-        await store.createAttempt({ createdAt: scheduledAt, id: "stopped", runId, startedAt: scheduledAt, status: "running", updatedAt: scheduledAt })
-      }
+      if (needsAttempt) await seedRunningAttempt(store, runId, scheduleId)
       vi.spyOn(store, operation).mockRejectedValueOnce(failure)
       await advanceTo("2026-11-09T08:00:10.000Z")
     }
@@ -82,14 +82,14 @@ describe.each(["static", "started-once", "started-cron"] as const)("%s pre-handl
     const store = createMemoryScheduleRunStore()
     const onError = vi.fn()
     if (source === "static") {
-      controllers.push(await installProcessScheduleRuntime({
+      await installManagedProcessRuntime({
         catchUp: "1m",
         interval: "1m",
         leases,
         onError,
         registry: { daily: async () => defineSchedule({ cron: "0 8 * * *", run: handler }) },
         scheduleRunStore: store,
-      }))
+      })
       await vi.advanceTimersByTimeAsync(60_000)
     }
     else {

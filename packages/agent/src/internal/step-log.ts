@@ -3,9 +3,12 @@
  *
  * The log holds each finished model call and each tool call of the main loop under a key, so that a
  * retry of an interrupted turn gives the loop the recorded results and continues after them.
- * `put` adds a step only while this attempt holds the Invocation and the key is new. When a model step
+ * `put` adds a step only while this attempt holds the Invocation and the key is new. It resolves to
+ * `undefined` when the write timed out or its result is unknown. When a model step
  * or the start of a tool call is not confirmed, the call fails, so a log never has a gap that a retry
- * could run a second time. A streamed model call is one step, recorded when its stream ends, in the shape
+ * could run a second time. When the store did not answer the write of the first step, the turn fails
+ * before the model runs, because a late first step makes an attempt that ran without a log look like
+ * one that a retry can continue. A streamed model call is one step, recorded when its stream ends, in the shape
  * of a generate result, so a retry can replay it as a stream or as a generate result. The AI SDK starts
  * the tools of a streamed call after the last part of its stream, so that step is in the log first. An
  * error part in a stream ends the log, because a replay cannot give that error back. The
@@ -15,10 +18,11 @@
  * log does not hold the calls after the loop, such as an output repair call. A retry of an attempt that
  * stopped after the loop replays the loop and makes those calls again.
  */
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { readAgentErrorProperty } from "../agent-error.ts"
 import type { LanguageModelMiddleware } from "ai"
 import { loadAiSdk } from "./ai-sdk-runtime.ts"
+import { bytesToBase64 } from "./base64.ts"
 
 const formatVersion = "1"
 const maxStepLength = 1_048_576
@@ -34,8 +38,7 @@ type ModelStep = Pick<GenerateResult, "content" | "finishReason" | "providerMeta
 type ToolCallOutcome = { output: unknown } | { error: { code?: unknown, message: string, name: string } }
 
 export interface AgentStepToolCall {
-  /** An earlier attempt started this call and did not record its end. */
-  interrupted: boolean
+  blocked: boolean
   /** Returns the recorded output or throws the recorded error. Absent when the call has no recorded end. */
   replay?: () => unknown
   /** Records the start. Throws when `required` and the store does not confirm it. */
@@ -46,22 +49,24 @@ export interface AgentStepToolCall {
 
 export interface AgentStepLog {
   /**
-   * Starts the log before the main loop. Returns false when the turn runs without a log.
+   * Starts the log before the main loop. Returns false when the store is not open or refused the first step, and the turn runs without a log.
+   * Throws `AGENT_INVOCATION_STORE_UNCONFIRMED` when the result of the first write is unknown.
    * Throws `AGENT_INVOCATION_DRIVER_INTERRUPTED` when the steps of an interrupted attempt have another `definition`.
    */
   begin(definition: string): Promise<boolean>
+  repair<T>(toolCallId: string, run: () => Promise<T>): Promise<T>
   middleware: LanguageModelMiddleware
   /** Loads the steps of an interrupted attempt. Returns false when a retry cannot continue from them. */
   resume(steps: ReadonlyArray<{ key: string, value: string }>): boolean
   /** The log entry of one tool call of the current step. Undefined while the log is off. */
-  toolCall(toolCallId: string): AgentStepToolCall | undefined
+  toolCall(toolCallId: string, safe: boolean): AgentStepToolCall | undefined
 }
 
 function encodeStep(value: unknown): string {
   return JSON.stringify(value, function (this: Record<string, unknown>, key: string, item: unknown) {
     const raw = this[key]
     if (raw instanceof Date) return { [dateTag]: raw.toISOString() }
-    if (raw instanceof Uint8Array) return { [bytesTag]: btoa(Array.from(raw, byte => String.fromCharCode(byte)).join("")) }
+    if (raw instanceof Uint8Array) return { [bytesTag]: bytesToBase64(raw) }
     return item
   })
 }
@@ -129,10 +134,13 @@ function collectStreamedStep(): (part: StreamPart) => ModelStep | undefined {
   }
 }
 
-export function createAgentStepLog(id: string, put: (key: string, value: string) => Promise<boolean>): AgentStepLog {
-  const recorded = new Map<string, string>()
+type ReplayEvent = "oversized" | "resumed" | "model" | "repair" | "tool" | "blocked" | "retried" | "incomplete" | "missing"
+
+export function createAgentStepLog(id: string, report: (event: ReplayEvent) => void, put: (key: string, value: string) => Promise<boolean | undefined>): AgentStepLog {
+  let recorded = new Map<string, string>()
   let active = false
   let modelCalls = 0
+  let streaming = false
   const unconfirmed = () => agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record a step of the turn" })
   const stop = async (): Promise<boolean> => {
     if (!await put("incomplete", formatVersion)) return false
@@ -141,23 +149,31 @@ export function createAgentStepLog(id: string, put: (key: string, value: string)
   }
   const record = async (key: string, value: unknown): Promise<boolean> => {
     const text = encodeStep(value)
-    return text.length <= maxStepLength ? await put(key, text) : await stop()
+    const maxUtf8Bytes = 3 * text.length
+    if (maxUtf8Bytes <= maxStepLength || (text.length <= maxStepLength && new TextEncoder().encode(text).byteLength <= maxStepLength)) return await put(key, text) === true
+    report("oversized")
+    console.warn(`[vitehub] Invocation ${id} exceeded the ${maxStepLength} bytes per step limit. The turn continues, but it cannot resume from its step log.`)
+    return await stop()
   }
   return {
     async begin(definition) {
       const begin = `${formatVersion}:${definition}`
       const interrupted = recorded.get("begin")
       if (interrupted !== undefined && interrupted !== formatVersion && interrupted !== begin) throw Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id }), { isRetryable: false as const })
-      active = interrupted !== undefined || await put("begin", begin)
+      const confirmed = interrupted !== undefined || await put("begin", begin)
+      if (confirmed === undefined) throw unconfirmed()
+      active = confirmed
       if (!active) console.warn("[vitehub] The Invocations store did not confirm the first step of this turn, so the turn runs without a step log, and a retry cannot continue it.")
       return active
     },
     middleware: {
       wrapGenerate: async ({ doGenerate }) => {
         if (!active) return await doGenerate()
+        streaming = false
         const key = `model:${modelCalls}`
         const stored = recorded.get(key)
         if (stored !== undefined) {
+          report("model")
           modelCalls++
           // SAFETY: Both middleware methods store model steps in the shape of a generate result.
           return decodeStep(stored) as GenerateResult
@@ -173,7 +189,9 @@ export function createAgentStepLog(id: string, put: (key: string, value: string)
         if (!active) return await options.doStream()
         const key = `model:${modelCalls}`
         const stored = recorded.get(key)
+        streaming = stored === undefined
         if (stored !== undefined) {
+          report("model")
           modelCalls++
           const { simulateStreamingMiddleware } = await loadAiSdk()
           // SAFETY: wrapGenerate and wrapStream write each `model:` step as a ModelStep, which has the fields of a generate result that the simulated stream reads.
@@ -197,22 +215,42 @@ export function createAgentStepLog(id: string, put: (key: string, value: string)
         }
       },
     },
+    async repair<T>(toolCallId: string, run: () => Promise<T>) {
+      if (!active || streaming) return await run()
+      const key = `tool-repair:${modelCalls - 1}:${toolCallId}`
+      const stored = recorded.get(key)
+      if (stored !== undefined) report("repair")
+      // SAFETY: The repair callback wrote this result for the same model step and tool call.
+      if (stored !== undefined) return decodeStep(stored) as T
+      const result = await run()
+      if (!await record(key, result)) throw unconfirmed()
+      return result
+    },
     resume(steps) {
-      const entries = new Map(steps.map(step => [step.key, step.value]))
+      const entries = new Map<string, string>()
+      for (const step of steps) entries.set(step.key, step.value)
       const begin = entries.get("begin")
-      if (!(begin === formatVersion || begin?.startsWith(`${formatVersion}:`)) || entries.has("incomplete")) return false
-      for (const [key, value] of entries) recorded.set(key, value)
+      if (!(begin === formatVersion || begin?.startsWith(`${formatVersion}:`)) || entries.has("incomplete")) {
+        report(entries.has("incomplete") ? "incomplete" : "missing")
+        return false
+      }
+      report("resumed")
+      recorded = entries
       return true
     },
-    toolCall(toolCallId) {
+    toolCall(toolCallId, safe) {
       if (!active) return
       const startKey = `tool-start:${modelCalls - 1}:${toolCallId}`
       const endKey = `tool-end:${modelCalls - 1}:${toolCallId}`
       const ended = recorded.get(endKey)
+      const interrupted = recorded.has(startKey) && ended === undefined
+      const blocked = interrupted && (!safe || recorded.get(startKey) === "never")
+      if (blocked) report("blocked")
       return {
-        interrupted: recorded.has(startKey) && ended === undefined,
+        blocked,
         ...(ended === undefined ? {} : {
           replay() {
+            report("tool")
             // SAFETY: Only finish and fail below write `tool-end:` steps.
             const outcome = decodeStep(ended) as ToolCallOutcome
             if ("error" in outcome) throw Object.assign(new Error(outcome.error.message), { code: outcome.error.code, name: outcome.error.name })
@@ -220,7 +258,8 @@ export function createAgentStepLog(id: string, put: (key: string, value: string)
           },
         }),
         async start(required) {
-          if (!recorded.has(startKey) && !await put(startKey, formatVersion) && required) throw unconfirmed()
+          if (interrupted) report("retried")
+          if (!recorded.has(startKey) && !await put(startKey, required ? "never" : "safe") && required) throw unconfirmed()
         },
         async finish(output) {
           await record(endKey, { output })

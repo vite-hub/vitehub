@@ -331,19 +331,22 @@ function runChild(appRoot, count) {
 
 /**
  * @template { { counts?: unknown } } T
+ * @param {string[]} roots
  * @param {number} warmup
  * @param {number} repetitions
- * @param {(count: boolean) => Promise<T>} run
+ * @param {(root: string, count: boolean) => Promise<T>} run
  */
-export async function sampleRuns(warmup, repetitions, run) {
-  let counts
+export async function sampleRuns(roots, warmup, repetitions, run) {
+  /** @type {{ root: string, counts: unknown, runs: T[] }[]} */
+  const apps = roots.map(root => ({ root, counts: undefined, runs: [] }))
   for (let index = 0; index < warmup; index++) {
-    const result = await run(index === warmup - 1)
-    counts = result.counts
+    for (const app of apps) app.counts = (await run(app.root, index === warmup - 1)).counts
   }
-  const runs = []
-  for (let index = 0; index < repetitions; index++) runs.push(await run(false))
-  return { counts: counts ?? (await run(true)).counts, runs }
+  for (let index = 0; index < repetitions; index++) {
+    for (const app of apps) app.runs.push(await run(app.root, false))
+  }
+  for (const app of apps) app.counts ??= (await run(app.root, true)).counts
+  return apps
 }
 
 async function main(argv) {
@@ -367,11 +370,13 @@ async function main(argv) {
   const budget = values.budget ? JSON.parse(readFileSync(values.budget, "utf8")) : undefined
   const machine = fingerprint()
   const results = []
-  for (const size of values.sizes.split(",").map(Number)) {
-    const appRoot = join(repoRoot, ".bench/dev-start", `app-${size}`)
-    generateApp(appRoot, size, { configFile: values["config-file"] })
-    await new Promise(resolvePromise => setTimeout(resolvePromise, 2500))
-    const { counts, runs } = await sampleRuns(Number(values.warmup), Number(values.runs), count => runChild(appRoot, count))
+  const sizes = values.sizes.split(",").map(Number)
+  const roots = sizes.map(size => join(repoRoot, ".bench/dev-start", `app-${size}`))
+  for (const [index, root] of roots.entries()) generateApp(root, sizes[index], { configFile: values["config-file"] })
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 2500))
+  const samples = await sampleRuns(roots, Number(values.warmup), Number(values.runs), runChild)
+  for (const [index, { root: appRoot, counts, runs }] of samples.entries()) {
+    const size = sizes[index]
     const result = {
       counts,
       definitions: size,
@@ -394,7 +399,10 @@ async function main(argv) {
   if (!budget) return 0
   const rows = checkBudget(results, budget)
   console.error(`\nBudget from ${values.budget}:\n${formatBudget(rows)}`)
-  return rows.every(row => row.ok) ? 0 : 1
+  const failures = rows.filter(row => !row.ok)
+  if (!failures.length) return 0
+  console.error("Dev-start budget failed:", failures.map(row => `${row.definitions} ${row.metric} ${row.value}${row.unit} (limit ${row.limit ?? "missing"})`).join(", "))
+  return 1
 }
 
 if (process.argv[2] === "--child") await child(process.argv[3])

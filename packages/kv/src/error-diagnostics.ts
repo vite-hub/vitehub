@@ -25,8 +25,8 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Pass the `cursor` of the previous page once, to the same store. If it fails, start again without `cursor`.",
     },
     KV_INVALID_KEY: {
-      why: ({ key }: { key: string }) => `The key ${JSON.stringify(key)} is empty, has a "." or ".." segment, has a NUL character, or contains an unpaired surrogate. Both "/" and ":" separate segments.`,
-      fix: "Use a well-formed Unicode key with at least one segment, no `.` or `..` segment, and no NUL character, such as `users:alice`. For well-formed request text, use `` `users:id-${encodeURIComponent(text)}` ``.",
+      why: ({ key }: { key: string }) => `The key ${JSON.stringify(key)} is empty, has a "." or ".." segment, has a NUL or "?" character, or contains an unpaired surrogate. Both "/" and ":" separate segments.`,
+      fix: "Use a well-formed Unicode key with at least one segment, no `.` or `..` segment, and no NUL or `?` character, such as `users:alice`. For well-formed request text, use `` `users:id-${encodeURIComponent(text)}` ``.",
       status: 400,
     },
     KV_INVALID_LIMIT: {
@@ -54,7 +54,7 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: ({ problem }: { problem: "missing" | "nul" | "schema" | "unserializable" }) => {
         if (problem === "schema") return "Read `error.cause` for the schema issues. A value that an older deployment wrote can have an older shape: write the key again, or read it without `schema`."
         if (problem === "nul") return "Pass a string without a NUL character. To keep a NUL character, put the string inside an object or an array, because JSON writes it as `\\u0000`."
-        return "Pass a string, a number, a boolean, `null`, an array, a plain object, or an object with `toJSON()` to `kv.setIfAbsent()` or `kv.deleteIfEquals()`. Use `kv.delete()` to remove a key."
+        return "Pass a string, a number, a boolean, `null`, an array, a plain object, or an object with `toJSON()`. Use `kv.delete()` to remove a key."
       },
     },
     KV_INVALID_WAIT: {
@@ -115,6 +115,10 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
     KV_DISABLED: {
       why: "KV is not configured in this runtime.",
       fix: "Set `kv` in `vitehub()` to `true` or to a KV config. With `@vite-hub/kv` alone, add `hubKV()` to the Vite plugins and do not pass `false` to it.",
+    },
+    KV_FS_LITE_UNSUPPORTED: {
+      why: "AWS Lambda mounts the function directory as read-only. The `fs-lite` KV driver cannot write there.",
+      fix: "Configure a shared KV store for each local store. Use Redis, Upstash, or a Postgres Default Database.",
     },
     KV_INVALID_CONFIG: {
       why: ({ path }: { path: "kv" | "kv.stores" }) => path === "kv" ? "KV options must be a plain object or `false`. Only `vitehub()` accepts `kv: true`." : "`kv.stores` must be a plain object.",
@@ -197,6 +201,10 @@ export const kvErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Run `vitehub provision run --host cloudflare --dry-run` and check the Cloudflare token permissions.",
     },
 
+    KV_REDIS_UNREACHABLE: {
+      why: ({ reason, server }: { reason: string, server: string }) => `KV cannot connect to the Redis server at ${server}: ${reason}.`,
+      fix: "Start the Redis server, or correct the URL that the store reads, `REDIS_URL` by default.",
+    },
     KV_REDIS_URL_UNUSED: {
       why: ({ name, store }: { name: string, store: string }) => store === "upstash"
         ? `KV on Vercel uses Upstash, and the build has no \`KV_REST_API_URL\` and \`KV_REST_API_TOKEN\`, so KV fails at runtime. The build has \`${name}\`, and KV does not select Redis on its own.`

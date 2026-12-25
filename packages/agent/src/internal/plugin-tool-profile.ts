@@ -13,6 +13,12 @@ import type { PluginToolProfile, PluginToolResultProfile } from "@vite-hub/inter
 /** A completed call: the output returned to the model, or the error that the operation reported. */
 export type PluginToolCompletion = { context?: AgentToolExecutionContext, input: unknown } & ({ output: unknown } | { error: unknown })
 
+const fetchFailures = new WeakMap<AgentToolExecutionContext, unknown>()
+
+export function recordPluginFetchFailure(context: AgentToolExecutionContext, error: unknown) {
+  fetchFailures.set(context, error)
+}
+
 const profilesWithErrorResult = new Set(["file.modify", "file.read", "web.search"])
 
 function declaredProfile(tool: unknown): AgentToolPluginProfile | undefined {
@@ -53,8 +59,16 @@ export async function projectPluginToolResultProfile(tool: unknown, completion: 
   if (!projected) return
   let result: Record<string, unknown> | undefined
   if ("error" in completion) {
-    if (!profilesWithErrorResult.has(projected.name)) return
-    result = { error: completion.error instanceof Error ? completion.error.message : String(completion.error) }
+    const { error } = completion
+    if (projected.name === "web.fetch") {
+      if (!completion.context || fetchFailures.get(completion.context) !== error) return
+      if (!isRuntimeRecord(error) || error.code !== "INTERNAL_R0012" || typeof error.status !== "number" || typeof error.message !== "string") return
+      result = { content: [{ text: error.message, type: "text" }], status_code: error.status }
+    }
+    else {
+      if (!profilesWithErrorResult.has(projected.name)) return
+      result = { error: error instanceof Error ? error.message : String(error) }
+    }
   }
   else if (projected.name === "mcp") {
     result = isRuntimeRecord(completion.output) ? completion.output : undefined

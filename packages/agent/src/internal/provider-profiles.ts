@@ -83,8 +83,10 @@ export type ProviderHarnessProfile = {
   runtimePackage?: ProviderRuntimePackage
   /** True when `VITEHUB_MODELS=emulate` can serve the harness. */
   modelEmulation: boolean
-  /** True when the Driver accepts the Codex options: credentials, credentialProfile, isolated, plugins, reasoningEffort, reasoningSummary, and workspaceWrite. */
+  /** True when the Driver accepts the Codex options: credentials, credentialProfile, isolated, plugins, reasoningSummary, and workspaceWrite. */
   codexOptions: boolean
+  /** The efforts that `driver.reasoningEffort` accepts, or `"model"` when each model lists its own. Without it, the Driver rejects the option. */
+  reasoningEfforts?: "model" | readonly string[]
 } & (
   /** The harness signs in to its own service, so `driver.gateway` cannot serve it. */
   | { signInOnly: true, gateway?: undefined }
@@ -138,6 +140,7 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
     },
     modelEmulation: true,
     codexOptions: true,
+    reasoningEfforts: "model",
   },
   "claude-code": {
     displayName: "Claude Code",
@@ -178,6 +181,7 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
     },
     modelEmulation: false,
     codexOptions: false,
+    reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
   },
   gemini: {
     displayName: "Gemini CLI",

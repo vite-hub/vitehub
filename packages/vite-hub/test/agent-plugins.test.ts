@@ -91,6 +91,12 @@ describe("pluginFiles", () => {
 })
 
 describe("pluginArchive and pluginDigest", () => {
+  it("shares one archive across request origins", async () => {
+    const first = pluginArchive(plugin, { origin: "https://one.example.com" })
+    const second = pluginArchive(plugin, { origin: "https://two.example.com" })
+    expect(await first).toBe(await second)
+  })
+
   it("archives exactly the files of the package", async () => {
     const entries = await readArchive(await pluginArchive(plugin))
     expect(entries).toEqual(pluginFiles(plugin))
@@ -104,12 +110,8 @@ describe("pluginArchive and pluginDigest", () => {
     expect(await pluginDigest(definePlugin({ name: "release-tools", version: "1.2.1" }))).not.toBe(digest)
   })
 
-  it("keeps the archives of a few origins and drops one that failed", async () => {
-    const first = pluginArchive(plugin, { origin: "https://0.example.com" })
-    expect(pluginArchive(plugin, { origin: "https://0.example.com" })).toBe(first)
-    for (let index = 1; index <= 8; index++) await pluginArchive(plugin, { origin: `https://${index}.example.com` })
-    expect(pluginArchive(plugin, { origin: "https://0.example.com" })).not.toBe(first)
-
+  it("drops a failed archive so a later request can retry", async () => {
+    const plugin = definePlugin({ name: "retry", version: "1.0.0" })
     vi.stubGlobal("CompressionStream", class {
       constructor() {
         throw new TypeError("no gzip")
@@ -123,6 +125,13 @@ describe("pluginArchive and pluginDigest", () => {
 })
 
 describe("servePlugin", () => {
+  it("serves prototype names only when the package includes them", async () => {
+    const path = "/.well-known/agent-plugin/demo/constructor"
+    expect((await servePlugin(get(path), definePlugin({ name: "demo" })))?.status).toBe(404)
+    const packaged = definePlugin({ name: "demo", files: { constructor: "included" } })
+    expect(await (await servePlugin(get(path), packaged))?.text()).toBe("included")
+  })
+
   it("serves index.json with the name, version and digest", async () => {
     const response = await servePlugin(get("/.well-known/agent-plugin/index.json"), plugin)
     expect(response?.status).toBe(200)

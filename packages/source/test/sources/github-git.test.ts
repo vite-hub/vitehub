@@ -6,8 +6,9 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 import { gzipSync } from "node:zlib"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
+import { tempRoot } from "../support/temp-root.ts"
 import { parseGitHubArchive } from "../../src/sources/github/archive.ts"
 import { forgeGitCredentials } from "@vite-hub/forge"
 
@@ -189,74 +190,62 @@ describe("@vite-hub/source GitHub git materialization", () => {
   it("honors Git archive attributes without running ambient smudge filters", { timeout: 15_000 }, async () => {
     const fixture = await createGitRemote()
     const marker = join(fixture.root, "smudge-ran")
-    try {
-      const files = await loadGitArchiveFiles({
-        env: {
-          ...process.env,
-          GIT_CONFIG_COUNT: "2",
-          GIT_CONFIG_KEY_0: "filter.danger.smudge",
-          GIT_CONFIG_KEY_1: "filter.danger.required",
-          GIT_CONFIG_VALUE_0: `touch ${marker}; cat`,
-          GIT_CONFIG_VALUE_1: "true",
-        },
-        keyForRepoPath: path => path,
-        ref: "main",
-        credentials: { url: fixture.remote },
-        shouldInclude: () => true,
-        sparsePatterns: ["docs/**"],
-      })
+    onTestFinished(() => rm(fixture.root, { force: true, recursive: true }))
+    const files = await loadGitArchiveFiles({
+      env: {
+        ...process.env,
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_0: "filter.danger.smudge",
+        GIT_CONFIG_KEY_1: "filter.danger.required",
+        GIT_CONFIG_VALUE_0: `touch ${marker}; cat`,
+        GIT_CONFIG_VALUE_1: "true",
+      },
+      keyForRepoPath: path => path,
+      ref: "main",
+      credentials: { url: fixture.remote },
+      shouldInclude: () => true,
+      sparsePatterns: ["docs/**"],
+    })
 
-      expect(files.map(file => [file.path, Buffer.from(file.content || [])])).toEqual([
-        ["docs/filter.dat", Buffer.from("original\n")],
-        ["docs/lines.txt", Buffer.from("line one\r\nline two\r\n")],
-        ["docs/template.txt", Buffer.from(`${fixture.sha}\r\n`)],
-      ])
-      await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" })
-    }
-    finally {
-      await rm(fixture.root, { force: true, recursive: true })
-    }
+    expect(files.map(file => [file.path, Buffer.from(file.content || [])])).toEqual([
+      ["docs/filter.dat", Buffer.from("original\n")],
+      ["docs/lines.txt", Buffer.from("line one\r\nline two\r\n")],
+      ["docs/template.txt", Buffer.from(`${fixture.sha}\r\n`)],
+    ])
+    await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("treats selected Source paths beginning with a colon as literal Git paths", async () => {
     const fixture = await createGitRemote()
-    try {
-      const files = await loadGitArchiveFiles({
-        keyForRepoPath: path => path,
-        ref: "main",
-        credentials: { url: fixture.remote },
-        shouldInclude: () => true,
-        sparsePatterns: [":README.md", ":/README.md"],
-      })
+    onTestFinished(() => rm(fixture.root, { force: true, recursive: true }))
+    const files = await loadGitArchiveFiles({
+      keyForRepoPath: path => path,
+      ref: "main",
+      credentials: { url: fixture.remote },
+      shouldInclude: () => true,
+      sparsePatterns: [":README.md", ":/README.md"],
+    })
 
-      expect(files.map(file => [file.path, Buffer.from(file.content || []).toString("utf8")])).toEqual([
-        [":/README.md", "nested colon\n"],
-        [":README.md", "colon\n"],
-      ])
-    }
-    finally {
-      await rm(fixture.root, { force: true, recursive: true })
-    }
+    expect(files.map(file => [file.path, Buffer.from(file.content || []).toString("utf8")])).toEqual([
+      [":/README.md", "nested colon\n"],
+      [":README.md", "colon\n"],
+    ])
   })
 
   it("falls back instead of returning a Git LFS pointer", async () => {
     const fixture = await createGitRemote()
-    try {
-      await expect(loadGitArchiveFiles({
-        keyForRepoPath: path => path,
-        ref: "main",
-        credentials: { url: fixture.remote },
-        shouldInclude: () => true,
-        sparsePatterns: ["assets/**"],
-      })).rejects.toThrow("Git LFS pointer")
-    }
-    finally {
-      await rm(fixture.root, { force: true, recursive: true })
-    }
+    onTestFinished(() => rm(fixture.root, { force: true, recursive: true }))
+    await expect(loadGitArchiveFiles({
+      keyForRepoPath: path => path,
+      ref: "main",
+      credentials: { url: fixture.remote },
+      shouldInclude: () => true,
+      sparsePatterns: ["assets/**"],
+    })).rejects.toThrow("Git LFS pointer")
   })
 
   it("does not send ambient Git credentials when no Source token is configured", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-git-auth-test-"))
+    const root = await tempRoot("vitehub-git-auth-test-", tmpdir())
     const helperMarker = join(root, "credential-helper-ran")
     const requests: Array<Record<string, string | string[] | undefined>> = []
     const server = createServer((request, response) => {
@@ -271,32 +260,27 @@ describe("@vite-hub/source GitHub git materialization", () => {
     const address = server.address()
     if (!address || typeof address === "string") throw new Error("Expected an HTTP fixture port.")
 
-    try {
-      await expect(loadGitArchiveFiles({
-        env: {
-          ...process.env,
-          GIT_CONFIG_COUNT: "2",
-          GIT_CONFIG_KEY_0: "http.extraHeader",
-          GIT_CONFIG_KEY_1: "credential.helper",
-          GIT_CONFIG_VALUE_0: "X-Ambient-Credential: secret",
-          GIT_CONFIG_VALUE_1: `!touch ${helperMarker}`,
-        },
-        keyForRepoPath: path => path,
-        ref: "main",
-        credentials: { url: `http://127.0.0.1:${address.port}/repo.git` },
-        shouldInclude: () => true,
-        sparsePatterns: ["README.md"],
-      })).rejects.toThrow("git fetch exited")
+    onTestFinished(() => new Promise<void>(resolve => server.close(() => resolve())))
+    await expect(loadGitArchiveFiles({
+      env: {
+        ...process.env,
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_0: "http.extraHeader",
+        GIT_CONFIG_KEY_1: "credential.helper",
+        GIT_CONFIG_VALUE_0: "X-Ambient-Credential: secret",
+        GIT_CONFIG_VALUE_1: `!touch ${helperMarker}`,
+      },
+      keyForRepoPath: path => path,
+      ref: "main",
+      credentials: { url: `http://127.0.0.1:${address.port}/repo.git` },
+      shouldInclude: () => true,
+      sparsePatterns: ["README.md"],
+    })).rejects.toThrow("git fetch exited")
 
-      expect(requests.length).toBeGreaterThan(0)
-      expect(requests.every(headers => headers["x-ambient-credential"] === undefined)).toBe(true)
-      expect(requests.every(headers => headers.authorization === undefined)).toBe(true)
-      await expect(access(helperMarker)).rejects.toMatchObject({ code: "ENOENT" })
-    }
-    finally {
-      await new Promise<void>(resolve => server.close(() => resolve()))
-      await rm(root, { force: true, recursive: true })
-    }
+    expect(requests.length).toBeGreaterThan(0)
+    expect(requests.every(headers => headers["x-ambient-credential"] === undefined)).toBe(true)
+    expect(requests.every(headers => headers.authorization === undefined)).toBe(true)
+    await expect(access(helperMarker)).rejects.toMatchObject({ code: "ENOENT" })
   })
 })
 

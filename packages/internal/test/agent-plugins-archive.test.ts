@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { checkSkillFrontmatter, skillFrontmatterBlock } from "../src/agent-plugins/index.ts"
-import { archivePackagePaths, readTarGzip, tar, tarEntry } from "../src/tar.ts"
+import { isSafeRelativePath, unwrapTarFiles, readTarGzip, tar, tarEntry } from "../src/tar.ts"
 
 const encoder = new TextEncoder()
 
@@ -38,6 +38,11 @@ describe("readTarGzip", () => {
     expect(file).toMatchObject({ mode: expected, path: "plugin.json" })
   })
 })
+
+function archivePackagePaths(paths: string[]) {
+  const entries = paths.map(path => ({ path, bytes: new Uint8Array(), mode: 0o644 as const }))
+  return unwrapTarFiles(entries).map(({ path }) => isSafeRelativePath(path) ? path : undefined)
+}
 
 describe("archivePackagePaths", () => {
   it("removes `./` and one wrapper folder", () => {

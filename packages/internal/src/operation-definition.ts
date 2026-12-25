@@ -76,7 +76,7 @@ export interface OperationApp {
    */
   event?: unknown
   /**
-   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, and `content.restore`
+   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.revert`, and `content.rebase`
    * only when the developer allowed it. Defaults to false, so a model cannot take over a document that a person is editing.
    */
   overrideLeases?: boolean
@@ -122,6 +122,11 @@ export interface OperationFields<Input> {
    * when `console.invoke` is on, which is the default in development and off in a production build.
    */
   invoke?: true
+  /**
+   * The operation does a part of its work in each call. While work remains, its output has `next`. The CLI and a Console
+   * action with `resume` call it again with the input `cursor` set to `next` until the output has no `next`.
+   */
+  resume?: true
 }
 
 type WhocallsFields<Input, Output, Accepts> = Omit<WhocallsDefinition<OperationApp, Input, Output, Accepts>, "allow" | "input" | "name" | "output">
@@ -179,7 +184,7 @@ export function operationErrorOf(error: unknown): unknown {
 }
 
 function text(value: unknown): string | undefined {
-  return String(value) === value && value ? value : undefined
+  return typeof value === "string" && value ? value : undefined
 }
 
 /** The whocalls failure of anything an operation throws, always with an HTTP status. */

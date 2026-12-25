@@ -7,8 +7,8 @@ import { activeAgentInvocationScope } from "./invocation-scope.ts"
 import { recordDriverUsage } from "./auxiliary-usage.ts"
 import { isChatGPTGateway, aiGatewayAsks } from "@vite-hub/gateways/internal"
 import { assertAgentDriverGatewaySupports, normalizeAgentDriverGateway } from "./agent-gateway.ts"
-import { providerAgentRuntime } from "./provider-driver-runtime.ts"
-import type { ProviderAgentRuntimeLoader } from "./provider-driver-runtime.ts"
+import { providerAgentRuntime, providerDriverFallbacks } from "./provider-driver-runtime.ts"
+import type { FallbackDriverOptions, ProviderAgentRuntimeLoader, ProviderDriverFallbacks } from "./provider-driver-runtime.ts"
 import { codexLaunchArgsEnv, isProviderHarness, providerHarnessProfile, providerHarnessProfiles } from "./provider-profiles.ts"
 import type { ProviderHarness } from "./provider-profiles.ts"
 
@@ -37,8 +37,8 @@ import type {
   CodexWorkspaceWriteAccess,
 } from "../types.ts"
 import type { SandboxToolchain } from "@vite-hub/sandbox"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { getMessageText } from "../messages.ts"
 
 export type NormalizedAgentDriver<
@@ -61,11 +61,14 @@ export type NormalizedAgentDriver<
     cwd?: AgentProviderWorkingDirectoryResolver<TRuntimeConfig>
     env?: AgentProviderEnvironmentResolver<TRuntimeConfig>
     execution?: { attachments?: AgentAttachmentExecutionOptions }
+    /** The Drivers from `fallbackDriver()` that run, in order, when this one fails before any output. */
+    fallbacks?: Extract<NormalizedAgentDriver<TRuntimeConfig, CALL_OPTIONS, TOutput>, { kind: "provider" }>[]
     gateway?: AiGateway | ChatGPTGateway
     instructions?: AgentAdapterInstructions<TRuntimeConfig>
     isolated?: boolean
     plugins?: string[]
     kind: "provider"
+    onFallback?: FallbackDriverOptions["onFallback"]
     launch?: AgentProviderLaunchResolver<TRuntimeConfig>
     model?: string
     output?: AgentOutputDefinition<TOutput>
@@ -317,14 +320,25 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
   if (value.plugins !== undefined && provider !== "claude-code" && provider !== "codex") {
     throw agentDiagnostics.AGENT_R0454({ message: `[vitehub] defineAgent({ driver: { kind: "${provider}" } }) does not support option: plugins.` })
   }
-  if (value.plugins !== undefined && (!Array.isArray(value.plugins) || !value.plugins.every(name => typeof name === "string" && /^[\w-][\w.-]*$/.test(name)))) {
-    throw agentDiagnostics.AGENT_R0454({ message: `[vitehub] ${provider === "codex" ? "codexDriver" : "claudeCodeDriver"}({ plugins }) must be a list of agentPlugins() keys, such as ["release"].` })
-  }
-  const codexOptions = ["credentialProfile", "credentials", "isolated", "plugins", "reasoningEffort", "reasoningSummary", "workspaceWrite"].filter(key => value[key] !== undefined && !(key === "plugins" && provider === "claude-code"))
+  const codexOptions = ["credentialProfile", "credentials", "isolated", "reasoningEffort", "reasoningSummary", "workspaceWrite"]
+    .filter(key => (key !== "reasoningEffort" || !profile.reasoningEfforts) && Object.hasOwn(value, key) && value[key] !== undefined)
   if (!profile.codexOptions && codexOptions.length) {
     throw agentDiagnostics.AGENT_R0477({ message: `[vitehub] defineAgent({ driver: { kind: "${provider}" } }) does not support Codex option${codexOptions.length === 1 ? "" : "s"}: ${codexOptions.join(", ")}.` })
   }
-  if (provider === "codex" && value.plugins !== undefined && value.isolated !== true) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
+  let plugins: string[] | undefined
+  if (value.plugins !== undefined) {
+    const invalidSelection = () => provider === "codex"
+      ? pluginDiagnostics.AGENT_PLUGIN_CODEX_SELECTION_INVALID()
+      : agentDiagnostics.AGENT_R0454({ message: '[vitehub] claudeCodeDriver({ plugins }) must be a list of agentPlugins() keys, such as ["release"].' })
+    if (!Array.isArray(value.plugins)) throw invalidSelection()
+    plugins = []
+    for (const key of value.plugins) {
+      if (typeof key !== "string" || !key.trim() || (provider === "claude-code" && !/^[\w-][\w.-]*$/.test(key))) throw invalidSelection()
+      plugins.push(key)
+    }
+    if (provider === "codex" && (value.isolated !== true || (plugins.length > 0 && value.launch !== undefined))) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
+    if (provider === "claude-code") plugins = plugins.length ? [...new Set(plugins)] : undefined
+  }
   if (provider === "acp" ? typeof value.agentId !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(value.agentId) : value.agentId !== undefined) {
     throw agentDiagnostics.AGENT_R0492({ message: provider === "acp"
       ? "[vitehub] acpDriver({ agentId }) needs the agent's id in the ACP registry, such as \"cline\"."
@@ -366,6 +380,9 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     && (typeof value.reasoningEffort !== "string" || !value.reasoningEffort.trim())) {
     throw agentDiagnostics.AGENT_R0484({ message: "[vitehub] defineAgent({ driver.reasoningEffort }) must be a non-empty model-advertised value." })
   }
+  if (typeof value.reasoningEffort === "string" && Array.isArray(profile.reasoningEfforts) && !profile.reasoningEfforts.includes(value.reasoningEffort.trim())) {
+    throw agentDiagnostics.AGENT_R0484({ message: `[vitehub] defineAgent({ driver.reasoningEffort }) for ${profile.displayName} must be one of: ${profile.reasoningEfforts.join(", ")}.` })
+  }
   if (value.reasoningSummary !== undefined
     && (typeof value.reasoningSummary !== "string" || !["auto", "concise", "detailed", "none"].includes(value.reasoningSummary))) {
     throw agentDiagnostics.AGENT_R0485({ message: '[vitehub] defineAgent({ driver.reasoningSummary }) must be "auto", "concise", "detailed", or "none".' })
@@ -374,7 +391,7 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     || !Object.entries(value.workspaceWrite).every(([key, enabled]) => (key === "network" || key === "packageCaches") && (enabled === undefined || typeof enabled === "boolean")))) {
     throw agentDiagnostics.AGENT_R1038({ message: "[vitehub] defineAgent({ driver.workspaceWrite }) must be an object with boolean network or packageCaches, such as { network: true, packageCaches: true }." })
   }
-  if ((value.reasoningEffort !== undefined || value.reasoningSummary !== undefined) && value.model === undefined) {
+  if (provider === "codex" && (value.reasoningEffort !== undefined || value.reasoningSummary !== undefined) && value.model === undefined) {
     throw agentDiagnostics.AGENT_R0486({ message: "[vitehub] defineAgent({ driver.reasoningEffort, driver.reasoningSummary }) requires driver.model." })
   }
   if (credentials !== undefined && isPlainRecord(value.providerSettings) && value.providerSettings.shadowHomePath !== undefined) {
@@ -383,7 +400,7 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
   if (credentials !== undefined && isPlainRecord(value.env) && value.env.CODEX_HOME !== undefined) {
     throw agentDiagnostics.AGENT_R0488({ message: "[vitehub] defineAgent({ driver.credentials }) owns CODEX_HOME and cannot be combined with driver.env.CODEX_HOME." })
   }
-  if ((value.reasoningEffort !== undefined || value.reasoningSummary !== undefined)
+  if (provider === "codex" && (value.reasoningEffort !== undefined || value.reasoningSummary !== undefined)
     && isPlainRecord(value.env)
     && value.env[codexLaunchArgsEnv] !== undefined) {
     throw agentDiagnostics.AGENT_R0489({ message: "[vitehub] Codex reasoning options cannot be combined with driver.env.VITEHUB_CODEX_LAUNCH_ARGS." })
@@ -402,8 +419,21 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
       throw agentDiagnostics.AGENT_R0979({ message: `[vitehub] defineAgent({ driver.gateway }) sets ${conflicts.join(", ")}. Remove ${conflicts.length === 1 ? "it" : "them"} from driver.env.` })
     }
   }
+  // SAFETY: Only fallbackDriver() sets this symbol, and it sets it to the Drivers that run next.
+  const fallback = Reflect.get(value, providerDriverFallbacks) as ProviderDriverFallbacks | undefined
+  const fallbacks = fallback?.drivers.map(normalizeFallbackDriver)
+  if (fallbacks?.length) {
+    const native = new Set(provider === "claude-code" ? plugins : [])
+    for (const driver of fallbacks) {
+      const next = new Set(driver.provider === "claude-code" ? driver.plugins : [])
+      if (native.size !== next.size || [...next].some(key => !native.has(key))) {
+        throw agentDiagnostics.AGENT_R0454({ message: "[vitehub] fallbackDriver() requires all Drivers to use the same set of native Claude Code plugins. Remove plugins from claudeCodeDriver() to let ViteHub load them for all Drivers." })
+      }
+    }
+  }
   return {
     ...(typeof value.agentId === "string" ? { agentId: value.agentId } : {}),
+    ...(fallback && fallbacks?.length ? { fallbacks, onFallback: fallback.onFallback } : {}),
     capacity: normalizeAgentDriverCapacity(value.capacity),
     // SAFETY: credentialProfile is either absent or validated as a non-empty string above.
     credentialProfile: credentialProfile as string | undefined,
@@ -417,14 +447,13 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     // SAFETY: normalizeProviderDriver receives the typed AgentSettings driver after validating its provider-owned fields.
     instructions: value.instructions as AgentAdapterInstructions | undefined,
     isolated: value.isolated === true ? true : undefined,
+    plugins,
     kind: "provider",
     launch: normalizeProviderLaunch(value.launch),
     model: value.model,
     // SAFETY: The typed AgentSettings boundary establishes the provider output definition; provider-owned fields are validated here.
     output: value.output as AgentOutputDefinition | undefined,
     permissions: normalizeProviderPermissions(value.permissions),
-    // SAFETY: plugins is either absent or validated as a list of plugin keys above.
-    plugins: Array.isArray(value.plugins) && value.plugins.length ? [...value.plugins as string[]] : undefined,
     provider,
     providerSettings: value.providerSettings ? { ...value.providerSettings } : undefined,
     reasoningEffort: typeof value.reasoningEffort === "string" ? value.reasoningEffort.trim() : undefined,
@@ -441,6 +470,12 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     toolchain: value.toolchain as SandboxToolchain | undefined,
     workspaceWrite: isConfigurationObject(value.workspaceWrite) ? { ...value.workspaceWrite } : undefined,
   }
+}
+
+function normalizeFallbackDriver(value: unknown) {
+  const driver = normalizeExplicitAgentDriver(value)
+  if (driver.kind !== "provider") throw agentDiagnostics.AGENT_R0492({ message: "[vitehub] fallbackDriver(drivers) takes provider Drivers only, such as codexDriver() and claudeCodeDriver()." })
+  return driver
 }
 
 const toolchainKeys = new Set(["fallbackNode", "node", "packageManager"])

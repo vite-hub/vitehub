@@ -1,8 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { normalizeBlobOptions } from "../src/config.ts"
 import { blob } from "../src/runtime/storage.ts"
 import { setBlobRuntimeConfig } from "../src/runtime/state.ts"
@@ -12,18 +11,13 @@ afterEach(() => setBlobRuntimeConfig(undefined))
 
 describe("Blob access", () => {
   it("does not let a per-put access option pretend that a served object is private", async () => {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-blob-access-"))
-    try {
-      setBlobRuntimeConfig({ serve: { access: "public", route: "/_vitehub/blob", store: "default" }, store: { base, driver: "fs" } })
-      const options = { access: "private", contentType: "text/plain" } as BlobPutOptions
-      expect((await blob.put("invoices/1.txt", "secret", options))[0]).toMatchObject({ code: "BLOB_PUT_ACCESS_INVALID", status: 400 })
+    const base = await tempRoot("vitehub-blob-access-", tmpdir())
+    setBlobRuntimeConfig({ serve: { access: "public", route: "/_vitehub/blob", store: "default" }, store: { base, driver: "fs" } })
+    const options = { access: "private", contentType: "text/plain" } as BlobPutOptions
+    expect((await blob.put("invoices/1.txt", "secret", options))[0]).toMatchObject({ code: "BLOB_PUT_ACCESS_INVALID", status: 400 })
 
-      const response = await blob.serve(new Request("http://localhost/_vitehub/blob/invoices/1.txt"), "invoices/1.txt")
-      expect(response.status).toBe(404)
-    }
-    finally {
-      await rm(base, { force: true, recursive: true })
-    }
+    const response = await blob.serve(new Request("http://localhost/_vitehub/blob/invoices/1.txt"), "invoices/1.txt")
+    expect(response.status).toBe(404)
   })
 
   it("requires an explicit public or authorized serve route", () => {

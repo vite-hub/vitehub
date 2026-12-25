@@ -1,21 +1,17 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { readFile, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { resolveDBViteConfig } from "../src/config.ts"
 import { inspectDatabaseDefinitions } from "../src/inspect.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
 import { loadDatabaseTableNames } from "../src/internal/schema-tables.ts"
+import { tempDir, testDir, writeProjectFile } from "./support/temp.ts"
 
 const execFileAsync = promisify(execFile)
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
 
 const schemaModule = [
   "import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'",
@@ -63,15 +59,12 @@ const forms: Record<string, { definition: string[], tables: string[] }> = {
 }
 
 async function createProject(definition: string[]) {
-  const rootDir = await mkdtemp(join(import.meta.dirname, ".generate-schema-forms-"))
-  tempDirs.push(rootDir)
-  await mkdir(join(rootDir, "server/databases"), { recursive: true })
+  const rootDir = await tempDir(".generate-schema-forms-", testDir)
   await writeFile(join(rootDir, "schema.ts"), schemaModule)
-  await writeFile(join(rootDir, "server/databases/default.ts"), [
+  await writeProjectFile(join(rootDir, "server/databases/default.ts"), [
     "import { defineDatabase } from '@vite-hub/database'",
     ...definition,
-    "",
-  ].join("\n"))
+  ])
   return rootDir
 }
 

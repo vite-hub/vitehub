@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { PluginHookHandler, PluginHookInput } from "@vite-hub/internal/agent-plugins"
 import type { SandboxSession } from "@vite-hub/sandbox"
 
+import { spawnPluginProcess } from "../src/internal/plugin-stdio-transport.ts"
 import { runPluginHookEvent } from "../src/internal/plugin-hook-runner.ts"
 
 import type { PluginHookTarget } from "../src/internal/plugin-hook-runner.ts"
@@ -84,6 +85,21 @@ describe("runPluginHookEvent", () => {
     expect(env).toMatchObject({ LANG: "C.UTF-8", PATH: process.env.PATH, PLUGIN_ROOT: join(base, "plugins/env"), PLUGIN_DATA: join(base, "data/env") })
   })
 
+  it("applies configured HOME and XDG values literally inside the session", async () => {
+    const { session } = await setup()
+    const env = { "A-B": "dash", "-i": "literal", HOME: "/configured home", XDG_CONFIG_HOME: "$(echo literal)" }
+    const child = await spawnPluginProcess(session, {
+      command: "node",
+      args: ["-e", "console.log(JSON.stringify(process.env))"],
+      cwd: session.cwd,
+      directories: { root: session.cwd, data: session.cwd },
+      env,
+    })
+    await child.stdin?.getWriter().close()
+    expect(await new Response(child.stdout).json()).toMatchObject(env)
+    expect((await child.wait()).code).toBe(0)
+  })
+
   it("starts a command whose path contains `=` as that command", async () => {
     const { base, session, plugin } = await setup()
     const target = await plugin("odd", { "hooks/A=1": print("process.argv[1]") }, [{ command: "./hooks/A=1", args: ["-i"] }])
@@ -106,6 +122,28 @@ describe("runPluginHookEvent", () => {
     const target = await plugin("literal", { "${PLUGIN_DATA}": print("\"literal file\"") }, [{ command: "./${PLUGIN_DATA}" }])
     const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session })
     expect(run.result).toEqual(["literal file"])
+  })
+
+  it("does not run an argument as the command after an environment assignment", async () => {
+    const { session, plugin } = await setup()
+    const target = await plugin("assignment", {}, [{ command: "EXTRA=value", args: ["node", "-e", print("process.env.EXTRA")] }])
+    const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session })
+    expect(run.result).toEqual([])
+    expect(run.handlers[0]!.outcome.kind).toBe("failed")
+  })
+
+  it("keeps other results when a process wait rejects", async () => {
+    const { session, plugin } = await setup()
+    const spawn = session.spawn!.bind(session)
+    const start = vi.fn(spawn).mockImplementationOnce(async (...args) => {
+      const child = await spawn(...args)
+      vi.spyOn(child, "wait").mockRejectedValueOnce(new Error("lost process"))
+      return child
+    })
+    const target = await plugin("wait", {}, Array.from({ length: 2 }, () => ({ command: "node", args: ["-e", print("'ok'")] })))
+    const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session: { ...session, spawn: start }, concurrency: 1 })
+    expect(run.result).toEqual(["ok"])
+    expect(run.handlers[0]!.outcome.kind).toBe("failed")
   })
 
   it("finds a bare command on PATH and a ./ command in the plugin root", async () => {
@@ -166,6 +204,20 @@ describe("runPluginHookEvent", () => {
     const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session, timeout: 500 })
     expect(performance.now() - started).toBeLessThan(10_000)
     expect(run.handlers[0]!.outcome).toMatchObject({ kind: "failed", reports: [{ code: "hooks.invocation-failed", message: expect.stringContaining("timed out") }] })
+  })
+
+  it("continues after timeout even if the driver never settles wait", async () => {
+    const { session, plugin } = await setup()
+    const spawn = session.spawn!.bind(session)
+    const start = vi.fn(spawn).mockImplementationOnce(async (...args) => {
+      const child = await spawn(...args)
+      vi.spyOn(child, "wait").mockReturnValue(new Promise(() => {}))
+      return child
+    })
+    const target = await plugin("stalled", {}, [{ command: "true" }, { command: "echo", args: [JSON.stringify({ additional_context: "ok" })] }])
+    const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session: { ...session, spawn: start }, concurrency: 1, timeout: 500 })
+    expect(run.handlers[0]!.outcome).toMatchObject({ kind: "failed", reports: [{ message: expect.stringContaining("timed out") }] })
+    expect(run.result).toEqual(["ok"])
   })
 
   it("kills a handler when the signal aborts", async () => {

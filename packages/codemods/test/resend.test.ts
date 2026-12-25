@@ -1,25 +1,18 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { fileURLToPath } from "node:url"
 
-import { afterAll, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
-import { detectCodemods, formatReport, runCodemod } from "../src/index.ts"
-import { withVersionPlaceholder } from "./fixture-version.ts"
+import { detectCodemods, runCodemod } from "../src/index.ts"
+import { editAfter, expectFixtureSnapshot } from "./support/codemod.ts"
+import { createApp } from "./support/temp.ts"
 
-const fixtures = fileURLToPath(new URL("./fixtures/", import.meta.url))
-const scratch = fileURLToPath(new URL("../.tmp/resend-test/", import.meta.url))
-
-afterAll(() => rm(scratch, { recursive: true, force: true }))
-
-async function app(source: string, config = "", dependency = "resend") {
-  await mkdir(scratch, { recursive: true })
-  const cwd = await mkdtemp(join(scratch, "app-"))
-  await mkdir(join(cwd, "server"))
-  await writeFile(join(cwd, "server/mail.ts"), source)
-  await writeFile(join(cwd, "package.json"), JSON.stringify({ dependencies: { [dependency]: "^1.0.0" } }))
-  await writeFile(join(cwd, "nuxt.config.ts"), `export default defineNuxtConfig({ modules: ${dependency === "nuxt-resend" ? '["nuxt-resend"]' : "[]"}, vitehub: { host: "node" }, ${config} })\n`)
-  return cwd
+function app(source: string, config = "", dependency = "resend") {
+  return createApp({
+    "server/mail.ts": source,
+    "package.json": JSON.stringify({ dependencies: { [dependency]: "^1.0.0" } }),
+    "nuxt.config.ts": `export default defineNuxtConfig({ modules: ${dependency === "nuxt-resend" ? '["nuxt-resend"]' : "[]"}, vitehub: { host: "node" }, ${config} })\n`,
+  })
 }
 
 const message = '{ from: "from@example.com", to: "to@example.com", subject: "Hello", text: "Hi" }'
@@ -40,7 +33,7 @@ describe("resend binding identity", () => {
   ])("leaves unrelated bindings unchanged: %s", async (untouched) => {
     const cwd = await app(`${sdkSend}${untouched}\n`)
     const run = await runCodemod("resend", { cwd, dryRun: true })
-    const mail = run.result.edits.find(edit => edit.path === "server/mail.ts")?.after
+    const mail = editAfter(run, "server/mail.ts")
     expect(mail).toContain(untouched)
     expect(mail).toContain(`await email.send(${message})`)
     expect(mail).not.toContain('import { Resend } from "resend"')
@@ -53,7 +46,7 @@ describe("resend binding identity", () => {
     const source = `${imported ? 'import { useResend as getResend } from "#imports"\n' : ""}const { emails } = ${helper}()\nawait emails.send(${message})\n${untouched}\n`
     const cwd = await app(source, "", "nuxt-resend")
     const run = await runCodemod("resend", { cwd, dryRun: true })
-    const mail = run.result.edits.find(edit => edit.path === "server/mail.ts")?.after
+    const mail = editAfter(run, "server/mail.ts")
     expect(mail).toContain(untouched)
     expect(mail).toContain(`await email.send(${message})`)
     expect(mail).not.toContain("const { emails }")
@@ -71,7 +64,7 @@ describe("resend dependency retention", () => {
     const cwd = await app(sdkSend)
     await writeFile(join(cwd, "server/legacy.cts"), `${source}\n`)
     const run = await runCodemod("resend", { cwd, dryRun: true })
-    const manifest = run.result.edits.find(edit => edit.path === "package.json")?.after
+    const manifest = editAfter(run, "package.json")
     expect(JSON.parse(manifest!).dependencies).toHaveProperty("resend")
     expect(run.result.edits.some(edit => edit.path === "server/legacy.cts")).toBe(false)
   })
@@ -95,7 +88,7 @@ describe("resend runtime config compatibility", () => {
   ])("keeps module-provided config without relying on reader syntax: %s", async (reader) => {
     const cwd = await app(`await useResend().emails.send(${message})\n${reader}\n`, "", "nuxt-resend")
     const run = await runCodemod("resend", { cwd, dryRun: true })
-    const config = run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after
+    const config = editAfter(run, "nuxt.config.ts")
     expect(config).toContain('resend: { apiKey: "" }')
     expect(config).not.toContain('"nuxt-resend"')
   })
@@ -104,13 +97,13 @@ describe("resend runtime config compatibility", () => {
     const legacy = 'resend: { apiKey: process.env.LEGACY_KEY, region: "eu" }'
     const cwd = await app(`await useResend().emails.send(${message})\n${reader}\n`, `runtimeConfig: { ${legacy} },`, "nuxt-resend")
     const run = await runCodemod("resend", { cwd, dryRun: true })
-    expect(run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toContain(legacy)
+    expect(editAfter(run, "nuxt.config.ts")).toContain(legacy)
   })
 
   it("preserves dynamic runtime config and reports the declaration it cannot add", async () => {
     const cwd = await app(`await useResend().emails.send(${message})`, "runtimeConfig: getConfig(),", "nuxt-resend")
     const run = await runCodemod("resend", { cwd, dryRun: true })
-    const config = run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after
+    const config = editAfter(run, "nuxt.config.ts")
     expect(config).toContain("runtimeConfig: getConfig()")
     expect(config?.match(/runtimeConfig:/g)).toHaveLength(1)
     expect(run.result.followUps).toEqual(expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining("Keep runtimeConfig.resend.apiKey declared by hand") })]))
@@ -119,7 +112,7 @@ describe("resend runtime config compatibility", () => {
   it("declares the module key inside an existing Resend config object", async () => {
     const cwd = await app(`await useResend().emails.send(${message})`, 'runtimeConfig: { resend: { region: "eu" } },', "nuxt-resend")
     const run = await runCodemod("resend", { cwd, dryRun: true })
-    const config = run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after
+    const config = editAfter(run, "nuxt.config.ts")
     expect(config).toContain('region: "eu"')
     expect(config).toContain('apiKey: ""')
     expect(config?.match(/resend:/g)).toHaveLength(1)
@@ -138,7 +131,7 @@ describe("resend credential inference", () => {
   ])("reports unknown sources instead of guessing from identifier names: %s", async (source) => {
     const cwd = await app(`import { Resend } from "resend"\n${source}\n`)
     const run = await runCodemod("resend", { cwd, dryRun: true })
-    const config = run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after
+    const config = editAfter(run, "nuxt.config.ts")
     expect(config).not.toContain("NUXT_API_KEY")
     expect(config).not.toContain("PARAM_KEY")
     expect(run.result.followUps).toEqual(expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining("reads its API key from an expression") })]))
@@ -151,7 +144,7 @@ describe("resend credential inference", () => {
   ])("follows proven runtime config bindings: %s", async (source) => {
     const cwd = await app(`import { Resend } from "resend"\n${source}\n`, "runtimeConfig: { apiKey: process.env.MAIL_KEY },")
     const run = await runCodemod("resend", { cwd, dryRun: true })
-    const config = run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after
+    const config = editAfter(run, "nuxt.config.ts")
     expect(config).toContain('env.source(["NUXT_API_KEY", "MAIL_KEY"])')
     expect(run.result.followUps).toEqual([])
   })
@@ -183,7 +176,7 @@ it("discovers an aliased SDK constructor", async () => {
   const detected = await detectCodemods(cwd)
   expect(detected.some(entry => entry.codemod.name === "resend")).toBe(true)
   const run = await runCodemod("resend", { cwd, dryRun: true })
-  expect(run.result.edits.find(edit => edit.path === "server/mail.ts")?.after).toContain(`await email.send(${message})`)
+  expect(editAfter(run, "server/mail.ts")).toContain(`await email.send(${message})`)
 })
 
 it("does not discover a shadowed SDK constructor", async () => {
@@ -197,21 +190,12 @@ describe.each([
   ["resend-sdk", "Resend SDK clients in server code"],
 ])("resend with %s", (name, label) => {
   it(`migrates ${label}`, async () => {
-    const input = join(fixtures, name, "input")
-    const run = await runCodemod("resend", { cwd: input, dryRun: true })
-    for (const edit of run.result.edits) {
-      expect(edit.before).toBe(await readFile(join(input, edit.path), "utf8"))
-      await expect(withVersionPlaceholder(edit.after ?? "(deleted)\n")).toMatchFileSnapshot(join(fixtures, name, "output", edit.path))
-    }
-    await expect(formatReport(run)).toMatchFileSnapshot(join(fixtures, name, "output", "report.txt"))
+    await expectFixtureSnapshot("resend", name, { deletedSnapshot: "(deleted)\n" })
   })
 })
 
 describe.each(["nuxt-resend", "resend"])("resend keeps %s clients", (dependency) => {
   it.each([false, true])("keeps the client when an emails use cannot be rewritten (destructured: %s)", async (destructured) => {
-    await mkdir(scratch, { recursive: true })
-    const cwd = await mkdtemp(join(scratch, "app-"))
-    await mkdir(join(cwd, "server"))
     const client = dependency === "resend" ? "new Resend(process.env.RESEND_API_KEY)" : "useResend()"
     const declaration = destructured ? `const { emails } = ${client}` : `const resend = ${client}`
     const untouched = destructured ? "const send = emails.send" : 'await resend.emails.get("existing-id")'
@@ -219,19 +203,16 @@ describe.each(["nuxt-resend", "resend"])("resend keeps %s clients", (dependency)
 ${untouched}
 await ${destructured ? "emails" : "resend.emails"}.send({ from: "from@example.com", to: "to@example.com", subject: "Hello", text: "Hi" })
 `
-    await writeFile(join(cwd, "server/mail.ts"), source)
-    await writeFile(join(cwd, "package.json"), JSON.stringify({ dependencies: { [dependency]: "^1.0.0" } }))
-    await writeFile(join(cwd, "nuxt.config.ts"), `export default defineNuxtConfig({ modules: ${dependency === "nuxt-resend" ? '["nuxt-resend"]' : "[]"}, vitehub: { host: "node" } })\n`)
-
+    const cwd = await app(source, "", dependency)
     const run = await runCodemod("resend", { cwd, dryRun: true })
-    const mail = run.result.edits.find(edit => edit.path === "server/mail.ts")?.after
+    const mail = editAfter(run, "server/mail.ts")
     expect(mail).toContain(declaration)
     expect(mail).toContain(untouched)
     expect(mail).toContain("await email.send(")
-    const manifest = run.result.edits.find(edit => edit.path === "package.json")?.after
+    const manifest = editAfter(run, "package.json")
     expect(JSON.parse(manifest!).dependencies).toHaveProperty(dependency)
     if (dependency === "nuxt-resend") {
-      expect(run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toContain('"nuxt-resend"')
+      expect(editAfter(run, "nuxt.config.ts")).toContain('"nuxt-resend"')
     }
   })
 })

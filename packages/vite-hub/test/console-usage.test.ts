@@ -29,6 +29,23 @@ function invocationRecord(usage: Record<string, unknown>) {
   return invocationRecordFromUsageRecord({ usage });
 }
 
+function recordInvocations(record: AgentInvocationRecord) {
+  const { observations: _observations, ...summary } = record;
+  return {
+    get: vi.fn(async () => record),
+    getByRunId: vi.fn(async () => record),
+    list: vi.fn(async () => ({ invocations: [summary] })),
+  };
+}
+
+function usageSummary(invocations: object) {
+  // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
+  return createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
+    now: "2026-08-27T12:00:00.000Z",
+    window: "24h",
+  });
+}
+
 describe("Console usage projection", () => {
   it("adds the cost of priced usage observations to a finish record without one", () => {
     const record = invocationRecord({ inputTokens: 100, outputTokens: 20, totalTokens: 120 });
@@ -91,20 +108,8 @@ describe("Console usage projection", () => {
       totalTokens: 5,
     });
 
-    const { observations: _observations, ...summary } = truncated;
-    const invocations = {
-      get: vi.fn(async () => truncated),
-      getByRunId: vi.fn(async () => truncated),
-      list: vi.fn(async () => ({ invocations: [summary] })),
-    };
-
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
-    await expect(
-      createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
-        now: "2026-08-27T12:00:00.000Z",
-        window: "24h",
-      }),
-    ).resolves.toMatchObject({
+    const invocations = recordInvocations(truncated);
+    await expect(usageSummary(invocations)).resolves.toMatchObject({
       models: [{ model: "truncated-model", costUsd: "0.25", totalTokens: 5 }],
       partial: true,
       sessions: [{
@@ -178,24 +183,13 @@ describe("Console usage projection", () => {
       ],
       usage: { totalTokens: 15 },
     });
-    const { observations: _observations, ...summary } = record;
-    const invocations = {
-      get: vi.fn(async () => record),
-      getByRunId: vi.fn(async () => record),
-      list: vi.fn(async () => ({ invocations: [summary] })),
-    };
+    const invocations = recordInvocations(record);
 
     expect(invocationUsage(record)).toEqual({
       calls: [{ model: "known-model", totalTokens: 10 }, {}],
       totalTokens: 15,
     });
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
-    await expect(
-      createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
-        now: "2026-08-27T12:00:00.000Z",
-        window: "24h",
-      }),
-    ).resolves.toMatchObject({
+    await expect(usageSummary(invocations)).resolves.toMatchObject({
       models: expect.arrayContaining([
         expect.objectContaining({
           model: "known-model",
@@ -214,26 +208,14 @@ describe("Console usage projection", () => {
 
   it("includes terminal invocation usage without a completed-only filter", async () => {
     const record = invocationRecord({ totalTokens: 10 });
-    const { observations: _observations, ...summary } = record;
-    const list = vi.fn(async () => ({ invocations: [summary] }));
-    const invocations = {
-      get: vi.fn(async () => record),
-      getByRunId: vi.fn(async () => record),
-      list,
-    };
+    const invocations = recordInvocations(record);
 
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
-    await expect(
-      createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
-        now: "2026-08-27T12:00:00.000Z",
-        window: "24h",
-      }),
-    ).resolves.toMatchObject({
+    await expect(usageSummary(invocations)).resolves.toMatchObject({
       available: true,
       partial: false,
       totals: { invocations: 1, totalTokens: 10 },
     });
-    expect(list).toHaveBeenCalledWith({ limit: 100 });
+    expect(invocations.list).toHaveBeenCalledWith({ limit: 100 });
   });
 
   it("preserves empty opaque cursors while scanning usage pages", async () => {
@@ -260,13 +242,7 @@ describe("Console usage projection", () => {
       list,
     };
 
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
-    await expect(
-      createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
-        now: "2026-08-27T12:00:00.000Z",
-        window: "24h",
-      }),
-    ).resolves.toMatchObject({
+    await expect(usageSummary(invocations)).resolves.toMatchObject({
       available: true,
       partial: false,
       totals: { invocations: 2, totalTokens: 30 },
@@ -300,13 +276,7 @@ describe("Console usage projection", () => {
       })),
     };
 
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
-    await expect(
-      createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
-        now: "2026-08-27T12:00:00.000Z",
-        window: "24h",
-      }),
-    ).resolves.toMatchObject({
+    await expect(usageSummary(invocations)).resolves.toMatchObject({
       models: [{ model: "recorded-model", totalTokens: 10, totalTokensAvailable: true }],
       partial: true,
       totals: { invocations: 2, totalTokens: 10, totalTokensAvailable: false },
@@ -314,21 +284,13 @@ describe("Console usage projection", () => {
   });
 
   it("marks records that disappear after listing as incomplete", async () => {
-    const record = invocationRecord({ totalTokens: 10 });
-    const { observations: _observations, ...summary } = record;
     const invocations = {
+      ...recordInvocations(invocationRecord({ totalTokens: 10 })),
       get: vi.fn(async () => undefined),
       getByRunId: vi.fn(),
-      list: vi.fn(async () => ({ invocations: [summary] })),
     };
 
-    // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
-    await expect(
-      createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
-        now: "2026-08-27T12:00:00.000Z",
-        window: "24h",
-      }),
-    ).resolves.toMatchObject({
+    await expect(usageSummary(invocations)).resolves.toMatchObject({
       available: true,
       partial: true,
       totals: { invocations: 1, totalTokensAvailable: false },

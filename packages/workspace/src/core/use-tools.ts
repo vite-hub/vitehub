@@ -43,7 +43,7 @@ export function useWorkspaceFacade<Name extends WorkspaceLookupName>(name: Name,
       sourceRequests: opts?.sourceRequests,
       timeout: opts?.timeout,
     })
-    const createReadTools = (opts?: WorkspaceFacadeToolOptions) => createWorkspaceTools(createReadonlyFs(name, runtime.workspace), {
+    const createReadTools = (opts?: WorkspaceFacadeToolOptions) => createWorkspaceTools(createReadonlyFs(name, runtime.workspace, options?.partition), {
       broadSearchPaths: opts?.broadSearchPaths,
       cwd: opts?.cwd,
       maxShellCalls: opts?.maxShellCalls,

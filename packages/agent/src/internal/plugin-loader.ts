@@ -15,7 +15,7 @@ import { checkSkillFrontmatter, parsePluginHooks, parsePluginJson, parsePluginMa
 import { isPathInside } from "@vite-hub/internal/paths"
 import { parseFrontmatter } from "comark/plugins/frontmatter"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 
 import type { McpSkill } from "./mcp-skills.ts"
 import type { AgentPluginsVersion, ParsedPluginHooks, ParsedPluginMcp, PluginManifest, PluginParseResult, PluginRealpath, PluginReport } from "@vite-hub/internal/agent-plugins"
@@ -45,13 +45,6 @@ export interface PluginComponentSwitches {
   hooks?: boolean
 }
 
-/** Codex runs only the hooks of a native plugin. Claude Code loads every component type. */
-export interface PluginNativeComponents {
-  hooks: boolean
-  mcp: boolean
-  skills: boolean
-}
-
 export interface LoadedPluginSkill extends McpSkill {
   description: string
 }
@@ -61,7 +54,7 @@ export interface LoadedPlugin {
   key: string
   /** `PLUGIN_ROOT`: the absolute, link-resolved plugin root. */
   root: string
-  /** `PLUGIN_DATA`: the absolute data directory of the plugin. The owner of a plugin process creates it. */
+  /** `PLUGIN_DATA`: the absolute data directory of the plugin. `ensurePluginData` creates it. */
   data: string
   specVersion: AgentPluginsVersion
   manifest: PluginManifest
@@ -72,8 +65,9 @@ export interface LoadedPlugin {
   hooks: ParsedPluginHooks | undefined
   /** Whether the host can start the processes of stdio MCP servers and hook handlers. */
   processHost: boolean
-  /** The component types that the provider harness loads itself, so ViteHub leaves them out. */
-  native?: PluginNativeComponents
+  /** Whether the provider harness loads the plugin itself, so ViteHub installs no Skills and connects no MCP server of it. */
+  native?: boolean
+  publishReport?: (report: PluginReport) => Promise<void>
   reports: PluginReport[]
 }
 
@@ -103,7 +97,7 @@ function readSkillFrontmatter(markdown: string): unknown {
 export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlugin> {
   const { components = {}, files, key } = options
   if (await files.kind(options.root) !== "directory") {
-    throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: `"${options.root}" is not a directory.` })
+    throw pluginDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: `"${options.root}" is not a directory.` })
   }
   const root = await files.realpath(options.root)
   const realpathCache = new Map<string, Promise<string>>([[root, Promise.resolve(root)]])
@@ -120,16 +114,26 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
     return isPathInside(root, resolved) ? resolved : undefined
   }
 
-  const manifestPath = join(root, "plugin.json")
-  if (await files.kind(manifestPath) !== "file") {
-    throw agentDiagnostics.AGENT_PLUGIN_MANIFEST_INVALID({ plugin: key, problem: "The plugin root has no plugin.json file." })
+  async function entryKind(location: string, component: string, reports: PluginReport[], skill?: string): Promise<PluginEntryKind | undefined> {
+    try {
+      return await files.kind(join(root, location))
+    }
+    catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ELOOP")) throw error
+      reports.push({ code: `${component}.link-invalid`, message: `"${location}" has too many symbolic links. The path is skipped.`, path: skill ? ["skills", skill] : [location] })
+      return undefined
+    }
+  }
+
+  if (await entryKind("plugin.json", "manifest", []) !== "file") {
+    throw pluginDiagnostics.AGENT_PLUGIN_MANIFEST_INVALID({ plugin: key, problem: "The plugin root has no plugin.json file." })
   }
   const resolvedManifest = await contained("plugin.json")
-  if (!resolvedManifest) throw agentDiagnostics.AGENT_PLUGIN_PATH_ESCAPES_ROOT({ path: "plugin.json", plugin: key })
+  if (!resolvedManifest) throw pluginDiagnostics.AGENT_PLUGIN_PATH_ESCAPES_ROOT({ path: "plugin.json", plugin: key })
   const parsed = await readDocument("plugin", resolvedManifest, parsePluginManifest)
   if (!parsed.value) {
-    if (parsed.reports.some(report => report.code === "manifest.version-unsupported")) throw agentDiagnostics.AGENT_PLUGIN_VERSION_UNSUPPORTED({ plugin: key })
-    throw agentDiagnostics.AGENT_PLUGIN_MANIFEST_INVALID({ plugin: key, problem: parsed.reports.map(report => [report.path.join("."), report.message].filter(Boolean).join(": ")).join(" ") })
+    if (parsed.reports.some(report => report.code === "manifest.version-unsupported")) throw pluginDiagnostics.AGENT_PLUGIN_VERSION_UNSUPPORTED({ plugin: key })
+    throw pluginDiagnostics.AGENT_PLUGIN_MANIFEST_INVALID({ plugin: key, problem: parsed.reports.map(report => [report.path.join("."), report.message].filter(Boolean).join(": ")).join(" ") })
   }
   const { manifest, specVersion } = parsed.value
 
@@ -141,7 +145,7 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
   /** The canonical path of a fixed component location when it is present, switched on, inside the root, and of the right kind. */
   async function componentLocation(component: keyof PluginComponentSwitches, location: string, expected: PluginEntryKind, componentReports: PluginReport[]): Promise<string | undefined> {
     if (components[component] === false) return
-    const actual = await files.kind(join(root, location))
+    const actual = await entryKind(location, component, componentReports)
     if (actual === undefined) return
     const resolved = await contained(location)
     if (!resolved) {
@@ -159,7 +163,7 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
     const componentReports: PluginReport[] = []
     const resolved = await componentLocation(component, `${component}.json`, "file", componentReports)
     if (!resolved) return { value: undefined, reports: componentReports }
-    if (component === "hooks" && !options.processHost) throw agentDiagnostics.AGENT_PLUGIN_HOOKS_HOST_UNSUPPORTED({ plugin: key })
+    if (component === "hooks" && !options.processHost) throw pluginDiagnostics.AGENT_PLUGIN_HOOKS_HOST_UNSUPPORTED({ plugin: key })
     const result = await readDocument(component, resolved, parse)
     componentReports.push(...result.reports)
     return { value: result.value, reports: componentReports }
@@ -180,6 +184,7 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
       directory: string,
       directoryResolved: string | undefined,
       outReports: PluginReport[],
+      visited: Set<string>,
       prelisted?: PluginDirectoryEntry[],
     ): Promise<McpSkill["files"]> => {
       const targetDir = directoryResolved ?? join(root, directory)
@@ -203,8 +208,9 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
           resolved = join(directoryResolved, entry.name)
         }
         else {
-          kind = await files.kind(join(root, location))
-          if (kind !== "file" && kind !== "directory") return { files: [], reports: [] }
+          const reports: PluginReport[] = []
+          kind = await entryKind(location, "skills", reports, skill)
+          if (kind !== "file" && kind !== "directory") return { files: [], reports }
           resolved = await contained(location)
           if (!resolved) {
             return {
@@ -217,9 +223,8 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
           return { files: [{ content: await files.readFile(resolved), path: location.slice(prefixLength) }], reports: [] }
         }
         if (visited.has(resolved)) return { files: [], reports: [] }
-        visited.add(resolved)
         const subReports: PluginReport[] = []
-        const subFiles = await walk(location, resolved, subReports)
+        const subFiles = await walk(location, resolved, subReports, new Set(visited).add(resolved))
         return { files: subFiles, reports: subReports }
       }))
       const result: McpSkill["files"] = []
@@ -229,7 +234,7 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
       }
       return result
     }
-    return await walk(`skills/${skill}`, top, skillReports, topEntries)
+    return await walk(`skills/${skill}`, top, skillReports, visited, topEntries)
   }
 
   async function discoverSkills(): Promise<{ skills: LoadedPluginSkill[], reports: PluginReport[] }> {
@@ -259,7 +264,7 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
           resolvedMain = join(topResolved, skillFilename)
         }
         else {
-          if (await files.kind(join(root, main)) !== "file") return { reports: localReports }
+          if (await entryKind(main, "skills", localReports, name) !== "file") return { reports: localReports }
           resolvedMain = await contained(main)
           if (!resolvedMain) {
             localReports.push({ code: "skills.path-escapes-root", message: `"${main}" resolves outside the plugin root. The Skill is skipped.`, path: ["skills", name] })
@@ -268,7 +273,7 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
         }
       }
       else {
-        if (await files.kind(join(root, main)) !== "file") return { reports: localReports }
+        if (await entryKind(main, "skills", localReports, name) !== "file") return { reports: localReports }
         resolvedMain = await contained(main)
         if (!resolvedMain) {
           localReports.push({ code: "skills.path-escapes-root", message: `"${main}" resolves outside the plugin root. The Skill is skipped.`, path: ["skills", name] })

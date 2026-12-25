@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { bytesToBase64, stringToBase64 } from "../src/drivers/shared.ts";
 
@@ -24,11 +24,8 @@ describe("Email Base64 with Buffer", () => {
       value.fill(0);
       return originalToString.call(this, encoding);
     });
-    try {
-      expect(bytesToBase64(value)).toBe("AQID");
-    } finally {
-      toString.mockRestore();
-    }
+    onTestFinished(() => toString.mockRestore());
+    expect(bytesToBase64(value)).toBe("AQID");
   });
 
   it("encodes Unicode strings as UTF-8", () => {

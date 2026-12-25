@@ -117,21 +117,21 @@ export interface BlobOperationInput {
   store?: string
 }
 
-const blobOperationStatus: Readonly<Record<string, number>> = {
-  BLOB_CONFLICT: 409,
-  BLOB_DISABLED: 409,
-  BLOB_DOWNLOAD_TOO_LARGE: 413,
-  BLOB_EXISTS: 409,
-  BLOB_INVALID_CURSOR: 400,
-  BLOB_INVALID_INPUT: 400,
-  BLOB_NOT_FOUND: 404,
-  BLOB_OPERATION_FAILED: 502,
-  BLOB_PATHNAME_TOO_LONG: 400,
-  BLOB_RESERVED_PATH: 403,
-  BLOB_STORE_ACCESS_MISMATCH: 502,
-  BLOB_STORE_NOT_FOUND: 404,
-  BLOB_UPLOAD_TOO_LARGE: 413,
-}
+const blobOperationStatus = new Map<string, number>([
+  ["BLOB_CONFLICT", 409],
+  ["BLOB_DISABLED", 409],
+  ["BLOB_DOWNLOAD_TOO_LARGE", 413],
+  ["BLOB_EXISTS", 409],
+  ["BLOB_INVALID_CURSOR", 400],
+  ["BLOB_INVALID_INPUT", 400],
+  ["BLOB_NOT_FOUND", 404],
+  ["BLOB_OPERATION_FAILED", 502],
+  ["BLOB_PATHNAME_TOO_LONG", 400],
+  ["BLOB_RESERVED_PATH", 403],
+  ["BLOB_STORE_ACCESS_MISMATCH", 502],
+  ["BLOB_STORE_NOT_FOUND", 404],
+  ["BLOB_UPLOAD_TOO_LARGE", 413],
+])
 
 const maximumPathnameLength = 1_024
 const base64Pattern = /^[A-Za-z0-9+/]*={0,2}$/
@@ -159,17 +159,16 @@ function redactedMetadata(value: Record<string, string>): Record<string, unknown
 
 /** Converts one Blob object to the metadata that the CLI and the Console show. */
 export function serializeBlobDevObject(object: BlobObject): BlobDevObject {
-  const serialized: BlobDevObject = {
+  return {
     metadata: redactedMetadata(object.metadata),
     pathname: object.pathname,
     uploadedAt: object.uploadedAt.toISOString(),
+    ...(object.cacheControl ? { cacheControl: object.cacheControl } : {}),
+    ...(object.contentType ? { contentType: object.contentType } : {}),
+    ...(object.etag ? { etag: object.etag } : {}),
+    ...(object.size !== undefined ? { size: object.size } : {}),
+    ...(object.url ? { urlAvailable: true as const } : {}),
   }
-  if (object.cacheControl) serialized.cacheControl = object.cacheControl
-  if (object.contentType) serialized.contentType = object.contentType
-  if (object.etag) serialized.etag = object.etag
-  if (object.size !== undefined) serialized.size = object.size
-  if (object.url) serialized.urlAvailable = true
-  return serialized
 }
 
 function notFound(pathname: string, store: string) {
@@ -235,7 +234,7 @@ export async function runBlobOperation(operation: BlobDevOperation, input: BlobO
   }
   catch (error) {
     const code: unknown = Reflect.get(Object(error), "code")
-    const status = typeof code === "string" ? blobOperationStatus[code] : undefined
+    const status = typeof code === "string" ? blobOperationStatus.get(code) : undefined
     if (!status || !(error instanceof Error)) throw error
     const cause = error.cause instanceof Error ? ` ${error.cause.message}` : ""
     Object.defineProperty(error, "status", { configurable: true, enumerable: true, value: status, writable: true })

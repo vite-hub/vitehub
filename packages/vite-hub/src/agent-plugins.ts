@@ -350,7 +350,7 @@ function remoteHookRoutes(plugin: Plugin): ReadonlyMap<string, ReadonlySet<Plugi
       if (!list) continue
       for (const hook of list) {
         if (!isRemoteHook(hook)) continue
-        const route = remoteRoute(plugin, hook)
+        const route = new URL(`https://app.example${remoteRoute(plugin, hook)}`).pathname
         let set = routes.get(route)
         if (!set) {
           set = new Set()
@@ -391,8 +391,7 @@ export function pluginFiles(plugin: Plugin, options: PluginPackageOptions = {}):
   return { ...files, ...plugin.files }
 }
 
-const archives = new WeakMap<Plugin, Map<string, Promise<Uint8Array<ArrayBuffer>>>>()
-const maxCachedOrigins = 8
+const archives = new WeakMap<Plugin, { origin: string | undefined, archive: Promise<Uint8Array<ArrayBuffer>> }>()
 const digests = new WeakMap<Uint8Array, Promise<string>>()
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -411,20 +410,13 @@ function cachedSha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
  * encoder can vary across runtimes, so persist these bytes with any digest that you store.
  */
 export function pluginArchive(plugin: Plugin, options: PluginPackageOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
-  const byOrigin = archives.get(plugin) ?? new Map<string, Promise<Uint8Array<ArrayBuffer>>>()
-  archives.set(plugin, byOrigin)
-  const key = options.origin ?? ""
-  const cached = byOrigin.get(key)
-  byOrigin.delete(key)
-  if (cached) {
-    byOrigin.set(key, cached)
-    return cached
-  }
+  const origin = packageOrigin(plugin, options.origin)
+  const cached = archives.get(plugin)
+  if (cached && cached.origin === origin) return cached.archive
   const executables = pluginExecutables(plugin)
   const archive = tarGzip(Object.entries(pluginFiles(plugin, options)).flatMap(([path, bytes]) => tarEntry(path, bytes, executables.has(path) ? 0o755 : 0o644) ?? []))
-  archive.catch(() => byOrigin.get(key) === archive && byOrigin.delete(key))
-  byOrigin.set(key, archive)
-  if (byOrigin.size > maxCachedOrigins) byOrigin.delete(byOrigin.keys().next().value!)
+  archives.set(plugin, { origin, archive })
+  archive.catch(() => archives.get(plugin)?.archive === archive && archives.delete(plugin))
   return archive
 }
 
@@ -630,5 +622,5 @@ export async function handlePluginHook(request: Request, plugin: Plugin, handler
     const output = parsePluginHookOutputValue(event, isPlainRecord(result) ? pick(result, fields) : result)
     if (output.kind === "output") return Response.json(output.output)
   }
-  return hookProblem(500, `The ${event} handler of the plugin answered ${JSON.stringify(result)}, which the event does not allow.`)
+  return hookProblem(500, `The ${event} handler of the plugin returned an invalid response.`)
 }

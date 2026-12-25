@@ -1,13 +1,13 @@
 /**
  * Owns the sign-up mode: `invite` lets a new user in only with a pending invitation, `open` lets in anyone that
- * `VITEHUB_MEMBERS` allows. Callers rely on these rules: Auth installs the gate only with a database and `admin()`,
+ * `VITEHUB_MEMBERS` allows. Callers rely on these rules: Auth installs the gate only in Console mode with a database and `admin()`,
  * whose users are the ones who can change the mode; the mode gates only user creation, so sessions and the
  * sign-ins of existing users cost nothing; no stored mode means `invite`; the first non-anonymous user of an empty
  * database, anonymous users, `VITEHUB_ADMINS`, the admin plugin's `createUser`, and server code outside a request always
  * get in; a refusal leaves no
  * user row.
  */
-import { APIError } from "better-auth/api"
+import { APIError, createAuthMiddleware } from "better-auth/api"
 import { claimStorage } from "./admin-claim.ts"
 import { isAdminEmail } from "./admins.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
@@ -56,6 +56,12 @@ export function createSignUpModePlugin(admins: readonly AdminEntry[], plugins: r
   const adminAccounts = admins.filter(entry => !isAdminEmail(entry))
   const waiting = new WeakMap<object, Set<string>>()
 
+  const requiresInvitation = async (context: AuthContext): Promise<boolean> => {
+    if (await readSignUpMode(context) === "open") return false
+    const anonymous = hasAnonymous ? await context.internalAdapter.countTotalUsers([{ field: "isAnonymous", value: true }]) : 0
+    return await context.internalAdapter.countTotalUsers() > anonymous
+  }
+
   const invited = async (context: AuthContext, email: string): Promise<boolean> => {
     if (!hasInvitations) return false
     const rows = await context.adapter.findMany<{ expiresAt: Date | string | number }>({
@@ -77,6 +83,15 @@ export function createSignUpModePlugin(admins: readonly AdminEntry[], plugins: r
 
   return {
     id: signUpModePluginId,
+    hooks: {
+      before: [{
+        matcher: ctx => ctx.path === "/sign-up/email",
+        handler: createAuthMiddleware(async (ctx) => {
+          const options = ctx.context.options.emailAndPassword
+          if ((options?.requireEmailVerification || options?.autoSignIn === false) && await requiresInvitation(ctx.context)) throw refusal()
+        }),
+      }],
+    },
     init: (context: AuthContext) => ({
       options: {
         databaseHooks: {
@@ -84,9 +99,7 @@ export function createSignUpModePlugin(admins: readonly AdminEntry[], plugins: r
             create: {
               before: async (user, endpoint) => {
                 if (!endpoint || endpoint.path === "/admin/create-user" || Reflect.get(user, "isAnonymous") === true) return
-                if (await readSignUpMode(context) === "open") return
-                const anonymous = hasAnonymous ? await context.internalAdapter.countTotalUsers([{ field: "isAnonymous", value: true }]) : 0
-                if (await context.internalAdapter.countTotalUsers() - anonymous === 0) return
+                if (!await requiresInvitation(context)) return
                 const email = user.email.toLowerCase()
                 if (user.emailVerified === true && (adminEmails.has(email) || await invited(context, email))) return
                 if (!adminAccounts.length) throw refusal()

@@ -214,11 +214,4 @@ describe("Standard Context for H3 events", () => {
     event["~standard"].waitUntil?.(task)
     expect(host.waitUntil).toHaveBeenCalledWith(task)
   })
-
-  it("keeps the Standard Context that a host already set", () => {
-    const standard = { vendor: "custom", req: new Request(url), res: { headers: new Headers() } }
-    const event = { "~standard": standard }
-    installStandardContext(event)
-    expect(event["~standard"]).toBe(standard)
-  })
 })

@@ -1,5 +1,5 @@
 import { H3 } from "h3"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { commentNeedsAttention, indexCommentDeliveries, indexCommentsOutbox, replyKey, createCommentsClient, createMemoryOutboxStore, createRestTransport, type CommentCreateInput, type CommentFiles, type CommentReplyInput, type CommentsOutboxEnvironment, type CommentsOutboxMessage, type CommentsOutboxStore, type CommentsTransport, type CommentUser } from "../src/client.ts"
 import { createCommentsHandler } from "../src/runtime/handler.ts"
@@ -840,9 +840,12 @@ describe("the comments outbox", () => {
     const { browser, client, store } = setup()
     browser.online = false
     await client.create({ subject, anchor, body: "Only in memory" })
-    await vi.waitFor(async () => expect(await store.list(ana.id)).toHaveLength(1))
+    await client.create({ subject, anchor, body: "Second draft" })
+    await vi.waitFor(async () => expect(await store.list(ana.id)).toHaveLength(2))
     expect(page.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false)
     await client.outbox.clear()
+    expect(client.outbox.entries).toEqual([])
+    expect(client.threads).toEqual([])
     expect(page.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true)
   })
 
@@ -1119,16 +1122,12 @@ describe("the comments outbox", () => {
     await vi.waitFor(() => expect(server.creates).toHaveLength(1))
     const unhandled = vi.fn()
     process.on("unhandledRejection", unhandled)
-    try {
-      const replay = await client.create({ subject, anchor, requestId: "once", body: "Sent once", deferredFiles: Promise.reject(new Error("no picture")) })
-      await new Promise(resolve => setTimeout(resolve, 0))
-      expect(replay).toMatchObject({ n: 1, requestId: "once" })
-      expect(server.creates).toHaveLength(1)
-      expect(unhandled).not.toHaveBeenCalled()
-    }
-    finally {
-      process.off("unhandledRejection", unhandled)
-    }
+    onTestFinished(() => void process.off("unhandledRejection", unhandled))
+    const replay = await client.create({ subject, anchor, requestId: "once", body: "Sent once", deferredFiles: Promise.reject(new Error("no picture")) })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(replay).toMatchObject({ n: 1, requestId: "once" })
+    expect(server.creates).toHaveLength(1)
+    expect(unhandled).not.toHaveBeenCalled()
   })
 
   it("keeps picked files through a reload while deferred ones are on their way", async () => {
@@ -1144,17 +1143,6 @@ describe("the comments outbox", () => {
     setup({ browser, server, store })
     await vi.waitFor(() => expect(server.creates).toHaveLength(1))
     expect(await Promise.all(server.creates[0]!.files!.map(file => file.text()))).toEqual(["picked"])
-  })
-
-  it("clears every entry of the account", async () => {
-    const { browser, client } = setup()
-    browser.online = false
-    await client.create({ subject, anchor, body: "One" })
-    await client.create({ subject, anchor, body: "Two" })
-    expect(client.outbox.queued).toHaveLength(2)
-    await client.outbox.clear()
-    expect(client.outbox.entries).toEqual([])
-    expect(client.threads).toEqual([])
   })
 })
 

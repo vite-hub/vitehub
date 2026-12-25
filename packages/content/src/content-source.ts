@@ -103,7 +103,15 @@ export interface ContentSourceReader {
 export const parsedContentCacheVersion = 5
 
 function versionedContentCache(driver: CacheDriver): CacheDriver {
-  const prefix = `vitehub-content-v${parsedContentCacheVersion}:`
+  return prefixedCacheDriver(driver, `vitehub-content-v${parsedContentCacheVersion}:`)
+}
+
+/** The cache options of a tenant's collection instance: a configured driver keeps the tenant's keys under `tenant:<id>:`. */
+export function tenantContentCache(cache: ContentOptions["cache"], tenant: string): ContentOptions["cache"] {
+  return cache && cache.driver ? { ...cache, driver: prefixedCacheDriver(cache.driver, `tenant:${tenant}:`) } : cache
+}
+
+function prefixedCacheDriver(driver: CacheDriver, prefix: string): CacheDriver {
   return {
     getItem: (key, opts) => driver.getItem(`${prefix}${key}`, opts),
     setItem: (key, value, opts) => driver.setItem?.(`${prefix}${key}`, value, opts),
@@ -125,6 +133,7 @@ export type ContentSourceInput =
 const contentSourceFactory = Symbol("vitehub.contentSourceFactory")
 const contentSourceRouteKey = Symbol("vitehub.contentSourceRoute")
 const contentSourceExposureRequired = new WeakSet<ComarkContentSource>()
+const namedContentSources = new WeakSet<ComarkContentSource>()
 const contentSourceDefinitions = new WeakMap<ComarkContentSource, Source<string, unknown, object>>()
 const typedArrayTag = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
@@ -336,6 +345,7 @@ function createContentSourceFactory(
       }
       if (options.prefix !== undefined) source.prefix = options.prefix
       if (options.schema !== undefined) source.schema = options.schema
+      if (isSourceName(sourceInput)) namedContentSources.add(source)
       if (isSourceDefinition(sourceInput)) contentSourceDefinitions.set(source, sourceInput)
       Object.defineProperty(source, contentSourceFactory, {
         value: {
@@ -441,7 +451,13 @@ const markdownFrontmatter: ContentPlugin = {
       ? ctx => parse({ ...ctx, async read() {
           const text = await ctx.read()
           if (typeof text !== "string") return text
-          parseFrontmatter(text)
+          try {
+            parseFrontmatter(text)
+          }
+          catch (error) {
+            const reason = String(error instanceof Error ? error.message : error).split("\n")[0]!.trim().replace(/\.$/, "")
+            throw contentErrorDiagnostics.CONTENT_R0060({ message: `[vitehub] ${ctx.filepath} does not parse: ${reason}.`, cause: error })
+          }
           return withComarkFrontmatter(text)
         } })
       : parse)
@@ -456,7 +472,8 @@ const markdownFrontmatter: ContentPlugin = {
 export function createContentInstance(name: string, input: ContentSourceInput, options: ContentOptions, snapshot?: ContentSnapshotLoader, commits?: ContentSourceCommits): ReturnType<typeof comarkContent> {
   const adapted = contentSource(input)
   const source = commits ? getContentSourceFactory(adapted)?.create({ commits }) ?? adapted : adapted
-  const cache = options.cache === false ? false : commits ? { ...options.cache, driver: memory() }
+  const devFileCache = globalThis.process?.env?.NODE_ENV === "development" && (namedContentSources.has(adapted) || contentSourceKind(input) === "glob")
+  const cache = options.cache === false ? false : commits || devFileCache ? { ...options.cache, driver: memory() }
     : options.cache?.driver ? { ...options.cache, driver: versionedContentCache(options.cache.driver) } : options.cache
   const sourceOptions = options
   const markdown = options.markdown

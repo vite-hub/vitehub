@@ -1,22 +1,11 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { ConfigEditor } from "../src/shared/config-editor.ts"
 import { readNuxtConfig } from "../src/shared/nuxt-config.ts"
-
-const directories: string[] = []
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { recursive: true, force: true })))
-})
+import { createApp } from "./support/temp.ts"
 
 async function insert(source: string, entry: string): Promise<string> {
-  const cwd = await mkdtemp(join(tmpdir(), "vitehub-config-editor-"))
-  directories.push(cwd)
-  await writeFile(join(cwd, "nuxt.config.ts"), source)
+  const cwd = await createApp({ "nuxt.config.ts": source }, { inTmp: true, prefix: "vitehub-config-editor-" })
   const config = await readNuxtConfig(cwd)
   const editor = new ConfigEditor(config)
   editor.insertProperties(config.root, [entry], new Set())

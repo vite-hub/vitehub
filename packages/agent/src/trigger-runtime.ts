@@ -9,6 +9,7 @@ import { agentHttpError, type AgentHttpError, withHttpStatus } from "./http-erro
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { runInvocationReference } from "./invocations.ts"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
+import { readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
 
 import type {
   AgentCallbackContext,
@@ -48,7 +49,7 @@ import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity
 import { agentEnvIdentity } from "./internal/env-identity.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { WorkspaceName } from "@vite-hub/workspace"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { createAgentChannelState, pullAgentChannel } from "./internal/channel-state.ts"
 import type { AgentChannelStateCommit } from "./internal/channel-state.ts"
 import type { ReplayChannelResult } from "./channel-replay.ts"
@@ -217,10 +218,6 @@ async function bindAgentTriggerCallbacks<TContext>(
     }
     const target: unknown = typeof task.agent === "function" && !hasAgentDefinition(task.agent) ? await task.agent() : task.agent
     const agent: unknown = !hasAgentDefinition(target) && isRuntimeRecord(target) && "default" in target ? target.default : target
-    const agentName: unknown = isRuntimeRecord(agent) ? agent.name : undefined
-    if (task.agent !== undefined && !(hasAgentDefinition(agent) && typeof agentName === "string" && agentName.trim())) {
-      throw agentDiagnostics.AGENT_TASK_AGENT_NAME_MISSING({ task: name, triggerId: id })
-    }
     if (task.run !== undefined && typeof task.run !== "function") throw agentDiagnostics.AGENT_TRIGGER_TASK_INVALID({ task: name, triggerId: id, problem: "run must be a function." })
     if (task.prepare !== undefined && typeof task.prepare !== "function") throw agentDiagnostics.AGENT_TRIGGER_TASK_INVALID({ task: name, triggerId: id, problem: "prepare must be a function." })
     if (task.failed !== undefined && typeof task.failed !== "function") throw agentDiagnostics.AGENT_TRIGGER_TASK_INVALID({ task: name, triggerId: id, problem: "failed must be a function." })
@@ -231,7 +228,7 @@ async function bindAgentTriggerCallbacks<TContext>(
       run?: (context: TContext, invocation: AgentTriggerAcceptedInvocation) => MaybePromise<unknown>
     }
     tasks[name] = {
-      // SAFETY: The Agent and its stable name were validated above after resolving a lazy task target.
+      // SAFETY: agentTriggerTask checks the resolved Agent and its name when a delivery selects the task.
       ...(agent ? { agent: agent as AgentInput } : {}),
       ...(failed ? { failed } : {}),
       ...(taskPrepare ? { prepare: (invocation: AgentTriggerAcceptedInvocation) => taskPrepare(context, invocation) } : {}),
@@ -666,6 +663,7 @@ export function agentTriggerTask<CALL_OPTIONS = unknown>(
 ): ResolvedAgentTriggerTask<CALL_OPTIONS> {
   const task = typeof name === "string" && trigger.tasks && Object.hasOwn(trigger.tasks, name) ? trigger.tasks[name] : undefined
   if (!task) throw agentDiagnostics.AGENT_TRIGGER_TASK_UNKNOWN({ task: String(name), triggerId: trigger.id })
+  if (!task.run && !taskAgentName(task.agent)) throw agentDiagnostics.AGENT_TASK_AGENT_NAME_MISSING({ task: String(name), triggerId: trigger.id })
   return task
 }
 
@@ -702,10 +700,17 @@ export async function prepareAgentTriggerInvocation<
   return { response: isResponse(output) ? output : new Response(null, { status: 204 }), trigger: invocation.trigger }
 }
 
+function taskAgentName(agent: unknown): string | undefined {
+  if (!hasAgentDefinition(agent)) return undefined
+  const name: unknown = Reflect.get(agent, "name")
+  return typeof name === "string" && name.trim() ? name : readDiscoveredAgentName(agent)
+}
+
 /** The host identity of a task Agent. Its Invocations belong to that Agent, not to the Agent that owns the trigger. */
 export function taskAgentIdentity(agent: AgentInput): { name: string } {
-  if (typeof agent.name !== "string" || !agent.name.trim()) throw agentDiagnostics.AGENT_TASK_AGENT_NAME_MISSING({})
-  return { name: agent.name }
+  const name = taskAgentName(agent)
+  if (!name) throw agentDiagnostics.AGENT_TASK_AGENT_NAME_MISSING({})
+  return { name }
 }
 
 function withTaskAgentIdentity<TContext extends object>(context: TContext, agent: AgentInput | undefined): TContext {

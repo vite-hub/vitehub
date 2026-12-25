@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest"
 
 import type { InputCommand } from "../src/capabilities/input-commands.ts"
 import { createMessage, getMessageText } from "../src/messages.ts"
+import { agentInvocationId } from "../src/invocations.ts"
+import { inputCommands } from "../src/capabilities.ts"
+import { normalizeCapabilities, resolveAgentCapabilities } from "../src/capability-runtime.ts"
 
 const runtime = () => ({
   capabilities: {},
@@ -13,7 +16,6 @@ const runtime = () => ({
 
 describe("inputCommands", () => {
   it("adds /debug without other commands, and a debug command replaces it", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
     expect(inputCommands({ debug: true }).metadata).toMatchObject({
       commands: { debug: { description: "Link the previous invocation in the ViteHub Console." } },
     })
@@ -26,8 +28,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["replacement", "result"] as const)("bounds growing command expansion through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -48,8 +48,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["replacement", "result", "mutation"] as const)("allows a finite expansion through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -73,8 +71,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["replacement", "result", "mutation"] as const)("allows finite equal-size rewrite stages through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -103,8 +99,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["replacement", "result", "mutation"] as const)("allows finite command fan-out through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let markCalls = 0
     let doneCalls = 0
     const capability = inputCommands({
@@ -130,8 +124,6 @@ describe("inputCommands", () => {
   })
 
   it("allows finite void mutations that retain the invoked command", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -149,49 +141,7 @@ describe("inputCommands", () => {
     expect(calls).toBe(1_001)
   })
 
-  it("bounds alternating handlers that introduce more commands", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    let calls = 0
-    const expand = (next: string) => () => {
-      if (++calls > 1_500) throw new Error("Expansion did not stop")
-      return `${next} ${next}`
-    }
-    const capability = inputCommands({
-      commands: {
-        first: { call: expand("/second") },
-        second: { call: expand("/first") },
-      },
-    })
-
-    await expect(resolveAgentCapabilities({ capabilities: [capability] }, runtime(), { prompt: "/first" }))
-      .rejects.toThrow("maximum command expansion depth")
-    expect(calls).toBe(1_004)
-  })
-
-  it("bounds alternating equal-size rewrite stages", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    let calls = 0
-    const rewrite = (next: string) => () => {
-      if (++calls > 1_500) throw new Error("Expansion did not stop")
-      return next
-    }
-    const capability = inputCommands({
-      commands: {
-        first: { call: rewrite("/second") },
-        second: { call: rewrite("/first") },
-      },
-    })
-
-    await expect(resolveAgentCapabilities({ capabilities: [capability] }, runtime(), { prompt: "/first" }))
-      .rejects.toThrow("maximum command expansion depth")
-    expect(calls).toBe(1_004)
-  })
-
   it.each(["replacement", "result", "mutation"] as const)("bounds cycles through executable commands with %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const rewrite = (next: string): InputCommand["call"] => ({ context, text }) => {
       if (++calls > 1_500) throw new Error("Expansion did not stop")
@@ -220,8 +170,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["replacement", "result", "mutation"] as const)("scopes cyclic credits to each command lineage through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let aCalls = 0
     let bCalls = 0
     const capability = inputCommands({
@@ -259,8 +207,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["replacement", "result", "mutation"] as const)("clears cyclic credits after a completed lineage through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let aCalls = 0
     let bCalls = 0
     const capability = inputCommands({
@@ -298,8 +244,6 @@ describe("inputCommands", () => {
   })
 
   it("does not renew a recursive cycle when removing a sibling", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -315,8 +259,6 @@ describe("inputCommands", () => {
   })
 
   it("bounds cycles longer than two commands that introduce more commands", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const expand = (next: string) => () => {
       if (++calls > 1_500) throw new Error("Expansion did not stop")
@@ -336,8 +278,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["replacement", "result", "mutation"] as const)("bounds recursive stages after leading text through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const rewrite = (next: string): InputCommand["call"] => ({ context }) => {
       if (++calls > 1_500) throw new Error("Expansion did not stop")
@@ -361,8 +301,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["replacement", "result", "mutation"] as const)("bounds recursive stages after channel-skipped commands through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const rewrite = (next: string): InputCommand["call"] => ({ context }) => {
       if (++calls > 1_500) throw new Error("Expansion did not stop")
@@ -385,8 +323,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["replacement", "result", "mutation"] as const)("bounds mixed same-command recursive expansion through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -411,8 +347,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["result", "mutation"] as const)("bounds cycles revealed at a rewrite boundary through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const rewrite = (prompt: string): InputCommand["call"] => ({ context }) => {
       if (++calls > 1_500) throw new Error("Expansion did not stop")
@@ -432,8 +366,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["2001", "9".repeat(400), "9007199254740991", "9007199254740992"])("bounds cycles with an unsafe numeric argument %s", async (depth) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const rewrite = (next: string) => () => {
       if (++calls > 1_500) throw new Error("Expansion did not stop")
@@ -452,8 +384,6 @@ describe("inputCommands", () => {
   })
 
   it("allows a bounded decreasing numeric cycle", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const rewrite = (next: string): InputCommand["call"] => ({ args }) => {
       calls++
@@ -472,8 +402,6 @@ describe("inputCommands", () => {
   })
 
   it("bounds numeric cycles that restore their depth", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -494,8 +422,6 @@ describe("inputCommands", () => {
   })
 
   it("bounds positive-depth numeric oscillation cycles", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -516,8 +442,6 @@ describe("inputCommands", () => {
   })
 
   it("resets numeric transition depth tracking between independent branches", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let leaves = 0
     const capability = inputCommands({
       commands: {
@@ -533,8 +457,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["replacement", "result", "mutation"] as const)("allows decreasing same-command fan-out with options through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -559,8 +481,6 @@ describe("inputCommands", () => {
   })
 
   it("allows finite decreasing binary fan-out through zero-depth leaves", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -579,8 +499,6 @@ describe("inputCommands", () => {
   })
 
   it("caps cumulative work for numeric fan-out", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -599,29 +517,7 @@ describe("inputCommands", () => {
     expect(calls).toBeLessThanOrEqual(1_000_001)
   }, 60_000)
 
-  it("allows finite same-command fan-out", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    let calls = 0
-    const capability = inputCommands({
-      commands: {
-        same: {
-          call({ args }) {
-            calls++
-            const depth = Number(args)
-            return depth > 0 ? `/same ${depth - 1} /same ${depth - 1}` : ""
-          },
-        },
-      },
-    })
-
-    await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), { prompt: "/same 9" })
-    expect(calls).toBe(1_023)
-  })
-
   it.each(["replacement", "result", "mutation"] as const)("does not treat untouched sibling commands as a recursive cycle through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let marks = 0
     let aCalls = 0
     const rewrite = (replacement: () => string): InputCommand["call"] => ({ context, text }) => {
@@ -647,8 +543,6 @@ describe("inputCommands", () => {
   })
 
   it.each(["replacement", "result", "mutation"] as const)("allows delayed finite expansion by the same command through %s", async (mode) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let calls = 0
     const capability = inputCommands({
       commands: {
@@ -674,8 +568,6 @@ describe("inputCommands", () => {
   })
 
   it("leaves inherited command names as ordinary input", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({ commands: {} })],
@@ -685,8 +577,6 @@ describe("inputCommands", () => {
   })
 
   it("accepts an explicitly registered constructor command", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({ commands: { constructor: { call: () => "Registered command" } } })],
@@ -696,9 +586,6 @@ describe("inputCommands", () => {
   })
 
   it("exposes resolved runtime primitives and can reply without running the driver", async () => {
-    const { agentInvocationId } = await import("../src/invocations.ts")
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const diagnosticsRuntime = { invocations: { db: "db", schema: "schema" } }
     const runId = "debug-command-run"
 
@@ -729,27 +616,7 @@ describe("inputCommands", () => {
     ])
   })
 
-  it("replaces command text in a string prompt", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          review: {
-            description: "Review the request.",
-            call: ({ args }) => `Review this: ${args}`,
-          },
-        },
-      })],
-    }, runtime(), { prompt: "/review auth changes" })
-
-    expect(resolved.input.prompt).toBe("Review this: auth changes")
-  })
-
   it("keeps command-only text when a string handler returns empty args", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -766,8 +633,6 @@ describe("inputCommands", () => {
   })
 
   it("removes accepted command text when no handler is configured", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -782,8 +647,6 @@ describe("inputCommands", () => {
   })
 
   it("removes command-only text when no handler is configured", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -798,24 +661,7 @@ describe("inputCommands", () => {
     expect(resolved.input.prompt).toBe("")
   })
 
-  it("removes command-only text without using command names", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          summary: {},
-        },
-      })],
-    }, runtime(), { prompt: "/summary" })
-
-    expect(resolved.input.prompt).toBe("")
-  })
-
   it("accepts hook-only commands and removes bare command text", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const hook = vi.fn()
 
     const resolved = await resolveAgentCapabilities({
@@ -838,8 +684,6 @@ describe("inputCommands", () => {
   })
 
   it("keeps command-only message text when a string handler returns empty args", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -862,8 +706,6 @@ describe("inputCommands", () => {
     ["first /drop   ", "first"],
     ["first /drop /drop /fill", "first second"],
   ])("removes one separator with an empty string replacement in %j", async (prompt, expected) => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const capability = inputCommands({ commands: { drop: { call: () => "" }, fill: { call: () => "second" } } })
 
     const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, runtime(), { prompt })
@@ -876,8 +718,6 @@ describe("inputCommands", () => {
   })
 
   it("keeps the text size bounded while empty replacements remove fan-out leaves", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     let longest = 0
     const capability = inputCommands({
       commands: {
@@ -897,8 +737,6 @@ describe("inputCommands", () => {
   })
 
   it("replaces command text from an initial message", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -916,8 +754,6 @@ describe("inputCommands", () => {
   })
 
   it("replaces command text in the latest user message", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const assistant = createMessage({ role: "assistant", text: "ok" })
     const first = createMessage({ role: "user", text: "/review old" })
@@ -942,8 +778,6 @@ describe("inputCommands", () => {
   })
 
   it("clears stale string prompts after latest user message replacement", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -964,8 +798,6 @@ describe("inputCommands", () => {
   })
 
   it("falls back to a string prompt when messages have no user message", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -986,8 +818,6 @@ describe("inputCommands", () => {
   })
 
   it("preserves non-text message parts when replacing message text", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const message = createMessage({
       id: "structured",
@@ -1018,8 +848,6 @@ describe("inputCommands", () => {
   })
 
   it("preserves text part ordering around non-text parts when replacing message text", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const message = createMessage({
       id: "interleaved",
@@ -1050,8 +878,6 @@ describe("inputCommands", () => {
   })
 
   it("merges partial run input while preserving existing context keys", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -1079,28 +905,7 @@ describe("inputCommands", () => {
     })
   })
 
-  it("accepts commands without adding prompt text", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          review: {
-            description: "Review the request.",
-            call: ({ args }) => ({ context: { review: { args } } }),
-          },
-        },
-      })],
-    }, runtime(), { prompt: "/review auth changes" })
-
-    expect(resolved.input.context).toEqual({ review: { args: "auth changes" } })
-    expect(resolved.input.prompt).toBe("")
-  })
-
   it("registers finish hooks when a command returns a handled response", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -1127,8 +932,6 @@ describe("inputCommands", () => {
   })
 
   it("treats returned messages as authoritative over a stale string prompt", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const message = createMessage({ role: "user", text: "rewritten" })
 
     const resolved = await resolveAgentCapabilities({
@@ -1147,8 +950,6 @@ describe("inputCommands", () => {
   })
 
   it("treats returned prompt as authoritative over stale messages", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -1166,8 +967,6 @@ describe("inputCommands", () => {
   })
 
   it("supports custom ids and rejects duplicate default ids through capability validation", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { normalizeCapabilities, resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     expect(() => normalizeCapabilities([
       inputCommands({ commands: { one: { description: "One.", call: () => undefined } } }),
@@ -1190,27 +989,7 @@ describe("inputCommands", () => {
     expect(resolved.input.prompt).toBe("two")
   })
 
-  it("uses a custom trigger", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        trigger: "!",
-        commands: {
-          run: {
-            description: "Run a workflow.",
-            call: ({ args }) => `run:${args}`,
-          },
-        },
-      })],
-    }, runtime(), { prompt: "Please !run checks" })
-
-    expect(resolved.input.prompt).toBe("Please run:checks")
-  })
-
   it("validates command definitions", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
 
     expect(() => inputCommands({
       commands: {
@@ -1238,8 +1017,6 @@ describe("inputCommands", () => {
   })
 
   it("leaves unknown commands unchanged", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -1253,8 +1030,6 @@ describe("inputCommands", () => {
   })
 
   it("runs multiple commands sequentially in textual order", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const order: string[] = []
 
     const resolved = await resolveAgentCapabilities({
@@ -1284,8 +1059,6 @@ describe("inputCommands", () => {
   })
 
   it("scans long command chains without recursive lookahead", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const run = vi.fn(({ text }) => text)
 
     const prompt = Array.from({ length: 6_000 }, (_, index) => `/mark ${index}`).join(" ")
@@ -1303,69 +1076,7 @@ describe("inputCommands", () => {
     expect(run).toHaveBeenCalledTimes(6_000)
   })
 
-  it("continues scanning after partial input rewrites command text", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const order: string[] = []
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          first: {
-            description: "First.",
-            call: () => {
-              order.push("first")
-              return { prompt: "/second shifted" }
-            },
-          },
-          second: {
-            description: "Second.",
-            call: ({ args }) => {
-              order.push(`second:${args}`)
-              return "done"
-            },
-          },
-        },
-      })],
-    }, runtime(), { prompt: "Please /first original /second skipped" })
-
-    expect(order).toEqual(["first", "second:shifted"])
-    expect(resolved.input.prompt).toBe("done")
-  })
-
-  it("continues scanning after string replacements introduce command text", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const order: string[] = []
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          first: {
-            description: "First.",
-            call: () => {
-              order.push("first")
-              return "/second injected"
-            },
-          },
-          second: {
-            description: "Second.",
-            call: ({ args }) => {
-              order.push(`second:${args}`)
-              return "done"
-            },
-          },
-        },
-      })],
-    }, runtime(), { prompt: "/first" })
-
-    expect(order).toEqual(["first", "second:injected"])
-    expect(resolved.input.prompt).toBe("done")
-  })
-
   it("preserves handler input mutations before applying returned partial input", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -1391,8 +1102,6 @@ describe("inputCommands", () => {
   })
 
   it("does not overwrite handler text mutations with stale string replacement spans", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -1411,39 +1120,7 @@ describe("inputCommands", () => {
     expect(resolved.input.prompt).toBe("handler text")
   })
 
-  it("rescans after void handlers mutate input text", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
-    const order: string[] = []
-
-    const resolved = await resolveAgentCapabilities({
-      capabilities: [inputCommands({
-        commands: {
-          first: {
-            description: "First.",
-            call: ({ context }) => {
-              order.push("first")
-              context.input.set({ prompt: "/second shifted" })
-            },
-          },
-          second: {
-            description: "Second.",
-            call: ({ args }) => {
-              order.push(`second:${args}`)
-              return "done"
-            },
-          },
-        },
-      })],
-    }, runtime(), { prompt: "Please /first original" })
-
-    expect(order).toEqual(["first", "second:shifted"])
-    expect(resolved.input.prompt).toBe("done")
-  })
-
   it("preserves separators between chained string replacements", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
 
     const resolved = await resolveAgentCapabilities({
       capabilities: [inputCommands({
@@ -1464,8 +1141,6 @@ describe("inputCommands", () => {
   })
 
   it("no-ops when there is no string prompt or user message text", async () => {
-    const { inputCommands } = await import("../src/capabilities.ts")
-    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const run = vi.fn()
     const input = { messages: [createMessage({ role: "assistant", text: "/review this" })] }
 

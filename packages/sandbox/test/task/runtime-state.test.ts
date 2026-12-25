@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -11,12 +11,11 @@ import {
   resetSandboxTaskRuntimeState,
   setSandboxTaskRuntimeRegistry,
 } from "../../src/task/runtime/state.ts"
+import { writeFiles } from "../support/fs.ts"
+import { tempRoot } from "../support/temp-root.ts"
 
-const tempDirs: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   resetSandboxTaskRuntimeState()
-  await Promise.all(tempDirs.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
 it("keeps the activated registry when a retained generation evaluates later", async () => {
@@ -57,8 +56,7 @@ it("does not load a removed definition through a retained registry", async () =>
 })
 
 it("resolves the active Windows generation when a retained registry generation was pruned", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-sandbox-task-runtime-state-"))
-  tempDirs.push(root)
+  const root = await tempRoot("vitehub-sandbox-task-runtime-state-")
   const runtimeDir = join(root, "runtime")
   const generationsDir = join(root, ".runtime-generations")
   const retainedDefinition = join(generationsDir, "runtime-retained", "definition.mjs")
@@ -66,13 +64,12 @@ it("resolves the active Windows generation when a retained registry generation w
   const nextDefinition = join(generationsDir, "runtime-next", "definition.mjs")
   const activeFacade = join(runtimeDir, "sandbox-task.mjs")
   const missingStableDefinition = join(runtimeDir, "sandbox-task-definitions", "example.mjs")
-  await mkdir(join(generationsDir, "runtime-retained"), { recursive: true })
-  await mkdir(join(generationsDir, "runtime-current"), { recursive: true })
-  await mkdir(join(generationsDir, "runtime-next"), { recursive: true })
-  await mkdir(runtimeDir, { recursive: true })
-  await writeFile(retainedDefinition, `export default { bundle: { value: "retained" } }\n`)
-  await writeFile(currentDefinition, `export default { bundle: { value: "current" } }\n`)
-  await writeFile(nextDefinition, `export default { bundle: { value: "next" } }\n`)
+  await writeFiles(root, {
+    ".runtime-generations/runtime-retained/definition.mjs": `export default { bundle: { value: "retained" } }\n`,
+    ".runtime-generations/runtime-current/definition.mjs": `export default { bundle: { value: "current" } }\n`,
+    ".runtime-generations/runtime-next/definition.mjs": `export default { bundle: { value: "next" } }\n`,
+    "runtime/.keep": "",
+  })
 
   const registry = createGeneratedSandboxTaskRuntimeRegistry(activeFacade.replaceAll("/", "\\"), {
     example: {
@@ -95,12 +92,12 @@ it("resolves the active Windows generation when a retained registry generation w
 })
 
 it("reloads a replaced stable Definition during Windows recovery", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-sandbox-task-stable-recovery-"))
-  tempDirs.push(root)
+  const root = await tempRoot("vitehub-sandbox-task-stable-recovery-")
   const missingDefinition = join(root, ".runtime-generations", "runtime-pruned", "definition.mjs")
   const stableDefinition = join(root, "runtime", "sandbox-task-definitions", "example.mjs")
-  await mkdir(join(root, "runtime", "sandbox-task-definitions"), { recursive: true })
-  await writeFile(stableDefinition, `export default { bundle: { value: "current" } }\n`)
+  await writeFiles(root, {
+    "runtime/sandbox-task-definitions/example.mjs": `export default { bundle: { value: "current" } }\n`,
+  })
 
   const registry = createGeneratedSandboxTaskRuntimeRegistry(join(root, "runtime", "sandbox-task.mjs"), {
     example: {

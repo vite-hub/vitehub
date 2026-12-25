@@ -149,8 +149,22 @@ export function isUndefinedExpression(value: unknown): boolean {
 
 type StorageSelection = { file: string } & (
   | { kind: "none" | "extends" | "ambiguous" | "conflict" }
-  | { kind: "default", store: unknown, authorize: true | "unknown" | undefined }
+  | { kind: "default", store: unknown, authorize: true | "unknown" | undefined, tenants: ContentTenantsUsage | undefined }
 )
+
+/** How `defineContent({ tenants })` picks a tenant: only by `content.tenant(id)`, also from each request, or unknown. */
+export type ContentTenantsUsage = "id" | "request" | "unknown"
+
+function tenantsUsage(value: unknown): ContentTenantsUsage | undefined {
+  if (value === undefined) return
+  if (!isNode(value) || value.type !== "ObjectExpression") return isNode(value) && value.type === "Literal" && value.value === true ? "id" : "unknown"
+  let usage: ContentTenantsUsage = "id"
+  for (const property of contentProperties(value)) {
+    if (property.type === "SpreadElement" || property.computed === true) usage = "unknown"
+    else if (propertyName(property) === "resolve") usage = isUndefinedExpression(unwrap(property.value)) ? "id" : "request"
+  }
+  return usage
+}
 
 export const ambiguousContentStorage = "The build cannot read the Content store choice. After the last spread or computed key, set store: { ... } with literal options or workspace: 'name'. To use the default store without options, set store: {}."
 
@@ -175,11 +189,12 @@ export function selectContentStorage(source: string, entry: string, parseAst: Co
   let store: unknown
   let workspace: unknown
   let authorize: true | "unknown" | undefined
+  let tenants: ContentTenantsUsage | undefined
   for (const property of contentProperties(options)) {
     const name = propertyName(property)
     if (property.type === "SpreadElement" || property.computed === true) {
       collections = store = workspace = unknownProperty
-      authorize = "unknown"
+      authorize = tenants = "unknown"
       continue
     }
     if (name === "extends") return { file, kind: "extends" }
@@ -189,6 +204,7 @@ export function selectContentStorage(source: string, entry: string, parseAst: Co
     if (name === "store") store = selectedValue
     if (name === "workspace") workspace = selectedValue
     if (name === "authorize") authorize = selectedValue === undefined ? undefined : true
+    if (name === "tenants") tenants = tenantsUsage(selectedValue)
   }
 
   const explicitStore = store !== undefined && store !== unknownProperty
@@ -196,8 +212,8 @@ export function selectContentStorage(source: string, entry: string, parseAst: Co
     if (stringValue(workspace) === undefined) return { file, kind: "ambiguous" }
     return { file, kind: explicitStore ? "conflict" : "none" }
   }
-  if (explicitStore) return { file, kind: "default", store, authorize }
+  if (explicitStore) return { file, kind: "default", store, authorize, tenants }
   if (collections === undefined && store === undefined) return { file, kind: "none" }
   if (collections === unknownProperty || store === unknownProperty || workspace === unknownProperty) return { file, kind: "ambiguous" }
-  return { file, kind: "default", store, authorize }
+  return { file, kind: "default", store, authorize, tenants }
 }

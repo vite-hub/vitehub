@@ -859,6 +859,19 @@
     gap: 0.5rem;
   }
 
+  [data-slot="comment-composer-mention-label"] {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  [data-slot="comment-composer-mention-username"],
+  [data-slot="comment-composer-mention-kind"] {
+    color: var(--vh-muted);
+    font-size: 0.75rem;
+  }
+
   [data-slot="comment-composer-mention"] [data-slot="avatar-stack"] {
     --vh-avatar-size: 1.25rem;
   }
@@ -1171,6 +1184,12 @@
     margin-block: -0.25rem;
   }
 
+  [data-slot="comment-panel-sources"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
   [data-slot="comment-panel-actions"]:empty {
     display: none;
   }
@@ -1388,6 +1407,16 @@
   [data-slot="comment-panel"] > [data-slot="comment-thread"] [data-slot="comment-thread-messages"] {
     flex: 1;
     max-height: none;
+  }
+
+  /* An inline thread takes the place of its row, so the list scrolls and the thread does not. */
+  [data-slot="comment-panel-items"] > li > [data-slot="comment-thread"] {
+    background: var(--vh-bg-elevated);
+    border-block-end: 1px solid var(--vh-border);
+
+    & [data-slot="comment-thread-messages"] {
+      max-height: none;
+    }
   }
 }
 

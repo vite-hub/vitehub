@@ -3,14 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { createEmail } from "../src/client.ts"
 import { emailProviderError } from "../src/provider.ts"
 import { createEmailDevOutboxDriver, defaultEmailOutboxLimit, getEmailOutbox } from "../src/runtime/outbox.ts"
+import { createFixtureDriver, driverContext } from "./support/drivers.ts"
+import { clearOutboxGlobals } from "./support/env.ts"
 
 import type { EmailDriver, EmailMessage } from "../src/types.ts"
 
-const outboxState = Symbol.for("vitehub.email.outbox")
-
-afterEach(() => {
-  Reflect.deleteProperty(globalThis, outboxState)
-})
+afterEach(clearOutboxGlobals)
 
 const message: EmailMessage = {
   from: { email: "hello@example.com", name: "Example" },
@@ -21,7 +19,7 @@ const message: EmailMessage = {
 }
 
 function providerDriver(send: EmailDriver["send"] = () => [undefined, { at: new Date(), driver: "resend", id: "re_1" }]): EmailDriver {
-  return { initialize: vi.fn(), name: "resend", send: vi.fn(send) }
+  return createFixtureDriver(send, { initialize: vi.fn(), name: "resend" })
 }
 
 describe("Email development outbox", () => {
@@ -29,7 +27,7 @@ describe("Email development outbox", () => {
     const completions: Array<(result: Awaited<ReturnType<EmailDriver["send"]>>) => void> = []
     const driver = providerDriver(() => new Promise(resolve => completions.push(resolve)))
     const wrapped = await createEmailDevOutboxDriver({ deliver: true, driver, provider: "resend" })
-    const context = { attempt: 1, driver: "resend", meta: {} }
+    const context = driverContext("resend")
     const first = wrapped.send({ ...message, subject: "first" }, context)
     const second = wrapped.send({ ...message, subject: "second" }, context)
     await vi.waitFor(() => expect(completions).toHaveLength(2))

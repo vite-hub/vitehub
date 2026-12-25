@@ -80,8 +80,9 @@ export function tar(entries: readonly TarEntry[]): Uint8Array<ArrayBuffer> {
   return archive
 }
 
-/** One regular file of an archive that {@link readTarGzip} read. */
+/** One file or directory of an archive that {@link readTarGzip} read. */
 export interface TarFile {
+  directory?: true
   path: string
   bytes: Uint8Array<ArrayBuffer>
   /** `0o755` when the archive gives the owner execute permission, otherwise `0o644`. */
@@ -104,145 +105,97 @@ function decodeHeaderField(header: Uint8Array, offset: number, length: number): 
 }
 
 /**
- * The regular files of a `.tar.gz`, in archive order, with web APIs only. The path joins the ustar `prefix` and `name`
- * as they are: the caller checks it, for example with {@link archivePackagePaths}. Directories, links and extended
- * headers are skipped. Throws `INTERNAL_TAR_INVALID` for an archive that is not gzip, decompresses to more than
- * `maxBytes`, or has an entry size that is not octal or runs past the end.
+ * The regular files of a `.tar.gz`, in archive order, with web APIs only. GNU and PAX paths override the ustar path.
+ * The caller checks each path. Links are skipped. Directory entries are optional.
  */
-export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, options: ReadTarGzipOptions = {}): Promise<TarFile[]> {
-  const maxBytes = options.maxBytes ?? defaultMaxBytes
+export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, options: boolean | ReadTarGzipOptions = false): Promise<TarFile[]> {
+  const includeDirectories = options === true
+  const maxBytes = typeof options === "boolean" ? defaultMaxBytes : options.maxBytes ?? defaultMaxBytes
   const reader = new Response(archive).body!.pipeThrough(new DecompressionStream("gzip")).getReader()
-  const files: TarFile[] = []
-  const header = new Uint8Array(blockSize)
-  let headerFilled = 0
-  let entryOffset = 0
-  let totalBytes = 0
-  let doneParsing = false
-  let fileBytes: Uint8Array<ArrayBuffer> | undefined
-  let fileFilled = 0
-  let fileRemaining = 0
-  let paddingRemaining = 0
-  let invalidSizeError: { offset: number, field: string } | undefined
-
-  const fail = async (reason: string, cause?: unknown): Promise<never> => {
-    await reader.cancel().catch(() => {})
-    throw internalErrorDiagnostics.INTERNAL_TAR_INVALID(cause === undefined ? { reason } : { cause, reason })
-  }
-
-  for (;;) {
-    const chunk = await reader.read().catch((cause: unknown) => {
-      throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ cause, reason: "The archive is not valid gzip." })
-    })
-    if (chunk.done) break
-    const data = chunk.value
-    totalBytes += data.byteLength
-    if (totalBytes > maxBytes) await fail(`The archive decompresses to more than ${maxBytes} bytes.`)
-    if (doneParsing || invalidSizeError) continue
-
-    let pos = 0
-    while (pos < data.byteLength) {
-      if (fileRemaining > 0) {
-        const take = Math.min(fileRemaining, data.byteLength - pos)
-        if (fileBytes) {
-          fileBytes.set(data.subarray(pos, pos + take), fileFilled)
-          fileFilled += take
-        }
-        fileRemaining -= take
-        pos += take
-        if (fileRemaining === 0) fileBytes = undefined
-        continue
+  let chunk: Uint8Array = new Uint8Array()
+  let total = 0
+  async function read(size: number) {
+    const result = new Uint8Array(size)
+    let filled = 0
+    while (filled < size) {
+      if (!chunk.length) {
+        const next = await reader.read().catch((cause: unknown) => {
+          throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ cause, field: "gzip data" })
+        })
+        if (next.done) break
+        chunk = next.value
+        total += chunk.length
+        if (total > maxBytes) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: `size (more than ${maxBytes} decompressed bytes)` })
       }
-      if (paddingRemaining > 0) {
-        const skip = Math.min(paddingRemaining, data.byteLength - pos)
-        paddingRemaining -= skip
-        pos += skip
-        continue
-      }
-
-      let hdr: Uint8Array
-      let hdrOffset = 0
-      if (headerFilled === 0 && pos + blockSize <= data.byteLength) {
-        hdr = data
-        hdrOffset = pos
-        pos += blockSize
-      }
-      else {
-        const need = blockSize - headerFilled
-        const take = Math.min(need, data.byteLength - pos)
-        header.set(data.subarray(pos, pos + take), headerFilled)
-        headerFilled += take
-        pos += take
-        if (headerFilled < blockSize) continue
-        headerFilled = 0
-        hdr = header
-      }
-
-      if (hdr[hdrOffset] === 0) {
-        doneParsing = true
-        break
-      }
-      const field = decodeHeaderField(hdr, hdrOffset + 124, 12).trim()
-      const size = /^[0-7]*$/.test(field) ? Number.parseInt(field || "0", 8) : Number.NaN
-      if (!Number.isSafeInteger(size) || size < 0 || entryOffset + blockSize + size > maxBytes) {
-        invalidSizeError = { field, offset: entryOffset }
-        break
-      }
-      const type = decodeHeaderField(hdr, hdrOffset + 156, 1)
-      const keep = type === "" || type === "0"
-      const remainder = size % blockSize
-      const pad = remainder === 0 ? 0 : blockSize - remainder
-      if (keep) {
-        const mode = decodeHeaderField(hdr, hdrOffset + 100, 8).trim()
-        const prefix = decodeHeaderField(hdr, hdrOffset + 345, 155)
-        const name = decodeHeaderField(hdr, hdrOffset, 100)
-        const path = prefix ? (name ? `${prefix}/${name}` : prefix) : name
-        const normalizedMode: 0o644 | 0o755 = /^[0-7]+$/.test(mode) && Number.parseInt(mode, 8) & 0o100 ? 0o755 : 0o644
-        if (size <= data.byteLength - pos) {
-          files.push({ bytes: data.slice(pos, pos + size), mode: normalizedMode, path })
-          pos += size
-          const skip = Math.min(pad, data.byteLength - pos)
-          pos += skip
-          paddingRemaining = pad - skip
-          entryOffset += blockSize + size + pad
-          continue
-        }
-        const bytes = new Uint8Array(size)
-        files.push({ bytes, mode: normalizedMode, path })
-        fileBytes = bytes
-        fileFilled = 0
-      }
-      fileRemaining = size
-      paddingRemaining = pad
-      entryOffset += blockSize + size + pad
+      const take = Math.min(size - filled, chunk.length)
+      result.set(chunk.subarray(0, take), filled)
+      filled += take
+      chunk = chunk.subarray(take)
     }
+    return result.subarray(0, filled)
   }
-
-  if (invalidSizeError) {
-    throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({
-      reason: `The entry at byte ${invalidSizeError.offset} has the size ${JSON.stringify(invalidSizeError.field)}, which is not an octal number that fits in the archive.`,
-    })
+  try {
+    const files: TarFile[] = []
+    let longPath: string | undefined
+    let pendingHeader = false
+    for (;;) {
+      const header = await read(blockSize)
+      if (header.length < blockSize || header[0] === 0) {
+        if (header.some(byte => byte !== 0)) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "entry header" })
+        let trailing
+        do { trailing = await read(65536) } while (trailing.length)
+        break
+      }
+      const field = decodeHeaderField(header, 124, 12).trim()
+      const size = Number.parseInt(field, 8)
+      if (!/^[0-7]+$/.test(field) || Math.ceil(size / blockSize) * blockSize > maxBytes - total + chunk.length) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "entry size" })
+      const type = decodeHeaderField(header, 156, 1)
+      const bytes = await read(size)
+      const padding = (blockSize - size % blockSize) % blockSize
+      if (bytes.length !== size || (await read(padding)).length !== padding) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "entry size" })
+      const text = (offset: number, length: number) => decodeHeaderField(bytes, offset, length)
+      const start = 0
+      const end = size
+      if (type === "L") longPath = text(start, size)
+      else if (type === "x") {
+        for (let record = start; record < end;) {
+          const space = bytes.indexOf(32, record)
+          if (space < record || space >= end) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "extended header" })
+          const length = Number(text(record, space - record))
+          const next = record + length
+          if (!Number.isSafeInteger(length) || next <= space + 1 || next > end || bytes[next - 1] !== 10) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "extended header" })
+          const field = text(space + 1, next - space - 2)
+          if (field.startsWith("path=")) longPath = field.slice(5)
+          record = next
+        }
+      }
+      else if (type === "" || type === "0" || (includeDirectories && type === "5")) {
+        const mode = decodeHeaderField(header, 100, 8).trim()
+        files.push({
+          ...(type === "5" ? { directory: true as const } : {}),
+          bytes,
+          mode: /^[0-7]+$/.test(mode) && Number.parseInt(mode, 8) & 0o100 ? 0o755 : 0o644,
+          path: longPath ?? [decodeHeaderField(header, 345, 155), decodeHeaderField(header, 0, 100)].filter(Boolean).join("/"),
+        })
+      }
+      pendingHeader = type === "x" || type === "L"
+      if (!pendingHeader) longPath = undefined
+    }
+    if (pendingHeader) throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ field: "extended header" })
+    return files
   }
-  if (fileRemaining > 0) {
-    throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({
-      reason: `The entry at byte ${entryOffset} has a size that runs past the end of the archive.`,
-    })
+  finally {
+    await reader.cancel().catch(() => {})
   }
-  return files
 }
 
-/**
- * The package path of each archive path, in the same order, or `undefined` for a path that leaves the package root.
- * Leading `./` segments are removed, then one wrapper folder when every path is below the same safe folder, as
- * `npm pack` and GitHub archives have. A path is kept only when {@link isSafeRelativePath} accepts it.
- */
-export function archivePackagePaths(paths: readonly string[]): Array<string | undefined> {
-  const normalized = paths.map(path => path.replace(/^(?:\.\/)+/, ""))
-  const [first] = normalized[0]?.split("/") ?? []
-  const wrapped = first !== undefined && isSafeRelativePath(first) && normalized.every(path => path.startsWith(`${first}/`))
-  return normalized.map((path) => {
-    const inside = wrapped ? path.slice(first.length + 1) : path
-    return isSafeRelativePath(inside) ? inside : undefined
-  })
+/** Strip leading ./ segments and one safe wrapper shared by all files. */
+export function unwrapTarFiles(files: readonly TarFile[]): TarFile[] {
+  const entries = files.map(entry => ({ ...entry, path: entry.path.replace(/^(?:\.\/)+/, "") }))
+  const regular = entries.filter(entry => !entry.directory)
+  const [first] = regular[0]?.path.split("/") ?? []
+  if (!first || !isSafeRelativePath(first) || !regular.every(entry => entry.path.startsWith(`${first}/`))) return entries
+  return entries.map(entry => entry.path.startsWith(`${first}/`) ? { ...entry, path: entry.path.slice(first.length + 1).replace(/^(?:\.\/)+/, "") } : entry)
 }
 
 const tarStreamBatchSize = 64 * 1024

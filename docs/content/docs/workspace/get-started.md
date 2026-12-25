@@ -153,8 +153,6 @@ The response is the diff. It shows the new file `drafts/summary.md`. Your `from`
 }
 ```
 
-Call `/api/docs` again and the list includes the draft. The file `docs/intro.md` in your app does not change.
-
 ::
 
 ## Next steps

@@ -2,18 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { bluesky } from "../src/adapters.ts"
 import { createChannel, defineChannel } from "../src/index.ts"
+import { cursorStore, useFakeTimers } from "./support/runtime.ts"
 
-import type { ChannelFirehoseConnectOptions, ChannelFirehoseItem, ChannelStore } from "../src/index.ts"
+import type { ChannelFirehoseConnectOptions, ChannelFirehoseItem } from "../src/index.ts"
 
 type Tick = { n: number }
-
-function cursorStore(values = new Map<string, unknown>()): ChannelStore & { values: Map<string, unknown> } {
-  return {
-    values,
-    withIdempotency: async (_key, fn) => [undefined, await fn()],
-    cursors: { get: async key => values.get(key), set: async (key, value) => void values.set(key, value) },
-  }
-}
 
 function ticker(connections: Array<(cursor: number) => Array<number | Error>>) {
   const opened: Array<string | undefined> = []
@@ -59,13 +52,12 @@ function run(channel: ReturnType<typeof createChannel<ReturnType<typeof ticker>[
 }
 
 afterEach(() => {
-  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
 describe("firehose()", () => {
   it("keeps the cursor after the handler resolves and resumes from it after a drop", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const store = cursorStore()
     const { adapter, opened } = ticker([
       () => [1, 2, 3, new Error("socket closed")],
@@ -121,7 +113,7 @@ describe("firehose()", () => {
     }).done
     expect(failing.closed()).toBe(1)
 
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const dropping = ticker([() => [1, 2, new Error("socket closed")], from => [from + 1, from + 2]])
     const { done, handled } = run(createChannel("ticks", defineChannel({ adapter: dropping.adapter }), { store: cursorStore() }), () => new Promise(resolve => setTimeout(resolve, 50)))
     await vi.advanceTimersByTimeAsync(5_000)
@@ -131,7 +123,7 @@ describe("firehose()", () => {
   })
 
   it.each(["opening", "reading"])("reconnects after a synchronous failure while %s the adapter", async (phase) => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const store = cursorStore()
     const controller = new AbortController()
     const opened: Array<string | undefined> = []
