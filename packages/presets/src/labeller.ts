@@ -353,6 +353,24 @@ const cleanupLimit = 500
 const trashConcurrency = 5
 const messageList = v.object({ messages: v.optional(v.array(v.object({ id: v.string() }))) })
 
+async function trashMessages(client: GmailClient, ids: string[]) {
+  try {
+    await client({ method: "POST", path: "messages/batchModify", body: { ids, addLabelIds: ["TRASH"], removeLabelIds: ["INBOX"] } })
+    return
+  }
+  catch (error) {
+    if (!isRuntimeRecord(error) || error.status !== 404) throw error
+  }
+  for (let start = 0; start < ids.length; start += trashConcurrency) {
+    await Promise.all(ids.slice(start, start + trashConcurrency).map(async (id) => {
+      try { await client({ method: "POST", path: `messages/${encodeURIComponent(id)}/trash` }) }
+      catch (error) {
+        if (!isRuntimeRecord(error) || error.status !== 404) throw error
+      }
+    }))
+  }
+}
+
 /**
  * Runs the Labeller's `cleanup` rules on its Gmail Channel, at most 500 messages per rule.
  * Call it from a daily Schedule: each run continues with the matches that remain.
@@ -369,14 +387,7 @@ export async function cleanupLabeller(agent: LabellerAgent, options: CleanupLabe
     const query = `label:"${label}" older_than:${olderThan}d -is:starred -in:trash`
     const page = v.parse(messageList, await client({ method: "GET", path: "messages", query: { includeSpamTrash: true, maxResults: cleanupLimit, q: query } }))
     const messageIds = (page.messages ?? []).map(message => message.id)
-    for (let start = 0; apply && start < messageIds.length; start += trashConcurrency) {
-      await Promise.all(messageIds.slice(start, start + trashConcurrency).map(async (id) => {
-        try { await client({ method: "POST", path: `messages/${encodeURIComponent(id)}/trash` }) }
-        catch (error) {
-          if (!isRuntimeRecord(error) || error.status !== 404) throw error
-        }
-      }))
-    }
+    if (apply && messageIds.length) await trashMessages(client, messageIds)
     results.push({ messageIds, query, rule })
   }
   return { applied: apply, rules: results }
