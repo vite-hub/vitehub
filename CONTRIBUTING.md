@@ -287,13 +287,20 @@ The fix is complete when the consumer works without the patch. Retire combined p
 
 ## Releases
 
-ViteHub publishes all public packages at one version. The checked-in root and public package versions are the release baseline. A push to `main` uses conventional commits since the latest `v*` tag to open or update a draft `release/vX.Y.Z` PR. The required checks run on that release branch even though GitHub creates the PR with `GITHUB_TOKEN`.
+ViteHub publishes all public packages at one version. The checked-in root and public package versions are the release baseline. A push to `main` uses conventional commits since the latest `v*` tag to open or update a draft `release/vX.Y.Z` PR. GitHub creates the PR with `GITHUB_TOKEN`, so the `ci` run of the PR waits for approval and does not start. The workflow also dispatches the full `ci` suite on the release branch for each new head. That dispatched run shows if the candidate passes, but GitHub does not count it as the required checks of the PR.
 
 A release PR is always open. We release every Friday when we merge it. Leave `release/v*` branches to uppt while it updates the draft from `main`. It cannot rebuild a branch with other commits. A workspace package names another ViteHub package with a `workspace:` range, or with `*` when a `workspace:` range makes a build cycle. Never use a version range. The release workflow writes the exact version when it packs, and `.github/scripts/check-release-candidate.mjs` fails on a version range.
 
 When the release candidate is ready, generate and review the [notes](docs/releases/README.md) for its version. Merge the notes in a separate PR to `main`, not into the `release/v*` branch. The next update from `main` brings the notes onto the release branch and dispatches CI for its new head. Keep the full changelog in the release PR. If the version or content changes, update the notes in `main` before merging the release PR. Release branch CI requires valid notes for the candidate version.
 
-Review the version, package changes, CI result, and release notes before merging the release PR. After merge, the release workflow verifies the exact merge commit, including the version's notes, before it creates the tag and dispatches `release.yml`. The existing package workflow builds and tests immutable tarballs, publishes to npm, verifies the registry, and then creates the GitHub release. A manual dispatch on a branch remains a dry run. A manual dispatch on a `v*` tag resumes publication for that tag.
+Review the version, package changes, the dispatched full `ci` run, and release notes before merging the release PR. Then approve the waiting `ci` run of the PR and merge when it passes. It runs the same checks as other pull requests, not the full suite. A maintainer with write access approves it:
+
+```sh
+gh run list --repo vite-hub/vitehub --workflow ci.yml --branch release/vX.Y.Z --event pull_request --status action_required --commit "$(gh pr view release/vX.Y.Z --repo vite-hub/vitehub --json headRefOid --jq .headRefOid)"
+gh api --method POST repos/vite-hub/vitehub/actions/runs/<run-id>/approve
+```
+
+After merge, the release workflow verifies the exact merge commit, including the version's notes, before it creates the tag and dispatches `release.yml`. The existing package workflow builds and tests immutable tarballs, publishes to npm, verifies the registry, and then creates the GitHub release. A manual dispatch on a branch remains a dry run. A manual dispatch on a `v*` tag resumes publication for that tag.
 
 After the GitHub release is created, `release.yml` publishes the Console image from the same tag. The first image push (normally from `main`) creates the Console package in GHCR as private. A package admin must change its visibility to Public in the package settings. The publish job signs out of GHCR before checking the manifest, so it reports a failure until anonymous access works. Verify that `docker pull ghcr.io/vite-hub/console:main` works without credentials before announcing the image.
 
