@@ -81,8 +81,10 @@ Read the keys in the Auth callback and enable subscriptions so the plugin saves 
 import { stripe } from '@better-auth/stripe'
 import Stripe from 'stripe'
 import { defineAuth } from 'vite-hub/auth'
+import { authDatabase } from 'vite-hub/auth/database'
 
 export default defineAuth(({ env }) => ({
+  database: authDatabase(),
   plugins: [
     stripe({
       stripeClient: new Stripe(env.stripe.secretKey.unseal()),
@@ -98,6 +100,8 @@ export default defineAuth(({ env }) => ({
   ],
 }))
 ```
+
+Run `pnpm vitehub database generate` to create the migration for the Auth tables, including `subscription`. Review the migration, then run `pnpm vitehub database migrate` to apply it.
 
 To read the user's subscription from the generated `subscription` table as their plan in Quotas, see [Plan from a Better Auth subscription](/docs/quotas/configure#plan-from-a-better-auth-subscription).
 
