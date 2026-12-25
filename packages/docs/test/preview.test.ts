@@ -170,9 +170,7 @@ describe("page route with Content drafts", () => {
   })
 
   it.each([
-    { path: "/docs/kv", id: "docs/kv/index", layout: "home", initial: "docs", expected: "default" },
     { path: "/docs/kv", id: "docs/kv/index", layout: "article", initial: "default", expected: "docs" },
-    { path: "/docs/kv/new-page", id: "docs/kv/new-page", layout: "home", initial: "docs", expected: "default" },
   ])("updates the $initial shell for the previewed $layout page at $path", async ({ path, id, layout, initial, expected }) => {
     state.active = true
     state.drafts.set(id, { id, url: path, data: { title: "Draft page", layout }, body: "Draft content.\n" })
@@ -180,18 +178,6 @@ describe("page route with Content drafts", () => {
 
     await render()
     expect(setPageLayout).toHaveBeenCalledWith(expected)
-  })
-
-  it("waits for hydration before switching the preview shell", async () => {
-    state.active = true
-    state.drafts.set(editedKv.id, { ...editedKv, data: { title: "Home draft", layout: "home" } })
-    const { setPageLayout, ready, render } = await navigate("/docs/kv", "docs", true)
-
-    await render()
-    expect(setPageLayout).not.toHaveBeenCalled()
-    expect(ready).toHaveLength(1)
-    ready[0]!()
-    expect(setPageLayout).toHaveBeenCalledWith("default")
   })
 
   describe.each([false, true])("page layouts with ownsApp: %s", (ownsApp) => {

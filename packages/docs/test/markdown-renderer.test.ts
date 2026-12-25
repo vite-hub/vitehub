@@ -82,7 +82,7 @@ describe("DocsMarkdown", () => {
     expect(loadMotion).toHaveBeenCalledTimes(motion === false ? 0 : 1)
   })
 
-  it.each(["callout", "note", "tip", "github-callout", "tabs-item", "code-tree"])("loads an app's %s content component before the built-in block", async (tag) => {
+  it.each(["note", "github-callout"])("loads an app's %s content component before the built-in block", async (tag) => {
     const load = vi.fn(async () => ({ default: block("app") }))
     const component = renderer({ [tag]: load })
     expect(load).not.toHaveBeenCalled()

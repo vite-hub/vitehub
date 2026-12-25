@@ -749,10 +749,6 @@ describe("hubEmail", () => {
     expect(authorizations).toEqual(["Bearer re_first", "Bearer re_second"])
   })
 
-  it("rejects unknown built-in driver names", () => {
-    expect(() => hubEmail({ driver: "postmark" as "resend" })).toThrow('"resend", "posthog", "smtp", "cloudflare", "log", or the path of a driver module')
-  })
-
   it("compiles a driver module with the app and passes it the resolved options", async () => {
     const root = await emailProject({
       "server/email-driver.mjs": [

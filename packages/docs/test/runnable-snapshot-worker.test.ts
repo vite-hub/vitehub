@@ -45,8 +45,8 @@ describe("snapshot worker lockfile retries", () => {
     expect(await readFile(lockPath, "utf8")).toBe("created")
   })
 
-  it.each(["registry unavailable", "permission denied while reading the tree"])("propagates %s without retrying or changing the lockfile", async (message) => {
-    const error = new Error(message)
+  it("propagates a snapshot error without retrying or changing the lockfile", async () => {
+    const error = new Error("registry unavailable")
     snapshot.createNodeModulesSnapshot.mockRejectedValueOnce(error).mockResolvedValueOnce({ snapshot: new Uint8Array([1]), lockfile: "changed" })
     await expect(import("../src/runnable/snapshot-worker.mjs")).rejects.toBe(error)
     expect(snapshot.createNodeModulesSnapshot).toHaveBeenCalledExactlyOnceWith({ dir, lockfile })

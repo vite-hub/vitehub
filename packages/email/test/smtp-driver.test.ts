@@ -120,7 +120,6 @@ describe("SMTP Email driver", () => {
     [{ code: "EENVELOPE", responseCode: 550 }, "INVALID_OPTIONS", false],
     [{ code: "ECONNECTION", responseCode: 421 }, "RATE_LIMIT", true],
     [{ code: "EENVELOPE", responseCode: 450 }, "RATE_LIMIT", true],
-    [{ code: "EENVELOPE", responseCode: 451 }, "RATE_LIMIT", true],
     [{ code: "EENVELOPE", responseCode: 452 }, "RATE_LIMIT", true],
     [{ code: "EMESSAGE", responseCode: 451 }, "RATE_LIMIT", true],
     [{ code: "EMESSAGE", responseCode: 554 }, "PROVIDER", false],

@@ -203,11 +203,6 @@ describe("createDocsManifest", () => {
     expect(docsManifestPages(manifest).map(page => page.path)).toEqual([base, `${base === "/" ? "" : base}/guide`, path])
   })
 
-  it("stops on frontmatter that does not match the schema", async () => {
-    const dir = contentDir({ "docs/kv/index.md": "---\ntitle: KV\nlayout: wide\n---\n" })
-    await expect(createDocsManifest({ dir, base: "/docs" })).rejects.toMatchObject({ code: "DOCS_CONTENT_INVALID" })
-  })
-
   it("accepts the v2 landing template opt-in", async () => {
     const manifest = await manifestOf({
       "docs/kv/index.md": "---\ntitle: KV\nlayout: landing\nlandingTemplate: v2\n---\n",

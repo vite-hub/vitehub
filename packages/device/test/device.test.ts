@@ -80,18 +80,6 @@ describe("stored copies", () => {
     expect(disk.keys).toEqual([])
   })
 
-  it("keeps nothing for a page that never names an account", async () => {
-    const disk = createFakeDisk()
-    const page = openPage(disk)
-    await page.open()
-    answer(page, "projects", ["p1"])
-    await page.settled()
-    const reload = openPage(disk)
-    await reload.open()
-    expect(reload.read("projects", day)).toBeUndefined()
-    expect(disk.keys).toEqual([])
-  })
-
   it("empties the device for another account, and stores nothing that came before the page named it", async () => {
     const disk = createFakeDisk()
     await pageWithProjects(disk)

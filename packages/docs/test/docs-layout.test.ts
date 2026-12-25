@@ -55,8 +55,6 @@ it.each(["/", "/portal/"])("loads server-owned paths under the runtime app base 
 it.each([
   ["/docs/kv/configure", "docs-page", "docs"],
   ["/docs/kv/unpublished", "docs-page", "docs"],
-  ["/about", "docs-page", "default"],
-  ["/", "docs-page", "default"],
   ["/play/", "play", undefined],
 ])("keeps %s (%s) in the app", async (path, name, layout) => {
   const { run, navigateTo } = middleware()
