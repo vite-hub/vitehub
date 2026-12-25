@@ -11,10 +11,22 @@ export function EditorDragHandle({ editor }: { editor: Editor }) {
   const current = useRef<number>(undefined);
 
   useEffect(() => {
-    const root = editor.view.dom.parentElement?.querySelector<HTMLElement>('[data-part="editor-drag-handle-button"]')?.parentElement;
-    if (!root) return;
-    root.setAttribute("data-slot", "editor-drag-handle");
-    return followPlace(root);
+    const host = editor.view.dom.parentElement;
+    if (!host) return;
+    let stop: (() => void) | undefined;
+    const attach = () => {
+      const root = host.querySelector<HTMLElement>('[data-part="editor-drag-handle-button"]')?.parentElement;
+      if (!root || stop) return;
+      root.setAttribute("data-slot", "editor-drag-handle");
+      stop = followPlace(root);
+    };
+    attach();
+    const observer = new MutationObserver(attach);
+    observer.observe(host, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      stop?.();
+    };
   }, [editor]);
 
   return (

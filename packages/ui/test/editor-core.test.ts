@@ -22,10 +22,10 @@ it("keeps one options object and sends through the upload that is current, and r
   let source: Parameters<typeof createUploads>[0] extends () => infer R ? R : never = { upload: first };
   const uploads = createUploads(() => source);
   const options = uploads.options()!;
-  expect(await options.upload(file, () => {})).toBe("first");
+  expect(await options.upload!(file, () => {})).toBe("first");
   source = { upload: second, onError: event => errors.push(event.error) };
   expect(uploads.options()).toBe(options);
-  expect(await options.upload(file, () => {})).toBe("second");
+  expect(await options.upload!(file, () => {})).toBe("second");
   options.onError?.(new Error("refused"), file);
   expect(errors).toHaveLength(1);
   expect(first).toHaveBeenCalledTimes(1);
