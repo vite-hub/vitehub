@@ -45,11 +45,16 @@ function fakeGiget(files: Record<string, string>) {
   return { calls, spawn }
 }
 
-async function run(args: string[], cwd: string, options: { files?: Record<string, string>, prompts?: InitPrompts, env?: NodeJS.ProcessEnv } = {}) {
+async function run(args: string[], cwd: string, options: { files?: Record<string, string>, prompts?: InitPrompts, env?: NodeJS.ProcessEnv, latest?: string } = {}) {
   const giget = fakeGiget(options.files ?? complete)
-  const { context, stderr, stdout } = createCliContext(cwd, { env: options.env, spawn: giget.spawn })
+  const requests: string[] = []
+  const fetch: typeof globalThis.fetch = async (input) => {
+    requests.push(String(input))
+    return options.latest === undefined ? new Response("Not found", { status: 404 }) : Response.json({ version: options.latest })
+  }
+  const { context, stderr, stdout } = createCliContext(cwd, { env: options.env, fetch, spawn: giget.spawn })
   const exitCode = await runInit(args, context, async () => options.prompts)
-  return { calls: giget.calls, exitCode, stderr: stderr(), stdout: stdout() }
+  return { calls: giget.calls, exitCode, requests, stderr: stderr(), stdout: stdout() }
 }
 
 describe("vitehub init --template", () => {
@@ -233,6 +238,27 @@ describe("vitehub init --template", () => {
     const result = await run(["app", "--template", "agent", "--host", "node", "--yes"], parent)
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("--template cannot be used with --framework, --host, --features, --option, or --nuxt-nightly.")
+  })
+
+  it("names the newer release when it refuses a template that this release does not have", async () => {
+    const parent = await createProject()
+    const args = ["app", "--template", "next-release-template", "--dry-run", "--json"]
+    const newer = `${Number(templateVersion().split(".")[0]) + 1}.0.0`
+    const result = await run(args, parent, { env: { npm_config_registry: "https://registry.example" }, latest: newer })
+    expect(result.exitCode).toBe(1)
+    expect(result.requests).toEqual(["https://registry.example/@vite-hub%2fcli/latest"])
+    expect(JSON.parse(result.stdout)).toMatchObject({ error: {
+      code: "CLI_R0003",
+      fix: expect.stringContaining(`This is ViteHub v${templateVersion()}, and v${newer} is on npm.`),
+      message: expect.stringContaining('not "next-release-template".'),
+    } })
+    expect(JSON.parse(result.stdout).error.fix).toContain(`\`pnpm create vitehub@${newer}\``)
+
+    for (const latest of [templateVersion(), undefined]) {
+      const same = await run(args, parent, { latest })
+      expect(JSON.parse(same.stdout).error.fix, String(latest)).toBe("Run the command with --help to see its input.")
+    }
+    expect((await run(["app", "--template", "agent", "--dry-run", "--json"], parent, { latest: newer })).requests).toEqual([])
   })
 
   it("asks only for the folder without a terminal, and gives a rerun with the template", async () => {

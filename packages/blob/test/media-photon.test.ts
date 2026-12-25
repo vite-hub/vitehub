@@ -14,6 +14,7 @@ import { createBlobStorage } from "../src/storage.ts"
 import { ok } from "./support/storage.ts"
 import { tempRoot } from "./support/temp-root.ts"
 import type { BlobImageOperation } from "../src/media/types.ts"
+import type { BlobImageVariant } from "../src/media/variant.ts"
 
 const fixture = (name: string) => readFile(new URL(`./fixtures/photon/${name}`, import.meta.url))
 const transformer = createPhotonImageTransformer()
@@ -181,6 +182,30 @@ describe("photon transformer in Blob storage", () => {
     expect(ok(await storage.media.variants("meals/lunch.jpg"))[0]!.key).toContain("engine=photon")
   })
 
+  it("keeps a JPEG source as JPEG and a transparent PNG as WebP when the request names no format", async () => {
+    const storage = photonStorage({ images: { transformer: "photon" } })
+    const noise = { create: { background: "#4a7", channels: 3 as const, height: 600, noise: { mean: 128, sigma: 40, type: "gaussian" as const }, width: 960 } }
+    const jpeg = await sharp(noise).jpeg().toBuffer()
+    await storage.put("photo.jpg", jpeg, { contentType: "image/jpeg" })
+    await storage.put("parameter.jpg", jpeg, { contentType: "image/jpeg; charset=binary" })
+    await storage.put("logo.png", await sharp({ create: { background: { alpha: 0.5, b: 0, g: 0, r: 255 }, channels: 4, height: 64, width: 64 } }).png().toBuffer(), { contentType: "image/png" })
+    const variant = async (pathname: string, options: BlobImageVariant) => {
+      const response = await storage.serve(new Request(`https://example.test/${pathname}`), pathname, { variant: options })
+      return { bytes: new Uint8Array(await response.arrayBuffer()), type: response.headers.get("content-type") }
+    }
+
+    const photo = await variant("photo.jpg", { width: 384 })
+    const lossless = await variant("photo.jpg", { format: "webp", width: 384 })
+    expect([photo.type, lossless.type]).toEqual(["image/jpeg", "image/webp"])
+    expect((await variant("parameter.jpg", { width: 384 })).type).toBe("image/jpeg")
+    expect(photo.bytes.byteLength * 2).toBeLessThan(lossless.bytes.byteLength)
+    expect((await variant("photo.jpg", { quality: 20, width: 384 })).bytes.byteLength).toBeLessThan(photo.bytes.byteLength)
+
+    const logo = await variant("logo.png", { width: 32 })
+    expect(logo.type).toBe("image/webp")
+    expect((await colors(logo.bytes))[0]![3]).toBe(128)
+  })
+
   it("decodes sources up to blob.images.maxPixels", async () => {
     const photo = await sharp({ create: { background: "#4a7", channels: 3, height: 2000, width: 3000 } }).jpeg().toBuffer()
     const variant = { format: "jpeg", width: 384 } as const
@@ -209,7 +234,7 @@ describe("photon transformer in Blob storage", () => {
       Reflect.deleteProperty(globalThis, Symbol.for("vitehub.blob.photon"))
     })
 
-    it.each(["photon", "auto"] as const)("prepares lossless WebP screens without accepting quality edits with %s", async (transformer) => {
+    it.each(["photon", "auto"] as const)("prepares JPEG screens at the configured quality without accepting quality edits with %s", async (transformer) => {
       setBlobPhotonLoader(async () => photon)
       const storage = photonStorage({ images: { onUpload: true, transformer, screens: { mobile: 16, desktop: 32 } } })
       const record = ok(await storage.media.put("cover.jpg", await fixture("orientation-6.jpg")))
@@ -217,7 +242,7 @@ describe("photon transformer in Blob storage", () => {
       expect(mediaPicture(record, "/cover.jpg").img.src).toBe("/cover.jpg?w=32")
       const variants = ok(await storage.media.variants(record.pathname))
       expect(variants).toHaveLength(2)
-      expect(variants.every(entry => !entry.key?.includes("q="))).toBe(true)
+      expect(variants.every(entry => entry.contentType === "image/jpeg" && entry.key?.includes("fmt=jpeg;q=75;"))).toBe(true)
       await expect(storage.media.update(record.pathname, { quality: 40 })).rejects.toThrow("quality")
       expect(ok(await storage.media.variants(record.pathname))).toEqual(variants)
     })

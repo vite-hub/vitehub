@@ -168,6 +168,8 @@ function toApproval(row: unknown): ConnectionApproval {
  * AES-GCM through the Env Bridge store in the `connections` namespace.
  * Activity, one event per provider request, is pruned by `activityRetention`:
  * 14 days and 10,000 events by default, `false` keeps all activity.
+ * Each event applies `maxAge`. Finding the `maxRecords` cutoff reads about `maxRecords` rows, so
+ * about 1 in `ceil(maxRecords / 100)` events applies it and the count exceeds it by about 1% on average.
  */
 export function createDatabaseConnectionStore(options: { activityRetention?: ConnectionActivityRetention | false, db: EnvStoreDatabase, encryptionKeys: readonly Uint8Array[] }): ConnectionStore {
   const db = envSqlRunner(options.db)
@@ -188,9 +190,10 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     const olderThanCutoff = db.postgres
       ? sql`(namespace = 'connections' AND CASE WHEN namespace = 'connections' THEN (payload::jsonb ->> 'timestamp') END < ${cutoff})`
       : sql`(namespace = 'connections' AND json_valid(payload) AND json_extract(payload, '$.timestamp') < ${cutoff})`
-    await db.run(
-      sql`DELETE FROM vitehub_env_activity WHERE (namespace = 'connections' AND sequence <= (SELECT sequence FROM vitehub_env_activity WHERE namespace = 'connections' ORDER BY sequence DESC LIMIT 1 OFFSET ${limits.maxRecords})) OR ${olderThanCutoff}`,
-    )
+    const pastMaxRecords = Math.random() * Math.ceil(limits.maxRecords / 100) < 1
+      ? sql`(namespace = 'connections' AND sequence <= (SELECT sequence FROM vitehub_env_activity WHERE namespace = 'connections' ORDER BY sequence DESC LIMIT 1 OFFSET ${limits.maxRecords})) OR `
+      : sql``
+    await db.run(sql`DELETE FROM vitehub_env_activity WHERE ${pastMaxRecords}${olderThanCutoff}`)
   }
   const access: EnvAccessStore = retention === false
     ? envStore.access
