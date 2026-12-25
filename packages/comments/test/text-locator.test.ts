@@ -2,10 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createCommentText } from "../src/anchor.ts"
-import { createLegacyCommentText } from "./support/legacy-text.ts"
 
 const current = createCommentText()
-const legacy = createLegacyCommentText()
 
 function random(seed: number): () => number {
   let state = seed
@@ -38,7 +36,7 @@ function build(next: () => number): Element[] {
   return [document.body, ...roots]
 }
 
-function describeMatch(match: ReturnType<typeof legacy.locate>) {
+function describeMatch(match: ReturnType<typeof current.locate>) {
   if (!match) return undefined
   const { range, score, ambiguous } = match
   return { start: [range.startContainer, range.startOffset], end: [range.endContainer, range.endOffset], score, ambiguous }
@@ -68,7 +66,7 @@ afterEach(() => {
 })
 
 describe("text locator", () => {
-  it("finds the same ranges as the search that read the page for every quote", () => {
+  it("finds the same ranges for a shared locator as for a fresh search of every quote", () => {
     let compared = 0
     let found = 0
     for (let seed = 1; seed <= 150; seed++) {
@@ -83,11 +81,10 @@ describe("text locator", () => {
           { rendered: true, skip: "style, annotation, mphantom", fallback: document.body },
           { fallback: roots[roots.length >> 1] },
         ]) {
-          const before = describeMatch(legacy.locate(root, anchor, options))
-          expect(describeMatch(locate(root, anchor, options)), `seed ${seed}`).toEqual(before)
-          expect(describeMatch(current.locate(root, anchor, options)), `seed ${seed}`).toEqual(before)
+          const alone = describeMatch(current.locate(root, anchor, options))
+          expect(describeMatch(locate(root, anchor, options)), `seed ${seed}`).toEqual(alone)
           compared++
-          if (before) found++
+          if (alone) found++
         }
       }
     }
@@ -95,7 +92,60 @@ describe("text locator", () => {
     expect(found).toBeGreaterThan(compared / 4)
   })
 
-  it("reads the text of the page once for every quote of a pass", () => {
+  describe("fixed quotes", () => {
+    function resolve(html: string, anchor: { exact: string, prefix?: string, suffix?: string }, options: Parameters<typeof current.locate>[2] = {}) {
+      document.body.innerHTML = html
+      const quote = { prefix: "", suffix: "", ...anchor }
+      const match = current.locator()(document.body, quote, options)
+      expect(describeMatch(current.locate(document.body, quote, options))).toEqual(describeMatch(match))
+      return match
+    }
+
+    it("matches a ligature and full-width digits only in rendered text", () => {
+      expect(resolve("<p>a ﬁne day</p>", { exact: "fine day" })).toBeUndefined()
+      expect(resolve("<p>a ﬁne day</p>", { exact: "fine day" }, { rendered: true })?.range.toString()).toBe("ﬁne day")
+      expect(resolve("<p>total １２ items</p>", { exact: "12 items" }, { rendered: true })?.range.toString()).toBe("１２ items")
+    })
+
+    it("keeps 𝑘 in math apart from a plain k in prose", () => {
+      const html = "<p>stock k</p><math><mi>𝑘</mi></math>"
+      const match = resolve(html, { exact: "𝑘" }, { rendered: true })
+      expect(match?.range.startContainer.parentElement?.tagName.toLowerCase()).toBe("mi")
+      expect(resolve("<p>stock k</p>", { exact: "𝑘" }, { rendered: true })).toBeUndefined()
+    })
+
+    it("matches a quote across nodes", () => {
+      const match = resolve("<p>Hello <b>big</b> world</p>", { exact: "big world" })
+      expect(match?.range.toString()).toBe("big world")
+      expect(match?.range.startContainer.parentElement?.tagName.toLowerCase()).toBe("b")
+    })
+
+    it("steps over empty text nodes", () => {
+      document.body.replaceChildren(...["ab", "", "", "cd"].map(text => document.createTextNode(text)))
+      const match = current.locator()(document.body, { exact: "bc", prefix: "", suffix: "" })
+      expect(match?.range.toString()).toBe("bc")
+      expect([match?.range.startContainer.nodeValue, match?.range.startOffset]).toEqual(["ab", 1])
+      expect([match?.range.endContainer.nodeValue, match?.range.endOffset]).toEqual(["cd", 1])
+    })
+
+    it("reports a quote that fits twice as ambiguous, and picks by context", () => {
+      const html = "<p>go on</p><p>go off</p>"
+      expect(resolve(html, { exact: "go", suffix: " o" })?.ambiguous).toBe(true)
+      const second = resolve(html, { exact: "go", suffix: " off" })
+      expect(second?.ambiguous).toBe(false)
+      expect(second?.range.startContainer).toBe(document.querySelectorAll("p")[1]!.firstChild)
+    })
+
+    it("leaves out skipped elements and falls back to the other element", () => {
+      const html = "<main><p>alpha</p><style>beta</style></main><aside>beta</aside>"
+      expect(resolve(html, { exact: "beta" }, { skip: "style" })?.range.startContainer.parentElement?.tagName.toLowerCase()).toBe("aside")
+      const main = document.querySelector("main")!
+      const moved = current.locator()(main, { exact: "beta", prefix: "", suffix: "" }, { skip: "style", fallback: document.body })
+      expect(moved?.range.startContainer.parentElement?.tagName.toLowerCase()).toBe("aside")
+    })
+  })
+
+  it("reads the text of the page once for every quote of a pass, and a search of one quote at a time reads it again", () => {
     const sentences = Array.from({ length: 400 }, (_, index) => `<p>Sentence number ${index} says something about 𝑘 and stock.</p><style>.x{}</style>`)
     document.body.innerHTML = `<main>${sentences.join("")}</main>`
     const quote = (index: number) => ({ exact: `number ${index} says`, prefix: "Sentence ", suffix: " something" })
@@ -112,7 +162,7 @@ describe("text locator", () => {
 
     matches.mockClear()
     normalize.mockClear()
-    for (let index = 0; index < 5; index++) legacy.locate(document.body, quote(index), options)
+    for (let index = 0; index < 5; index++) current.locate(document.body, quote(index), options)
     expect(count().normalize).toBeGreaterThan(pass.normalize)
     expect(count().matches).toBeGreaterThan(pass.matches)
   })
