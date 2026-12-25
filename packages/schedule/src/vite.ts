@@ -1272,9 +1272,15 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
   const inspectable = plugin as ScheduleVitePlugin
   inspectable.nitro = {
     name: SCHEDULE_VITE_PLUGIN_NAME,
-    setup(nitro: { options: { preset?: string, static?: boolean } }) {
-      if (nitro.options.preset !== "nitro-prerender") nitroPreset = nitro.options.preset
+    setup(nitro: { options: { preset?: string, static?: boolean, cloudflare?: { wrangler?: { triggers?: { crons?: string[] } } } } }) {
+      const preset = nitro.options.preset
+      if (preset !== "nitro-prerender") nitroPreset = preset
       providerOutputEnvironment.nitro.setup(nitro)
+      const nitroOwnsCrons = options.providerOutput === undefined || options.providerOutput === "auto" || options.providerOutput === "nitro"
+      if (nitroOwnsCrons && preset?.startsWith("cloudflare") && !preset.includes("pages")) {
+        const wrangler = (nitro.options.cloudflare ??= {}).wrangler ??= {}
+        ;(wrangler.triggers ??= {}).crons ??= []
+      }
     },
   }
   inspectable.api = { deploymentEnv: context => scheduleDeploymentEnv(discoverRegistrySchedules().length, context) }

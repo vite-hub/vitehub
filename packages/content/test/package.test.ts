@@ -70,6 +70,10 @@ describe("@vite-hub/content package contract", () => {
     expect(workspaceOrDatabase(await startupImports("collections.js"))).toContain("@vite-hub/workspace/internal/files")
   })
 
+  it("starts preview routes without the YAML parser, which only reading a document needs", async () => {
+    expect([...await startupImports("preview.js")]).not.toContain("yaml")
+  })
+
   it.each(["collections.js", "realtime.js"])("keeps built %s off the Workspace Agent tool graph", async entry => {
     const graph = await readBuiltWorkspaceImports(new URL(entry, dist))
     expect([...graph.imports].sort()).toEqual(entry === "collections.js" ? ["@vite-hub/workspace/internal/files", "@vite-hub/workspace/lineage"] : ["@vite-hub/workspace/internal/files"])

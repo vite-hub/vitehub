@@ -631,8 +631,8 @@ async function addOptionalPeers(appDir: string) {
   const agentManifest = await readManifest(join(appDir, "node_modules/@vite-hub/agent/package.json"))
   const tiptapVersion = await installedVersion(join(repoRoot, "packages/ui/node_modules/@tiptap/vue-3/package.json"))
   const peers = {
-    "@ai-sdk/react": agentManifest.peerDependencies!["@ai-sdk/react"]!,
-    "@ai-sdk/svelte": agentManifest.peerDependencies!["@ai-sdk/svelte"]!,
+    "@ai-sdk/react": await installedVersion(join(repoRoot, "packages/agent/node_modules/@ai-sdk/react/package.json")),
+    "@ai-sdk/svelte": await installedVersion(join(repoRoot, "packages/agent/node_modules/@ai-sdk/svelte/package.json")),
     "@emulators/ai": agentManifest.peerDependencies!["@emulators/ai"]!,
     "@emulators/core": agentManifest.peerDependencies!["@emulators/core"]!,
     "@formisch/vue": await installedVersion(join(repoRoot, "packages/forms/node_modules/@formisch/vue/package.json")),
