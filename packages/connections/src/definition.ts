@@ -112,6 +112,7 @@ const federatedDefinitionSchema = v.looseObject({
       apis: apiCatalogsSchema,
       requests: requestsSchema,
       identity: v.string(),
+      approvalContext: v.optional(v.string()),
       revokeAt: v.string(),
       connect: v.function(),
     }),

@@ -225,6 +225,8 @@ export interface ConnectionFederatedProvider<TApis extends object = object> {
   readonly mcp?: never
   /** The identity that inspection shows: a Worker binding, a role, a service account, or an app registration. An approval belongs to it. */
   readonly identity: string
+  /** Additional credential settings that must match when a write is approved. */
+  readonly approvalContext?: string
   /** Where to stop the access. ViteHub holds no grant, so a revoke is refused with this text. */
   readonly revokeAt: string
   /** Read the credential for one attempt, and return the function that signs and sends it. */

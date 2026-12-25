@@ -21,7 +21,7 @@ import type { ConnectionApiCatalog, ConnectionDefinition, ConnectionFederatedPro
 
 const EXCHANGE_TIMEOUT_MS = 30_000
 
-type FederatedHost = Pick<ConnectionFederatedProvider, "connect" | "identity" | "revokeAt">
+type FederatedHost = Pick<ConnectionFederatedProvider, "approvalContext" | "connect" | "identity" | "revokeAt">
 
 interface FederatedCredentialBinding {
   fetch: (request: Request) => Promise<Response>
@@ -51,6 +51,7 @@ export function federatedRefusal(connection: string, { identity, revokeAt }: Con
 }
 
 export function federatedGrant(provider: ConnectionFederatedProvider): string {
+  if (provider.approvalContext !== undefined) return `${provider.id}:${JSON.stringify([provider.identity, provider.approvalContext])}`
   return `${provider.id}:${provider.identity}`
 }
 
@@ -101,6 +102,7 @@ export function exchangeOptions(request: typeof fetch): OidcExchangeOptions {
 
 /** Exchange options that read the identity token from a Cloudflare `oidc_tokens` binding. */
 export function workerExchangeOptions(request: typeof fetch, binding: string): OidcExchangeOptions {
+  requestBinding(binding)
   const options = exchangeOptions(request)
   return {
     ...options,

@@ -30,6 +30,7 @@ export function azure<const TApis extends object = object>(options: AzureProvide
   let token: CredentialSource<OidcAccessToken> | undefined
   return federatedProvider("azure", options, {
     identity: clientId,
+    approvalContext: JSON.stringify([tenantId, scope]),
     revokeAt: `Remove the federated credential of this project from the app registration \`${clientId}\` in Microsoft Entra.`,
     connect: async (request) => {
       const exchange = binding ? workerExchangeOptions(request, binding) : exchangeOptions(request)

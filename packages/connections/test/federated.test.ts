@@ -380,6 +380,15 @@ describe("azure()", () => {
     await expect(runtime.revoke({ actor: "user:owner", name: "orders" })).rejects.toMatchObject({ why: expect.stringContaining("app registration `app-id` in Microsoft Entra") })
   })
 
+  it.each([{ tenantId: "another-tenant" }, { scope: "https://storage.azure.com/.default" }])("refuses an approved write after changing %j", async (change) => {
+    const store = createStore()
+    const access = { server: { approve: true, write: ["fetch"] } } as const
+    const runtime = runtimeFor(azure({ ...APP, origins: [ARM] }), { access, store })
+    const id = await runtime.client("orders", {}).fetch(ARM, { method: "POST" }).catch((error: unknown) => approvalIdOf(error))
+    const changed = runtimeFor(azure({ ...APP, ...change, origins: [ARM] }), { access, store })
+    await expect(changed.approve({ actor: "user:owner", id: String(id) })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
+  })
+
   it("exchanges the token of the Cloudflare binding and never waits for another request", async () => {
     const identity = fakeIdentityProviders()
     const api = recorder()
@@ -390,6 +399,8 @@ describe("azure()", () => {
     await run()
     expect(identity.exchanges).toHaveLength(2)
     expect(api.requests[2]!.headers.get("authorization")).toMatch(/^Bearer entra-\d$/)
+    await expect(withBinding(undefined, () => runtime.client("orders", {}).fetch(ARM))).rejects.toMatchObject({ code: "CONNECTIONS_FEDERATED_BINDING_MISSING" })
+    expect(api.requests).toHaveLength(3)
   })
 
   it("returns a refused exchange or a failed signer without its details, and throws for a missing binding", async () => {
