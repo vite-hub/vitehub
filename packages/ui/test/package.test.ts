@@ -195,10 +195,16 @@ describe("@vite-hub/ui package contract", () => {
   it("keeps Tiptap out of the root barrel and its own dependency", () => {
     const dist = new URL("../dist/", import.meta.url);
     expect(readFileSync(new URL("index.js", dist), "utf8")).not.toContain("@tiptap/");
-    const markdown = readFileSync(new URL("markdown-editor.js", dist), "utf8");
-    const shared = markdown.match(/from "(\.\/editor-[\w-]+\.js)"/)?.[1];
-    expect(shared).toBeDefined();
-    expect(readFileSync(new URL(shared!, dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
+    const seen = new Set<string>();
+    const queue = ["markdown-editor.js"];
+    for (const file of queue) {
+      if (seen.has(file)) continue;
+      seen.add(file);
+      queue.push(...[...readFileSync(new URL(file, dist), "utf8").matchAll(/from "\.\/([\w-]+\.js)"/g)].map((match) => match[1]!));
+    }
+    const shared = [...seen].filter((file) => /^editor-[\w-]+\.js$/.test(file));
+    expect(shared).toHaveLength(1);
+    expect(readFileSync(new URL(shared[0]!, dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
   });
 
   it("ships message parts without a separate chat package", () => {
