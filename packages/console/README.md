@@ -121,7 +121,7 @@ Do not remove the old key before step 3 is done: a value that only the old key o
 
 ## ViteHub MCP
 
-The Console serves the ViteHub MCP on two addresses. `/mcp` needs no sign-in and has the docs tools. `/mcp/account` needs OAuth with the Console account and has the docs tools and the account tools.
+The Console serves the ViteHub MCP on two addresses. `/mcp` needs no sign-in and has the docs tools. `/mcp/account` needs OAuth with the Console account, or a Console API key as the bearer token, and has the docs tools and the account tools.
 
 [The ViteHub MCP page](https://vitehub.dev/docs/console/mcp) lists every tool and the OAuth scopes that some tools need.
 
@@ -209,7 +209,7 @@ The `/api/projects` routes and the forward need a session or an API key. They ac
 | `PATCH /api/projects/<id>` | Owners and admins rename a project: `{ "label": "Docs" }`. `{ "label": null }` removes the label, so the Console shows the name that the app reports. The key of the link does not change. |
 | `DELETE /api/projects/<id>` | Owners and admins move a project to Trash. The answer is `200` with the project. The project keeps its key and its hosted comment threads and replies, and its URL stays taken in the team: linking it again returns `409` with `CONSOLE_PROJECT_IN_TRASH`. Restore it, or delete it forever, on the **Trash** page. |
 | `/p/<id>/_vitehub/**` | The forward to the project's data routes. |
-| `POST /mcp`, `POST /mcp/account` | The ViteHub MCP. `/mcp` needs no session; `/mcp/account` needs an OAuth access token instead of a session. |
+| `POST /mcp`, `POST /mcp/account` | The ViteHub MCP. `/mcp` needs no session; `/mcp/account` needs an OAuth access token or a Console API key instead of a session. |
 | `GET /oauth` | The sign-in and consent page of MCP clients. It needs no session. |
 | `POST /api/mcp-client/<operation>` | With a session: one `mcp-client.*` operation of the MCP client page, run by the Console server. |
 | `GET /mcp-client/callback` | The OAuth callback of the MCP client page. The page completes the sign-in. |
