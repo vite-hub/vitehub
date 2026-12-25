@@ -184,11 +184,12 @@ async function readPluginDirectory(directory: string): Promise<PluginSource> {
         files.set(path, await readFile(resolved))
         modes.set(path, stats.mode)
       }
-      else if (stats.isDirectory() && !visited.has(resolved)) {
+      else if (stats.isDirectory()) {
         if (path === "mcp.json" || path === "hooks.json") {
           reports.push(componentDirectory(path))
           continue
         }
+        if (visited.has(resolved)) continue
         visited.add(resolved)
         await walk(path)
         visited.delete(resolved)

@@ -179,10 +179,11 @@ describe("vitehub plugin validate", () => {
     const cwd = await createProject()
     await writePackage(join(cwd, "pkg"), { "plugin.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" }) })
     await symlink(join(cwd, "pkg"), join(cwd, "pkg/self"))
+    await symlink(".", join(cwd, "pkg/hooks.json"))
     await symlink(join(cwd, "pkg/missing"), join(cwd, "pkg/dangling"))
     const run = await runSetup<PluginValidation>(["plugin", "validate", "pkg", "--json"], cwd)
 
-    expect(run.json.reports.map(report => `${report.file} ${report.code}`)).toEqual(["dangling package.link-dangling"])
+    expect(run.json.reports.map(report => `${report.file} ${report.code}`)).toEqual(["dangling package.link-dangling", "hooks.json hooks.location-invalid"])
   })
 
   it("reports archive paths that leave the root", async () => {
