@@ -58,6 +58,14 @@ async function mountAgents(path: string) {
   return { push, router, state }
 }
 
+it.each(["unnamed", "all"])("clears the previous invocation when the %s scope is empty", async (scope) => {
+  const { router, state } = await mountAgents("/agents/support/invocations/existing")
+  expect(state.selectedInvocationId).toBe("existing")
+  await router.push({ path: "/agents", query: { scope } })
+  await nextTick()
+  expect(state.selectedInvocationId).toBeUndefined()
+})
+
 it("starts a new chat without restoring the unnamed invocation during navigation", async () => {
   const { router, state } = await mountAgents("/agents?invocation=otlp_old&scope=unnamed")
   state.agentNames = ["support"]

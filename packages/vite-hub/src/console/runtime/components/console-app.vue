@@ -895,7 +895,10 @@ watch(
       return;
     }
     if (!requestedInvocation && !sessionScope.value && !newChatAgentName.value) {
-      if (!firstInvocation) return;
+      if (!firstInvocation) {
+        selectedInvocationId.value = undefined;
+        return;
+      }
       if (!firstInvocation.agentName) {
         if (firstInvocation.origin === "otlp") await router.replace(agentsLocation(firstInvocation.id));
         initialBootstrapPending.value = false;
