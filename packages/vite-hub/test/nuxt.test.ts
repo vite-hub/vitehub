@@ -1041,7 +1041,7 @@ describe("ViteHub Nuxt integration", () => {
     runModulesDoneHook()
     expect(Reflect.get(nuxt.options, "css")).toEqual(["~/assets/main.css"])
     expect(nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))).toHaveLength(0)
-    const components: Array<{ pascalName: string }> = []
+    const components: Array<{ pascalName: string, filePath: string }> = []
     for (const hook of componentsExtendHooks) await hook(components)
     expect(components.filter(component => component.pascalName === "Chat")).toEqual([])
     await expect(readFile(resolve(rootDir, ".nuxt/vitehub/ui.css"), "utf8")).rejects.toThrow()
