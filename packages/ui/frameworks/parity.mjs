@@ -16,8 +16,15 @@ const fields = ["tree", "accessibility", "focus", "styles", "forms", "resources"
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
 const mobile = { height: 700, width: 390 }
-const engines = { diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "motion": "motion" }
+const engines = { diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
+
+const serverRendered = {
+  markdown: {
+    html: '<h2 id="deploy-notes"',
+    exceptions: { svelte: "The Svelte string renderer parses in an $effect, which does not run on the server, so it sends the source until it mounts." },
+  },
+}
 
 const ported = generate()
 const named = process.argv.slice(2)
@@ -69,18 +76,21 @@ const base = server.resolvedUrls.local[0]
 async function stepsOf(example) {
   const file = new URL(`./steps/${example}.mjs`, import.meta.url)
   const steps = existsSync(file) ? await import(file) : { default: tabs }
-  return [{ ready: steps.ready, steps: steps.default, viewport: desktop, width: "" }, ...(steps.mobile ? [{ ready: steps.ready, steps: steps.mobile, viewport: mobile, width: ", mobile width" }] : [])]
+  return [{ ready: steps.ready, served: steps.served, steps: steps.default, viewport: desktop, width: "" }, ...(steps.mobile ? [{ ready: steps.ready, served: steps.served, steps: steps.mobile, viewport: mobile, width: ", mobile width" }] : [])]
 }
 
 function trackResources() {
   const queries = new Map()
   const observers = new Set()
+  const pointers = new Set()
   const { addEventListener, removeEventListener } = EventTarget.prototype
   EventTarget.prototype.addEventListener = function (type, listener, options) {
+    if (this === window && type === "pointermove") pointers.add(listener)
     if (this instanceof MediaQueryList) queries.set(this, (queries.get(this) ?? new Set()).add(listener))
     return addEventListener.call(this, type, listener, options)
   }
   EventTarget.prototype.removeEventListener = function (type, listener, options) {
+    if (this === window && type === "pointermove") pointers.delete(listener)
     if (this instanceof MediaQueryList) queries.get(this)?.delete(listener)
     return removeEventListener.call(this, type, listener, options)
   }
@@ -98,6 +108,7 @@ function trackResources() {
   window.frameworkResources = () => [
     `media query listeners: ${[...queries.values()].reduce((sum, listeners) => sum + listeners.size, 0)}`,
     `resize observers: ${observers.size}`,
+    `window pointermove listeners: ${pointers.size}`,
   ]
 }
 
@@ -167,7 +178,7 @@ function readPage() {
   return { focus, forms, resources: window.frameworkResources(), styles, tree: lines }
 }
 
-async function run(framework, example, mode, { ready, steps: script, viewport } = { steps: [], viewport: desktop }) {
+async function run(framework, example, mode, { ready, served = [], steps: script, viewport } = { steps: [], viewport: desktop }) {
   const context = await browser.newContext({ reducedMotion: "reduce", viewport })
   const page = await context.newPage()
   await page.addInitScript(trackResources)
@@ -175,7 +186,13 @@ async function run(framework, example, mode, { ready, steps: script, viewport } 
   page.on("console", message => ["warning", "error"].includes(message.type()) && logs.push(`${message.type()}: ${message.text()}`))
   page.on("pageerror", error => logs.push(`page error: ${error.message}`))
   const url = `${base}?framework=${framework}&example=${example}&mode=${mode}`
-  if (mode === "ssr") assert.match(await (await context.request.get(url, { timeout: 120_000 })).text(), /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
+  if (mode === "ssr") {
+    const html = await (await context.request.get(url, { timeout: 120_000 })).text()
+    assert.match(html, /<div id="app">[^]*data-slot="example-/, `${framework} sent no server HTML for ${example}`)
+    const rendered = serverRendered[example]
+    if (rendered && !rendered.exceptions[framework]) assert.ok(html.includes(rendered.html), `${framework} sent the first server HTML of ${example} without ${rendered.html}`)
+    for (const text of served) assert.ok(html.includes(text), `${framework} sent no "${text}" in the server HTML for ${example}`)
+  }
   await page.goto(url)
   await page.waitForFunction(() => window.frameworks?.ready, undefined, { timeout: 120_000 }).catch(() => assert.fail(`${framework} did not mount ${example} (${mode}):\n  ${logs.join("\n  ")}`))
   const read = async () => {
@@ -228,7 +245,7 @@ const unexpectedLogs = (framework, example, logs) => logs.filter((log) => {
 })
 const show = list => list.slice(0, 40).map(({ step, field, detail }) => `  [${step}] ${field}: ${detail}`).join("\n") + (list.length > 40 ? `\n  and ${list.length - 40} more` : "")
 
-const idle = ["media query listeners: 0", "resize observers: 0"]
+const idle = ["media query listeners: 0", "resize observers: 0", "window pointermove listeners: 0"]
 
 for (const example of examples) {
   const frameworks = Object.keys(ported).filter(port => ported[port].includes(example))
@@ -307,8 +324,12 @@ for (const example of examples) {
 }
 
 test("the server renders without loading the whole Lucide icon set", () => {
-  const icons = [...server.environments.ssr.moduleGraph.idToModuleMap.keys()].filter(id => id.includes("/@lucide/svelte/dist/icons/"))
-  assert.ok(icons.length < 100, `The server loaded ${icons.length} modules from Lucide's icon folder. Import each icon from "@lucide/svelte/icons/<name>", not from "@lucide/svelte": the root file loads every icon, and on a loaded machine that passes the 120 s page timeout.`)
+  const icons = new Set()
+  for (const id of server.environments.ssr.moduleGraph.idToModuleMap.keys()) {
+    const name = id.match(/\/@lucide\/svelte\/dist\/icons\/([^.?/]+)/)?.[1]
+    if (name) icons.add(name)
+  }
+  assert.ok(icons.size < 100, `The server loaded ${icons.size} distinct Lucide icons. Import each icon from "@lucide/svelte/icons/<name>", not from "@lucide/svelte": the root file loads every icon, and on a loaded machine that passes the 120 s page timeout.`)
 })
 
 if (!named.length) {

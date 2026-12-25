@@ -13,6 +13,9 @@
       "@vite-hub/ui/file-tree": ["../src/file-tree.ts"],
       "@vite-hub/ui/file-tree/core": ["../src/file-tree-core.ts"],
       "@vite-hub/ui/highlight/core": ["../src/highlight-core.ts"],
+      "@vite-hub/ui/markdown/core": ["../src/markdown-core.ts"],
+      "@vite-hub/ui/markdown/string-core": ["../src/markdown-string-core.ts"],
+      "@vite-hub/ui/message-parts": ["../src/message-parts.ts"],
       "@vite-hub/ui/motion": ["../src/motion.ts"]
     },
     "skipLibCheck": true,

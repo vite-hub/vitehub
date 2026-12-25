@@ -97,6 +97,16 @@
       "import": "./dist/markdown-editor.js",
       "default": "./dist/markdown-editor.js"
     },
+    "./markdown/core": {
+      "types": "./dist/markdown/core.d.ts",
+      "import": "./dist/markdown/core.js",
+      "default": "./dist/markdown/core.js"
+    },
+    "./markdown/string-core": {
+      "types": "./dist/markdown/string-core.d.ts",
+      "import": "./dist/markdown/string-core.js",
+      "default": "./dist/markdown/string-core.js"
+    },
     "./message-parts": {
       "types": "./dist/message-parts.d.ts",
       "import": "./dist/message-parts.js",

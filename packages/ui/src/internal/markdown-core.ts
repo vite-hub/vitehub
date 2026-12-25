@@ -6,11 +6,16 @@
  * This module stays small, because the renderer loads it with the first document. What only raw Markdown text needs
  * (the parser plugins and KaTeX) is in `markdown-string-core.ts`, which a renderer loads on demand.
  */
-import type { ParserOptions } from "comark";
+import type { MarkdownDocument as ComarkDocument, Node, NodeTransform, ParserOptions } from "comark";
 import { pascalCase } from "comark/utils";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 
 export type MarkdownPlugin = NonNullable<ParserOptions["plugins"]>[number];
+export type MarkdownDocument = ComarkDocument | { nodes: ComarkDocument["nodes"] };
+export type MarkdownValue = string | MarkdownDocument;
+export type MarkdownOptions = Omit<ParserOptions, "plugins">;
+export type MarkdownNode = Node;
+export type MarkdownNodeTransform = NodeTransform;
 
 /** Markdown does not render raw HTML, so a caller's plugin named `html` is an error and not a silent no-op. */
 export function rejectHtmlPlugin(plugins: readonly MarkdownPlugin[] | undefined): void {

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { X } from "@lucide/vue";
 import { TabsList, TabsTab } from "@ui-sdk/vue/tabs";
+import type { Component } from "vue";
 import type { WorkbenchSurface } from "./types.ts";
 
 defineOptions({ name: "WorkbenchTabs" });
 
 const { tabs, active, closable, label, tabId, draggable } = defineProps<{
-  tabs: WorkbenchSurface[];
+  tabs: WorkbenchSurface<Component>[];
   active: string | null;
   closable: (id: string) => boolean;
   label?: string;

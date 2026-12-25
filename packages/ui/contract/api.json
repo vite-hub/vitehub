@@ -8145,7 +8145,7 @@
         },
         {
           "name": "surfaces",
-          "type": "WorkbenchSurface[] | undefined",
+          "type": "WorkbenchSurface<Component>[] | undefined",
           "required": false,
           "default": "[]"
         }
