@@ -227,6 +227,7 @@ describe("plugin sources", () => {
 
   it("rejects a Workspace Source that can change, and accepts one that reads local files", () => {
     const unpinned = [
+      custom({ ...file("plugin.json"), getItem: async (key: string) => ({ content: "{}", key }) }),
       mcpResources({ server: { transport: { type: "http", url: "https://example.com/mcp" } } }),
       custom({ files: [{ content: "{}", path: "plugin.json" }] }),
       ...["remote", "file", "files", "glob", "github"].map(name => custom({
@@ -263,11 +264,12 @@ describe("plugin sources", () => {
   it("loads a verified archive even when the previous cache has a wrapper directory", async () => {
     const archive = serveArchive(example)
     const dataDir = join(scratch, "archive-good")
+    await mkdir(join(dataDir, "plugins/agent/plugin", `root-v2@${archive.digest}`), { recursive: true })
     const previous = join(dataDir, "plugins/agent/plugin", `root@${archive.digest}`, "package")
     await mkdir(previous, { recursive: true })
     await writeFile(join(previous, "plugin.json"), await readFile(join(example, "plugin.json")))
     const plugin = await load(pluginArchive(archive), { dataDir })
-    expect(plugin.root).toBe(join(dataDir, "plugins/agent/plugin", `root-v2@${archive.digest}`))
+    expect(plugin.root).toBe(join(dataDir, "plugins/agent/plugin", `root-v3@${archive.digest}`))
     expect(plugin.data).toBe(join(dataDir, "plugins/agent/plugin/data"))
     expect(names(plugin)).toEqual(["migrate-agent-plugin"])
     expect(existsSync(plugin.data)).toBe(false)

@@ -1,4 +1,4 @@
-import { sourceOriginFields } from "@vite-hub/internal/object"
+import { markSourceOrigin } from "@vite-hub/internal/object"
 import { defineDriverCapabilities } from "@vite-hub/runtime/capabilities"
 
 import { fileSourceCapabilities } from "../capabilities.ts"
@@ -84,8 +84,7 @@ export function file<const TKey extends string = string>(input: FileSourceInput<
   const options = normalizeFileSourceOptions(input)
   const key = sourceKey(options)
   const mediaType = Object.hasOwn(options, "mediaType") && options.mediaType ? options.mediaType : lookup(key)
-  return {
-    ...sourceOriginFields("file"),
+  const source: SingleFileSource<TKey> = {
     name: "file",
     capabilities: Object.hasOwn(options, "path") && options.path ? fileSourceCapabilities : inlineFileSourceCapabilities,
     key,
@@ -116,4 +115,5 @@ export function file<const TKey extends string = string>(input: FileSourceInput<
       }
     },
   }
+  return markSourceOrigin(source, "file")
 }

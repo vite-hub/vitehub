@@ -45,14 +45,22 @@ export function cloneRecord(value: unknown): Record<string, unknown> {
 
 const sourceOrigin = Symbol.for("vitehub.source.origin")
 
-/** Preserve the Source constructor and its configured revision across Workspace binding copies. */
-export function sourceOriginFields(kind: string, ref?: string) {
-  return { [sourceOrigin]: { kind, ref } }
+interface SourceReaders {
+  prepare?: unknown
+  getKeys: unknown
+  getItem: unknown
+  getItems?: unknown
 }
 
-/** Read the constructor metadata independently of the public Source name and fingerprint. */
-export function readSourceOrigin(source: object) {
+/** Workspace binding copies preserve the origin only while all plugin readers match. */
+export function markSourceOrigin<T extends SourceReaders>(source: T, kind: string, ref?: string): T {
+  const { prepare, getKeys, getItem, getItems } = source
+  return Object.assign(source, { [sourceOrigin]: Object.freeze({ kind, ref, prepare, getKeys, getItem, getItems }) })
+}
+
+export function readSourceOrigin(source: SourceReaders) {
   if (!(sourceOrigin in source) || !Object.hasOwn(source, sourceOrigin)) return
   const origin = source[sourceOrigin]
-  if (isRecord(origin)) return origin
+  if (isRecord(origin) && origin.prepare === source.prepare && origin.getKeys === source.getKeys
+    && origin.getItem === source.getItem && origin.getItems === source.getItems) return origin
 }

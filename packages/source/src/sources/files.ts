@@ -1,4 +1,4 @@
-import { sourceOriginFields } from "@vite-hub/internal/object"
+import { markSourceOrigin } from "@vite-hub/internal/object"
 import { lookup } from "mrmime"
 
 import { filesSourceCapabilities } from "../capabilities.ts"
@@ -36,8 +36,7 @@ export function files(entries: Record<string, FilesSourceEntry>, options: FilesS
   const keys = [...items.keys()].sort((left, right) => left.localeCompare(right))
   const prefix = normalizeSafeSourcePath(options.prefix || "", { allowEmpty: true })
 
-  return {
-    ...sourceOriginFields("files"),
+  const source: FileSource<string> = {
     name: "files",
     capabilities: filesSourceCapabilities,
     async getKeys() {
@@ -50,4 +49,5 @@ export function files(entries: Record<string, FilesSourceEntry>, options: FilesS
       return { key, path: normalizeSourcePath(prefix ? `${prefix}/${key}` : key), content, mediaType: lookup(key) }
     },
   }
+  return markSourceOrigin(source, "files")
 }
