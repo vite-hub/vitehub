@@ -105,6 +105,21 @@ function withoutTime<T extends { generatedAt: string }>(value: T): Omit<T, "gene
 }
 
 describe("readAgentUsage()", { timeout: 60_000 }, () => {
+  it("filters unnamed sessions separately from all Agents in memory and SQL", async () => {
+    const { client, store } = await journal()
+    const time = at(1)
+    await store.create({
+      completedAt: time, createdAt: time, id: "unnamed", origin: "otlp", observations: [],
+      status: "completed", traceId: "unnamed", updatedAt: time,
+    })
+    const query = { now, agentName: "" }
+    const { period, summary } = await expected(store, query)
+    expect(summary.sessions.map(session => session.id)).toEqual(["unnamed"])
+    const result = await readAgentUsage(client, query, period)
+    expect(result.sessions.map(session => session.id)).toEqual(["unnamed"])
+    client.close()
+  })
+
   it("counts OTLP calls on both sides of a failed root and marks the session partial", async () => {
     const { client, store } = await journal()
     const time = at(1)

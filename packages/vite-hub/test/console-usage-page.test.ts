@@ -119,6 +119,17 @@ describe("Console Usage page", () => {
     expect(root.querySelector('[aria-label="Share by model"]')).toBeNull()
   })
 
+  it("distinguishes Unknown agent from All agents", async () => {
+    const data = summary({ agents: [{ ...totals({ invocations: 1 }), agent: "" }] })
+    responses.push(data, data, data)
+    const root = await mount()
+    const buttons = root.querySelectorAll<HTMLElement>('[aria-labelledby="usage-filter-agents"] button')
+    buttons[1]!.click()
+    await vi.waitFor(() => expect(requests.at(-1)).toEqual({ window: "30d", agent: "" }))
+    buttons[0]!.click()
+    await vi.waitFor(() => expect(requests.at(-1)).toEqual({ window: "30d" }))
+  })
+
   it("lists each Agent with its models, tokens and failed sessions", async () => {
     responses.push(summary({
       agents: [

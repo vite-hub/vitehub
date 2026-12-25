@@ -65,6 +65,7 @@ export type AgentUsageWindowName = "24h" | "7d" | "14d" | "30d" | "90d"
 export type AgentUsageStatus = "completed" | "failed" | "cancelled"
 
 export interface AgentUsageQuery {
+  /** An empty string selects unnamed sessions. Omit to include every Agent. */
   agentName?: string
   cursor?: string
   now?: Date | number | string
@@ -694,7 +695,7 @@ export function matchesAgentUsageQuery(row: Pick<AgentUsageRow, "id" | "agentNam
   const timestamp = Date.parse(row.at)
   return agentUsageStatuses.some(status => status === row.status)
     && (!options.status || row.status === options.status)
-    && (!options.agentName || row.agentName === options.agentName)
+    && (options.agentName === undefined || row.agentName === options.agentName)
     && matchesUsageSearch(row, options.search)
     && timestamp >= Date.parse(period.from)
     && timestamp <= period.now.valueOf()

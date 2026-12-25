@@ -157,7 +157,7 @@ export function agentUsageStatement(table: string, options: AgentUsageQuery, per
   const filters = [
     `at >= ${from}`,
     `at <= ${arg(period.to)}`,
-    ...(options.agentName ? [`agent = ${arg(options.agentName)}`] : []),
+    ...(options.agentName !== undefined ? [`agent = ${arg(options.agentName)}`] : []),
   ]
   const status = options.status ? ` AND s.status = ${arg(options.status)}` : ""
   const earliestLocalDay = new Date(Date.parse(period.from) - 86_400_000).toISOString().slice(0, 10)

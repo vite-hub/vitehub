@@ -201,10 +201,10 @@ const summaryWindow = ref<UsageWindow>(window.value);
 const keptSummary = ref(false);
 const loading = ref(true);
 const error = ref<unknown>();
-const agent = computed(() => String(route.query.agent || ""));
+const agent = computed(() => typeof route.query.agent === "string" ? route.query.agent : undefined);
 const selectedAgent = computed({
-  get: () => agent.value ? `agent:${agent.value}` : "all",
-  set: (value: string) => setFilter("agent", value.startsWith("agent:") ? value.slice(6) : ""),
+  get: () => agent.value !== undefined ? `agent:${agent.value}` : "all",
+  set: (value: string) => void router.replace({ query: { ...route.query, agent: value.startsWith("agent:") ? value.slice(6) : undefined } }),
 });
 const status = computed({
   get: () => {
@@ -214,7 +214,7 @@ const status = computed({
   set: (value: string) => setFilter("status", value === "all" ? "" : value),
 });
 const search = computed(() => String(route.query.search || "").trim());
-const activeFilters = computed(() => [agent.value, search.value, status.value !== "all"].filter(Boolean).length);
+const activeFilters = computed(() => [agent.value !== undefined, search.value, status.value !== "all"].filter(Boolean).length);
 const filtered = computed(() => activeFilters.value > 0);
 const narrow = useMediaQuery("(max-width: 64rem)");
 const filtersOpen = ref(false);
@@ -264,7 +264,7 @@ const accounts = computed(() => {
     const current = !previous || status.readiness === "unavailable" || (status.readiness === previous.readiness && status.checkedAt > previous.checkedAt) ? status : previous;
     groups.set(id, { ...current, agents: [...(previous?.agents || []), status.agent] });
   }
-  return [...groups.values()].filter(status => !agent.value || status.agents.includes(agent.value));
+  return [...groups.values()].filter(status => agent.value === undefined || status.agents.includes(agent.value));
 });
 const statusError = ref<string>();
 const runCursor = ref<string>();
@@ -455,7 +455,7 @@ async function loadPage(page: { cursor: string | undefined; previous: Array<stri
       await requestConsoleUsage(props.base, {
         query: {
           window: requestedWindow,
-          ...(agent.value ? { agent: agent.value } : {}),
+          ...(agent.value !== undefined ? { agent: agent.value } : {}),
           ...(status.value !== "all" ? { status: status.value } : {}),
           ...(search.value ? { search: search.value } : {}),
           ...(page.cursor ? { cursor: page.cursor } : {}),

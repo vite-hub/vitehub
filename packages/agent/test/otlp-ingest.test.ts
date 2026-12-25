@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 import { applyAgentInvocationStoreUpdate } from "../src/invocations.ts"
 import { ingestOtlpTraces } from "../src/index.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
+import { agentTraceSummary } from "../src/traces.ts"
 import { agentUsageRow, invocationUsage } from "../src/usage.ts"
 
 const capture = readFileSync(new URL("./fixtures/otlp/claude-code.jsonl", import.meta.url), "utf8").split("\n").filter(Boolean)
@@ -90,7 +91,7 @@ describe("ingestOtlpTraces", () => {
   it("merges the time range and a failed root when the child arrives first", async () => {
     const store = createMemoryAgentInvocationStore()
     const root = "00000000000000a1"
-    const child = span({ name: "chat", parent: root, spanId: "00000000000000a2" })
+    const child = span({ end: 6000, name: "chat", parent: root, spanId: "00000000000000a2" })
     expect(await ingestOtlpTraces(store, payload([child]))).toMatchObject({ addedRuns: 1, addedSpans: 1 })
     const parent = span({ attributes: { "gen_ai.operation.name": "invoke_agent", "gen_ai.conversation.id": "root-session" }, end: 5000, name: "invoke_agent support", spanId: root, start: 500, status: { code: 2 } })
     expect(await ingestOtlpTraces(store, payload([child, parent], { "service.name": "root-service" }))).toMatchObject({ acceptedSpans: 2, addedRuns: 0, addedSpans: 1 })
@@ -98,7 +99,8 @@ describe("ingestOtlpTraces", () => {
     expect(run.status).toBe("failed")
     expect(run.agentName).toBe("root-service")
     expect(run.threadId).toBe("root-session")
-    expect(Date.parse(run.completedAt!) - Date.parse(run.startedAt!)).toBe(4500)
+    expect(Date.parse(run.completedAt!) - Date.parse(run.startedAt!)).toBe(5500)
+    expect(agentTraceSummary(run, []).durationMs).toBe(5500)
   })
 
   it("reads legacy model attributes before and after replay", async () => {
