@@ -1602,18 +1602,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   /** Retests deferred checks on a fixed base, or wakes a parked PR when its new events need work. */
   async function evaluateWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
     signal.throwIfAborted();
-    const unreadableQueues = new Set<string>();
-    const ciQueueFull = async (snapshot: Snapshot) => {
-      if (unreadableQueues.has(snapshot.repository)) return false;
-      try {
-        return !await ciHasRoom(snapshot.repository, snapshot.number, AbortSignal.any([signal, AbortSignal.timeout(5_000)]), true);
-      } catch (error) {
-        signal.throwIfAborted();
-        unreadableQueues.add(snapshot.repository);
-        schedulerError("babysitter.ci_queue.read_failed", error, { repository: snapshot.repository });
-        return false;
-      }
-    };
     for (const snapshot of await pullRequestInbox.waitsToEvaluate(true, true)) {
       step("waits", `${snapshot.repository}#${snapshot.number}`);
       const parentMerged = await stackParentMerged(snapshot, signal);
@@ -1621,7 +1609,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const nextReadKey = `dependency-next:${snapshot.repository}#${snapshot.number}`;
       const probeDue = snapshot.wait?.wake && ((await pullRequestInbox.metaNumber(nextReadKey)) ?? 0) <= Date.now();
       const retryDue = (snapshot.wait?.retryAt ?? Infinity) <= Date.now();
-      const waitsForCi = retryDue && snapshot.wait?.reasonCode === "ci-queue" && await ciQueueFull(snapshot);
+      const waitsForCi = retryDue && snapshot.wait?.reasonCode === "ci-queue" && !await ciHasRoom(snapshot.repository, snapshot.number, signal, true);
       if (!parentMerged && !probeDue && snapshot.generation <= snapshot.handled && (!retryDue || waitsForCi)) continue;
       const checkSignal = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
       const checks = await requiredCheckState(snapshot, checkSignal);

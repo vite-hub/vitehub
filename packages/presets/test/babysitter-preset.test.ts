@@ -3186,9 +3186,10 @@ describe("Babysitter preset runtime", () => {
     const f = await fixture(false, false, { merge: "direct", mergeableState: "behind", concurrency: 3 });
     const command = f.command.getMockImplementation()!;
     let hang = false;
+    let hangingReads = 0;
     f.command.mockImplementation(async (args, request) => {
       if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) {
-        if (hang) { hang = false; await new Promise((_resolve, reject) => request?.signal?.addEventListener("abort", () => reject(request.signal!.reason))); }
+        if (hang) { hangingReads++; await new Promise((_resolve, reject) => request?.signal?.addEventListener("abort", () => reject(request.signal!.reason))); }
         return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" };
       }
       return await command(args, request);
@@ -3205,6 +3206,7 @@ describe("Babysitter preset runtime", () => {
       const at = performance.now();
       await f.reconcile("babysitter.ci_queue.read_failed");
       expect(performance.now() - at).toBeLessThan(8_000);
+      expect(hangingReads).toBe(1);
       expect(started()).toBe(before + 2);
     } finally { now.mockRestore(); await f.runtime.inbox.close(); }
   }, 30_000);
