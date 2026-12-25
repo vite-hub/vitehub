@@ -349,7 +349,7 @@ function createInferredWorkspaceSource(family: WorkspaceSourceFamily, original: 
     },
   }
 
-  markSourceOrigin(source, family, family === "github" && isPlainRecord(input) && typeof input.ref === "string" ? input.ref : undefined)
+  markSourceOrigin(source, family, family === "github" && isPlainRecord(input) && "ref" in input && typeof input.ref === "string" ? input.ref : undefined)
   return livePaths ? markLiveWorkspaceSource(source, livePaths) : source
 }
 
