@@ -365,4 +365,4 @@ export default defineConfig({
 :::
 ::
 
-`maxAge` is a Duration and `maxRecords` is a positive integer; a missing one uses its default. A number `maxAge` fails with `RUNTIME_DURATION_INVALID`. ViteHub prunes after each event, so limits hold across processes. A failed prune logs a warning and does not fail the request. It deletes only Connections activity, not other Env activity.
+`maxAge` is a Duration and `maxRecords` is a positive integer; a missing one uses its default. A number `maxAge` fails with `RUNTIME_DURATION_INVALID`. ViteHub prunes after each event, so limits hold across processes. Each event applies `maxAge`. About 1 in `ceil(maxRecords / 100)` events applies `maxRecords`, so between those events the count exceeds it by about 1% on average, sometimes by several percent. A `maxRecords` of 100 or fewer applies on every event. A failed prune logs a warning and does not fail the request. It deletes only Connections activity, not other Env activity.
