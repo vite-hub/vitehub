@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../core/vitehub.css";
 import "./footer.css";
 import type { SidebarFooterProps, SidebarFooterSlots } from "./types.ts";
 
