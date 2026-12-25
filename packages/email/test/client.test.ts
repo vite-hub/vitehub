@@ -1,9 +1,9 @@
 import { runInNewContext } from "node:vm"
 import { describe, expect, expectTypeOf, it, vi } from "vitest"
 
-import { createEmail } from "../src/index.ts"
+import { createEmail, email } from "../src/index.ts"
 import { emailProviderError } from "../src/provider.ts"
-import { email } from "../src/index.ts"
+import { createFixtureDriver } from "./support/drivers.ts"
 
 import type { EmailClient, EmailDriver, EmailMessage } from "../src/index.ts"
 import type { EmailDriverResult, EmailProviderError } from "../src/types.ts"
@@ -36,11 +36,7 @@ async function sendError(client: EmailClient, input: EmailMessage = message) {
   return error
 }
 
-function fixtureDriver(
-  send: EmailDriver["send"] = vi.fn(async (): Promise<EmailDriverResult> => [undefined, { at: new Date(), driver: "fixture", id: "provider-1" }]),
-): EmailDriver {
-  return { name: "fixture", send }
-}
+const fixtureDriver = (send?: EmailDriver["send"]): EmailDriver => createFixtureDriver(send)
 
 describe("createEmail", () => {
   it("keeps the results of finished batch chunks when the send times out", async () => {

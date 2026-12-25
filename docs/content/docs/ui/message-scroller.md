@@ -31,16 +31,6 @@ import {
 
 ## Usage
 
-```ts
-import {
-  MessageScroller,
-  MessageScrollerButton,
-  MessageScrollerContent,
-  MessageScrollerItem,
-  MessageScrollerViewport,
-} from "vite-hub/ui/headless";
-```
-
 ```vue
 <template>
   <MessageScroller>
@@ -84,22 +74,6 @@ MessageScroller
 └── MessageScrollerButton
 ```
 
-- `MessageScroller` is the root. It holds the scroll state and behavior props.
-- `MessageScrollerViewport` scrolls. It reads wheel, pointer, and keyboard input to stop following.
-- `MessageScrollerContent` holds the rows. Its `items` prop tells the scroller when rows are added at the top.
-- `MessageScrollerItem` wraps each direct child of the content, so the scroller can anchor and jump to it.
-- `MessageScrollerButton` scrolls to the latest message. It is hidden and inert at the live edge.
-
-## Features
-
-- Follows new content only at the live edge.
-- Stops following when the reader scrolls up with wheel, pointer, or keyboard.
-- Moves a new turn near the top with `scrollAnchor`, with part of the previous item visible.
-- Keeps visible content in place when older messages load above.
-- Jumps to any item by ID with `scrollToMessage()`.
-- Exposes `atEnd` and `isScrollable` through the root slot and `useMessageScroller()`.
-- Has no styles. `vite-hub/ui/styles.css` adds the shadcn/ui layout.
-
 ## Anchoring Turns
 
 A turn is one exchange, usually a user message and its reply. Set `scrollAnchor` on the row that starts the turn. When it mounts, the viewport moves it near the top and stops following, so the reply grows below it.
@@ -113,16 +87,7 @@ The anchor moves up only as far as the content allows. Give the content bottom p
 
 ## Keeping Context Visible
 
-`previousItemPeek` keeps part of the previous item visible above a new anchor, so the reader sees where the turn connects.
-
-```vue
-<template>
-  <!-- Keep 64px of the previous turn visible above the anchored row. -->
-  <MessageScroller :previous-item-peek="64">
-    <!-- anchored turns -->
-  </MessageScroller>
-</template>
-```
+`previousItemPeek` (for example `<MessageScroller :previous-item-peek="64">`) keeps part of the previous item visible above a new anchor, so the reader sees where the turn connects.
 
 ## Following the Live Edge
 
@@ -135,17 +100,7 @@ At the end, the scroller keeps new content in view. Set `manualScroll` to turn t
 
 ## Opening Saved Threads
 
-`defaultScrollPosition` sets where the viewport opens. `"end"`, the default, opens at the latest message and follows. `"start"` opens at the first message and does not follow.
-
-```vue
-<template>
-  <MessageScroller default-scroll-position="start">
-    <!-- saved transcript -->
-  </MessageScroller>
-</template>
-```
-
-A saved thread with anchored items opens at the last anchor. Set `scrollAnchor` on user messages to open at the last question, with its reply below.
+`defaultScrollPosition` sets where the viewport opens: `"end"` (default) opens at the latest message and follows, while `default-scroll-position="start"` opens at the first message and does not follow. A saved thread with anchored items opens at the last anchor. Set `scrollAnchor` on user messages to open at the last question, with its reply below.
 
 ## Loading Earlier Messages
 
@@ -310,4 +265,4 @@ Call it inside `MessageScroller`. Outside, it throws `UI_R0002`.
 
 ## Related
 
-- [Chat](/docs/ui/chat) is the styled component on these parts.
+See [Chat](/docs/ui/chat) for the styled component built on these parts.

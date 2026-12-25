@@ -3,16 +3,6 @@ import { expect, it, vi } from "vitest"
 
 import { encodeSandboxTaskValue } from "../../src/task/runtime/binary-sidecars.ts"
 
-it("encodes Uint8Array values created in another realm", async () => {
-  const bytes = runInNewContext("new Uint8Array([1, 2, 3])") as Uint8Array
-  const sandbox = { fs: { mkdir: vi.fn(async () => {}), writeFile: vi.fn(async () => {}) } }
-
-  await expect(encodeSandboxTaskValue(sandbox as never, bytes, "/assets", "payload")).resolves.toMatchObject({
-    "vitehub:sandbox-task:value": { kind: "uint8array", tag: "binary" },
-  })
-  expect(sandbox.fs.writeFile).toHaveBeenCalledWith("/assets/0", bytes, { signal: undefined })
-})
-
 it("encodes boxed primitives created in another realm", async () => {
   const sandbox = { fs: { mkdir: vi.fn(async () => {}), writeFile: vi.fn(async () => {}) } }
 

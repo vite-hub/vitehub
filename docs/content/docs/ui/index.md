@@ -15,6 +15,16 @@ An Agent meets UI in three ways. It builds UI as code, sends UI as a spec, or wo
 | [Send UI as a spec](#send-ui-as-a-spec) | The Agent UI catalog in `vite-hub/agent/ui`, paired with forms from `@vite-hub/forms` |
 | [Work the live page](#work-the-live-page) | The `page()` Capability, with `connectPage()` from `vite-hub/agent/page` |
 
+## Choose a package
+
+| Package | Install it for | Start at |
+| --- | --- | --- |
+| `@ui-sdk/vue` | Buttons, dialogs, fields, menus, and other base parts, without styles. It is a separate project, in beta. | [Get started](/docs/ui/get-started) |
+| `@vite-hub/kit` | The styles for those parts, and the few parts that ui-sdk does not have. | [Get started](/docs/ui/get-started) |
+| `@vite-hub/ui` | Finished AI components, such as `Chat`, `Markdown`, `Trace`, and `FileDiff`. They render ui-sdk parts, so they need the kit styles. | [Installation](/docs/ui/installation) |
+
+A chat app needs `@vite-hub/ui` and `@vite-hub/kit`. A form or a settings page needs only `@ui-sdk/vue`, its peer `@ui-sdk/core`, and `@vite-hub/kit`. ViteHub packages are pre-1.0, so pin their versions.
+
 ## Build UI as code
 
 Import each part from its `@ui-sdk/vue` entry. Every part handles behavior, focus, keyboard navigation, and ARIA, and has no styles. `@vite-hub/kit` adds the parts that ui-sdk does not have, today `TagsInput`, and a style family for every part.
@@ -93,9 +103,4 @@ Read [Page](/docs/agents/capabilities/page) for client setup, undo, and the secu
 
 ## Next
 
-- [Get started](/docs/ui/get-started) installs the parts and styles, renders a field, and connects the page.
-- [Where does it belong?](/docs/ui/where-does-it-belong) maps each UI layer to its owner and tests.
-- [From Reka UI](/docs/ui/from-reka-ui) and [From Nuxt UI](/docs/ui/from-nuxt-ui) migrate an app to ui-sdk parts.
-- [AI components](/docs/ui/ai-components) covers chat, sessions, Agent runs, and code views on Nuxt UI. Try the [live Chat App demo](/docs/ui/blocks/chat-app) to see a Console-style chat layout in action.
-- [Playground](/playground?template=ui) lets you edit a Vue app with ui-sdk parts in the browser.
-- [Import paths](/docs/reference/import-paths) lists every entry of `vite-hub/agent/ui`, `vite-hub/agent/page`, and `vite-hub/forms`.
+See [Get started](/docs/ui/get-started), [Where does it belong?](/docs/ui/where-does-it-belong), [From Reka UI](/docs/ui/from-reka-ui), [From Nuxt UI](/docs/ui/from-nuxt-ui), [AI components](/docs/ui/ai-components) (and the [live Chat App demo](/docs/ui/blocks/chat-app)), the [Playground](/playground?template=ui), and [Import paths](/docs/reference/import-paths).

@@ -16,9 +16,14 @@ function manifest(name: string): OwnerManifest {
   return JSON.parse(readFileSync(new URL(`../../${name}/package.json`, import.meta.url), "utf8"))
 }
 
-const presets: ViteHubHost[] = ["cloudflare", "deno", "netlify", "node", "vercel"]
+const presets: ViteHubHost[] = ["aws-lambda", "cloudflare", "deno", "netlify", "node", "vercel"]
 
 describe("feature catalog", () => {
+  it("uses the S3 and Postgres clients for Supabase on Vercel", () => {
+    expect(featurePackages("blob", { driver: "supabase" }, "vercel")).toEqual(featurePackages("blob", { driver: "s3" }, "vercel"))
+    expect(featurePackages("database", { driver: "supabase" }, "vercel")).toContain("postgres")
+  })
+
   it.each([
     ["queue", "postgres", "@vercel/queue"],
     ["workflow", "openworkflow", "@vercel/functions"],
@@ -60,6 +65,7 @@ describe("feature catalog", () => {
       }
     }
     expect(installSpecifier("@vite-hub/database")).toBe("@vite-hub/database")
+    expect(installSpecifier("constructor")).toBe("constructor")
   })
 
   it("lists drizzle-orm for Auth, which requires it as a peer", () => {
@@ -134,8 +140,10 @@ describe("feature catalog", () => {
   })
 
   it("lists features without a vitehub() key", () => {
-    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "forge", "forms", "gateways", "shell", "source", "sync", "webhooks"])
-    expect(featureConfigKeys).toHaveLength(featureIds.length - 11)
+    expect(featureIds.filter(id => !featureConfigKeys.includes(id))).toEqual(["choices", "cms", "content", "device", "flags", "forge", "forms", "gateways", "payments", "quotas", "search", "shell", "source", "sync", "webhooks"])
+    expect(featureConfigKeys).toHaveLength(featureIds.length - 15)
+    expect(features.flags.enabledByDiscovery).toEqual(["flags.ts", "flags.mts", "flags.js", "flags.mjs"])
+    expect(features.search.enabledByDiscovery).toEqual(["search"])
     expect(features.content.enabledByDiscovery).toEqual(["content.ts", "content.mts", "content.js", "content.mjs", "content.cts", "content.cjs"])
     expect(features.forms.enabledByDiscovery).toEqual(["forms"])
     expect(features.source.enabledByDiscovery).toEqual(["sources"])
@@ -145,7 +153,11 @@ describe("feature catalog", () => {
 
   it("declares packages, implications, and starters for Forms, Webhooks, Sync, Device, Source, and CMS", () => {
     expect(featurePackages("forms", undefined, "node")).toEqual(["@vite-hub/forms", "valibot"])
+    expect(impliedFeatures(["flags"])).toEqual(["database"])
+    expect(features.flags.definition?.file("")).toBe("server/flags.ts")
     expect(impliedFeatures(["forms"])).toEqual(["database"])
+    expect(impliedFeatures(["search"])).toEqual(["database"])
+    expect(features.search.definition?.file("posts")).toBe("server/search/posts.ts")
     expect(features.forms.definition?.defaultName).toBe("contact")
     expect(features.forms.definition?.file("contact")).toBe("server/forms/contact.ts")
 
@@ -206,6 +218,27 @@ describe("feature catalog", () => {
       guarantee: "native",
       level: "native",
     })
+  })
+
+  it("registers Quotas as a Definition file that turns on the Database", () => {
+    expect(features.quotas.configKey).toBe(false)
+    expect(features.quotas.enabledByDiscovery).toEqual(["quotas.ts", "quotas.mts", "quotas.js", "quotas.mjs", "quotas.cts", "quotas.cjs"])
+    expect(featurePackages("quotas", undefined, "node")).toEqual(["@vite-hub/quotas"])
+    expect(impliedFeatures(["quotas"])).toEqual(["database"])
+    expect(features.quotas.definition?.named).toBe(false)
+    expect(features.quotas.definition?.file("")).toBe("server/quotas.ts")
+  })
+
+  it("registers Analytics as an opt-in feature that keeps events in the Database", () => {
+    expect(features.analytics.enabledByDefault).toBe(false)
+    expect(features.analytics.packages).toEqual(["@vite-hub/analytics"])
+    expect(featureSupport("analytics", "cloudflare")).toMatchObject({ driver: "database", level: "native" })
+  })
+
+  it("registers Web Push as an opt-in feature that keeps subscriptions in the Database", () => {
+    expect(features.webPush.enabledByDefault).toBe(false)
+    expect(features.webPush.packages).toEqual(["@vite-hub/web-push"])
+    expect(featureSupport("webPush", "cloudflare")).toMatchObject({ driver: "database", level: "native" })
   })
 
   it("registers Compress as an opt-in feature backed by @vite-hub/compress", () => {

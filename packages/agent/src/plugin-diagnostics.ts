@@ -13,8 +13,8 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Check that the URL of `pluginArchive({ url })` serves the `.tar.gz` archive of the plugin without authentication.",
     },
     AGENT_PLUGIN_CODEX_HOME_REQUIRED: {
-      why: "[vitehub] codexDriver({ plugins }) installs plugins in a private Codex Home, which this run does not have.",
-      fix: "Set `isolated: true` on codexDriver(), and remove `credentials`, `driver.env.CODEX_HOME`, `providerSettings.homePath`, the `chatgpt()` gateway, and the Sandbox from the Driver.",
+      why: "[vitehub] codexDriver({ plugins }) requires a private Codex Home and a direct Codex launch.",
+      fix: "Set `isolated: true` on codexDriver(), and remove `launch`, `credentials`, `driver.env.CODEX_HOME`, `providerSettings.homePath`, the `chatgpt()` gateway, and the Sandbox from the Driver.",
     },
     AGENT_PLUGIN_CODEX_HOOKS_UNLISTED: {
       why: ({ problem }: { problem: string }) => `[vitehub] The Codex app server did not list the hooks: ${problem}`,
@@ -23,6 +23,14 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_PLUGIN_CODEX_INSTALL_FAILED: {
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] Codex could not install plugin "${plugin}": ${problem}`,
       fix: "Check that the Codex CLI supports `codex plugin add` and that the plugin name in plugin.json is a valid Codex plugin name.",
+    },
+    AGENT_PLUGIN_CODEX_NOT_LOADED: {
+      why: ({ plugin }: { plugin: string }) => `[vitehub] codexDriver({ plugins }) names plugin "${plugin}", but agentPlugins() did not load it for this Invocation.`,
+      fix: "Add the plugin under this key to `agentPlugins({ plugins })` of the same Agent, or remove the key from `codexDriver({ plugins })`.",
+    },
+    AGENT_PLUGIN_CODEX_SELECTION_INVALID: {
+      why: "[vitehub] codexDriver({ plugins }) requires an array of non-empty string keys.",
+      fix: "Pass an array of plugin keys from `agentPlugins()`.",
     },
     AGENT_PLUGIN_DRIVER_UNKNOWN: {
       why: ({ driver, plugin }: { driver: string, plugin: string }) => `[vitehub] ${driver}({ plugins }) names plugin "${plugin}", but no agentPlugins() Capability of the Agent loaded a plugin with that key.`,
@@ -38,11 +46,15 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     AGENT_PLUGIN_HOOKS_UNMEDIATED: {
       why: ({ event, plugin, provider }: { event: string, plugin: string, provider: string }) => `[vitehub] The ${event} hooks of plugin "${plugin}" run only for the Agent tools that ViteHub serves to ${provider}, not for the tools of ${provider} itself, such as its shell and file edits.`,
-      fix: "Name the plugin in the `plugins` of the Driver so that the harness runs its hooks for every tool, or run the Agent with a model Driver.",
+      fix: "Run the Agent with a model Driver. For Codex or local Claude Code, you can also name the plugin in the Driver’s `plugins` option.",
     },
     AGENT_PLUGIN_MANIFEST_INVALID: {
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] The plugin.json of plugin "${plugin}" is not valid: ${problem}`,
       fix: "Fix the root `plugin.json` of the plugin so it matches the Agent Plugins manifest schema that its `$schema` names.",
+    },
+    AGENT_PLUGIN_MCP_MESSAGE_TOO_LARGE: {
+      why: "[vitehub] A plugin MCP server wrote more than 16 Mi UTF-16 code units on one line.",
+      fix: "Send one JSON-RPC message per line and reduce the size of each response.",
     },
     AGENT_PLUGIN_MCP_ORIGIN_REFUSED: {
       why: ({ from, kind, to }: { from: string, kind: string, to: string }) => `[vitehub] Refused a cross-origin ${kind} from ${from} to ${to}: configured headers stay on the origin of the server URL.`,
@@ -79,6 +91,11 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_PLUGIN_TOOL_DENIED: {
       why: ({ reasons, tool }: { reasons: string, tool: string }) => `[vitehub] A plugin hook denied the call of tool "${tool}": ${reasons}`,
       fix: "Do not call the tool this way again. Follow the reason, or answer without the tool.",
+    },
+    AGENT_PLUGIN_TOOL_FAILED: {
+      why: "An Agent tool failed and a PostToolUse hook returned additional context.",
+      fix: "Check the tool error and the context returned by the hook before retrying the call.",
+      data: ({ context }: { context: string[] }) => ({ context }),
     },
     AGENT_PLUGIN_VERSION_UNSUPPORTED: {
       why: ({ plugin }: { plugin: string }) => `[vitehub] The plugin.json of plugin "${plugin}" names an Agent Plugins schema version that ViteHub does not support.`,

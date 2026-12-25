@@ -12,11 +12,11 @@ pnpm create vitehub@latest
 npm create vitehub@latest
 ```
 
-Start a journal with the [CMS template](https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/cms) and edit the first post in the local Console at `/admin`.
+Start a website with the [CMS template](https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/cms) and edit the first page in the local Console at `/admin`.
 
 ```sh
-pnpm create vitehub@latest journal --template cms --yes
-cd journal
+pnpm create vitehub@latest site --template cms --yes
+cd site
 pnpm dev
 ```
 

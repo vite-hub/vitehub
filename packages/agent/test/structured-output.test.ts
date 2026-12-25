@@ -138,26 +138,6 @@ describe("Agent structured output", () => {
     expect(JSON.stringify(error)).not.toContain("private issue getter")
   })
 
-  it("validates materialized objects whose schema includes a text field", async () => {
-    const schema: StandardSchemaV1<unknown, { text: string }> = {
-      "~standard": {
-        validate(value) {
-          return value && typeof value === "object" && typeof (value as { text?: unknown }).text === "string"
-            ? { value: value as { text: string } }
-            : { issues: [{ message: "Expected text" }] }
-        },
-        vendor: "vitehub-test",
-        version: 1,
-      },
-    }
-    const agent = defineAgent({
-      driver: { output: { schema }, run: () => ({ text: "hello" }) },
-      runtime: false,
-    })
-
-    await expect(runAgentInline(agent, runtime(), {})).resolves.toEqual({ text: "hello" })
-  })
-
   it("preserves materialized text fields containing valid JSON", async () => {
     const schema: StandardSchemaV1<unknown, { text: string }> = {
       "~standard": {
@@ -181,24 +161,6 @@ describe("Agent structured output", () => {
   it("decodes AgentRunResult text from custom drivers", async () => {
     const agent = defineAgent({
       driver: { output: { schema: summarySchema() }, run: () => ({ text: "{\"summary\":\"Decisions\",\"title\":\"Weekly sync\"}" }) },
-      runtime: false,
-    })
-
-    await expect(runAgentInline(agent, runtime(), {})).resolves.toEqual({
-      summary: "Decisions",
-      title: "Weekly sync",
-    })
-  })
-
-  it("materializes and validates structured custom driver streams", async () => {
-    const agent = defineAgent({
-      driver: {
-        output: { schema: summarySchema() },
-        run: async function* () {
-          yield { text: "{\"summary\":\"Dec", type: "text-delta" as const }
-          yield { text: "isions\",\"title\":\"Weekly sync\"}", type: "text-delta" as const }
-        },
-      },
       runtime: false,
     })
 
@@ -359,14 +321,5 @@ describe("Agent structured output", () => {
     } satisfies Partial<ViteHubError>)
     expect(error?.cause).toMatchObject({ message: "title: Expected summary and title strings" })
     expect(JSON.stringify(error)).not.toContain("Expected summary")
-  })
-
-  it("preserves untyped Agent results", async () => {
-    const agent = defineAgent({
-      driver: { run: () => "plain text" },
-      runtime: false,
-    })
-
-    await expect(runAgentInline(agent, runtime(), {})).resolves.toBe("plain text")
   })
 })

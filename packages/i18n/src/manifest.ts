@@ -31,35 +31,58 @@ export interface I18nManifest {
 /** Path of the manifest, relative to the project root. */
 export const manifestFile = ".vitehub/i18n/manifest.json"
 
-const vueExtractor: ExtractorType = createVueExtractor()
+const vueTemplateMacroRe = /<(?:trans|plural|select(?:-?ordinal)?)(?=[\s/>])|\bt\s*(?:`|\(\s*\{)/i
+
+export function mayContainMessages(file: string, code: string, config: LinguiConfigNormalized): boolean {
+  if (code.includes("i18n")) return true
+  if (config.macro.corePackage.some(pkg => code.includes(pkg))) return true
+  if (config.macro.jsxPackage.some(pkg => code.includes(pkg))) return true
+  const transModule = config.runtimeConfigModule.Trans?.[0]
+  if (transModule && code.includes(transModule)) return true
+  return file.endsWith(".vue") && vueTemplateMacroRe.test(code)
+}
+
+function guardedExtractor(extractor: ExtractorType): ExtractorType {
+  return {
+    match: file => extractor.match(file),
+    extract: (file, code, onMessageExtracted, ctx) => {
+      const linguiConfig = ctx?.linguiConfig
+      if (linguiConfig && !mayContainMessages(file, code, linguiConfig)) return
+      return extractor.extract(file, code, onMessageExtracted, ctx)
+    },
+  }
+}
+
+const vueExtractor: ExtractorType = guardedExtractor(createVueExtractor())
+const scriptExtractor: ExtractorType = guardedExtractor(babelExtractor)
 
 /** Lingui config that can also read messages from Vue templates and scripts. */
 export function withExtractors(config: LinguiConfigNormalized): LinguiConfigNormalized {
-  return { ...config, extractors: [babelExtractor, vueExtractor] }
+  return { ...config, extractors: [scriptExtractor, vueExtractor] }
 }
 
 function sourceMessage(message: string, context: string | undefined, comments?: string[]): SourceMessage {
   return { message, ...(context ? { context } : {}), hash: messageSegment(message, context).hash, origins: [], ...(comments?.length ? { comments: [...new Set(comments)] } : {}) }
 }
 
+function pushUnique(list: string[], value: string): void {
+  if (!list.includes(value)) list.push(value)
+}
+
 /** Add one extracted message. Messages with the same ID merge their origins. */
 export function addMessage(messages: SourceMessages, message: ExtractedMessage, rootDir: string): void {
   if (message.message === undefined) return
   const entry = messages[message.id] ??= sourceMessage(message.message, message.context)
-  if (message.comment) {
-    const comments = entry.comments ??= []
-    if (!comments.includes(message.comment)) comments.push(message.comment)
-  }
+  if (message.comment) pushUnique(entry.comments ??= [], message.comment)
   if (!message.origin) return
   const [file, line] = message.origin
-  const origin = `${relative(rootDir, file) || file}:${line}`
-  if (!entry.origins.includes(origin)) entry.origins.push(origin)
+  pushUnique(entry.origins, `${relative(rootDir, file) || file}:${line}`)
 }
 
 /** The messages of one source file, read the same way as `vitehub i18n status` reads them. */
 export async function extractFileMessages(file: string, code: string, config: LinguiConfigNormalized): Promise<ExtractedMessage[]> {
-  const extractor = [vueExtractor, babelExtractor].find(candidate => candidate.match(file))
-  if (!extractor) return []
+  const extractor = [vueExtractor, scriptExtractor].find(candidate => candidate.match(file))
+  if (!extractor || !mayContainMessages(file, code, config)) return []
   const messages: ExtractedMessage[] = []
   await extractor.extract(file, code, message => messages.push(message), { linguiConfig: config })
   return messages
@@ -86,11 +109,8 @@ export function mergeMessages(groups: Iterable<SourceMessages>): SourceMessages 
   for (const messages of groups) {
     for (const [id, message] of Object.entries(messages)) {
       const entry = result[id] ??= { ...message, origins: [], ...(message.comments ? { comments: [] } : {}) }
-      for (const origin of message.origins) if (!entry.origins.includes(origin)) entry.origins.push(origin)
-      for (const comment of message.comments ?? []) {
-        const comments = entry.comments ??= []
-        if (!comments.includes(comment)) comments.push(comment)
-      }
+      for (const origin of message.origins) pushUnique(entry.origins, origin)
+      for (const comment of message.comments ?? []) pushUnique(entry.comments ??= [], comment)
     }
   }
   return result

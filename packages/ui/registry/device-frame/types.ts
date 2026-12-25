@@ -28,6 +28,7 @@ export interface DeviceFrameProps {
   presets?: readonly DeviceFramePreset[];
   breakpoints?: readonly DeviceFrameBreakpoint[];
   disabled?: boolean;
+  rulers?: boolean;
   insetBottom?: number;
 }
 
@@ -35,8 +36,14 @@ export interface DeviceFrameEmits {
   "update:modelValue": [size: DeviceFrameSize];
 }
 
+export interface DeviceFramePage {
+  width: number;
+  height: number;
+  scale: number;
+}
+
 export interface DeviceFrameSlots {
-  default?: () => unknown;
+  default?: (scope: DeviceFramePage) => unknown;
   toolbar?: () => unknown;
 }
 

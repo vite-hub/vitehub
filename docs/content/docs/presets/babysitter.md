@@ -24,18 +24,9 @@ export default defineAgent({
 
 Then:
 
-1. Turn on the Agent integration with the Node preset ([Enable the Agent integration](#enable-the-agent-integration)).
-2. Create a GitHub App with read and write access to contents, pull requests, issues, checks, and Actions. Subscribe it to pull request, review, review comment, review thread, issue comment, check run, check suite, status, push, and workflow run events, and set its webhook URL to `https://<host>/_vitehub/agents/babysitter/webhooks/github`. Install it on the repositories.
-3. Set these variables on the host:
-
-| Variable | Value |
-| --- | --- |
-| `VITEHUB_GITHUB_APP_ID` | The App ID. |
-| `VITEHUB_GITHUB_PRIVATE_KEY` or `VITEHUB_GITHUB_PRIVATE_KEY_PATH` | The App private key, or the path of its PEM file. |
-| `VITEHUB_GITHUB_WEBHOOK_SECRET` | The App's webhook secret. |
-| `VITEHUB_AGENT_STATE_URL` | Agent State, such as `file:/var/lib/babysitter/state.sqlite`. |
-
-4. Sign in the provider CLI on the host, such as `codex login` for the default `codex` driver ([Agent Drivers](/docs/agents/agent-drivers)).
+1. Turn on `agent: true` with the Node host ([Agent setup](/docs/agents/get-started)). The host needs Git, Corepack, and persistent SQL Agent State.
+2. Create and install the GitHub App and set its environment variables and `VITEHUB_AGENT_STATE_URL` ([Configure GitHub](#configure-github)).
+3. Sign in the provider CLI on the host, such as `codex login` for the default `codex` driver ([Agent Drivers](/docs/agents/agent-drivers)).
 
 When a GitHub variable is missing, the host does not start and logs `PRESETS_BABYSITTER_ENV_MISSING` with every missing name. It retries with backoff, so a fixed variable needs no restart. At startup, the host creates the labels that the filter names, such as `babysitter:skip`, in each repository that lacks them.
 
@@ -44,34 +35,6 @@ When a GitHub variable is missing, the host does not start and logs `PRESETS_BAB
 | Only authors whose `author_association` is `OWNER`, `MEMBER`, or `COLLABORATOR` | Any `filter.author` or `filter.authorAssociation` rule replaces it. `filter.authorAssociation: {}` selects every author. |
 | A pull request labelled `babysitter:skip` gets no work | `lifecycle.labels` or `filter.labels` replace it. `lifecycle: { labels: {} }` turns it off. |
 | Ready pull requests merge directly, and a pull request from someone without write access waits for a maintainer's approval ([Gate outside contributors](#gate-outside-contributors)) | `merge: false` never merges. `merge: { strategy: 'direct', ready: () => true }` drops the approval gate. |
-
-## Enable the Agent integration
-
-Follow the [Agent setup](/docs/agents/get-started), then turn on the Agent integration with the Node host:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { agent: true },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({ agent: true })],
-})
-```
-:::
-::
-
-The host needs Git, Corepack to install dependencies, and the authenticated CLI of your provider ([Agent Drivers](/docs/agents/agent-drivers)). Before production work, set up GitHub and persistent SQL Agent State, as shown below.
 
 ## Add the Agent
 
@@ -120,6 +83,7 @@ The preset prompt already carries the generic repair rules: it classes findings 
 | `noProgressBudget` | `3` | Passes on one head that can end without a push or a recorded wait. Then the PR waits for a new head or a person's comment. `false` turns it off. |
 | `dailyPassBudget` | `16` | Model passes per PR in a rolling 24 hours. Then the PR parks until its oldest pass is 24 hours old ([Limit passes per pull request](#limit-passes-per-pull-request)). `false` turns it off. |
 | `dailyPushBudget` | `false` | Repair pushes per PR in a rolling 24 hours ([Limit pushes per pull request](#limit-pushes-per-pull-request)). `false` turns it off. |
+| `repositoryPriorityMinutes` | `{}` | Give a repository a head start in whole minutes among otherwise equal PRs. Keys are case-insensitive `owner/name` pairs. All budgets still apply. |
 | `priorityLabels` | `[]` | Labels that put a PR first in the queue, after main repairs, and exempt it from `dailyPassBudget` and `dailyPushBudget`. Matched case-insensitively. |
 | `mainRepairBranchPrefix` | None | Head branch prefix of PRs that repair the base branch, such as `'repair-main-'`. These PRs go first in the queue, and `noProgressBudget` never stops them. |
 | `mainRepair` | `false` | Open a pull request that repairs the default branch when a watched workflow fails on it: `{ workflows, repositories, stuckJobMinutes }`. Needs `mainRepairBranchPrefix` ([Repair a red default branch](#repair-a-red-default-branch)). |
@@ -128,6 +92,7 @@ The preset prompt already carries the generic repair rules: it classes findings 
 | `minorReviewRounds` | `false` | Heads in a row whose automated review has no valid finding above P2. Then automated review settles as if `reviewPushBudget` were spent ([Stop review ping-pong](#stop-review-ping-pong)). Needs `reviewPushBudget`. |
 | `reviewConvergencePushes` | `false` | Review-driven pushes after which each pass is asked to fix a recurring class of finding at its root instead of one more case. |
 | `ignoreAssessedBotThreads` | `false` | Unresolved review threads with only bot comments stop blocking a direct merge and stop waking the PR once a pass assessed their comments. |
+| `codeReview` | `false` | Each selected pass asks a reviewer to check the commit it leaves, fixes the valid P0 and P1 findings, and keeps the review off GitHub. `{ maxRounds, instructions }` caps reviewer rounds per pass (default `3`) and replaces the built-in instructions ([In-pass code review](#in-pass-code-review)). |
 | `install` | `true` | Host install before the model starts. `true` runs a frozen pnpm, npm, or Yarn install from the lockfile. `{ command, args }` replaces the command, `{ cache: { directory, entries } }` sets the pnpm cache, `{ concurrency }` sets parallel installs (default `2`), `{ required: true }` parks the PR on failure (default `false`), and `{ refreshes }` limits `refreshDependencies` calls per pass (default no limit). `false` skips it. See [Dependency installation](#dependency-installation). |
 | `ciRecovery` | `true` | Rerun failed GitHub Actions runs once before a model pass repairs them. |
 | `warmWorkspaces` | `false` | Keep one workspace per open PR between passes, so a pass on the head the last pass left skips the clone, copy, and install. `{ resumeThreads: true }` also continues the last pass's provider thread. `{ budgetGb, idleDays, minFreePercent, sweepMinutes }` bound the disk it uses ([Warm workspaces](#warm-workspaces)). |
@@ -164,11 +129,7 @@ filter: {
 
 ## Gate outside contributors
 
-A direct merge uses `ready: 'approved-if-outside'` unless you pass another `ready`. The host then merges a pull request from someone without write access only after a maintainer approves it:
-
-```ts fragment
-merge: { strategy: 'direct', ready: 'approved-if-outside' },
-```
+A direct merge uses `merge: { strategy: 'direct', ready: 'approved-if-outside' }` unless you pass another `ready`. The host then merges a pull request from someone without write access only after a maintainer approves it:
 
 - A pull request whose author's GitHub `author_association` is `OWNER`, `MEMBER`, or `COLLABORATOR` merges as usual.
 - Any other pull request waits until a reviewer with one of those associations approves its current head.
@@ -178,13 +139,9 @@ merge: { strategy: 'direct', ready: 'approved-if-outside' },
 
 The Babysitter still repairs the pull request while it waits.
 
-A bot's `author_association` is usually `NONE` or `CONTRIBUTOR`, so its pull requests wait for an approval too. List the authors you trust in `trustedAuthors`, and the gate merges their pull requests like a maintainer's:
+A bot's `author_association` is usually `NONE` or `CONTRIBUTOR`, so its pull requests wait for an approval too. List the authors you trust in `trustedAuthors`, alongside the `filter` above, and the gate merges their pull requests like a maintainer's:
 
 ```ts fragment
-filter: {
-  authorAssociation: { allow: ['OWNER', 'MEMBER', 'COLLABORATOR'] },
-  author: { allow: ['renovate[bot]'] },
-},
 merge: { strategy: 'direct', trustedAuthors: ['renovate[bot]'] },
 ```
 
@@ -196,12 +153,6 @@ For another policy, pass a function: `ready({ repository, number, head, snapshot
 
 At startup, the host creates the configured labels in repositories that lack them. With the example above, add `agent:repair` to start work, add `agent:paused` to pause, and remove it to resume.
 
-| Pull request labels | Eligible for work |
-| --- | --- |
-| `agent:repair` present, `agent:paused` absent | Yes |
-| `agent:repair` absent | No |
-| `agent:paused` present | No |
-
 - `lifecycle.labels.require` needs at least one listed label. An empty or omitted list adds no requirement.
 - `lifecycle.labels.deny` excludes a pull request with any listed label.
 - The rules apply to discovery and to `opened`, `labeled`, and `unlabeled` webhook events.
@@ -211,13 +162,7 @@ Use `lifecycle.labels` or `filter.labels`, not both: both is a configuration err
 
 ## Choose repositories
 
-Without `filter.repository.allow`, the Babysitter serves every repository that its GitHub App can access. Installing the App on a repository enrolls it, and removing the App stops new work there.
-
-```ts [server/agents/babysitter/agent.ts] fragment
-filter: {
-  repository: { deny: ['acme/website'] },
-},
-```
+Without `filter.repository.allow`, the Babysitter serves every repository that its GitHub App can access. Installing the App on a repository enrolls it, and removing the App stops new work there. Use `filter.repository.deny` (such as `['acme/website']`) to skip specific repositories.
 
 - The host lists the repositories of every App installation when it starts and again every 10 minutes. Suspended installations are skipped.
 - `installation` and `installation_repositories` webhooks update the list at once. GitHub sends them to every App, without a subscription.
@@ -232,20 +177,14 @@ The health route reports the current list in `repositories` and where it came fr
 `admission` stops model passes when a limit is spent. The host checks it before it claims a pull request. Direct merges and recorded waits continue, so a ready pull request still merges.
 
 ```ts [server/agents/babysitter/agent.ts] fragment
-export default defineAgent({
-  extends: babysitter,
-  options: {
-    filter: { repository: { allow: ['acme/app'] } },
-    admission: {
-      inputTokens: { daily: 1_000_000_000 },
-      paused: process.env.BABYSITTER_PAUSED === '1',
-      async check() {
-        const quota = await readProviderQuota()
-        if (quota.usedPercent >= 80) return { reason: 'provider-quota', detail: `${quota.usedPercent}% of the weekly quota used` }
-      },
-    },
+admission: {
+  inputTokens: { daily: 1_000_000_000 },
+  paused: process.env.BABYSITTER_PAUSED === '1',
+  async check() {
+    const quota = await readProviderQuota()
+    if (quota.usedPercent >= 80) return { reason: 'provider-quota', detail: `${quota.usedPercent}% of the weekly quota used` }
   },
-})
+},
 ```
 
 | Field | Default | Purpose |
@@ -319,39 +258,7 @@ Admission only controls when new work starts. To contain provider commands and n
 
 ## Share the Agent journal
 
-The Babysitter uses the invocation journal assigned to its discovered Agent. Set the location of the [default journal](/docs/agents/invocation-storage#use-the-default-journal) in the ViteHub project configuration, so the Console and the long-lived worker inspect the same records:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    agent: { invocations: { databaseUrl: 'file:/var/lib/babysitter/agent-invocations.sqlite' } },
-    console: {
-      authorize: './server/console-authorize.ts',
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub({
-    agent: { invocations: { databaseUrl: 'file:/var/lib/babysitter/agent-invocations.sqlite' } },
-    console: {
-      authorize: './server/console-authorize.ts',
-    },
-  })],
-})
-```
-:::
-::
+The Babysitter uses the invocation journal assigned to its discovered Agent. Set `agent: { invocations: { databaseUrl: 'file:/var/lib/babysitter/agent-invocations.sqlite' } }` and `console: { authorize: './server/console-authorize.ts' }` in your ViteHub project configuration ([default journal](/docs/agents/invocation-storage#use-the-default-journal)), so the Console and the long-lived worker inspect the same records.
 
 Create `server/console-authorize.ts` to decide which Console users and CLI keys may use the Babysitter sections, as [Limit a user to some sections](/docs/console/access#what-authorize-returns) shows. Every Console call runs it before it reads data.
 
@@ -448,15 +355,17 @@ For a pull request that conflicts with its base, the host merges the base and in
 
 A wait is bound to the head that the pass saw: a new head clears it, and closing the pull request stops work. Wake conditions come from structured evidence about checks, reviews, the base, and mergeability, never the model's text. A wait does not allow a merge. The inbox is private; read it through the health route.
 
-A restart releases the claims of the earlier process. The budgets in the options table also make a pull request wait.
-
 The worker gets `npm_config_verify_deps_before_run=false`, so pnpm does not try to reinstall before each script over the host install, which ran without repository hooks. `driver.env` can override it. A pnpm lockfile that records a `pnpmfileChecksum` installs as is: the host drops the checksum only in its private install copy, because the hook does not run there.
 
 The install in each pass workspace gets only the `PATH`, `HOME`, locale, package manager, and `NODE_OPTIONS` variables, never provider or GitHub credentials. Detected installs run without lifecycle scripts. Custom install commands are trusted host configuration. The model finds the result in `.git/vitehub-install.json`.
 
-Two pull requests that change the same file can both pass checks and still break the base together. Before a direct merge, the host compares the changed files with files changed on the base since the checks ran. On overlap, or when the tested base is unknown, it updates the branch through GitHub and waits for checks on the new head instead. A head that already contains the base tip needs no update. A base that requires up-to-date branches gets the same update when the pull request is only behind it. When GitHub refuses the update, as it does for some stacked pull requests, the host merges the base into a head branch in the same repository through the merges API, after checking that the head did not move. Failed checks from an older base get one update and retest every six hours, when the current base tip has no failing check. Neither step starts a model pass.
+Two pull requests that change the same file can both pass checks and still break the base together. Before a direct merge, the host compares the changed files with files changed on the base since the checks ran. On overlap, or when the tested base is unknown, it updates the branch through GitHub and waits for checks on the new head instead. A head that already contains the base tip needs no update. A base that requires up-to-date branches gets the same update when the pull request is only behind it. When GitHub refuses the update, as it does for some stacked pull requests, the host merges the base into a head branch in the same repository through the merges API, after checking that the head did not move. While GitHub Actions has 20 or more queued runs in the repository, the host holds these updates and looks again every 10 minutes, so new runs do not delay the checks of pull requests that are ready.
 
-The queue claims, in order: pull requests whose head branch starts with `mainRepairBranchPrefix`, pull requests with one of `priorityLabels`, a pull request with a stored review on its current head, pull requests whose current-head checks all passed, stack parents, then the oldest work.
+Failed checks from an older base get up to two retests every six hours, when the base recovered from one of them: the check failed on one of the last 50 base commits, passes on a newer one, and none of the failed checks still fails on the base. A check that is unfinished, cancelled, or never runs on the base proves nothing, so the pull request gets a model pass instead. Neither an update nor a retest starts a model pass.
+
+The queue claims, in order: pull requests whose head branch starts with `mainRepairBranchPrefix`, pull requests with one of `priorityLabels`, pull requests that close issues when `issuePriorityOwner` is set, a pull request with a stored review on its current head, pull requests whose current-head checks all passed, stack parents, then the oldest work.
+
+With `repositoryPriorityMinutes: { "org/core": 10 }`, the queue counts a PR from `org/core` as ten minutes older for that last comparison. A PR from another repository that has waited eleven minutes still comes before a new one from `org/core`. This setting does not add repositories to the filter or change when a retry becomes eligible.
 
 ### Stacked pull requests
 
@@ -480,14 +389,8 @@ With `merge: 'direct'`, the host reads the logs of failing GitHub Actions jobs b
 Pull request checks often run only fast suites, while the full suites run on the default branch. Two pull requests that each pass can then break the default branch together. With `mainRepair`, the host opens a pull request that repairs it:
 
 ```ts [server/agents/babysitter/agent.ts] fragment
-export default defineAgent({
-  extends: babysitter,
-  options: {
-    filter: { repository: { allow: ['acme/app'] } },
-    mainRepairBranchPrefix: 'repair-main-',
-    mainRepair: { workflows: ['ci'] },
-  },
-})
+mainRepairBranchPrefix: 'repair-main-',
+mainRepair: { workflows: ['ci'] },
 ```
 
 Every 10 minutes per repository, and at once when GitHub delivers a failed `workflow_run`, the host reads the GitHub Actions push runs of `workflows` on the default branch:
@@ -505,16 +408,10 @@ Use direct merges or disable merging. The preset rejects `merge: "auto"` with `c
 With `counterparts`, a pass on a pull request in a source repository may ask the host to open a matching draft pull request in a repository that owns another layer:
 
 ```ts [server/agents/babysitter/agent.ts] fragment
-export default defineAgent({
-  extends: babysitter,
-  options: {
-    filter: { repository: { allow: ['acme/core', 'acme/ui'] } },
-    counterparts: {
-      targets: { 'acme/core': ['acme/ui'] },
-      maintainers: ['octocat'],
-    },
-  },
-})
+counterparts: {
+  targets: { 'acme/core': ['acme/ui'] },
+  maintainers: ['octocat'],
+},
 ```
 
 The worker gets no credentials and no tool for another repository. It returns `counterpart: { repository, title, brief, wait }` in its result, and the host decides:
@@ -531,13 +428,7 @@ A required check that never reported on a head whose checks finished 10 minutes 
 `bypassInheritedChecks` lets the host merge past such failures. It maps a repository to the required checks it may skip:
 
 ```ts [server/agents/babysitter/agent.ts] fragment
-export default defineAgent({
-  extends: babysitter,
-  options: {
-    filter: { repository: { allow: ['acme/app'] } },
-    merge: { strategy: 'direct', bypassInheritedChecks: { 'acme/app': ['ci'] } },
-  },
-})
+merge: { strategy: 'direct', bypassInheritedChecks: { 'acme/app': ['ci'] } },
 ```
 
 Before the merge, the host rereads the head's checks, the base branch tip, the branch protection and rulesets, the review decision, and the review threads. It merges only when the named checks fail the same way on the tip, every other check passes, and every other branch rule is known and satisfied. The merge bypasses branch rules, so the GitHub App must be a bypass actor of the ruleset, or the classic protection must not apply to admins. The host records the head, base, and skipped checks in its inbox as `inherited-merge-proof:<repository>#<number>`.
@@ -564,6 +455,16 @@ Review bots rarely run out of findings, but after a few rounds they are mostly e
 - `minorReviewRounds: 2` asks each pass to report the highest class of valid finding in the automated reviews of its head, from P0 (security hole, data loss, broken main path) to P3 (style). Two heads in a row with nothing above P2 spend the review push budget. A P0 or P1 starts the count again. `minorHeads` lists those heads.
 - `reviewConvergencePushes: 2` adds a prompt block from the second review-driven push on. It asks the pass to check whether a new finding is another case of a class an earlier push fixed, and if so to fix the class at its root in one push or decline the remaining P2 cases.
 - `ignoreAssessedBotThreads: true` lets a direct merge and a waiting PR ignore an unresolved thread that only bots commented on, once a pass assessed those comments. A new bot comment still needs a pass, and a thread with a person's comment still blocks. Without it, such threads stop blocking only after the budget is spent.
+
+### In-pass code review
+
+`codeReview: {}` replaces a review bot with a review inside the pass. Before the pass pushes, or for a head no earlier pass reviewed, the worker starts a reviewer subagent (`spawn_agent` in Codex, the Task tool in Claude Code). The reviewer reads the diff against the PR's base and returns a JSON verdict with P0, P1 and P2 findings. The worker checks each finding, fixes the valid P0 and P1 ones, and starts another round for the new commits only after a P0 or a large P1 fix, up to `maxRounds` rounds per pass (default `3`).
+
+Set `codeReview.repositories` to an array of owner/repo names to limit review to those repositories. Names ignore case. An empty array disables review. Omit the list to review all repositories.
+
+A native subagent can inherit the worker's write access. For separate permissions, set `codeReview.review` to an async function. The worker calls `reviewCommit` without arguments. The host calls your function with `{ cwd, base, head, instructions, signal }` for the current commit. Run the reviewer with read-only access, stop on abort and return its JSON verdict as a string. The host enforces `maxRounds` for this tool. Each call reviews the full range.
+
+The review never reaches GitHub. The pass reports it in its result as `codeReview: { head, rounds, verdict, findings }`, the host logs `babysitter.code_review.reported`, and a later pass on the same head is told the head already had its review. The reviewer follows `codeReviewInstructions`, exported from `@vite-hub/presets/babysitter` and adapted from Pullfrog's review mode; `instructions` replaces it. A review bot in `reviewChecks` keeps gating merges until you remove it.
 
 ### Limit passes per pull request
 
@@ -619,7 +520,7 @@ When the process temporary directory is inside the service working directory, th
 
 ### Warm workspaces
 
-By default, every pass clones the repository, copies it into a new provider workspace, and installs dependencies before the model starts. With `warmWorkspaces: true`, each open PR keeps one entry in `<dataDir>/pr-workspaces`: the host clone and the provider workspace, which becomes the Driver's `cwd`.
+By default, every pass clones the repository's default branch and the PR's base branch, copies the clone into a new provider workspace, and installs dependencies before the model starts. With `warmWorkspaces: true`, each open PR keeps one entry in `<dataDir>/pr-workspaces`: the host clone and the provider workspace, which becomes the Driver's `cwd`.
 
 - A pass keeps the workspace when the previous pass finished without an error, it starts on the head that pass pushed or left, and the tracked tree is clean. `node_modules` and build caches stay, and the install is skipped while `.git/vitehub-install.json` matches the dependency inputs.
 - Any other pass empties the workspace and checks the head out again. The pnpm store in `.git/vitehub-install-home` stays, so the install links instead of downloading.

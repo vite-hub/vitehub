@@ -7,8 +7,8 @@ export function cmsAvailability(dev: boolean, version = vitehub.version, verifie
   return dev ? "checkout" : "preview";
 }
 
-export const cmsCli = `npx create-vitehub@${vitehub.version} journal`;
+export const cmsCli = `npx create-vitehub@${vitehub.version} site`;
 
 export function cmsTemplateCommand(released: boolean) {
-  return `${released ? cmsCli : "npx create-vitehub journal"} --template cms --yes`;
+  return `${released ? cmsCli : "npx create-vitehub site"} --template cms --yes`;
 }

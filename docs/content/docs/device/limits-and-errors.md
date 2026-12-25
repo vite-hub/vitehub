@@ -29,9 +29,7 @@ icon: i-lucide-circle-alert
 - **Values between tabs.** `clearDevice()` and a change of account reach every tab. A new answer does not: each tab asks its own loader.
 - **Refresh on focus or online.** A read calls its loader when it starts and when you call `refresh()`.
 - **Writes.** There is no outbox and no optimistic write. A stored read only keeps what the server answered.
-- **Other requests in `useStoredFetch()`.** It sends a GET for JSON only. Use `useStoredData()` with your own loader for another method, a body, or a `transform`.
-- **Server reads in Nuxt.** The server renders the default. The stored copy shows when hydration ends.
-- **Encryption and more than one account.**
+- **Non-GET `useStoredFetch()`, server reads, encryption, and multiple accounts.** Use `useStoredData()` for custom requests; see [Server rendering](/docs/device/browser-api#server-rendering) and [Limits](#limits).
 
 ## Errors
 

@@ -12,34 +12,12 @@ The `webChat()` Channel connects a browser chat to an Agent. For a complete app 
 
 ## Connect a web chat
 
-`webChat()` adds a chat route at `/_vitehub/agents/[agent]/chat`. Set `route: false` to keep the Agent off this shared route. Turn on Agents in the config:
+`webChat()` adds a chat route at `/_vitehub/agents/[agent]/chat`. Set `route: false` to keep the Agent off this shared route. Turn on `agent: true` in your config (see [Enable Agents](/docs/getting-started/first-agent#enable-agents)).
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: { agent: true },
-})
-```
-:::
+Use the client of your framework from the application. The three have the same functions, options, routes, and streamed parts:
 
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [
-    vitehub({ agent: true }),
-  ],
-})
-```
-:::
-::
-
-Use the Vue client from the application:
-
+::tabs{sync="ui-framework"}
+:::tabs-item{label="Vue"}
 ```vue [app/components/SupportChat.vue]
 <script setup lang="ts">
 import { useAgent, useChat } from 'vite-hub/agent/vue'
@@ -48,6 +26,36 @@ const agent = useAgent('support')
 const { messages, status, sendMessage, stop } = useChat(agent)
 </script>
 ```
+:::
+
+:::tabs-item{label="React"}
+```tsx [app/routes/support.tsx] fragment
+import { useAgent, useChat } from 'vite-hub/agent/react'
+
+export default function SupportChat() {
+  const { messages, status, sendMessage, stop } = useChat(useAgent('support'))
+  return <button disabled={status !== 'ready'} onClick={() => sendMessage({ text: 'Hello' })}>Ask</button>
+}
+```
+:::
+
+:::tabs-item{label="Svelte"}
+```svelte [src/routes/support/+page.svelte]
+<script lang="ts">
+  import { useAgent, useChat } from 'vite-hub/agent/svelte'
+
+  const chat = useChat(useAgent('support'))
+</script>
+
+<button disabled={chat.status !== 'ready'} onclick={() => chat.sendMessage({ text: 'Hello' })}>Ask</button>
+```
+:::
+::
+
+- Vue ships with ViteHub. For React, install `react` and `@ai-sdk/react`. For Svelte 5, install `svelte` and `@ai-sdk/svelte`.
+- In React, `useChat()` reads `api`, `transport`, and the callbacks when it uses them, so a new function on each render does not start a new chat. A new `id` starts one, with the `messages` of that render.
+- In Svelte, read each value from the object, as in `chat.messages`: a destructured value does not update. Pass the options as a function to follow `$state` and `$props`, as in `useChat(agent, () => ({ id }))`.
+- React and Svelte load when the component mounts in the browser, so a server render makes no request.
 
 - `useAgent()` takes the name of a discovered Agent. ViteHub writes the names from `server/agents` and `*.agent.ts` files to `.vitehub/types/agents.d.ts` during `nuxt prepare`, `vitehub types prepare`, dev, and build, so `useAgent('suport')` fails the type check. Before the first of these runs, any name type checks.
 - If the Agent name comes from runtime configuration and not from a literal, pass it to `useChat({ name })`.
@@ -140,20 +148,4 @@ With D1, use Workers Paid. Turn on shared streams only when the writer and each 
 
 ## Next steps
 
-::card-group
-:::card{title="Agent Channels" icon="i-lucide-radio" to="/docs/channels/agent-channels"}
-Add Channels for Slack, Discord, Teams, Telegram, and GitHub.
-:::
-
-:::card{title="Build a chat app" icon="i-lucide-messages-square" to="/docs/agents/build-a-chat-app"}
-Build a Nuxt chat app with sign-in, streaming, and saved chats.
-:::
-
-:::card{title="Chat History and sessions" icon="i-lucide-history" to="/docs/agents/chat-history-sessions"}
-Choose which prior messages reach the model.
-:::
-
-:::card{title="Admission and delivery" icon="i-lucide-inbox" to="/docs/channels/messages"}
-Choose which messages start the Agent and how replies return.
-:::
-::
+See [Agent Channels](/docs/channels/agent-channels), [Build a chat app](/docs/agents/build-a-chat-app), [Chat History and sessions](/docs/agents/chat-history-sessions), and [Admission and delivery](/docs/channels/messages).

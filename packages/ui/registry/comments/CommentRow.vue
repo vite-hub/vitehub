@@ -9,13 +9,13 @@ import { threadPreview } from "./row.ts";
 import type { CommentRowPartSlots, CommentRowProps } from "./types.ts";
 
 defineOptions({ name: "CommentRow" });
-const { thread, detached = false, site = false } = defineProps<CommentRowProps>();
+const { thread, detached = false, site = false, unnumbered = false } = defineProps<CommentRowProps>();
 defineSlots<CommentRowPartSlots>();
 const replies = computed(() => thread.messages.length - 1);
 </script>
 
 <template>
-  <span data-slot="comment-list-number">{{ thread.n ? String(thread.n) : "" }}</span>
+  <span v-if="!unnumbered" data-slot="comment-list-number">{{ thread.n ? String(thread.n) : "" }}</span>
   <AvatarStack aria-hidden="true" :people="[writerPerson(thread)]" size="sm" />
   <span data-slot="comment-list-body">
     <span data-slot="comment-list-text"><slot name="preview">{{ threadPreview(thread) }}</slot></span>

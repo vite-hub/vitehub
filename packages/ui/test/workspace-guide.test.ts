@@ -2,7 +2,7 @@
 
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
-import { defineComponent, h, type PropType, ref } from "vue";
+import { defineComponent, h, ref } from "vue";
 import {
   provideWorkspaceFileOpener,
   WorkspaceFileLink,
@@ -12,25 +12,8 @@ import {
   WorkspaceSteps,
   WorkspaceTask,
 } from "../src/workspace.ts";
+import { ButtonStub, DropdownMenuStub } from "./support/stubs.ts";
 
-type Item = { label: string, type?: string, onSelect?: () => void };
-const ButtonStub = defineComponent({
-  props: { label: { default: undefined, type: String }, disabled: Boolean },
-  setup: (props, { attrs, slots }) => () => h("button", {
-    "aria-label": attrs["aria-label"],
-    class: attrs.class,
-    disabled: props.disabled,
-    type: "button",
-    onClick: attrs.onClick,
-  }, slots.default?.() ?? props.label),
-});
-const DropdownMenuStub = defineComponent({
-  props: { items: { required: true, type: Array as PropType<Item[][]> } },
-  setup: (props, { slots }) => () => h("div", { class: "menu" }, [
-    slots.default?.(),
-    ...props.items.flat().filter(item => item.type !== "label").map(item => h("button", { "data-item": item.label, onClick: item.onSelect }, item.label)),
-  ]),
-});
 const global = { stubs: { ViteHubButton: ButtonStub, ViteHubDropdownMenu: DropdownMenuStub } };
 
 const steps = [

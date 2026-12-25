@@ -13,13 +13,7 @@ to your own files.
 
 ## Choose where files live
 
-Use a Workspace to create or change files, keep session files, or inspect a
-snapshot. Its provider controls storage and persistence. Its rules control
-which paths a caller can read or write.
-
-Use a Source when the content lives elsewhere, such as docs in a local
-directory or a remote repository. The Source reads that origin. It does not
-let the Workspace change it.
+A Workspace's provider controls storage and persistence, and its rules control which paths a caller can write. A Source reads its origin without letting the Workspace change it.
 
 | Requirement | Use |
 | --- | --- |

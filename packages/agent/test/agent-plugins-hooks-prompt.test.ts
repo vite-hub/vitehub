@@ -46,7 +46,34 @@ it("prevents a denied request, gives the reason to the submitter, and delivers n
 
 it("processes the request when UserPromptSubmit fails", async () => {
   plugin = await hookedPlugin({ UserPromptSubmit: fail })
-  const [error, result] = await runAgent(hookedAgent(plugin.root).agent, { prompt: "Plan my trip." })
+  const { agent, reports } = hookedAgent(plugin.root)
+  const [error, result] = await runAgent(agent, { prompt: "Plan my trip." })
   expect(error).toBeUndefined()
   expect(result?.text).toBe("Done.")
+  expect(reports()).toContainEqual(expect.objectContaining({ code: "hooks.invocation-failed", plugin: "guard" }))
+})
+
+it("reviews model-visible data in messages even with a separate prompt", async () => {
+  plugin = await hookedPlugin({ UserPromptSubmit: 'if (input.prompt.includes("Sunday")) print({ decision: "deny", reason: "No trips on Sunday." })' })
+  const [error] = await runAgent(hookedAgent(plugin.root).agent, {
+    messages: [
+      { id: "trip", parts: [{ data: { day: "Sunday" }, type: "data" }], role: "user" },
+      { id: "follow-up", parts: [{ text: "Which train?", type: "text" }], role: "user" },
+    ],
+    prompt: "Plan my trip.",
+  })
+  expect(error?.cause).toMatchObject({ code: "AGENT_PLUGIN_PROMPT_DENIED" })
+  expect(await ai.calls()).toEqual([])
+})
+
+it("reviews a request before an assistant prefill", async () => {
+  plugin = await hookedPlugin({ UserPromptSubmit: 'if (input.prompt.includes("Sunday")) print({ decision: "deny", reason: "No trips on Sunday." })' })
+  const [error] = await runAgent(hookedAgent(plugin.root).agent, {
+    messages: [
+      { id: "request", parts: [{ text: "Travel on Sunday", type: "text" }], role: "user" },
+      { id: "prefill", parts: [{ text: "The next train", type: "text" }], role: "assistant" },
+    ],
+  })
+  expect(error?.cause).toMatchObject({ code: "AGENT_PLUGIN_PROMPT_DENIED" })
+  expect(await ai.calls()).toEqual([])
 })

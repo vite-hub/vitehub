@@ -21,40 +21,18 @@ import { CopyButton, useCopy } from "vite-hub/ui";
 
 ## Usage
 
-Pass the text as `value`. Name an icon-only button with `aria-label`, so a screen reader says what it copies:
+Pass the text as `value`, or a function when the text is expensive or loads asynchronously. Name an icon-only button with `aria-label` so a screen reader says what it copies. Pass `icon` for a custom idle icon (the check still shows after a copy), `duration` to change how long the check shows in ms, and `preload` to call a function `value` on pointer enter or focus:
 
 ```vue
 <template>
   <CopyButton value="pnpm add vite-hub" aria-label="Copy the install command" />
   <CopyButton :value="runId" label="Copy run ID" size="xs" />
-</template>
-```
-
-Pass `icon` when the copied text has its own icon, such as a link. The check still shows after a copy:
-
-```vue
-<template>
-  <CopyButton :value="pageUrl" icon="i-lucide-link" label="Copy link" variant="outline" />
-</template>
-```
-
-`value` can also be a function. Use one when the text is expensive or must load first, such as the Markdown of a page. The button shows the loading icon until the text is ready. Add `preload` to call the function when the pointer enters the button or the button gets focus, so the text is usually ready before the click:
-
-```vue
-<template>
+  <CopyButton :value="pageUrl" icon="i-lucide-link" label="Copy link" variant="outline" :duration="4000" />
   <CopyButton :value="() => $fetch('/raw/page.md', { responseType: 'text' })" preload label="Copy page" variant="outline" />
 </template>
 ```
 
-Each hover or focus loads the text once, for the next click. When that load fails, the click calls the function again. Without `preload`, the function runs only on click.
-
-Set `duration` to change how long the check shows, in ms:
-
-```vue
-<template>
-  <CopyButton :value="apiKey" :duration="4000" aria-label="Copy the API key" />
-</template>
-```
+While a function `value` loads, the button shows the loading icon. With `preload`, each hover or focus loads the text once for the next click; if that load fails, the click calls the function again. Without `preload`, the function runs only on click.
 
 ## Join a field group
 
@@ -95,13 +73,9 @@ const items = [{
 
 ## Animation
 
-After a copy, the copy icon blurs out and the check draws its stroke in. A button with a label changes it to `copiedLabel`, "Copied" by default, letter by letter: the letters that both labels share stay, and the button's width follows the letters with a spring. The button then rings once. When `duration` ends, the icon and the label change back the same way, with no ring. While a function `value` loads, the spinner draws in where the icon was. A copy in the middle of a swap continues from where it is. Nothing animates on page load.
+`CopyButton` uses the [Motion](/docs/ui/motion) helpers (`SwapIcon`, `MorphText`, and `ring`): after a copy the icon blurs out, the check draws in, a visible label morphs to `copiedLabel` (`"Copied"` by default), and the button rings once before reverting after `duration` ms without a ring. While a function `value` loads, the spinner draws in. Nothing animates on page load, and under reduced motion the icon and label crossfade in 150ms with no ring.
 
-The motion comes from the motion layer and the helpers of `@vite-hub/ui/motion` (see [docs/design/motion.md](https://github.com/vite-hub/vitehub/blob/main/docs/design/motion.md)). With reduced motion turned on in the system, the icon and the label crossfade in 150ms and there is no ring.
-
-## Without Vue
-
-A page with a script uses the same helpers: `swapIcon(container, icon, { enter: "draw" })` for the icon, `morphText(label, "Copied")` for the label, and `ring(button)` when the copy finished, all from `@vite-hub/ui/motion`.
+Without Vue, call `swapIcon(container, icon, { enter: "draw" })`, `morphText(label, "Copied")`, and `ring(button)` from `@vite-hub/ui/motion`.
 
 ## Features
 
@@ -154,4 +128,4 @@ Renders a ui-sdk `Button` with `data-slot="copy-button"`, and `data-copied` for 
 
 ## Related
 
-- [Code Block](/docs/ui/code-block) uses `CopyButton` for `CodeBlockCopyButton`.
+See [Code Block](/docs/ui/code-block), which uses `CopyButton` for `CodeBlockCopyButton`.

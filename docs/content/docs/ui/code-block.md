@@ -15,15 +15,7 @@ Syntax highlighting with [Shiki](https://shiki.style) is optional and lives in a
 
 ## Installation
 
-Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them from `vite-hub/ui`:
-
-```ts
-import { CodeBlock, CodeBlockContent, useHighlightedCode } from "vite-hub/ui";
-```
-
-`vite-hub/ui` also exports `useHighlightedCode` for [syntax highlighting](#syntax-highlighting).
-
-## Usage
+Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them and `useHighlightedCode` from `vite-hub/ui`:
 
 ```ts
 import {
@@ -35,8 +27,11 @@ import {
   CodeBlockHeader,
   CodeBlockLine,
   CodeBlockTitle,
+  useHighlightedCode,
 } from "vite-hub/ui";
 ```
+
+## Usage
 
 ```vue
 <template>
@@ -67,16 +62,6 @@ CodeBlock
 ```
 
 `CodeBlockContent` takes plain text or `CodeBlockLine` parts. Use lines for line kinds or highlighted tokens.
-
-## Features
-
-- **Plain text stays plain.** With `line-numbers`, it splits into numbered lines.
-- **Clean copy.** Line numbers and diff markers are not selectable, and blank lines stay in a copied selection.
-- **Left to right.** The content always has `dir="ltr"`.
-- **No WASM.** `useHighlightedCode` uses the Shiki JavaScript regex engine, loads each language on first use, and shows terminal colors.
-- **Server render.** The server and first browser render show plain lines, so hydration matches. Colors follow after mount.
-- **Color mode.** Tokens use the GitHub light and dark themes and follow the Nuxt UI `dark` class.
-- **Keyboard scroll.** The content is focusable, and floating actions show on focus and hover.
 
 ## Basic
 
@@ -267,7 +252,7 @@ const lines = useHighlightedCode(code, "json");
 </template>
 ```
 
-Both arguments can be refs or getters, so the lines update when the code changes. Plain ANSI text drops its escape codes. See [Features](#features) for the engine, server render, and themes.
+Both arguments can be refs or getters, so the lines update when the code changes. `useHighlightedCode` uses the Shiki JavaScript regex engine (no WASM), renders plain lines on the server and first browser render so hydration matches before colors follow after mount, and uses the GitHub light and dark themes following the Nuxt UI `dark` class. Plain ANSI text drops its escape codes.
 
 ### Languages
 
@@ -290,7 +275,7 @@ Pass `"ansi"` as the language to show terminal colors. Without it, escape codes 
 - `CodeBlockContent` is a `pre` with a `code` element and always sets `dir="ltr"`, so code reads left to right on a right-to-left page.
 - `CodeBlockContent` is focusable, with a focus ring, so keyboard users can scroll long lines.
 - Floating actions show on focus too, so keyboard users can reach them.
-- Line numbers and diff markers are not selectable or read as text.
+- Line numbers and diff markers are not selectable or read as text, and blank lines stay in a copied selection.
 - Diff lines have a plus or minus marker besides the tint, so they do not rely on color.
 - `CodeBlockCopyButton` is labeled "Copy", then "Copied". A polite live region announces it.
 - Give a wrap toggle `aria-pressed` so screen readers announce its state.
@@ -386,6 +371,4 @@ Returns a shallow ref with one VNode per line. It holds plain lines on the serve
 
 ## Related
 
-- [Code view](/docs/ui/code-view) shows a whole file with a file header.
-- [Diff](/docs/ui/diff) shows file and patch diffs.
-- [Trace](/docs/ui/trace) puts tool output under a step.
+See [Code view](/docs/ui/code-view) (whole files with a file header), [Diff](/docs/ui/diff), and [Trace](/docs/ui/trace).

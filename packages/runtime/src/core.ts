@@ -751,6 +751,13 @@ function stepTraceAttributes(attributes: Record<string, unknown> | undefined): R
   return Object.keys(next).length ? next : undefined
 }
 
+function snapshotTraceContext({ id, parentId, sampled }: TraceContext): TraceContext {
+  const trace: TraceContext = { id }
+  if (parentId !== undefined) trace.parentId = parentId
+  if (sampled !== undefined) trace.sampled = sampled
+  return trace
+}
+
 function normalizeTraceEvent(event: TraceEvent, sequence: number, content: TraceEventContentPolicy): TraceEventLogEntry {
   const { activity: rawActivity, attributes: _attributes, payload: rawPayload, ...rest } = event
   const activity = normalizedTraceActivity(rawActivity)
@@ -758,6 +765,7 @@ function normalizeTraceEvent(event: TraceEvent, sequence: number, content: Trace
   const attributes = traceEventAttributes({ activity, attributes: event.attributes, payload }, content, true)
   return {
     ...rest,
+    ...(rest.trace ? { trace: snapshotTraceContext(rest.trace) } : {}),
     ...(activity ? { activity } : {}),
     ...(attributes ? { attributes } : {}),
     ...(payload ? { payload } : {}),
@@ -779,23 +787,18 @@ export async function emitTraceEvent<TContext extends RuntimeHostContext<any>>(
 export function createTraceEventLog(options: TraceEventLogOptions = {}): TraceEventLog {
   const content = options.content || "metadata"
   const entries: TraceEventLogEntry[] = []
-  const cloneAttributes = (attributes: Record<string, unknown> | undefined): Record<string, unknown> | undefined => {
-    if (!attributes) return undefined
-    return { ...attributes }
-  }
   const cloneEntry = (entry: TraceEventLogEntry): TraceEventLogEntry => {
-    const publicValue = entry.attributes?.["vitehub.payload.value"]
-    const cloneable = structuredClone({ activity: entry.activity, payload: entry.payload, publicValue })
-    const attributes = cloneAttributes(entry.attributes)
-    if (attributes && "vitehub.payload.value" in attributes) {
-      attributes["vitehub.payload.value"] = cloneable.publicValue
+    const copy = { ...entry }
+    if (entry.trace) copy.trace = { ...entry.trace }
+    if (entry.activity) copy.activity = { ...entry.activity }
+    if (entry.attributes) copy.attributes = { ...entry.attributes }
+    if (entry.payload) {
+      copy.payload = structuredClone(entry.payload)
+      if (copy.payload.visibility === "public" && copy.attributes) {
+        copy.attributes["vitehub.payload.value"] = copy.payload.value
+      }
     }
-    return {
-      ...entry,
-      ...(cloneable.activity ? { activity: cloneable.activity } : {}),
-      ...(attributes ? { attributes } : {}),
-      ...(cloneable.payload ? { payload: cloneable.payload } : {}),
-    }
+    return copy
   }
   return {
     async append(event) {
@@ -945,8 +948,24 @@ function traceRunSpanId(run: TraceRunView): string {
   return firstString(...run.events.map(event => event.attributes?.["agent.invocation.id"]), run.id) || run.id
 }
 
+function stepSpanId(runSpanId: string, stepId: string): string {
+  return openTelemetryId(`${runSpanId}:${stepId}`, 16)
+}
+
+function stepSpanName(step: TraceStepView): string {
+  const operation = step.attributes?.["gen_ai.operation.name"]
+  const target = operation === "chat"
+    ? step.attributes?.["gen_ai.request.model"]
+    : operation === "execute_tool"
+      ? step.attributes?.["gen_ai.tool.name"] ?? step.attributes?.["tool.name"]
+      : undefined
+  return operation === "chat" || operation === "execute_tool"
+    ? typeof target === "string" && target ? `${operation} ${target}` : operation
+    : step.name
+}
+
 function isOpenTelemetryId(value: string, length: number): boolean {
-  return value.length === length && /^[0-9a-f]+$/.test(value)
+  return value.length === length && /^[0-9a-f]+$/.test(value) && !/^0+$/.test(value)
 }
 
 function openTelemetryId(value: string, length: 16 | 32): string {
@@ -990,7 +1009,7 @@ export function traceEventsToOpenTelemetryLogRecords(events: Iterable<TraceEvent
           : error
             ? { severityNumber: 17, severityText: "ERROR" }
             : {}),
-        spanId: id ? openTelemetryId(`${spanId}:${id}`, 16) : spanId,
+        spanId: id ? stepSpanId(spanId, id) : spanId,
         time: event.timestamp,
         traceId,
       }
@@ -1005,7 +1024,7 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
   const entriesByRun = new Map<string, {
     count: number
     first: Array<{ entry: TraceEventLogEntry, index: number }>
-    tail: Array<{ entry: TraceEventLogEntry, index: number } | undefined>
+    tail: Array<{ entry: TraceEventLogEntry, index: number }>
     failure?: { entry: TraceEventLogEntry, index: number }
     terminal?: { entry: TraceEventLogEntry, index: number }
   }>()
@@ -1013,7 +1032,7 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
     const id = runId(entry)
     let run = entriesByRun.get(id)
     if (!run) {
-      run = { count: 0, first: [], tail: Array.from({ length: tailEntries }) }
+      run = { count: 0, first: [], tail: [] }
       entriesByRun.set(id, run)
     }
     const indexed = { entry, index: run.count }
@@ -1024,15 +1043,13 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
     run.count += 1
   }
   const boundedEntries = [...entriesByRun.values()].flatMap((run) => {
-    const tail = run.tail.filter(entry => entry !== undefined).sort((left, right) => left.index - right.index)
+    if (run.count <= maxEntries) return run.first.concat(run.tail).map(value => value.entry)
+    const tail = run.tail.sort((left, right) => left.index - right.index)
     const evidence = [run.failure, run.terminal].filter(entry => entry !== undefined)
-    const indexed = run.count <= maxEntries
-      ? [...run.first, ...tail]
-      : [...run.first, ...tail.slice(evidence.length), ...evidence]
+    const indexed = [...run.first, ...tail.slice(evidence.length), ...evidence]
     const entries = [...new Map(indexed.map(value => [value.index, value])).values()]
       .sort((left, right) => left.index - right.index)
       .map(value => value.entry)
-    if (run.count <= maxEntries) return entries
     return entries.map((entry, index) => index === 0
       ? { ...entry, attributes: { ...entry.attributes, "vitehub.trace.originalEventCount": run.count, "vitehub.trace.truncated": true } }
       : entry)
@@ -1042,9 +1059,11 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
     attributes: traceEventAttributes(entry, options.content === "metadata" ? "metadata" : "content"),
   }))
   return deriveTraceRuns(entries).flatMap((run) => {
-    const rawParentSpanId = traceRunParentId(run)
+    const rawParentSpanId = firstString(...run.events.map(event => event.attributes?.["agent.invocation.parent.invocation.id"])) ?? traceRunParentId(run)
     const rawTraceId = traceRunTraceId(run)
-    const parentSpanId = rawParentSpanId ? openTelemetryId(rawParentSpanId, 16) : undefined
+    const parentToolId = firstString(...run.events.map(event => event.attributes?.["agent.invocation.parent.tool.id"]))
+    const parentRunSpanId = rawParentSpanId ? openTelemetryId(rawParentSpanId, 16) : undefined
+    const parentSpanId = parentRunSpanId && parentToolId ? stepSpanId(parentRunSpanId, parentToolId) : parentRunSpanId
     const spanId = openTelemetryId(traceRunSpanId(run), 16)
     const traceId = openTelemetryId(rawTraceId, 32)
     const attributes = aggregateTraceAttributes(Object.assign({}, ...run.events.filter(event => !stepId(event)).map(event => event.attributes || {})))
@@ -1082,9 +1101,9 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
         },
         endTime: step.endTime || run.endTime,
         events: spanEvents(step.events),
-        name: step.name,
+        name: stepSpanName(step),
         parentSpanId: spanId,
-        spanId: openTelemetryId(`${spanId}:${step.id}`, 16),
+        spanId: stepSpanId(spanId, step.id),
         startTime: step.startTime,
         status: {
           code: step.status === "failed" || (!step.endTime && run.status === "failed")

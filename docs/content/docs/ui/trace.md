@@ -13,21 +13,15 @@ icon: i-lucide-route
 
 ## Installation
 
-Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them from `vite-hub/ui`:
+Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them (and `TraceRun`) from `vite-hub/ui`:
 
 ```ts
-import { Trace, TraceLine } from "vite-hub/ui";
+import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceRun, TraceTitle } from "vite-hub/ui";
 ```
-
-`TraceRun` is in `vite-hub/ui` too.
 
 ## Usage
 
 Use a `TraceLine` for one step:
-
-```ts
-import { Trace, TraceIcon, TraceLine, TraceTitle } from "vite-hub/ui";
-```
 
 ```vue
 <template>
@@ -60,20 +54,12 @@ Wrap it in a `TraceCollapsible` to show detail on expand:
 
 ## Composition
 
-A trace line:
-
 ```text
 Trace
-└── TraceLine
-    ├── TraceIcon
-    ├── TraceTitle
-    ├── TraceDescription
-```
-
-A line that expands:
-
-```text
-Trace
+├── TraceLine
+│   ├── TraceIcon
+│   ├── TraceTitle
+│   └── TraceDescription
 └── TraceCollapsible
     ├── TraceCollapsibleTrigger
     │   └── TraceLine
@@ -81,16 +67,6 @@ Trace
 ```
 
 `TraceLine` is always the line. To make it do something, wrap it in a trigger, link, or button.
-
-## Features
-
-- One line for thoughts, tool calls, sources, plans, and tasks.
-- Lines that expand, link out, or open a modal, slideover, or popover.
-- `running`, `error`, and `pending` states. The title shows the state, with no animation.
-- Nested lines, so a summary expands into steps and a step into its output.
-- `MessageParts` renders AI SDK reasoning, tool, and source parts with these parts.
-- `TraceRun` renders a ViteHub Runtime trace run with these parts.
-- Keyboard and screen reader support from the element around each line.
 
 ## Trace Line
 
@@ -214,7 +190,7 @@ Put adjacent lines in a `Trace`. It also styles any button or link that wraps a 
 
 ## Sources
 
-A collapsible line whose detail is a `Trace` of link lines.
+A collapsible line whose detail is a `Trace` of link lines. [`MessageParts`](/docs/ui/message-parts) renders AI SDK source parts like this.
 
 ::example{name="TraceSourcesExample" height=8}
 ::
@@ -267,38 +243,6 @@ Show AI SDK tool parts. Map the part state to the title and status: "Ran" when o
 - A step with attributes expands into a small Code Block.
 
 Open failed runs by default. Use the `step` slot when a known trace schema needs more than the default name, duration, and attributes.
-
-```vue
-<template>
-  <Trace>
-    <TraceLine>
-      <TraceIcon><UIcon name="i-lucide-search" /></TraceIcon>
-      <TraceTitle>Searched for minimumReleaseAge</TraceTitle>
-    </TraceLine>
-    <TraceCollapsible>
-      <TraceCollapsibleTrigger>
-        <TraceLine>
-          <TraceIcon><UIcon name="i-lucide-terminal" /></TraceIcon>
-          <TraceTitle>Ran node --version</TraceTitle>
-        </TraceLine>
-      </TraceCollapsibleTrigger>
-      <TraceCollapsibleContent>v24.18.0</TraceCollapsibleContent>
-    </TraceCollapsible>
-  </Trace>
-</template>
-```
-
-```text
-Trace
-├── TraceLine
-│   ├── TraceIcon
-│   ├── TraceTitle
-│   └── TraceDescription
-└── TraceCollapsible
-    ├── TraceCollapsibleTrigger
-    │   └── TraceLine
-    └── TraceCollapsibleContent
-```
 
 ```vue
 <script setup lang="ts">
@@ -442,8 +386,4 @@ interface TraceStepView {
 
 ## Related
 
-- [Console](/docs/console) shows the activities of a whole Agent Invocation.
-- [Message parts](/docs/ui/message-parts) renders reasoning, tool, and source parts as Trace lines.
-- [Code block](/docs/ui/code-block) shows tool output under a line.
-- [Marker](/docs/ui/marker) shows status between turns.
-- [Code review block](/docs/ui/blocks/code-review) shows a trace next to a diff.
+See [Console](/docs/console) (full Invocation activities), [Message parts](/docs/ui/message-parts), [Code block](/docs/ui/code-block), [Marker](/docs/ui/marker), and [Code review block](/docs/ui/blocks/code-review).

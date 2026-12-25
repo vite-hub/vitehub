@@ -83,7 +83,7 @@ describe("openPluginHookTurn", () => {
 
   it("does not run SessionStart for a session that the provider resumed", async () => {
     const { hooks, run } = fakeHooks()
-    await expect(openPluginHookTurn(hooks, { cwd: "/w", newSession: true, sessionId: crypto.randomUUID() }).submit("Hi.", { resumed: true })).resolves.toEqual([])
+    await expect(openPluginHookTurn(hooks, { cwd: "/w", newSession: true, sessionId: crypto.randomUUID() }).submit("Hi.", true)).resolves.toEqual([])
     expect(events(run)).toEqual(["UserPromptSubmit"])
   })
 

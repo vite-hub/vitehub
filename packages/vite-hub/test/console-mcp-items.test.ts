@@ -19,7 +19,9 @@ it("requests templates only after the resource list that shares its OAuth grant,
   let finishResources!: (page: Page) => void
   const resources = new Promise<Page>(resolve => { finishResources = resolve })
   request.mockReturnValueOnce(resources).mockResolvedValue({ connection: oauth, items: [] })
-  mount(McpClient, { props: { client, connection: oauth.id, view: "resources" } })
+  const server = { name: "Library", capabilities: { completions: false, logging: false, prompts: false, resources: true, tools: false } }
+  const resourcesClient = consoleMcpAdapter({ connections: [{ ...oauth, server }], servers: [] }, vi.fn(), vi.fn())
+  mount(McpClient, { props: { client: resourcesClient, connection: oauth.id, view: "resources" } })
   await vi.waitFor(() => expect(request).toHaveBeenCalledOnce())
   await flushPromises()
   expect(request.mock.calls.map(([, input]) => input)).toEqual([{ id: "mcp_test", kind: "resources" }])

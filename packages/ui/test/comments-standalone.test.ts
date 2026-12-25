@@ -2,18 +2,18 @@
 
 import { createCommentsClient, type CommentUser } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, shallowRef } from "vue";
 import { CommentThread } from "../src/components/comment-thread.ts";
 import { ViteHubButton, ViteHubDropdownMenu, ViteHubModal } from "../src/standalone/parts.ts";
-import { useComments, type CommentsState } from "../src/headless/comments.ts";
+import { type useComments } from "../src/headless/comments.ts";
 import { mentionPlugin, splitMentions } from "../src/internal/comment-mentions.ts";
 import { Markdown } from "../src/standalone/markdown.ts";
+import { commentAuthor as ana, makeCommentThread, mountCommentsState } from "./support/comments.ts";
+import { mountTest } from "./support/dom.ts";
 
-const ana: CommentUser = { id: "ana", name: "Ana Ruiz" };
 const sofia: CommentUser = { id: "sofia", name: "Sofía Benítez" };
-const pricing = { id: "/pricing", kind: "page" };
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -39,7 +39,7 @@ describe("the standalone Markdown", () => {
       props: { label: { default: "", type: String }, user: { default: "", type: String } },
       setup: props => () => h("span", { "data-slot": "comment-mention", "data-user": props.user }, `@${props.label}`),
     });
-    const wrapper = mount(Markdown, {
+    const wrapper = mountTest(Markdown, {
       props: {
         components: { "comment-mention": Chip },
         plugins: [mentionPlugin([{ id: "sofia", name: "Sofía Benítez" }])],
@@ -59,17 +59,14 @@ it("navigates More actions in a shadow root and confirms deletion there", async 
   const shadow = document.body.appendChild(document.createElement("div")).attachShadow({ mode: "open" });
   const onSelect = vi.fn();
   const onDeleteThread = vi.fn();
-  const wrapper = mount(CommentThread, {
+  const wrapper = mountTest(CommentThread, {
     attachTo: shadow.appendChild(document.createElement("div")),
     global: { stubs: { Markdown, ViteHubButton, ViteHubDropdownMenu, ViteHubModal } },
     props: {
       menu: [{ label: "Open in app", onSelect }],
       onCopyLink: vi.fn(),
       onDeleteThread,
-      thread: {
-        anchor: { kind: "page" }, author: ana, createdAt: 1, id: "a", n: 1, scope: "site", status: "open", subject: pricing, updatedAt: 1,
-        messages: [{ attachments: [], author: ana, body: "Hello", createdAt: 1, id: "m", mentions: [], threadId: "a" }],
-      },
+      thread: makeCommentThread(1, { id: "a", createdAt: 1, updatedAt: 1, messages: [{ attachments: [], author: ana, body: "Hello", createdAt: 1, id: "m", mentions: [], threadId: "a" }] }),
       user: ana,
     },
   });
@@ -119,20 +116,12 @@ it("navigates More actions in a shadow root and confirms deletion there", async 
   expect(wrapper.emitted("close")).toBeUndefined();
   expect(dialog.open).toBe(false);
   expect(shadow.activeElement).toBe(more.element);
-  wrapper.unmount();
 });
 
 describe("useComments", () => {
   function withState(options: Partial<Parameters<typeof useComments>[0]> = {}) {
-    let state!: CommentsState;
     const client = createCommentsClient({ transport: createMemoryTransport({ threads: [], user: ana, users: [ana] }), user: ana });
-    mount(defineComponent({
-      setup() {
-        state = useComments({ client, subject: pricing, hotkey: false, ...options });
-        return () => h("div");
-      },
-    }));
-    return state;
+    return mountCommentsState(client, () => h("div"), { hotkey: false, ...options }).state();
   }
 
   it("knows the people that the app passes, so their mentions get names", () => {

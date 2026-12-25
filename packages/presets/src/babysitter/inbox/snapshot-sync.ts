@@ -2,7 +2,7 @@ import * as v from 'valibot'
 import { parseEvidence, parsePullRequest, type GitHubReviewThread, type GitHubEvidence, type GitHubDelivery, type GitHubPullRequestRecord } from './types.ts'
 import { createHash } from 'node:crypto'
 import { type Claim, type PullRequestInbox, type Snapshot, type SnapshotPatch } from './store.ts'
-import { repoRef, type GitHubProvider } from '@vite-hub/forge'
+import { NotFoundError, repoRef, type GitHubProvider } from '@vite-hub/forge'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
 
@@ -145,10 +145,16 @@ export async function reconcileOneSnapshot(inbox: PullRequestInbox, read: ReadGi
   await probeSnapshot(inbox, read, s, now, readThreads, activityAuthors, signal)
 }
 
-async function probeSnapshot(inbox: PullRequestInbox, read: ReadGitHubSnapshot, s: Snapshot, now: number, readThreads?: ReadThreads, activityAuthors: readonly string[] = [], signal?: AbortSignal): Promise<void> {
+async function probeSnapshot(inbox: PullRequestInbox, read: ReadGitHubSnapshot, s: Snapshot, now: number, readThreads?: ReadThreads, activityAuthors: readonly string[] = [], signal?: AbortSignal, leftOpenList = false): Promise<void> {
   signal?.throwIfAborted()
   await inbox.setMeta(`snapshot-probe:${s.repository}:${s.number}`, now + 15 * 60_000, signal)
-  const snapshot = await readSnapshot(read, s.repository, s.number, readThreads, activityAuthors, signal)
+  let snapshot: Awaited<ReturnType<typeof readSnapshot>>
+  try {
+    snapshot = await readSnapshot(read, s.repository, s.number, readThreads, activityAuthors, signal)
+  } catch (error) {
+    if (!leftOpenList || !s.pr || !(error instanceof NotFoundError)) throw error
+    snapshot = { pr: { ...s.pr, state: 'closed' } }
+  }
   signal?.throwIfAborted()
   if (snapshot.threads) await inbox.refreshThreads(s, snapshot.threads, signal)
   const ingest = async (event: string, payload: GitHubDelivery) => {
@@ -176,9 +182,10 @@ async function probeSnapshot(inbox: PullRequestInbox, read: ReadGitHubSnapshot, 
   }
 }
 
-const OPEN_PULL_REQUESTS = `query BabysitterOpenPullRequests($owner:String!,$name:String!,$after:String) {
+const openPullRequestsQuery = (issues: boolean) => `query BabysitterOpenPullRequests($owner:String!,$name:String!,$after:String) {
   repository(owner:$owner,name:$name) { pullRequests(states:OPEN,first:50,after:$after) {
     nodes { number title isDraft headRefOid headRefName baseRefName baseRefOid mergeable updatedAt url authorAssociation totalCommentsCount
+      ${issues ? 'closingIssuesReferences(first:1) { totalCount }' : ''}
       author { login __typename } headRepository { nameWithOwner } labels(first:100) { nodes { name } }
       commits(last:1) { nodes { commit { statusCheckRollup { state contexts(first:100) {
         nodes { __typename ... on CheckRun { databaseId status conclusion } ... on StatusContext { context state } }
@@ -193,6 +200,7 @@ const openPullRequestSchema = v.object({
   headRefOid: v.string(), headRefName: v.string(), baseRefName: v.string(), baseRefOid: v.nullish(v.string()),
   mergeable: v.nullish(v.string()), updatedAt: v.string(), url: v.string(), authorAssociation: v.nullish(v.string()), totalCommentsCount: v.nullish(v.number()),
   author: v.nullish(v.object({ login: v.string(), __typename: v.optional(v.string()) })), headRepository: v.nullish(v.object({ nameWithOwner: v.string() })),
+  closingIssuesReferences: v.optional(v.object({ totalCount: v.number() })),
   labels: v.object({ nodes: v.array(v.object({ name: v.string() })) }),
   commits: v.object({ nodes: v.array(v.object({ commit: v.object({ statusCheckRollup: v.nullish(v.object({ state: v.nullish(v.string()), contexts: nodes })) }) })) }),
   latestReviews: nodes, reviewThreads: nodes,
@@ -206,6 +214,7 @@ interface OpenPullRequestConnection { nodes: unknown[]; pageInfo?: { hasNextPage
 export interface OpenPullRequest {
   number: number; title?: string | null; isDraft: boolean; headRefOid: string; headRefName: string; baseRefName: string; baseRefOid?: string | null
   mergeable?: string | null; updatedAt: string; url: string; authorAssociation?: string | null; totalCommentsCount?: number | null
+  closingIssuesReferences?: { totalCount: number }
   author?: { login: string; __typename?: string } | null; headRepository?: { nameWithOwner: string } | null; labels: { nodes: Array<{ name: string }> }
   commits: { nodes: Array<{ commit: { statusCheckRollup?: { state?: string | null; contexts: OpenPullRequestConnection } | null } }> }
   latestReviews: OpenPullRequestConnection; reviewThreads: OpenPullRequestConnection
@@ -287,7 +296,7 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
     let after: string | null = null
     do {
       signal?.throwIfAborted()
-      const raw = await graphql(repository)(OPEN_PULL_REQUESTS, { owner, name, after })
+      const raw = await graphql(repository)(openPullRequestsQuery(Boolean(inbox.issuePriorityOwner)), { owner, name, after })
       signal?.throwIfAborted()
       const response = v.parse(envelope, raw)
       if (response.errors?.length) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_QUERY_FAILED({ query: 'open pull request', errors: response.errors.map(error => error.message).join('; ') })
@@ -297,6 +306,14 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
       if (after !== null && (!after || cursors.has(after))) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_CURSOR_INVALID({ kind: 'open pull request' })
       if (after) cursors.add(after)
     } while (after)
+    if (inbox.issuePriorityOwner) {
+      const ranks: Record<number, number> = {}
+      for (const pr of open.values()) {
+        if (pr.closingIssuesReferences?.totalCount)
+          ranks[pr.number] = pr.author && pr.author.login.toLowerCase() !== inbox.issuePriorityOwner ? 2 : 1
+      }
+      await inbox.setMeta(`issue-priority:${repository}`, ranks, signal)
+    }
     const mark = async (number: number, fingerprint: string, settled: boolean) => {
       signal?.throwIfAborted()
       if (await inbox.meta(`change-fingerprint:${repository}:${number}`) === fingerprint) return
@@ -364,7 +381,7 @@ export async function probeChangedSnapshots(inbox: PullRequestInbox, read: ReadG
   await runBounded(selected, probeConcurrency, async ({ key, repository, number, pending, snapshot }) => {
     await inbox.setMeta(key, { ...pending, retryAt: now + 2 * 60_000 } satisfies PendingChange, signal)
     probed++
-    await probeSnapshot(inbox, read, snapshot, now, readThreads, activityAuthors, signal)
+    await probeSnapshot(inbox, read, snapshot, now, readThreads, activityAuthors, signal, pending.fingerprint === 'closed')
     signal?.throwIfAborted()
     await inbox.setMeta(`change-fingerprint:${repository}:${number}`, pending.fingerprint, signal)
     signal?.throwIfAborted()

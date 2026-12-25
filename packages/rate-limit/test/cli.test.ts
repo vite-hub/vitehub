@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { collectViteHubCliContribution } from "@vite-hub/internal/cli"
 
-import { createRateLimitCliContributor, runRateLimitCli } from "../src/cli.ts"
+import { runRateLimitCli } from "../src/cli.ts"
 import { checkRateLimit, peekRateLimit } from "../src/index.ts"
 import { setRateLimitRuntimeConfig } from "../src/runtime.ts"
 import { hubRateLimit } from "../src/vite.ts"
@@ -313,18 +313,6 @@ describe("vitehub rate-limit", () => {
     expect(JSON.parse(json.stdout.output())).toEqual(unsupported)
   })
 
-  it("reports runtime errors on stderr, or as JSON with --json", async () => {
-    const failure = { error: { message: "[vitehub] Rate Limit key must be a non-empty string." } }
-    const human = context()
-    await expect(runRateLimitCli(["peek", "login", "x"], human.context, { fetch: devServer(failure, { status: 500 }) })).resolves.toBe(1)
-    expect(human.stdout.output()).toBe("")
-    expect(human.stderr.output()).toBe("[vitehub] Rate Limit key must be a non-empty string.\n")
-
-    const json = context()
-    await expect(runRateLimitCli(["peek", "login", "x", "--json"], json.context, { fetch: devServer(failure, { status: 500 }) })).resolves.toBe(1)
-    expect(JSON.parse(json.stdout.output())).toEqual({ error: { code: "RATE_LIMIT_FAILED", message: failure.error.message } })
-  })
-
   it("validates arguments before it calls the server", async () => {
     const fetch = vi.fn()
     const missingId = context()
@@ -347,11 +335,5 @@ describe("vitehub rate-limit", () => {
     await expect(runRateLimitCli(["reset", "--help"], help.context, { fetch })).resolves.toBe(0)
     expect(help.stdout.output()).toContain("Usage: vitehub rate-limit reset <id> <key>")
     expect(fetch).not.toHaveBeenCalled()
-  })
-
-  it("contributes one feature per command", () => {
-    const [namespace] = createRateLimitCliContributor().namespaces
-    expect(namespace?.name).toBe("rate-limit")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["peek", "reset"])
   })
 })

@@ -109,7 +109,7 @@ This server       web-1:48213:3f9c1a7e (holder)
 State: {"cursor":5}
 ```
 
-The Daemon writes `heartbeatAt` every 10 seconds. If it writes none for 30 seconds, the status is `stopped`. Add `--json` to get the same data as JSON, in `output`.
+The Daemon writes `heartbeatAt` every 10 seconds and reports `stopped` after 30 seconds without one. Add `--json` to print the record in `output`. See [Inspect from the CLI](/docs/daemon/server-api#inspect-from-the-cli).
 
 ::
 
@@ -141,24 +141,6 @@ To see a failure, add `throw new Error('lost the stream')` before the loop and s
 
 ## What happens when you deploy
 
-Keep the Daemon file when you change hosts that support Daemons:
+Keep the same Daemon file across supported hosts: Node or Docker (add a Default Database for multi-server failover and set Docker `stop_grace_period: 30s`), Cloudflare (runs in a Durable Object; deploys stop without `onStop()`), and Vercel (production-only Daemon containers; add a remote Database and run `vitehub prepare`). Builds on Netlify and Deno fail with `DAEMON_HOST_UNSUPPORTED`.
 
-- **Node or Docker**: the server process runs the Daemon. A deploy or SIGTERM stops it. The next server starts it and reads the saved state. Docker waits 10 seconds by default before it kills a container, and a Daemon can use 25 seconds to stop. Set `stop_grace_period: 30s` in Compose, or run `docker stop -t 30`.
-- **With several servers**: add a Default Database, so one server runs the Daemon and another takes over in about 30 seconds. Without a Database, run one server.
-- **Cloudflare**: one Durable Object runs the Daemon, and an alarm starts it again after a deploy. A deploy stops it without `onStop()`, so write the cursor to `state` as the work goes.
-- **Vercel**: a Vercel Daemon container runs each Daemon on production deployments. Add a Database, run `vitehub prepare`, and commit `vercel.json` and `Dockerfile.vitehub`. Preview deployments run no Daemon. The Hobby plan gives 5 Active CPU hours and 420 GB-hours a month.
-- **Netlify or Deno**: the build fails with `DAEMON_HOST_UNSUPPORTED`, because these hosts have no process that stays on.
-
-[Hosts](/docs/daemon/hosts) has the details for each host.
-
-## Next steps
-
-::card-group
-:::card{title="Server API" icon="i-lucide-code-2" to="/docs/daemon/server-api"}
-See every option, the stop rules, the state limits, and the CLI.
-:::
-
-:::card{title="Hosts" icon="i-lucide-cloud-cog" to="/docs/daemon/hosts"}
-Run Daemons on Node and Docker, and see what the other hosts do.
-:::
-::
+Next, read [Hosts](/docs/daemon/hosts) for per-host setup and [Server API](/docs/daemon/server-api) for every option, stop rule, state limit, and CLI command.

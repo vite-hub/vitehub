@@ -91,6 +91,12 @@ describe("pluginFiles", () => {
 })
 
 describe("pluginArchive and pluginDigest", () => {
+  it("shares one archive across request origins", async () => {
+    const first = pluginArchive(plugin, { origin: "https://one.example.com" })
+    const second = pluginArchive(plugin, { origin: "https://two.example.com" })
+    expect(await first).toBe(await second)
+  })
+
   it("archives exactly the files of the package", async () => {
     const entries = await readArchive(await pluginArchive(plugin))
     expect(entries).toEqual(pluginFiles(plugin))
@@ -106,6 +112,13 @@ describe("pluginArchive and pluginDigest", () => {
 })
 
 describe("servePlugin", () => {
+  it("serves prototype names only when the package includes them", async () => {
+    const path = "/.well-known/agent-plugin/demo/constructor"
+    expect((await servePlugin(get(path), definePlugin({ name: "demo" })))?.status).toBe(404)
+    const packaged = definePlugin({ name: "demo", files: { constructor: "included" } })
+    expect(await (await servePlugin(get(path), packaged))?.text()).toBe("included")
+  })
+
   it("serves index.json with the name, version and digest", async () => {
     const response = await servePlugin(get("/.well-known/agent-plugin/index.json"), plugin)
     expect(response?.status).toBe(200)

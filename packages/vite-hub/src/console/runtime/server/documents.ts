@@ -17,6 +17,8 @@ export { consoleDocumentActionNames, maximumConsoleDocumentRequestBytes }
 export type ConsoleDocumentActionName = (typeof consoleDocumentActionNames)[number]
 
 export interface ConsoleDocumentActionContext {
+  /** The tenant that the editor picked. Without it, actions run in the tenant of the request. */
+  tenant?: string
   user: Record<string, unknown> | null
 }
 
@@ -32,6 +34,8 @@ export type ConsoleDocumentActions = {
   mediaAccess(context: ConsoleDocumentActionContext): ConsoleMediaAccess | Promise<ConsoleMediaAccess>
   /** What the runtime lacks for some editor features, such as an access policy. */
   setup?(context: ConsoleDocumentActionContext): ConsoleDocumentSetup | Promise<ConsoleDocumentSetup>
+  /** The tenants whose content the user may read. */
+  tenants?(context: ConsoleDocumentActionContext): readonly string[] | Promise<readonly string[]>
 } & Record<ConsoleDocumentActionName, ConsoleDocumentAction>
 
 /** Mirrors `ViteHubConsoleMediaAccess`. */
@@ -110,8 +114,9 @@ export async function loadConsoleDocumentActions(section: string): Promise<Conso
 }
 
 /** The owner action context of a checked Console access. */
-export async function consoleDocumentActionContext(access: ConsoleAccess): Promise<ConsoleDocumentActionContext> {
-  return { user: await readConsoleOperationUser(access) ?? null }
+export async function consoleDocumentActionContext(access: ConsoleAccess, tenant?: string): Promise<ConsoleDocumentActionContext> {
+  const user = await readConsoleOperationUser(access) ?? null
+  return tenant === undefined ? { user } : { tenant, user }
 }
 
 /** Runs an owner action and returns its failures with their status, code, and details. */
@@ -131,12 +136,14 @@ export async function runConsoleDocumentAction<T>(action: () => T | Promise<T>):
  * Reads the collections that the signed-in user may read, for the definitions route, and the setup hints of the owner
  * runtime merged over the build-time hints.
  */
-export async function readConsoleDocumentSection(section: string, access: ConsoleAccess, built?: ConsoleDocumentSetup): Promise<{ collections: ConsoleDocumentCollection[], setup?: ConsoleDocumentSetup }> {
+export async function readConsoleDocumentSection(section: string, access: ConsoleAccess, built?: ConsoleDocumentSetup, tenant?: string): Promise<{ collections: ConsoleDocumentCollection[], setup?: ConsoleDocumentSetup, tenants?: readonly string[] }> {
   const actions = await loadConsoleDocumentActions(section)
-  const user = await consoleDocumentActionContext(access)
-  const [collections, runtime] = await Promise.all([
+  const user = await consoleDocumentActionContext(access, tenant)
+  const { setup: readSetup, tenants: readTenants } = actions
+  const [collections, runtime, tenants] = await Promise.all([
     runConsoleDocumentAction(() => actions.collections(user)),
-    actions.setup ? runConsoleDocumentAction(() => actions.setup!(user)) : undefined,
+    readSetup ? runConsoleDocumentAction(() => readSetup.call(actions, user)) : undefined,
+    readTenants ? runConsoleDocumentAction(() => readTenants.call(actions, { user: user.user })) : [],
   ])
   const setup = parseConsoleDocumentSetup({ ...built, ...runtime })
   const full = consoleAccessWrites(access, section)
@@ -147,6 +154,7 @@ export async function readConsoleDocumentSection(section: string, access: Consol
       access: { ...collection.access, write: edit && collection.access.write, publish: false },
     })),
     ...(setup ? { setup } : {}),
+    ...(tenants.length ? { tenants } : {}),
   }
 }
 
@@ -162,7 +170,7 @@ async function consoleDocumentsHandler(event: ConsoleRequestEvent, access: Conso
   if (!isActionName(action)) throw consoleRequestError(400, "A valid document action is required.")
   const actions = await loadConsoleDocumentActions(section)
   const input = await consoleRequestJSON(event, maximumConsoleDocumentRequestBytes)
-  const user = await consoleDocumentActionContext(access)
+  const user = await consoleDocumentActionContext(access, query.get("tenant") ?? undefined)
   return { value: await runConsoleDocumentAction(() => actions[action](input, user)) ?? null }
 }
 

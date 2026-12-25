@@ -1,5 +1,7 @@
 import type { ConsoleOperationAction, ConsoleOperationColumn, ConsoleOperationTone, ConsoleOperationView } from "../definitions"
 import { invariant } from "@vite-hub/internal/invariant"
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
+import { isRecord } from "@vite-hub/internal/object"
 
 import { resolveProjectUrl } from "./project"
 import { requestConsoleOperation } from "./request"
@@ -131,6 +133,15 @@ export function operationActionCall(item: unknown, action: ConsoleOperationActio
   return { input, operation: action.operation }
 }
 
+/** Run the call of an action. With `resume`, call it again with `cursor: next` while the result has `next`. */
+export async function runOperationAction(call: { operation: string, input: Record<string, unknown> }, action: ConsoleOperationAction): Promise<unknown> {
+  let result = await requestConsoleOperation(call.operation, call.input)
+  while (action.resume && isRecord(result) && result.next !== undefined) {
+    result = await requestConsoleOperation(call.operation, { ...call.input, cursor: result.next })
+  }
+  return result
+}
+
 /** The question of an action with `{path}` values from the item. */
 export function operationActionQuestion(item: unknown, action: ConsoleOperationAction): string | undefined {
   return action.confirm?.replaceAll(/\{([^}]+)\}/g, (_match, path: string) => String(operationValue(item, path) ?? ""))
@@ -141,7 +152,7 @@ export function operationActionUrl(result: unknown): string | undefined {
   const value = result !== null && typeof result === "object" ? Reflect.get(result, "url") : undefined
   if (typeof value !== "string" || !URL.canParse(value)) return undefined
   const url = new URL(value)
-  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  const loopback = isLoopbackHostname(url.hostname)
   return url.protocol === "https:" || (url.protocol === "http:" && loopback) ? url.href : undefined
 }
 

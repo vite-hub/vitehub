@@ -1,21 +1,15 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
+import { tempRoot } from "./support/temp-root.ts"
 import { discoverWorkflowDefinitions } from "../src/discovery.ts"
 import { discoverWorkflowDevDefinitions } from "../src/internal/dev-registry.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
-
 async function createRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workflow-dev-discovery-"))
-  roots.push(root)
+  const root = await tempRoot("vitehub-workflow-dev-discovery-", tmpdir())
   return root
 }
 
@@ -62,5 +56,15 @@ describe("Workflow development discovery", () => {
 
     expect(discoverWorkflowDevDefinitions(root)).toEqual([])
     expect(() => discoverWorkflowDefinitions({ rootDir: root })).toThrow('Duplicate agent workflow name "shared"')
+  })
+})
+
+describe("suffix files of a framework", () => {
+  it("leaves a route file that ends in .workflow.ts to its framework", async () => {
+    const root = await createRoot()
+    await writeSource(join(root, "app/routes/runs.workflow.ts"), "export async function action() {\n  return Response.json({ ok: true })\n}\n")
+    await writeSource(join(root, "src/welcome.workflow.ts"))
+
+    expect(discoverWorkflowDefinitions({ rootDir: root }).map(definition => definition.name)).toEqual(["welcome"])
   })
 })

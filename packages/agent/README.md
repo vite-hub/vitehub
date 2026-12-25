@@ -28,13 +28,21 @@ Apps turn Agents on with `vitehub({ agent })`. `@vite-hub/agent/vite` exports `h
 
 Add the AI SDK model provider you pass to `model`.
 
+When Vite bundles Gateways, it keeps all three AI SDK providers by default so an Agent can choose one at runtime. If you know which providers you need, list them in `vitehub({ agent: { models: { providers: ["openai"] } } })`.
+
+- `openai` handles Responses and Chat Completions through the `openai()` preset.
+- `anthropic` handles Messages.
+- `openai-compatible` handles Chat Completions through other gateways.
+
+Use `[]` to omit all three from Gateways. If an Agent requests an excluded provider, the error tells you which name to add before you rebuild. The list does not affect `vite dev`, direct SDK imports, or the ChatGPT model through Connections.
+
 Provider Drivers use [ai-harnesses](https://github.com/onmax/ai-harnesses) for sessions, turns and events. The Agent package bundles this library and the ACP SDK. ViteHub stores the native session cursor in SQLite and reads existing provider sessions on upgrade. If you set Codex launch arguments in `driver.env`, use `VITEHUB_CODEX_LAUNCH_ARGS`.
 
 Install only the provider packages an Agent uses:
 
 ```sh
 pnpm add @openai/codex@0.169.0
-pnpm add @anthropic-ai/claude-agent-sdk@0.3.321
+pnpm add @anthropic-ai/claude-agent-sdk@0.3.326
 ```
 
 ViteHub resolves those project dependencies directly. Production self-hosted Node builds on macOS and Linux copy only the build host's native payload, including the Linux libc variant, so build on the same host type used for deployment. Without `@openai/codex`, the Codex Driver keeps using `codex` from the host `PATH`. For Claude Code, ViteHub uses the binary from the Agent SDK package or the host's `claude` command. Configure credentials on the host or pass a gateway. Codex also accepts a `driver.credentials` resolver.
@@ -436,7 +444,10 @@ Capability `cli` can be a static command tree or an invocation resolver that ret
 A trigger task can use an Agent Definition or a resolver such as
 `agent: () => import('../agents/triage')`. The resolver returns the definition or
 its default-export module. ViteHub resolves it before binding task callbacks and
-stores the resolved Agent name in queued deliveries. Use a lazy import when the
+stores the resolved Agent name in queued deliveries. The name is the `name` of
+the Agent, or the discovered name of an Agent file without `name`. A task whose
+Agent has no name fails with `AGENT_TASK_AGENT_NAME_MISSING` when a delivery
+selects it. Use a lazy import when the
 target Agent lists the Channel. Keep static imports of the owning Agent out of
 the Channel and its helpers. ViteHub reports cycles through local imports at build time.
 
@@ -639,7 +650,6 @@ Built-in persistent `file:` connections use SQLite WAL so queue commits can comp
 
 Queued webhook deliveries in this state survive a restart. A persistent Nitro server resumes them when it starts, without an inbound request. Before resuming the queue, the server fails interrupted inline Invocations in the route's journal, including those from unnamed or undiscovered Agents. A persisted delivery that reruns an Invocation under the same run ID, a live claim, or durable Workflow ownership keeps the Invocation active. Older Invocations without a recorded execution mode are recovered only by their matching inline route. Vercel and Netlify output resumes the queue on the first webhook request and does not recover invocations. With a ViteHub Database, each Node instance then sweeps the journal every 15 seconds while it holds the Lease `agent-recovery:<agent>`, and fails the invocations that no live run claims, such as those of a crashed instance. When a failed invocation is an inline Chat turn in the Agent state of that instance, the sweep runs the message once more, as a process that starts does. `VITEHUB_INSTANCE_ID` names the instance in Leases and journal claims. See [Recover interrupted Invocations](../../docs/content/docs/agents/invocation-storage.md#recover-interrupted-invocations).
 
-A Channel trigger result with `webhook.deliveryId` runs under that ID: an unset `run.runId` defaults to the delivery ID and an unset `run.channelId` to the Channel.
 `defineChannelTrigger({ durableState: true, invoke })` types `context.channelState` as present (`AgentDurableChannelTriggerContext`). The trigger throws `AGENT_R1005` before `invoke` runs when the Channel's State is not bound. The webhook route and the webhook queue bind it. See [Start several Invocations from one webhook](../../docs/content/docs/channels/hooks.md#start-several-invocations-from-one-webhook).
 
 A Channel trigger result with `webhook.deliveryId` runs under that ID: an unset `run.runId` defaults to the delivery ID and an unset `run.channelId` to the Channel. When a webhook route runs the trigger, an unset `webhook.deliveryId` defaults to the SHA-256 (hex) of the raw request body, so an identical retried body is the same delivery. See [Identify a webhook delivery](../../docs/content/docs/agents/triggers.md#identify-a-webhook-delivery).
@@ -796,7 +806,6 @@ export default defineAgent({
 - `driver.requirements` can be a function of the inherited list. Without a parent, it receives `[]`.
 - A child `mcp()` merges `servers`, `integrity`, and `toolOverrides` by server name into the parent's `mcp()` Capability. The child's entry for a server wins as a whole, and options that the child leaves unset, such as `unavailableNotice`, are inherited. Set `inherit: false` to replace the parent's `mcp()` Capability.
 - `workspace.materialize` is the default [`materialize` mode](https://vitehub.dev/docs/workspace/configure) for every Source in `workspace.sources` that does not set its own. Sources that Capabilities contribute keep their own mode.
-Child configuration overrides parent defaults. Channels, Sources, and Skills merge by key, replacing each matching definition as a whole. Hooks merge by name: when both layers define a hook, the parent's hook runs first, then the child's. Static Capabilities merge by `id`: the child replaces a matching Capability and appends new ones. A Capability resolver replaces the inherited list or resolver. Other arrays replace the parent array. A child `driver.launch` replaces the entire inherited launch command or resolver, including `onExit`. If the child omits `launch`, it inherits the parent launch. Changing a Driver kind or store driver replaces that configuration.
 
 `extends` accepts one definition created by `defineAgent()` in the same package instance. It does not discover files in the parent's directory. Build on the parent's instructions with `driver.instructions: { extend }`, or import Markdown with `?raw` and assign a composed string to `driver.instructions`. References such as `@../bot/instructions.md` remain literal text. Share Skills through explicit Sources or a directory link.
 
@@ -1153,4 +1162,8 @@ Enable Queue with Netlify Async Workloads, set `agent.invocations: false` on the
 
 The queue delivers the turn and a delayed expiry check. The journal guards duplicate deliveries. Enable `stepLog` to continue supported model turns after an interruption. Agents with a local store run inline.
 
-Set the same `VITEHUB_SECRET` on all queue producers and consumers before enabling queued Agent turns on Netlify or Vercel. Keep that key available until outstanding deliveries finish. New turns seal the input, attachments, request URL, runtime configuration and claim token together. Routing IDs and expiry metadata stay visible. Consumers can still read plaintext turns sent before the upgrade. Sealing increases message size, so allow room under the provider limit.
+Set the same `VITEHUB_SECRET` on all queue producers and consumers before enabling queued Agent turns on Netlify or Vercel. Keep that key available until outstanding deliveries finish. New turns seal the input, attachments, request URL, runtime configuration and claim token together. Routing IDs and expiry metadata stay visible. Drain plaintext deliveries before upgrading. Workers reject unsealed messages, including expiry checks. Sealing increases message size, so allow room under the provider limit.
+
+### Inspect a replay
+
+Run `vitehub agent invocations get <id>` or open the Session details in Console. Events under `agent.replay.*` identify resumed turns, reused model replies, tool repairs, tool results, safe retries and blocked calls. A missing or incomplete log can stop recovery. The journal stores these events without inputs or outputs. Observation limits and redaction also apply to replay history.

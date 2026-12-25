@@ -37,7 +37,7 @@ const source = [
 
 function find(nodes: ComarkNode[], tag: string): Extract<ComarkNode, unknown[]> | undefined {
   for (const node of nodes) {
-    if (typeof node === "string") continue
+    if (typeof node === "string" || node[0] === null) continue
     if (node[0] === tag) return node
     const found = find(node.slice(2) as ComarkNode[], tag)
     if (found) return found
@@ -161,16 +161,6 @@ describe("docs search sections", () => {
 })
 
 describe("comark-ui blocks", () => {
-  function find(nodes: ComarkNode[], tag: string): Extract<ComarkNode, unknown[]> | undefined {
-    for (const node of nodes) {
-      if (typeof node === "string" || node[0] === null) continue
-      if (node[0] === tag) return node
-      const found = find(node.slice(2) as ComarkNode[], tag)
-      if (found) return found
-    }
-    return undefined
-  }
-
   it("turns a GitHub alert into comark-ui's callout", async () => {
     const { nodes } = await parse("> [!WARNING]\n> Rotate the key first.\n")
 

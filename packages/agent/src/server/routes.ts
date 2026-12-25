@@ -9,7 +9,8 @@ import { agentRecoverySweepGraceMs, reportAgentRecoveryFailure, startAgentRecove
 import { agentWebhookRouteStartedAt } from "../process-host.ts"
 import { isDurableAgentState } from "../internal/state-lock.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
-import { createExecutionContext, isRuntimeDiagnostic } from "@vite-hub/runtime"
+import { createExecutionContext, detectHost, isRuntimeDiagnostic } from "@vite-hub/runtime"
+import { createRuntimeWaitUntilController } from "@vite-hub/runtime/internal/context"
 import type { LeaseStore } from "@vite-hub/runtime"
 import { Chat, ThreadImpl } from "chat"
 
@@ -3485,7 +3486,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       return createBadRequest("Agent webhook route requires a webhook id.")
     }
 
-    const waitUntil = await resolveRuntimeWaitUntil(handlerOptions.waitUntil)
+    const hostWaitUntil = await resolveRuntimeWaitUntil(handlerOptions.waitUntil)
+    const pending = !hostWaitUntil && detectHost() === "aws-lambda" ? createRuntimeWaitUntilController() : undefined
+    const waitUntil = hostWaitUntil ?? pending?.waitUntil
     let context = createRuntimeContext(
       request,
       undefined,
@@ -3563,10 +3566,11 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       if (registration.durableState && (!isDurableAgentState(deliveryState.state) || !isDurableAgentState(channelState.state))) {
         return createJsonErrorResponse(503, "This Channel requires durable State. Configure persistent SQLite/libSQL storage or Cloudflare Durable Objects.")
       }
-      await deliveryState.state.connect()
-      const webhookPayload = parseWebhookPayload(rawBody)
-      const messageIdentity = agentChannelDeliveryMessageIdentity(registration.provider, webhookPayload)
-      const payloadFingerprints = await agentChannelDeliveryPayloadFingerprints(webhookPayload)
+      const untracked = isUntrackedChannelWebhook(registration)
+      if (!untracked) await deliveryState.state.connect()
+      const webhookPayload = untracked ? undefined : parseWebhookPayload(rawBody)
+      const messageIdentity = untracked ? undefined : agentChannelDeliveryMessageIdentity(registration.provider, webhookPayload)
+      const payloadFingerprints = untracked ? [] : await agentChannelDeliveryPayloadFingerprints(webhookPayload)
       let channelDeliveryPromise: Promise<AgentChannelDeliveryTracker> | undefined
       const resolveChannelDelivery = async () => {
         channelDeliveryPromise ??= (async () => {
@@ -3575,9 +3579,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             channelId: registration.channelId,
             provider: registration.provider,
             scope: deliveryState.keyPrefix || `channel:${context.agentIdentity?.name || "agent"}:${chatRegistrationOrigin(registration)}`,
-            sourceId: await webhookDeliverySourceId(request, registration.provider, webhookPayload),
+            sourceId: webhookDeliverySourceId(request, registration.provider, webhookPayload),
           }
-          if (isUntrackedChannelWebhook(registration)) return untrackedAgentChannelDelivery(input)
+          if (untracked) return untrackedAgentChannelDelivery(input)
           const delivery = await openAgentChannelDelivery(deliveryState.state, input)
           if (messageIdentity) {
             await bindAgentChannelDeliveryMessage(
@@ -3689,7 +3693,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             if (!hasWebhookQueue(webhookState.state)) {
               return await terminalChannelDeliveryResponse(
                 channelDelivery,
-                createJsonErrorResponse(503, "Persistent webhook concurrency requires a queue-capable Agent state provider."),
+                createJsonErrorResponse(503, "Persistent webhook concurrency requires an Agent State with a webhook queue: SQLite, libSQL, or Postgres."),
               )
             }
             const backendId = await resolveWebhookStateBackendId(webhookState.state)
@@ -4052,7 +4056,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             adapterName!,
             adapter,
             chatOptions,
-            handlerOptions,
+            pending ? { ...handlerOptions, waitUntil } : handlerOptions,
             maximumInvocationDeadline,
             chatDeliveryState,
             resolveChannelDelivery,
@@ -4112,6 +4116,10 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         maximumInvocationDeadline === undefined ? undefined : Math.max(0, maximumInvocationDeadline - Date.now()),
         webhookDeadlineAbort,
       )
+    }).finally(async () => {
+      if (!pending) return
+      await pending.flushWaitUntil().catch(error => reportAgentRecoveryFailure("[vitehub] Background webhook work failed.", error))
+      await webhookQueue.idle()
     })
   }
   handler.declaredPathMatcher = createDeclaredWebhookPathMatcher(agent)

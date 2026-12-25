@@ -90,7 +90,7 @@ You do not need to declare an event in another file or register it. ViteHub decl
 | `auth.event` | `{ type, user? }` |
 | `blob.upload` | `{ store, pathname, size, contentType? }` |
 | `comments.comment` | `{ thread, message }` |
-| `content.publish` | `{ path }` |
+| `content.publish` | `{ path, tenant, collection, id }`, with `tenant` null for the base content |
 | `forms.submit` | `{ form, submission }` |
 
 Built-in events carry IDs and metadata. A listener can use the ID to read the submission, comment or upload. Delivery data stays in the Database until the delivery expires. Keep secrets and personal data out of your own events.

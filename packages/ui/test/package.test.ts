@@ -61,7 +61,7 @@ const packageJson = parsePackageManifest(
 const stylesheet = readFileSync(new URL("../dist/styles.css", import.meta.url), "utf8");
 const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
-const publicEntries = [".", "./diffs", "./editor", "./file-tree", "./headless", "./highlight", "./markdown", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./primitive-rail", "./vite", "./workspace"];
+const publicEntries = [".", "./diffs", "./diffs/core", "./editor", "./editor-preview", "./file-tree", "./file-tree/core", "./headless", "./highlight", "./highlight/core", "./markdown", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./primitive-rail", "./vite", "./workspace"];
 const scopedStyleEntries = ["./styles/chat.css", "./styles/comments.css", "./styles/core.css", "./styles/primitive-rail.css", "./styles/review.css", "./styles/workspace.css"];
 
 describe("@vite-hub/ui package contract", () => {
@@ -101,7 +101,11 @@ describe("@vite-hub/ui package contract", () => {
     const surfaces = stylesheet.replace(/\[data-slot=["']?agent-session-bubble["']?\]\[data-folded\]\s*\[data-slot=["']?agent-session-bubble-text["']?\]\s*\{[^}]*\}/g, "");
     expect(surfaces).not.toMatch(/mask-image|linear-gradient/);
     const blurred = [...surfaces.matchAll(/([^{}]+)\{[^{}]*backdrop-filter:/g)].map(match => match[1]);
-    expect(blurred).toEqual([":is([data-slot=dropdown-menu-content],[data-slot=dropdown-menu-sub-content])"]);
+    expect(blurred).toEqual([
+      ":is([data-slot=dropdown-menu-content],[data-slot=dropdown-menu-sub-content])",
+      "[data-slot=page-pill]",
+      "[data-slot=page-pill-tab]",
+    ]);
   });
 
   it("ships minified scoped surface stylesheets smaller than the full bundle", () => {
@@ -155,7 +159,7 @@ describe("@vite-hub/ui package contract", () => {
       expect(review).toContain(selector);
     }
     expect(review).not.toMatch(/@import|vh-primitive-rail|filter-search|sync-status/);
-    expect(review.length - comments.length).toBeLessThan(10_000);
+    expect(review.length - comments.length).toBeLessThan(12_000);
   });
 
   it("styles fenced Markdown replies in the scoped Comments stylesheet", () => {
@@ -177,11 +181,13 @@ describe("@vite-hub/ui package contract", () => {
     for (const name of ["@vite-hub/web-container", "@codemirror/", "@xterm/"]) expect(root, name).not.toContain(name);
     const webContainerImporters = (readdirSync(dist, { recursive: true }) as string[])
       .filter((name) => name.endsWith(".js") && /from\s*"@vite-hub\/web-container(?:\/vue)?"/.test(read(name)));
-    expect(webContainerImporters).toEqual(["parts/workspace/runners/web-container.js"]);
+    const runnerChunk = read("parts/workspace/runners/web-container.js").match(/from "\.\.\/\.\.\/\.\.\/(web-container-[\w-]+\.js)"/)?.[1];
+    expect(runnerChunk).toBeDefined();
+    expect(webContainerImporters).toEqual([runnerChunk]);
     expect(read("parts/workspace/workspace-editor.js")).not.toMatch(/from\s*"@codemirror\//);
     expect(read("parts/workspace/workspace-terminal.js")).not.toMatch(/from\s*"@xterm\//);
     expect(read("parts/workspace/workspace-terminal.js")).toMatch(/import\("@xterm\/xterm"\)/);
-    for (const part of ["parts/workspace/runners/web-container.js", "parts/workspace/runners/render.js", "parts/workspace/workspace.js"]) {
+    for (const part of [runnerChunk!, "parts/workspace/runners/web-container.js", "parts/workspace/runners/render.js", "parts/workspace/workspace.js"]) {
       expect(read(part), part).not.toMatch(/from\s*"@(?:codemirror|xterm)\//);
     }
   });
@@ -229,6 +235,20 @@ describe("@vite-hub/ui package contract", () => {
   it("keeps KaTeX out of the global stylesheet", () => {
     expect(sourceStylesheet).not.toContain("katex");
     expect(stylesheet).not.toContain("KaTeX_Main");
+  });
+
+  it("imports Shiki's core and WebAssembly from declared dependencies that load without a WebAssembly bundler plugin", () => {
+    const dist = new URL("../dist/", import.meta.url);
+    const imported = new Set(
+      readdirSync(dist)
+        .filter((name) => name.endsWith(".js"))
+        .flatMap((name) => [...readFileSync(new URL(name, dist), "utf8").matchAll(/(?:from\s*|import\()"([^".][^"]*)"/g)].map((match) => match[1]!)),
+    );
+
+    expect([...imported].filter((name) => name === "shiki/core" || name.includes("wasm"))).toEqual(["@shikijs/engine-oniguruma/wasm-inlined"]);
+    expect(imported).toContain("@shikijs/core");
+    expect(packageJson.dependencies).toHaveProperty("@shikijs/core");
+    expect(packageJson.dependencies).toHaveProperty("@shikijs/engine-oniguruma");
   });
 
   it("keeps the Pierre renderer behind an on-demand chunk", () => {

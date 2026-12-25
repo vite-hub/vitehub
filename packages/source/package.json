@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/source",
-  "version": "0.15.0",
+  "version": "0.17.1",
   "description": "Typed source retrieval primitives for ViteHub.",
   "keywords": [
     "content",
@@ -52,6 +52,11 @@
       "types": "./dist/internal/files.d.ts",
       "import": "./dist/internal/files.js",
       "default": "./dist/internal/files.js"
+    },
+    "./internal/ignores": {
+      "types": "./dist/internal/ignores.d.ts",
+      "import": "./dist/internal/ignores.js",
+      "default": "./dist/internal/ignores.js"
     },
     "./internal/registry": {
       "types": "./dist/internal/registry.d.ts",

@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils"
 import { PrimitiveRailLayout } from "@vite-hub/ui/primitive-rail"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest"
 import { defineComponent, h, nextTick, ref } from "vue"
 import { createMemoryHistory, createRouter } from "vue-router"
 import { consoleSidebarLabels, consoleSidebarOpen, setConsoleSidebarOpen } from "../src/console/runtime/client/sidebar"
 import { provideConsoleDashboard, type ConsoleDashboard } from "../src/console/runtime/components/console-dashboard"
 import DashboardSidebar from "../src/console/runtime/components/console-dashboard-sidebar.vue"
 import Sidebar from "../src/console/runtime/components/console-sidebar.vue"
+import { autoUnmount } from "./support/console-harness.ts"
 
 const section = ref(false)
 let dashboard: ConsoleDashboard
@@ -23,9 +24,9 @@ const Shell = defineComponent(() => {
   })
 })
 
-function mountShell() {
+function mountShell(component: Parameters<typeof mount>[0] = Shell) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:path(.*)*", component: { render: () => null } }] })
-  return { router, wrapper: mount(Shell, { attachTo: document.body, global: { plugins: [router] } }) }
+  return { router, wrapper: autoUnmount(mount(component, { attachTo: document.body, global: { plugins: [router] } })) }
 }
 
 async function settle(): Promise<void> {
@@ -53,28 +54,26 @@ afterEach(() => {
 it("keeps the Console sidebar on its icon rail while a page shows its own sidebar", async () => {
   setConsoleSidebarOpen(true)
   const { wrapper } = mountShell()
-  try {
-    expect(consoleSidebarOpen.value).toBe(true)
+  expect(consoleSidebarOpen.value).toBe(true)
 
-    section.value = true
-    await settle()
-    expect(wrapper.get(".vh-rail-layout__sidebar").text()).toBe("user")
-    expect(consoleSidebarOpen.value).toBe(false)
+  section.value = true
+  await settle()
+  expect(wrapper.get(".vh-rail-layout__sidebar").text()).toBe("user")
+  expect(consoleSidebarOpen.value).toBe(false)
 
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true, cancelable: true }))
-    expect(consoleSidebarOpen.value).toBe(true)
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true, cancelable: true }))
-    expect(consoleSidebarOpen.value).toBe(false)
-    expect(localStorage.getItem("vitehub-console:sidebar")).toBe("open")
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true, cancelable: true }))
-    section.value = false
-    await settle()
-    expect(consoleSidebarOpen.value).toBe(true)
-    section.value = true
-    await settle()
-    expect(consoleSidebarOpen.value).toBe(false)
-  }
-  finally { wrapper.unmount() }
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true, cancelable: true }))
+  expect(consoleSidebarOpen.value).toBe(true)
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true, cancelable: true }))
+  expect(consoleSidebarOpen.value).toBe(false)
+  expect(localStorage.getItem("vitehub-console:sidebar")).toBe("open")
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true, cancelable: true }))
+  section.value = false
+  await settle()
+  expect(consoleSidebarOpen.value).toBe(true)
+  section.value = true
+  await settle()
+  expect(consoleSidebarOpen.value).toBe(false)
+  wrapper.unmount()
   expect(consoleSidebarOpen.value).toBe(true)
 })
 
@@ -82,21 +81,18 @@ it("shows the labels of the icon rail under the pointer", async () => {
   vi.useFakeTimers()
   section.value = true
   const { wrapper } = mountShell()
-  try {
-    await settle()
-    const surface = wrapper.get(".vitehub-sidebar__surface")
-    await surface.trigger("pointerenter", { pointerType: "mouse" })
-    vi.advanceTimersByTime(250)
-    await nextTick()
-    expect(consoleSidebarLabels.value).toBe(true)
-    expect(consoleSidebarOpen.value).toBe(false)
-    expect(wrapper.get(".vitehub-sidebar").attributes("data-open")).toBeUndefined()
-    expect(surface.attributes("data-open")).toBe("")
+  await settle()
+  const surface = wrapper.get(".vitehub-sidebar__surface")
+  await surface.trigger("pointerenter", { pointerType: "mouse" })
+  vi.advanceTimersByTime(250)
+  await nextTick()
+  expect(consoleSidebarLabels.value).toBe(true)
+  expect(consoleSidebarOpen.value).toBe(false)
+  expect(wrapper.get(".vitehub-sidebar").attributes("data-open")).toBeUndefined()
+  expect(surface.attributes("data-open")).toBe("")
 
-    await surface.trigger("pointerleave", { pointerType: "mouse" })
-    expect(consoleSidebarLabels.value).toBe(false)
-  }
-  finally { wrapper.unmount() }
+  await surface.trigger("pointerleave", { pointerType: "mouse" })
+  expect(consoleSidebarLabels.value).toBe(false)
 })
 
 it("opens the sidebar of the page beside the icon rail on a narrow screen and closes it on a page change", async () => {
@@ -104,77 +100,62 @@ it("opens the sidebar of the page beside the icon rail on a narrow screen and cl
   section.value = true
   setConsoleSidebarOpen(true)
   const { router, wrapper } = mountShell()
-  try {
-    await settle()
-    expect(consoleSidebarOpen.value).toBe(true)
-    const layout = wrapper.get(".vh-rail-layout")
-    expect(layout.attributes("data-drawer")).toBe("")
-    expect(layout.attributes("data-open")).toBeUndefined()
+  await settle()
+  expect(consoleSidebarOpen.value).toBe(true)
+  const layout = wrapper.get(".vh-rail-layout")
+  expect(layout.attributes("data-drawer")).toBe("")
+  expect(layout.attributes("data-open")).toBeUndefined()
 
-    dashboard.toggleSidebar()
-    await settle()
-    expect(layout.attributes("data-open")).toBe("")
-    expect(wrapper.get(".vh-rail-layout__content").attributes("inert")).toBeDefined()
+  dashboard.toggleSidebar()
+  await settle()
+  expect(layout.attributes("data-open")).toBe("")
+  expect(wrapper.get(".vh-rail-layout__content").attributes("inert")).toBeDefined()
 
-    await router.push("/databases/auth/session")
-    await settle()
-    expect(layout.attributes("data-open")).toBeUndefined()
-    expect(dashboard.sidebarOpen.value).toBe(false)
-  }
-  finally { wrapper.unmount() }
+  await router.push("/databases/auth/session")
+  await settle()
+  expect(layout.attributes("data-open")).toBeUndefined()
+  expect(dashboard.sidebarOpen.value).toBe(false)
 })
 
 it("stores the width of a section sidebar only after the person resizes it", async () => {
   const key = "double-rail-test-sidebar-tables"
   localStorage.removeItem(key)
+  onTestFinished(() => { document.documentElement.style.fontSize = "" })
   const Page = defineComponent(() => {
     provideConsoleDashboard("double-rail-test", "rem")
     return () => h(DashboardSidebar, { id: "tables", defaultSize: 13, minSize: 11, maxSize: 26, resizable: true }, () => "user")
   })
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:path(.*)*", component: { render: () => null } }] })
-  const wrapper = mount(Page, { attachTo: document.body, global: { plugins: [router] } })
-  try {
-    await settle()
-    const root = wrapper.get("[data-slot='root']")
-    const handle = wrapper.get("[data-slot='handle']")
-    expect(root.attributes("style")).toContain("--width: 13rem")
-    expect(localStorage.getItem(key) ?? "").not.toContain("size")
+  const { wrapper } = mountShell(Page)
+  await settle()
+  const root = wrapper.get("[data-slot='root']")
+  const handle = wrapper.get("[data-slot='handle']")
+  expect(root.attributes("style")).toContain("--width: 13rem")
+  expect(localStorage.getItem(key) ?? "").not.toContain("size")
 
-    document.documentElement.style.fontSize = "16px"
-    root.element.getBoundingClientRect = () => new DOMRect(0, 0, 208, 600)
-    await handle.trigger("mousedown", { clientX: 208 })
-    document.dispatchEvent(new MouseEvent("mousemove", { clientX: 288 }))
-    document.dispatchEvent(new MouseEvent("mouseup"))
-    await settle()
-    expect(root.attributes("style")).toContain("--width: 18rem")
-    expect(localStorage.getItem(key)).toContain("\"size\":18")
+  document.documentElement.style.fontSize = "16px"
+  root.element.getBoundingClientRect = () => new DOMRect(0, 0, 208, 600)
+  await handle.trigger("mousedown", { clientX: 208 })
+  document.dispatchEvent(new MouseEvent("mousemove", { clientX: 288 }))
+  document.dispatchEvent(new MouseEvent("mouseup"))
+  await settle()
+  expect(root.attributes("style")).toContain("--width: 18rem")
+  expect(localStorage.getItem(key)).toContain("\"size\":18")
 
-    await handle.trigger("dblclick")
-    await settle()
-    expect(root.attributes("style")).toContain("--width: 13rem")
-    expect(localStorage.getItem(key)).not.toContain("size")
-  }
-  finally {
-    wrapper.unmount()
-    document.documentElement.style.fontSize = ""
-  }
+  await handle.trigger("dblclick")
+  await settle()
+  expect(root.attributes("style")).toContain("--width: 13rem")
+  expect(localStorage.getItem(key)).not.toContain("size")
 })
 
 it("keeps a stored width inside the limits of the sidebar that reads it", async () => {
   const key = "double-rail-test-sidebar-tables"
   localStorage.setItem(key, JSON.stringify({ size: 11, collapsed: false }))
+  onTestFinished(() => localStorage.removeItem(key))
   const Page = defineComponent(() => {
     provideConsoleDashboard("double-rail-test", "rem")
     return () => h(DashboardSidebar, { id: "tables", defaultSize: 15, minSize: 12, maxSize: 24, resizable: true }, () => "user")
   })
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:path(.*)*", component: { render: () => null } }] })
-  const wrapper = mount(Page, { attachTo: document.body, global: { plugins: [router] } })
-  try {
-    await settle()
-    expect(wrapper.get("[data-slot='root']").attributes("style")).toContain("--width: 12rem")
-  }
-  finally {
-    wrapper.unmount()
-    localStorage.removeItem(key)
-  }
+  const { wrapper } = mountShell(Page)
+  await settle()
+  expect(wrapper.get("[data-slot='root']").attributes("style")).toContain("--width: 12rem")
 })

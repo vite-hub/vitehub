@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
 import { afterAll, describe, expect, it } from "vitest"
 
@@ -13,10 +13,12 @@ import {
   docsPanelPages,
   docsPanelSidebarGroups,
   docsRailTarget,
+  docsRawSectionLinks,
   docsSectionPanels,
   docsSidebarGroups,
 } from "../src/navigation.ts"
 import { docsPageResponse } from "../src/page.ts"
+import { writeFilesSync } from "./support/temp.ts"
 
 import type { DocsDocument } from "../src/markdown.ts"
 
@@ -37,10 +39,7 @@ const files: Record<string, string> = {
 }
 
 const dir = mkdtempSync(join(tmpdir(), "vh-docs-panel-"))
-for (const [file, source] of Object.entries(files)) {
-  mkdirSync(dirname(join(dir, file)), { recursive: true })
-  writeFileSync(join(dir, file), source)
-}
+writeFilesSync(dir, files)
 afterAll(() => rmSync(dir, { force: true, recursive: true }))
 
 const manifest = await createDocsManifest({ dir, base: "/docs" })
@@ -103,6 +102,19 @@ describe("docs panels", () => {
     expect([inPanel.prev?.path, inPanel.next?.path]).toEqual(["/docs/queue/diagnostics", "/docs/queue/diagnostics/queue_missing_region"])
     const outside = docsPageResponse(manifest, { page: page("/docs/queue/configure"), section: queue }, document)
     expect([outside.prev?.path, outside.next?.path]).toEqual(["/docs/queue", undefined])
+  })
+
+  it("keeps raw Markdown links inside the same panel as the page", () => {
+    const site = "https://docs.example.com"
+    const panel = docsRawSectionLinks(manifest, "/docs/queue/diagnostics/queue_disabled", site)
+    expect(panel).toContain(`[QUEUE_DISABLED](${site}/raw/docs/queue/diagnostics/queue_disabled.md) (this page)`)
+    expect(panel).toContain(`Next: [QUEUE_MISSING_REGION](${site}/raw/docs/queue/diagnostics/queue_missing_region.md)`)
+    expect(panel).not.toContain("/raw/docs/queue/configure.md")
+    const last = docsRawSectionLinks(manifest, "/docs/queue/diagnostics/queue_provider_failed", site)
+    expect(last).toContain(`[Diagnostics](${site}/raw/docs/queue/diagnostics.md)`)
+    expect(last).not.toContain("Next:")
+    const outside = docsRawSectionLinks(manifest, "/docs/queue/configure", site)
+    expect(outside).not.toContain("Next:")
   })
 })
 

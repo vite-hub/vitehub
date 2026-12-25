@@ -8,7 +8,7 @@
  * `HOME`, then the configured `env`, then `PLUGIN_ROOT` and `PLUGIN_DATA`. Later values win. The session refuses an
  * `env` name that is not a portable variable name or that it reserves, such as `HOME` or `PWD`, which fails the start
  * of that process. The MCP transport writes one JSON-RPC message per line to stdin and reads one per line from stdout.
- * Standard error is drained and its end kept for the report when the process exits on its own.
+ * Drain standard error without copying it into reports.
  */
 import type { MCPTransport } from "@ai-sdk/mcp"
 import type { PluginDirectories, PluginRealpath } from "@vite-hub/internal/agent-plugins"
@@ -18,7 +18,6 @@ import { commandTokenForm, resolveContainedPath, resolvePluginRelativePath } fro
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
-import { createBoundedTextAccumulator } from "./bounded-text.ts"
 
 export interface PluginProcessOptions {
   command: string
@@ -70,13 +69,16 @@ export function createPluginStdioTransport(session: SandboxSession, options: Plu
     async start() {
       const { validateJSONRPCMessage } = await import("@ai-sdk/mcp")
       child = await spawnPluginProcess(session, options)
+      if (closing) {
+        await child.kill("KILL")
+        throw pluginDiagnostics.AGENT_PLUGIN_MCP_PROCESS_STOPPED()
+      }
       if (!child.stdin) {
         await child.kill("KILL")
         throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "does not forward stdin" })
       }
       writer = child.stdin.getWriter()
-      const stderr = createBoundedTextAccumulator(4096)
-      const drained = drainText(child.stderr, text => stderr.append(text))
+      const drained = drainText(child.stderr, () => undefined).catch((error: unknown) => transport.onerror?.(toError(error)))
       const process = child
       void readLines(process.stdout, (line) => {
         try {
@@ -89,9 +91,12 @@ export function createPluginStdioTransport(session: SandboxSession, options: Plu
         .then(async () => {
           const { code } = await process.wait()
           await drained
-          if (!closing) exit = `the process exited with status ${code}${stderr.value().trim() ? `: ${stderr.value().trim()}` : ""}`
+          if (!closing) exit = `the process exited with status ${code}`
         })
-        .catch((error: unknown) => transport.onerror?.(toError(error)))
+        .catch((error: unknown) => {
+          void process.kill("KILL").catch(() => undefined)
+          transport.onerror?.(toError(error))
+        })
         .finally(() => transport.onclose?.())
     },
     async send(message) {
@@ -101,8 +106,8 @@ export function createPluginStdioTransport(session: SandboxSession, options: Plu
     async close() {
       if (closing) return
       closing = true
-      await writer?.close().catch(() => undefined)
-      await child?.kill("TERM").catch(() => undefined)
+      void writer?.close().catch(() => undefined)
+      await child?.kill().catch(() => undefined)
     },
   }
   return transport
@@ -111,13 +116,17 @@ export function createPluginStdioTransport(session: SandboxSession, options: Plu
 async function readLines(stream: ReadableStream<Uint8Array>, onLine: (line: string) => void): Promise<void> {
   let buffer = ""
   await drainText(stream, (text) => {
-    buffer += text
-    let newline = buffer.indexOf("\n")
-    while (newline !== -1) {
-      const line = buffer.slice(0, newline).trim()
-      buffer = buffer.slice(newline + 1)
+    let start = 0
+    while (start < text.length) {
+      const newline = text.indexOf("\n", start)
+      const end = newline === -1 ? text.length : newline
+      if (buffer.length + end - start > 16 * 1024 * 1024) throw pluginDiagnostics.AGENT_PLUGIN_MCP_MESSAGE_TOO_LARGE()
+      buffer += text.slice(start, end)
+      if (newline === -1) return
+      const line = buffer.trim()
+      buffer = ""
       if (line) onLine(line)
-      newline = buffer.indexOf("\n")
+      start = newline + 1
     }
   })
   if (buffer.trim()) onLine(buffer.trim())

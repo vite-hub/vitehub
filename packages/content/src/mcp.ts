@@ -3,7 +3,10 @@ import { contentReadDenied, contentReadResponse } from "./read-gate.ts"
 import { siteOrigin } from "./sitemap.ts"
 
 import type { McpServer, McpTool, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
+import { contentRequestRuntime, serveContentTenant } from "./tenant-request.ts"
+
 import type { ContentHandler } from "./index.ts"
+import type { ContentHost } from "./tenant-request.ts"
 import type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
 import type { ContentRoutedPage, ContentSitemapOptions, DefineContentSeoOptions } from "./sitemap.ts"
 
@@ -91,7 +94,7 @@ export interface ContentMcpRuntime extends ContentReadAccess {
   page(path: string, options?: ContentSitemapOptions): Promise<ContentPageMarkdown | null>
 }
 
-const pageCatalogs = new WeakMap<ContentMcpRuntime, (site: string) => Promise<ContentPageSummary[]>>()
+const pageCatalogs = new WeakMap<object, (site: string) => Promise<ContentPageSummary[]>>()
 
 export function registerContentPageCatalog(content: ContentMcpRuntime, catalog: (site: string) => Promise<ContentPageSummary[]>): void {
   pageCatalogs.set(content, catalog)
@@ -139,7 +142,8 @@ function matchingPages(pages: ContentPageSummary[], words: string[]): ContentPag
 }
 
 /** The read-only page MCP server of `defineContent({ seo: { mcp } })` for one site origin. */
-export function contentMcpServer(content: ContentMcpRuntime, site: string): McpServer {
+export function contentMcpServer(host: ContentHost<ContentMcpRuntime>, site: string): McpServer {
+  const content = contentRequestRuntime(host)
   const options = typeof content.seo?.mcp === "object" ? content.seo.mcp : {}
   const name = options.name ?? new URL(site).host
   const listPages: McpTool = {
@@ -147,11 +151,11 @@ export function contentMcpServer(content: ContentMcpRuntime, site: string): McpS
     description: `Finds published pages of ${name} by their title, path, and description, and returns each page's title, path, description, and URL. Use it only for questions about ${name}.
 
 Pass query, a few words such as "rate limit" or an error code, to get the ${contentPageMatchesLimit} best matches first. Without query it lists the pages in site order, ${contentPageListLimit} per call. Pass offset to read the next pages. Then read a page with get-page. When you already know the path or URL of a page, call get-page directly.`,
-    annotations: readOnly,
+    annotations: { title: "List Pages", ...readOnly },
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", maxLength: contentPageQueryCharacters, description: "Words to look for, such as \"rate limit\" or an error code. The best matches come first." },
+        query: { type: "string", maxLength: contentPageQueryCharacters, description: `Words to look for, such as "rate limit" or an error code, in at most ${contentPageQueryCharacters} characters. The best matches come first.` },
         offset: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Pages to skip, for the pages after the first call. Defaults to 0." },
       },
       additionalProperties: false,
@@ -173,7 +177,7 @@ Pass query, a few words such as "rate limit" or an error code, to get the ${cont
     description: `Reads one page as Markdown, with its title, description, and URL.
 
 Use a path from list-pages or from a link, such as /blog/hello, or the full URL of the page.`,
-    annotations: readOnly,
+    annotations: { title: "Get Page", ...readOnly },
     inputSchema: { type: "object", properties: { path: { type: "string", description: "Page path from list-pages, such as /blog/hello" } }, required: ["path"], additionalProperties: false },
     validate: ({ path }) => String(path) === path && path.trim() ? undefined : "path must be a page path from list-pages, such as /blog/hello.",
     handler: async ({ path }) => {
@@ -195,14 +199,17 @@ Use a path from list-pages or from a link, such as /blog/hello, or the full URL 
  * `authorize` with `action: "read"`, as `/api/content/**` does. ViteHub generates this route when
  * `defineContent({ seo: { mcp: true } })`.
  */
-export function defineContentMcpHandler(content: ContentMcpRuntime, options: ContentHandlerOptions = {}): ContentHandler {
+export function defineContentMcpHandler(host: ContentHost<ContentMcpRuntime>, options: ContentHandlerOptions = {}): ContentHandler {
+  const content = contentRequestRuntime(host)
   return {
     async fetch(request) {
-      const mcp = content.seo?.mcp
-      if (mcp === undefined || mcp === false) return new Response("Not Found", { status: 404 })
-      const denied = await contentReadDenied(content, request, options)
-      if (denied) return denied
-      return contentReadResponse(content, await serveMcp(request, contentMcpServer(content, content.seo?.site ? siteOrigin(content.seo.site) : new URL(request.url).origin)))
+      return await serveContentTenant(content, request, async () => {
+        const mcp = content.seo?.mcp
+        if (mcp === undefined || mcp === false) return new Response("Not Found", { status: 404 })
+        const denied = await contentReadDenied(content, request, options)
+        if (denied) return denied
+        return contentReadResponse(content, await serveMcp(request, contentMcpServer(content, content.seo?.site ? siteOrigin(content.seo.site) : new URL(request.url).origin)))
+      })
     },
   }
 }

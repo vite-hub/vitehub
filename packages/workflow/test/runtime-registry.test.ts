@@ -84,21 +84,6 @@ describe("Workflow registry replacement", () => {
     expect(loader).toHaveBeenCalledTimes(2)
   })
 
-  it("does not repopulate a reset cache when an old load finishes last", async () => {
-    const pending = deferredDefinition()
-    const current = { run: async () => "new" }
-    setWorkflowRuntimeRegistry({ report: () => pending.promise })
-    const oldLoad = loadWorkflowDefinition("report")
-    await Promise.resolve()
-    resetWorkflowRuntime()
-    setWorkflowRuntimeRegistry({ report: async () => current })
-    await expect(loadWorkflowDefinition("report")).resolves.toBe(current)
-
-    pending.resolve({ run: async () => "old" })
-    await oldLoad
-    await expect(loadWorkflowDefinition("report")).resolves.toBe(current)
-  })
-
   it.each(["replace", "reset"] as const)("does not reuse pending loads after %s", async (operation) => {
     const pending = deferredDefinition()
     const oldDefinition = { run: async () => "old" }

@@ -6,7 +6,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
-import { defineWorkspace, github } from "@vite-hub/workspace"
+import { defineWorkspace, github, mcpResources } from "@vite-hub/workspace"
 import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { createEmulator } from "emulate"
@@ -19,7 +19,8 @@ import { defineAgent, defineCapability, runAgent } from "../src/index.ts"
 import { getAgentTelemetryConfiguration, setAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 import { createAgentEnvIdentity } from "../src/internal/env-identity.ts"
 import { getLoadedPlugins, loadPlugin } from "../src/internal/plugin-loader.ts"
-import { openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
+import { pluginRemoteFetch } from "../src/internal/plugin-mcp.ts"
+import { ensurePluginData, openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 
 import type { AiSeedConfig } from "@emulators/ai"
@@ -115,6 +116,27 @@ describe("the vendored Agent Plugins fixtures", () => {
 })
 
 describe("filesystem containment", () => {
+  it("isolates link loops in components and Skill paths", async () => {
+    const root = await pluginDirectory({ "skills/one/SKILL.md": skillMarkdown("one") })
+    for (const path of ["mcp.json", "skills/broken", "skills/one/loop"]) {
+      await symlink(basename(path), join(root, path))
+    }
+    const plugin = await load(root)
+    expect(names(plugin)).toEqual(["one"])
+    expect(plugin.reports.map(report => report.path)).toEqual([["skills", "broken"], ["skills", "one"], ["mcp.json"]])
+    await rm(join(root, "plugin.json"))
+    await symlink("plugin.json", join(root, "plugin.json"))
+    await expect(load(root)).rejects.toMatchObject({ code: "AGENT_PLUGIN_MANIFEST_INVALID" })
+  })
+
+  it("keeps both Skill directory aliases and original paths while stopping ancestor cycles", async () => {
+    const root = await pluginDirectory({ "skills/one/SKILL.md": skillMarkdown("one"), "skills/one/references/guide.md": "Guide" })
+    await symlink("references", join(root, "skills/one/assets"))
+    await symlink("..", join(root, "skills/one/references/back"))
+    const plugin = await load(root)
+    expect(plugin.skills[0]!.files.map(file => file.path)).toEqual(["SKILL.md", "assets/guide.md", "references/guide.md"])
+  })
+
   it("rejects the plugin when plugin.json resolves outside the root", async () => {
     const outside = await pluginDirectory({})
     const root = await mkdtemp(join(scratch, "plugin-"))
@@ -153,13 +175,6 @@ describe("filesystem containment", () => {
     ])
   })
 
-  it("reads each file of a Skill once when a link inside the Skill points back at the Skill", async () => {
-    const root = await pluginDirectory({ "skills/inside/SKILL.md": skillMarkdown("inside"), "skills/inside/notes.md": "Notes." })
-    await symlink(".", join(root, "skills/inside/loop"))
-    const plugin = await load(root)
-    expect(plugin.skills).toMatchObject([{ files: [{ path: "SKILL.md" }, { path: "notes.md" }], name: "inside" }])
-  })
-
   it("disables a component whose fixed location has the wrong kind", async () => {
     const plugin = await load(await pluginDirectory({ "mcp.json/keep": "", "skills": "not a directory" }))
     expect(plugin).toMatchObject({ mcp: undefined, skills: [] })
@@ -182,21 +197,55 @@ describe("plugin.json", () => {
 })
 
 describe("plugin sources", () => {
+  it.skipIf(process.platform === "win32")("preserves executable Workspace commands when only the Git mode changes", async () => {
+    const open = async (gitMode: string) => await openPluginSource({
+      agent: "agent",
+      dataDir: scratch,
+      key: "command",
+      source: {
+        kind: "source",
+        source: {
+          getKeys: async () => ["bin/server"],
+          getItem: async key => ({ key, content: "#!/bin/sh\necho ready\n", metadata: { gitMode } }),
+        },
+      },
+    })
+    const plain = await open("100644")
+    const executable = await open("100755")
+    expect(executable.root).not.toBe(plain.root)
+    expect(execFileSync(join(executable.root, "bin/server"), { encoding: "utf8" })).toBe("ready\n")
+  })
+
   it("rejects a remote source that is not pinned when the Agent is defined", () => {
     expect(() => agentPlugins({ plugins: { remote: pluginArchive({ url: `${origin}/plugin.tar.gz` }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
     expect(() => agentPlugins({ plugins: { remote: github({ repo: "acme/plugin", ref: "main" }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
+    expect(() => agentPlugins({ plugins: { remote: mcpResources({ server: { transport: { url: "https://example.com/mcp" } } }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
     expect(() => agentPlugins({ plugins: { remote: { source: github({ repo: "acme/plugin", ref: "0123456789abcdef0123456789abcdef01234567" }) } } })).not.toThrow()
     expect(() => agentPlugins({ plugins: { "../up": example } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_INVALID" }))
   })
 
-  it("loads a pluginArchive() whose integrity matches into root@<digest>", async () => {
+  it("loads a verified archive even when the previous cache has a wrapper directory", async () => {
     const archive = serveArchive(example)
     const dataDir = join(scratch, "archive-good")
+    const previous = join(dataDir, "plugins/agent/plugin", `root@${archive.digest}`, "package")
+    await mkdir(previous, { recursive: true })
+    await writeFile(join(previous, "plugin.json"), await readFile(join(example, "plugin.json")))
     const plugin = await load(pluginArchive(archive), { dataDir })
-    expect(plugin.root).toBe(join(dataDir, "plugins/agent/plugin", `root@${archive.digest}`))
+    expect(plugin.root).toBe(join(dataDir, "plugins/agent/plugin", `root-v2@${archive.digest}`))
     expect(plugin.data).toBe(join(dataDir, "plugins/agent/plugin/data"))
     expect(names(plugin)).toEqual(["migrate-agent-plugin"])
     expect(existsSync(plugin.data)).toBe(false)
+  })
+
+  it("keeps distinct Skill files whose archive paths share the first 100 bytes", async () => {
+    const prefix = "references/" + "a".repeat(110)
+    const directory = await pluginDirectory({
+      "skills/sample/SKILL.md": skillMarkdown("sample"),
+      [`skills/sample/${prefix}-one.md`]: "one",
+      [`skills/sample/${prefix}-two.md`]: "two",
+    })
+    const plugin = await load(pluginArchive(serveArchive(directory)))
+    expect(plugin.skills[0]?.files.map(file => file.path)).toEqual(["SKILL.md", `${prefix}-one.md`, `${prefix}-two.md`])
   })
 
   it("rejects a pluginArchive() whose integrity does not match, or that is not served", async () => {
@@ -211,8 +260,7 @@ describe("plugin sources", () => {
   it("keeps PLUGIN_DATA when the digest of the source changes", async () => {
     const dataDir = join(scratch, "data-survives")
     const first = await load(pluginArchive(serveArchive(await pluginDirectory({ "skills/one/SKILL.md": skillMarkdown("one") }), "/first.tar.gz")), { dataDir })
-    await mkdir(first.data, { recursive: true })
-    await writeFile(join(first.data, "state.json"), "{}")
+    await writeFile(join(await ensurePluginData(first), "state.json"), "{}")
     const second = await load(pluginArchive(serveArchive(await pluginDirectory({ "skills/two/SKILL.md": skillMarkdown("two") }), "/second.tar.gz")), { dataDir })
     expect(names(second)).toEqual(["two"])
     expect(second.root).not.toBe(first.root)
@@ -320,4 +368,23 @@ describe("an Agent run with the emulated model", () => {
     expect(result?.text).toBe("The marker is in the skill.")
     expect(JSON.stringify(await (await fetch(`${emulator.url}/_ai/calls`)).json())).toContain("APC_ALPHA_V1")
   })
+})
+
+it("bounds MCP session termination independently of cancelled discovery", async () => {
+  const url = "https://example.com/mcp"
+  const timeout = new AbortController()
+  const timer = vi.spyOn(AbortSignal, "timeout").mockReturnValue(timeout.signal)
+  try {
+    const send = pluginRemoteFetch(url, {}, async (_input, init) => {
+      expect(init?.signal?.aborted).toBe(false)
+      timeout.abort()
+      expect(init?.signal?.aborted).toBe(true)
+      return new Response(null, { status: 204 })
+    }, AbortSignal.abort())
+    await send(url, { method: "DELETE" })
+    expect(timer).toHaveBeenCalledWith(5000)
+  }
+  finally {
+    timer.mockRestore()
+  }
 })

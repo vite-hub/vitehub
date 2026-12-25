@@ -80,7 +80,7 @@ interface OperationApp {
   env?: Record<string, unknown>
   waitUntil?: (task: Promise<unknown>) => void
   request?: Request
-  overrideLeases?: boolean // an Agent may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, and `content.restore`
+  overrideLeases?: boolean // an Agent may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.revert`, and `content.rebase`
 }
 ```
 
@@ -143,17 +143,9 @@ pnpm vitehub reports list --help
 pnpm vitehub reports list acme --url https://app.example.com --json
 ```
 
-Each input key becomes a flag unless it is in `cli.positional`. These flags belong to every command: `--color`, `--format`, `--full`, `--help`, `--input`, `--json`, `--max-chars`, `--no-input`, `--non-interactive`, `--quiet`, `--read-only`, `--timeout`, `--verbose`, `--version`, and `--yes`. An input key with one of these names, such as `format` or `readOnly`, fails with `INTERNAL_R0020`, unless the operation sets `exclude.cli`.
+Each input key becomes a flag unless it is in `cli.positional`. Reserved flags (`--color`, `--format`, `--full`, `--help`, `--input`, `--json`, `--max-chars`, `--no-input`, `--non-interactive`, `--quiet`, `--read-only`, `--timeout`, `--verbose`, `--version`, `--yes`) cannot be input keys and fail with `INTERNAL_R0020` unless `exclude.cli` is set. Two operations on the same `vitehub <namespace> <command>` fail the build; rename one with `cli.command`.
 
-If `url` is an input flag, `--url` after the command name is the input, and `--url` before the command name names the app. For example, `vitehub --url https://app.example.com pages fetch --url https://example.com` fetches `https://example.com` on the deployed app. If `url` is not an input, `--url` always names the app. See [Run any operation](/docs/cli/inspect#run-any-operation) for `--json`, `--yes`, `--url` and credentials.
-
-Two operations on the same `vitehub <namespace> <command>` fail the build, so rename one with `cli.command`.
-
-A `destructive` operation asks for confirmation, or needs `--yes` in a script. The CLI ignores `--yes` from a coding agent. The CLI applies the schema's defaults and transforms first, and if the server still parses a call as destructive that the CLI treated as a read, it fails with `INTERNAL_R0026`; check the call and pass `--yes`.
-
-::note
-The generated commands call the Console RPC that `vitehub()` installs.
-::
+See [Run any operation](/docs/cli/inspect#run-any-operation) for `--url` (including when `url` is an input key), `--json`, `--yes`, and credentials. The CLI applies schema defaults and transforms first; if the server still parses a call as destructive that the CLI treated as a read, it fails with `INTERNAL_R0026`.
 
 To let an Agent call operations, add the capability:
 
@@ -175,7 +167,7 @@ The Agent acts for its Invoker's Auth user (`auth.user(invoker)`, or the `user` 
 Without `console.authorize`, nothing filters by section, and `include` is the only gate. List only what the Agent may do.
 ::
 
-An Agent reads private Channel conversations only with `operations({ conversations: 'participant' | 'all' })`, as [Who can read a conversation](/docs/channels/conversations#who-can-read-a-conversation) describes. `content.save`, `content.remove`, `content.rename` and `content.restore` refuse `lease: 'override'` from an Agent or MCP client unless the capability sets `overrideLeases: true`, and when a person holds the lease, the error tells the model to wait.
+An Agent reads private Channel conversations only with `operations({ conversations: 'participant' | 'all' })`, as [Who can read a conversation](/docs/channels/conversations#who-can-read-a-conversation) describes. `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.revert` and `content.rebase` refuse `lease: 'override'` from an Agent or MCP client unless the capability sets `overrideLeases: true`, and when a person holds the lease, the error tells the model to wait.
 
 ## Errors
 
@@ -227,7 +219,7 @@ A failed call has `"ok": false` and a `failure` instead of `output`, with `code`
 
 | Package | Operations |
 | --- | --- |
-| `vite-hub` (Console sections) | `agents.list`, `agents.invoke`, `invocations.list`, `invocations.get`, `invocations.cancel`, `invocations.undo`, `invocations.delete`, `invocations.workspace`, `invocations.capabilities`, `invocations.usage`, `databases.browse`, `databases.migrations`, `databases.tables`, `events.deliveries`, `events.replay`, `events.retry`, `definitions.list`, `env.get`, `project.get`, `search.query`, `sections.list`, `status.get`, `documents.action`, `media.action` |
+| `vite-hub` (Console sections) | `agents.list`, `agents.invoke`, `invocations.list`, `invocations.get`, `invocations.cancel`, `invocations.undo`, `invocations.delete`, `invocations.workspace`, `invocations.capabilities`, `invocations.usage`, `databases.browse`, `databases.migrations`, `databases.tables`, `events.deliveries`, `events.replay`, `events.retry`, `definitions.list`, `env.get`, `project.get`, `search.query`, `sections.list`, `status.get`, `traces.list`, `traces.get`, `traces.spans`, `traces.import`, `documents.action`, `media.action` |
 | [Blob](/docs/cli/primitives#read-and-write-blobs) | `blob.list`, `blob.head`, `blob.get`, `blob.put`, `blob.delete`, `blob.media`, `blob.variants` |
 | [Env](/docs/env) (Env section) | `env.inspect` |
 | [KV](/docs/cli/primitives#read-and-write-kv-keys) | `kv.list`, `kv.get`, `kv.has`, `kv.set`, `kv.delete` |
@@ -236,13 +228,9 @@ A failed call has `"ok": false` and a `failure` instead of `output`, with `code`
 | [Rate Limit](/docs/cli/primitives#read-and-reset-rate-limit-counters) | `rate-limit.peek`, `rate-limit.reset` |
 | Task plugin (`tasks` section) | `task.list`, `task.run` |
 | [Queue](/docs/queue) (Queues section) | `queue.list`, `queue.send` |
-| [Content](/docs/content/cli) | `content.collections`, `content.schema`, `content.list`, `content.resolve`, `content.show`, `content.status`, `content.diff`, `content.share`, `content.render`, `content.revisions`, `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.publish`, `content.schedule`, `content.unschedule`, `content.schedules`, `content.sitemap`, `content.previews` |
+| [Content](/docs/content/cli) | `content.collections`, `content.schema`, `content.list`, `content.resolve`, `content.show`, `content.status`, `content.diff`, `content.share`, `content.render`, `content.revisions`, `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.revert`, `content.rebase`, `content.publish`, `content.schedule`, `content.unschedule`, `content.schedules`, `content.sitemap`, `content.previews` |
 | [Workflow](/docs/workflow) (Workflows section) | `workflow.start`, `workflow.start-batch`, `workflow.list`, `workflow.get`, `workflow.send-event`, `workflow.pause`, `workflow.resume`, `workflow.restart`, `workflow.cancel`, `workflow.runs-clear` (development only) |
 | [Schedule](/docs/schedule) (Schedules section) | `schedule.runs`, `schedule.attempts`, `schedule.run`, `schedule.list`, `schedule.start`, `schedule.cancel` |
 | [Workspace](/docs/workspace) (Workspaces section) | `workspace.history`, `workspace.refs`, `workspace.show` |
 
-`blob.put`, `blob.delete`, `kv.set` and `kv.delete` write, so a read-only role needs `'blob:read'` or `'kv:read'`. `databases.browse`, `databases.migrations` and `databases.tables` run as `vitehub database rows`, `migrations` and `tables`, and the Workspace operations, which read kept history, as `vitehub workspace history`, `refs` and `get`. `content.render` has no CLI command, because it returns page HTML for agents. An app without `server/content.ts` has no Content operations.
-
-The task operations exist only when the app has tasks, and `task.run` is `destructive`, so the CLI asks first, or takes `--yes` in a script, and Agents need approval. The Console shows no `tasks` section, but `authorize` can grant it by name. Queue has no peek, because the provider-independent Queue contract cannot read a backlog.
-
-`cache.list`, `cache.get`, and `cache.delete` exist only when the app sets `cache`. They run as `vitehub cache list`, `get`, and `delete`. `cache.delete` is destructive, so a role needs `cache`. `cache:read` lists and reads.
+`content.render` has no CLI command because it returns page HTML for agents, and an app without `server/content.ts` has no Content operations. Queue has no peek because the provider-independent Queue contract cannot read a backlog. Task operations exist only when the app has tasks; the Console shows no `tasks` section, but `authorize` can grant it by name.

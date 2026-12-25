@@ -12,11 +12,6 @@
         <component :is="Component" v-if="Component" :key="`${navigationChanges}:${route.meta.contributedNavigationVersion ?? 0}:${active ?? ''}`" />
         <!-- The same panel and status as the server page, so the first paint does not change shape. -->
         <ConsoleDashboardPanel v-else id="console-opening">
-          <template #header>
-            <ConsoleDashboardNavbar>
-              <template #leading><ConsoleSidebarTrigger /></template>
-            </ConsoleDashboardNavbar>
-          </template>
           <template #body>
             <p role="status" class="vitehub-console-opening">
               <Icon name="i-lucide-loader-circle" class="size-4 motion-safe:animate-spin" aria-hidden="true" />
@@ -37,13 +32,11 @@ import { isConsoleSectionId } from "../sections";
 import ConsoleLoading from "../components/console-loading.vue";
 import ConsoleFrame from "../components/console-frame.vue";
 import ConsoleProjectGate from "../components/console-project-gate.vue";
-import ConsoleSidebarTrigger from "../components/console-sidebar-trigger.vue";
 import Icon from "../components/console-icon.vue";
 import { isConsoleEmbed, tellConsoleEmbedParent } from "./embed";
 import { useConsoleProjects } from "./project-session";
 import { subscribeConsoleNavigation } from "./sections";
 import ConsoleDashboardPanel from "../components/console-dashboard-panel.vue";
-import ConsoleDashboardNavbar from "../components/console-dashboard-navbar.vue";
 
 const props = defineProps<{ sectionsBase: string }>();
 

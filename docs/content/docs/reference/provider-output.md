@@ -71,11 +71,4 @@ Nuxt writes generated Agent files to `<buildDir>/vitehub/agent` (usually `.nuxt/
 | Import `useServerEnv()` from `vite-hub/env`. | Import `.vitehub/env/server.mjs` directly. |
 | Inspect `.vercel/output` to debug a deploy. | Edit `.vercel/output` files as source. |
 
-## Related
-
-- [Cloudflare](/docs/hosts/cloudflare)
-- [Vercel](/docs/hosts/vercel)
-- [Netlify](/docs/hosts/netlify)
-- [Deno](/docs/hosts/deno)
-- [Runtime and host support](/docs/hosts/support-matrix)
-- [Verification](/docs/development/verification)
+See [Cloudflare](/docs/hosts/cloudflare), [Vercel](/docs/hosts/vercel), [Netlify](/docs/hosts/netlify), [Deno](/docs/hosts/deno), [Runtime and host support](/docs/hosts/support-matrix), and [Verification](/docs/development/verification).

@@ -1,28 +1,27 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { createCheckWait, wakeReasons } from '../src/babysitter/wait.ts'
 import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
+import { tempDir } from './support/git.ts'
+import { checkRunEvent, issueCommentEvent, openInbox, openSqlite } from './support/inbox.ts'
 
 const repository = 'example/project'
 const pr = { number: 7, state: 'open', head: { sha: 'a', ref: 'repair' }, base: { ref: 'main' } }
 const wait = { reason: 'Required check is pending', evidenceKey: 'required:pending;feedback:none' }
-async function setup(t: { onTestFinished: (fn: () => void) => void }) {
-  const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository] })
-  t.onTestFinished(() => inbox.close())
+async function setup() {
+  const inbox = openInbox({ repositories: [repository] })
   await inbox.seed(repository, pr)
   return inbox
 }
 async function terminalCheck(inbox: PullRequestInbox, id: string, conclusion = 'success') {
-  return await inbox.ingest(id, 'check_run', { repository: { full_name: repository }, action: 'completed',
-    check_run: { id: 10, name: 'optional', head_sha: 'a', status: 'completed', conclusion, pull_requests: [{ number: 7 }] } })
+  return await inbox.ingest(id, 'check_run', checkRunEvent(repository, {
+    id: 10, name: 'optional', head_sha: 'a', status: 'completed', conclusion, pull_requests: [{ number: 7 }],
+  }))
 }
 
-test('webhook evidence stays durable without model passes until host policy changes', async t => {
-  const inbox = await setup(t)
+test('webhook evidence stays durable without model passes until host policy changes', async () => {
+  const inbox = await setup()
   assert.equal(await inbox.finish((await inbox.claim(1))[0]!, { text: 'waiting', wait }), true)
   assert.deepEqual((await terminalCheck(inbox, 'optional')).queued, [])
   const observed = (await inbox.get(repository, 7))!
@@ -36,22 +35,20 @@ test('webhook evidence stays durable without model passes until host policy chan
   assert.equal((await inbox.claim(1)).length, 1)
 })
 
-test('revision changes fence wait creation and wake even without a new generation', async t => {
-  const inbox = await setup(t)
+test('revision changes fence wait creation and wake even without a new generation', async () => {
+  const inbox = await setup()
   const claim = (await inbox.claim(1))[0]!
-  await inbox.ingest('pending', 'check_run', { repository: { full_name: repository }, action: 'created',
-    check_run: { id: 10, head_sha: 'a', status: 'queued', pull_requests: [{ number: 7 }] } })
+  await inbox.ingest('pending', 'check_run', checkRunEvent(repository, { id: 10, head_sha: 'a', status: 'queued', pull_requests: [{ number: 7 }] }, 'created'))
   assert.equal(await inbox.finish(claim, { text: 'stale', wait }), false)
   assert.equal((await inbox.get(repository, 7))!.lease, null)
   assert.equal(await inbox.finish((await inbox.claim(1))[0]!, { text: 'waiting', wait }), true)
   const observed = (await inbox.get(repository, 7))!
-  await inbox.ingest('progress', 'check_run', { repository: { full_name: repository }, action: 'in_progress',
-    check_run: { id: 10, head_sha: 'a', status: 'in_progress', pull_requests: [{ number: 7 }] } })
+  await inbox.ingest('progress', 'check_run', checkRunEvent(repository, { id: 10, head_sha: 'a', status: 'in_progress', pull_requests: [{ number: 7 }] }, 'in_progress'))
   assert.equal(await inbox.wake(observed, 'changed'), false)
 })
 
-test('new heads clear waits and closed PRs cannot wake', async t => {
-  const inbox = await setup(t)
+test('new heads clear waits and closed PRs cannot wake', async () => {
+  const inbox = await setup()
   await inbox.finish((await inbox.claim(1))[0]!, { text: 'waiting', wait })
   const old = (await inbox.get(repository, 7))!
   await inbox.seed(repository, { ...pr, head: { sha: 'b', ref: 'repair' } })
@@ -65,16 +62,14 @@ test('new heads clear waits and closed PRs cannot wake', async t => {
   assert.equal((await inbox.claim(1)).length, 0)
 })
 
-test('explicit waits survive process restart and duplicate deliveries', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'github-inbox-wait-'))
-  const path = join(dir, 'inbox.sqlite')
+test('explicit waits survive process restart and duplicate deliveries', async () => {
+  const path = join(await tempDir('github-inbox-wait-'), 'inbox.sqlite')
   const first = new PullRequestInbox({ path, repositories: [repository] })
   await first.seed(repository, pr)
   await first.finish((await first.claim(1))[0]!, { text: 'waiting', wait })
   await terminalCheck(first, 'delivery')
   await first.close()
-  const second = new PullRequestInbox({ path, repositories: [repository] })
-  t.onTestFinished(async () => { await second.close(); rmSync(dir, { recursive: true, force: true }) })
+  const second = openInbox({ path, repositories: [repository] })
   assert.equal((await terminalCheck(second, 'delivery')).duplicate, true)
   await second.recoverLeases()
   assert.equal((await second.claim(1)).length, 0)
@@ -82,20 +77,18 @@ test('explicit waits survive process restart and duplicate deliveries', async t 
   assert.equal((await second.claim(1)).length, 1)
 })
 
-test('invalid wait requests cannot release a claim or mix retry semantics', async t => {
-  const inbox = await setup(t)
+test('invalid wait requests cannot release a claim or mix retry semantics', async () => {
+  const inbox = await setup()
   const claim = (await inbox.claim(1))[0]!
   await assert.rejects(async () => inbox.finish(claim, { text: 'bad', wait: { ...wait, reason: '' } }))
   await assert.rejects(async () => inbox.finish(claim, { text: 'bad', wait, retry: true }))
   assert.equal((await inbox.get(repository, 7))!.lease, claim.token)
 })
 
-test('persisted waits are validated by both snapshot readers', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'github-inbox-wait-'))
-  const path = join(dir, 'inbox.sqlite')
-  const inbox = new PullRequestInbox({ path, repositories: [repository] })
-  const db = new DatabaseSync(path)
-  t.onTestFinished(async () => { db.close(); await inbox.close(); rmSync(dir, { recursive: true, force: true }) })
+test('persisted waits are validated by both snapshot readers', async () => {
+  const path = join(await tempDir('github-inbox-wait-'), 'inbox.sqlite')
+  const inbox = openInbox({ path, repositories: [repository] })
+  const db = openSqlite(path)
   await inbox.seed(repository, pr)
   await inbox.finish((await inbox.claim(1))[0]!, { text: 'waiting', wait })
   const snapshot = (await inbox.get(repository, 7))!
@@ -105,12 +98,11 @@ test('persisted waits are validated by both snapshot readers', async t => {
   assert.deepEqual(await inbox.all(), [])
 })
 
-test('host reconciliation wakes new feedback and old owners cannot release replacements', async t => {
-  const inbox = await setup(t)
+test('host reconciliation wakes new feedback and old owners cannot release replacements', async () => {
+  const inbox = await setup()
   const oldClaim = (await inbox.claim(1))[0]!
   await inbox.finish(oldClaim, { text: 'waiting', wait })
-  await inbox.ingest('feedback', 'issue_comment', { repository: { full_name: repository }, action: 'created',
-    issue: { number: 7, pull_request: {} }, comment: { id: 20, body: 'A new repair is needed' } })
+  await inbox.ingest('feedback', 'issue_comment', issueCommentEvent(repository, 7, { id: 20, body: 'A new repair is needed' }))
   assert.equal((await inbox.claim(1)).length, 0)
   const observed = (await inbox.get(repository, 7))!
   assert.equal(await inbox.wake(observed, `feedback:${observed.comments['20']!.body}`), true)
@@ -119,8 +111,8 @@ test('host reconciliation wakes new feedback and old owners cannot release repla
   assert.equal((await inbox.get(repository, 7))!.lease, replacement.token)
 })
 
-test('a PR closed during work stays terminal when stale wait completion releases its lease', async t => {
-  const inbox = await setup(t)
+test('a PR closed during work stays terminal when stale wait completion releases its lease', async () => {
+  const inbox = await setup()
   const claim = (await inbox.claim(1))[0]!
   await inbox.seed(repository, { ...pr, state: 'closed' })
   assert.equal(await inbox.finish(claim, { text: 'stale', wait }), false)
@@ -130,9 +122,8 @@ test('a PR closed during work stays terminal when stale wait completion releases
 })
 
 for (const source of ['seed', 'webhook'] as const) {
-  test(`${source} filter transitions clear waits and admit recovered PRs`, async t => {
-    const inbox = new PullRequestInbox({ path: ':memory:', repositories: [repository], filter: { labels: { deny: ['hold'] } } })
-    t.onTestFinished(() => inbox.close())
+  test(`${source} filter transitions clear waits and admit recovered PRs`, async () => {
+    const inbox = openInbox({ repositories: [repository], filter: { labels: { deny: ['hold'] } } })
     await inbox.seed(repository, pr)
     assert.equal(await inbox.finish((await inbox.claim(1))[0]!, { text: 'waiting', wait }), true)
     const update = async (labels: string[]) => source === 'seed'
@@ -153,19 +144,19 @@ for (const source of ['seed', 'webhook'] as const) {
 }
 
 for (const event of ['feedback', 'failure', 'progress'] as const) {
-  test(`pinned waits retain concurrent ${event} for host evaluation`, async t => {
-    const inbox = await setup(t)
+  test(`pinned waits retain concurrent ${event} for host evaluation`, async () => {
+    const inbox = await setup()
     const claim = (await inbox.claim(1))[0]!
     const policy = { workerAuthors: new Set<string>(), pendingReviewChecks: new Set<string>(), wakeWhenReady: false, noFindingsReviews: [] }
     const declared = { ...createCheckWait(claim.snapshot, policy), headSha: pr.head.sha }
     if (event === 'feedback') {
-      await inbox.ingest('feedback', 'issue_comment', { repository: { full_name: repository }, action: 'created',
-        issue: { number: pr.number, pull_request: {} }, comment: { id: 20, body: 'Please fix this', user: { login: 'reviewer' } } })
+      await inbox.ingest('feedback', 'issue_comment', issueCommentEvent(repository, pr.number, { id: 20, body: 'Please fix this', user: { login: 'reviewer' } }))
     } else {
-      await inbox.ingest(event, 'check_run', { repository: { full_name: repository }, action: event === 'failure' ? 'completed' : 'created',
-        check_run: { id: 10, name: 'test', app: { slug: 'github-actions' }, head_sha: pr.head.sha,
-          status: event === 'failure' ? 'completed' : 'in_progress', conclusion: event === 'failure' ? 'failure' : null,
-          pull_requests: [{ number: pr.number }] } })
+      await inbox.ingest(event, 'check_run', checkRunEvent(repository, {
+        id: 10, name: 'test', app: { slug: 'github-actions' }, head_sha: pr.head.sha,
+        status: event === 'failure' ? 'completed' : 'in_progress', conclusion: event === 'failure' ? 'failure' : null,
+        pull_requests: [{ number: pr.number }],
+      }, event === 'failure' ? 'completed' : 'created'))
     }
     assert.equal(await inbox.finish(claim, { text: 'Waiting', wait: declared }), true)
     const current = (await inbox.get(repository, pr.number))!
@@ -184,8 +175,8 @@ for (const event of ['feedback', 'failure', 'progress'] as const) {
 }
 
 for (const synchronize of [false, true]) {
-  test(`pinned publication chains retain terminal evidence, synchronize=${synchronize}`, async t => {
-    const inbox = await setup(t)
+  test(`pinned publication chains retain terminal evidence, synchronize=${synchronize}`, async () => {
+    const inbox = await setup()
     const claim = (await inbox.claim(1))[0]!
     const heads = ['b'.repeat(40), 'c'.repeat(40)]
     for (const head of heads) {

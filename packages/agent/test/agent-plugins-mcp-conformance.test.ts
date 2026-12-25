@@ -131,7 +131,7 @@ describe("pluginRemoteFetch", () => {
       requests.push({ body: init?.body === undefined ? null : String(init.body), contentType: request.headers.get("content-type"), method: request.method, url: request.url })
       return requests.length === 1 ? new Response(null, { headers: { location: "/next" }, status }) : new Response("ok")
     })
-    return { fetch: pluginRemoteFetch("https://mcp.example.com/mcp", {}, fetch as typeof globalThis.fetch), requests }
+    return { fetch: pluginRemoteFetch("https://mcp.example.com/mcp", {}, fetch as typeof globalThis.fetch, new AbortController().signal), requests }
   }
   const post = { body: "{}", headers: { "content-type": "application/json" }, method: "POST" }
 

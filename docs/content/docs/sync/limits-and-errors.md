@@ -29,7 +29,7 @@ icon: i-lucide-circle-alert
 - **Postgres.** Sync works with SQLite: libSQL, Cloudflare D1, and the local default Database.
 - **Conflicts.** The last write wins for each column, in the order that the server got them. There is no conflict check beyond that.
 - **Text merge.** Two people who edit one text field at the same time do not merge: the last write wins. There are no CRDT text fields.
-- **Transactions in actions.** An action reads and then writes. The two steps are not one transaction, because D1 has no interactive transactions. When another write changes a row that the action read, the server runs the action function again, up to 3 times. Only its writes apply once, so put effects outside them, such as an email, in a [Queue](/docs/queue) job.
+- **Transactions in actions.** D1 has no interactive transactions, so an action reads then writes and retries up to 3 times on conflict; put external side effects in a [Queue](/docs/queue) job. See [Actions](/docs/sync/server-api#actions).
 - **Dropping a column.** Sync needs a primary key. Before dropping a scope column (used by `subsets` or returned by `where`) or a column in a unique index, drop the table's Sync triggers in the same migration. For a scope column, remove it from `where` and `subsets` and delete its row from `vitehub_sync_columns`, as shown for `issues.team_id` below. Separately, remove SQLite schema dependencies before `DROP COLUMN`: for example, drop any standalone index that references the column. If a table constraint still references it, you may need to rebuild the table. Sync adds its triggers again at its next request, and each browser gets every row again.
 
   ```sql
@@ -44,13 +44,13 @@ icon: i-lucide-circle-alert
 - **Queries.** The browser gets every row of its scope or subset. There is no paging or filter beyond `where` and subsets.
 - **Offline files.** Sync keeps rows, not files. Use [Blob](/docs/blob) for files.
 - **An app shell offline.** Sync keeps data. Loading the page itself offline needs a service worker, which Sync does not add.
-- **One connection for all tabs.** Each tab that shows has its own live stream. A table or subset that two tabs show streams in one of them, and the other tab reads its changes from IndexedDB. There is no SharedWorker.
+- **One connection for all tabs.** There is no SharedWorker; each visible tab keeps its own stream and shares duplicate stores through IndexedDB.
 - **Server-side rendering.** On the server, `rows` is empty and `status` is `idle`. The rows show after the page loads in the browser.
 - **Console section.** Use `vitehub sync list` and `vitehub sync changes`.
 
 ## Browser storage
 
-IndexedDB stores rows and queued writes in `vitehub-sync`, with one copy per synced table and subset. If IndexedDB fails to open (such as in some private windows), data stays in memory (`persisted` is `false`) and reloads lose queued writes. Clear local data on sign-out so the next person on the device cannot see it. ViteHub Auth in Nuxt calls `clearSync({ keepWrites: true })` on sign-out, clearing cached rows while keeping queued writes for that account; call `clearSync()` without `keepWrites: true` to drop queued writes too. See [Accounts and sign-out](/docs/sync/vue#accounts-and-sign-out).
+IndexedDB stores rows and queued writes in `vitehub-sync`, with one copy per synced table and subset. If IndexedDB fails to open (such as in some private windows), data stays in memory (`persisted` is `false`) and reloads lose queued writes. Clear local data on sign-out so the next person on the device cannot see it; see [Accounts and sign-out](/docs/sync/vue#accounts-and-sign-out).
 
 When a definition's table schema changes (for example after adding a column), the client drops cached rows for that definition and pulls fresh data while keeping queued writes.
 

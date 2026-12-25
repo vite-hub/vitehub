@@ -16,28 +16,22 @@ icon: i-lucide-paperclip
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them from `vite-hub/ui`:
 
 ```ts
-import { Attachment, AttachmentMedia, AttachmentContent, AttachmentTitle } from "vite-hub/ui";
-```
-
-## Usage
-
-```ts
 import {
   Attachment,
   AttachmentAction,
   AttachmentActions,
   AttachmentContent,
   AttachmentDescription,
+  AttachmentGroup,
   AttachmentMedia,
   AttachmentTitle,
+  AttachmentTrigger,
 } from "vite-hub/ui";
 ```
 
-```vue
-<script setup lang="ts">
-const open = ref(false);
-</script>
+## Usage
 
+```vue
 <template>
   <Attachment>
     <AttachmentMedia>
@@ -59,32 +53,16 @@ const open = ref(false);
 ## Composition
 
 ```text
-Attachment
-├── AttachmentMedia
-├── AttachmentContent
-│   ├── AttachmentTitle
-│   └── AttachmentDescription
-├── AttachmentActions
-│   └── AttachmentAction
-└── AttachmentTrigger
-```
-
-`AttachmentGroup` puts several attachments in a scrolling row:
-
-```text
 AttachmentGroup
-├── Attachment
 └── Attachment
+    ├── AttachmentMedia
+    ├── AttachmentContent
+    │   ├── AttachmentTitle
+    │   └── AttachmentDescription
+    ├── AttachmentActions
+    │   └── AttachmentAction
+    └── AttachmentTrigger
 ```
-
-## Features
-
-- Icon or image media.
-- Five upload states: `idle`, `uploading`, `processing`, `error`, and `done`.
-- Three sizes, and horizontal or vertical orientation.
-- `AttachmentTrigger` makes the whole attachment open a link or dialog. Actions stay clickable.
-- `AttachmentGroup` scrolls horizontally and snaps to each attachment.
-- `AttachmentAction` is a small icon button. It shows an X; its default slot replaces the icon.
 
 ## Image
 
@@ -143,11 +121,7 @@ const open = ref(false);
 
 ### Label icon-only actions
 
-`AttachmentAction` shows only an icon. Its `label` is its accessible name, "Remove" by default. Give each one a `label` that names the action and file.
-
-```vue
-<AttachmentAction label="Remove sales-dashboard.pdf" />
-```
+`AttachmentAction` shows only an icon. Its `label` is its accessible name, `"Remove"` by default. Give each one a `label` that names the action and file, such as `"Remove sales-dashboard.pdf"`.
 
 ### Label the trigger
 
@@ -238,5 +212,4 @@ A row that scrolls horizontally and snaps to each attachment. No props. Renders 
 
 ## Related
 
-- [Attachments](/docs/ui/attachments) validates files and converts them to AI SDK file parts.
-- [Prompt input](/docs/ui/prompt-input) attaches files to a message.
+See [Attachments](/docs/ui/attachments) (validating and converting files) and [Prompt input](/docs/ui/prompt-input).

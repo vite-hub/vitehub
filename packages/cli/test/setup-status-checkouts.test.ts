@@ -2,7 +2,8 @@ import { basename } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-import { createProject, isolateProjectPackages, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
+import { isolateProjectPackages, runSetup } from "./setup-helpers.ts"
+import { viteProject } from "./support/temp.ts"
 
 const lock = JSON.stringify({ version: 1, workspaces: { site: { dir: "content", files: {}, head: "r1", ref: "draft" } } })
 
@@ -16,10 +17,8 @@ const workspacePackage = {
 
 describe("vitehub status with vitehub.lock", () => {
   it("shows the host link and the checkout folders that the Workspace package reads", async () => {
-    const root = await createProject({
-      "package.json": pnpmManifest,
+    const root = await viteProject('{ host: "deno", workspace: { store: "github" } }', {
       "README.md": `<!-- vitehub:stack -->\npnpm dlx vite-hub init . --host deno --features kv --yes\n<!-- /vitehub:stack -->\n`,
-      "vite.config.ts": viteConfig('{ host: "deno", workspace: { store: "github" } }'),
       "vitehub.lock": lock,
       ...workspacePackage,
     })
@@ -47,12 +46,12 @@ describe("vitehub status with vitehub.lock", () => {
   })
 
   it("says so when no installed package can read the lock file, and adds nothing without one", async () => {
-    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{}"), "vitehub.lock": lock })
+    const root = await viteProject("{}", { "vitehub.lock": lock })
     isolateProjectPackages(root)
     expect((await runSetup(["status"], root)).stdout).toContain("vitehub.lock lists checkout folders, but the project does not install vite-hub or @vite-hub/workspace")
     expect((await runSetup<{ checkouts: unknown }>(["status", "--json"], root)).json.checkouts).toEqual({ error: expect.stringContaining("does not install") })
 
-    const plain = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig("{}") })
+    const plain = await viteProject("{}")
     isolateProjectPackages(plain)
     expect((await runSetup(["status"], plain)).stdout).not.toContain("Checkouts")
     expect((await runSetup<Record<string, unknown>>(["status", "--json"], plain)).json).not.toHaveProperty("checkouts")

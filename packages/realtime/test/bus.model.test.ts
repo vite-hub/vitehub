@@ -1,6 +1,7 @@
 import fc from "fast-check"
 import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
+import postgres from "postgres"
 import { describe, expect, it, vi } from "vitest"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as syncProtocol from "y-protocols/sync"
@@ -15,7 +16,7 @@ import { decodeRealtimeBusMessage, encodeRealtimeBusMessage, realtimeBusMessageT
 import { applyRealtimeSyncMessage, encodeSyncStep1, encodeSyncUpdate, realtimeRoomKey } from "../src/internal/server.ts"
 import { decodeRealtimeControlPayload, messageAwareness, messageRealtimeControl } from "../src/protocol.ts"
 import { createRealtimeHandler } from "../src/internal/server.ts"
-import { appendParagraph, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, registryOf, settle } from "./harness.ts"
+import { appendParagraph, awarenessFrame, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, registryOf, settle } from "./harness.ts"
 
 vi.hoisted(() => {
   vi.useFakeTimers()
@@ -128,7 +129,7 @@ function createFakePostgres(scheduler: Pick<fc.Scheduler, "schedule">) {
           },
         }
       },
-      options: {},
+      options: postgres().options,
     },
   )
   return sql
@@ -380,10 +381,7 @@ function sendTo(client: ModelClient, data: Uint8Array) {
 }
 
 function ownAwareness(client: ModelClient): Uint8Array {
-  const encoder = encoding.createEncoder()
-  encoding.writeVarUint(encoder, messageAwareness)
-  encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(client.awareness, [client.doc.clientID]))
-  return encoding.toUint8Array(encoder)
+  return awarenessFrame(client.awareness, client.doc.clientID)
 }
 
 function createModelClient(id: number): ModelClient {

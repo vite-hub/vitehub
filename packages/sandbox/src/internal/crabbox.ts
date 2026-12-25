@@ -26,7 +26,7 @@ import {
 } from "./requirements.ts"
 import { markBuiltInSandboxRuntime } from "./runtime.ts"
 import { createSandboxSession, type RuntimeSession } from "./session.ts"
-import { shellQuote } from "./shell-quote.ts"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
 
 export interface CrabboxOptions {
@@ -646,8 +646,9 @@ async function acquireRemoteState(
   for (const lock of locks) {
     script.push(
       `while ! ln -- ${shellQuote(owner)} ${shellQuote(lock)} 2>/dev/null; do`,
-      `  lock_pid=$(sed -n '1p' ${shellQuote(lock)} 2>/dev/null || true)`,
-      `  lock_token=$(sed -n '2p' ${shellQuote(lock)} 2>/dev/null || true)`,
+      `  lock_owner=$(sed -n '1,2p' ${shellQuote(lock)} 2>/dev/null || true)`,
+      `  lock_pid=$(printf '%s\\n' "$lock_owner" | sed -n '1p')`,
+      `  lock_token=$(printf '%s\\n' "$lock_owner" | sed -n '2p')`,
       `  stale_lock=${shellQuote(`${lock}.stale-`)}"$lock_token"`,
       '  case "$lock_pid" in',
       "    ''|*[!0-9]*)",

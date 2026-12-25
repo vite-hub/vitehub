@@ -13,7 +13,7 @@ import { registerHubEventListener } from "@vite-hub/runtime/internal/hub-events"
 
 import { subscriptionAgent } from "./database.ts"
 import { isRunFailedEvent } from "./define.ts"
-import { webhooksErrors } from "./errors.ts"
+import { jsonStringify, webhooksErrors } from "./errors.ts"
 import { sendToMemberEndpoint, toMemberEndpoint } from "./members.ts"
 import { memberBodyLabel, unsealWebhooksText } from "./sealing.ts"
 import { createDeliveryId, installedWebhooks, memberWebhookPrefix, sealedMemberBody, wake } from "./runtime.ts"
@@ -156,12 +156,7 @@ export async function gateMemberClaim(installed: InstalledWebhooks, claim: Webho
   if (replaced && (typeof decision.url !== "string" || typeof decision.secret !== "string")) return await cancel("the app gave a target without both a URL and a secret")
   let json: string | undefined
   if (decision.body !== undefined) {
-    try {
-      json = JSON.stringify(decision.body)
-    }
-    catch {
-      json = undefined
-    }
+    json = jsonStringify(decision.body)
     if (json === undefined) return await cancel("the app gave a body that is not JSON")
   }
   return { go: true, hosts, ...replaced ? { target: { url: decision.url ?? "", secret: decision.secret ?? "" } } : {}, ...json === undefined ? {} : { body: json } }

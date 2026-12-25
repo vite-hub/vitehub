@@ -20,6 +20,7 @@ This page covers generated output and the Cloudflare Artifacts Store. A Store ke
 | `deleteRef` | No | No | Yes, except `main` and the default branch. | No | No | Yes. It also deletes unshared bytes. |
 | `revisionStats` | No | No | Yes | No | No | Yes |
 | `gitAuthor` | No | No | Yes | Yes | No | No |
+| `partitions` | No | No | No | No | No | Yes. See [partitions](/docs/workspace/stores#open-a-workspace-under-a-partition). |
 
 ## Provider output
 
@@ -52,8 +53,11 @@ The [Blob + Database Store](/docs/workspace/stores#blob-database-store) keeps hi
 | `workspace_history_revisions` | Immutable file manifests, their ref, parent ids, timestamps, messages, metadata, counts, and commit status. On Postgres, `file_index` holds the fields used in queries, separate from opaque file metadata. |
 | `workspace_history_objects` | Digests and sizes registered before upload, including interrupted publications. |
 | `workspace_history_metadata` | Workspace metadata used by Sources and lifecycle operations. |
+| `workspace_history_partitions` | One row per partition, with its parent Workspace namespace and its own namespace. The row stays after the partition is deleted. |
 
 For new Workspace identities, Blob keys for new objects are `_vitehub/workspace-history[/<prefix>]/<sha256(workspace identity)>/sha256/<file digest>-<generation>` (existing Workspace identities keep their existing namespace, such as `vitehub/workspace-history/`, for new writes, and existing digest-only keys stay readable). The digest is the SHA-256 of the full file bytes.
+
+A partition keeps its objects under its Workspace namespace: `_vitehub/workspace-history[/<prefix>]/<sha256(workspace identity)>/partitions/<sha256(partition)>/sha256/<file digest>-<generation>`.
 
 - Identical files at any path share one object within a workspace.
 - Each workspace has its own namespace. There are no cross-workspace reference counts, so deleting one workspace cannot remove another's bytes.

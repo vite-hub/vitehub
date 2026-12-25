@@ -1,21 +1,11 @@
-import { execFile } from 'node:child_process'
-import { chmod, cp, link, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { chmod, cp, link, mkdir, open, readFile, readdir, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
-import { afterEach, expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import { preparePersistentGitHubPullRequestWorkspace } from '../src/github/checkout.ts'
-
-const exec = promisify(execFile)
-const roots: string[] = []
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
-const git = async (cwd: string, ...args: string[]) => (await exec('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args], { cwd })).stdout.trim()
+import { gitAsTest as git, tempDir } from './support/git.ts'
 
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'vitehub-persistent-git-'))
-  roots.push(root)
+  const root = await tempDir('vitehub-persistent-git-')
   const source = join(root, 'source')
   const target = join(root, 'work')
   await mkdir(source)
@@ -58,21 +48,17 @@ it('keeps identical pack files from the previous pass with the host clone mode a
   const skewed = new Date(1_700_000_000_000)
   await utimes(previousPath, skewed, skewed)
   const pinned = await open(previousPath, 'r')
-  try {
-    expect(await prepare()).toEqual({ reused: true, reason: 'warm' })
-    const after = await stat(previousPath)
-    expect(after.ino).toBe(previous.ino)
-    expect(Math.abs(after.mtimeMs - sourceStat.mtimeMs)).toBeLessThanOrEqual(1)
-  }
-  finally {
-    await pinned.close()
-  }
+  onTestFinished(() => pinned.close())
+  expect(await prepare()).toEqual({ reused: true, reason: 'warm' })
+  const after = await stat(previousPath)
+  expect(after.ino).toBe(previous.ino)
+  expect(Math.abs(after.mtimeMs - sourceStat.mtimeMs)).toBeLessThanOrEqual(1)
   for (const rel of ['', 'objects', join('objects', 'pack')]) {
     const dirMode = (await stat(rel ? join(target, '.git', rel) : join(target, '.git'))).mode & 0o777
     expect(dirMode).toBe(0o700)
   }
   await expectFreshPacks(sourcePack, targetPack)
-  await exec('git', ['fsck', '--connectivity-only'], { cwd: target })
+  await git(target, 'fsck', '--connectivity-only')
   expect(await git(target, 'rev-parse', 'HEAD')).toBe(await git(source, 'rev-parse', 'HEAD'))
 })
 
@@ -87,7 +73,7 @@ it('copies again a pack the previous pass changed without changing its size', as
   await prepare()
   expect((await stat(file)).ino).not.toBe(tampered.ino)
   await expectFreshPacks(sourcePack, targetPack)
-  await exec('git', ['fsck', '--connectivity-only'], { cwd: target })
+  await git(target, 'fsck', '--connectivity-only')
 })
 
 it('copies again a pack the previous pass made unreadable', async () => {
@@ -95,7 +81,7 @@ it('copies again a pack the previous pass made unreadable', async () => {
   await chmod(join(targetPack, pack), 0o000)
   expect(await prepare()).toEqual({ reused: true, reason: 'warm' })
   await expectFreshPacks(sourcePack, targetPack)
-  await exec('git', ['fsck', '--connectivity-only'], { cwd: target })
+  await git(target, 'fsck', '--connectivity-only')
 })
 
 it('never moves a symlinked or hard-linked pack, or packs behind a symlinked directory', async () => {
@@ -120,7 +106,7 @@ it('never moves a symlinked or hard-linked pack, or packs behind a symlinked dir
   expect((await readdir(outside)).sort()).toEqual(['hardlinked.pack', 'objects', 'symlinked.pack'])
   expect((await readdir(join(outside, 'objects', 'pack'))).sort()).toEqual((await readdir(sourcePack)).sort())
   expect((await stat(join(outside, 'hardlinked.pack'))).nlink).toBe(1)
-  await exec('git', ['fsck', '--connectivity-only'], { cwd: target })
+  await git(target, 'fsck', '--connectivity-only')
 })
 
 it('drops packs the host clone no longer has', async () => {
@@ -132,5 +118,5 @@ it('drops packs the host clone no longer has', async () => {
   expect(await readdir(sourcePack)).not.toContain(pack)
   await prepare()
   await expectFreshPacks(sourcePack, targetPack)
-  await exec('git', ['fsck', '--connectivity-only'], { cwd: target })
+  await git(target, 'fsck', '--connectivity-only')
 })

@@ -1,6 +1,7 @@
+import { isRecord } from "@vite-hub/internal/object"
 import { canStageHubEvent, emitCommittedHubEvent, emitHubEvent, hasHubEventListeners, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 import { and, asc, desc, eq, is, lt, lte, ne, or, sql } from "drizzle-orm"
-import { bigint, index as pgIndex, pgTable, PgDatabase, text as pgText } from "drizzle-orm/pg-core"
+import { bigint, index as pgIndex, PgAsyncDatabase, pgTable, text as pgText } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import * as v from "valibot"
 
@@ -83,7 +84,7 @@ export const formsPostgresTables: readonly string[] = [
 type FormsSqliteDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
 
 /** A Drizzle Postgres Database, such as `node-postgres`, `postgres-js`, or PGlite. */
-export type FormsPostgresDatabase = PgDatabase<PgQueryResultHKT, AnyRelations>
+export type FormsPostgresDatabase = PgAsyncDatabase<PgQueryResultHKT, AnyRelations>
 
 /** A Drizzle Database of a ViteHub app: SQLite (libSQL, D1) or Postgres. */
 export type FormsDatabase = FormsSqliteDatabase | FormsPostgresDatabase
@@ -146,11 +147,10 @@ function parsePending(row: Row): { phase: FormReservationPhase, revision: string
   catch {
     return legacy
   }
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && Reflect.get(parsed, "~reservation") === 1) {
-    const phase: unknown = Reflect.get(parsed, "phase")
-    const revision: unknown = Reflect.get(parsed, "revision")
+  if (isRecord(parsed) && parsed["~reservation"] === 1) {
+    const { phase, revision } = parsed
     if ((phase === "reserved" || phase === "publishing") && typeof revision === "string" && revision.length > 0) {
-      return { phase, revision, hasPayload: Object.hasOwn(parsed, "data"), data: Reflect.get(parsed, "data") }
+      return { phase, revision, hasPayload: Object.hasOwn(parsed, "data"), data: parsed.data }
     }
   }
   return legacy
@@ -202,7 +202,7 @@ async function writeWithEvent<Row>(db: FormsSqliteDatabase, submission: { id: st
   const options = { database: db, key: submission.id }
   if (canStageHubEvent("forms.submit", db)) {
     const batch: unknown = Reflect.get(db, "batch")
-    if (typeof batch === "function" && !is(db, PgDatabase)) {
+    if (typeof batch === "function" && !is(db, PgAsyncDatabase)) {
       const { statements } = await stageHubEvent("forms.submit", event, { ...options, ifChanged: true })
       // SAFETY: the first result of a SQLite batch contains the rows of the first statement, write(db).
       const [rows] = await Reflect.apply(batch, db, [[write(db), ...statements]]) as [Row[], ...unknown[]]
@@ -225,7 +225,7 @@ async function writeWithEvent<Row>(db: FormsSqliteDatabase, submission: { id: st
  */
 export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDatabase)): FormsStoreWithReservations {
   const connect = typeof database === "function" ? database : () => database
-  const postgres = () => is(connect(), PgDatabase)
+  const postgres = () => is(connect(), PgAsyncDatabase)
   // SAFETY: Both tables have the same columns and the same query builder methods, so one store serves both dialects.
   const table = () => (postgres() ? formSubmissionsPostgres : formSubmissions) as typeof formSubmissions
   // SAFETY: The Database of a dialect runs the builder calls of the table of the same dialect.
@@ -313,21 +313,19 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
           eq(table().data, row.data),
           eq(table().updatedAt, row.updatedAt),
         )
-        if (options.action === "release") {
-          const deleted = await db().delete(table()).where(match).returning({ id: table().id })
-          if (deleted.length > 0) return { resolved: true, action: "release", id }
+        const unresolved = async (): Promise<ResolveFormReservationResult> => {
           const [remaining] = await db().select({ id: table().id }).from(table()).where(and(eq(table().id, id), eq(table().status, "pending"))).limit(1)
           return { resolved: false, reason: remaining ? "revision_mismatch" : "not_found" }
+        }
+        if (options.action === "release") {
+          const deleted = await db().delete(table()).where(match).returning({ id: table().id })
+          return deleted.length > 0 ? { resolved: true, action: "release", id } : unresolved()
         }
         if (!parsed.hasPayload) return { resolved: false, reason: "payload_missing" }
         const now = options.now ?? Date.now()
         const [updated] = await writeWithEvent(db(), row, target => target.update(table()).set({ status: "open", data: JSON.stringify(parsed.data), updatedAt: now }).where(match).returning())
-        if (updated) {
-          const submission = toSubmission(updated)
-          if (submission) return { resolved: true, action: "commit", id, submission }
-        }
-        const [remaining] = await db().select({ id: table().id }).from(table()).where(and(eq(table().id, id), eq(table().status, "pending"))).limit(1)
-        return { resolved: false, reason: remaining ? "revision_mismatch" : "not_found" }
+        const submission = updated ? toSubmission(updated) : undefined
+        return submission ? { resolved: true, action: "commit", id, submission } : unresolved()
       }),
     },
   }

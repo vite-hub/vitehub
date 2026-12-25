@@ -32,11 +32,7 @@ export default defineAgent({
 })
 ```
 
-Install Codex in the app. The gateway runs this package, never a `codex` command from `PATH`. `vitehub connections connect` and `inspect` warn when it is missing:
-
-```sh
-pnpm add @openai/codex
-```
+Install `@openai/codex` (`pnpm add @openai/codex`) in the app. The gateway runs this package, never a `codex` command from `PATH`. `vitehub connections connect` and `inspect` warn when it is missing.
 
 ### Use a model-backed Driver
 
@@ -91,13 +87,7 @@ Inspection shows the email, granted and missing scopes, plan status, token expir
 
 `models` fetches the account's models with `visibility == "list"`. Set `driver.model` to one of them. Codex's built-in list does not prove access.
 
-Sign out with:
-
-```sh
-pnpm vitehub connections revoke chatgpt
-```
-
-Sign-out sends the refresh token and client ID to OpenAI, and keeps the registration and host ID for the next sign-in. A failed sign-out reports the error and keeps the grant for a retry.
+Sign out with `pnpm vitehub connections revoke chatgpt`. Sign-out sends the refresh token and client ID to OpenAI, and keeps the registration and host ID for the next sign-in. A failed sign-out reports the error and keeps the grant for a retry.
 
 ## Move the grant to a VM
 

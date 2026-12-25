@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readdir, symlink, writeFile } from "node:fs/promises"
 import { delimiter, join, resolve } from "node:path"
 import process from "node:process"
 
@@ -8,6 +8,8 @@ import { expect, it } from "vitest"
 
 import { expectNoLeak, fakeHosts } from "./setup-deploy-helpers.ts"
 import { createProject, runSetup } from "./setup-helpers.ts"
+import { cloudflareEnv } from "./support/host.ts"
+import { readJson, readLink } from "./support/temp.ts"
 
 import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { SetupDeployOutput } from "../src/setup/index.ts"
@@ -41,21 +43,21 @@ it("builds a `vitehub init` Cloudflare app for real and uploads it with a fake W
   const app = join(parent, "app")
   await linkWorkspaceInstall(app)
   expect(existsSync(join(app, "node_modules/.bin/wrangler"))).toBe(false)
-  const manifest = JSON.parse(await readFile(join(app, "package.json"), "utf8")) as { scripts: Record<string, string> }
+  const manifest = await readJson<{ scripts: Record<string, string> }>(app, "package.json")
   expect(manifest.scripts.build).toBe("vite build")
   manifest.scripts.build = "vp build"
   await writeFile(join(app, "package.json"), JSON.stringify(manifest, null, 2))
 
-  const hosts = await fakeHosts({ CLOUDFLARE_ACCOUNT_ID: "acc-1", CLOUDFLARE_API_TOKEN: "cf-token-1" })
+  const hosts = await fakeHosts(cloudflareEnv)
   const { CI: _ci, CLOUDFLARE_API_TOKEN: _token, VITEHUB_TRUST_PROXY: _trustProxy, ...machine } = process.env
   const env: NodeJS.ProcessEnv = { ...machine, ...hosts.env, PATH: [hosts.env.PATH, process.env.PATH].join(delimiter) }
   const result = await runSetup<SetupDeployOutput>(["deploy", "--yes", "--json"], app, env, { spawn: realSpawn })
 
   expect(result.exitCode, result.stdout + result.stderr).toBe(0)
   const output = join(app, ".output")
-  const nitro = JSON.parse(await readFile(join(output, "nitro.json"), "utf8")) as { commands: { deploy: string } }
+  const nitro = await readJson<{ commands: { deploy: string } }>(output, "nitro.json")
   expect(nitro.commands.deploy).toBe("npx wrangler deploy --config ./server/wrangler.json")
-  const wrangler = JSON.parse(await readFile(join(output, "server/wrangler.json"), "utf8")) as { name: string, main: string }
+  const wrangler = await readJson<{ name: string, main: string }>(output, "server/wrangler.json")
   expect(existsSync(join(output, "server", wrangler.main))).toBe(true)
 
   const calls = await hosts.calls()
@@ -102,26 +104,25 @@ export default {
 `)
   await writeConfig(appName)
 
-  const hosts = await fakeHosts({ CLOUDFLARE_ACCOUNT_ID: "acc-1", CLOUDFLARE_API_TOKEN: "cf-token-1" })
+  const hosts = await fakeHosts(cloudflareEnv)
   const { CI: _ci, ...machine } = process.env
   const env = { ...machine, ...hosts.env, npm_config_user_agent: "npm", PATH: [hosts.env.PATH, process.env.PATH].join(delimiter) }
   const buildWithoutEnv: ViteHubCliSpawn = async (command, args, options) => {
     const result = await realSpawn(command, args, options)
     if (result.exitCode === 0) {
-      const file = join(app, ".output/deployment.json")
-      const output = JSON.parse(await readFile(file, "utf8")) as { env?: unknown }
-      await writeFile(file, JSON.stringify({ ...output, env: [] }))
+      const output = await readJson<{ env?: unknown }>(app, ".output/deployment.json")
+      await writeFile(join(app, ".output/deployment.json"), JSON.stringify({ ...output, env: [] }))
     }
     return result
   }
   const deploy = () => runSetup<SetupDeployOutput>(["deploy", "--yes", "--json", "--no-provision"], app, env, { spawn: buildWithoutEnv })
-  const wrangler = async (): Promise<unknown> => JSON.parse(await readFile(join(app, ".output/server/wrangler.json"), "utf8"))
+  const wrangler = () => readJson(app, ".output/server/wrangler.json")
   const first = await deploy()
   expect(first.exitCode, first.stdout + first.stderr).toBe(0)
   const resources = { name: workerName, r2_buckets: [{ binding: "BLOB", bucket_name: appName.slice(0, 48) }] }
   const before = await wrangler()
   expect(before).toMatchObject(resources)
-  expect(JSON.parse(await readFile(join(app, ".vitehub/link.json"), "utf8"))).toMatchObject({ targets: { cloudflare: { project: { name: workerName }, resourceScope: appName } } })
+  expect(await readLink(app)).toMatchObject({ targets: { cloudflare: { project: { name: workerName }, resourceScope: appName } } })
 
   const second = await deploy()
   expect(second.exitCode, second.stdout + second.stderr).toBe(0)

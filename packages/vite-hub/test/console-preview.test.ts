@@ -15,16 +15,7 @@ import {
   readConsoleLocalDraft,
   writeConsoleLocalDraft,
 } from "../src/console/runtime/client/preview.ts"
-
-function memoryStorage() {
-  const values = new Map<string, string>()
-  return {
-    values,
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => void values.set(key, value),
-    removeItem: (key: string) => void values.delete(key),
-  }
-}
+import { memoryStorage } from "./support/console-harness.ts"
 
 describe("console preview", () => {
   it("previews only pages on the Console origin", () => {

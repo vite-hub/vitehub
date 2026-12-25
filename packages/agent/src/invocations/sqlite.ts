@@ -4,7 +4,7 @@ import { applyAgentInvocationStoreUpdateWithBudget, markInstanceLocalAgentInvoca
 import { countRetentionDue, createSizeRetentionCadence } from "./retention.ts"
 import { normalizeRetention } from "../internal/retention-policy.ts"
 import { searchableAgentInvocationText } from "./search.ts"
-import { observationRecordProjection } from "./observation-projection.ts"
+import { inputTokensProjection, observationRecordProjection, peakInputTokens } from "./observation-projection.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
 import { storedRecord } from "./stored-record.ts"
@@ -27,6 +27,7 @@ import type { RetentionSizeLimit } from "../internal/retention-policy.ts"
 import type { ObservationRow } from "./observation-rows.ts"
 import type { AgentRetentionPolicy } from "../retention.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { isSqliteBusy, retrySqliteBusy, withSqliteBusyTimeout } from "../internal/sqlite-busy.ts"
 import { startWalCheckpointer } from "../internal/sqlite-wal-checkpointer.ts"
 
 export interface LibsqlAgentInvocationStoreOptions extends AgentRetentionPolicy {
@@ -286,7 +287,7 @@ async function schemaFingerprint(schema: ReturnType<typeof journalSchema>): Prom
 
 function serializedSummary(record: Omit<AgentInvocationRecord, "cursor">): string {
   const { observations: _observations, ...summary } = record
-  return stringify(summary)
+  return stringify({ ...summary, inputTokens: peakInputTokens(_observations) })
 }
 
 function agentNameRecord(record: Omit<AgentInvocationRecord, "cursor">): string {
@@ -314,23 +315,6 @@ function hasSqliteCode(error: unknown, code: string): boolean {
     current = current.cause
   }
   return false
-}
-
-function isSqliteBusy(error: unknown): boolean {
-  return hasSqliteCode(error, "SQLITE_BUSY")
-}
-
-async function retrySqliteBusy<T>(operation: () => Promise<T>): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await operation()
-    }
-    catch (error) {
-      if (!isSqliteBusy(error) || attempt >= 12) throw error
-      const maximumDelayMs = Math.min(100, 2 ** attempt)
-      await new Promise(resolve => setTimeout(resolve, 1 + Math.floor(Math.random() * maximumDelayMs)))
-    }
-  }
 }
 
 interface PendingUpdate {
@@ -362,7 +346,7 @@ export function markOwnedLibsqlClient(client: Client): Client {
 /** Lazily loads `@libsql/client` and creates an owned libSQL client. */
 export async function createOwnedLibsqlClientAsync(config: Config): Promise<Client> {
   const { createClient } = await import("@libsql/client")
-  return markOwnedLibsqlClient(createClient(config))
+  return markOwnedLibsqlClient(createClient(withSqliteBusyTimeout(config)))
 }
 
 export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationStoreOptions = {}): Required<AgentInvocationStore> {
@@ -840,6 +824,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   const vacuumFreePages = async () => {
     try {
       const client = await getClient()
+      if (client.protocol !== "file" || !Number((await client.execute("PRAGMA freelist_count")).rows[0]?.freelist_count)) return
       const vacuum = `PRAGMA incremental_vacuum(${incrementalVacuumPages})`
       await client.executeMultiple(synchronousNormal ? `${walSizeLimit};\n${vacuum}` : vacuum)
     }
@@ -874,20 +859,20 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     finally {
       await transaction.close()
     }
-    if (result.ids.length) await vacuumFreePages()
     if (result.afterBytes > budget && !overBudget) {
       console.warn(`[vitehub] SQLite Agent Invocation journal uses ${result.afterBytes} live bytes, above its maxSize budget of ${budget} bytes. Only pending and running records remain to delete.`)
     }
     overBudget = result.afterBytes > budget
   }
   const recordWrite = (bytes: number, check: boolean) => {
-    if (maxSize === false) return
+    if (maxSize === false && maxAgeMs === false && maxRecords === false) return
     sizeCadence.record(bytes)
     if (!check || sizeRetentionQueued || !sizeCadence.due(knownBudgetBytes)) return
     sizeRetentionQueued = true
     void write(async () => {
       try {
-        await retrySqliteBusy(async () => await applySizeRetention(maxSize))
+        if (maxSize !== false) await retrySqliteBusy(async () => await applySizeRetention(maxSize))
+        await vacuumFreePages()
       }
       catch (error) {
         console.warn(`[vitehub] SQLite Agent Invocation size retention failed and will run again after later writes: ${error instanceof Error ? error.message : String(error)}`)
@@ -930,7 +915,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     })
     if (!dryRun) {
       overBudget = result.size.afterBytes > budget
-      if (result.ids.length) await vacuumFreePages()
+      await vacuumFreePages()
     }
     return result
   }
@@ -1079,13 +1064,17 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       const selectedTable = capabilityId && !agentName && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
       const result = await client.execute({
         args,
-        sql: `SELECT sequence, summary
+        sql: `SELECT sequence, summary${listOptions.includeInputTokens ? `, ${inputTokensProjection(table)}` : ""}
           FROM ${selectedTable}${updatedSince === undefined
             ? `${where} ORDER BY sequence DESC LIMIT ?`
             : ` WHERE sequence IN (SELECT sequence FROM ${table}${where} ORDER BY sequence DESC LIMIT ?) ORDER BY sequence DESC`}`,
       })
       const records = result.rows
-        .map(row => deserializeSummary(row.summary, row.sequence))
+        .map(row => {
+          const summary = deserializeSummary(row.summary, row.sequence)
+          if (summary && typeof row.input_tokens === "number") summary.inputTokens = row.input_tokens
+          return summary
+        })
         .filter((record): record is AgentInvocationSummary => Boolean(record))
       const page = records.slice(0, limit)
       return {
@@ -1172,6 +1161,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
                 deleteOrphanClaims,
               ])
           const ids = results.slice(0, selections.length).flatMap(result => result.rows.flatMap(row => typeof row.id === "string" ? [row.id] : []))
+          if (!dryRun) await vacuumFreePages()
           return { dryRun, ids }
         })
       })

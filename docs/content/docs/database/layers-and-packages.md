@@ -127,6 +127,8 @@ vitehub: {
 
 `vitehub database generate` copies each new file to `<timestamp>_<name>_<file>/migration.sql`, in file name order. Commit them. Each file applies once.
 
+- Contributed files go after the generated migrations, so they can refer to generated tables.
+- A Postgres file with only `CREATE EXTENSION`, and `CREATE SCHEMA` for it, goes before them, so a table can use a type such as `vector`. If an earlier file creates the extension’s target schema, it goes first too. If that file also contains other SQL, both files stay after the generated tables.
 - `<name>.<dialect>.sql` applies only to that dialect.
 - ViteHub adds `--> statement-breakpoint` at semicolons. Add them yourself for triggers.
 - Inspect shows `Contributed migrations`. A build fails with `DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED` until every file is copied.
@@ -156,13 +158,7 @@ The CLI, registry, provision, and inspect include it. Migrations go to `server/d
 
 ### Contribution errors
 
-| Code | Cause |
-| --- | --- |
-| `DATABASE_DUPLICATE_TABLE` | A `name`, table key, or SQL name is already used. |
-| `DATABASE_INVALID_CONTRIBUTION_TARGET` | The target is missing, ambiguous, or has another dialect. |
-| `DATABASE_INVALID_CONTRIBUTION` | Invalid shape or export, or missing module. |
-| `DATABASE_DUPLICATE_DEFINITION` | Two Definitions share one name. |
-| `DATABASE_SCHEMA_LOAD_FAILED` | The module cannot load. Generate fails, and dev and builds warn. |
+See [Build errors](/docs/database/limits-and-errors#build-errors) for `DATABASE_DUPLICATE_TABLE`, `DATABASE_INVALID_CONTRIBUTION_TARGET`, `DATABASE_INVALID_CONTRIBUTION`, `DATABASE_DUPLICATE_DEFINITION`, and `DATABASE_SCHEMA_LOAD_FAILED`.
 
 Build tools can call `collectDatabaseContributions()` and `resolveDatabaseContributionTargets()` from `@vite-hub/database/vite`.
 

@@ -5,7 +5,7 @@
  * The harness runs `node <shim> <processes.json> <index>`. The file holds `{ allow, processes }`. The shim starts one
  * process with `PATH`, `HOME`, `LANG` and `TMPDIR` from the harness, then the configured `env`, then `PLUGIN_ROOT` and
  * `PLUGIN_DATA`, and creates `PLUGIN_DATA` first. A `./` command resolves in the plugin root and must stay there after
- * links are resolved. Without a `root`, the plugin root is the parent of the directory that holds the file, which is
+ * links are resolved. Without a `root`, the plugin root is the `root` directory beside the file, which is
  * where Codex copies a staged plugin.
  *
  * A hook handler gets the portable input of its event, and its output maps back to the native output that both harnesses
@@ -48,7 +48,7 @@ const [file, index] = process.argv.slice(2)
 const config = JSON.parse(readFileSync(file, "utf8"))
 const entry = config.processes[Number(index)]
 if (!entry) fail("No plugin process " + index + ".")
-const root = entry.root ?? realpathSync(dirname(dirname(file)))
+const root = entry.root ?? realpathSync(resolve(dirname(file), "root"))
 let command = entry.command
 if (command.startsWith("./")) {
   let real

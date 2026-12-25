@@ -1,5 +1,7 @@
-import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
+import { detectHost } from "@vite-hub/runtime"
+import { tryDeserializeResponse } from "@vite-hub/runtime/internal/response"
 import { invariantError } from "@vite-hub/internal/invariant"
+import { isSupabaseTransactionPooler, supabaseSessionUrl } from "@vite-hub/internal/supabase"
 import { retryDelayMs } from "@vite-hub/runtime/grammar"
 import { readNonRetryableStepResult, runSerializedWorkflowHandler, toNonRetryableStepResult } from "./execute.ts"
 import { createWorkflowError } from "../errors.ts"
@@ -149,6 +151,9 @@ function getOpenWorkflowConfig(config: ResolvedWorkflowOptions): OpenWorkflowSto
     throw workflowErrorDiagnostics.WORKFLOW_R0029({ message: "`workflow.postgres.url` must resolve to a non-empty Postgres URL. Check its runtime environment declaration." })
   }
   const storage = resolveOpenWorkflowStorage({ postgresUrl: explicitPostgresUrl, sqlitePath: explicitSqlitePath }, readEnv)
+  if (storage.backend === "sqlite" && (storage.source !== "default" || !databaseUrlResolver) && detectHost() === "aws-lambda") {
+    throw workflowErrorDiagnostics.WORKFLOW_LAMBDA_REQUIRES_POSTGRES()
+  }
   if (storage.backend === "sqlite" && storage.source !== "default") {
     return {
       backend: "sqlite",
@@ -202,6 +207,12 @@ function reportFailedRuns<TBackend extends OpenWorkflowBackend>(backend: TBacken
   })
 }
 
+function withoutPreparedStatements(url: string): string {
+  const parsed = new URL(url)
+  parsed.searchParams.set("prepare", "false")
+  return parsed.toString()
+}
+
 async function createOpenWorkflowRuntime(
   options: OpenWorkflowStorageConfig,
   importer: OpenWorkflowImporter,
@@ -225,11 +236,15 @@ async function createOpenWorkflowRuntime(
     else {
       // SAFETY: The postgres storage branch selects the dynamically imported OpenWorkflowPostgresModule.
       const { BackendPostgres } = backendModule as OpenWorkflowPostgresModule
-      backend = await BackendPostgres.connect(options.url, {
-        namespaceId: options.namespaceId,
-        ...(typeof options.runMigrations === "boolean" ? { runMigrations: options.runMigrations } : {}),
-        schema: options.schema,
-      })
+      const connect = { namespaceId: options.namespaceId, schema: options.schema }
+      const pooled = isSupabaseTransactionPooler(options.url)
+      if (pooled && options.runMigrations !== false) {
+        const sessionMigrator = await BackendPostgres.connect(supabaseSessionUrl(options.url), connect)
+        await sessionMigrator.stop()
+      }
+      backend = pooled
+        ? await BackendPostgres.connect(withoutPreparedStatements(options.url), { ...connect, runMigrations: false })
+        : await BackendPostgres.connect(options.url, { ...connect, ...(typeof options.runMigrations === "boolean" ? { runMigrations: options.runMigrations } : {}) })
     }
     return { backend, client: new OpenWorkflow({ backend: reportFailedRuns(backend, definitions) }) }
   })
@@ -604,7 +619,7 @@ function serializeOpenWorkflowRun<TResult = unknown>(run: OpenWorkflowRun, name:
   }
 
   // SAFETY: OpenWorkflow returns the result produced by the registered WorkflowDefinition<TResult>.
-  const result = (isSerializedResponse(run.output) ? deserializeResponse(run.output) : run.output) as TResult | undefined
+  const result = (tryDeserializeResponse(run.output) ?? run.output) as TResult | undefined
   const status = normalizeOpenWorkflowRunStatus(run)
   return {
     ...(status === "failed" ? { error: toWorkflowRunError(run.error) } : {}),

@@ -39,23 +39,27 @@ jobs:
   ci:
     name: ci
     needs:
+      - select
       - checks
       - workflow-lint
       - doctor
+      - formal-models
       - contracts-examples
       - contract-tests
       - package-tests
       - package-tests-success
       - typecheck
       - ui-sdk
+      - agent-frameworks
+      - ui-frameworks
       - registry
       - service-tests
       - agent-codex-emulator
       - prepublish-contracts
-      - consumer-select
       - consumer-contracts
       - consumer-contracts-success
       - consumer-nuxt-4-7
+      - package-exports
       - node-floor
       - codemods-node-22
       - dev-start
@@ -68,25 +72,41 @@ jobs:
       - console
       - console-pixels
       - console-deploy
-      - schedule-os-select
       - schedule-os
       - schedule-os-success
-      - formal-select
       - formal
       - verify-providers
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
-    permissions: {}
+    # ci-stacked.yml must grant the same permission, or its runs do not start.
+    permissions:
+      actions: read
     steps:
       - name: Require successful verification
         env:
           CI_RESULTS: ${{ toJSON(needs) }}
           STACKED: ${{ inputs.stacked }}
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          RUN_JOBS="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+            --jq '.jobs[] | [.name, .run_attempt, .conclusion] | @json')"
+          export RUN_JOBS
           node <<'NODE'
           const results = JSON.parse(process.env.CI_RESULTS)
+          // needs can lose failed matrix shards after a partial rerun, so read the newest attempt of every job of this run.
+          // The preview has its own required check.
+          const newestJobs = new Map()
+          for (const line of process.env.RUN_JOBS.split("\n").filter(Boolean)) {
+            const [name, attempt, conclusion] = JSON.parse(line)
+            if (attempt >= (newestJobs.get(name)?.attempt ?? 0)) newestJobs.set(name, { attempt, conclusion })
+          }
+          if (!newestJobs.size) throw new Error("GitHub listed no jobs for this run")
+          const failedJobs = [...newestJobs].filter(([name, job]) =>
+            name !== "publish preview packages" && ![null, "success", "skipped"].includes(job.conclusion))
+          // On a pull request the job list replaces these markers: each one waited for a runner again. The deploys need them.
+          const markerJobs = new Set(["package-tests-success", "consumer-contracts-success", "schedule-os-success"])
           // Pull requests run fast checks and the package tests their change
           // can affect. The full integration matrix, the Node.js floor and the
           // packed release contracts run on every push to main, and on the
@@ -100,6 +120,12 @@ jobs:
             "node-floor",
             "prepublish-contracts",
             "verify-providers",
+            "agent-codex-emulator",
+            "consumer-contracts",
+            "consumer-nuxt-4-7",
+            "codemods-node-22",
+            "docs-demo",
+            "console",
           ])
           // Deploys and the docs release gate run only on a push to main.
           const deployJobs = new Set(["docs-release-gate", "docs-deploy", "docs-demo-deploy", "console-deploy"])
@@ -107,45 +133,24 @@ jobs:
           const docsDeployHeld = results["docs-release-gate"]?.outputs?.deploy === "false"
           // Doctor checks the lines that a pull request changes, so it runs only on pull requests.
           const pullRequestOnlyJobs = new Set(["doctor"])
-          // OS timer checks run only when schedule-os-select says the change can affect them.
-          const scheduleOsJobs = new Set(["schedule-os", "schedule-os-success"])
-          const scheduleOsSelected = results["schedule-os-select"]?.outputs?.run === "true"
-          // TLC runs only when formal-select finds a TLA+ spec whose .tla, .cfg, or sources changed.
-          const formalSelected = results["formal-select"]?.outputs?.run === "true"
-          // Consumer contracts run on pull requests only when consumer-select says the change can affect them.
-          const consumerJobs = new Set(["consumer-contracts", "consumer-contracts-success", "consumer-nuxt-4-7"])
-          const consumerSelected = results["consumer-select"]?.outputs?.run === "true"
+          // .github/scripts/select-ci-jobs.mjs prints "false" for each job that this change does not need.
+          const selection = results.select?.outputs ?? {}
           // A pull request into another pull request's branch skips these. Its parent runs them.
           const stacked = process.env.STACKED === "true" && process.env.GITHUB_EVENT_NAME === "pull_request"
-          const stackedSkippedJobs = new Set([
-            "ui-sdk",
-            "registry",
-            "service-tests",
-            "agent-codex-emulator",
-            "consumer-select",
-            "codemods-node-22",
-            "dev-start",
-            "docs",
-            "docs-snippets",
-            "docs-demo",
-            "console",
-            "console-pixels",
-            "schedule-os-select",
-            "formal-select",
-          ])
+          const stackedSkippedJobs = new Set(["dev-start", "docs", "docs-snippets"])
           const failures = Object.entries(results).filter(([name, job]) => {
             const maySkip = (process.env.FULL_SUITE !== "true" && skippedPullRequestJobs.has(name))
               || (process.env.GITHUB_EVENT_NAME !== "push" && deployJobs.has(name))
               || (docsDeployHeld && name === "docs-deploy")
               || (process.env.GITHUB_EVENT_NAME !== "pull_request" && pullRequestOnlyJobs.has(name))
-              || (!scheduleOsSelected && scheduleOsJobs.has(name))
-              || (!formalSelected && name === "formal")
-              || (process.env.FULL_SUITE !== "true" && !consumerSelected && consumerJobs.has(name))
+              || selection[name] === "false"
+              || (process.env.GITHUB_EVENT_NAME === "pull_request" && markerJobs.has(name))
               || (stacked && stackedSkippedJobs.has(name))
             return job.result !== "success" && !(maySkip && job.result === "skipped")
           })
-          if (failures.length) {
+          if (failures.length || failedJobs.length) {
             for (const [name, job] of failures) console.error(`${name}: ${job.result}`)
+            for (const [name, job] of failedJobs) console.error(`${name}: ${job.conclusion}`)
             process.exitCode = 1
           }
           NODE
@@ -182,11 +187,42 @@ jobs:
       - name: Check transient package executors and Docker actions
         run: node .github/scripts/check-ci-inputs.mjs
 
+  # One job decides for every job below that runs only when a change can affect it, so a job with nothing to check
+  # takes no runner. A push selects all of them.
+  select:
+    name: select jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      console-pixels: ${{ steps.jobs.outputs.console-pixels }}
+      formal: ${{ steps.jobs.outputs.formal }}
+      package-exports: ${{ steps.jobs.outputs.package-exports }}
+      registry: ${{ steps.jobs.outputs.registry }}
+      schedule-os: ${{ steps.jobs.outputs.schedule-os }}
+      service-tests: ${{ steps.jobs.outputs.service-tests }}
+      ui-frameworks: ${{ steps.jobs.outputs.ui-frameworks }}
+      ui-sdk: ${{ steps.jobs.outputs.ui-sdk }}
+      workflow-lint: ${{ steps.jobs.outputs.workflow-lint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Select the jobs
+        id: jobs
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+          STACKED: ${{ inputs.stacked }}
+        run: node .github/scripts/select-ci-jobs.mjs
+
   # zizmor audits workflow security: template injection, unpinned actions and
   # images, persisted credentials, and token permissions. actionlint checks
   # workflow syntax and expressions, and runs shellcheck on every run: block.
   workflow-lint:
     name: workflow lint
+    needs:
+      - select
+    if: ${{ needs.select.outputs.workflow-lint == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -226,6 +262,21 @@ jobs:
         run: vp run doctor:typescript --format agent
       - name: Check strict findings against the baseline
         run: vp run doctor:strict --format agent
+
+  # TypeScript models in test/formal run through the tla package. They import source files, so the job needs no build.
+  formal-models:
+    name: formal models
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - name: Check the models
+        run: vp run test:formal
 
   # Split from checks, which took 9 minutes because typecheck, contracts and
   # examples each ran a full build in sequence.
@@ -293,8 +344,7 @@ jobs:
         run: pnpm exec playwright-core install --with-deps --only-shell chromium
       # The Nuxt primitives test runs a Sandbox Task in this image on the Node host. Docker Hub rate-limits
       # GitHub-hosted runners, so CI pulls its images from Google's mirror, which serves the same digests.
-      - &sandbox-task-image
-        name: Pull the Sandbox Task image
+      - name: Pull the Sandbox Task image
         run: |
           docker pull --quiet mirror.gcr.io/library/node:24-bookworm
           docker tag mirror.gcr.io/library/node:24-bookworm node:24-bookworm
@@ -393,11 +443,14 @@ jobs:
         env:
           PACKAGES: ${{ steps.changed.outputs.packages }}
 
-  # Keep the default success() condition, as for consumer contracts: needs
-  # alone can lose failed matrix shards after a partial rerun.
+  # The deploys need this marker, because needs alone can lose failed matrix
+  # shards after a partial rerun. Do not add a status function to its condition:
+  # that removes the default success(). Pull requests deploy nothing, and the ci
+  # job reads their shards itself.
   package-tests-success:
     needs:
       - package-tests
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
@@ -442,6 +495,25 @@ jobs:
       - run: vp run --cache -t vite-hub#build
       - name: Typecheck the docs site
         run: vp run --filter vitehub-docs --ignore-depends-on typecheck
+      # `vitehub init --template` copies these apps for new users, so a package API change can break them.
+      - name: Select the templates
+        id: templates
+        if: ${{ env.FULL_SUITE != 'true' }}
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+        run: |
+          if git diff --quiet "$BASE_REF...HEAD" -- templates packages ':(exclude,glob)packages/*/test/**' ':(exclude,glob)packages/**/*.md'; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Typecheck the templates
+        if: ${{ env.FULL_SUITE == 'true' || steps.templates.outputs.run == 'true' }}
+        run: |
+          vp run --cache -t @vite-hub/kit#build
+          vp run --filter './templates/**' --ignore-depends-on --concurrency-limit 1 typecheck
+        env:
+          NUXT_TELEMETRY_DISABLED: "1"
 
   # @vite-hub/ui and @vite-hub/kit build on ui-sdk, pinned and patched in pnpm-workspace.yaml. Package tests run the
   # kit tests when the lockfile changes, but not the two browser checks: the parity harness (ui-sdk against Reka, step
@@ -449,7 +521,9 @@ jobs:
   # request that changes the installed ui-sdk (its version or a patch), the kit's styles, or the checks themselves.
   ui-sdk:
     name: ui-sdk parity and styles
-    if: ${{ !inputs.stacked }}
+    needs:
+      - select
+    if: ${{ needs.select.outputs.ui-sdk == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -457,51 +531,28 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Select the checks
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          files="$(git diff --name-only "$BASE_REF"...HEAD)"
-          if grep -qE '^(patches/@ui-sdk__|packages/kit/(src/styles/|test/browser/|vite\.config\.ts)|packages/ui/test/browser/(parity|ui-sdk-keyboard)|\.github/scripts/check-ui-sdk\.mjs)' <<<"$files" \
-            || git diff "$BASE_REF"...HEAD -- pnpm-lock.yaml pnpm-workspace.yaml | grep -E '^[-+].*@ui-sdk/' > /dev/null; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "This change does not touch ui-sdk, the kit styles or the browser checks."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
       - name: Check the ui-sdk versions and patches
-        if: ${{ steps.changed.outputs.run == 'true' }}
         env:
           BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
         run: node .github/scripts/check-ui-sdk.mjs ${BASE_REF:+"$BASE_REF"}
       - name: Install Chromium
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: ./packages/ui/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --filter @vite-hub/ui test:parity
+      - run: vp run --filter @vite-hub/ui test:parity
       - name: Check iframe keyboard focus
-        if: ${{ steps.changed.outputs.run == 'true' }}
         working-directory: packages/ui
         run: node --test --test-name-pattern='iframe exit' test/browser/ui-sdk-keyboard.browser.mjs
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --filter @vite-hub/kit test:styles
+      - run: vp run --filter @vite-hub/kit test:styles
 
-  # Installs every @vitehub registry item with shadcn-vue into four new apps (Vite + Vue + Tailwind 4, Nuxt 5,
-  # stock shadcn-vue with Reka UI, and Nuxt 5 with Nuxt UI), builds each one, and renders the examples in Chromium.
-  registry:
-    name: registry install
-    if: ${{ !inputs.stacked }}
+  # The Agent hooks for Vue, React and Svelte share one client. This job runs one behavior list against the three, in
+  # a DOM with React StrictMode and on the server, and typechecks the React and Svelte entries. React and Svelte have
+  # their own lockfile in packages/agent/frameworks, so the job installs them only when the hooks or the list change.
+  agent-frameworks:
+    name: Agent and Auth hooks for React and Svelte
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -513,29 +564,95 @@ jobs:
           BASE_REF: origin/${{ github.base_ref }}
         run: |
           if [ "$FULL_SUITE" = "true" ]; then
-            echo "paths=true" >> "$GITHUB_OUTPUT"
+            echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files="$(git diff --name-only "$BASE_REF"...HEAD)"
-          if grep -qE '^(packages/ui/registry/|packages/internal/src/payload-text\.ts$|test/registry-install/|patches/@ui-sdk__)' <<<"$files"; then
-            echo "paths=true" >> "$GITHUB_OUTPUT"
-          elif grep -qE '^(packages/ui/src/|packages/ui/package\.json|packages/kit/src/styles/tokens\.css)' <<<"$files"; then
-            echo "paths=compare" >> "$GITHUB_OUTPUT"
+          if grep -qE '^packages/(agent/(frameworks/|src/(internal/|react\.ts$|svelte\.svelte\.ts$|vue\.ts$|invocations-vue\.ts$|invocation-|messages\.ts$))|auth/(src/(internal/|react\.ts$|svelte\.svelte\.ts$|vue\.ts$|AuthPermission\.svelte|abilit|client-extension\.ts$)|test/fixtures/abilities\.ts$))' <<<"$files"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
           else
-            echo "This change does not touch the @vitehub registry."
-            echo "paths=false" >> "$GITHUB_OUTPUT"
+            echo "This change does not touch the Agent or Auth hooks or their behavior lists."
+            echo "run=false" >> "$GITHUB_OUTPUT"
           fi
-      - if: ${{ steps.changed.outputs.paths != 'false' }}
+      - if: ${{ steps.changed.outputs.run == 'true' }}
         uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t @vite-hub/internal#build
+      - name: Build the Agent and its workspace dependencies
+        if: ${{ steps.changed.outputs.run != 'false' }}
+        run: vp run --cache -t @vite-hub/agent#build
+      - name: Build Auth and its workspace dependencies
+        if: ${{ steps.changed.outputs.run != 'false' }}
+        run: vp run --cache -t @vite-hub/auth#build
+      - name: Install React and Svelte
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        working-directory: packages/agent/frameworks
+        run: corepack pnpm install --frozen-lockfile
+      - name: Typecheck the hooks
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        working-directory: packages/agent/frameworks
+        run: corepack pnpm run typecheck
+      - name: Run the behavior list
+        if: ${{ steps.changed.outputs.run == 'true' }}
+        working-directory: packages/agent/frameworks
+        run: corepack pnpm test
+
+  # The React and Svelte ports of the @vitehub registry live next to the Vue items. This job writes each port as a
+  # project installs it, runs tsc on the React files and svelte-check on the Svelte files, and compares each ported
+  # example with Vue in Chromium, on the client and after hydration. React and Svelte have their own lockfile in
+  # packages/ui/frameworks, so the job installs them only when the registry, the kit tokens, ui-sdk or the check change.
+  ui-frameworks:
+    name: UI React and Svelte ports
+    needs:
+      - select
+    if: ${{ needs.select.outputs.ui-frameworks == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - run: vp run --cache -t @vite-hub/internal#build
+      - name: Install React and Svelte
+        working-directory: packages/ui/frameworks
+        run: corepack pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: ./packages/ui/frameworks/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
+      - name: Typecheck the ports
+        working-directory: packages/ui/frameworks
+        run: corepack pnpm run typecheck
+      - name: Compare the ports with Vue
+        working-directory: packages/ui/frameworks
+        run: corepack pnpm test
+
+  # Installs every @vitehub registry item with shadcn-vue into four new apps (Vite + Vue + Tailwind 4, Nuxt 5,
+  # stock shadcn-vue with Reka UI, and Nuxt 5 with Nuxt UI), builds each one, and renders the examples in Chromium.
+  registry:
+    name: registry install
+    needs:
+      - select
+    if: ${{ needs.select.outputs.registry != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
       - name: Check whether the published registry changes
         id: registry
-        if: ${{ steps.changed.outputs.paths != 'false' }}
         shell: bash
         env:
           BASE_REF: origin/${{ github.base_ref }}
-          PATHS: ${{ steps.changed.outputs.paths }}
+          PATHS: ${{ needs.select.outputs.registry }}
         run: |
           vp run --cache -t @vite-hub/internal#build
           if [ "$PATHS" = "true" ]; then
@@ -563,7 +680,9 @@ jobs:
   # the variable they read, so a new test file needs no change here.
   service-tests:
     name: postgres and redis tests
-    if: ${{ !inputs.stacked }}
+    needs:
+      - select
+    if: ${{ needs.select.outputs.service-tests == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -621,9 +740,21 @@ jobs:
           done
           docker logs minio
           exit 1
+      - name: Start Azurite
+        if: ${{ steps.find.outputs.found == 'true' }}
+        run: |
+          docker run -d --name azurite -p 127.0.0.1:10000:10000 mcr.microsoft.com/azure-storage/azurite@sha256:c26024d62bf4a5b88a40968afd217234c00e1fc9a4790dc6105d1ca7979f6eec azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+          for _ in $(seq 1 30); do
+            curl -sS -o /dev/null http://127.0.0.1:10000/ && exit 0
+            sleep 2
+          done
+          docker logs azurite
+          exit 1
       - if: ${{ steps.find.outputs.found == 'true' }}
         run: vp run test:services
         env:
+          # The account and key that Azurite publishes for local use.
+          BLOB_CONFORMANCE_AZURE_CONNECTION_STRING: DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;
           BLOB_CONFORMANCE_MINIO_ENDPOINT: http://127.0.0.1:9000
           VITEHUB_TEST_POSTGRES_URL: postgres://postgres:vitehub@127.0.0.1:5432/postgres
           VITEHUB_TEST_REDIS_URL: redis://127.0.0.1:6379
@@ -637,7 +768,7 @@ jobs:
   # the docs pin. Keep CODEX_VERSION equal to the `@openai/codex@<version>` in packages/agent/README.md.
   agent-codex-emulator:
     name: agent codex on the AI emulator
-    if: ${{ !inputs.stacked }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -648,38 +779,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Select the check
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          # The workspace files pin the T3 provider runtime, the AI emulator, and their dependencies. CODEX_VERSION and
-          # the README pin live in this file and in packages/agent.
-          elif git diff --quiet "$BASE_REF...HEAD" -- packages/agent packages/gateways package.json pnpm-workspace.yaml pnpm-lock.yaml .github/workflows/ci.yml .github/actions/setup; then
-            echo "This change does not touch the Agent package, the gateways, the workspace dependencies, or CI."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
       # Outside the workspace, so the lockfile does not change, as Codex is an optional peer of the Agent package. The
       # version is exact. The Agent finds this `codex` on PATH.
       - name: Install Codex
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: | # zizmor: ignore[adhoc-packages]
           npm install --prefix "$RUNNER_TEMP/codex" --ignore-scripts --no-audit --no-fund "@openai/codex@$CODEX_VERSION"
           echo "$RUNNER_TEMP/codex/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Build the Agent package and its workspace dependencies
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: vp run --cache -t @vite-hub/agent#build
       - name: Run real Codex on the AI emulator
-        if: ${{ steps.changed.outputs.run == 'true' }}
         working-directory: packages/agent
         env:
           VITEHUB_TEST_REAL_CODEX: "1"
@@ -691,52 +802,12 @@ jobs:
           fi
           vp test run test/emulate-codex.test.ts test/native-codex.test.ts --maxWorkers=1
 
-  # Consumer contracts run on push, and on pull requests that change the Nuxt
-  # primitives harness or a package that it packs. Shard 1/3 took a median of
-  # 11.7 minutes in successful runs, so other pull requests skip them.
-  # test/ci-gate.test.ts checks that the paths below include every package
-  # that the Nuxt primitives rows pack.
-  consumer-select:
-    name: consumer contracts (select)
-    if: ${{ !inputs.stacked }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      run: ${{ steps.changed.outputs.run }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Select the check
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$BASE_REF...HEAD" -- \
-            test/consumer/nuxt-primitives test/consumer/nuxt-primitives.test.ts test/consumer/packed-app.ts test/consumer/vitest.config.ts \
-            test/layers.ts test/utils/release-artifacts.ts packages/internal packages/ui/src packages/ui/registry \
-            packages/agent packages/auth packages/blob packages/browser packages/bundle packages/channels packages/choices packages/cli packages/comments packages/compress packages/connections \
-            packages/cms packages/content packages/i18n \
-            packages/daemon packages/database packages/device packages/email packages/env packages/forge packages/forms packages/gateways packages/kv packages/markdown-template packages/mcp packages/queue \
-            packages/rate-limit packages/realtime packages/runtime packages/sandbox packages/schedule packages/shell packages/source packages/sync \
-            packages/vite-hub packages/web-container packages/webhooks packages/workflow packages/workspace \
-            package.json pnpm-workspace.yaml pnpm-lock.yaml vite.config.ts .github/workflows/ci.yml .github/actions/setup .github/actions/setup-deno; then
-            echo "This change does not touch the Nuxt primitives harness, a package that it packs, the workspace dependencies, or CI."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
+  # Consumer contracts run on push. They almost never fail on a pull request and
+  # hold four runners, so a pull request leaves them to main. To run them on a
+  # branch, use `gh workflow run ci.yml --ref <branch>`.
   consumer-contracts:
     name: consumer contracts (${{ matrix.shard }})
-    needs:
-      - consumer-select
-    if: ${{ needs.consumer-select.outputs.run == 'true' }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -749,20 +820,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup
+      - &consumer-setup
+        uses: ./.github/actions/setup
       - uses: ./.github/actions/setup-deno
-      - *sandbox-task-image
-      - name: Install Chromium
+      - &consumer-task-image
+        name: Pull the Sandbox Task image
+        run: |
+          docker pull --quiet mirror.gcr.io/library/node:24-bookworm
+          docker tag mirror.gcr.io/library/node:24-bookworm node:24-bookworm
+      - &consumer-chromium
+        name: Install Chromium
         run: pnpm exec playwright-core install --only-shell chromium
       - run: vp run test:consumer --shard=${{ matrix.shard }}
         timeout-minutes: 20
 
-  # Keep the default success() condition: needs alone can lose failed matrix
-  # shards after a partial rerun. This marker requires the whole matrix to pass.
+  # As package-tests-success, for the consumer matrix.
   consumer-contracts-success:
     needs:
       - consumer-contracts
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
@@ -776,30 +852,43 @@ jobs:
   # primitive in Node and Cloudflare, dev and build.
   consumer-nuxt-4-7:
     name: consumer contracts (Nuxt 4.7)
-    needs:
-      - consumer-select
-    if: ${{ needs.consumer-select.outputs.run == 'true' }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - uses: ./.github/actions/setup
-      - *sandbox-task-image
-      - name: Install Chromium
-        run: pnpm exec playwright-core install --only-shell chromium
+      - *consumer-setup
+      - *consumer-task-image
+      - *consumer-chromium
       - run: vp run test:consumer -t Nuxt
         env:
           VITEHUB_CONSUMER_NUXT: "4.7"
+
+  # The full suite runs this file as one of the consumer contracts. A pull request that changes a public entry or a
+  # package.json runs it alone: its declarations can start to need an optional peer that an app does not have.
+  package-exports:
+    name: package exports
+    needs:
+      - select
+    if: ${{ needs.select.outputs.package-exports == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *consumer-setup
+      - run: vp run test:consumer test/consumer/public-package-exports.test.ts
+        timeout-minutes: 20
 
   # The codemods run before an app moves to ViteHub, often on Node.js 22, so
   # @vite-hub/codemods requires Node.js 22.12. This job runs its built CLI on
   # that floor.
   codemods-node-22:
     name: codemods on node 22.12
-    if: ${{ !inputs.stacked }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -808,32 +897,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Select the check
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$BASE_REF...HEAD" -- packages/codemods packages/internal package.json pnpm-workspace.yaml pnpm-lock.yaml .github/workflows/ci.yml .github/actions/setup; then
-            echo "This change does not touch the codemods, their dependencies, or CI."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: ./.github/actions/setup
+      - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run --cache -t @vite-hub/codemods#build
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - run: vp run --cache -t @vite-hub/codemods#build
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.12.0"
       - name: Run the codemods CLI on Node.js 22.12
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: |
           node -e 'if (process.version !== "v22.12.0") throw new Error("Expected Node.js v22.12.0, got " + process.version)'
           fixture="$RUNNER_TEMP/env-schema"
@@ -898,7 +969,7 @@ jobs:
         run: vp run --cache -t vite-hub#build
       - name: Compare dev-start medians with the budget
         if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run bench dev-start --sizes 10,100 --runs 5 --warmup 1 --budget scripts/bench/dev-start.budget.json
+        run: vp run bench dev-start --sizes 10,100 --runs 9 --warmup 1 --budget scripts/bench/dev-start.budget.json 2>&1
 
   # The workspace and every package except @vite-hub/codemods require Node.js
   # 24.15. Other jobs run the newest Node.js 24. This job runs the tests for built-ins that change between
@@ -957,16 +1028,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
+          fetch-depth: 0
+      - &select-beyond-tests
+        name: Skip a change to package tests only
+        id: changed
+        env:
+          BASE_REF: origin/${{ github.base_ref }}
+        run: |
+          if [ "$FULL_SUITE" != "true" ] && git diff --quiet "$BASE_REF...HEAD" -- . ':(exclude,glob)packages/*/test/**'; then
+            echo "This change touches only package tests, which this job does not read."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup
 
       # Snippet checker tests import the built framework and its discovery plugins.
-      - run: vp run --cache -t vite-hub#build
-      - run: vp run --filter vitehub-docs test
-      # The same docs typecheck that `vp run verify` runs before a release.
-      - run: vp run --filter vitehub-docs typecheck
-      - run: vp run docs:build
-      - run: vp run --filter vitehub-docs test:artifact
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --cache -t vite-hub#build
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --filter vitehub-docs test
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run docs:build
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --filter vitehub-docs test:artifact
       - name: Verify Worker bundle
+        if: ${{ steps.changed.outputs.run == 'true' }}
         run: |
           ./node_modules/.bin/wrangler deploy --dry-run --config docs/.output/server/wrangler.json --outdir "$GITHUB_WORKSPACE/docs/.wrangler/bundle"
           node docs/scripts/check-worker-size.mjs "$GITHUB_WORKSPACE/docs/.wrangler/bundle"
@@ -991,16 +1079,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
+          fetch-depth: 0
+      - *select-beyond-tests
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        uses: ./.github/actions/setup
 
-      - run: vp run build
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run build
       # This job builds every package, so its task cache serves the next run.
       - name: Save the Vite+ task cache
+        if: ${{ steps.changed.outputs.run == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vite/task-cache
           key: vp-task-cache-${{ runner.os }}-${{ github.sha }}
-      - run: vp run --filter vitehub-docs test:snippets
+      - if: ${{ steps.changed.outputs.run == 'true' }}
+        run: vp run --filter vitehub-docs test:snippets
 
   # Developers install the registry items with the @vite-hub packages that are on npm. This job builds the code
   # examples against those packages. The registry job builds the same examples against this checkout, so a failure
@@ -1116,7 +1210,7 @@ jobs:
   # The Lumen docs demo in packages/docs/playground: the same build and Worker check as vitehub.dev, on the workspace packages.
   docs-demo:
     name: docs demo
-    if: ${{ !inputs.stacked }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -1226,7 +1320,7 @@ jobs:
   # deploy check, and on pushes to main it is the build that console-deploy deploys.
   console:
     name: hosted console (${{ matrix.host }})
-    if: ${{ !inputs.stacked }}
+    if: *full-suite
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -1280,7 +1374,9 @@ jobs:
   # gets the console-pixels:expected label: the job then passes and still uploads the shots and the diff images.
   console-pixels:
     name: console pixels
-    if: ${{ !inputs.stacked }}
+    needs:
+      - select
+    if: ${{ needs.select.outputs.console-pixels == 'true' }}
     permissions:
       contents: read
       pull-requests: read
@@ -1291,53 +1387,29 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Select the check
-        id: changed
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "Only a pull request has a base to compare with."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          base_sha="$(git rev-parse HEAD^1)"
-          echo "base-sha=$base_sha" >> "$GITHUB_OUTPUT"
-          files="$(git diff --name-only "$base_sha" HEAD)"
-          if grep -qE '^(packages/vite-hub/src/console/|packages/kit/src/styles/|packages/vite-hub/test/console-pixels\.browser\.mjs$|playground/console/)' <<<"$files"; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "This change does not touch the Console, its styles, or the oracle."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: ${{ steps.changed.outputs.run == 'true' }}
-        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
         with:
           node-version: "24"
           cache: false
           run-install: false
       - name: Install pull request dependencies
-        if: ${{ steps.changed.outputs.run == 'true' }}
         env:
           VITEHUB_SKIP_DOCS_PREPARE: "1"
         run: vp install --frozen-lockfile
       - name: Install Chromium
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: ./packages/vite-hub/node_modules/.bin/playwright-core install --with-deps --only-shell chromium
       # The playground loads the Console from source, and the packages it imports, such as Auth and the kit styles,
       # from dist. One `vp run` takes one task.
       - name: Capture the pull request
-        if: ${{ steps.changed.outputs.run == 'true' }}
         run: |
           for task in vite-hub#build @vite-hub/kit#build @vite-hub/ui#build; do vp run --cache -t "$task"; done
           node packages/vite-hub/test/console-pixels.browser.mjs capture "$RUNNER_TEMP/console-pixels/head"
       # The base runs the oracle of the pull request, so a change to the oracle applies to both sides.
       - name: Capture the base
-        if: ${{ steps.changed.outputs.run == 'true' }}
         env:
-          BASE_SHA: ${{ steps.changed.outputs.base-sha }}
           VITEHUB_SKIP_DOCS_PREPARE: "1"
         run: |
+          BASE_SHA="$(git rev-parse HEAD^1)"
           oracle=packages/vite-hub/test/console-pixels.browser.mjs
           cp "$oracle" "$RUNNER_TEMP/console-pixels.browser.mjs"
           install=false
@@ -1352,7 +1424,6 @@ jobs:
           node "$oracle" capture "$RUNNER_TEMP/console-pixels/base"
       - name: Compare
         id: compare
-        if: ${{ steps.changed.outputs.run == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -1370,7 +1441,7 @@ jobs:
           echo "::error::Console pixels changed. Download the console-pixels artifact. If the change is on purpose, add the console-pixels:expected label and run the job again."
           exit 1
       - name: Upload the shots
-        if: ${{ always() && (steps.compare.outputs.changed == 'true' || (steps.changed.outputs.run == 'true' && failure())) }}
+        if: ${{ failure() || steps.compare.outputs.changed == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: console-pixels
@@ -1381,41 +1452,12 @@ jobs:
   # @vite-hub/schedule/os installs real OS timers: systemd on Linux, launchd on macOS, Task Scheduler on Windows. Only a
   # real scheduler proves the translation, so each OS and scope installs a timer, waits until the OS runs it, and
   # removes it (packages/schedule/test/os-e2e.mjs). A pull request runs it only when it changes Schedule, the shared
-  # systemd escaping, or CI. This job decides on Linux, so a pull request without such a change starts no macOS or
-  # Windows runner.
-  schedule-os-select:
-    name: schedule os timers (select)
-    if: ${{ !inputs.stacked }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      run: ${{ steps.changed.outputs.run }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Select the check
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          elif git diff --quiet "$BASE_REF...HEAD" -- packages/schedule packages/internal/src/systemd.ts .github/workflows/ci.yml .github/actions/setup; then
-            echo "This change does not touch Schedule, the systemd escaping, or CI."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
+  # systemd escaping, or CI.
   schedule-os:
     name: schedule os timers (${{ matrix.os }}, ${{ matrix.scope }})
     needs:
-      - schedule-os-select
-    if: ${{ needs.schedule-os-select.outputs.run == 'true' }}
+      - select
+    if: ${{ needs.select.outputs.schedule-os == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     permissions:
@@ -1484,50 +1526,20 @@ jobs:
   schedule-os-success:
     needs:
       - schedule-os
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
     steps:
       - run: echo 'All OS timer checks passed'
 
-  # A .cfg file names the sources that its TLA+ spec models. scripts/formal/tlc.mjs selects the specs whose .tla, .cfg,
-  # or sources changed, and every spec when the runner or CI changed.
-  formal-select:
-    name: formal (select)
-    if: ${{ !inputs.stacked }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      run: ${{ steps.changed.outputs.run }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Select the specs
-        id: changed
-        env:
-          BASE_REF: origin/${{ github.base_ref }}
-        run: |
-          if [ "$FULL_SUITE" = "true" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          specs=$(node scripts/formal/tlc.mjs --list --since "$BASE_REF")
-          if [ -z "$specs" ]; then
-            echo "This change does not touch a TLA+ spec, the sources it models, the runner, or CI."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
+  # A .cfg file names the sources that its TLA+ spec models. A pull request runs this job only when it changes a .tla,
+  # .cfg, or source file of a spec, the runner, or CI.
   formal:
     name: formal (TLC)
     needs:
-      - formal-select
-    if: ${{ needs.formal-select.outputs.run == 'true' }}
+      - select
+    if: ${{ needs.select.outputs.formal == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -1663,28 +1675,45 @@ jobs:
       - name: Netlify end-to-end
         run: vp run e2e:netlify
 
-  # Publishes the pkg.pr.new previews after the ci gate passes, so a red pull request does not spend a runner on it.
-  # Branch protection requires this job's name. When the gate fails, this job reports skipped.
-  # Fork pull requests get no preview, as before this job moved here from a push workflow.
   publish-preview:
     name: publish preview packages
-    needs:
-      - ci
+    # It does not wait for ci: that wait cost a second runner queue, and both checks are required.
     if: >-
-      ${{ !cancelled() && needs.ci.result == 'success' &&
-      !inputs.stacked &&
+      ${{ !inputs.stacked &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # On main, a new push waits for the running publish instead of cancelling it.
-    # GitHub keeps only the newest pending run, so main always gets a preview.
+    permissions:
+      contents: read
+      actions: read
+    # The release dispatch and the pull request publish the same immutable commit.
+    # Serialize them by head SHA. Keep the queue per ref for other branches.
     concurrency:
-      group: pkg-pr-new-${{ github.ref }}
-      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+      group: pkg-pr-new-${{ startsWith(github.head_ref || github.ref_name, 'release/v') && (github.event.pull_request.head.sha || github.sha) || github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.head_ref || github.ref_name, 'release/v') }}
     env:
-      # A pull request run checks out its merge commit. The preview is the pull request head, as pkg.pr.new names it.
       PREVIEW_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
+      - name: Find a successful release preview
+        id: preview
+        if: startsWith(github.head_ref || github.ref_name, 'release/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ github.head_ref || github.ref_name }}
+        shell: bash
+        run: |
+          runs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$PREVIEW_SHA&per_page=100" |
+            jq -r '.workflow_runs[] | select(.head_repository.full_name == env.GITHUB_REPOSITORY and .head_branch == env.RELEASE_BRANCH) | .id')"
+          while read -r run; do
+            [[ -n "$run" ]] || continue
+            published="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=all&per_page=100" |
+              jq -r '.jobs[] | select(.name == "publish preview packages" and .conclusion == "success") | .html_url')"
+            if [[ -n "$published" ]]; then
+              echo "Preview for $PREVIEW_SHA already published by $published"
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done <<< "$runs"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -1704,6 +1733,7 @@ jobs:
           node .github/scripts/preview-packages.mjs "$PREVIEW_SHA" "$published_version"
 
       - name: Publish preview packages
+        if: steps.preview.outputs.published != 'true'
         run: |
           corepack enable pnpm
           ./node_modules/.bin/pkg-pr-new publish './packages/*' --pnpm --packageManager=pnpm

@@ -1,9 +1,11 @@
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+
 import { afterEach, expect, it, vi } from "vitest"
+
 import { createDriver } from "../src/drivers/fs.ts"
 import { generationSidecars, sidecarFiles } from "./fs-sidecars.ts"
+import { createGate, fsDriver } from "./support/storage.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
@@ -11,7 +13,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 })
 
 const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
-const roots: string[] = []
 
 async function externalDriver(root: string) {
   vi.resetModules()
@@ -19,30 +20,36 @@ async function externalDriver(root: string) {
   return createDriver({ driver: "fs", base: root })
 }
 
-afterEach(async () => {
+async function expectFile(
+  driver: ReturnType<typeof createDriver>,
+  text: string,
+  contentType: string,
+  version: string,
+) {
+  const blob = await driver.get("file.txt")
+  expect(await blob?.text()).toBe(text)
+  expect(blob?.type).toBe(contentType)
+  const expected = { size: text.length, contentType, metadata: { version } }
+  expect(await driver.head("file.txt")).toMatchObject(expected)
+  expect((await driver.list()).items).toEqual([expect.objectContaining(expected)])
+}
+
+afterEach(() => {
   vi.mocked(rm).mockReset().mockImplementation(actual.rm)
   vi.mocked(readFile).mockReset().mockImplementation(actual.readFile)
   vi.mocked(rename).mockReset().mockImplementation(actual.rename)
   vi.mocked(writeFile).mockReset().mockImplementation(actual.writeFile)
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
 it.each(["bytes", "metadata", "publication"] as const)("keeps partial %s hidden during a concurrent replacement", async (kind) => {
-  const scratch = tmpdir()
-  await mkdir(scratch, { recursive: true })
-  const root = await mkdtemp(join(scratch, "blob-atomic-"))
-  roots.push(root)
-  const driver = createDriver({ driver: "fs", base: root })
+  const { base: root, driver } = await fsDriver("blob-atomic-")
   await driver.put("file.txt", "old", { contentType: "text/plain", metadata: { version: "old" } })
-  let release!: () => void
-  let reached!: () => void
-  const paused = new Promise<void>(resolve => { release = resolve })
-  const started = new Promise<void>(resolve => { reached = resolve })
+  const gate = createGate()
   let intercepted = false
   vi.mocked(rename).mockImplementation(async (from, to) => {
     if (kind === "publication" && to === join(root, "file.txt")) {
-      reached()
-      await paused
+      gate.reached()
+      await gate.paused
     }
     await actual.rename(from, to)
   })
@@ -52,39 +59,26 @@ it.each(["bytes", "metadata", "publication"] as const)("keeps partial %s hidden 
     if (intercepted || !selected) return await actual.writeFile(path, data, options)
     intercepted = true
     if (data instanceof Uint8Array || typeof data === "string") await actual.writeFile(path, data.slice(0, 1), options)
-    reached()
-    await paused
+    gate.reached()
+    await gate.paused
     await actual.writeFile(path, data)
   })
   const publication = driver.put("file.txt", "complete", { contentType: "application/custom", metadata: { version: "new" } })
-  await started
+  await gate.started
   try {
     expect((await driver.list()).items.map(blob => blob.pathname)).toEqual(["file.txt"])
     const reader = createDriver({ driver: "fs", base: root })
-    const blob = await reader.get("file.txt")
-    expect(await blob?.text()).toBe("old")
-    expect(blob?.type).toBe("text/plain")
-    const expected = { size: 3, contentType: "text/plain", metadata: { version: "old" } }
-    expect(await reader.head("file.txt")).toMatchObject(expected)
-    expect((await reader.list()).items).toEqual([expect.objectContaining(expected)])
+    await expectFile(reader, "old", "text/plain", "old")
   }
   finally {
-    release()
+    gate.release()
     await publication
   }
-  const blob = await driver.get("file.txt")
-  expect(await blob?.text()).toBe("complete")
-  expect(blob?.type).toBe("application/custom")
-  const expected = { size: 8, contentType: "application/custom", metadata: { version: "new" } }
-  expect(await driver.head("file.txt")).toMatchObject(expected)
-  expect((await driver.list()).items).toEqual([expect.objectContaining(expected)])
+  await expectFile(driver, "complete", "application/custom", "new")
 })
 
-
 it("retries a read spanning publication and deletes only the observed generation", async () => {
-  const root = await mkdtemp(join(tmpdir(), "blob-atomic-"))
-  roots.push(root)
-  const driver = createDriver({ driver: "fs", base: root })
+  const { base: root, driver } = await fsDriver("blob-atomic-")
   const writer = createDriver({ driver: "fs", base: root })
   await driver.put("file.txt", "old", { contentType: "text/plain" })
   const oldMetadata = await generationSidecars(root)
@@ -107,12 +101,10 @@ it("retries a read spanning publication and deletes only the observed generation
 })
 
 it("ignores legacy metadata and reads metadata for a new payload generation", async () => {
-  const root = await mkdtemp(join(tmpdir(), "blob-atomic-"))
-  roots.push(root)
+  const { base: root, driver } = await fsDriver("blob-atomic-")
   await mkdir(join(root, ".vitehub", "blob-meta"), { recursive: true })
   await writeFile(join(root, "file.txt"), "legacy")
   await writeFile(join(root, ".vitehub", "blob-meta", `${Buffer.from("file.txt").toString("base64url")}.json`), JSON.stringify({ contentType: "text/plain" }))
-  const driver = createDriver({ driver: "fs", base: root })
   expect((await driver.get("file.txt"))?.type).toBe("")
   await driver.put("file.txt", "new", { contentType: "text/html" })
   expect((await driver.get("file.txt"))?.type).toBe("text/html")
@@ -121,24 +113,19 @@ it("ignores legacy metadata and reads metadata for a new payload generation", as
 })
 
 it("preserves a replacement prepared before concurrent deletion", async () => {
-  const root = await mkdtemp(join(tmpdir(), "blob-atomic-"))
-  roots.push(root)
-  const driver = createDriver({ driver: "fs", base: root })
+  const { base: root, driver } = await fsDriver("blob-atomic-")
   const writer = await externalDriver(root)
   await driver.put("file.txt", "old", { contentType: "text/plain" })
-  let release!: () => void
-  let reached!: () => void
-  const paused = new Promise<void>(resolve => { release = resolve })
-  const started = new Promise<void>(resolve => { reached = resolve })
+  const gate = createGate()
   vi.mocked(rename).mockImplementation(async (from, to) => {
     if (to === join(root, "file.txt")) {
-      reached()
-      await paused
+      gate.reached()
+      await gate.paused
     }
     await actual.rename(from, to)
   })
   const publication = writer.put("file.txt", "new bytes", { contentType: "text/html", metadata: { version: "new" } })
-  await started
+  await gate.started
   try {
     await driver.delete("file.txt")
     expect(await driver.get("file.txt")).toBeNull()
@@ -146,36 +133,25 @@ it("preserves a replacement prepared before concurrent deletion", async () => {
     expect((await driver.list()).items).toEqual([])
   }
   finally {
-    release()
+    gate.release()
     await publication
   }
-  const blob = await driver.get("file.txt")
-  expect(await blob?.text()).toBe("new bytes")
-  expect(blob?.type).toBe("text/html")
-  const expected = { size: 9, contentType: "text/html", metadata: { version: "new" } }
-  expect(await driver.head("file.txt")).toMatchObject(expected)
-  expect((await driver.list()).items).toEqual([expect.objectContaining(expected)])
+  await expectFile(driver, "new bytes", "text/html", "new")
   await driver.delete("file.txt")
   expect(await driver.get("file.txt")).toBeNull()
   expect(await sidecarFiles(root)).toEqual([])
 })
 
-
 it.each(["_vitehub", "_vitehub/derived"])("treats descendants of legacy file %s as missing", async (pathname) => {
-  const root = await mkdtemp(join(tmpdir(), "blob-atomic-"))
-  roots.push(root)
-  const driver = createDriver({ driver: "fs", base: root })
+  const { driver } = await fsDriver("blob-atomic-")
   await driver.put(pathname, "legacy data")
   expect(await driver.get(`${pathname}/missing`)).toBeNull()
   expect(await driver.head(`${pathname}/missing`)).toBeNull()
   expect(await (await driver.get(pathname))?.text()).toBe("legacy data")
 })
 
-
 it("moves the deleted payload aside before a post-removal writer publishes", async () => {
-  const root = await mkdtemp(join(tmpdir(), "blob-atomic-"))
-  roots.push(root)
-  const driver = createDriver({ driver: "fs", base: root })
+  const { base: root, driver } = await fsDriver("blob-atomic-")
   const writer = await externalDriver(root)
   await driver.put("file.txt", "old", { contentType: "text/plain" })
   vi.mocked(rm).mockImplementation(async (path, options) => {
@@ -197,67 +173,43 @@ it("moves the deleted payload aside before a post-removal writer publishes", asy
   })
   await driver.delete("file.txt")
   expect(published).toBe(true)
-  const blob = await driver.get("file.txt")
-  expect(await blob?.text()).toBe("new bytes")
-  expect(blob?.type).toBe("text/html")
-  const expected = { size: 9, contentType: "text/html", metadata: { version: "new" } }
-  expect(await driver.head("file.txt")).toMatchObject(expected)
-  expect((await driver.list()).items).toEqual([expect.objectContaining(expected)])
+  await expectFile(driver, "new bytes", "text/html", "new")
 })
 
 it.each([false, true])("keeps concurrent deletion idempotent with replacement=%s", async (replace) => {
-  const root = await mkdtemp(join(tmpdir(), "blob-atomic-"))
-  roots.push(root)
-  const driver = createDriver({ driver: "fs", base: root })
+  const { base: root, driver } = await fsDriver("blob-atomic-")
   const other = await externalDriver(root)
   await driver.put("file.txt", "old", { contentType: "text/plain" })
-  let reached!: () => void
-  let release!: () => void
-  const started = new Promise<void>(resolve => { reached = resolve })
-  const moved = new Promise<void>(resolve => { release = resolve })
+  const gate = createGate()
   let first = true
   vi.mocked(rename).mockImplementation(async (from, to) => {
     if (from !== join(root, "file.txt")) return actual.rename(from, to)
     if (first) {
       first = false
-      reached()
-      await moved
-      try {
-        await actual.rename(from, to)
-      }
-      catch (error) {
-        if (replace) await other.put("file.txt", "new bytes", { contentType: "text/html", metadata: { version: "new" } })
-        throw error
-      }
+      gate.reached()
+      await gate.paused
     }
-    else {
-      try {
-        await actual.rename(from, to)
-      }
-      catch (error) {
-        if (replace) await other.put("file.txt", "new bytes", { contentType: "text/html", metadata: { version: "new" } })
-        throw error
-      }
+    try {
+      await actual.rename(from, to)
+    }
+    catch (error) {
+      if (replace) await other.put("file.txt", "new bytes", { contentType: "text/html", metadata: { version: "new" } })
+      throw error
     }
   })
   const losing = driver.delete("file.txt")
   const result = Promise.allSettled([losing])
-  await started
+  await gate.started
   try {
     await other.delete("file.txt")
   }
   finally {
-    release()
+    gate.release()
   }
   expect(await result).toEqual([{ status: "fulfilled", value: undefined }])
   expect(await readdir(join(root, ".vitehub", "blob-deletes"))).toEqual([])
   if (replace) {
-    const blob = await driver.get("file.txt")
-    expect(await blob?.text()).toBe("new bytes")
-    expect(blob?.type).toBe("text/html")
-    const expected = { size: 9, contentType: "text/html", metadata: { version: "new" } }
-    expect(await driver.head("file.txt")).toMatchObject(expected)
-    expect((await driver.list()).items).toEqual([expect.objectContaining(expected)])
+    await expectFile(driver, "new bytes", "text/html", "new")
   }
   else {
     expect(await driver.get("file.txt")).toBeNull()

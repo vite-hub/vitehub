@@ -13,6 +13,16 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
+async function createAgentRoot(name: string) {
+  const rootDir = await mkdtemp(join(tmpdir(), `vitehub-nuxt-agent-${name}-`))
+  roots.push(rootDir)
+  const serverDir = join(rootDir, "server")
+  await mkdir(join(serverDir, "agents"), { recursive: true })
+  await writeFile(join(serverDir, "agents", "support.ts"), "export default {}\n", "utf8")
+  await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: `vitehub-nuxt-agent-${name}` }), "utf8")
+  return { rootDir, serverDir }
+}
+
 it("prepares names from the Vite root and Nuxt server directory, then clears them when disabled", async () => {
   const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-agent-names-"))
   roots.push(rootDir)
@@ -39,13 +49,8 @@ it("prepares names from the Vite root and Nuxt server directory, then clears the
 })
 
 it.each(["prepare", "build"] as const)("writes the generated Agent files again after Nuxt clears the build directory in nuxt %s", async (command) => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-agent-clear-"))
-  roots.push(rootDir)
-  const serverDir = join(rootDir, "server")
+  const { rootDir, serverDir } = await createAgentRoot("clear")
   const buildDir = join(rootDir, ".nuxt")
-  await mkdir(join(serverDir, "agents"), { recursive: true })
-  await writeFile(join(serverDir, "agents", "support.ts"), "export default {}\n", "utf8")
-  await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "vitehub-nuxt-agent-clear" }), "utf8")
 
   const hooks = new Map<string, Array<(config: Record<string, unknown>) => Promise<void> | void>>()
   const nuxt = {
@@ -69,14 +74,9 @@ it.each(["prepare", "build"] as const)("writes the generated Agent files again a
 })
 
 it.each([false, true].flatMap(dev => [undefined, false, true].map(noExternals => ({ dev, noExternals }))))("registers Agent handlers and applies Nitro 3 inlining (dev: $dev, noExternals: $noExternals)", async ({ dev, noExternals }) => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-agent-root-"))
-  roots.push(rootDir)
+  const { rootDir, serverDir } = await createAgentRoot("root")
   const srcDir = join(rootDir, "app")
-  const serverDir = join(rootDir, "server")
   const buildDir = join(rootDir, ".nuxt")
-  await mkdir(join(serverDir, "agents"), { recursive: true })
-  await writeFile(join(serverDir, "agents", "support.ts"), "export default {}\n", "utf8")
-  await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "vitehub-nuxt-agent-root" }), "utf8")
 
   let nitroConfigHook: ((config: Record<string, unknown>) => Promise<void>) | undefined
   const nuxt = {
@@ -157,12 +157,7 @@ it.each([
   [{ invocations: "memory" as const }, `installAgentInvocations({ default: "memory" })`],
   [{}, "installAgentInvocations({ journal: { projectRoot: "],
 ])("installs the app-wide Agent Invocation journal first in the Nuxt Nitro config: %j", async (agent, installation) => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-agent-invocations-"))
-  roots.push(rootDir)
-  const serverDir = join(rootDir, "server")
-  await mkdir(join(serverDir, "agents"), { recursive: true })
-  await writeFile(join(serverDir, "agents", "support.ts"), "export default {}\n", "utf8")
-  await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "vitehub-nuxt-agent-invocations" }), "utf8")
+  const { rootDir, serverDir } = await createAgentRoot("invocations")
 
   let nitroConfigHook: ((config: Record<string, unknown>) => Promise<void>) | undefined
   const nuxt = {
@@ -198,12 +193,7 @@ it.each([
 })
 
 it("leaves the serve-only Console out of the workflow registry of a Nuxt build", async () => {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-nuxt-agent-workflow-registry-"))
-  roots.push(rootDir)
-  const serverDir = join(rootDir, "server")
-  await mkdir(join(serverDir, "agents"), { recursive: true })
-  await writeFile(join(serverDir, "agents", "support.ts"), "export default {}\n", "utf8")
-  await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "vitehub-nuxt-agent-workflow-registry" }), "utf8")
+  const { rootDir, serverDir } = await createAgentRoot("workflow-registry")
 
   let nitroConfigHook: ((config: Record<string, unknown>) => Promise<void>) | undefined
   const nuxt = {
