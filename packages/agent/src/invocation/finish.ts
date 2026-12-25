@@ -81,8 +81,14 @@ function agentStructuredResult(result: unknown, text: string | undefined): unkno
   if (text !== undefined || result === undefined) return undefined
   if (Array.isArray(result)) return result
   if (!isRuntimeRecord(result)) return undefined
-  const steps: unknown = Object.getOwnPropertyDescriptor(result, "steps")?.value
-  if (hasNonAssistantContent(result) || (Array.isArray(steps) && steps.some(hasNonAssistantContent))) return
+  const seen = new Set<object>()
+  let source: unknown = result
+  while (isRuntimeRecord(source) && !seen.has(source)) {
+    seen.add(source)
+    const steps: unknown = Object.getOwnPropertyDescriptor(source, "steps")?.value
+    if (hasNonAssistantContent(source) || (Array.isArray(steps) && steps.some(hasNonAssistantContent))) return
+    source = Object.getOwnPropertyDescriptor(source, "raw")?.value
+  }
   const prototype: unknown = Object.getPrototypeOf(result)
   return prototype === Object.prototype || prototype === null ? result : undefined
 }

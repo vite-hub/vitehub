@@ -155,6 +155,7 @@ export function createManualDeliveryProgressUpdater(
   const textFromEvent = (event: unknown): string | undefined => {
     if (options?.updates === "commentary") {
       const progress = isRuntimeRecord(event) && typeof event.text === "string"
+        && (event.role ?? "assistant") === "assistant"
         && ((event.type === "text-delta" && event.phase === "commentary") || event.type === "reasoning-delta")
       if (!progress) return
       if (event.id !== undefined) {

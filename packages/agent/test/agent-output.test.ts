@@ -1073,6 +1073,17 @@ describe("agent output helpers", () => {
     ])
   })
 
+  it("uses only assistant commentary for chat progress", async () => {
+    const { createManualDeliveryProgressUpdater } = await import("../src/server/chat-delivery.ts")
+    const edits: unknown[] = []
+    const placeholder = { edit: async (message: unknown) => edits.push(message) }
+    const progress = createManualDeliveryProgressUpdater({ placeholder }, () => {}, undefined, { updates: "commentary" })
+    progress.update({ type: "text-delta", role: "user", phase: "commentary", text: "question" })
+    progress.update({ type: "text-delta", role: "assistant", phase: "commentary", text: "working" })
+    await progress.finish()
+    expect(edits).toEqual([{ markdown: "working" }])
+  })
+
   it.each([undefined, "final"])("keeps the assistant fallback after user text with phase %s", async (phase) => {
     const output = () => ({
       fullStream: (async function* () {

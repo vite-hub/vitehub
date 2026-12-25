@@ -217,15 +217,26 @@ describe("Agent telemetry", () => {
     expect(await streamed.finishResult()).toMatchObject({ text: "answer" })
   })
 
-  it.each(["content", "steps"])("omits user-only %s from output telemetry", async (kind) => {
+  it.each(["content", "steps", "stream"])("omits user-only %s from output telemetry", async (kind) => {
     const host = hostRuntime()
     const exporter = vi.fn()
     const content = [{ type: "text", role: "user", text: "private question" }]
     const agent = defineAgent({
       capabilities: [defineCapability({ id: "output", telemetry: { content: { outputs: true }, exporter } })],
-      driver: { run: async () => kind === "content" ? { content } : { steps: [{ content }] } },
+      driver: { run: async () => {
+        if (kind === "stream") return { content, fullStream: (async function* () {
+          yield { type: "text-delta", role: "user", text: "private question" }
+          yield { type: "finish" }
+        })() }
+        return kind === "content" ? { content } : { steps: [{ content }] }
+      } },
     })
-    await runAgentWithContext(agent, host.context({ run: { runId: "output" } }), {})
+    const context = host.context({ run: { runId: "output" } })
+    if (kind === "stream") {
+      const stream = await streamAgentInline(agent, context, {})
+      for await (const _event of stream as AsyncIterable<unknown>) {}
+    }
+    else await runAgentWithContext(agent, context, {})
     await host.settle()
     expect(exporter).toHaveBeenCalled()
     expect(JSON.stringify(exporter.mock.calls)).not.toContain("private question")
