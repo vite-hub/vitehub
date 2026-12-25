@@ -64,11 +64,15 @@
       "drop-field",
       "hold-to-delete",
       "inline-edit",
+      "markdown",
+      "markdown-fast",
+      "markdown-states",
+      "markdown-stream",
       "motion",
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown). It is not a listener of the component."
   },
   {
     "framework": "react",
@@ -80,11 +84,15 @@
       "drop-field",
       "hold-to-delete",
       "inline-edit",
+      "markdown",
+      "markdown-fast",
+      "markdown-states",
+      "markdown-stream",
       "motion",
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown). It is not a listener of the component."
   },
   {
     "framework": "svelte",
@@ -96,11 +104,15 @@
       "drop-field",
       "hold-to-delete",
       "inline-edit",
+      "markdown",
+      "markdown-fast",
+      "markdown-states",
+      "markdown-stream",
       "motion",
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown). It is not a listener of the component."
   },
   {
     "framework": "react",
@@ -151,5 +163,26 @@
     "match": "resize observers: 1",
     "example": "motion",
     "reason": "The Svelte MotionList watches its children with a ResizeObserver to find their size changes, because Svelte has no child list to compare. The Vue MotionList does not use one. The observer is removed when the list unmounts."
+  },
+  {
+    "framework": "vue",
+    "field": "unmount",
+    "match": "media query listeners: 2",
+    "example": "markdown-states",
+    "reason": "markdown-states holds two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+  },
+  {
+    "framework": "react",
+    "field": "unmount",
+    "match": "media query listeners: 2",
+    "example": "markdown-states",
+    "reason": "markdown-states holds two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+  },
+  {
+    "framework": "svelte",
+    "field": "unmount",
+    "match": "media query listeners: 2",
+    "example": "markdown-states",
+    "reason": "markdown-states holds two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   }
 ]

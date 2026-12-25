@@ -17,6 +17,8 @@ export const entrySources: Readonly<Record<string, string>> = {
   "./highlight": "src/highlight.ts",
   "./highlight/core": "src/highlight-core.ts",
   "./markdown": "src/markdown.ts",
+  "./markdown/core": "src/markdown-core.ts",
+  "./markdown/string-core": "src/markdown-string-core.ts",
   "./markdown-editor": "src/markdown-editor.ts",
   "./message-parts": "src/message-parts.ts",
   "./motion": "src/motion.ts",
