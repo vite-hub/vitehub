@@ -62,6 +62,20 @@ async function open(page, url) {
   return errors
 }
 
+async function openTallFixture(page, url) {
+  const errors = await open(page, url)
+  await page.addStyleTag({ content: '[data-message-id="tall"] { min-height: 40rem }' })
+  return errors
+}
+
+async function assertTallMessage(page) {
+  const { height, viewportHeight } = await page.locator(viewport).evaluate(node => ({
+    height: node.querySelector('[data-message-id="tall"]').getBoundingClientRect().height,
+    viewportHeight: node.clientHeight,
+  }))
+  assert.ok(height > viewportHeight, `expected a tall message, got ${height}px in a ${viewportHeight}px viewport`)
+}
+
 async function wheelUp(page, amount = 200) {
   const before = await top(page)
   await page.mouse.wheel(0, -amount)
@@ -159,7 +173,7 @@ for (const [name, url] of cases) {
 
   test(`${name}: a tall new message is anchored without a frame at the end`, async () => {
     const page = await browser.newPage({ reducedMotion: "reduce", viewport: { height: 700, width: 900 } })
-    const errors = await open(page, url)
+    const errors = await openTallFixture(page, url)
     const painted = await page.evaluate(async () => {
       const node = document.querySelector('[data-slot="message-scroller-viewport"]')
       const seen = []
@@ -169,12 +183,13 @@ for (const [name, url] of cases) {
         if (running) requestAnimationFrame(tick)
       }
       tick()
-      window.scroller.send("tall", Array.from({ length: 30 }, (_, line) => `Line ${line + 1} of a long question`).join("\n"))
+      window.scroller.send("tall", "A long question")
       await new Promise(resolve => setTimeout(resolve, 600))
       running = false
       const item = node.querySelector('[data-message-id="tall"]')
       return { offset: Math.round(item.getBoundingClientRect().top - node.getBoundingClientRect().top), seen }
     })
+    await assertTallMessage(page)
     const moves = painted.seen.filter((value, index) => value !== painted.seen[index - 1])
     console.log(`${name}: scrollTop per frame after a tall message: ${moves.join(" -> ")}; message offset at the end: ${painted.offset}px`)
     assert.ok(painted.offset <= 64 + 1 && painted.offset >= 0, `the message sits ${painted.offset}px below the top`)
@@ -185,7 +200,7 @@ for (const [name, url] of cases) {
 
   test(`${name}: a new message stays where it was put while older messages above it render late`, async () => {
     const page = await browser.newPage({ reducedMotion: "reduce", viewport: { height: 700, width: 900 } })
-    const errors = await open(page, url)
+    const errors = await openTallFixture(page, url)
     const painted = await page.evaluate(async () => {
       const node = document.querySelector('[data-slot="message-scroller-viewport"]')
       const samples = []
@@ -203,12 +218,13 @@ for (const [name, url] of cases) {
         }
       })()
       window.scroller.prepend(5)
-      window.scroller.send("tall", Array.from({ length: 30 }, (_, line) => `Line ${line + 1} of a long question`).join("\n"))
+      window.scroller.send("tall", "A long question")
       await new Promise(resolve => setTimeout(resolve, 600))
       running = false
       await run
       return samples
     })
+    await assertTallMessage(page)
     const offsets = painted.map(sample => Math.round(sample.offset * 10) / 10)
     console.log(`${name}: message offset per painted frame with older messages rendering late: ${offsets.filter((value, index) => value !== offsets[index - 1]).join(" -> ")}`)
     assert.ok(painted.length > 3, "the message was never painted")
