@@ -125,6 +125,18 @@ describe("pluginArchive and pluginDigest", () => {
 })
 
 describe("servePlugin", () => {
+  it("isolates manifest bytes and updates the ETag when file bytes change", async () => {
+    const demo = definePlugin({ name: "demo", files: { LICENSE: "A" } })
+    pluginFiles(demo)["plugin.json"]!.fill(0)
+    expect(JSON.parse(decoder.decode(pluginFiles(demo)["plugin.json"]))).toMatchObject({ name: "demo" })
+    const path = "/.well-known/agent-plugin/demo/LICENSE"
+    const first = await servePlugin(get(path), demo)
+    demo.files.LICENSE![0] = 66
+    const second = await servePlugin(get(path), demo)
+    expect(second?.headers.get("etag")).not.toBe(first?.headers.get("etag"))
+    expect(await second?.text()).toBe("B")
+  })
+
   it("serves prototype names only when the package includes them", async () => {
     const path = "/.well-known/agent-plugin/demo/constructor"
     expect((await servePlugin(get(path), definePlugin({ name: "demo" })))?.status).toBe(404)

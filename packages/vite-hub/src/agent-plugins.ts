@@ -312,7 +312,6 @@ const manifestJsonCache = new WeakMap<Plugin, Uint8Array<ArrayBuffer>>()
 const hasRemoteHooksCache = new WeakMap<Plugin, boolean>()
 const executablesCache = new WeakMap<Plugin, ReadonlySet<string>>()
 const remoteRoutesCache = new WeakMap<Plugin, ReadonlyMap<string, ReadonlySet<PluginHookEvent>>>()
-const indexJsonCache = new WeakMap<Uint8Array, Uint8Array<ArrayBuffer>>()
 
 function manifestJson(plugin: Plugin): Uint8Array<ArrayBuffer> {
   let bytes = manifestJsonCache.get(plugin)
@@ -385,24 +384,17 @@ function mcpJson(plugin: Plugin, origin: string): Uint8Array<ArrayBuffer> {
  */
 export function pluginFiles(plugin: Plugin, options: PluginPackageOptions = {}): Record<string, Uint8Array<ArrayBuffer>> {
   const origin = packageOrigin(plugin, options.origin) ?? ""
-  const files: Record<string, Uint8Array<ArrayBuffer>> = { "plugin.json": manifestJson(plugin) }
+  const files: Record<string, Uint8Array<ArrayBuffer>> = { "plugin.json": manifestJson(plugin).slice() }
   if (Object.keys(plugin.hooks).length > 0) files["hooks.json"] = json(hooksDocument(plugin, origin))
   if (plugin.mcp) files["mcp.json"] = mcpJson(plugin, origin)
   return { ...files, ...plugin.files }
 }
 
 const archives = new WeakMap<Plugin, { origin: string | undefined, archive: Promise<Uint8Array<ArrayBuffer>> }>()
-const digests = new WeakMap<Uint8Array, Promise<string>>()
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
   return `sha256:${Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join("")}`
-}
-
-function cachedSha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
-  let digest = digests.get(bytes)
-  if (!digest) digests.set(bytes, digest = sha256(bytes))
-  return digest
 }
 
 /**
@@ -422,7 +414,7 @@ export function pluginArchive(plugin: Plugin, options: PluginPackageOptions = {}
 
 /** `sha256:<hex>` of {@link pluginArchive}: the digest that `index.json` of {@link servePlugin} lists. */
 export async function pluginDigest(plugin: Plugin, options: PluginPackageOptions = {}): Promise<string> {
-  return await cachedSha256(await pluginArchive(plugin, options))
+  return await sha256(await pluginArchive(plugin, options))
 }
 
 /** Options of {@link servePlugin}. */
@@ -478,12 +470,7 @@ export async function servePlugin(request: Request, plugin: Plugin, options: Ser
   let type: string
   if (path === "index.json") {
     const archive = await pluginArchive(plugin, packageOptions)
-    let indexBody = indexJsonCache.get(archive)
-    if (!indexBody) {
-      indexBody = encoder.encode(`${JSON.stringify({ name: plugin.name, version: plugin.version, digest: await cachedSha256(archive) }, null, 2)}\n`)
-      indexJsonCache.set(archive, indexBody)
-    }
-    body = indexBody
+    body = encoder.encode(`${JSON.stringify({ name: plugin.name, version: plugin.version, digest: await sha256(archive) }, null, 2)}\n`)
     type = "application/json"
   }
   else if (path === `${plugin.name}.tar.gz`) {
@@ -502,7 +489,7 @@ export async function servePlugin(request: Request, plugin: Plugin, options: Ser
       body = mcpJson(plugin, packageOrigin(plugin, url.origin) ?? "")
     }
     else if (Object.hasOwn(plugin.files, file)) {
-      body = plugin.files[file]!
+      body = new Uint8Array(plugin.files[file]!)
     }
     else {
       return notFound()
@@ -513,7 +500,7 @@ export async function servePlugin(request: Request, plugin: Plugin, options: Ser
     return notFound()
   }
 
-  const etag = `"${await cachedSha256(body)}"`
+  const etag = `"${await sha256(body)}"`
   const condition = request.headers.get("if-none-match")
   const matches = condition === "*" || condition?.split(",").some(tag => tag.trim().replace(/^W\//, "") === etag)
   return new Response(matches || request.method === "HEAD" ? null : body, { headers: { ...headers, "content-type": type, etag }, status: matches ? 304 : 200 })

@@ -176,7 +176,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       let sharedHost: ReturnType<typeof openPluginHostSession> | undefined
       const getHost = () => {
         if (!sharedHost) {
-          sharedHost = openPluginHostSession(undefined)
+          sharedHost = openPluginHostSession(context.abortSignal)
           sharedHost.catch(() => { sharedHost = undefined })
         }
         return sharedHost

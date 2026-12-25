@@ -95,7 +95,28 @@ function readSkillFrontmatter(markdown: string): unknown {
 
 /** Load the plugin at `options.root`. Throws an `AGENT_PLUGIN_*` diagnostic when the plugin is rejected. */
 export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlugin> {
-  const { components = {}, files, key } = options
+  const { components = {}, files: source, key } = options
+  const waiting: Array<() => void> = []
+  let available = 32
+  async function limited<T>(operation: () => T | Promise<T>): Promise<T> {
+    if (available > 0) available--
+    else await new Promise<void>(resolve => waiting.push(resolve))
+    try {
+      return await operation()
+    }
+    finally {
+      const next = waiting.shift()
+      if (next) next()
+      else available++
+    }
+  }
+  const files: PluginFileSystem = {
+    kind: path => limited(() => source.kind(path)),
+    list: path => limited(() => source.list(path)),
+    ...(source.listEntries && { listEntries: (path: string) => limited(() => source.listEntries!(path)) }),
+    readFile: path => limited(() => source.readFile(path)),
+    realpath: path => limited(() => source.realpath(path)),
+  }
   if (await files.kind(options.root) !== "directory") {
     throw pluginDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: `"${options.root}" is not a directory.` })
   }
