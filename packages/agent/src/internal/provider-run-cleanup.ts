@@ -30,6 +30,7 @@ import { resolveWorkspaceAutoCommit } from "@vite-hub/workspace/internal/workspa
 import type { Session, Turn } from "ai-harnesses"
 import type { WorkspaceSession } from "@vite-hub/workspace"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { setAgentWorkspaceDiff } from "../agent-workspace-runtime.ts"
 import { traceAgentEvent } from "../trace.ts"
 import type { StreamEvent } from "../messages.ts"
@@ -562,7 +563,7 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
     ? Promise.allSettled(deferredResourceCleanups).then(() => undefined)
     : undefined
   if (state.preservesProviderSession && state.sessionKey) {
-    if (getViteHubErrorShape(state.caught)?.code === "AGENT_PLUGIN_PROMPT_DENIED") {
+    if (pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED.is(state.caught)) {
       try {
         await state.sessionStore?.restore()
       }
@@ -615,7 +616,7 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
       type: "error",
     })
     if (recoverable) return { error: cleanupError.message, recoverable, type: "error" }
-    if (getViteHubErrorShape(state.caught)?.code === "AGENT_PLUGIN_PROMPT_DENIED") throw state.caught
+    if (pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED.is(state.caught)) throw state.caught
     throw cleanupError
   }
 }

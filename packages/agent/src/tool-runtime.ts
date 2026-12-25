@@ -1,3 +1,4 @@
+import { pluginDiagnostics } from "./plugin-diagnostics.ts"
 import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { executionBudgetCharged, executionBudgetHandledBy, executionBudgetOverride, isExecutionBudgetHandled, markExecutionBudgetHandled } from "@vite-hub/runtime/internal/execution-budget"
 import {
@@ -437,15 +438,6 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
   return changed ? next as TTools : tools
 }
 
-export class PluginToolFailure extends Error {
-  readonly context: string[]
-
-  constructor(cause: unknown, context: string[]) {
-    super("Agent tool failed", { cause })
-    this.context = context
-  }
-}
-
 /**
  * Run plugin `PreToolUse` before each call and `PostToolUse` after each completed call, both with one `tool_use_id`.
  * `before` throws to deny the call. A call that a tool policy stopped or held for approval, or that the turn aborted,
@@ -468,8 +460,8 @@ export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(
 
     const pendingHookIds = new WeakMap<AgentToolApprovalBinding, string>()
     const execute = tool.execute
-    const wrappedExecute = async (input: unknown, context?: AgentToolExecutionContext) => {
-      const grant = (context as AgentToolApprovalExecutionContext | undefined)?.[toolApprovalGrantContextKey]
+    const wrappedExecute = async (input: unknown, context?: AgentToolApprovalExecutionContext) => {
+      const grant = context?.[toolApprovalGrantContextKey]
       const binding = toolApproval.check(grant)
       const approvedId = binding && pendingHookIds.get(binding)
       const call = { context, id: approvedId || context?.toolCallId || crypto.randomUUID(), input, name, tool }
@@ -488,7 +480,7 @@ export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(
         }
         if (!context?.abortSignal?.aborted && code !== "APPROVAL_REQUIRED" && code !== "CAPABILITY_DENIED") {
           const added = await hooks.afterTool({ ...call, error })
-          if (withContext && added.length) throw new PluginToolFailure(error, added)
+          if (withContext && added.length) throw pluginDiagnostics.AGENT_PLUGIN_TOOL_FAILED({ cause: error, context: added })
         }
         throw error
       }

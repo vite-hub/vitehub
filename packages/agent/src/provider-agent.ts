@@ -69,7 +69,7 @@ import { isAuxiliaryAgentAdapterContext, markAuxiliaryMessageChannelInstructionC
 import { attachmentStringBytes, currentInputAttachments, isArrayBufferValue, isAttachmentBlob, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "./messages.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
-import { PluginToolFailure, approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget, withPluginToolHooks } from "./tool-runtime.ts"
+import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget, withPluginToolHooks } from "./tool-runtime.ts"
 import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, rememberProviderUsage, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
 import { attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
 import type { InputAttachmentOrigin, InputAttachmentsReport } from "./internal/input-attachments.ts"
@@ -1587,8 +1587,8 @@ async function startToolServer(
             }
           }
         }
-        const text = toolError instanceof PluginToolFailure
-          ? [formatRuntimeDiagnosticError(toolError.cause), ...toolError.context].join("\n\n")
+        const text = pluginDiagnostics.AGENT_PLUGIN_TOOL_FAILED.is(toolError)
+          ? [formatRuntimeDiagnosticError(toolError.cause), ...toolError.data.context].join("\n\n")
           : formatRuntimeDiagnosticError(toolError)
         return { content: [{ text, type: "text" }], isError: true }
       }
@@ -2844,7 +2844,7 @@ async function* runProvider<
     }
   }
   catch (error) {
-    if (getViteHubErrorShape(error)?.code === "AGENT_PLUGIN_PROMPT_DENIED") {
+    if (pluginDiagnostics.AGENT_PLUGIN_PROMPT_DENIED.is(error)) {
       state.caught = error
       throw error
     }
