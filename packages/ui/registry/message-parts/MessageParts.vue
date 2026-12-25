@@ -3,19 +3,13 @@ import "../core/vitehub.css";
 import "./message-parts.css";
 import { MessagePartsRenderer } from "@vite-hub/ui/message-parts";
 import { Markdown, MarkdownImage } from "../markdown/index.ts";
+import { imageOf } from "./image.ts";
 import type { MessagePartsProps, MessagePartsSlots } from "./types.ts";
 
 defineOptions({ name: "MessageParts" });
 const { parts, streaming = false } = defineProps<MessagePartsProps>();
 const slots = defineSlots<MessagePartsSlots>();
 const slotNames = () => Object.keys(slots) as (keyof MessagePartsSlots)[];
-
-function imageOf({ image, mediaType, part }: Parameters<NonNullable<MessagePartsSlots["file"]>>[0]): string | undefined {
-  if (image) return image;
-  const url = "url" in part ? part.url : undefined;
-  if (typeof url === "string" && url && !URL.canParse(url) && (mediaType === "image" || mediaType.startsWith("image/"))) return url;
-  return undefined;
-}
 </script>
 
 <template>
