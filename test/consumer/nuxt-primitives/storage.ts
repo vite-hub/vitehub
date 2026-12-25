@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 
 import { syncTables } from "../../../packages/sync/src/database.ts"
 import { expectJson, type PrepareContext, type PrimitiveRow } from "./row.ts"
@@ -7,6 +8,13 @@ import { expectJson, type PrepareContext, type PrimitiveRow } from "./row.ts"
 const placeholderD1Id = "00000000-0000-0000-0000-000000000000"
 const placeholderKVId = "00000000000000000000000000000000"
 const syncTablesSql = syncTables.map(statement => `${statement};`).join("\n--> statement-breakpoint\n")
+const paymentsTablesSql = [
+  "CREATE TABLE `vitehub_payments` (`order_id` text PRIMARY KEY, `status` text NOT NULL, `amount` integer NOT NULL, `currency` text NOT NULL, `name` text NOT NULL, `email` text, `user_id` text, `checkout_attempt` integer NOT NULL, `session_id` text, `session_url` text, `session_expires_at` integer, `payment_intent` text, `paid_amount` integer, `refunded_amount` integer NOT NULL, `claim_token` text, `claimed_until` integer, `attempts` integer NOT NULL, `last_error` text, `created_at` integer NOT NULL, `updated_at` integer NOT NULL, `paid_at` integer, `fulfilled_at` integer, `forgotten_at` integer);",
+  "CREATE UNIQUE INDEX `vitehub_payments_session` ON `vitehub_payments` (`session_id`);",
+  "CREATE INDEX `vitehub_payments_intent` ON `vitehub_payments` (`payment_intent`);",
+  "CREATE INDEX `vitehub_payments_status` ON `vitehub_payments` (`status`,`updated_at`);",
+  "CREATE INDEX `vitehub_payments_user` ON `vitehub_payments` (`user_id`);",
+].join("\n--> statement-breakpoint\n")
 
 export async function migrateDatabase({ mode, appDir, vitehub, wrangler }: PrepareContext) {
   if (mode === "node-build") return
@@ -36,10 +44,37 @@ async function waitUntilEarlyInClockMinute() {
 }
 
 function expectEqual(actual: unknown, expected: unknown, what: string) {
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`${what}: ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`)
+  if (!isDeepStrictEqual(actual, expected)) throw new Error(`${what}: ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`)
 }
 
 export const storage: PrimitiveRow[] = [
+  {
+    id: "payments",
+    packages: ["@vite-hub/payments"],
+    files: {
+      "server/payments.ts": `
+        import { definePayments, stripe } from "vite-hub/payments"
+        export default definePayments({ provider: stripe(), onPaid: () => {} })
+      `,
+      "server/api/primitives/payments.ts": `
+        import { defineEventHandler } from "nitro/h3"
+        import { payments } from "vite-hub/payments"
+        export default defineEventHandler(async () => {
+          const [error] = await payments.checkout({
+            order: "sample", amount: 1.5, currency: "eur", name: "Sample",
+            successUrl: "https://example.com/success", cancelUrl: "https://example.com/cancel",
+          })
+          return { code: error?.code }
+        })
+      `,
+      "server/databases/default/migrations/20261125000002_primitive_payments/migration.sql": paymentsTablesSql,
+    },
+    async probe({ fetch }) {
+      await expectJson(await fetch("/api/primitives/payments"), { code: "PAYMENTS_INPUT_INVALID" })
+      const response = await fetch("/_vitehub/payments/webhook")
+      if (response.status !== 405 || response.headers.get("allow") !== "POST") throw new Error("The Payments webhook must accept POST only.")
+    },
+  },
   {
     id: "kv",
     packages: ["@vite-hub/kv"],

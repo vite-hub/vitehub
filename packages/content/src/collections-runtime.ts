@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isPlainRecord } from "@vite-hub/internal/object"
-import { createContentEvents, type ContentEvents } from "./publish-event.ts"
+import { createContentEvents, withBasePublishes, type ContentEvents } from "./publish-event.ts"
 import { array, defineCollection } from "@vite-hub/source"
 import { ViteHubError } from "@vite-hub/runtime"
 import { isWorkspaceConflict, registerWorkspacePlugin, resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
@@ -17,7 +17,6 @@ import {
   compileDocumentsPath,
   contentInvalid,
   contentInvalidDocuments,
-  fieldsJsonSchema,
   localeGlobs,
   normalizeFrontmatter,
   orderFrontmatter,
@@ -29,13 +28,14 @@ import {
 import { coalesce, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
 import { assertRef, conflictRef, contentConflict, contentNotFound } from "./collections-errors.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { fieldsJsonSchema } from "./fields-schema.ts"
 import { dropTags, publishedTags } from "./tags.ts"
 import { prepareDocumentSave } from "./frontmatter.ts"
 import { createCollectionHistory, publishedHistory } from "./collection-history.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
 import { createContentTrash } from "./trash.ts"
 import { BoundedCache, memoize } from "./bounded-cache.ts"
-import { hideFile, openRead, overlayKey, overlayRevision, storedDocumentChanged, storedFiles, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
+import { baseOf, hideFile, openRead, overlayKey, overlayRevision, storedDocumentChanged, storedFiles, type ContentBaseReader, type ContentBaseRevision, type OpenedRevision } from "./overlay.ts"
 import { isContentSeoField } from "./seo.ts"
 import { contentLive, contentLiveRoom, contentLiveSession, contentTenantRoom } from "./live.ts"
 import { mergeContentDocument, type ContentMergeConflict } from "./merge.ts"
@@ -636,12 +636,14 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
   head(ref: ContentRef): Promise<string | null>
   /** The published documents of collections with `tenants: "override"`, for tenant runtimes. */
   readonly base: ContentBaseReader
+  /** Whether the collection is defined with `tenants: "override"`, so a tenant reads base documents in it. */
+  overrides(name: string): boolean
   /** Every document of one collection on a revision, with its text and its field issues, for `content.check()`. */
   checkDocuments(name: string, revision: string, canRead?: (id: string) => Promise<boolean>): Promise<Array<{ id: string, path: string, locale?: string, text: string, issues?: ContentFieldIssue[] }>>
   /** Presence and edit leases of documents, in the Database of the Workspace history. */
   readonly sessions: ContentSessions
   /** The tenants of the Workspace: its partitions that have a commit, and the deletion of one. */
-  readonly partitions: { list(): Promise<string[]>, remove(partition: string): Promise<void> }
+  readonly partitions: { list(options?: { ref?: string }): Promise<string[]>, remove(partition: string): Promise<void> }
   /** Remove the Workspace validation plugin. */
   dispose(): void
 }
@@ -674,7 +676,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     folders: documentFolders,
     publishing: commit => contentWrites.run("publish", commit),
     match: path => [...collections.values()].some(collection => collection.overridable && collection.compiled.match(path)),
-    updated: async paths => await dropTags(options.invalidate, publishedTags(paths.flatMap((path) => {
+    updated: async paths => await dropTags(options.invalidate, publishedTags(options.tenant ?? null, paths.flatMap((path) => {
       const collection = [...collections.values()].find(candidate => candidate.compiled.match(path))
       return collection ? [{ collection: collection.name, id: collection.idFor(path) }] : []
     }))),
@@ -749,14 +751,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     return { revision: head, opened }
   }
 
-  async function baseOf(own: OpenedRevision | undefined, path: string): Promise<{ digest: string | null, base: string } | undefined> {
-    if (!options.base) return
-    const digest = (await options.base.published())?.files.get(path) ?? null
-    const recorded = own?.metadata?.get(path)?.base
-    const base = typeof recorded === "string" ? recorded : digest
-    return base === null ? undefined : { digest, base }
-  }
-
   const baseFiles = new BoundedCache<ContentBaseRevision>(4)
   const overriding = () => [...collections.values()].filter(collection => collection.overridable)
   function baseSnapshot(opened: OpenedRevision): ContentBaseRevision {
@@ -780,6 +774,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
       throw contentErrorDiagnostics.CONTENT_BASE_REVISION_UNKNOWN()
     },
+    onPublish: listener => overriding().length ? events.onChange("published", listener) : () => {},
     async text(path, digest) {
       for await (const revision of publishedHistory(await history(), path)) {
         const opened = await openRevision(revision)
@@ -1693,7 +1688,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             const opened = base ? await openRevision(base) : undefined
             const current = opened?.files.get(path) ?? null
             const hidden = opened?.hidden?.has(path) ?? false
-            const overridden = !("to" in change) && overridable ? await baseOf(opened, path) : undefined
+            const overridden = !("to" in change) && overridable ? await baseOf(options.base, opened, path) : undefined
             const hide = action === "remove" && !hidden && typeof overridden?.digest === "string" ? hideFile(overridden.base) : undefined
             const shown = hidden ? null : current ?? overridden?.digest ?? null
             if (writeOptions.ifDigest !== undefined && writeOptions.ifDigest !== shown) {
@@ -2470,7 +2465,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         await events.published(result, ({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale))
       }
       finally {
-        const cache = await dropTags(options.invalidate, publishedTags(result.documents))
+        const cache = await dropTags(options.invalidate, publishedTags(options.tenant ?? null, result.documents))
         if (cache) result = { ...result, cache }
       }
       return result
@@ -2635,7 +2630,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const partitionsWorkspace = () => openWorkspaceFiles(workspaceName as never, { mode: "write" })
   return {
     partitions: {
-      list: async () => await partitionsWorkspace().listPartitions(),
+      list: async options => await partitionsWorkspace().listPartitions(options),
       remove: async partition => await partitionsWorkspace().deletePartition(partition),
     },
     collections: new Map([...collections].map(([name, runtime]) => [name, runtime.collection])),
@@ -2671,9 +2666,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     revisions: documentRevisions,
     history: contentHistory,
     comarkSource: name => comarkSource(name),
-    events,
+    events: options.base ? withBasePublishes(events, options.base) : events,
     head: async ref => options.base ? (await refState(ref)).opened?.key ?? null : await headId(ref),
     base,
+    overrides: name => collections.get(name)?.overridable === true,
     async checkDocuments(name, revision, canRead) {
       const collection = requireCollection(name)
       const opened = await openRead(revision, options.base, openRevision, overlays)

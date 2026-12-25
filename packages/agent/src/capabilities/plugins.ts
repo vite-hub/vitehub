@@ -4,9 +4,10 @@
  * Each entry of `plugins` is a source: a local directory, a Workspace Source such as `github()`, or `pluginArchive()`.
  * For each Invocation the Capability opens each source, loads the plugin, and gives the Skills of the plugin to the
  * Agent under `.agents/skills/<name>/`, the same location that `mcp()` uses for the Skills of an MCP server. It keeps
- * the loaded plugins for the owners of hooks (`getLoadedPlugins`), connects the MCP servers of the plugins and adds
- * their tools, records the reports of each part that it ignored or could not connect (`getPluginReports`), and sets the
- * inspection state. It closes the MCP clients and server processes when the Invocation ends.
+ * the loaded plugins (`getLoadedPlugins`) and their hooks, which the Driver runs (`getPluginHooks`), connects the
+ * MCP servers of the plugins and adds their tools, records the reports of each part that it ignored or could not
+ * connect (`getPluginReports`), and sets the inspection state. It closes the MCP clients, server processes and hook
+ * host when the Invocation ends.
  *
  * A plugin that is rejected stops the Invocation with an `AGENT_PLUGIN_*` diagnostic. A remote source that is not
  * pinned stops the definition of the Agent.
@@ -18,11 +19,15 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { defineCapability, workspaceMaterializationPathsSymbol } from "../capability-runtime.ts"
 import { colocatedAgentSkillsContextKey } from "../internal/colocated-agent-skills.ts"
 import { mcpSkillsRoot, mcpSkillsWorkspaceContribution } from "../internal/mcp-skills.ts"
+import { activeAgentInvocationScope } from "../internal/invocation-scope.ts"
+import { createPluginHooks } from "../internal/plugin-hook-host.ts"
+import { getPluginHooks, setPluginHooks } from "../internal/plugin-hooks.ts"
 import { getLoadedPlugins, loadPlugin, setLoadedPlugins } from "../internal/plugin-loader.ts"
 import { definePluginMcp } from "../internal/plugin-mcp.ts"
 import { openPluginSource, pluginArchiveKind, resolvePluginSource } from "../internal/plugin-source.ts"
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 
-import type { PluginComponentSwitches } from "../internal/plugin-loader.ts"
+import type { LoadedPlugin, PluginComponentSwitches } from "../internal/plugin-loader.ts"
 import type { PluginMcpServerOptions } from "../internal/plugin-mcp.ts"
 import type { AgentPluginSource, OpenedPluginSource, PluginArchiveSource } from "../internal/plugin-source.ts"
 import type { AgentCapabilityDefinition, AgentRunInput } from "../types.ts"
@@ -60,7 +65,8 @@ const pluginReportSchema = v.object({
   plugin: v.string(),
 })
 
-/** A plugin source that is a served `.tar.gz` archive. `integrity` is the `sha256-<base64>` digest of the archive. */
+/** A plugin source that is a served `.tar.gz` archive. `integrity` is the digest of the archive: `sha256-<base64>`,
+ * or `sha256:<hex>` as the `index.json` of `servePlugin()` lists it. */
 export function pluginArchive(options: { url: string, integrity?: string }): PluginArchiveSource {
   return { integrity: options.integrity, kind: pluginArchiveKind, url: options.url }
 }
@@ -75,12 +81,27 @@ export function getPluginReports(input: AgentRunInput): AgentPluginReport[] {
   })
 }
 
+function nativePluginKeys(driver: unknown): ReadonlySet<string> {
+  return new Set(isRecord(driver) && driver.kind === "provider" && driver.provider === "claude-code" && Array.isArray(driver.plugins) ? driver.plugins : [])
+}
+
+function reportUnmediatedHooks(plugin: LoadedPlugin, driver: unknown): void {
+  if (!plugin.hooks || plugin.native || !isRecord(driver) || driver.kind !== "provider") return
+  if (driver.provider === "codex" && Array.isArray(driver.plugins) && driver.plugins.includes(plugin.key)) return
+  for (const event of ["PreToolUse", "PostToolUse"] as const) {
+    if (!Object.hasOwn(plugin.hooks.hooks, event)) continue
+    const { message } = pluginDiagnostics.AGENT_PLUGIN_HOOKS_UNMEDIATED({ event, plugin: plugin.key, provider: String(driver.provider) })
+    plugin.reports.push({ code: "hooks.unmediated", message, path: ["hooks", event] })
+  }
+}
+
 function isPluginOptions(entry: AgentPluginSource | AgentPluginOptions): entry is AgentPluginOptions {
   return isRecord(entry) && "source" in entry && !("mount" in entry)
 }
 
 /** Load Agent Plugins packages into the Agent: their Skills, and the parsed `mcp.json` and `hooks.json`. */
 export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapabilityDefinition {
+  const capabilityId = crypto.randomUUID()
   const entries = Object.entries(options.plugins).map(([key, entry]) => {
     if (!/^[\w-][\w.-]*$/.test(key)) {
       throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The key can contain only letters, digits, `_`, `-`, and `.`, and cannot start with `.`." })
@@ -118,7 +139,12 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     ...(usesConnections ? { requires: [{ primitive: "connections" }] } : {}),
     async resolve(context) {
       const agent = context.agentIdentity?.name ?? "agent"
-      const plugins = await Promise.all(entries.map(async ({ components, key, source }) => {
+      const root = activeAgentInvocationScope() === undefined
+      const native = nativePluginKeys(context.agentDriver)
+      const plugins: LoadedPlugin[] = await Promise.all(entries.map(async ({ components, key, mcp: servers, source }) => {
+        if (native.has(key) && servers && Object.values(servers).some(server => server.connection !== undefined)) {
+          throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: `Plugin "${key}" uses an MCP Connection that only ViteHub can apply.` })
+        }
         const cacheKey = `${agent}\0${key}`
         let pending = opened.get(cacheKey)
         if (!pending) {
@@ -126,17 +152,22 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
           opened.set(cacheKey, pending)
           pending.catch(() => opened.delete(cacheKey))
         }
-        return await loadPlugin({ ...await pending, components, key })
+        const plugin = await loadPlugin({ ...await pending, components, key })
+        if (!root && plugin.hooks) {
+          delete plugin.hooks.hooks.SessionStart
+          delete plugin.hooks.hooks.Stop
+        }
+        return { ...plugin, native: native.has(key) }
       }))
+      const driver = context.agentDriver
+      const drivers = isRecord(driver) && Array.isArray(driver.fallbacks) ? [driver, ...driver.fallbacks] : [driver]
+      for (const plugin of plugins) {
+        for (const candidate of drivers) reportUnmediatedHooks(plugin, candidate)
+      }
       setLoadedPlugins(context.context, plugins)
       await mcp.resolve(context)
 
-      const reports: AgentPluginReport[] = plugins.flatMap(plugin => plugin.reports.map(report => ({ ...report, plugin: plugin.key })))
-      if (reports.length) {
-        const input = context.input.get()
-        context.input.set({ ...input, context: { ...(isRecord(input.context) ? input.context : {}), [pluginReportsContextKey]: [...getPluginReports(input), ...reports] } })
-      }
-      await context.inspection.set({
+      const refreshInspection = async () => await context.inspection.set({
         empty: plugins.length ? "" : "No plugins configured.",
         plugins: plugins.map(plugin => ({
           hookHandlers: plugin.hooks ? Object.values(plugin.hooks.hooks).flat().length : 0,
@@ -151,13 +182,38 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
           version: plugin.manifest.version ?? "",
         })),
       })
+      const reports = plugins.flatMap(plugin => plugin.reports.map(report => ({ ...report, plugin: plugin.key })))
+      const input = context.input.get()
+      const published = [...getPluginReports(input), ...reports]
+      const hooks = createPluginHooks(plugins, async (plugin, report) => {
+        published.push({ ...report, plugin })
+        await refreshInspection()
+      })
+      if (hooks) {
+        hooks.root = root
+        hooks.sessionScope = JSON.stringify([capabilityId, agent, context.run?.origin, context.invoker.kind, context.invoker.id])
+        setPluginHooks(context.context, hooks)
+      }
+      const nativePlugins = plugins.filter(plugin => plugin.native)
+      for (const plugin of nativePlugins) {
+        plugin.publishReport = async (report) => {
+          published.push({ ...report, plugin: plugin.key })
+          await refreshInspection()
+        }
+      }
+      if (hooks || reports.length || nativePlugins.length) {
+        context.input.set({ ...input, context: { ...(isRecord(input.context) ? input.context : {}), [pluginReportsContextKey]: published } })
+      }
+      await refreshInspection()
     },
     async workspace(context) {
-      const servers = getLoadedPlugins(context.context).map(plugin => ({ server: plugin.key, skills: plugin.skills }))
+      const servers = getLoadedPlugins(context.context).filter(plugin => !plugin.native).map(plugin => ({ server: plugin.key, skills: plugin.skills }))
       return await mcpSkillsWorkspaceContribution(servers, context.workspaceDefinition, context.workspaceMaterializationPaths, context.context.get(colocatedAgentSkillsContextKey), "plugin.skills")
     },
     async close(context) {
-      await mcp.close(context)
+      const hooks = getPluginHooks(context.context)
+      hooks?.releaseStartup?.()
+      await Promise.all([mcp.close(context), hooks?.close()])
     },
   })
   return Object.assign(capability, { [workspaceMaterializationPathsSymbol]: [mcpSkillsRoot] })

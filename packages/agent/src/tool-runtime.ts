@@ -1,3 +1,4 @@
+import { pluginDiagnostics } from "./plugin-diagnostics.ts"
 import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { executionBudgetCharged, executionBudgetHandledBy, executionBudgetOverride, isExecutionBudgetHandled, markExecutionBudgetHandled } from "@vite-hub/runtime/internal/execution-budget"
 import {
@@ -8,6 +9,7 @@ import {
 import type { ExecutionBudget } from "@vite-hub/runtime"
 import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 
+import type { PluginHookTurn } from "./internal/plugin-hooks.ts"
 import { isAsyncIterable } from "./internal/stream-result.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
@@ -434,6 +436,60 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
   }
   // SAFETY: Every tool key and field is preserved; execute returns the output of the tool or its recorded output.
   return changed ? next as TTools : tools
+}
+
+/**
+ * Run plugin `PreToolUse` before each call and `PostToolUse` after each completed call, both with one `tool_use_id`.
+ * `before` throws to deny the call. A call that a tool policy stopped or held for approval, or that the turn aborted,
+ * has no completed result, so it gets no `after`. `withContext` puts the `PostToolUse` context in the output, for a
+ * Driver that cannot add it to the next step.
+ */
+export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(
+  tools: TTools,
+  hooks: Pick<PluginHookTurn, "afterTool" | "beforeTool"> | undefined,
+  signal?: AbortSignal,
+  withContext?: (output: unknown, context: string[]) => unknown,
+): TTools {
+  if (!hooks || !tools) return tools
+
+  // SAFETY: Every tool key and field is preserved; execute returns the output of the tool.
+  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
+    if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
+      return [name, tool]
+    }
+
+    const pendingHookIds = new WeakMap<AgentToolApprovalBinding, string>()
+    const execute = tool.execute
+    const wrappedExecute = async (input: unknown, context?: AgentToolApprovalExecutionContext) => {
+      const grant = context?.[toolApprovalGrantContextKey]
+      const binding = toolApproval.check(grant)
+      const approvedId = binding && pendingHookIds.get(binding)
+      const call = { context, id: approvedId || context?.toolCallId || crypto.randomUUID(), input, name, tool }
+      if (!approvedId) await hooks.beforeTool(call)
+      signal?.throwIfAborted()
+      context?.abortSignal?.throwIfAborted()
+      let output: unknown
+      try {
+        output = await execute.call(tool, input, context)
+      }
+      catch (error) {
+        const code = error instanceof ViteHubError ? error.code : undefined
+        if (code === "APPROVAL_REQUIRED" && error instanceof Error && error.cause && typeof error.cause === "object") {
+          const pending = pendingToolApproval.check(pendingToolApproval.attached(error.cause))
+          if (pending) pendingHookIds.set(pending, call.id)
+        }
+        if (!context?.abortSignal?.aborted && code !== "APPROVAL_REQUIRED" && code !== "CAPABILITY_DENIED") {
+          const added = await hooks.afterTool({ ...call, error })
+          if (withContext && added.length) throw pluginDiagnostics.AGENT_PLUGIN_TOOL_FAILED({ cause: error, context: added })
+        }
+        throw error
+      }
+      const added = await hooks.afterTool({ ...call, output })
+      return withContext && added.length ? withContext(output, added) : output
+    }
+    approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
+    return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]
+  })) as TTools
 }
 
 type AgentToolStepReporter = AgentRuntimeContext["toolStepReporter"]

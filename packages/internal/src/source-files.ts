@@ -146,8 +146,8 @@ export function listSourceTreeFiles(root: string, predicate: (name: string) => b
 
 /** The UTF-8 text of a source file. A file that did not change since the last read is not read again. */
 export function readSourceText(file: string): string {
-  const path = resolve(file)
   const texts = store().texts
+  const path = texts.has(file) ? file : resolve(file)
   const stats = statOrMissing(path)
   if (!stats) return readFileSync(path, "utf8")
   const current = signature(stats)

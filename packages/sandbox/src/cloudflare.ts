@@ -10,7 +10,7 @@ import {
 } from "./internal/remote.ts";
 import type { RuntimeProcess, RuntimeSession } from "./internal/session.ts";
 import { writeCommandInput } from "./internal/command-input.ts";
-import { shellQuote } from "./internal/shell-quote.ts";
+import { shellQuote } from "@vite-hub/internal/shell-quote";
 import {
   cloudflareControlPlaneTimeout,
   cloudflareExecTimeout,

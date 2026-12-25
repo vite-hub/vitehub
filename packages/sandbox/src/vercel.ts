@@ -11,7 +11,7 @@ import {
   resolveRemoteEnvironment,
 } from "./internal/remote.ts";
 import type { RuntimeProcess, RuntimeSession } from "./internal/session.ts";
-import { shellQuote } from "./internal/shell-quote.ts";
+import { shellQuote } from "@vite-hub/internal/shell-quote";
 import { markBuiltInSandboxRuntime } from "./internal/runtime.ts";
 import { abortable, killOnAbort } from "./internal/abortable.ts";
 import { sandboxErrorDiagnostics } from "./error-diagnostics.ts"

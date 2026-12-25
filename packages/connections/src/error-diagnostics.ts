@@ -1,8 +1,7 @@
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { defineErrors, type ErrorCatalog } from "@vite-hub/runtime"
 
-const arg = (connection: string): string => /^[\w.:@/-]+$/.test(connection) ? connection : `'${connection.replaceAll("'", "'\\''")}'`
-
-const connect = (connection: string): string => `Run \`vitehub connections connect ${arg(connection)}\`.`
+const connect = (connection: string): string => `Run \`vitehub connections connect ${shellArgument(connection)}\`.`
 
 const definitionOf = (connection: string): string => {
   const separator = connection.lastIndexOf(":")
@@ -65,20 +64,24 @@ const codes = {
       return `Connection "${connection}" must be connected again. ${connect(connection)}`
     },
     fix: ({ apiKey, connection, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
-      if (problem === "mutation") return `Check at the provider if the last token change of Connection "${connection}" completed. Then remove the mutation lease of "${connection}" from the Connections store, for example its row in \`vitehub_connection_refresh_leases\`. Then run \`vitehub connections connect ${arg(connection)}\`.`
-      if (apiKey) return `Run \`vitehub connections set-key ${arg(connection)}\` to replace the key.`
-      return `Run \`vitehub connections connect ${arg(connection)}\`, and follow the setup notes of the Connection, if it has them.`
+      if (problem === "mutation") return `Check at the provider if the last token change of Connection "${connection}" completed. Then remove the mutation lease of "${connection}" from the Connections store, for example its row in \`vitehub_connection_refresh_leases\`. Then run \`vitehub connections connect ${shellArgument(connection)}\`.`
+      if (apiKey) return `Run \`vitehub connections set-key ${shellArgument(connection)}\` to replace the key.`
+      return `Run \`vitehub connections connect ${shellArgument(connection)}\`, and follow the setup notes of the Connection, if it has them.`
     },
   },
   CONNECTIONS_NOT_CONNECTED: {
     why: ({ apiKey, connection }: { apiKey?: boolean, connection: string }): string => {
-      if (apiKey) return `Connection "${connection}" has no key, such as an API key or an app password. Set it with \`vitehub connections set-key ${arg(connection)}\`.`
+      if (apiKey) return `Connection "${connection}" has no key, such as an API key or an app password. Set it with \`vitehub connections set-key ${shellArgument(connection)}\`.`
       return `Connection "${connection}" is not connected. ${connect(connection)}`
     },
     fix: ({ apiKey, connection }: { apiKey?: boolean, connection: string }): string => {
-      if (apiKey) return `Run \`vitehub connections set-key ${arg(connection)}\`.`
-      return `Run \`vitehub connections connect ${arg(connection)}\`, and follow the setup notes of the Connection, if it has them.`
+      if (apiKey) return `Run \`vitehub connections set-key ${shellArgument(connection)}\`.`
+      return `Run \`vitehub connections connect ${shellArgument(connection)}\`, and follow the setup notes of the Connection, if it has them.`
     },
+  },
+  CONNECTIONS_OIDC_EXCHANGE_FAILED: {
+    why: ({ message }: { message: string }): string => message,
+    fix: "Check that the AWS role or the Google Workload Identity provider trusts the OIDC issuer of the Vercel team, and that it allows this project and environment. The message names the host and the HTTP status.",
   },
   CONNECTIONS_ORIGIN_NOT_ALLOWED: {
     why: ({ connection, origin }: { connection: string, origin: string }): string => `Connection "${connection}" does not send its token to ${origin}.`,
@@ -123,6 +126,10 @@ const codes = {
   },
 
   // Config errors.
+  CONNECTIONS_FEDERATED_BINDING_MISSING: {
+    why: ({ binding }: { binding: string }): string => `The Worker env has no \`${binding}\` binding.`,
+    fix: "Add a `federated_credentials` binding with the name that the provider's `binding` option gives to the Wrangler config, then deploy. A Preview needs its own entry under `previews`. The binding has no local signer: test the Connection in a Preview or a deployed Worker.",
+  },
   CONNECTIONS_INVALID_ACTOR: {
     why: ({ problem }: { problem: "access" | "agent" | "id" | "missing" }): string => {
       if (problem === "missing") return "This Connections runtime method records who made the decision, so it requires `actor`. It has no default."
@@ -180,7 +187,9 @@ const codes = {
       : "Use the file name of the Connection Definition, for example `useConnection('github')`.",
   },
   CONNECTIONS_INVALID_PROVIDER: {
-    why: ({ connection, origin, problem }: { connection?: string, origin?: string, problem?: "bluesky" | "chatgpt" | "fallback-key" }): string => {
+    why: ({ connection, origin, problem }: { connection?: string, origin?: string, problem?: "aws" | "bluesky" | "chatgpt" | "fallback-key" | "google-cloud" }): string => {
+      if (problem === "aws") return "aws() requires exact HTTPS or loopback `origins` without a path, and either `binding` for Cloudflare, or `region` and `roleArn` for Vercel."
+      if (problem === "google-cloud") return "googleCloud() requires exact HTTPS or loopback `origins` without a path, and either `binding` for Cloudflare, or `workloadIdentityProvider` for Vercel. `serviceAccount` and `scopes` do not apply to a binding."
       if (problem === "bluesky") return "bluesky() requires a `handle` and a `service` origin that uses HTTPS, or HTTP for a loopback host, without a path."
       if (problem === "chatgpt") return "chatgpt() requires a non-empty appName and appVersion without control characters."
       if (problem === "fallback-key") return `The fallback key of Connection "${connection}" must contain 1 to 8192 visible ASCII characters.`
@@ -221,6 +230,10 @@ const codes = {
     why: ({ connection }: { connection: string }): string => `No Connection Definition was discovered for "${connection}".`,
     fix: "Add `server/connections/<name>.ts` with a default `defineConnection()` export, or use the name of a discovered Connection.",
   },
+  CONNECTIONS_OIDC_TOKEN_MISSING: {
+    why: "The Connection exchanges the Vercel OIDC token, and this request has none.",
+    fix: "Run the app on Vercel with OIDC Federation, which gives each Function an OIDC token. A local process has no token: run `vercel env pull` to get `VERCEL_OIDC_TOKEN`, or use another provider in development.",
+  },
   CONNECTIONS_UNKNOWN_ACTION: {
     why: ({ action, connection }: { action: string, connection?: string }): string => connection
       ? `Connection "${connection}" does not expose ${action}.`
@@ -256,11 +269,12 @@ const codes = {
     fix: "Sign in again. A custom actor function must return user:<id> for an allowed manager.",
   },
   CONNECTIONS_INVALID_REQUEST: {
-    why: ({ approval, connection, instances, problem }: { approval?: string, connection?: string, instances?: readonly string[], problem: "api-key-format" | "body" | "instances" | "name" | "not-pending" | "oauth-key" | "redirect-uri" | "start" }): string => {
+    why: ({ approval, connection, identity, instances, problem, revokeAt }: { approval?: string, connection?: string, identity?: string, instances?: readonly string[], problem: "api-key-format" | "body" | "federated" | "instances" | "name" | "not-pending" | "oauth-key" | "redirect-uri" | "start", revokeAt?: string }): string => {
       if (problem === "api-key-format") return "An API key must contain 1 to 8192 visible ASCII characters."
+      if (problem === "federated") return `The host signs the requests of Connection "${connection}" as ${identity}. ViteHub stores no credential for it, so there is nothing to connect, set, or revoke here. To stop the access: ${revokeAt}`
       if (problem === "instances") return `Connection "${connection}" has instances. Use ${(instances ?? []).map(instance => `"${connection}:${instance}"`).join(", ")}.`
       if (problem === "not-pending") return `Approval "${approval}" is not pending.`
-      if (problem === "oauth-key") return `Connection "${connection}" uses OAuth. Connect it with \`vitehub connections connect ${arg(connection ?? "")}\`.`
+      if (problem === "oauth-key") return `Connection "${connection}" uses OAuth. Connect it with \`vitehub connections connect ${shellArgument(connection ?? "")}\`.`
       if (problem === "redirect-uri") return "The redirect URI must use HTTPS or a loopback address."
       if (problem === "name") return "The Connection name is invalid."
       if (problem === "start") return "Start the connection from this application."

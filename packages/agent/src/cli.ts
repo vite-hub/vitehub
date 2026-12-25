@@ -10,6 +10,7 @@ import {
 } from "@vite-hub/internal/cli"
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { readWorkspaceDevToken, workspaceDevTokenHeader } from "@vite-hub/workspace/server"
 
@@ -368,9 +369,7 @@ function shellCommand(value: unknown): string | undefined {
 function quoteCliValue(value: unknown): string | undefined {
   const text = typeof value === "string" ? value : JSON.stringify(value)
   if (!text) return
-  return /^[\w./:@=-]+$/.test(text)
-    ? text
-    : `'${text.replace(/'/g, "'\\''")}'`
+  return shellArgument(text)
 }
 
 function quoteCliPart(value: unknown): string | undefined {

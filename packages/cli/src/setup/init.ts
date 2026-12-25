@@ -10,7 +10,7 @@ import { minVersion, satisfies, subset, validRange } from "semver"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { interactiveTerminal } from "../interactive.ts"
-import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, readFeatureId, setupDiff, shellQuote } from "./add.ts"
+import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, readFeatureId, setupDiff } from "./add.ts"
 import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { defaultFromDir, type FromProject, readFromProject, writeFromProject } from "./init-from.ts"
 import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, isRepositoryTemplate, templateDeclinedBuilds, templateManifest, templateSource, templateVersion } from "./init-template.ts"
@@ -34,12 +34,13 @@ import type { SetupPackageManager, SetupProject } from "./project.ts"
 import type { SetupStack } from "./stack.ts"
 import type { SetupStatus } from "./status.ts"
 import { isRecord } from "@vite-hub/internal/object"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 
 const usage = `vitehub init <dir> --host <host> --features <id,id,...> [--option <feature.key=value>]... [--framework vite|nuxt] [--nuxt-nightly] [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]
        vitehub init <dir> --template ${initTemplates.join("|")} [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]
        vitehub init <dir> --from <url|file.zip> [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]`
 
-const initHosts = ["cloudflare", "vercel", "netlify", "deno", "node"] as const satisfies readonly ViteHubHost[]
+const initHosts = ["cloudflare", "vercel", "netlify", "deno", "node", "aws-lambda"] as const satisfies readonly ViteHubHost[]
 type InitHost = typeof initHosts[number]
 type InitFramework = "vite" | "nuxt"
 const frameworks: readonly InitFramework[] = ["vite", "nuxt"]
@@ -56,7 +57,7 @@ export const initPackages: Readonly<Record<InitFramework, { prod: readonly strin
 }
 
 const nuxtNitroRange = "^3.0.261103-rc"
-const acceptedNuxtNitroRange = "^3.0.261103-rc || ^3.0.261211-rc"
+const acceptedNuxtNitroRange = "^3.0.261103-rc || ^3.0.261211-rc || ^3.0.261221-rc"
 export const nuxtNitroPackage = `nitro@${nuxtNitroRange}`
 const nuxt47ViteHub = "vite-hub@>=0.5.1 <1"
 
@@ -188,8 +189,8 @@ function rerunInit(args: SetupInitArgs, parts: InitCommandParts): string {
   const pm = args.pm ?? (parts.pm === "pnpm" ? undefined : parts.pm)
   return [
     "pnpm dlx vite-hub init",
-    shellQuote(parts.dir),
-    ...initSourceArgs(args, parts).map(shellQuote),
+    shellArgument(parts.dir),
+    ...initSourceArgs(args, parts).map(shellArgument),
     ...(pm ? ["--pm", pm] : []),
     ...(args.install ? [] : ["--no-install"]),
     "--yes",
@@ -454,7 +455,7 @@ async function planInit(args: InitInputs, root: string, state: DirState, context
     : undefined
 
   const nextSteps = [
-    ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
+    ...(root === resolve(context.rootDir) ? [] : [`cd ${shellArgument(args.dir)}`]),
     ...(command && !args.install ? [`Install the packages: ${command}`] : []),
     `Start the dev server: ${runScript(packageManager, "dev")}`,
     ...(created ? [`Open ${sampleRoute.url}. It answers {"ok":true}.`] : []),
@@ -716,12 +717,12 @@ function planTemplate(args: TemplateInputs, root: string, context: Pick<ViteHubC
   const [command, commandArgs] = dlx(packageManager, gigetPackage, [source, args.dir])
   const install = `${packageManager} install`
   return {
-    download: { command: [command, ...commandArgs.map(shellQuote)].join(" ") },
+    download: { command: [command, ...commandArgs.map(shellArgument)].join(" ") },
     framework: info.framework,
     install: { command: install },
     mode: "create",
     nextSteps: [
-      ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
+      ...(root === resolve(context.rootDir) ? [] : [`cd ${shellArgument(args.dir)}`]),
       ...(args.install ? [] : [`Install the packages: ${install}`]),
       ...(info.adminPath ? [] : [info.framework === "vite" || isRepositoryTemplate(args.template)
         ? "Read README.md for the rest of the setup."
@@ -835,7 +836,7 @@ function planFrom(args: FromInputs, project: FromProject, root: string, context:
     install: { command: install },
     mode: "create",
     nextSteps: [
-      ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
+      ...(root === resolve(context.rootDir) ? [] : [`cd ${shellArgument(args.dir)}`]),
       ...(installs ? [] : [`Install the packages: ${install}`]),
       `Start the dev server: ${runScript(packageManager, "dev")}`,
     ],

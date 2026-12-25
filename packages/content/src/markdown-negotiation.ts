@@ -2,6 +2,8 @@ import { prefersType } from "whoasks/preference"
 
 import { contentReadDenied, contentReadGated } from "./read-gate.ts"
 
+import { contentRequestRuntime, contentTenantRequests, serveContentTenant } from "./tenant-request.ts"
+import type { ContentHost } from "./tenant-request.ts"
 import type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
 import type { DefineContentSeoOptions } from "./sitemap.ts"
 
@@ -213,10 +215,10 @@ function etagMatches(header: string | null, etag: string): boolean {
  * runtime, or a function that loads it: the middleware loads Content for Markdown requests and to check whether
  * downstream responses have copies. ViteHub generates it when `defineContent({ seo: { markdown: true } })`.
  */
-export function defineContentMarkdownHandler(content: ContentMarkdownRuntime | (() => ContentMarkdownRuntime | Promise<ContentMarkdownRuntime>), options: ContentMarkdownHandlerOptions = {}): ContentMiddleware {
+export function defineContentMarkdownHandler(content: ContentHost<ContentMarkdownRuntime> | (() => ContentHost<ContentMarkdownRuntime> | Promise<ContentHost<ContentMarkdownRuntime>>), options: ContentMarkdownHandlerOptions = {}): ContentMiddleware {
   const render = options.render
   return async (event, next) => {
-    if (typeof content !== "function" && !content.seo?.markdown) return
+    if (typeof content !== "function" && !contentRequestRuntime(content).seo?.markdown) return
     const request = event.req
     if (request.method !== "GET" && request.method !== "HEAD") return
     const token = renderToken ??= crypto.randomUUID()
@@ -227,7 +229,7 @@ export function defineContentMarkdownHandler(content: ContentMarkdownRuntime | (
     const page = !copy
     const twin = markdownCopyUrl(url.pathname)
     let loaded: ContentMarkdownRuntime | undefined
-    const load = async () => loaded ??= typeof content === "function" ? await content() : content
+    const load = async () => loaded ??= contentRequestRuntime(typeof content === "function" ? await content() : content)
     const userAgent = request.headers.get("user-agent")?.toLowerCase()
     const accepted = page && acceptsMarkdown(request.headers.get("accept"))
     const byAgent = page && !accepted && !!userAgent && markdownUserAgents((await load()).seo).some(name => userAgent.includes(name.toLowerCase()))
@@ -254,7 +256,8 @@ export function defineContentMarkdownHandler(content: ContentMarkdownRuntime | (
       const headers = resultHeaders(result)?.has("content-type") ? resultHeaders(result) : event.res.headers
       const html = status === 200 && isHtml(headers)
       const converted = html && render !== undefined && convertsPages(seo) && !noindex(resultHeaders(result)) && !noindex(event.res.headers)
-      const exists = converted || (runtime.hasMarkdown ? await runtime.hasMarkdown(twin) : await runtime.markdown(twin) !== null)
+      const exists = converted || await serveContentTenant(runtime, request, async () => runtime.hasMarkdown ? await runtime.hasMarkdown(twin) : await runtime.markdown(twin) !== null)
+      if (exists instanceof Response) return exists
       if (!exists) return result
       if (!varies) vary(result, seo)
       if (!html) return result
@@ -275,7 +278,7 @@ export function defineContentMarkdownHandler(content: ContentMarkdownRuntime | (
     const runtime = await load()
     const seo = runtime.seo
     if (!seo?.markdown) return
-    const denied = await contentReadDenied(runtime, request, options)
+    const denied = await serveContentTenant(runtime, request, () => contentReadDenied(runtime, request, options))
     if (denied) {
       if (negotiated) vary(denied, seo)
       setHeader("cache-control", "private, no-store")
@@ -329,7 +332,7 @@ export function defineContentMarkdownHandler(content: ContentMarkdownRuntime | (
       if (link && prepared && prepared !== link) event.res!.headers.set("link", `${prepared}, ${link}`)
       return response
     }
-    const markdown = await runtime.markdown(copy ? url.pathname : twin, { site })
+    const markdown = await contentTenantRequests(runtime).run(request, () => runtime.markdown(copy ? url.pathname : twin, { site }))
     if (markdown !== null) return await respond(markdown)
     const missing = async () => await respond(renderContentMarkdownNotFound({ path: url.pathname, site, links: contentMarkdownErrorLinks(seo) }), 404)
     /** Send a request through the app for the same reader. It passes through this middleware. */

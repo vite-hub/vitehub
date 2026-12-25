@@ -1,6 +1,6 @@
 import type { SandboxFileEntry } from "../index.ts";
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts";
-import { shellQuote } from "./shell-quote.ts";
+import { shellQuote } from "@vite-hub/internal/shell-quote";
 import type { RuntimeSession } from "./session.ts";
 
 type CommandResult = Awaited<ReturnType<RuntimeSession["run"]>>;

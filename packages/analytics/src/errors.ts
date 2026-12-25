@@ -5,7 +5,7 @@ export const analyticsErrors = /*#__PURE__*/ defineErrors({
   codes: {
     ANALYTICS_DRIVER_UNKNOWN: {
       why: ({ driver }: { driver: string }) => `\`analytics.driver\` is ${JSON.stringify(driver)}.`,
-      fix: "Use `database`, `kv`, `posthog`, or the path of a driver module that starts with `./` or `../`.",
+      fix: "Use `database`, `kv`, `cloudflare`, `plausible`, `posthog`, `umami`, or the path of a driver module that starts with `./` or `../`.",
     },
     ANALYTICS_ENV_MISSING: {
       why: ({ driver, name }: { driver: string, name: string }) => `The ${driver} driver needs the server variable \`${name}\`.`,
@@ -26,8 +26,8 @@ export const analyticsErrors = /*#__PURE__*/ defineErrors({
       status: 502,
     },
     ANALYTICS_OPERATION_UNSUPPORTED: {
-      why: ({ driver, operation }: { driver: string, operation: string }) => `The ${driver} driver has no \`${operation}\`.`,
-      fix: "Read the numbers in the platform itself, or use a driver that has this operation. The hosts page of Analytics lists them.",
+      why: ({ driver, operation }: { driver: string, operation: string }) => `The ${driver} driver cannot ${operation}.`,
+      fix: "Read the numbers in the platform itself, or use a driver that has them. The hosts page of Analytics lists what each driver reads.",
       status: 501,
     },
     ANALYTICS_QUERY_INVALID: {
@@ -36,7 +36,7 @@ export const analyticsErrors = /*#__PURE__*/ defineErrors({
       status: 400,
     },
     ANALYTICS_RANGE_TOO_LARGE: {
-      why: ({ keys }: { keys: number }) => `The time range holds more than ${keys} KV keys, so the count would be incomplete.`,
+      why: ({ limit, unit }: { limit: number, unit: string }) => `The time range holds more than ${limit} ${unit}, so the count would be incomplete.`,
       fix: "Read a shorter range, or use the `database` driver, which has no such limit.",
       status: 400,
     },

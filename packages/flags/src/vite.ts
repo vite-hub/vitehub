@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { rm } from "node:fs/promises"
 import { dirname, join, relative, resolve } from "node:path"
 
-import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS, viteHubNitroCodeDir } from "@vite-hub/internal/build/vite"
+import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { addViteHubRouteBaseModule, viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
@@ -166,7 +167,7 @@ export function hubFlags(options: HubFlagsOptions = {}): Plugin & { vitehub: { d
         projectRoot = typeof configuredRoot === "string" ? resolve(configuredRoot) : resolveViteHubProjectRoot(resolve(config.root ?? process.cwd()))
         const dirs: unknown = Reflect.get(config, VITEHUB_SERVER_DIRS)
         serverDirs = Array.isArray(dirs) ? dirs.filter((dir): dir is string => typeof dir === "string") : undefined
-        const directory = resolve(projectRoot, ".vitehub/nitro/flags")
+        const directory = resolve(projectRoot, viteHubNitroCodeDir(config), "nitro/flags")
         const typesFile = resolve(projectRoot, ".vitehub/flags.d.ts")
         const file = findFlagsFile(projectRoot, serverDirs)
         if (!file) {
@@ -175,13 +176,12 @@ export function hubFlags(options: HubFlagsOptions = {}): Plugin & { vitehub: { d
           return
         }
         if (!options.database) throw flagsErrors.FLAGS_DATABASE_OFF()
-        await mkdir(directory, { recursive: true })
         const route = join(directory, "route.mjs")
         const plugin = join(directory, "plugin.mjs")
-        await writeFile(join(directory, "install.mjs"), renderFlagsInstall(file, { imports, auth: options.auth }))
-        await writeFile(route, renderFlagsRoute({ imports, auth: options.auth }))
-        await writeFile(plugin, "import { flags } from \"./install.mjs\"\nexport default app => flags.registerUserData(app)\n")
-        await writeFile(typesFile, renderFlagsTypes(typesFile, file, imports.types))
+        await writeFileIfChanged(join(directory, "install.mjs"), renderFlagsInstall(file, { imports, auth: options.auth }))
+        await writeFileIfChanged(route, renderFlagsRoute({ imports, auth: options.auth }))
+        await writeFileIfChanged(plugin, "import { flags } from \"./install.mjs\"\nexport default app => flags.registerUserData(app)\n")
+        await writeFileIfChanged(typesFile, renderFlagsTypes(typesFile, file, imports.types))
         const { base, mount } = viteHubPageToolsBase(config)
         config.define = { ...config.define, __VITEHUB_APP_BASE_URL__: JSON.stringify(`${base}/`) }
         const kit = createNitroServerKit(Reflect.get(config, "nitro"))

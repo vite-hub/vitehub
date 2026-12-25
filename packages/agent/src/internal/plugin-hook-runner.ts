@@ -3,10 +3,9 @@
  * 7.3.3 and 9).
  *
  * The runner starts each handler as a fresh process through a `SandboxSession`, with the plugin root as its working
- * directory and only `PATH`, `HOME`, `LANG`, `TMPDIR`, `PLUGIN_ROOT` and `PLUGIN_DATA` in its environment. The base
- * values come from the session; `env -i` drops every other variable that the session adds. A `./` command must stay in
- * the plugin root after links are resolved, else the handler is skipped and reported. The runner writes the event input
- * to stdin and closes it, caps stdout, keeps the end of stderr for diagnostics, and kills the process on timeout or
+ * directory and the environment of `spawnPluginProcess`: the base environment of the session, then `PLUGIN_ROOT` and
+ * `PLUGIN_DATA`. A `./` command must stay in the plugin root after links are resolved, else the handler is skipped and
+ * reported. The runner writes the event input to stdin and closes it, caps stdout, keeps the end of stderr for diagnostics, and kills the process on timeout or
  * abort. A launch failure, an exceeded limit, a nonzero exit or invalid output fails the invocation: it gives no
  * result and one `hooks.invocation-failed` report. The handlers of all plugins run with bounded concurrency and no
  * order. The format core combines their results. The runner does not decide what a failure does to the Agent loop.

@@ -1,3 +1,4 @@
+import { contentRequestRuntime } from "@vite-hub/internal/content-host"
 import { ViteHubError } from "@vite-hub/runtime"
 import * as v from "valibot"
 
@@ -333,7 +334,7 @@ function isContentPrimitive(value: unknown): value is ContentPrimitive {
 }
 
 function contentPrimitive(context: AgentCapabilityContext): ContentPrimitive {
-  const handle = requirePrimitive(context, "content")
+  const handle = contentRequestRuntime(Object(requirePrimitive(context, "content")))
   if (!isContentPrimitive(handle)) {
     throw agentDiagnostics.AGENT_R1011({ message: "[vitehub] The content primitive must be the Content runtime from defineContent() with collections." })
   }
