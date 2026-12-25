@@ -72,10 +72,9 @@ export function hubComments(options: HubCommentsOptions = {}): CommentsVitePlugi
       if (!hasDatabase) throw commentsErrorDiagnostics.COMMENTS_B0001({ file: display })
       if (!entry) return
       const { runnerImport } = await import("vite")
-      // The runner has none of the app's plugins, so it needs the Env hooks for an entry that imports `#vitehub/env/server`.
-      const env = resolved.plugins.find(plugin => plugin.name === "@vite-hub/env/vite")
-      const plugins = env ? [{ name: "vitehub:comments-env", load: env.load, resolveId: env.resolveId }] : []
-      const { module } = await runnerImport<{ comments?: unknown, default?: unknown }>(entry, { configFile: false, root: projectRoot, plugins, resolve: { alias: resolved.resolve?.alias }, logLevel: "silent" })
+      const envPlugin = resolved.plugins.find(plugin => plugin.name === "@vite-hub/env/vite")
+      const envHooksForTheEntry = envPlugin ? [{ name: "vitehub:comments-env", load: envPlugin.load, resolveId: envPlugin.resolveId }] : []
+      const { module } = await runnerImport<{ comments?: unknown, default?: unknown }>(entry, { configFile: false, root: projectRoot, plugins: envHooksForTheEntry, resolve: { alias: resolved.resolve?.alias }, logLevel: "silent" })
       validateCommentsDefinition(module.comments ?? module.default, display)
     },
     vitehub: {
