@@ -1,10 +1,11 @@
 import { isRecord } from "@vite-hub/internal/object"
-import { decodeText } from "@vite-hub/internal/windows-1252"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { channelErrors } from "../error-diagnostics.ts"
+import { bodyText, decodeBase64Url, decodeBase64UrlBytes, flattenParts, messageBodyPart } from "./gmail-body.ts"
 import type { ChannelSyncPlan, ChannelSyncProvider } from "../sync/definition.ts"
+import type { GmailApiPart } from "./gmail-body.ts"
 
 const gmailApiBaseUrl = "https://gmail.googleapis.com/gmail/v1/users/me/"
 const googleTokenUrl = "https://oauth2.googleapis.com/token"
@@ -90,14 +91,6 @@ export function gmailSettings(namespace: Record<string, unknown>, env: (name: st
     if (value) Object.assign(settings, { [key]: value })
   }
   return settings
-}
-
-interface GmailApiPart {
-  body?: { attachmentId?: string, data?: string, size?: number }
-  filename?: string
-  headers?: { name: string, value: string }[]
-  mimeType?: string
-  parts?: GmailApiPart[]
 }
 
 const partSchema: v.GenericSchema<GmailApiPart> = v.object({
@@ -416,78 +409,6 @@ async function gmailRequest<TSchema extends v.GenericSchema>(client: GmailClient
     throw channelErrors.CHANNEL_GMAIL_RESPONSE_INVALID({ issues: v.summarize(parsed.issues), request: `${request.method} ${request.path}` })
   }
   return parsed.output
-}
-
-function decodeBase64UrlBytes(data: string): Uint8Array<ArrayBuffer> {
-  const base64 = data.replaceAll("-", "+").replaceAll("_", "/")
-  const binary = atob(base64.padEnd(base64.length + (4 - base64.length % 4) % 4, "="))
-  return Uint8Array.from(binary, character => character.charCodeAt(0))
-}
-
-function decodeBase64Url(data: string): string {
-  return new TextDecoder().decode(decodeBase64UrlBytes(data))
-}
-
-function flattenParts(part: GmailApiPart | undefined, excludeAttachments = false, parts: GmailApiPart[] = []): GmailApiPart[] {
-  if (!part) return parts
-  const disposition = part.headers?.find(header => header.name.toLowerCase() === "content-disposition")?.value
-  if (excludeAttachments && (part.filename || /^\s*attachment(?:\s*;|\s*$)/i.test(disposition ?? ""))) return parts
-  parts.push(part)
-  for (const child of part.parts || []) flattenParts(child, excludeAttachments, parts)
-  return parts
-}
-
-const htmlEntities: ReadonlyMap<string, string> = new Map([["amp", "&"], ["gt", ">"], ["lt", "<"], ["nbsp", " "], ["quot", "\""], ["#39", "'"]])
-
-function htmlToText(html: string): string {
-  return html
-    .replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&(amp|gt|lt|nbsp|quot|#39);/g, (_match, entity: string) => htmlEntities.get(entity) ?? " ")
-}
-
-function messageBodyPart(parts: GmailApiPart[]): GmailApiPart | undefined {
-  const candidates = parts.filter(part => !part.filename && (part.body?.data || part.body?.attachmentId))
-  return candidates.find(part => part.mimeType === "text/plain") ?? candidates.find(part => part.mimeType === "text/html")
-}
-
-const latin1Charsets = new Set(["iso-8859-1", "iso_8859-1", "iso_8859-1:1987", "iso-ir-100", "latin1", "l1", "ibm819", "cp819", "csisolatin1"])
-const unsupportedMimeCharsets = new Set(["iso-2022-kr"])
-
-function decodeMimeBody(data: string, charset: string | undefined): string {
-  const bytes = decodeBase64UrlBytes(data)
-  const normalizedCharset = charset?.trim().toLowerCase()
-  if (normalizedCharset && unsupportedMimeCharsets.has(normalizedCharset)) return new TextDecoder().decode(bytes)
-  if (normalizedCharset && latin1Charsets.has(normalizedCharset)) {
-    let text = ""
-    for (let start = 0; start < bytes.length; start += 8192) text += String.fromCharCode(...bytes.subarray(start, start + 8192))
-    return text
-  }
-  let decoder = new TextDecoder()
-  try {
-    if (charset) decoder = new TextDecoder(charset)
-  }
-  catch {
-    // Untrusted MIME labels outside this host's Encoding Standard support keep UTF-8 replacement decoding.
-  }
-  return decodeText(decoder, bytes)
-}
-
-function bodyText(parts: GmailApiPart[], limit: number): string {
-  const part = messageBodyPart(parts)
-  const data = part?.body?.data
-  const contentType = part?.headers?.find(header => header.name.toLowerCase() === "content-type")?.value
-  const charset = contentType?.match(/;\s*charset\s*=\s*(?:"([^"\r\n]+)"|([^;\s]+))/i)
-  const decoded = data ? decodeMimeBody(data, charset?.[1] || charset?.[2]) : ""
-  return (part?.mimeType === "text/html" ? htmlToText(decoded) : decoded)
-    .replace(/\r\n?/g, "\n")
-    .replace(/[ \t\f\v]+/g, " ")
-    .replace(/ *\n */g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
-    .slice(0, limit)
 }
 
 const omittedHeaders = new Set([

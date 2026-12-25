@@ -61,17 +61,21 @@ function detailsToggled(event: Event) {
   card.toggled(open);
 }
 
-watch([detailsOpen, maximized], () => {
-  writeLayout(storageKey, { detailsOpen: detailsOpen.value, maximized: maximized.value });
-});
-
 let unmount: (() => void) | undefined;
 onMounted(() => {
-  const stored = readLayout(storageKey);
-  localPanelOpen.value = stored.panelOpen ?? localPanelOpen.value;
-  detailsOpen.value = stored.detailsOpen ?? detailsOpen.value;
-  localMaximized.value = stored.maximized ?? localMaximized.value;
-  unmount = card.mount();
+  watch(() => storageKey, (key, _, onCleanup) => {
+    const stored = readLayout(key);
+    localPanelOpen.value = stored.panelOpen ?? defaultPanelOpen;
+    detailsOpen.value = stored.detailsOpen ?? !defaultDetailsClosed;
+    localMaximized.value = stored.maximized ?? defaultMaximized;
+    onCleanup(watch([detailsOpen, maximized], () => {
+      writeLayout(key, { detailsOpen: detailsOpen.value, maximized: maximized.value });
+    }));
+  }, { immediate: true });
+  watch(body, () => {
+    unmount?.();
+    unmount = card.mount();
+  }, { immediate: true, flush: "post" });
 });
 onBeforeUnmount(() => unmount?.());
 
@@ -115,6 +119,7 @@ const detailsPressed = computed(() => (detailsInline.value ? detailsOpen.value :
     :data-details="$slots.details && showDetails ? (detailsInline ? 'inline' : 'popover') : undefined"
   >
     <Workbench
+      :key="storageKey"
       ref="bench"
       :surfaces="surfaces"
       :surface="surface"

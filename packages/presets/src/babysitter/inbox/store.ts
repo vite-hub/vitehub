@@ -228,6 +228,8 @@ export function budgetParks(queue: readonly GitHubInboxSummary[]): Array<{ repos
     : [])
 }
 
+const notTerminal = "('ready','working','waiting')"
+
 function summaryOf(s: Snapshot): GitHubInboxSummary {
   return { repository: s.repository, number: s.number, head: s.pr?.head?.sha, mergeReady: looksMergeReady(s),
     generation: s.generation, handled: s.handled, status: s.status, reasons: s.reasons,
@@ -358,6 +360,17 @@ export class PullRequestInbox {
   }
   private get repositories(): readonly string[] {
     return this.repositoryList()
+  }
+  /**
+   * The PR table for a read that filters on the `notTerminal` statuses. The inbox keeps every closed PR, and
+   * without the named index SQLite reads the table by repository and visits all of them.
+   */
+  private openRows(alias = ''): string {
+    return `${this.tables.pullRequests} ${alias} INDEXED BY ${this.tables.pullRequests}_queue`
+  }
+  /** The PR table for a read of the PRs that hold a lease, with `lease IS NOT NULL` in its filter. */
+  private get leasedRows(): string {
+    return `${this.tables.pullRequests} INDEXED BY ${this.tables.pullRequests}_lease`
   }
   private repositoryFilter(column = 'repository'): { sql: string; args: string[] } {
     const repositories = [...this.repositories]
@@ -1125,8 +1138,8 @@ export class PullRequestInbox {
       const priority = this.priorityLabels.map(() => '?').join(', ')
       const blockedFilter = options.onlyBlocked ? 'AND p.progress_blocked=1' : options.includeBlocked ? '' : 'AND p.progress_blocked=0'
       const recoveryFilter = options.recoveryOnly ? "AND p.recovery_head IS NOT NULL AND p.recovery_head<>'' AND p.recovery_head=p.head_sha" : ''
-      const candidates = await tx.execute(`SELECT p.repository AS repository, p.number AS number, p.generation AS generation, p.revision AS revision, p.base_ref AS base_ref, COALESCE(p.base_repo, p.repository) AS base_repository FROM ${t.pullRequests} p
-        WHERE p.scope=? AND ${repositories.sql} AND p.waiting=0 AND p.status<>'terminal' AND p.generation>p.handled AND p.next_at<=?
+      const candidates = await tx.execute(`SELECT p.repository AS repository, p.number AS number, p.generation AS generation, p.revision AS revision, p.base_ref AS base_ref, COALESCE(p.base_repo, p.repository) AS base_repository FROM ${this.openRows('p')}
+        WHERE p.scope=? AND p.status IN ${notTerminal} AND ${repositories.sql} AND p.waiting=0 AND p.generation>p.handled AND p.next_at<=?
           AND (p.lease IS NULL OR p.lease_until<=?) ${blockedFilter} ${recoveryFilter}
         ORDER BY ${mainRepair === undefined ? '' : 'substr(p.head_ref, 1, ?)=? DESC,'}${priority ? `
           CASE WHEN p.labels IS NOT NULL AND json_valid(p.labels) AND EXISTS (SELECT 1 FROM json_each(p.labels) l WHERE l.value IN (${priority})) THEN 1 ELSE 0 END DESC,` : ''}
@@ -1135,7 +1148,7 @@ export class PullRequestInbox {
           EXISTS (SELECT 1 FROM ${t.meta} m WHERE m.scope=p.scope AND m.key='review-assessment:' || p.repository || '#' || p.number AND CASE WHEN json_valid(m.value) THEN json_extract(m.value, '$.head') END=p.head_sha) DESC,
           COALESCE(CASE WHEN json_valid(p.summary) THEN json_extract(p.summary, '$.mergeReady') END, 0) DESC,
           (SELECT COUNT(*) FROM ${t.pullRequests} c WHERE c.scope=p.scope AND c.repository=p.repository AND c.state='open' AND c.base_ref=p.head_ref) DESC,
-          ${this.queueAge.sql}, p.number`, [this.scope, ...repositories.args, now, now,
+          ${this.queueAge.sql}, p.number, p.repository`, [this.scope, ...repositories.args, now, now,
         ...mainRepair === undefined ? [] : [mainRepair.length, mainRepair], ...this.priorityLabels, ...this.queueAge.args])
       for (const candidate of candidates) {
         options.signal?.throwIfAborted()
@@ -1470,8 +1483,8 @@ export class PullRequestInbox {
   async waitsToEvaluate(includeExternal = false, includeIdle = false): Promise<Snapshot[]> {
     if (!this.repositories.length) return []
     const repositories = this.repositoryFilter()
-    const rows = await this.read(`SELECT repository, number, value FROM ${this.tables.pullRequests} WHERE scope=? AND ${repositories.sql}
-      AND waiting=1 AND status<>'terminal' AND lease IS NULL ${includeExternal || includeIdle ? '' : 'AND generation>handled'} ORDER BY dirty_at, number`, [this.scope, ...repositories.args])
+    const rows = await this.read(`SELECT repository, number, value FROM ${this.openRows()} WHERE scope=? AND status IN ${notTerminal} AND ${repositories.sql}
+      AND waiting=1 AND lease IS NULL ${includeExternal || includeIdle ? '' : 'AND generation>handled'} ORDER BY dirty_at, number, repository`, [this.scope, ...repositories.args])
     return rows.flatMap(row => this.parseRow(row, value => this.cleanSnapshot(parseSnapshot(value))) ?? []).filter(snapshot => snapshot.generation > snapshot.handled || includeExternal && (snapshot.wait?.wake || snapshot.wait?.retryAt !== undefined) || includeIdle && !snapshot.wait?.wake)
   }
   /** Records that the host evaluated a wait's new events and the wait still holds. */
@@ -1525,7 +1538,7 @@ export class PullRequestInbox {
    */
   async releaseLeases(): Promise<number> {
     return await this.transaction(async tx => {
-      const rows = await tx.execute(`SELECT repository, number FROM ${this.tables.pullRequests} WHERE scope=? AND lease IS NOT NULL`, [this.scope])
+      const rows = await tx.execute(`SELECT repository, number FROM ${this.leasedRows} WHERE scope=? AND lease IS NOT NULL`, [this.scope])
       let released = 0
       for (const row of rows) {
         const s = await this.getRowIn(tx, row)
@@ -1542,7 +1555,7 @@ export class PullRequestInbox {
     await this.transaction(async tx => {
       signal?.throwIfAborted()
       const now = this.clock()
-      const rows = await tx.execute(`SELECT repository, number FROM ${this.tables.pullRequests} WHERE scope=? AND lease IS NOT NULL AND lease_until<=?`, [this.scope, now])
+      const rows = await tx.execute(`SELECT repository, number FROM ${this.leasedRows} WHERE scope=? AND lease IS NOT NULL AND lease_until<=?`, [this.scope, now])
       for (const row of rows) {
         const s = await this.getRowIn(tx, row)
         signal?.throwIfAborted()
@@ -1554,11 +1567,12 @@ export class PullRequestInbox {
       signal?.throwIfAborted()
     })
   }
-  async trackedStatuses(): Promise<Map<string, Map<number, string>>> {
+  /** The status of each PR that is not terminal, by repository and number. */
+  async openStatuses(): Promise<Map<string, Map<number, string>>> {
     const tracked = new Map<string, Map<number, string>>()
     if (!this.repositories.length) return tracked
     const repositories = this.repositoryFilter()
-    const rows = await this.read(`SELECT repository, number, status FROM ${this.tables.pullRequests} WHERE scope=? AND ${repositories.sql} ORDER BY repository, number`, [this.scope, ...repositories.args])
+    const rows = await this.read(`SELECT repository, number, status FROM ${this.openRows()} WHERE scope=? AND status IN ${notTerminal} AND ${repositories.sql} ORDER BY repository, number`, [this.scope, ...repositories.args])
     for (const row of rows) {
       const repository = stringValue(row.repository)
       const statuses = tracked.get(repository) ?? new Map<number, string>()
@@ -1588,8 +1602,8 @@ export class PullRequestInbox {
     if (!this.repositories.length) return undefined
     const repositories = this.repositoryFilter()
     const [row] = await this.read(`SELECT p.repository AS repository, p.number AS number, COALESCE(CAST(m.value AS INTEGER), 0) AS probed_at
-      FROM ${this.tables.pullRequests} p LEFT JOIN ${this.tables.meta} m ON m.scope=p.scope AND m.key=('snapshot-probe:' || p.repository || ':' || p.number)
-      WHERE p.scope=? AND p.${repositories.sql} AND p.lease IS NULL AND p.status<>'terminal'
+      FROM ${this.openRows('p')} LEFT JOIN ${this.tables.meta} m ON m.scope=p.scope AND m.key=('snapshot-probe:' || p.repository || ':' || p.number)
+      WHERE p.scope=? AND p.status IN ${notTerminal} AND p.${repositories.sql} AND p.lease IS NULL
       ORDER BY probed_at, p.repository, p.number LIMIT 1`, [this.scope, ...repositories.args])
     return row ? { repository: stringValue(row.repository), number: Number(row.number), probedAt: Number(row.probed_at) } : undefined
   }

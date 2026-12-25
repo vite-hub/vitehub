@@ -5,10 +5,12 @@ import { toolOf } from "whocalls/mcp"
 import { z } from "zod"
 
 import { ConsoleOperationProblem, consoleOperationMember, problemOf, runConsoleOperation } from "../console-operations/index.ts"
-import { callProjectOperation, consoleCallerUser, projectNotFound } from "./console.ts"
+import { consoleMcpScopes } from "../../src/mcp-instructions.ts"
+import { callProjectOperation, consoleCallerUser, consoleKeyHolder, projectNotFound } from "./console.ts"
 
 import type { ConsoleOperation } from "@vite-hub/internal/console-operations"
 import type { McpToolCaller } from "vite-hub/mcp"
+import type { ConsoleApiKeyCaller } from "../../src/api-keys.ts"
 import type { ConsoleMember, ConsoleOperationIdentity } from "../console-operations/index.ts"
 
 function toolError(problem: ConsoleOperationProblem): HTTPError {
@@ -26,8 +28,25 @@ export async function consoleToolError(response: Response): Promise<HTTPError> {
 
 export const teamInput = z.string().optional().describe("The id or slug of a team from list_teams. Without it, the tool acts on the team that you opened last in the Console.")
 
+const apiKeys = new WeakMap<McpToolCaller, ConsoleApiKeyCaller>()
+
+export async function mcpApiKeyCaller(request: Request): Promise<McpToolCaller | undefined> {
+  const key = await consoleKeyHolder(request)
+  if (!key) return undefined
+  if (key instanceof Response) {
+    const { message, status } = await problemOf(key)
+    if (status === 401) return undefined
+    throw new HTTPError({ message, status })
+  }
+  const caller: McpToolCaller = { clientId: `api-key:${key.keyId}`, clientName: "API key", scopes: consoleMcpScopes, user: { ...consoleCallerUser(key.user) } }
+  apiKeys.set(caller, key)
+  return caller
+}
+
 function mcpIdentity(caller: McpToolCaller | undefined): ConsoleOperationIdentity {
   if (!caller) throw new HTTPError({ message: "This tool needs a Console account. Connect to /mcp/account and sign in.", status: 401 })
+  const key = apiKeys.get(caller)
+  if (key) return { key }
   return { user: consoleCallerUser(caller.user) }
 }
 

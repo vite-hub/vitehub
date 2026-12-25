@@ -12,7 +12,7 @@ export function generate(): Record<Port, string[]> {
   rmSync(out, { force: true, recursive: true });
   const examples: Record<Port, string[]> = { react: [], svelte: [] };
   for (const port of ports) {
-    for (const item of registryItems(registrySource, port).items) {
+    for (const item of registryItems(registrySource, port, { unfinished: true }).items) {
       if (item.name.startsWith("example-")) examples[port].push(item.name.slice("example-".length));
       for (const file of item.files ?? []) {
         mkdirSync(dirname(`${out}${port}/${file.path}`), { recursive: true });

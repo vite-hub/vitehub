@@ -467,6 +467,11 @@
       "import": "./dist/connections/aws.js",
       "default": "./dist/connections/aws.js"
     },
+    "./connections/azure": {
+      "types": "./dist/connections/azure.d.ts",
+      "import": "./dist/connections/azure.js",
+      "default": "./dist/connections/azure.js"
+    },
     "./connections/bluesky": {
       "types": "./dist/connections/bluesky.d.ts",
       "import": "./dist/connections/bluesky.js",

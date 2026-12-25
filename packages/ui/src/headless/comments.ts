@@ -38,14 +38,17 @@ import type { CommentVisibility } from "./comment-visibility.ts";
 import { useSelectedComment } from "../internal/comment-selection.ts";
 import { commentsKey, injectComments } from "../internal/comments-context.ts";
 import {
+  commentPeople,
   commentsSessionUser,
   commentThreadKeys,
   countComments,
   createCommentsCore,
+  failedOutboxEntries,
   leavingCommentIds,
   listedComments,
   markedCommentIds,
   pageComments,
+  queuedOutboxEntries,
   shownCommentIds,
   type CommentCan,
   type CommentDraft,
@@ -228,23 +231,7 @@ export function useComments(options: UseCommentsOptions): CommentsState {
   const visibility = isRef(options.visibility) ? options.visibility : ref<CommentVisibility>(options.visibility ?? "all");
 
   const found = shallowRef<ReadonlyMap<string, CommentUser>>(new Map());
-  const people = computed(() => {
-    const known = new Map<string, CommentUser>();
-    const add = (person: CommentUser | undefined) => {
-      if (!person) return;
-      const previous = known.get(person.id);
-      if (!previous || (!previous.username && (person.username || person.name))) known.set(person.id, person);
-    };
-    for (const person of found.value.values()) add(person);
-    for (const person of toValue(options.people) ?? []) add(person);
-    for (const thread of threads.value) {
-      add(thread.author);
-      add(thread.resolvedBy);
-      for (const message of thread.messages) add(message.author);
-    }
-    add(user.value);
-    return [...known.values()];
-  });
+  const people = computed(() => commentPeople({ found: found.value.values(), people: toValue(options.people) ?? [], threads: threads.value, user: user.value }));
 
   const query: CommentListQuery = {
     filters,
@@ -335,8 +322,8 @@ export function useComments(options: UseCommentsOptions): CommentsState {
     threads,
     outbox: {
       ...core.outbox,
-      queued: computed(() => outboxEntries.value.filter(entry => entry.status !== "failed")),
-      failures: computed(() => outboxEntries.value.filter(entry => entry.status === "failed")),
+      queued: computed(() => queuedOutboxEntries(outboxEntries.value)),
+      failures: computed(() => failedOutboxEntries(outboxEntries.value)),
     },
     pageThreads,
     listed,

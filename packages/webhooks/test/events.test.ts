@@ -77,6 +77,24 @@ async function subscribe(owner = "user_ana") {
   return endpoint
 }
 
+async function subscribeMany(count: number) {
+  const ids: string[] = []
+  configureMemberSubscriptions({
+    trustedHosts: [host],
+    authorize: (request) => {
+      checks.push(request)
+      return answer(request)
+    },
+    events: { matches: name => name === "review.approved", endpoints: () => ids },
+  })
+  for (let index = 0; index < count; index++) {
+    const [error, endpoint] = await createMemberEndpoint({ owner: `user_${index}`, name: "Thread", kind: "url", url: `https://${host}/hooks/${index}`, secret: memberSecret, hosts: [host] })
+    if (error) throw error
+    ids.push(endpoint.id)
+  }
+  return ids
+}
+
 beforeEach(async () => {
   wakes = []
   posts = []
@@ -311,6 +329,57 @@ describe("member subscriptions", () => {
     expect(await store.list({ webhook: `@${endpoint.id}` })).toMatchObject([{ state: "cancelled" }])
     expect(await store.list({ webhook: "invoices" })).toMatchObject([{ state: "dead" }])
     expect(posts).toHaveLength(0)
+  })
+
+  it("posts one event to six member endpoints at a time, once each", async () => {
+    install()
+    const ids = await subscribeMany(12)
+    let open = 0
+    let most = 0
+    let release = () => {}
+    let full = new Promise<void>(resolve => (release = resolve))
+    vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit) => {
+      const request = new Request(input, init)
+      posts.push({ url: request.url, headers: request.headers, body: await request.text() })
+      most = Math.max(most, ++open)
+      const round = full
+      if (open === 6) {
+        release()
+        full = new Promise<void>(resolve => (release = resolve))
+      }
+      await Promise.race([round, new Promise(resolve => setTimeout(resolve, 200))])
+      open--
+      return new Response("ok", { status: 202 })
+    })
+    await emit(event({ name: "review.approved" }))
+    await emit(event({ name: "review.approved" }))
+    expect(most).toBe(6)
+    expect(posts.map(post => new URL(post.url).pathname).toSorted()).toEqual(ids.map((_, index) => `/hooks/${index}`).toSorted())
+    for (const post of posts) expect(await verified(post, memberSecret)).toBe(true)
+    expect(checks.filter(check => check.phase === "send").map(check => check.endpoint.id).toSorted()).toEqual(ids.toSorted())
+    const [, deliveries] = await listWebhookDeliveries()
+    expect(deliveries!.map(delivery => [delivery.webhook, delivery.state]).toSorted()).toEqual(ids.map(id => [`@${id}`, "sent"]).toSorted())
+  })
+
+  it("posts to the other member endpoints while one receiver does not answer", async () => {
+    install()
+    const ids = await subscribeMany(12)
+    let answerDead = (_response: Response) => {}
+    vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit) => {
+      const request = new Request(input, init)
+      posts.push({ url: request.url, headers: request.headers, body: await request.text() })
+      if (new URL(request.url).pathname !== "/hooks/0") return new Response("ok", { status: 202 })
+      return await new Promise<Response>(resolve => (answerDead = resolve))
+    })
+    const sent = emit(event({ name: "review.approved" }))
+    await vi.waitFor(() => expect(posts).toHaveLength(12))
+    answerDead(new Response("down", { status: 503 }))
+    await sent
+    await emit(event({ name: "review.approved" }))
+    expect(posts).toHaveLength(12)
+    const [, deliveries] = await listWebhookDeliveries()
+    expect(deliveries!.map(delivery => [delivery.webhook, delivery.state, delivery.attempts]).toSorted())
+      .toEqual(ids.map((id, index) => [`@${id}`, index === 0 ? "pending" : "sent", 1]).toSorted())
   })
 
   it("checks the effective host after the policy replaces a retired destination", async () => {

@@ -230,6 +230,35 @@ export function commentsSessionUser(serverUser: CommentUser | undefined, guest: 
   return serverUser ?? (guest ? commentsGuestUser(guest) : undefined);
 }
 
+/**
+ * Every person that the state knows, once each: the ones that `users()` found, the `people` option, the authors of the
+ * threads, the user who resolved one, and the signed-in user. A later entry replaces an earlier one only when the earlier
+ * one has no `username` and the later one has a `username` or a `name`.
+ */
+export function commentPeople(sources: { found: Iterable<CommentUser>; people: Iterable<CommentUser>; threads: readonly CommentThread[]; user: CommentUser | undefined }): CommentUser[] {
+  const known = new Map<string, CommentUser>();
+  const add = (person: CommentUser | undefined) => {
+    if (!person) return;
+    const previous = known.get(person.id);
+    if (!previous || (!previous.username && (person.username || person.name))) known.set(person.id, person);
+  };
+  for (const person of sources.found) add(person);
+  for (const person of sources.people) add(person);
+  for (const thread of sources.threads) {
+    add(thread.author);
+    add(thread.resolvedBy);
+    for (const message of thread.messages) add(message.author);
+  }
+  add(sources.user);
+  return [...known.values()];
+}
+
+/** The outbox entries that wait or go out now. */
+export const queuedOutboxEntries = (entries: readonly CommentsOutboxEntry[]): CommentsOutboxEntry[] => entries.filter(entry => entry.status !== "failed");
+
+/** The outbox entries that the server refused. */
+export const failedOutboxEntries = (entries: readonly CommentsOutboxEntry[]): CommentsOutboxEntry[] => entries.filter(entry => entry.status === "failed");
+
 /** The record that the core reads and writes. The framework owns it and observes it. */
 export interface CommentsCoreView {
   active: boolean;

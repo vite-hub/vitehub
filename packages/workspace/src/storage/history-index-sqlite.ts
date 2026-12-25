@@ -204,7 +204,7 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
     async objectKeys(workspace, digests) {
       return await db.values<[digest: string, key: string]>(sql`
         select needed.value, ${objects.digest}
-        from json_each(${JSON.stringify(digests)}) as needed join ${objects} on ${activeObject(workspace, sql`needed.value`)}
+        from json_each(${JSON.stringify(digests)}) as needed cross join ${objects} on ${activeObject(workspace, sql`needed.value`)}
       `)
     },
 
