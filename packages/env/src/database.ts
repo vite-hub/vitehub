@@ -29,9 +29,10 @@ export interface EnvSqlRunner {
   all(query: SQL): Promise<unknown[]>;
   run(query: SQL): Promise<void>;
   /**
-   * Run `CREATE ... IF NOT EXISTS` statements in order. A SQLite database with `batch()` gets them in one batch: one
-   * round trip and one transaction. Postgres fails when two connections create the same table together, so it runs
-   * them one by one and retries each once.
+   * Run `CREATE ... IF NOT EXISTS` statements in order. D1 and libSQL get several statements in one batch: one round
+   * trip and one transaction. A sync SQLite driver runs them one by one, so earlier statements stay when a later one
+   * fails. Postgres fails when two connections create the same table together, so it also runs them one by one and
+   * retries each once.
    */
   define(...queries: SQL[]): Promise<void>;
 }
