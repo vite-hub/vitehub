@@ -11,7 +11,7 @@ import { lock } from "../src/index.ts"
 const worker = join(import.meta.dirname, "worker.mjs")
 
 async function fixture() {
-  const dir = await mkdtemp(join(tmpdir(), "onmax-lock-"))
+  const dir = await mkdtemp(join(tmpdir(), "vitehub-lock-"))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   return join(dir, "record")
 }

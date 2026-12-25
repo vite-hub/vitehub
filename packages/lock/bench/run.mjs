@@ -17,12 +17,12 @@ for (const name of ["proper-lockfile", "../dist/index.js"]) {
   console.log(`${name}: ${bytes.length} B minified, ${gzipSync(bytes).length} B gzip`)
 }
 
-const dir = await mkdtemp(join(tmpdir(), "onmax-lock-bench-"))
+const dir = await mkdtemp(join(tmpdir(), "vitehub-lock-bench-"))
 const target = join(dir, "record")
 const counter = await open(target, "w+")
 const locks = {
   "proper-lockfile": writers => baseline(target, { realpath: false, retries: writers === 1 ? 0 : { retries: 500, minTimeout: 1, maxTimeout: 20 } }),
-  "@onmax/lock": writers => lock(target, { timeout: writers === 1 ? 0 : 10_000 }),
+  "@vite-hub/lock": writers => lock(target, { timeout: writers === 1 ? 0 : 10_000 }),
 }
 
 async function measure(acquire, writers, count) {
