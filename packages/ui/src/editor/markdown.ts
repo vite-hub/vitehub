@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+// doctor-disable-next-line vitehub/prefer-vite-hub-imports -- vite-hub depends on @vite-hub/ui, so this package imports the owner path.
 import { uploadFiles } from "@vite-hub/blob/client";
 import { invariant } from "@vite-hub/internal/invariant";
 import { chooseFiles, uploadKey, uploadPlugin, type UploadOptions } from "comark-ui/editor";
