@@ -16,6 +16,7 @@ Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fre
   manifest   ms from changing the ID of one Rate Limit until .vitehub/rate-limit/manifest.json names it
   rediscover ms from that change until its hot update hooks finish in all Vite environments
   *Cpu       CPU ms of the dev server process for listen, response, and rediscover
+After startup goes idle, the child collects garbage before timing the route edit.
 The last warmup counts the Definition files read and parsed in each phase. With no warmup, a separate
 process collects counts after the timed runs.
 
@@ -291,6 +292,7 @@ async function child(appRoot) {
   const responseCpuMs = cpuMs()
   const response = counts?.snapshot()
   await waitForStartup(server)
+  await globalThis.gc?.({ type: "major", execution: "async" })
   await new Promise(resolvePromise => setTimeout(resolvePromise, 500))
   const manifestPath = join(appRoot, manifestFile)
   const route = readFileSync(routePath, "utf8")
@@ -314,7 +316,7 @@ async function child(appRoot) {
 function runChild(appRoot, count) {
   return new Promise((resolvePromise, reject) => {
     const started = performance.now()
-    const process_ = fork(import.meta.filename, ["--child", appRoot, ...(count ? ["--count"] : [])], { cwd: appRoot, stdio: ["ignore", "ignore", "inherit", "ipc"] })
+    const process_ = fork(import.meta.filename, ["--child", appRoot, ...(count ? ["--count"] : [])], { cwd: appRoot, execArgv: [...process.execArgv, "--expose-gc"], stdio: ["ignore", "ignore", "inherit", "ipc"] })
     let result
     const timer = setTimeout(() => process_.kill("SIGKILL"), 300_000)
     process_.on("message", (message) => {
