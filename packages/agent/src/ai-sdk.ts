@@ -1802,6 +1802,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
           await validateAgentOutput(context.output, generated)
         }
         catch (error) {
+          // SAFETY: repairOutput returns the validated result of repairAgent.generate without changing its AI SDK result shape.
           generated = await repairOutput({
             error: error instanceof Error ? error : agentDiagnostics.AGENT_R0013({ message: String(error) }),
             evidence: fallbackCapture?.evidence(),

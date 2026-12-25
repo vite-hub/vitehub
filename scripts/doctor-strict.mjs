@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { globSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -34,6 +34,12 @@ function scan(project, config, baseline) {
   }
   if (status !== 0) process.exitCode = status
 }
+
+execFileSync(process.execPath, ["node_modules/nuxt/bin/nuxt.mjs", "prepare"], {
+  cwd: resolve(root, "packages/flags/examples/nuxt"),
+  env: { ...process.env, VITEHUB_DOCTOR: "1" },
+  stdio: "inherit",
+})
 
 scan(".", "doctor.strict.config.mjs", "doctor-baseline.json")
 for (const app of appRoots) {

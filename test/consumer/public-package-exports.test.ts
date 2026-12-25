@@ -110,6 +110,8 @@ async function workspaceConfig(specs: Record<string, string>) {
   const doctor = createRequire(await realpath(join(repoRoot, "packages/vite-hub/node_modules/vite-doctor/package.json")))
   const overrides = Object.entries({
     ...specs,
+    "@aws-sdk/client-s3": await installedVersion(join(repoRoot, "packages/blob/node_modules/@aws-sdk/client-s3/package.json")),
+    "@aws-sdk/lib-storage": await installedVersion(join(repoRoot, "packages/blob/node_modules/@aws-sdk/lib-storage/package.json")),
     "@vite-hub/docs>nuxt-link-checker": await installedVersion(linkCheckerManifest),
     "nuxt-link-checker>@vueuse/core": await installedVersion(linkChecker.resolve("@vueuse/core/package.json")),
     "@tailwindcss/vite": await installedVersion(resolve(dirname(nuxtUi.resolve("@tailwindcss/vite")), "../package.json")),
@@ -433,7 +435,7 @@ async function importPackagesWithoutDeclarationPeer(
     const declaredPeers = [
       ...Object.keys(sourceManifest.peerDependencies || {}),
       ...optionalContractPeers(packageName),
-      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests, true)].filter(name => name !== packageName),
+      ...[...await workspaceDependencyClosure(packageName, specs, packedManifests, omittedPeer)].filter(name => name !== packageName),
     ]
     const sourcePeerSpecs = await resolvedPeerDependencySpecs(sourceManifest.peerDependencies || {})
     const devDependencies = mixedPeerFixtureSpecs(
@@ -505,7 +507,7 @@ async function readPackedManifests(specs: Record<string, string>): Promise<Packe
   })))
 }
 
-async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests, includeOptionalPeers = false) {
+async function workspaceDependencyClosure(packageName: string, specs: Record<string, string>, packedManifests: PackedManifests, omittedPeer?: string) {
   const workspaceDependencies = new Set<string>()
   const pending = [packageName]
   while (pending.length) {
@@ -520,12 +522,12 @@ async function workspaceDependencyClosure(packageName: string, specs: Record<str
       ...Object.keys(dependencyManifest.dependencies || {}),
       ...Object.keys(dependencyManifest.optionalDependencies || {}),
       ...Object.keys(dependencyManifest.peerDependencies || {}).filter(name =>
-        includeOptionalPeers || !dependencyManifest.peerDependenciesMeta?.[name]?.optional,
+        !dependencyManifest.peerDependenciesMeta?.[name]?.optional || (omittedPeer !== undefined && name !== omittedPeer),
       ),
       ...Object.keys(packedManifest.dependencies || {}),
       ...Object.keys(packedManifest.optionalDependencies || {}),
       ...Object.keys(packedManifest.peerDependencies || {}).filter(name =>
-        includeOptionalPeers || !packedManifest.peerDependenciesMeta?.[name]?.optional,
+        !packedManifest.peerDependenciesMeta?.[name]?.optional || (omittedPeer !== undefined && name !== omittedPeer),
       ),
     ]
     for (const dependency of dependencies) {
@@ -805,13 +807,21 @@ async function packageTypeDependenciesFrom(runnerDir: string, packageName: strin
 }
 
 describe("published declaration diagnostics", () => {
+  it("keeps the S3 client and upload helper on the workspace versions", async () => {
+    const config = await workspaceConfig({})
+    for (const name of ["client-s3", "lib-storage"]) {
+      const version = await installedVersion(join(repoRoot, `packages/blob/node_modules/@aws-sdk/${name}/package.json`))
+      expect(config).toContain(`"@aws-sdk/${name}": "${version}"`)
+    }
+  })
+
   it("uses packed optional workspace peers in mixed fixtures only", async () => {
     const specs = {
       "@vite-hub/agent": "file:agent.tgz",
       "@vite-hub/workspace": "file:workspace.tgz",
       "@vite-hub/shell": "file:shell.tgz",
     }
-    const mixed = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), true)
+    const mixed = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), "@emulators/ai")
     const absent = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())
     expect(mixed).toContain("@vite-hub/shell")
     expect(absent).not.toContain("@vite-hub/shell")
@@ -996,11 +1006,14 @@ describe("published declaration diagnostics", () => {
 
   it("uses local tarballs for transitive workspace peers in mixed fixtures", async () => {
     const specs = Object.fromEntries(packageInfos.map(info => [info.packageName, `file:${info.name}.tgz`]))
-    const dependencies = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), true)
+    const dependencies = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), "@emulators/ai")
+    expect(dependencies.has("@vite-hub/shell")).toBe(true)
     const fixture = mixedPeerFixtureSpecs("@vite-hub/agent", "@emulators/ai", [], [...dependencies, "@emulators/ai"], specs, { "@types/node": "1.0.0" })
     expect(fixture["@vite-hub/shell"]).toBe("file:shell.tgz")
     expect(fixture).not.toHaveProperty("@emulators/ai")
     expect(await workspaceDependencyClosure("@vite-hub/agent", specs, new Map())).not.toContain("@vite-hub/shell")
+    const withoutShell = await workspaceDependencyClosure("@vite-hub/agent", specs, new Map(), "@vite-hub/shell")
+    expect(withoutShell.has("@vite-hub/shell")).toBe(false)
   })
 
   it("provides install specs for Agent's optional runtime peers", async () => {
