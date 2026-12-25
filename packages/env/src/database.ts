@@ -73,7 +73,7 @@ function resolveSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
     all: async (query) => await db.all(query),
     run: async (query) => void (await db.run(query)),
     async define(...queries) {
-      if (typeof batch !== "function") {
+      if (typeof batch !== "function" || queries.length === 1) {
         for (const query of queries) await db.run(query);
         return;
       }
