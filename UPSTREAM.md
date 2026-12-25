@@ -13,6 +13,18 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### Node.js
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/queue/vitest.config.ts` | `test.execArgv` | [V8 WebAssembly compilation](https://v8.dev/docs/wasm-compilation-pipeline) | Supported Node.js versions can tier up PGlite without the `jit_page.has_value()` crash in the Cloudflare idempotency tests. |
+
+### vite-doctor
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `patches/vite-doctor@0.9.4.patch` | `VITEHUB_GENERATED` | [vite-doctor](https://github.com/words-with-agents/vite-doctor) | Doctor recognizes unwritten plugins under `.vitehub/nuxt-build/nitro` after `nuxt prepare`. |
+
 ### Vite+
 
 | File | Symbol | Upstream | Remove when |
@@ -177,12 +189,6 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/console/runtime/components/console-rail.vue` | `goToPending`, `endGoTo`, `cancelGoTo` | [ui#2259](https://github.com/vercel-labs/ui/pull/2259) adds key sequences such as `g then i`. | The lowest supported `@ui-sdk/vue` runs key sequences. Then register each "Go to" chord as one shortcut. |
-
-### words-with-agents/vite-doctor
-
-| File | Symbol | Upstream | Remove when |
-| --- | --- | --- | --- |
-| `patches/vite-doctor@0.3.3.patch` | `patchedDependencies` entry for `vite-doctor@0.3.3` in `pnpm-workspace.yaml` | [vite-doctor#999](https://github.com/words-with-agents/vite-doctor/pull/999) | ViteHub moves to a `vite-doctor` release that includes #999. Then remove the patch file and the `patchedDependencies` entry. |
 
 ## Upstream closed, remove after the fix is in the lowest supported version
 

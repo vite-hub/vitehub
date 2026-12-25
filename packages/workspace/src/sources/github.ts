@@ -1,4 +1,5 @@
 import { forgeEnv, readForgeEnv } from "@vite-hub/internal/forge"
+import { markSourceOrigin } from "@vite-hub/internal/object"
 import { github as createGitHubSource, type GitHubSourceOptions as SourcePackageGitHubSourceOptions } from "@vite-hub/source"
 
 import { matchesAny } from "../core/glob.ts"
@@ -55,7 +56,7 @@ export function github(input: GitHubSourceInput): WorkspaceSource {
     return source
   }
 
-  return withWorkspaceRuntimeOptions({
+  const bound = withWorkspaceRuntimeOptions({
     ...baseSource,
     fingerprint: {
       ignore: resolvedOptions.ignore,
@@ -107,6 +108,7 @@ export function github(input: GitHubSourceInput): WorkspaceSource {
       }
     },
   }, resolvedOptions)
+  return markSourceOrigin(bound, "github", resolvedOptions.ref)
 }
 
 function resolvableGitHubSource(resolve: GitHubSourceResolver): WorkspaceSource {

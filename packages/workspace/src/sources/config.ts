@@ -32,7 +32,7 @@ import type {
   WorkspaceValidateMode,
 } from "../core/types.ts"
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
-import { isRecord as isPlainRecord } from "@vite-hub/internal/object"
+import { isRecord as isPlainRecord, markSourceOrigin } from "@vite-hub/internal/object"
 
 type WorkspaceSourceFamily = "fetch" | "file" | "github" | "glob" | "mcpResources"
 
@@ -348,6 +348,7 @@ function createInferredWorkspaceSource(family: WorkspaceSourceFamily, input: Wor
     },
   }
 
+  markSourceOrigin(source, family)
   return livePaths ? markLiveWorkspaceSource(source, livePaths) : source
 }
 

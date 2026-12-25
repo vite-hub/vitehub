@@ -227,9 +227,15 @@ describe("plugin sources", () => {
 
   it("rejects a Workspace Source that can change, and accepts one that reads local files", () => {
     const unpinned = [
+      custom({ ...file("plugin.json"), getItem: async (key: string) => ({ content: "{}", key }) }),
       mcpResources({ server: { transport: { type: "http", url: "https://example.com/mcp" } } }),
       custom({ files: [{ content: "{}", path: "plugin.json" }] }),
-      custom({ getItem: async key => ({ content: "{}", key }), getKeys: async () => ["plugin.json"], name: "remote" }),
+      ...["remote", "file", "files", "glob", "github"].map(name => custom({
+        fingerprint: { ref: "0123456789abcdef0123456789abcdef01234567" },
+        getItem: async key => ({ content: "{}", key }),
+        getKeys: async () => ["plugin.json"],
+        name,
+      })),
     ]
     for (const source of unpinned) expect(() => resolvePluginSource("plugin", { source })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
     expect(resolvePluginSource("plugin", { source: file("plugin.json") })).toMatchObject({ kind: "source" })
@@ -252,17 +258,18 @@ describe("plugin sources", () => {
 
   it.each(["", "a\0b", "/etc/passwd", "../x"])("rejects a Workspace Source item at %j", async (path) => {
     const source = custom({ getItem: async key => ({ content: "{}", key, path }), getKeys: async () => ["plugin.json"], name: "file" })
-    await expect(load({ source }, { dataDir: join(scratch, "source-unsafe") })).rejects.toMatchObject({ code: "AGENT_PLUGIN_PATH_ESCAPES_ROOT" })
+    await expect(openPluginSource({ agent: "agent", dataDir: join(scratch, "source-unsafe"), key: "plugin", source: { kind: "source", source } })).rejects.toMatchObject({ code: "AGENT_PLUGIN_PATH_ESCAPES_ROOT" })
   })
 
   it("loads a verified archive even when the previous cache has a wrapper directory", async () => {
     const archive = serveArchive(example)
     const dataDir = join(scratch, "archive-good")
+    await mkdir(join(dataDir, "plugins/agent/plugin", `root-v2@${archive.digest}`), { recursive: true })
     const previous = join(dataDir, "plugins/agent/plugin", `root@${archive.digest}`, "package")
     await mkdir(previous, { recursive: true })
     await writeFile(join(previous, "plugin.json"), await readFile(join(example, "plugin.json")))
     const plugin = await load(pluginArchive(archive), { dataDir })
-    expect(plugin.root).toBe(join(dataDir, "plugins/agent/plugin", `root-v2@${archive.digest}`))
+    expect(plugin.root).toBe(join(dataDir, "plugins/agent/plugin", `root-v3@${archive.digest}`))
     expect(plugin.data).toBe(join(dataDir, "plugins/agent/plugin/data"))
     expect(names(plugin)).toEqual(["migrate-agent-plugin"])
     expect(existsSync(plugin.data)).toBe(false)

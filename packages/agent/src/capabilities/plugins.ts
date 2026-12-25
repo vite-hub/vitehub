@@ -12,7 +12,7 @@
  * A plugin that is rejected stops the Invocation with an `AGENT_PLUGIN_*` diagnostic. A remote source that is not
  * pinned stops the definition of the Agent.
  */
-import { isRecord } from "@vite-hub/internal/object"
+import { isRecord, readSourceOrigin } from "@vite-hub/internal/object"
 import * as v from "valibot"
 
 import { defineCapability, workspaceMaterializationPathsSymbol } from "../capability-runtime.ts"
@@ -28,7 +28,7 @@ import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 
 import type { LoadedPlugin, PluginComponentSwitches } from "../internal/plugin-loader.ts"
 import type { PluginMcpServerOptions } from "../internal/plugin-mcp.ts"
-import type { AgentPluginSource, OpenedPluginSource, PluginArchiveSource } from "../internal/plugin-source.ts"
+import type { AgentPluginSource, PluginArchiveSource } from "../internal/plugin-source.ts"
 import type { AgentCapabilityDefinition, AgentRunInput } from "../types.ts"
 import type { PluginReport } from "@vite-hub/internal/agent-plugins"
 
@@ -112,7 +112,6 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     return { components, key, mcp: servers, source: resolvePluginSource(key, source) }
   })
   const usesConnections = entries.some(entry => entry.mcp && Object.values(entry.mcp).some(server => server.connection !== undefined))
-  const opened = new Map<string, Promise<OpenedPluginSource>>()
   const loadedImmutable = new Map<string, Promise<LoadedPlugin>>()
   const hostByInvocation = new WeakMap<object, { close: () => Promise<void> }>()
   const mcpActive = new WeakSet<object>()
@@ -148,15 +147,10 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
           throw pluginDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: `Plugin "${key}" uses an MCP Connection that only ViteHub can apply.` })
         }
         const cacheKey = `${agent}\0${key}`
-        const immutable = source.kind === "archive" || (source.kind === "source" && source.source.name === "github")
+        const immutable = source.kind === "archive" || (source.kind === "source" && readSourceOrigin(source.source)?.kind === "github")
         const load = async () => {
-          let pending = opened.get(cacheKey)
-          if (!pending) {
-            pending = openPluginSource({ agent, dataDir: options.dataDir, key, source })
-            opened.set(cacheKey, pending)
-            pending.catch(() => opened.delete(cacheKey))
-          }
-          return await loadPlugin({ ...await pending, components, key })
+          const opened = await openPluginSource({ agent, dataDir: options.dataDir, key, source })
+          return await loadPlugin({ ...opened, components, key })
         }
         let pendingLoad = loadedImmutable.get(cacheKey)
         if (!pendingLoad) {
