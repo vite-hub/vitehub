@@ -304,7 +304,7 @@ A poll runs steps 3 to 5 from a Schedule, without a notification.
 ### Mailbox identity
 
 - The first notification reads the credentials' mailbox before cursor or message changes. Later ones reuse it while credentials stay the same. A custom `client` can rotate credentials, so with `client`, every notification checks.
-- With `connection`, a push or poll reads the mailbox profile once after each connect and reuses it until the next one. A reconnect, also to another account, makes the next push or poll read it again. A push for an old mailbox is rejected even when its history ID was already covered.
+- With `connection`, each running instance keeps the mailbox profile from its first successful read and reuses it until the next connect. Pushes and polls that overlap before that read finishes can each read it. A reconnect, also to another account, makes the next push or poll read it again. A push for an old mailbox is rejected even when its history ID was already covered.
 - A notification for another mailbox is rejected with HTTP 400 before any change.
 
 ### State requirements
