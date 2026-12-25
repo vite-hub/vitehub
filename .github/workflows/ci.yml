@@ -245,23 +245,34 @@ jobs:
     name: doctor
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/setup
         with:
           prepare-docs: "false"
-      - name: Build the vite-hub Doctor rules
-        run: vp run --cache -t vite-hub#build
+      # playground/docs loads @vite-hub/docs/nuxt when doctor:strict runs nuxt prepare for its manifest.
+      - name: Build the vite-hub Doctor rules and the docs module
+        run: |
+          vp run --cache -t vite-hub#build
+          vp run --cache -t @vite-hub/docs#build
       - name: Check changed lines
         env:
           VITE_DOCTOR_SINCE: ${{ github.event.pull_request.base.sha }}
         run: vp run doctor:typescript --format agent
       - name: Check strict findings against the baseline
-        run: vp run doctor:strict --format agent
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/doctor-strict.log"
+          if ! vp run doctor:strict --format text 2>&1 | tee "$log"; then
+            # Keep missing evidence next to the failure even after the graph and stack trace.
+            grep -E 'Evidence missing:|Runtime:.*unresolved' "$log" | tail -n 5 || true
+            exit 1
+          fi
 
   # TypeScript models in test/formal run through the tla package. They import source files, so the job needs no build.
   formal-models:
