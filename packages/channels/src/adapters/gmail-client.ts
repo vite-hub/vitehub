@@ -3,7 +3,7 @@ import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { channelErrors } from "../error-diagnostics.ts"
-import { bodyText, decodeBase64Url, decodeBase64UrlBytes, flattenParts } from "./gmail-body.ts"
+import { bodyText, decodeBase64Url, decodeBase64UrlBytes, flattenParts, messageBodyPart } from "./gmail-body.ts"
 import type { ChannelSyncPlan, ChannelSyncProvider } from "../sync/definition.ts"
 import type { GmailApiPart } from "./gmail-body.ts"
 

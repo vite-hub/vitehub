@@ -76,7 +76,7 @@ function htmlToText(html: string, partial: boolean): string {
     .replace(/&(amp|gt|lt|nbsp|quot|#39);/g, (_match, entity: string) => htmlEntities.get(entity) ?? " ")
 }
 
-function messageBodyPart(parts: GmailApiPart[]): GmailApiPart | undefined {
+export function messageBodyPart(parts: GmailApiPart[]): GmailApiPart | undefined {
   const candidates = parts.filter(part => !part.filename && (part.body?.data || part.body?.attachmentId))
   return candidates.find(part => part.mimeType === "text/plain") ?? candidates.find(part => part.mimeType === "text/html")
 }
