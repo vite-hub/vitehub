@@ -204,9 +204,9 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
 
   it("asks for @vite-hub/ui in ranges that one version meets, so items installed together do not pull an old package", () => {
     const ranges = new Set(ported.flatMap((entry) => (built(entry.name).dependencies as string[] | undefined) ?? []).filter((dependency) => dependency.startsWith("@vite-hub/ui@")));
-    expect([...ranges].sort()).toEqual(["@vite-hub/ui@>0.17.0 <1.0.0", "@vite-hub/ui@>=0.6.1 <1.0.0", "@vite-hub/ui@>=0.6.2 <1.0.0"].filter((range) => ranges.has(range)));
+    expect([...ranges].sort()).toEqual(["@vite-hub/ui@>0.17.1 <1.0.0", "@vite-hub/ui@>=0.6.1 <1.0.0", "@vite-hub/ui@>=0.6.2 <1.0.0"].filter((range) => ranges.has(range)));
     expect(built("motion").dependencies).toEqual(["@vite-hub/ui@>=0.6.1 <1.0.0"]);
-    expect(built("code-block").dependencies).toContain("@vite-hub/ui@>0.17.0 <1.0.0");
+    expect(built("code-block").dependencies).toContain("@vite-hub/ui@>0.17.1 <1.0.0");
   });
 
   it("has the example of each ported item that has one in Vue, so the parity check covers the item", () => {
