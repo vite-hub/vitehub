@@ -18,7 +18,7 @@ import { paymentsErrors } from "./errors.ts"
 import type { AnyRelations } from "drizzle-orm"
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core"
 import type { SQLiteAsyncDatabase } from "drizzle-orm/sqlite-core"
-import type { Payment, PaymentEvent, PaymentSession, PaymentStatus } from "./types.ts"
+import type { Payment, PaymentSession, PaymentStatus, RefundFields } from "./types.ts"
 
 const statuses = ["open", "paid", "fulfilled", "failed", "refunded"] as const
 
@@ -171,7 +171,7 @@ export interface PaidFields {
   paymentIntent?: string | null
 }
 
-export type RefundFields = Pick<Extract<PaymentEvent, { kind: "refunded" }>, "full" | "order" | "paymentIntent" | "refundedAmount">
+export type { RefundFields } from "./types.ts"
 
 export interface ListPaymentsOptions {
   status?: PaymentStatus
@@ -205,7 +205,7 @@ export interface PaymentsStore {
   release: (order: string, token: string, error: string, now: number) => Promise<boolean>
   /** Only an open row with this current session fails. A row that `hold` keeps for a payment stays open. */
   fail: (session: string, now: number) => Promise<boolean>
-  /** Finds the row by payment intent, or by the order and creation time in the event when the row has no payment intent yet. A paid row with no payment intent and a noted second payment stays: the refund can be of either one. */
+  /** Finds the row by current session, by payment intent, or by the order and creation time in the event when the row has no payment intent yet. A paid row with no payment intent and a noted second payment stays: the refund can be of either one. */
   refund: (refund: RefundFields, now: number) => Promise<boolean>
   /** Clears the user, the email, and the last error of `onPaid`, which can quote the email, of the orders of one user. The mark stops later events and runs from storing them again. The rows stay for the accounts. */
   forgetUser: (user: string, now: number) => Promise<void>
@@ -223,6 +223,7 @@ async function guarded<T>(action: string, run: () => Promise<T>): Promise<T> {
     return await run()
   }
   catch (cause) {
+    if (paymentsErrors.is(cause)) throw cause
     throw paymentsErrors.PAYMENTS_STORE_FAILED({ action: isMissingTable(cause) ? `${action}: the table vitehub_payments or vitehub_payment_sessions is missing or out of date` : action, cause })
   }
 }
@@ -245,7 +246,7 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
   const keepSession = async (order: string, session: string, now: number) => {
     const s = sessions()
     const kept = await db().insert(s).values({ order, session, createdAt: now }).onConflictDoUpdate({ target: s.session, set: { order }, setWhere: eq(s.order, order) }).returning({ order: s.order })
-    if (!kept.length) throw new Error(`The provider gave the session ${JSON.stringify(session)} to two orders.`)
+    if (!kept.length) throw paymentsErrors.PAYMENTS_STORE_FAILED({ action: "assign the same provider session to two orders" })
   }
   const one = async (where: ReturnType<typeof and>) => {
     const rows = await db().select().from(table()).where(where).limit(1)
@@ -314,7 +315,7 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
     }),
     processing: (session, now) => guarded("mark a payment as processing", async () => {
       const t = table()
-      await db().update(t).set({ sessionUrl: null, sessionQr: null, updatedAt: now }).where(and(current(session), eq(t.status, "open")))
+      await db().update(t).set({ session, sessionUrl: null, sessionQr: null, updatedAt: now }).where(and(ofSession(session), eq(t.status, "open"), isNull(t.heldReason), or(isNull(t.session), isNotNull(t.sessionUrl), isNotNull(t.sessionQr))))
     }),
     hold: (session, reason, now) => guarded("hold a payment", async () => {
       const t = table()
@@ -357,11 +358,11 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
       const t = table()
       return changed(await db().update(t).set({ status: "failed", sessionUrl: null, sessionQr: null, updatedAt: now }).where(and(current(session), eq(t.status, "open"), isNull(t.heldReason))).returning({ order: t.order }))
     }),
-    refund: ({ paymentIntent, order, refundedAmount, full }, now) => guarded("record a refund", async () => {
+    refund: ({ session, paymentIntent, order, refundedAmount, full }, now) => guarded("record a refund", async () => {
       const t = table()
-      const byIntent = eq(t.paymentIntent, paymentIntent)
+      const byIntent = paymentIntent === undefined ? current(session) : eq(t.paymentIntent, paymentIntent)
       return changed(await db().update(t).set({
-        paymentIntent: sql`coalesce(${t.paymentIntent}, ${paymentIntent})`,
+        paymentIntent: paymentIntent === undefined ? undefined : sql`coalesce(${t.paymentIntent}, ${paymentIntent})`,
         refundedAmount: sql`case when ${t.refundedAmount} > ${refundedAmount} then ${t.refundedAmount} else ${refundedAmount} end`,
         status: full === undefined
           ? sql`case when ${refundedAmount} >= coalesce(${t.paidAmount}, ${t.amount}) then 'refunded' else ${t.status} end`

@@ -96,7 +96,7 @@ function escapeHtml(value: string): string {
 }
 
 function localPage(row: PaymentRecord, action: string): string {
-  const price = formatAmount(row.amount, row.currency)
+  const price = formatAmount(row.amount, row.currency, row.provider)
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Local payment</title></head>
 <body style="font-family:system-ui;max-width:28rem;margin:4rem auto;padding:0 1rem">
 <p>Local payment. No payment provider is called, and no money moves.</p>
@@ -170,6 +170,11 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
           if (!target) return fail(paymentsErrors.PAYMENTS_PROCESSING({ order: row.order }))
           if (row.sessionExpiresAt !== null && row.sessionExpiresAt <= now() && row.session !== stillOpen) {
             const state = await sessionState(row.session)
+            if (typeof state === "object") {
+              if (state.session !== row.session || state.kind !== "paid") return fail(paymentsErrors.PAYMENTS_PROVIDER_FAILED({ provider: provider.id }))
+              await complete(state)
+              continue
+            }
             if (state === "complete") {
               await store.processing(row.session, now())
               return fail(paymentsErrors.PAYMENTS_PROCESSING({ order: row.order }))

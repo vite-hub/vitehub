@@ -8,7 +8,7 @@ navigation.order: 1
 icon: i-lucide-credit-card
 ---
 
-::product-hero{install="vitehub add payments" headline="Take one-time payments with Stripe Checkout." tagline="Add `server/payments.ts`, call `payments.checkout()`, and ViteHub runs `onPaid` until it returns, skipping repeat events."}
+::product-hero{install="vitehub add payments" headline="Take payments by link or QR code." tagline="Add `server/payments.ts`, call `payments.checkout()`, and ViteHub runs `onPaid` until it returns, skipping repeat events."}
   :landing-demo{name="payments"}
 ::
 
@@ -16,9 +16,9 @@ icon: i-lucide-credit-card
 
 | You need | Use |
 | --- | --- |
-| One-time Stripe Checkout payments for orders that your app owns | Payments |
-| Another payment service, such as a bank that gives a QR code | Payments with [your own provider](/docs/payments/configure#your-own-provider) |
-| A paid hook that runs until it succeeds and skips repeats after it returns | Payments |
+| Stripe Checkout | Payments |
+| Bank QR payments | Payments with [your own provider](/docs/payments/configure#your-own-provider) |
+| A paid hook with retries | Payments |
 | Subscriptions and their billing portal | [`stripe()` from `@better-auth/stripe`](/docs/auth/configure#add-fields-and-plugin-tables) in Auth |
 | Invoices | The Stripe API |
 | Webhooks from other services | [Webhooks](/docs/webhooks) |
@@ -28,7 +28,7 @@ icon: i-lucide-credit-card
 ::support-matrix{rows="payments"}
 ::
 
-Payments runs on every host with a ViteHub [Database](/docs/database). Read [Payments hosts](/docs/payments/hosts).
+Payments needs a ViteHub [Database](/docs/database). Read [Payments hosts](/docs/payments/hosts).
 
 ## What you get
 

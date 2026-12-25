@@ -85,7 +85,17 @@ export interface PaymentSessionRequest {
 }
 
 /** `complete` means that the payer paid or that the money is on its way. `expired` means that nobody can pay the session any more. */
-export type PaymentSessionState = "complete" | "expired" | "open"
+export type PaymentSessionState = "complete" | "expired" | "open" | Extract<PaymentEvent, { kind: "paid" }>
+
+/**
+ * Give the original payment intent or a session that identifies one payment. `refundedAmount` is the cumulative total.
+ * Without `full`, Payments compares it with the paid amount or the order amount before payment. Always give `full`
+ * with `allowAmountDifference`. For an early refund by intent, give the order id and its creation time.
+ */
+export type RefundFields = { refundedAmount: number, full: boolean | undefined } & (
+  | { paymentIntent: string, order: { id: string, createdAt: number } | null, session?: never }
+  | { session: string, paymentIntent?: never, order?: never }
+)
 
 /** What a verified webhook request says. */
 export type PaymentEvent =
@@ -93,11 +103,7 @@ export type PaymentEvent =
   | { kind: "paid", session: string, amount: number | null, currency: string | null, email: string | null, paymentIntent: string | null }
   /** `processing`: the payer paid, and the money is on its way. `failed`: nobody can pay this session any more. For a declined try that the payer can repeat, use `ignored`. */
   | { kind: "failed" | "processing", session: string }
-  /**
-   * `refundedAmount` is the total that was paid back until now. `full` tells if that is all of it; `undefined` compares
-   * it with the paid amount, or with the amount of the order before `paid`. With `allowAmountDifference`, always give `full`. `order` names the order and its `createdAt`, for a refund that can come before `paid`.
-   */
-  | { kind: "refunded", paymentIntent: string, order: { id: string, createdAt: number } | null, refundedAmount: number, full: boolean | undefined }
+  | ({ kind: "refunded" } & RefundFields)
   /** An event that Payments does not use. `type` is its name. */
   | { kind: "ignored", type: string }
 

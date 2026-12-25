@@ -261,6 +261,37 @@ describe.each(Object.entries(dialects))("a provider of the app on %s", (_, open)
     expect(requests).toEqual([{ order: "order-1", attempt: 1, amount: 1990, currency: "eur", name: "Printed book", email: "buyer@example.com", createdAt: 1_800_000_000_000, successUrl: order().successUrl, cancelUrl: order().cancelUrl, stripe: undefined }])
   })
 
+  it("delivers a verified payment from a session lookup once and accepts a refund by session", async () => {
+    const vendor = qrVendor()
+    const onPaid = vi.fn()
+    const { runtime, clock } = makeRuntime(await open(), onPaid, { provider: vendor.provider })
+    const [, checkout] = await runtime.checkout(order())
+    const session = checkout!.session
+    clock.now = 1_800_086_401_000
+    vendor.states.set(session, { kind: "paid", session, amount: 1990, currency: "eur", email: null, paymentIntent: `pi_${session}` })
+    expect((await runtime.checkout(order()))[0]).toMatchObject({ code: "PAYMENTS_ALREADY_PAID" })
+    await runtime.fetch(await vendor.paid(session))
+    expect(onPaid).toHaveBeenCalledOnce()
+    await runtime.fetch(await vendor.send({ kind: "refunded", session, refundedAmount: 1990, full: true }))
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "refunded", paymentIntent: `pi_${session}` })
+  })
+
+  it("stops offering a replacement while the first payment clears", async () => {
+    const vendor = qrVendor()
+    const { runtime, clock } = makeRuntime(await open(), () => {}, { provider: vendor.provider })
+    const [, first] = await runtime.checkout(order())
+    const session = first!.session
+    clock.now = 1_800_086_401_000
+    vendor.states.set(session, "expired")
+    const [, next] = await runtime.checkout(order())
+    await runtime.fetch(await vendor.send({ kind: "processing", session }))
+    await runtime.fetch(await vendor.failed(next!.session))
+    expect((await runtime.checkout(order()))[0]).toMatchObject({ code: "PAYMENTS_PROCESSING" })
+    await runtime.fetch(await vendor.paid(session))
+    await runtime.fetch(await vendor.send({ kind: "refunded", session: next!.session, refundedAmount: 1990, full: true }))
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", session, refundedAmount: 0 })
+  })
+
   it("stops the offer of the QR code while the money is on its way", async () => {
     const vendor = qrVendor()
     const { runtime } = makeRuntime(await open(), () => {}, { provider: vendor.provider })
