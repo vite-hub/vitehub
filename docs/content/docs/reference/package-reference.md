@@ -69,6 +69,8 @@ The `/vite` path of an owner package exports the plugin that `vitehub({ key })` 
 | `@vite-hub/workflow` | Workflow Definitions, durable run state, steps, provider workflow output | `@vite-hub/workflow`, `@vite-hub/workflow/openworkflow`, `@vite-hub/workflow/vite` |
 | `@vite-hub/workspace` | Workspace Definitions, Stores, history contracts, Source Bindings, runtime facades, extensions | `@vite-hub/workspace`, `@vite-hub/workspace/vite`, `@vite-hub/workspace/runtime` |
 
+In `@vite-hub/cron`, `parseCronExpression("0 0 1 JAN SUN")` returns `days: [1]`, `months: [0]`, and `weekdays: [0]`. Months start at zero in the result. Sunday inputs `0`, `7`, and `SUN` all map to `0`.
+
 ## Internal and support packages
 
 | Package | Status | Purpose |
