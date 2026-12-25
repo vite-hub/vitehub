@@ -14,7 +14,7 @@ const paths = {
   "console-pixels": /^(packages\/vite-hub\/src\/console\/|packages\/kit\/src\/styles\/|packages\/vite-hub\/test\/console-pixels\.browser\.mjs$|playground\/console\/)/,
   "schedule-os": /^(packages\/schedule\/|packages\/internal\/src\/systemd\.ts$|\.github\/workflows\/ci\.yml$|\.github\/actions\/setup\/)/,
   "service-tests": /^(test\/service-tests\.mjs$|packages\/[^/]+\/src\/.*(postgres|redis|libsql|upstash))/,
-  "ui-frameworks": /^(packages\/ui\/(registry|frameworks)\/|packages\/kit\/src\/styles\/tokens\.css$|patches\/@ui-sdk__)/,
+  "ui-frameworks": /^(packages\/ui\/(registry|frameworks)\/|packages\/comments\/src\/|packages\/kit\/src\/styles\/tokens\.css$|patches\/@ui-sdk__)/,
   "ui-sdk": /^(patches\/@ui-sdk__|packages\/kit\/(src\/styles\/|test\/browser\/|vite\.config\.ts)|packages\/ui\/test\/browser\/(parity|ui-sdk-keyboard)|\.github\/scripts\/check-ui-sdk\.mjs)/,
   "workflow-lint": /^\.github\//,
 }

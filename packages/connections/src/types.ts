@@ -340,7 +340,7 @@ export type ConnectionsDatabaseLoader = () => Promise<EnvStoreDatabase>
 export interface ConnectionActivityRetention {
   /** Delete events older than this time. Default: `"14d"`. */
   maxAge?: Duration
-  /** Keep at most this many events, the newest first. Defaults to 10,000. */
+  /** Keep at most this many events, the newest first. Defaults to 10,000. About 1 in `ceil(maxRecords / 100)` events applies it, so the count exceeds it by about 1% on average. */
   maxRecords?: number
 }
 

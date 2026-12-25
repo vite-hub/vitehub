@@ -196,14 +196,13 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
       ...storeOptions,
       async database() {
         const runtimeDatabase = runtime()
-        for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
         const client = runtimeDatabase.$client
         const identity = isRuntimeRecord(client) ? client : runtimeDatabase
-        let adapter = adapters.get(identity)
-        if (!adapter) {
-          adapter = invocationDatabase(runtimeDatabase)
-          adapters.set(identity, adapter)
-        }
+        const probed = adapters.get(identity)
+        if (probed) return probed
+        for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
+        const adapter = adapters.get(identity) ?? invocationDatabase(runtimeDatabase)
+        adapters.set(identity, adapter)
         return adapter
       },
     })

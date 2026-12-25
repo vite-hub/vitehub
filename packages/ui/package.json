@@ -42,6 +42,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./comments/core": {
+      "types": "./dist/comments/core.d.ts",
+      "import": "./dist/comments/core.js",
+      "default": "./dist/comments/core.js"
+    },
     "./diffs": {
       "types": "./dist/diffs.d.ts",
       "import": "./dist/diffs.js",

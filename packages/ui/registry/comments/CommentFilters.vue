@@ -4,7 +4,7 @@ import "./comments.css";
 import { type CommentFilterState, useCommentsContext } from "@vite-hub/ui/headless";
 import { computed } from "vue";
 import { RollNumber } from "../motion/index.ts";
-import type { CommentFiltersProps } from "./types.ts";
+import type { CommentFiltersProps } from "./props.ts";
 
 defineOptions({ name: "CommentFilters" });
 const props = defineProps<CommentFiltersProps>();
