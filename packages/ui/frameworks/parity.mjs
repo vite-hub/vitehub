@@ -324,8 +324,12 @@ for (const example of examples) {
 }
 
 test("the server renders without loading the whole Lucide icon set", () => {
-  const icons = [...server.environments.ssr.moduleGraph.idToModuleMap.keys()].filter(id => id.includes("/@lucide/svelte/dist/icons/"))
-  assert.ok(icons.length < 100, `The server loaded ${icons.length} modules from Lucide's icon folder. Import each icon from "@lucide/svelte/icons/<name>", not from "@lucide/svelte": the root file loads every icon, and on a loaded machine that passes the 120 s page timeout.`)
+  const icons = new Set()
+  for (const id of server.environments.ssr.moduleGraph.idToModuleMap.keys()) {
+    const name = id.match(/\/@lucide\/svelte\/dist\/icons\/([^.?/]+)/)?.[1]
+    if (name) icons.add(name)
+  }
+  assert.ok(icons.size < 100, `The server loaded ${icons.size} distinct Lucide icons. Import each icon from "@lucide/svelte/icons/<name>", not from "@lucide/svelte": the root file loads every icon, and on a loaded machine that passes the 120 s page timeout.`)
 })
 
 if (!named.length) {
