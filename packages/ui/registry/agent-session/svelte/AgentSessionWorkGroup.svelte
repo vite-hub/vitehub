@@ -3,7 +3,7 @@
   import type { HTMLAttributes } from "svelte/elements";
   import type { NoEmits } from "../../core/contract.ts";
   import type { SvelteProps } from "../../core/svelte/props.ts";
-  import type { AgentSessionWorkEntry, AgentSessionWorkGroupProps as Props, AgentSessionWorkGroupSlots, AgentSessionWorkKind } from "../types.ts";
+  import type { AgentSessionWorkGroupProps as Props, AgentSessionWorkGroupSlots, AgentSessionWorkKind } from "../types.ts";
 
   export type AgentSessionWorkGroupProps = SvelteProps<Props, NoEmits, AgentSessionWorkGroupSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children">;
 
@@ -43,16 +43,23 @@
 
   let open = $state(untrack(() => defaultOpen));
   let openRows = $state.raw<ReadonlySet<string>>(new Set());
-  let plainRows = $state.raw<ReadonlyMap<string, AgentSessionWorkEntry>>(new Map());
   const failed = $derived(failedSteps(entries));
 
-  function toggleRow(id: string) {
-    openRows = toggled(openRows, id);
-    if (!openRows.has(id)) plainRows = new Map([...plainRows].filter(([row]) => row !== id));
-  }
-
-  const checked = (snapshot: AgentSessionWorkEntry) => (node: HTMLElement) => {
-    if (!hasRenderedContent(node)) plainRows = new Map(untrack(() => plainRows)).set(snapshot.id, snapshot);
+  const withFallback = (text: () => string) => (node: HTMLElement) => {
+    const fallback = document.createElement("pre");
+    fallback.dataset.slot = "agent-session-work-detail";
+    $effect(() => { fallback.textContent = text(); });
+    const sync = () => {
+      if (hasRenderedContent(node)) fallback.replaceWith(node);
+      else node.replaceWith(fallback);
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(node, { childList: true, characterData: true, subtree: true });
+    sync();
+    return () => {
+      observer.disconnect();
+      fallback.remove();
+    };
   };
 </script>
 
@@ -78,15 +85,13 @@
         {/snippet}
         <div data-slot="agent-session-work-row" data-kind={entry.kind} data-open={openRows.has(entry.id) ? "" : undefined}>
           {#if entry.detail}
-            <button type="button" data-slot="agent-session-work-line" aria-expanded={openRows.has(entry.id) ? "true" : "false"} onclick={() => toggleRow(entry.id)}>{@render line()}</button>
+            <button type="button" data-slot="agent-session-work-line" aria-expanded={openRows.has(entry.id) ? "true" : "false"} onclick={() => (openRows = toggled(openRows, entry.id))}>{@render line()}</button>
           {:else}
             <div data-slot="agent-session-work-line">{@render line()}</div>
           {/if}
           {#if entry.detail && openRows.has(entry.id)}
-            <!-- A change to any entry field should retry an empty snippet. -->
-            {@const snapshot = { ...entry }}
-            {#if detail && plainRows.get(entry.id) !== snapshot}
-              <div data-slot="agent-session-work-detail" {@attach checked(snapshot)}>{@render detail({ entry })}</div>
+            {#if detail}
+              <div data-slot="agent-session-work-detail" {@attach withFallback(() => entry.detail ?? "")}>{@render detail({ entry })}</div>
             {:else}
               <pre data-slot="agent-session-work-detail">{entry.detail}</pre>
             {/if}

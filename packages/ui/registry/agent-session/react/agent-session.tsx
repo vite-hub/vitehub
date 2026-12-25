@@ -44,7 +44,11 @@ const kindIcons: Record<Contract.AgentSessionWorkKind, ComponentType<{ "aria-hid
   tool: Wrench,
 };
 
-export function AgentSession({ title, subtitle, provider, surfaces = noSurfaces, storageKey, surface, defaultSurface = null, panelOpen: panelOpenProp, defaultPanelOpen = false, maximized: maximizedProp, defaultMaximized = false, defaultDetailsClosed = false, defaultWidth = 560, onSurfaceChange, onPanelOpenChange, onMaximizedChange, heading, actions, details, body: bodySlot, renderSurface, children, ref, ...rest }: AgentSessionProps) {
+export function AgentSession(props: AgentSessionProps) {
+  return <SessionLayout key={props.storageKey} {...props} />;
+}
+
+function SessionLayout({ title, subtitle, provider, surfaces = noSurfaces, storageKey, surface, defaultSurface = null, panelOpen: panelOpenProp, defaultPanelOpen = false, maximized: maximizedProp, defaultMaximized = false, defaultDetailsClosed = false, defaultWidth = 560, onSurfaceChange, onPanelOpenChange, onMaximizedChange, heading, actions, details, body: bodySlot, renderSurface, children, ref, ...rest }: AgentSessionProps) {
   const bench = useRef<WorkbenchExposed>(null);
   const body = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLElement>(null);

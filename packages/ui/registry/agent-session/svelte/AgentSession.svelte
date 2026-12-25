@@ -21,14 +21,14 @@
   import Minimize2 from "@lucide/svelte/icons/minimize-2";
   import PanelRight from "@lucide/svelte/icons/panel-right";
   import SquareMenu from "@lucide/svelte/icons/square-menu";
-  import { onMount, untrack } from "svelte";
+  import { untrack } from "svelte";
   import { Workbench } from "../../workbench/svelte/index.ts";
   import { createDetailsCard, detailsFitInline, popoverOpened, surfaceForShortcut } from "../core.ts";
   import { readLayout, writeLayout } from "../layout.ts";
   import { agentSessionProviderLabel, providerLogo } from "../providers.ts";
   import AgentSessionTitle from "./AgentSessionTitle.svelte";
 
-  let { title, subtitle, provider, surfaces = noSurfaces, storageKey, surface = $bindable(), defaultSurface = null, panelOpen = $bindable(), defaultPanelOpen = false, maximized = $bindable(), defaultMaximized = false, defaultDetailsClosed = false, defaultWidth = 560, onSurfaceChange, onPanelOpenChange, onMaximizedChange, heading, actions, details, body: bodySlot, renderSurface, children, ...rest }: AgentSessionProps = $props();
+  let { title, subtitle, provider, surfaces = noSurfaces, storageKey, surface, surface: boundSurface = $bindable(), defaultSurface = null, panelOpen, panelOpen: boundPanelOpen = $bindable(), defaultPanelOpen = false, maximized, maximized: boundMaximized = $bindable(), defaultMaximized = false, defaultDetailsClosed = false, defaultWidth = 560, onSurfaceChange, onPanelOpenChange, onMaximizedChange, heading, actions, details, body: bodySlot, renderSurface, children, ...rest }: AgentSessionProps = $props();
 
   let bench = $state<ReturnType<typeof Workbench>>();
   let bodyEl = $state<HTMLElement | null>(null);
@@ -38,7 +38,7 @@
   let detailsOpen = $state(untrack(() => !defaultDetailsClosed));
   let popoverOpen = $state(false);
   let bodyWidth = $state(0);
-  let restored = $state(false);
+  let restoredKey = $state<string | undefined | null>(null);
   const detailsId = $props.id();
   const isPanelOpen = $derived(panelOpen ?? localPanelOpen);
   const isMaximized = $derived(maximized ?? localMaximized);
@@ -49,15 +49,15 @@
 
   function setPanelOpen(open: boolean) {
     if (open === isPanelOpen) return;
-    localPanelOpen = open;
-    panelOpen = open;
+    if (panelOpen === undefined) localPanelOpen = open;
+    boundPanelOpen = open;
     onPanelOpenChange?.(open);
   }
 
   function setMaximized(next: boolean) {
     if (next === isMaximized) return;
-    localMaximized = next;
-    maximized = next;
+    if (maximized === undefined) localMaximized = next;
+    boundMaximized = next;
     onMaximizedChange?.(next);
   }
 
@@ -75,17 +75,16 @@
     setPanelOpen(open);
   }
 
-  onMount(() => {
+  $effect.pre(() => {
     const stored = readLayout(storageKey);
-    localPanelOpen = stored.panelOpen ?? localPanelOpen;
-    detailsOpen = stored.detailsOpen ?? detailsOpen;
-    localMaximized = stored.maximized ?? localMaximized;
-    restored = true;
-    const unmount = card.mount();
-    return unmount;
+    localPanelOpen = stored.panelOpen ?? untrack(() => defaultPanelOpen);
+    detailsOpen = stored.detailsOpen ?? untrack(() => !defaultDetailsClosed);
+    localMaximized = stored.maximized ?? untrack(() => defaultMaximized);
+    restoredKey = storageKey;
   });
+  $effect(() => card.mount());
   $effect(() => {
-    if (restored) writeLayout(storageKey, { detailsOpen, maximized: isMaximized });
+    if (restoredKey === storageKey) writeLayout(storageKey, { detailsOpen, maximized: isMaximized });
   });
   $effect(() => {
     if (detailsInline) popoverOpen = false;
@@ -137,6 +136,7 @@
   </div>
 {/snippet}
 
+{#key storageKey}
 <section
   {...attrs}
   data-slot="agent-session"
@@ -149,7 +149,7 @@
     {...surfaceSlots}
     bind:this={bench}
     {surfaces}
-    bind:surface={() => surface, (next) => { surface = next; }}
+    bind:surface={() => surface, (next) => { boundSurface = next; }}
     {defaultSurface}
     bind:panelOpen={() => isPanelOpen, () => {}}
     {defaultWidth}
@@ -221,3 +221,4 @@
     </div>
   </Workbench>
 </section>
+{/key}
