@@ -65,6 +65,7 @@ export type AgentUsageWindowName = "24h" | "7d" | "14d" | "30d" | "90d"
 export type AgentUsageStatus = "completed" | "failed" | "cancelled"
 
 export interface AgentUsageQuery {
+  /** An empty string selects unnamed sessions. Omit to include every Agent. */
   agentName?: string
   cursor?: string
   now?: Date | number | string
@@ -694,7 +695,7 @@ export function matchesAgentUsageQuery(row: Pick<AgentUsageRow, "id" | "agentNam
   const timestamp = Date.parse(row.at)
   return agentUsageStatuses.some(status => status === row.status)
     && (!options.status || row.status === options.status)
-    && (!options.agentName || row.agentName === options.agentName)
+    && (options.agentName === undefined || row.agentName === options.agentName)
     && matchesUsageSearch(row, options.search)
     && timestamp >= Date.parse(period.from)
     && timestamp <= period.now.valueOf()
@@ -948,10 +949,14 @@ export async function readAgentUsage(
     else if (row.kind === "bucket") buckets.set(key, sqlUsageTotal(data))
     else if (row.kind === "agent") {
       agents.set(key, sqlUsageTotal(data))
-      evidence(key).errors = Number(data.errors ?? 0)
+      const entry = evidence(key)
+      entry.errors = Number(data.errors ?? 0)
+      if (Array.isArray(data.configuredModels)) for (const name of data.configuredModels) entry.models.add(name)
     }
-    else if (row.kind === "agentModel") evidence(key).models.add(model)
-    else if (row.kind === "model") models.set(model, sqlUsageTotal(data))
+    else if (row.kind === "model") {
+      models.set(model, sqlUsageTotal(data))
+      if (Array.isArray(data.agents)) for (const agent of data.agents) evidence(agent).models.add(model)
+    }
     else if (row.kind === "bucketModel") bucketModels.set(key, (bucketModels.get(key) ?? new Map()).set(model, sqlUsageTotal(data)))
     else if (row.kind === "page") page.push(sqlUsageRow(data))
     else if (row.kind === "expensive") expensive.push(usageRun(sqlUsageRow(data)))

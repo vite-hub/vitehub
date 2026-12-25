@@ -157,7 +157,7 @@ export function agentUsageStatement(table: string, options: AgentUsageQuery, per
   const filters = [
     `at >= ${from}`,
     `at <= ${arg(period.to)}`,
-    ...(options.agentName ? [`agent = ${arg(options.agentName)}`] : []),
+    ...(options.agentName !== undefined ? [`agent = ${arg(options.agentName)}`] : []),
   ]
   const status = options.status ? ` AND s.status = ${arg(options.status)}` : ""
   const earliestLocalDay = new Date(Date.parse(period.from) - 86_400_000).toISOString().slice(0, 10)
@@ -251,17 +251,17 @@ ownCost AS MATERIALIZED (
 ownParts AS MATERIALIZED (
   SELECT ownCost.*, ${decimalParts("usd", "own")} FROM ownCost
 ),
-callTree(id, bucket, rootModel, inherited, node, ${[...metrics, "cost"].map(metric => `covered${metric}`).join(", ")}) AS (
-  SELECT o.id, o.bucket, o.model, o.model, CASE WHEN c.type = 'object' THEN c.value END, ${[...metrics, "cost"].map(() => "0").join(", ")}
+callTree(id, agent, bucket, rootModel, inherited, node, ${[...metrics, "cost"].map(metric => `covered${metric}`).join(", ")}) AS (
+  SELECT o.id, o.agent, o.bucket, o.model, o.model, CASE WHEN c.type = 'object' THEN c.value END, ${[...metrics, "cost"].map(() => "0").join(", ")}
   FROM own o, json_each(o.rec, '$.calls') c WHERE o.callCount > 0
   UNION ALL
-  SELECT t.id, t.bucket, t.rootModel, COALESCE(${trimmedText("t.node", "$.model")}, t.inherited), CASE WHEN c.type = 'object' THEN c.value END,
+  SELECT t.id, t.agent, t.bucket, t.rootModel, COALESCE(${trimmedText("t.node", "$.model")}, t.inherited), CASE WHEN c.type = 'object' THEN c.value END,
     ${metrics.map(metric => `t.covered${metric} OR ${ownValue("t.node", metric)} IS NOT NULL`).join(", ")},
     t.coveredcost OR ${decimal(text("t.node", "$.cost.usd"))} IS NOT NULL
   FROM callTree t, json_each(t.node, '$.calls') c WHERE json_type(t.node, '$.calls') = 'array'
 ),
 callNodes AS MATERIALIZED (
-  SELECT id, bucket, ${[...metrics, "cost"].map(metric => `covered${metric}`).join(", ")},
+  SELECT id, agent, bucket, ${[...metrics, "cost"].map(metric => `covered${metric}`).join(", ")},
     CASE WHEN json_type(node, '$.calls') = 'array' AND json_array_length(node, '$.calls') > 0 THEN 1 ELSE 0 END AS hasCalls,
     CASE WHEN node IS NULL THEN COALESCE(rootModel, 'Unknown model') ELSE COALESCE(${trimmedText("node", "$.model")}, inherited, 'Unknown model') END AS modelKey,
     ${usageFields("node")}
@@ -271,7 +271,7 @@ callCost AS MATERIALIZED (
   SELECT callNodes.*, ${decimal("usdText")} AS usd FROM callNodes
 ),
 nodes AS MATERIALIZED (
-  SELECT id, bucket, modelKey, hasCalls, ${[...metrics, "cost"].map(metric => `covered${metric}`).join(", ")},
+  SELECT id, agent, bucket, modelKey, hasCalls, ${[...metrics, "cost"].map(metric => `covered${metric}`).join(", ")},
     inputTokens0 AS inputTokens, outputTokens0 AS outputTokens, COALESCE(totalTokens0, inputTokens0 + outputTokens0) AS totalTokens,
     cachedInputTokens0 AS cachedInputTokens, cacheWriteTokens0 AS cacheWriteTokens, reasoningTokens0 AS reasoningTokens,
     usd, usd IS NULL AND (${validDecimal("usdText")}) AS wide, estimated, ${decimalParts("usd", "cost")}
@@ -338,7 +338,7 @@ costed AS MATERIALIZED (
   FROM usage
 ),
 callPairSums AS MATERIALIZED (
-  SELECT id, bucket, modelKey, COUNT(*) AS n,
+  SELECT id, agent, bucket, modelKey, COUNT(*) AS n,
     ${metrics.map(metric => `SUM(${metric}) AS ${metric}, COUNT(${metric}) AS ${metric}Count`).join(", ")},
     COUNT(usd) AS costCount, MAX(estimated) AS estimated, ${partSums("cost", "sum")}
   FROM nodes WHERE NOT hasCalls GROUP BY id, modelKey
@@ -347,12 +347,12 @@ callPairTotals AS MATERIALIZED (
   SELECT callPairSums.*, ${carried("sum", "cost")} FROM callPairSums
 ),
 pairs AS MATERIALIZED (
-  SELECT id, bucket, modelKey AS model,
+  SELECT agent, bucket, modelKey AS model,
     ${metrics.map(metric => `CASE WHEN ${metric}Count = n THEN ${metric} END AS ${metric}`).join(", ")},
     costCount = n AS hasCost, estimated AS costEstimated, ${parts.map(part => `cost${part}`).join(", ")}, ${strippedScale("cost")} AS costScale
   FROM callPairTotals
   UNION ALL
-  SELECT id, bucket, COALESCE(model, 'Unknown model'), ${metrics.join(", ")}, hasCost, costEstimated, ${parts.map(part => `cost${part}`).join(", ")}, pairScale
+  SELECT agent, bucket, COALESCE(model, 'Unknown model'), ${metrics.join(", ")}, hasCost, costEstimated, ${parts.map(part => `cost${part}`).join(", ")}, pairScale
   FROM costed WHERE defined AND callCount = 0
 ),
 page AS MATERIALIZED (
@@ -370,10 +370,9 @@ SELECT * FROM (
       EXISTS (SELECT 1 FROM recordedCost WHERE usd IS NULL AND (${validDecimal("usdText")}))) AS data
   FROM costed
   UNION ALL SELECT 'bucket', bucket, NULL, ${totalsObject()} FROM costed GROUP BY bucket
-  UNION ALL SELECT 'agent', agent, NULL, json_insert(${totalsObject()}, '$.errors', SUM(status = 'failed')) FROM costed GROUP BY agent
-  UNION ALL SELECT DISTINCT 'agentModel', agent, pairs.model, '{}' FROM pairs JOIN costed USING (id)
-  UNION ALL SELECT DISTINCT 'agentModel', agent, model, '{}' FROM costed WHERE NOT defined AND model IS NOT NULL
-  UNION ALL SELECT 'model', NULL, model, ${totalsObject()} FROM pairs GROUP BY model
+  UNION ALL SELECT 'agent', agent, NULL, json_insert(${totalsObject()}, '$.errors', SUM(status = 'failed'),
+    '$.configuredModels', json_group_array(DISTINCT model) FILTER (WHERE NOT defined AND model IS NOT NULL)) FROM costed GROUP BY agent
+  UNION ALL SELECT 'model', NULL, model, json_insert(${totalsObject()}, '$.agents', json_group_array(DISTINCT agent)) FROM pairs GROUP BY model
 )
 UNION ALL SELECT * FROM (
   SELECT 'bucketModel', bucket, model, ${totalsObject()} FROM pairs GROUP BY bucket, model

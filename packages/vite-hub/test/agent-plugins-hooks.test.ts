@@ -88,6 +88,18 @@ describe("hooks.json", () => {
 })
 
 describe("handlePluginHook", () => {
+  it("dispatches a class method with its policy instance", async () => {
+    class Policy {
+      reason = "Blocked by policy"
+
+      PreToolUse() {
+        return { decision: "deny" as const, reason: this.reason }
+      }
+    }
+    const response = await handlePluginHook(post(inputs.PreToolUse), plugin, new Policy())
+    expect(await response?.json()).toEqual({ decision: "deny", reason: "Blocked by policy" })
+  })
+
   const route = "https://app.example.com/.well-known/agent-plugin-hooks/release-tools"
   const post = (body: unknown, url = route) => new Request(url, { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) })
 

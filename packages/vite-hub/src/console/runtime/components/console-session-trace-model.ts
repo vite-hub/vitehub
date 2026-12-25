@@ -152,6 +152,7 @@ export function invocationSpanStatus(
 export function invocationOutcomeTimestamp(
   status: "cancelled" | "completed" | "failed" | "pending" | "running",
   timestamps: {
+    origin?: string;
     cancelledAt?: string;
     completedAt?: string;
     failedAt?: string;
@@ -160,6 +161,7 @@ export function invocationOutcomeTimestamp(
 ): string | undefined {
   if (status === "cancelled") return timestamps.cancelledAt ?? timestamps.updatedAt;
   if (status === "completed") return timestamps.completedAt ?? timestamps.updatedAt;
+  if (status === "failed" && timestamps.origin === "otlp" && timestamps.completedAt) return timestamps.completedAt;
   if (status === "failed") return timestamps.failedAt ?? timestamps.updatedAt;
   return timestamps.updatedAt;
 }
@@ -521,6 +523,28 @@ export function slowestTraceSpan<Span extends Pick<TraceTreeSpan, "durationMs" |
     if (!slowest || span.durationMs > slowest.durationMs) slowest = span;
   }
   return slowest;
+}
+
+export type TraceHarness = "ai-sdk" | "claude-code" | "otlp" | "pi";
+
+const harnessBySpanPrefix: readonly (readonly [string, TraceHarness])[] = [
+  ["claude_code.", "claude-code"],
+  ["ai.", "ai-sdk"],
+];
+
+/** Names the tool that sent an ingested run, from the span names it used. Runs of this app have no harness. */
+export function traceHarness(
+  run: { agentName?: string | undefined; origin?: string | undefined },
+  observations: readonly { attributes?: Record<string, unknown> | undefined }[],
+): TraceHarness | undefined {
+  if (run.origin !== "otlp") return undefined;
+  for (const observation of observations) {
+    const name = observation.attributes?.["otlp.span.name"];
+    if (typeof name !== "string") continue;
+    const match = harnessBySpanPrefix.find(([prefix]) => name.startsWith(prefix));
+    if (match) return match[1];
+  }
+  return run.agentName === "pi" ? "pi" : "otlp";
 }
 
 export function formatTraceTokens(tokens: number): string {

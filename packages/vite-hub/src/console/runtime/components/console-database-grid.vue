@@ -16,6 +16,7 @@ const props = defineProps<{
   columns: readonly Pick<ConsoleDatabaseColumn, "foreignKey" | "key" | "name" | "primary" | "type">[];
   direction: "asc" | "desc";
   emptyText: string;
+  omitEmptyText?: boolean;
   loading: boolean;
   numericColumns: ReadonlySet<string>;
   rows: GridRow[];
@@ -188,7 +189,7 @@ function selectRow(event: KeyboardEvent | MouseEvent, index: number): void {
           </tr>
           <tr v-else>
             <td :colspan="columns.length || 1" class="h-40 py-6 text-center font-sans text-sm text-muted">
-              <p>{{ emptyText }}</p>
+              <p :data-export-omit="omitEmptyText || undefined">{{ emptyText }}</p>
               <slot name="empty" />
             </td>
           </tr>

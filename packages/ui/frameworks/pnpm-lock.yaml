@@ -178,12 +178,18 @@ importers:
 
   .:
     devDependencies:
+      '@comark/react':
+        specifier: 0.10.1
+        version: 0.10.1(react@19.3.1)
+      '@comark/svelte':
+        specifier: 0.10.1
+        version: 0.10.1(svelte@5.63.0)
       '@lucide/svelte':
         specifier: 1.80.0
         version: 1.80.0(svelte@5.63.0)
       '@sveltejs/vite-plugin-svelte':
         specifier: ^7.3.3
-        version: 7.3.3(svelte@5.63.0)(vite@8.4.5(@types/node@24.19.5))
+        version: 7.3.3(svelte@5.63.0)(vite@8.4.5(@types/node@24.19.5)(yaml@2.9.1))
       '@types/node':
         specifier: ^24.19.5
         version: 24.19.5
@@ -204,7 +210,10 @@ importers:
         version: 0.1.0-beta.25(@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9))(svelte@5.63.0)
       '@vitejs/plugin-vue':
         specifier: 6.0.11
-        version: 6.0.11(vite@8.4.5(@types/node@24.19.5))(vue@3.5.48(typescript@6.0.3))
+        version: 6.0.11(vite@8.4.5(@types/node@24.19.5)(yaml@2.9.1))(vue@3.5.48(typescript@6.0.3))
+      comark-ui:
+        specifier: 0.19.1
+        version: 0.19.1(@comark/html@0.10.1)(@comark/react@0.10.1(react@19.3.1))(@comark/svelte@0.10.1(svelte@5.63.0))(comark@0.10.1)(markshape@0.3.0(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)))(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
       lucide-react:
         specifier: ^1.94.0
         version: 1.94.0(@types/react@19.3.4)(react@19.3.1)
@@ -228,7 +237,7 @@ importers:
         version: 6.0.3
       vite:
         specifier: ^8.4.5
-        version: 8.4.5(@types/node@24.19.5)
+        version: 8.4.5(@types/node@24.19.5)(yaml@2.9.1)
 
 packages:
 
@@ -248,6 +257,22 @@ packages:
   '@babel/types@7.29.20':
     resolution: {integrity: sha512-Ba/6lOf3owPUZdMZL2e28M8VRCJ9MTC8Kni0sIdTAneihvp+frPRIuVDBMktmpx2Wpk74ZH7OYQ+SZq+KN58Kg==}
     engines: {node: '>=6.9.0'}
+
+  '@comark/html@0.10.1':
+    resolution: {integrity: sha512-R/d+JRQP6qd9gmw3mMYCXG3rAltlRfCCFk2QMbYFPIHok3JekWwqplyr3KqGRiSmumyXTfeP4EOpvMki+rljEg==}
+
+  '@comark/react@0.10.1':
+    resolution: {integrity: sha512-9UXZru7++1jQQyJDIXBf9iW0IrlgZ3gC3+SJ0Lh45jG1CTxOI3z2NllvehFOLuye90EmFuMoTpCJxn7FJ6qv8w==}
+    peerDependencies:
+      react: ^19.3.0
+
+  '@comark/svelte@0.10.1':
+    resolution: {integrity: sha512-+G/62mbHJrVQ/ZKeVFd9dew0WYiKbEHcqWYge17bYeEcgRWfZRZ31Cu76+YZg1olsVz0MC6W2bOgV2wkjtFsGg==}
+    peerDependencies:
+      svelte: ^5.57.1
+
+  '@iconify/types@2.0.0':
+    resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -393,8 +418,17 @@ packages:
       svelte: ^5.46.4
       vite: ^8.0.0-beta.7 || ^8.0.0
 
+  '@types/debug@4.1.13':
+    resolution: {integrity: sha512-KSVgmQmzMwPlmtljOomayoR89W4FynCAi3E8PPs7vmDVPe84hT+vGPKkJfThkmXs0x0jAaa9U8uW8bbfyS2fWw==}
+
   '@types/estree@1.0.11':
     resolution: {integrity: sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==}
+
+  '@types/mdast@4.0.4':
+    resolution: {integrity: sha512-kGaNbPh1k7AFzgpud/gMdvIm5xuECykRR+JnWKQno9TAXVa6WIVCGTPvYGekIDL4uwCZQSYbUxNBSb1aUo79oA==}
+
+  '@types/ms@2.1.0':
+    resolution: {integrity: sha512-GsCCIZDE/p3i96vtEqx+7dBUGXrc7zeSK3wwPHIaRThS+9OhWIXRqzs4d6k1SVU8g91DrNRWxWUGhp5KXQb2VA==}
 
   '@types/node@24.19.5':
     resolution: {integrity: sha512-ec/rFZqAUZi/EC7ULlCz+5PA1LhVyJRuKosNWxIwxqmTBl2s3HrNfHePxJboPKzzjPl4POoSp1b0bSyrjz2sRQ==}
@@ -406,6 +440,9 @@ packages:
 
   '@types/react@19.3.4':
     resolution: {integrity: sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==}
+
+  '@types/unist@3.0.3':
+    resolution: {integrity: sha512-ko/gIFJRv177XgZsZcBwnqJN5x/Gien8qNOn0D5bQU/zAzVf9Zt3BlcUiLqhV9y4ARk0GbT3tnUiPNgnTXzc/Q==}
 
   '@ui-sdk/core@0.1.0-beta.25':
     resolution: {integrity: sha512-hKF2mFYdD+nzW8j6M38wXeLPWz/EP1D3DsoXN0XEjnRxTXNgTJvoAiL+MOl7xoqMPqMGQAeKx2shNeRB0xh7yg==}
@@ -466,6 +503,9 @@ packages:
     engines: {node: '>=0.4.0'}
     hasBin: true
 
+  argparse@3.0.5:
+    resolution: {integrity: sha512-U1dXhyJkpza1NJXMyVfCTWtELao3TFxb8BW060AdsHFNCOtfRxPCCB9vQTthvAJJv7WdSX1wFBc6r4/y/zeiyw==}
+
   aria-query@5.3.1:
     resolution: {integrity: sha512-Z/ZeOgVl7bcSYZ/u/rh0fOpvEpq//LZmdbkXyc7syVzjPAhfOa9ebsdTSjEBDU4vs5nC98Kfduj1uFo0qyET3g==}
     engines: {node: '>= 0.4'}
@@ -474,12 +514,928 @@ packages:
     resolution: {integrity: sha512-qIj0G9wZbMGNLjLmg1PT6v2mE9AH2zlnADJD/2tC6E00hgmhUOfEB6greHPAfLRSufHqROIUTkw6E+M3lH0PTQ==}
     engines: {node: '>= 0.4'}
 
+  ccount@2.0.1:
+    resolution: {integrity: sha512-eyrF0jiFpY+3drT6383f1qhkbGsLSifNAjA61IUjZjmLCWjItY6LB9ft9YhoDgwfmclB2zhu51Lc7+95b8NRAg==}
+
+  character-entities-legacy@3.0.0:
+    resolution: {integrity: sha512-RpPp0asT/6ufRm//AJVwpViZbGM/MkjQFxJccQRHmISF/22NBtsHqAWmL+/pmkPWoIUJdWyeVleTl1wydHATVQ==}
+
+  character-entities@2.0.2:
+    resolution: {integrity: sha512-shx7oQ0Awen/BRIdkjkvz54PnEEI/EjwXDSIZp86/KKdbafHh1Df/RYGBhn4hbe2+uKC9FnT5UCEdyPz3ai9hQ==}
+
   chokidar@4.0.3:
     resolution: {integrity: sha512-Qgzu8kfBvo+cA4962jnP1KkS6Dop5NS6g7R5LFYJr4b8Ub94PPQXUksCw9PvXoeXPRRddRNC5C1JQUR2SMGtnA==}
     engines: {node: '>= 14.16.0'}
 
+  comark-annotate@0.19.1:
+    resolution: {integrity: sha512-NqB3+mBgOntNSbh5u7mMZdUR4a/ZKg9mtZvesf5cfzC5HBCjGOBvN5UBFaC2yHvKqEpRkTgocELiT4NkGALpag==}
+    engines: {node: '>=22.12.0'}
+    hasBin: true
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      '@napi-rs/canvas': '>=1.1.0'
+      comark: ^0.10.0
+    peerDependenciesMeta:
+      '@napi-rs/canvas':
+        optional: true
+
+  comark-badge@0.19.1:
+    resolution: {integrity: sha512-JVkr7HTWsSBFD47Rq78g/EK522irVFrryltAXAAs5TOQnqTBtTY3O8z/UTN3wOdErIx3XCb8Tg553a7o5Bxv/w==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-blocks@0.19.1:
+    resolution: {integrity: sha512-rvrjYtkBB0cfHM8ZrHNsfAXxkEZCd3zRI57LY8DohUcvchcVePjBAkRLGAj3Q0tadyQdbp688Rvq33JGAcn94g==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+      markshape: ^0.3.0
+
+  comark-bundle@0.19.1:
+    resolution: {integrity: sha512-BONgO7uAQMMyAjQpVWs3HK5auLFXmTUA0uUWigoBkuzrvegzJzrwi1Pc87n3FdMCVWdBuh4FrIx50ZtCCfA3VQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-calendar@0.19.1:
+    resolution: {integrity: sha512-Yyugp7MPw7ANJkWLIm6wCWvqD+g7sxlZ4pWwbIy8zp82Q8J0OFdZcdp0pYEv6MDT+NIL55lldTratT9E/57ZXg==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+
+  comark-cards@0.19.1:
+    resolution: {integrity: sha512-zSY0/BHeBKrgBNpO+HiN79kkT20u0MaR/5mDdAakjaanxlMhl7i/K10jLl8Jv+yndU9AfFGN52FLGElEeeDeEQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-carousel@0.19.1:
+    resolution: {integrity: sha512-J+vuKcTjCykcsykQ8V3yz+S2n793MYbBt/6+DQAC9l+lzyWVzHyrtxci0jPDlqUQHgcxbMOoZMiWl1jaBRIZ3A==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-cast@0.19.1:
+    resolution: {integrity: sha512-3rfoBeBPUltZsTaNkEJ/MGZ8AbmHnfiVaQOi4jLTMMABU3Sbu3upObXi5+4IOyQpbRwN9sy1vwopMOgGikm+YQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-charts@0.19.1:
+    resolution: {integrity: sha512-YbwH23vEBJFUKCpQXN2E2whcwPFoQmmOuQocVTRm1m6g22bXY7q7fppIzTVFxrQtanRGoBMvMNajjZcWS6ih1A==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-chat@0.19.1:
+    resolution: {integrity: sha512-jirji+KfeQnqnEdLmsWs6ZeoYziP53BIJR7gcl48ieUI8yuSYBfYBfAF6ovlOcwCeRPZJNAolnRoMjuxtkQrIA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/react': ^0.10.0
+      '@comark/svelte': ^0.10.0
+      '@comark/vue': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/react':
+        optional: true
+      '@comark/svelte':
+        optional: true
+      '@comark/vue':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-chips@0.19.1:
+    resolution: {integrity: sha512-CxwE/0MkXpsVKcfugZW+y6ElDUD/S/U1ngVwD0REQCWwMQUZuHB64rcCd2iaHvACQR54cYjNRXColJFukHeneA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-cjk@0.19.1:
+    resolution: {integrity: sha512-S9g5SOESBUnfOD0qVa8zquMJUtxsOF2QAXDXQ5K+Pw0+ZI1S+2TfV46rmWU0+xFbnomOtU5oHvZrqIaKsIgcXQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-code-notes@0.19.1:
+    resolution: {integrity: sha512-dCy3PR3bkkvn3lPbNxQisOiaMiOnUN6ik6YCv23azmF+AnUrZO72YRWfHELS+R/FKVj+Clkqn4JOncp3faYy5w==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-code@0.19.1:
+    resolution: {integrity: sha512-bdz4fpysY5soXaosrSqBUejzqr00YLBm5Bzt2GXgGH7uqJhCDTD4sO4d0txC7jLWsSfk/AJVfD4sWPetyQqaRw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5.20'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-colors@0.19.1:
+    resolution: {integrity: sha512-MjFEm3Cw+FuHIub9U4sHnhcJ0gV8yG1RrZ2cIisUS483l+OESuTf8dc3j+uIdnEBNac94tSiCs+gEEaHvlwqUg==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-comments@0.19.1:
+    resolution: {integrity: sha512-lidwuWb3hdeeVvMIjMgWAv9X8UuhGOEXEaVt7Q+EOxmA+UzzT4nCqs/CZZ72ZvLAxZORB4sVq2Qwjs8YHCDdEw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+
+  comark-critic@0.19.1:
+    resolution: {integrity: sha512-wS6RrMqqZa3UEtcmDaAM/UmZ9qmgfax5v8XedmXdudW2xjuXX5QeArvJdg7au9bA2PThOoND5+3rJUJotWmURQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-deflist@0.19.1:
+    resolution: {integrity: sha512-mOYNgYj1K35mxZZRQwHYMM4SX3LXlZac9ojVH8AceYLkBzpo0UqPXNdPdclHzmN2UdYa4TtodtU+dUuxx+6dcQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-details@0.19.1:
+    resolution: {integrity: sha512-+xcDZ3V1kbtsNmXTcMZJ+hzlXn/lxQxtPlu+99CBmfa196K8x8SPcL8IO6Tb61aLJG/S30b+SToUK0heAYBP9g==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-diagrams@0.19.1:
+    resolution: {integrity: sha512-SdDw7J4jH4M/zDJMlVmeJrAkZ49BSSMximlnCFgDMC1GLazc1mM6Tn3tZT085b8NRCsVuNF/P3/bC4Myn11T4g==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-diff@0.19.1:
+    resolution: {integrity: sha512-No6wOGPC7e/rGPoHXKflj97vogLrKMszc79+pWaXvR/akpWaXhpLZKpTKroaB8daEgAQ091a/MBDZK+G4czYjw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+
+  comark-embed@0.19.1:
+    resolution: {integrity: sha512-5BuJIySK046UCpChZwx4bDce19d2E2YRuMuLF6LhTjJOR9wwQPlCEzxyTeJ3k5O8FtjbPijnTnjs+eRjGyjBtw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-fields@0.19.1:
+    resolution: {integrity: sha512-XM3kNeU18E9rvliRaSavNOCXNXPqXJpLYkExl1+hX33X+r3xxxBKvpkFW+Zwl85XZ7mlbzZ5eegXeZcY90uimw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-figure@0.19.1:
+    resolution: {integrity: sha512-tRv4+UpPpVZRy9cZd25e6DTkp7bax336ORdkrGrO7IF9HqLXoWi1bn0Ew4aXPAuNWda4v6RSMhzn3sbTbsK47A==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-file-tree@0.19.1:
+    resolution: {integrity: sha512-B69JPPinO/+jRCz3m97oLuujMmzA+lfKCo4Wy8YukHB5cOQpMVjBI+6ezFdK5A2/tOva5MMemGQRw/Rp0KiY7w==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-files@0.19.1:
+    resolution: {integrity: sha512-DLNE7SWx+DsooJAZNdDWmm+MXqRsYgHc6VMeEPDVEFwA0soZMfI/FiNusYmvVqqslRen69NEeJszmQwlJcwHyw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5.20'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-footnotes@0.19.1:
+    resolution: {integrity: sha512-aHUF/wfsKrN5UERCqRN47maHe1kitlhOE5Zr6TWk+X7Rh7JQGH7jwFbW8EldySTqMkASp2/lkyEORMo+GIhlrQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-git-graph@0.19.1:
+    resolution: {integrity: sha512-4ASu7DtwX7U+C+pGcOBoZ5pjC3wc0zIdSZL4hWB1MTDaVbbJ9JL6T0Xb59/4nD1AnhjQPx6O6L+wql8t45ji5w==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-github@0.19.1:
+    resolution: {integrity: sha512-sqGvvRi3lf4z0UaHn0CJItzVrMKnPusWy+iFX75RWsR/b83SjiB+JQU/Cdoi6fUTCZ9NbhsjjmDvvAu7lGwUwg==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-icon@0.19.1:
+    resolution: {integrity: sha512-na1eBk2Txm2tGr9RmIGd4MGuDOWCPFaVhFTqcvR1IrPMO2CbMkLLFS400TktVnEQ6+oLWk2Y3k0LTBAmCEEXVQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-include@0.19.1:
+    resolution: {integrity: sha512-DBN5ld3jU+CLB+KXOxNFUjgLApgpWHyC0OC81LV5Mt2HR5xiwW9pHDBcgJfKQK1L6a8S3/yRgiMr2WgREs16lQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-keys@0.19.1:
+    resolution: {integrity: sha512-Eg2+6a7cq3x+G+GNerCIYF9gJEsC/37CFmWhClzI1cWtI6QZrl4SsJjgG+2dv6oS6BfKsptm4COS7f3d2QboGA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-links@0.19.1:
+    resolution: {integrity: sha512-Cd9pItkMsrQ/0XJMfkVs5LWyzwvXpvd1C7uSoluBaBEdne1nDlo97attb14ofImQyPR9g4KfYNE/Abn9ncGCZA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-magic-move@0.19.1:
+    resolution: {integrity: sha512-ylKITr8sSn4EGQL3f1ap1CdO6y0KQvuheJDQSdo72f4ZCnW0sHIoTKayDuejm7THJds4cSMBbcs4xk6IhKD3kA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-mark@0.19.1:
+    resolution: {integrity: sha512-1e8j0H999XqHJchI9FLWK2y4uos5SDov/nZAC+T5mQJqlPOMaLhjcPMkVkINXbulF0vaWqgyVt84RB2VFMW3Pg==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-mathml@0.19.1:
+    resolution: {integrity: sha512-FsV3MM+pPvJ6odLRoFtfragphxgHFeAZzrxDM2Z8KSfl+xrTPcDON3FQX1iUj8l0P02iLvpKYl23s3OTLQzUJQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      katex: '>=0.16.0'
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      katex:
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-media@0.19.1:
+    resolution: {integrity: sha512-OxRzq0anBXnSpvX+2vfzNDbZCNgwokWHXKSqV/TStO4kMIJ+Pj/AYk6PxQniVTaDNNj0jPm30NeYaZPVWH+QTw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-metrics@0.19.1:
+    resolution: {integrity: sha512-Pnz0Q3SeUp4ZTvYJQj8YYZoCd5WKBHYc95cLXIjuIAyOURnONTUCK5j++1nMIO48oHOVnnV1KiCwJ0HqmZ8UHQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-motion@0.19.1:
+    resolution: {integrity: sha512-gYvipn40O4gt6zgc/agNKEVkDMOu5a28R9anOfXvLjguIIczIzbVTsqbHAN6gw+i2da8l6saNdADwY+Dm2cy1w==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-outline@0.19.1:
+    resolution: {integrity: sha512-HZM3gfDwuJL00H9AoyJ4tG+fkIx1N3VNIW4dkpl7dACkdTRkKEsK9E2DUOF311OxkR1joXOHXpwKP1nMhr4glQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-properties@0.19.1:
+    resolution: {integrity: sha512-PgaXzvZ88N7lcx0OQ6DbZQyXrEzAdCnJIdxpW27mKmYRpOpnchP2J3yH3DO0oVSMpjoLe4kqzEhI7ejium1dtw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-qr@0.19.1:
+    resolution: {integrity: sha512-3GTlenmlcY9KYwbiq8LhdY4BMaBWMfklx86KEy68wZYiFODd2QGucRrRvtKun43jRX1dm7H/59VEg2TkQLNEfQ==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-quiz@0.19.1:
+    resolution: {integrity: sha512-dxdsQb70PyRbn2tbumu1zL59HyeRkRCJZijv74IJI54PoQ56i0tBOuDfD81R+hPN8wphru72Hds4qDtiWZ1x0w==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+
+  comark-reading-time@0.19.1:
+    resolution: {integrity: sha512-xhz36aSpUHNftvIH9NwxmroaRgMORFBIqdrcOpnZ0EomMCZ82cDPAmhwSXPHR5adqAoJfgZVOGv2NVfXtVYq3Q==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-social@0.19.1:
+    resolution: {integrity: sha512-G6Rj4oeZ+F7FsMiot/ON7CjdtQpGGucjKYROLyUQNtnQ4w6O5x0MY8fcr2Hh2KFwjAn0h8LF1ah5CWOSIevMRA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-sources@0.19.1:
+    resolution: {integrity: sha512-wXb17y5h5aUvyqfH79ta3CNj4JllDrlVMvPsZCjiZAAtbPYpcy/xhSgZjybgw+QjjrEg4ABPbX5yjKVna8sR8A==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-steps@0.19.1:
+    resolution: {integrity: sha512-IpnPjpo2zTezflTtIQqCNMyYCEo7S1RAyEMTc1YpjlBPdMOhDSs+fnGEpRzudjJ0wH/JqmoX/KD9vhZGCe/iFw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-table@0.19.1:
+    resolution: {integrity: sha512-EdXuU1JPMyoAkw9r07Yf1Gn6xLz0wicSbApVxK9huQdqdGucmkbsdbHTgJd8cgmeneXEQD5wUO5teqjkXI9E/Q==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-tabs@0.19.1:
+    resolution: {integrity: sha512-kDevcWxf//mLwebxrGAl3JDQaGSl/iXaNTssHOvDJVopsZJ2tQmXx3AYS7zSK0qUX2DX6KsKh1TDnhMuPh0o5A==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5.20'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-tests@0.19.1:
+    resolution: {integrity: sha512-UFDIGNS4DVTOUv0NMVyTNGFx6BQP3tCZ5LKNMWNk74wbD6L2/tPFM/i6dkeZ/KYyJzFigvG4DpZbyDIFH89RSA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-time@0.19.1:
+    resolution: {integrity: sha512-byRcZUUPzZYqERtO76ydK7oUMnOyZvRCCkFSsoq9HHlyBaU0mUtYuglFjaART2dWYCLdkPsZBdpKQuSFItBoSA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-ui@0.19.1:
+    resolution: {integrity: sha512-426rydS103tDJDloCGG9jQw2xNH275cRJhfXkKn9xBfGS7Y6eGfs4vTlNzukvM+j1kAW/prsvmMXnATqXjqBsA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      '@tiptap/core': ^3.31.0
+      '@tiptap/extension-image': ^3.31.0
+      '@tiptap/extension-list': ^3.31.0
+      '@tiptap/extension-table': ^3.31.0
+      '@tiptap/pm': ^3.31.0
+      '@tiptap/starter-kit': ^3.31.0
+      '@tiptap/vue-3': ^3.31.0
+      comark: ^0.10.0
+      markshape: ^0.3.0
+      react: '>=18'
+      shiki: ^3.0.0 || ^4.0.0
+      svelte: '>=5.20'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      '@tiptap/core':
+        optional: true
+      '@tiptap/extension-image':
+        optional: true
+      '@tiptap/extension-list':
+        optional: true
+      '@tiptap/extension-table':
+        optional: true
+      '@tiptap/pm':
+        optional: true
+      '@tiptap/starter-kit':
+        optional: true
+      '@tiptap/vue-3':
+        optional: true
+      react:
+        optional: true
+      shiki:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark-xref@0.19.1:
+    resolution: {integrity: sha512-fku5qaWQ99FMt+FnoeXL3sHi0a/Puu+srJbZmFQOOPq+rwc3ybCGG/DEx43pRhN2ByDJww1NvLneKWwc74UIUw==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      comark: ^0.10.0
+
+  comark-zoom@0.19.1:
+    resolution: {integrity: sha512-WZ4TuU0JgRFnjJqrf1e66lq6ybOQ6I4EnwSaD0Lki/jSRFRLHmgtsJHdNSCNaM5nBYaMoMXuM+eUWGoQTLC+PA==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      '@comark/html': ^0.10.0
+      comark: ^0.10.0
+      react: '>=18'
+      svelte: '>=5'
+      vue: '>=3.5'
+    peerDependenciesMeta:
+      '@comark/html':
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vue:
+        optional: true
+
+  comark@0.10.1:
+    resolution: {integrity: sha512-ucT8aeGi4E/NmxOw1BRQIoTCO3WocOT2PHg13/uiIrr8kU7sDyd1OroAs5dYWA8acDj3kbk0qNlSBEA3Guaz7Q==}
+
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
+
+  debug@4.4.3:
+    resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
+    engines: {node: '>=6.0'}
+    peerDependencies:
+      supports-color: '*'
+    peerDependenciesMeta:
+      supports-color:
+        optional: true
+
+  decode-named-character-reference@1.3.0:
+    resolution: {integrity: sha512-GtpQYB283KrPp6nRw50q3U9/VfOutZOe103qlN7BPP6Ad27xYnOIWv4lPzo8HCAL+mMZofJ9KEy30fq6MfaK6Q==}
+
+  dequal@2.0.3:
+    resolution: {integrity: sha512-0je+qPKHEMohvfRTCEo3CrPG6cAzAYgmzKyxRiYSSDkS6eGJdyVJm7WaYA5ECaAD9wLB2T4EEeymA5aFVcYXCA==}
+    engines: {node: '>=6'}
 
   detect-libc@2.1.2:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
@@ -489,9 +1445,16 @@ packages:
     resolution: {integrity: sha512-8L3d5HaKt6/wnWKRtwmJu7qrLM6YiGb6mxktIFfgjQzQzIAR5vAZdHioZv/252Pp4SN/xu47oxe7RlwoZzWTTA==}
     engines: {node: '>=18'}
 
+  devlop@1.1.0:
+    resolution: {integrity: sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA==}
+
   entities@7.0.1:
     resolution: {integrity: sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA==}
     engines: {node: '>=0.12'}
+
+  escape-string-regexp@5.0.0:
+    resolution: {integrity: sha512-/veY75JbMK4j1yjvuUxuVsiS/hr/4iHs9FTT6cgTexxdE0Ly/glccBAkloH/DofkjRbZU3bnoj38mOmhkZ0lHw==}
+    engines: {node: '>=12'}
 
   esm-env@1.2.2:
     resolution: {integrity: sha512-Epxrv+Nr/CaL4ZcFGPJIYLWFom+YeV1DqMLHJoEd9SYRxNbaFruBwfEX/kkHUJf55j2+TUbmDcmuilbP1TmXHA==}
@@ -523,6 +1486,10 @@ packages:
 
   is-reference@3.0.3:
     resolution: {integrity: sha512-ixkJoqQvAP88E6wLydLGGqCJsrFUnqoH6HnaczB8XmDH1oaWU+xxdptvikTgaEhtZ53Ky6YXiBuUI2WXLMCwjw==}
+
+  js-yaml@5.6.1:
+    resolution: {integrity: sha512-4JvNA7WykflevZVCbqF7eXF6rlAf6MJnjaHtglP4ZL5IILblKtqDvlrQPoGZ9UayRXn+C8SRMCMj7YV7YJlPrw==}
+    hasBin: true
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -598,8 +1565,14 @@ packages:
     resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
     engines: {node: '>= 12.0.0'}
 
+  linkify-it@6.1.2:
+    resolution: {integrity: sha512-cSnsAHdN6l53Dnq8OWZhivjOtShE/c39QDt891RYmA8KLN9Wt8szHE63V8Z7b2tTADnFnp5/i/Y07DHRzEUnTQ==}
+
   locate-character@3.0.0:
     resolution: {integrity: sha512-SW13ws7BjaeJ6p7Q6CO2nchbYEc3X3J6WrmTTDto7yMPqVSZTUyY5Tjbid+Ab8gLnATtygYtiDIJGQRRn2ZOiA==}
+
+  longest-streak@3.1.0:
+    resolution: {integrity: sha512-9Ri+o0JYgehTaVBBDoMqIl8GXtbWg711O3srftcHhZ0dqnETqLaoIK0x17fUw9rFSlK/0NlsKe0Ahhyl5pXE2g==}
 
   lucide-react@1.94.0:
     resolution: {integrity: sha512-24k8ZpNKUwjFWDVjNwywaE6Do7tWZNidqAk2oRWxvRd8u6xVOnmrcqUHpnwAJey76Kv3HHGZb0F/doLvuunJSQ==}
@@ -613,9 +1586,163 @@ packages:
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
 
+  markdown-exit@2.1.3:
+    resolution: {integrity: sha512-kHd0ffgNzRsjyd8ovxZX1iQsv1tkpRU9F7EGDcrMDxB6IwF5w0IMphqhIfDCSlgTh+NYSFyANaGQHsgHZU7mDw==}
+
+  markdown-table@3.1.0:
+    resolution: {integrity: sha512-xpeSCdM+B+6P3ncfgaB7FoDbtJ30xAe6Z18TGT7AgXJsHqCElCICZovQqdRMm7kHgpTyYv36EupqewoFFSB8vw==}
+
+  markshape@0.3.0:
+    resolution: {integrity: sha512-HvsA1i6XhQ82s2O0OZ4qt9XLzGtB0VAYTUdyj6O8G5hh00OSt3zo9y9gCtXp/IBG60YLNCwo0kZpoIfraTQIUw==}
+    engines: {node: '>=22.20.0'}
+    hasBin: true
+    peerDependencies:
+      comark: ~0.10.1
+      react: ^19.0.0
+      svelte: ^5.0.0
+      vite-doctor: ^0.3.3
+      vue: ^3.3.0
+    peerDependenciesMeta:
+      comark:
+        optional: true
+      react:
+        optional: true
+      svelte:
+        optional: true
+      vite-doctor:
+        optional: true
+      vue:
+        optional: true
+
+  mdast-util-find-and-replace@3.0.5:
+    resolution: {integrity: sha512-of3wZLEBWpK8mSYy8wmKnwyxfUKjhCkXxGLz45DVBqfcahTP37LscCK+0oAZh+ReZ5OunPDkB2zdGMIxrojLhw==}
+
+  mdast-util-from-markdown@2.1.0:
+    resolution: {integrity: sha512-KRLgmPaP2H1ul2bpoJkOS+9pAcDAAj9Nu1mqLnh8NLeJG5tlvj42TH80PIGBpROWlRXLk0lDrWNuZCFy/tsB4A==}
+
+  mdast-util-gfm-autolink-literal@2.1.2:
+    resolution: {integrity: sha512-rAlbZBGZfv2YRr6lSFGHTN305KkNawOYRRlbldFyPHnTlHJZwlGdzVwyIDvr3fxbhRbmJOSZc06c8H5Fgfu8Ng==}
+
+  mdast-util-gfm-footnote@2.1.0:
+    resolution: {integrity: sha512-sqpDWlsHn7Ac9GNZQMeUzPQSMzR6Wv0WKRNvQRg0KqHh02fpTz69Qc1QSseNX29bhz1ROIyNyxExfawVKTm1GQ==}
+
+  mdast-util-gfm-strikethrough@2.0.1:
+    resolution: {integrity: sha512-OuJHqvr455pwu2OaOrir7dbzqs4jlWKOtlu9L6GjcIjjQwNyw02VntQsr/Ek6/A13vgnXfUhBekWRUP1OkNivw==}
+
+  mdast-util-gfm-table@2.0.1:
+    resolution: {integrity: sha512-fiIjPrAy4kz68/eFbPHhsiWDGHhqUSVoU1XsfLM5DsEPXw7MxgiVVyulUggFRckVWeT1KXQXkg5vm3kv4oMSOA==}
+
+  mdast-util-gfm-task-list-item@2.0.1:
+    resolution: {integrity: sha512-jXVO1hvB2hs82g1esi7I9nIJDqiijbQLIyH2jDUb5s7jIAZMr/79h0VHSq7XHKTqpLARRm+DDNjduB7S9+6XZA==}
+
+  mdast-util-gfm@3.1.0:
+    resolution: {integrity: sha512-0ulfdQOM3ysHhCJ1p06l0b0VKlhU0wuQs3thxZQagjcjPrlFRqY215uZGHHJan9GEAXd9MbfPjFJz+qMkVR6zQ==}
+
+  mdast-util-phrasing@4.1.0:
+    resolution: {integrity: sha512-TqICwyvJJpBwvGAMZjj4J2n0X8QWp21b9l0o7eXyVJ25YNWYbJDVIyD1bZXE6WtV6RmKJVYmQAKWa0zWOABz2w==}
+
+  mdast-util-to-markdown@2.2.6:
+    resolution: {integrity: sha512-GDbyC4afP2aT/HEji0xCZw2EC3rx38tYMXPPM9nMPEVd9VF1876GjqxxIgne6IwrmywDRbMv4p1+uBNrmmAROA==}
+
+  mdast-util-to-string@4.0.0:
+    resolution: {integrity: sha512-0H44vDimn51F0YwvxSJSm0eCDOJTRlmN0R1yBh4HLj9wiV1Dn0QoXGbvFAWj2hSItVTlCmBF1hqKlIyUBVFLPg==}
+
+  mdurl@2.1.0:
+    resolution: {integrity: sha512-1+HBaOx0zi/dQWht8rNv9MYf9qqpqL/kxI0hXImU6Y547zM6Sni8BQibt7ifgMcYtQg41ao3Ivd6cnSM86inpg==}
+
+  micromark-core-commonmark@2.0.4:
+    resolution: {integrity: sha512-wxEeE8v8XVvOrxn1TZj74qYhAtTQsSqufHVS3uNVyT1MupXxhyaHk8/9xDNPh9BmL77QNDgWTkZ3RsYHB2ry7w==}
+
+  micromark-extension-gfm-autolink-literal@2.1.0:
+    resolution: {integrity: sha512-oOg7knzhicgQ3t4QCjCWgTmfNhvQbDDnJeVu9v81r7NltNCVmhPy1fJRX27pISafdjL+SVc4d3l48Gb6pbRypw==}
+
+  micromark-extension-gfm-footnote@2.1.0:
+    resolution: {integrity: sha512-/yPhxI1ntnDNsiHtzLKYnE3vf9JZ6cAisqVDauhp4CEHxlb4uoOTxOCJ+9s51bIB8U1N1FJ1RXOKTIlD5B/gqw==}
+
+  micromark-extension-gfm-strikethrough@2.1.0:
+    resolution: {integrity: sha512-ADVjpOOkjz1hhkZLlBiYA9cR2Anf8F4HqZUO6e5eDcPQd0Txw5fxLzzxnEkSkfnD0wziSGiv7sYhk/ktvbf1uw==}
+
+  micromark-extension-gfm-table@2.1.2:
+    resolution: {integrity: sha512-pRzm4kDTu0MjlmBkxmS9yYhw60nncfcEwu9NNdPFSQEFXS95ZKyIIyTSHu/o3ReBUrLKYEq+7YaXCRn/bPB4MA==}
+
+  micromark-extension-gfm-tagfilter@2.0.0:
+    resolution: {integrity: sha512-xHlTOmuCSotIA8TW1mDIM6X2O1SiX5P9IuDtqGonFhEK0qgRI4yeC6vMxEV2dgyr2TiD+2PQ10o+cOhdVAcwfg==}
+
+  micromark-extension-gfm-task-list-item@2.1.0:
+    resolution: {integrity: sha512-qIBZhqxqI6fjLDYFTBIa4eivDMnP+OZqsNwmQ3xNLE4Cxwc+zfQEfbs6tzAo2Hjq+bh6q5F+Z8/cksrLFYWQQw==}
+
+  micromark-extension-gfm@3.0.0:
+    resolution: {integrity: sha512-vsKArQsicm7t0z2GugkCKtZehqUm31oeGBV/KVSorWSy8ZlNAv7ytjFhvaryUiCUJYqs+NoE6AFhpQvBTM6Q4w==}
+
+  micromark-factory-destination@2.0.1:
+    resolution: {integrity: sha512-Xe6rDdJlkmbFRExpTOmRj9N3MaWmbAgdpSrBQvCFqhezUn4AHqJHbaEnfbVYYiexVSs//tqOdY/DxhjdCiJnIA==}
+
+  micromark-factory-label@2.0.1:
+    resolution: {integrity: sha512-VFMekyQExqIW7xIChcXn4ok29YE3rnuyveW3wZQWWqF4Nv9Wk5rgJ99KzPvHjkmPXF93FXIbBp6YdW3t71/7Vg==}
+
+  micromark-factory-space@2.1.0:
+    resolution: {integrity: sha512-fS8hnLIjnjvdQIj39Geug8wWsR0HrYZ43KShKxNfwT7t2LOHo/LbWZEzEaSOjwtjdCsjoE6syHhonEzW0zv0+Q==}
+
+  micromark-factory-title@2.0.1:
+    resolution: {integrity: sha512-5bZ+3CjhAd9eChYTHsjy6TGxpOFSKgKKJPJxr293jTbfry2KDoWkhBb6TcPVB4NmzaPhMs1Frm9AZH7OD4Cjzw==}
+
+  micromark-factory-whitespace@2.0.1:
+    resolution: {integrity: sha512-Ob0nuZ3PKt/n0hORHyvoD9uZhr+Za8sFoP+OnMcnWK5lngSzALgQYKMr9RJVOWLqQYuyn6ulqGWSXdwf6F80lQ==}
+
+  micromark-util-character@2.1.1:
+    resolution: {integrity: sha512-wv8tdUTJ3thSFFFJKtpYKOYiGP2+v96Hvk4Tu8KpCAsTMs6yi+nVmGh1syvSCsaxz45J6Jbw+9DD6g97+NV67Q==}
+
+  micromark-util-chunked@2.0.1:
+    resolution: {integrity: sha512-QUNFEOPELfmvv+4xiNg2sRYeS/P84pTW0TCgP5zc9FpXetHY0ab7SxKyAQCNCc1eK0459uoLI1y5oO5Vc1dbhA==}
+
+  micromark-util-classify-character@2.0.1:
+    resolution: {integrity: sha512-K0kHzM6afW/MbeWYWLjoHQv1sgg2Q9EccHEDzSkxiP/EaagNzCm7T/WMKZ3rjMbvIpvBiZgwR3dKMygtA4mG1Q==}
+
+  micromark-util-combine-extensions@2.0.1:
+    resolution: {integrity: sha512-OnAnH8Ujmy59JcyZw8JSbK9cGpdVY44NKgSM7E9Eh7DiLS2E9RNQf0dONaGDzEG9yjEl5hcqeIsj4hfRkLH/Bg==}
+
+  micromark-util-decode-numeric-character-reference@2.0.2:
+    resolution: {integrity: sha512-ccUbYk6CwVdkmCQMyr64dXz42EfHGkPQlBj5p7YVGzq8I7CtjXZJrubAYezf7Rp+bjPseiROqe7G6foFd+lEuw==}
+
+  micromark-util-decode-string@2.0.1:
+    resolution: {integrity: sha512-nDV/77Fj6eH1ynwscYTOsbK7rR//Uj0bZXBwJZRfaLEJ1iGBR6kIfNmlNqaqJf649EP0F3NWNdeJi03elllNUQ==}
+
+  micromark-util-edit-map@1.0.0:
+    resolution: {integrity: sha512-Pa2ljlsEL6sVwFaYeyrOLSYbQt73JvGbPOYFq+9AElXiSnfI5Q4465RRZ1sHv7lDjDOnGRDDaqPXqClqWK/q1Q==}
+
+  micromark-util-encode@2.0.1:
+    resolution: {integrity: sha512-c3cVx2y4KqUnwopcO9b/SCdo2O67LwJJ/UyqGfbigahfegL9myoEFoDYZgkT7f36T0bLrM9hZTAaAyH+PCAXjw==}
+
+  micromark-util-html-tag-name@2.0.1:
+    resolution: {integrity: sha512-2cNEiYDhCWKI+Gs9T0Tiysk136SnR13hhO8yW6BGNyhOC4qYFnwF1nKfD3HFAIXA5c45RrIG1ub11GiXeYd1xA==}
+
+  micromark-util-normalize-identifier@2.0.1:
+    resolution: {integrity: sha512-sxPqmo70LyARJs0w2UclACPUUEqltCkJ6PhKdMIDuJ3gSf/Q+/GIe3WKl0Ijb/GyH9lOpUkRAO2wp0GVkLvS9Q==}
+
+  micromark-util-resolve-all@2.0.1:
+    resolution: {integrity: sha512-VdQyxFWFT2/FGJgwQnJYbe1jjQoNTS4RjglmSjTUlpUMa95Htx9NHeYW4rGDJzbjvCsl9eLjMQwGeElsqmzcHg==}
+
+  micromark-util-sanitize-uri@2.0.1:
+    resolution: {integrity: sha512-9N9IomZ/YuGGZZmQec1MbgxtlgougxTodVwDzzEouPKo3qFWvymFHWcnDi2vzV1ff6kas9ucW+o3yzJK9YB1AQ==}
+
+  micromark-util-subtokenize@2.1.0:
+    resolution: {integrity: sha512-XQLu552iSctvnEcgXw6+Sx75GflAPNED1qx7eBJ+wydBb2KCbRZe+NwvIEEMM83uml1+2WSXpBAcp9IUCgCYWA==}
+
+  micromark-util-symbol@2.0.1:
+    resolution: {integrity: sha512-vs5t8Apaud9N28kgCrRUdEed4UJ+wWNvicHLPxCa9ENlYuAY31M0ETy5y1vA33YoNPDFTghEbnh6efaE8h4x0Q==}
+
+  micromark-util-types@2.0.3:
+    resolution: {integrity: sha512-oxB2Ik03hI0gv+VNn9tnh1t1YEe9MDPptViAEgfdf3YQHsn0pzGTgCdlSCJXcwhqm8phaEuM7zeEu3QQzVBrPg==}
+
+  micromark@4.0.3:
+    resolution: {integrity: sha512-oGYfQzHSG5dOMovQcJ3fyTmZlWAWpi0XA0sJwJs+i6OT88o1+Jtw/8z0CmdowSLxGhhFK89rQ/oXph/wN02PNw==}
+
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
     engines: {node: '>=4'}
+
+  ms@2.1.3:
+    resolution: {integrity: sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA==}
 
   nanoid@3.3.20:
     resolution: {integrity: sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==}
@@ -648,6 +1775,10 @@ packages:
     resolution: {integrity: sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA==}
     engines: {node: ^10 || ^12 || >=14}
 
+  punycode.js@2.3.1:
+    resolution: {integrity: sha512-uxFIHU0YlHYhDQtV4R9J6a52SLx28BCjT+4ieh7IGbgwVJWO+km431c4yRlREUAsAmt/uMjQUyQHNEPf0M39CA==}
+    engines: {node: '>=6'}
+
   react-dom@19.3.1:
     resolution: {integrity: sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==}
     peerDependencies:
@@ -660,6 +1791,10 @@ packages:
   readdirp@4.1.2:
     resolution: {integrity: sha512-GDhwkLfywWL2s6vEjyhri+eXmfH6j1L7JE27WhqLeYzoh/A3DBaYGEj2H/HFZCn/kMfim73FXxEJTw06WtxQwg==}
     engines: {node: '>= 14.18.0'}
+
+  readerly@0.2.1:
+    resolution: {integrity: sha512-X/pWFdwo8qiapnDCgKw6A2NClwTjJQGn/lzZWcobIJZm+7B7s7z2JC/slefwm5rSxM5rc9WoxpVVptpYGL/oVQ==}
+    engines: {node: '>=22.12.0'}
 
   rolldown@1.5.1:
     resolution: {integrity: sha512-KWyt0TfYKmhdnGQk1+fXT2KWrH6bwdBL3hbUk4or2hA5NO3pVaKSY4905CwzntZi1pXIp9tcKNazviqlm0JAwQ==}
@@ -698,8 +1833,23 @@ packages:
     engines: {node: '>=14.17'}
     hasBin: true
 
+  uc.micro@3.0.0:
+    resolution: {integrity: sha512-U3PppEkleoTnIfi8BozMx3yju3qc/L6SwqWo2Sw+54PX+PX0q9I+r1Um5HCmqD7n9VDX5/v3vQH/AjA6deDdtw==}
+
   undici-types@7.24.6:
     resolution: {integrity: sha512-WRNW+sJgj5OBN4/0JpHFqtqzhpbnV0GuB+OozA9gCL7a993SmU+1JBZCzLNxYsbMfIeDL+lTsphD5jN5N+n0zg==}
+
+  unist-util-is@6.0.1:
+    resolution: {integrity: sha512-LsiILbtBETkDz8I9p1dQ0uyRUWuaQzd/cuEeS1hoRSyW5E5XGmTzlwY1OrNzzakGowI9Dr/I8HVaw4hTtnxy8g==}
+
+  unist-util-stringify-position@4.0.0:
+    resolution: {integrity: sha512-0ASV06AAoKCDkS2+xw5RXJywruurpbC4JZSm7nr7MOt1ojAzvyyaO+UxZf18j8FCF6kmzCZKcAgN/yu2gm2XgQ==}
+
+  unist-util-visit-parents@6.1.0:
+    resolution: {integrity: sha512-vKXxz6O38sKDj1mtx/k2cWvkkFBuYGx6uGrlzBkVeWCRF/F8sdI0j3Wbkz/5rVNRRuVc8UrgRdbCxNhmYXgP3w==}
+
+  unist-util-visit@5.2.0:
+    resolution: {integrity: sha512-fpsYs/VVoZxfGY9/j3FQpZmN8wdLJaV1Pt38AaJNZu9uKIHcFU3halCdBveEq1HGKO1OEfJY65w1zvoFV1b3qQ==}
 
   vite@8.4.5:
     resolution: {integrity: sha512-D1pBGmAqvuYEVw9z3VK+O6fJfBwr5/C8DFo7oTls79y0gf3lLyXI1zGn8T1mQMenZtdcSPtsB6ag0VsX3sLAhA==}
@@ -760,8 +1910,16 @@ packages:
       typescript:
         optional: true
 
+  yaml@2.9.1:
+    resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
+    engines: {node: '>= 14.6'}
+    hasBin: true
+
   zimmerframe@1.1.5:
     resolution: {integrity: sha512-msJxIvYDYcoNL+PJsu+7qmpDWsYmAxTY+2TNYXXF0hzBzBk0BMecOqDOG/EckUoKCuKwObfbugIl8QpqHDXeFA==}
+
+  zwitch@2.0.4:
+    resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
 
@@ -777,6 +1935,22 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.29.20
       '@babel/helper-validator-identifier': 7.29.20
+
+  '@comark/html@0.10.1':
+    dependencies:
+      comark: 0.10.1
+
+  '@comark/react@0.10.1(react@19.3.1)':
+    dependencies:
+      comark: 0.10.1
+      react: 19.3.1
+
+  '@comark/svelte@0.10.1(svelte@5.63.0)':
+    dependencies:
+      comark: 0.10.1
+      svelte: 5.63.0
+
+  '@iconify/types@2.0.0': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
@@ -861,14 +2035,24 @@ snapshots:
 
   '@sveltejs/load-config@0.2.4': {}
 
-  '@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.63.0)(vite@8.4.5(@types/node@24.19.5))':
+  '@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.63.0)(vite@8.4.5(@types/node@24.19.5)(yaml@2.9.1))':
     dependencies:
       obug: 3.0.0
       svelte: 5.63.0
-      vite: 8.4.5(@types/node@24.19.5)
-      vitefu: 1.1.4(vite@8.4.5(@types/node@24.19.5))
+      vite: 8.4.5(@types/node@24.19.5)(yaml@2.9.1)
+      vitefu: 1.1.4(vite@8.4.5(@types/node@24.19.5)(yaml@2.9.1))
+
+  '@types/debug@4.1.13':
+    dependencies:
+      '@types/ms': 2.1.0
 
   '@types/estree@1.0.11': {}
+
+  '@types/mdast@4.0.4':
+    dependencies:
+      '@types/unist': 3.0.3
+
+  '@types/ms@2.1.0': {}
 
   '@types/node@24.19.5':
     dependencies:
@@ -881,6 +2065,8 @@ snapshots:
   '@types/react@19.3.4':
     dependencies:
       csstype: 3.2.4
+
+  '@types/unist@3.0.3': {}
 
   '@ui-sdk/core@0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)': {}
 
@@ -897,10 +2083,10 @@ snapshots:
       '@ui-sdk/core': 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
       svelte: 5.63.0
 
-  '@vitejs/plugin-vue@6.0.11(vite@8.4.5(@types/node@24.19.5))(vue@3.5.48(typescript@6.0.3))':
+  '@vitejs/plugin-vue@6.0.11(vite@8.4.5(@types/node@24.19.5)(yaml@2.9.1))(vue@3.5.48(typescript@6.0.3))':
     dependencies:
       '@rolldown/pluginutils': 1.1.2
-      vite: 8.4.5(@types/node@24.19.5)
+      vite: 8.4.5(@types/node@24.19.5)(yaml@2.9.1)
       vue: 3.5.48(typescript@6.0.3)
 
   '@vue/compiler-core@3.5.48':
@@ -959,21 +2145,554 @@ snapshots:
 
   acorn@8.19.2: {}
 
+  argparse@3.0.5: {}
+
   aria-query@5.3.1: {}
 
   axobject-query@4.1.0: {}
+
+  ccount@2.0.1: {}
+
+  character-entities-legacy@3.0.0: {}
+
+  character-entities@2.0.2: {}
 
   chokidar@4.0.3:
     dependencies:
       readdirp: 4.1.2
 
+  comark-annotate@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      '@comark/html': 0.10.1
+      comark: 0.10.1
+      comark-carousel: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-zoom: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    transitivePeerDependencies:
+      - react
+      - svelte
+      - vue
+
+  comark-badge@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-blocks@0.19.1(comark@0.10.1)(markshape@0.3.0(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))):
+    dependencies:
+      comark: 0.10.1
+      markshape: 0.3.0(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+
+  comark-bundle@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-calendar@0.19.1(@comark/html@0.10.1)(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+
+  comark-cards@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-carousel@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-zoom: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-cast@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-charts@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-annotate: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+    transitivePeerDependencies:
+      - '@napi-rs/canvas'
+
+  comark-chat@0.19.1(@comark/react@0.10.1(react@19.3.1))(@comark/svelte@0.10.1(svelte@5.63.0))(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/react': 0.10.1(react@19.3.1)
+      '@comark/svelte': 0.10.1(svelte@5.63.0)
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-chips@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-cjk@0.19.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-code-notes@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-code@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-colors@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-comments@0.19.1(@comark/html@0.10.1)(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+
+  comark-critic@0.19.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-deflist@0.19.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-details@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-diagrams@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-diff@0.19.1(@comark/html@0.10.1)(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+
+  comark-embed@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-fields@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-figure@0.19.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-file-tree@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-files@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-footnotes@0.19.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-git-graph@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-github@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-icon@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      '@iconify/types': 2.0.0
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-include@0.19.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-keys@0.19.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-links@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-magic-move@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-mark@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-mathml@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-media@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-metrics@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-motion@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-outline@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-properties@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-time: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-qr@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-quiz@0.19.1(@comark/html@0.10.1)(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+
+  comark-reading-time@0.19.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-social@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-time: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-sources@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-steps@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-table@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-tabs@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-icon: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-tests@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-time@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark-ui@0.19.1(@comark/html@0.10.1)(@comark/react@0.10.1(react@19.3.1))(@comark/svelte@0.10.1(svelte@5.63.0))(comark@0.10.1)(markshape@0.3.0(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)))(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+      comark-annotate: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-badge: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-blocks: 0.19.1(comark@0.10.1)(markshape@0.3.0(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)))
+      comark-bundle: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-calendar: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-cards: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-carousel: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-cast: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-charts: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-chat: 0.19.1(@comark/react@0.10.1(react@19.3.1))(@comark/svelte@0.10.1(svelte@5.63.0))(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-chips: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-cjk: 0.19.1(comark@0.10.1)
+      comark-code: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-code-notes: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-colors: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-comments: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-critic: 0.19.1(comark@0.10.1)
+      comark-deflist: 0.19.1(comark@0.10.1)
+      comark-details: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-diagrams: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-diff: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-embed: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-fields: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-figure: 0.19.1(comark@0.10.1)
+      comark-file-tree: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-files: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-footnotes: 0.19.1(comark@0.10.1)
+      comark-git-graph: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-github: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-icon: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-include: 0.19.1(comark@0.10.1)
+      comark-keys: 0.19.1(comark@0.10.1)
+      comark-links: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-magic-move: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-mark: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-mathml: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-media: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-metrics: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-motion: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-outline: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-properties: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-qr: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-quiz: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)
+      comark-reading-time: 0.19.1(comark@0.10.1)
+      comark-social: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-sources: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-steps: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-table: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-tabs: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-tests: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-time: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      comark-xref: 0.19.1(comark@0.10.1)
+      comark-zoom: 0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+      markshape: 0.3.0(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3))
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+    transitivePeerDependencies:
+      - '@comark/react'
+      - '@comark/svelte'
+      - '@comark/vue'
+      - '@napi-rs/canvas'
+      - katex
+
+  comark-xref@0.19.1(comark@0.10.1):
+    dependencies:
+      comark: 0.10.1
+
+  comark-zoom@0.19.1(@comark/html@0.10.1)(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      comark: 0.10.1
+    optionalDependencies:
+      '@comark/html': 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+
+  comark@0.10.1:
+    dependencies:
+      character-entities: 2.0.2
+      character-entities-legacy: 3.0.0
+      js-yaml: 5.6.1
+      linkify-it: 6.1.2
+      markdown-exit: 2.1.3
+
   csstype@3.2.4: {}
+
+  debug@4.4.3:
+    dependencies:
+      ms: 2.1.3
+
+  decode-named-character-reference@1.3.0:
+    dependencies:
+      character-entities: 2.0.2
+
+  dequal@2.0.3: {}
 
   detect-libc@2.1.2: {}
 
   devalue@6.0.4: {}
 
+  devlop@1.1.0:
+    dependencies:
+      dequal: 2.0.3
+
   entities@7.0.1: {}
+
+  escape-string-regexp@5.0.0: {}
 
   esm-env@1.2.2: {}
 
@@ -993,6 +2712,10 @@ snapshots:
   is-reference@3.0.3:
     dependencies:
       '@types/estree': 1.0.11
+
+  js-yaml@5.6.1:
+    dependencies:
+      argparse: 3.0.5
 
   lightningcss-android-arm64@1.33.0:
     optional: true
@@ -1043,7 +2766,13 @@ snapshots:
       lightningcss-win32-arm64-msvc: 1.33.0
       lightningcss-win32-x64-msvc: 1.33.0
 
+  linkify-it@6.1.2:
+    dependencies:
+      uc.micro: 3.0.0
+
   locate-character@3.0.0: {}
+
+  longest-streak@3.1.0: {}
 
   lucide-react@1.94.0(@types/react@19.3.4)(react@19.3.1):
     dependencies:
@@ -1055,7 +2784,339 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
 
+  markdown-exit@2.1.3:
+    dependencies:
+      character-entities: 2.0.2
+      linkify-it: 6.1.2
+      mdurl: 2.1.0
+      punycode.js: 2.3.1
+      uc.micro: 3.0.0
+
+  markdown-table@3.1.0: {}
+
+  markshape@0.3.0(comark@0.10.1)(react@19.3.1)(svelte@5.63.0)(vue@3.5.48(typescript@6.0.3)):
+    dependencies:
+      mdast-util-from-markdown: 2.1.0
+      mdast-util-gfm: 3.1.0
+      micromark-extension-gfm: 3.0.0
+      readerly: 0.2.1
+      yaml: 2.9.1
+    optionalDependencies:
+      comark: 0.10.1
+      react: 19.3.1
+      svelte: 5.63.0
+      vue: 3.5.48(typescript@6.0.3)
+    transitivePeerDependencies:
+      - supports-color
+
+  mdast-util-find-and-replace@3.0.5:
+    dependencies:
+      '@types/mdast': 4.0.4
+      escape-string-regexp: 5.0.0
+      unist-util-is: 6.0.1
+      unist-util-visit-parents: 6.1.0
+
+  mdast-util-from-markdown@2.1.0:
+    dependencies:
+      '@types/mdast': 4.0.4
+      '@types/unist': 3.0.3
+      decode-named-character-reference: 1.3.0
+      devlop: 1.1.0
+      mdast-util-to-string: 4.0.0
+      micromark: 4.0.3
+      micromark-util-decode-numeric-character-reference: 2.0.2
+      micromark-util-decode-string: 2.0.1
+      micromark-util-normalize-identifier: 2.0.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+      unist-util-stringify-position: 4.0.0
+    transitivePeerDependencies:
+      - supports-color
+
+  mdast-util-gfm-autolink-literal@2.1.2:
+    dependencies:
+      '@types/mdast': 4.0.4
+      ccount: 2.0.1
+      devlop: 1.1.0
+      mdast-util-find-and-replace: 3.0.5
+      micromark-util-character: 2.1.1
+
+  mdast-util-gfm-footnote@2.1.0:
+    dependencies:
+      '@types/mdast': 4.0.4
+      devlop: 1.1.0
+      mdast-util-from-markdown: 2.1.0
+      mdast-util-to-markdown: 2.2.6
+      micromark-util-normalize-identifier: 2.0.1
+    transitivePeerDependencies:
+      - supports-color
+
+  mdast-util-gfm-strikethrough@2.0.1:
+    dependencies:
+      '@types/mdast': 4.0.4
+      mdast-util-from-markdown: 2.1.0
+      mdast-util-to-markdown: 2.2.6
+    transitivePeerDependencies:
+      - supports-color
+
+  mdast-util-gfm-table@2.0.1:
+    dependencies:
+      '@types/mdast': 4.0.4
+      devlop: 1.1.0
+      markdown-table: 3.1.0
+      mdast-util-from-markdown: 2.1.0
+      mdast-util-to-markdown: 2.2.6
+      mdast-util-to-string: 4.0.0
+      unist-util-visit: 5.2.0
+    transitivePeerDependencies:
+      - supports-color
+
+  mdast-util-gfm-task-list-item@2.0.1:
+    dependencies:
+      '@types/mdast': 4.0.4
+      devlop: 1.1.0
+      mdast-util-from-markdown: 2.1.0
+      mdast-util-to-markdown: 2.2.6
+    transitivePeerDependencies:
+      - supports-color
+
+  mdast-util-gfm@3.1.0:
+    dependencies:
+      mdast-util-from-markdown: 2.1.0
+      mdast-util-gfm-autolink-literal: 2.1.2
+      mdast-util-gfm-footnote: 2.1.0
+      mdast-util-gfm-strikethrough: 2.0.1
+      mdast-util-gfm-table: 2.0.1
+      mdast-util-gfm-task-list-item: 2.0.1
+      mdast-util-to-markdown: 2.2.6
+    transitivePeerDependencies:
+      - supports-color
+
+  mdast-util-phrasing@4.1.0:
+    dependencies:
+      '@types/mdast': 4.0.4
+      unist-util-is: 6.0.1
+
+  mdast-util-to-markdown@2.2.6:
+    dependencies:
+      '@types/mdast': 4.0.4
+      '@types/unist': 3.0.3
+      longest-streak: 3.1.0
+      mdast-util-phrasing: 4.1.0
+      mdast-util-to-string: 4.0.0
+      micromark-util-character: 2.1.1
+      micromark-util-classify-character: 2.0.1
+      micromark-util-decode-string: 2.0.1
+      micromark-util-html-tag-name: 2.0.1
+      unist-util-visit: 5.2.0
+      zwitch: 2.0.4
+
+  mdast-util-to-string@4.0.0:
+    dependencies:
+      '@types/mdast': 4.0.4
+
+  mdurl@2.1.0: {}
+
+  micromark-core-commonmark@2.0.4:
+    dependencies:
+      decode-named-character-reference: 1.3.0
+      devlop: 1.1.0
+      micromark-factory-destination: 2.0.1
+      micromark-factory-label: 2.0.1
+      micromark-factory-space: 2.1.0
+      micromark-factory-title: 2.0.1
+      micromark-factory-whitespace: 2.0.1
+      micromark-util-character: 2.1.1
+      micromark-util-chunked: 2.0.1
+      micromark-util-classify-character: 2.0.1
+      micromark-util-edit-map: 1.0.0
+      micromark-util-html-tag-name: 2.0.1
+      micromark-util-normalize-identifier: 2.0.1
+      micromark-util-resolve-all: 2.0.1
+      micromark-util-subtokenize: 2.1.0
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-extension-gfm-autolink-literal@2.1.0:
+    dependencies:
+      micromark-util-character: 2.1.1
+      micromark-util-sanitize-uri: 2.0.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-extension-gfm-footnote@2.1.0:
+    dependencies:
+      devlop: 1.1.0
+      micromark-core-commonmark: 2.0.4
+      micromark-factory-space: 2.1.0
+      micromark-util-character: 2.1.1
+      micromark-util-normalize-identifier: 2.0.1
+      micromark-util-sanitize-uri: 2.0.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-extension-gfm-strikethrough@2.1.0:
+    dependencies:
+      devlop: 1.1.0
+      micromark-util-chunked: 2.0.1
+      micromark-util-classify-character: 2.0.1
+      micromark-util-resolve-all: 2.0.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-extension-gfm-table@2.1.2:
+    dependencies:
+      devlop: 1.1.0
+      micromark-factory-space: 2.1.0
+      micromark-util-character: 2.1.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-extension-gfm-tagfilter@2.0.0:
+    dependencies:
+      micromark-util-types: 2.0.3
+
+  micromark-extension-gfm-task-list-item@2.1.0:
+    dependencies:
+      devlop: 1.1.0
+      micromark-factory-space: 2.1.0
+      micromark-util-character: 2.1.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-extension-gfm@3.0.0:
+    dependencies:
+      micromark-extension-gfm-autolink-literal: 2.1.0
+      micromark-extension-gfm-footnote: 2.1.0
+      micromark-extension-gfm-strikethrough: 2.1.0
+      micromark-extension-gfm-table: 2.1.2
+      micromark-extension-gfm-tagfilter: 2.0.0
+      micromark-extension-gfm-task-list-item: 2.1.0
+      micromark-util-combine-extensions: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-factory-destination@2.0.1:
+    dependencies:
+      micromark-util-character: 2.1.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-factory-label@2.0.1:
+    dependencies:
+      devlop: 1.1.0
+      micromark-util-character: 2.1.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-factory-space@2.1.0:
+    dependencies:
+      micromark-util-character: 2.1.1
+      micromark-util-types: 2.0.3
+
+  micromark-factory-title@2.0.1:
+    dependencies:
+      micromark-factory-space: 2.1.0
+      micromark-util-character: 2.1.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-factory-whitespace@2.0.1:
+    dependencies:
+      micromark-factory-space: 2.1.0
+      micromark-util-character: 2.1.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-util-character@2.1.1:
+    dependencies:
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-util-chunked@2.0.1:
+    dependencies:
+      micromark-util-symbol: 2.0.1
+
+  micromark-util-classify-character@2.0.1:
+    dependencies:
+      micromark-util-character: 2.1.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-util-combine-extensions@2.0.1:
+    dependencies:
+      micromark-util-chunked: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-util-decode-numeric-character-reference@2.0.2:
+    dependencies:
+      micromark-util-symbol: 2.0.1
+
+  micromark-util-decode-string@2.0.1:
+    dependencies:
+      decode-named-character-reference: 1.3.0
+      micromark-util-character: 2.1.1
+      micromark-util-decode-numeric-character-reference: 2.0.2
+      micromark-util-symbol: 2.0.1
+
+  micromark-util-edit-map@1.0.0:
+    dependencies:
+      micromark-util-types: 2.0.3
+
+  micromark-util-encode@2.0.1: {}
+
+  micromark-util-html-tag-name@2.0.1: {}
+
+  micromark-util-normalize-identifier@2.0.1:
+    dependencies:
+      micromark-util-symbol: 2.0.1
+
+  micromark-util-resolve-all@2.0.1:
+    dependencies:
+      micromark-util-types: 2.0.3
+
+  micromark-util-sanitize-uri@2.0.1:
+    dependencies:
+      micromark-util-character: 2.1.1
+      micromark-util-encode: 2.0.1
+      micromark-util-symbol: 2.0.1
+
+  micromark-util-subtokenize@2.1.0:
+    dependencies:
+      devlop: 1.1.0
+      micromark-util-chunked: 2.0.1
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+
+  micromark-util-symbol@2.0.1: {}
+
+  micromark-util-types@2.0.3: {}
+
+  micromark@4.0.3:
+    dependencies:
+      '@types/debug': 4.1.13
+      debug: 4.4.3
+      decode-named-character-reference: 1.3.0
+      devlop: 1.1.0
+      micromark-core-commonmark: 2.0.4
+      micromark-factory-space: 2.1.0
+      micromark-util-character: 2.1.1
+      micromark-util-chunked: 2.0.1
+      micromark-util-combine-extensions: 2.0.1
+      micromark-util-decode-numeric-character-reference: 2.0.2
+      micromark-util-edit-map: 1.0.0
+      micromark-util-encode: 2.0.1
+      micromark-util-normalize-identifier: 2.0.1
+      micromark-util-resolve-all: 2.0.1
+      micromark-util-sanitize-uri: 2.0.1
+      micromark-util-subtokenize: 2.1.0
+      micromark-util-symbol: 2.0.1
+      micromark-util-types: 2.0.3
+    transitivePeerDependencies:
+      - supports-color
+
   mri@1.2.0: {}
+
+  ms@2.1.3: {}
 
   nanoid@3.3.20: {}
 
@@ -1076,6 +3137,8 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.3.0
 
+  punycode.js@2.3.1: {}
+
   react-dom@19.3.1(react@19.3.1):
     dependencies:
       react: 19.3.1
@@ -1084,6 +3147,8 @@ snapshots:
   react@19.3.1: {}
 
   readdirp@4.1.2: {}
+
+  readerly@0.2.1: {}
 
   rolldown@1.5.1:
     dependencies:
@@ -1154,9 +3219,30 @@ snapshots:
 
   typescript@6.0.3: {}
 
+  uc.micro@3.0.0: {}
+
   undici-types@7.24.6: {}
 
-  vite@8.4.5(@types/node@24.19.5):
+  unist-util-is@6.0.1:
+    dependencies:
+      '@types/unist': 3.0.3
+
+  unist-util-stringify-position@4.0.0:
+    dependencies:
+      '@types/unist': 3.0.3
+
+  unist-util-visit-parents@6.1.0:
+    dependencies:
+      '@types/unist': 3.0.3
+      unist-util-is: 6.0.1
+
+  unist-util-visit@5.2.0:
+    dependencies:
+      '@types/unist': 3.0.3
+      unist-util-is: 6.0.1
+      unist-util-visit-parents: 6.1.0
+
+  vite@8.4.5(@types/node@24.19.5)(yaml@2.9.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -1167,10 +3253,11 @@ snapshots:
       '@types/node': 24.19.5
       fsevents: 2.3.3
       napi-windows-process-start-time: 0.1.0
+      yaml: 2.9.1
 
-  vitefu@1.1.4(vite@8.4.5(@types/node@24.19.5)):
+  vitefu@1.1.4(vite@8.4.5(@types/node@24.19.5)(yaml@2.9.1)):
     optionalDependencies:
-      vite: 8.4.5(@types/node@24.19.5)
+      vite: 8.4.5(@types/node@24.19.5)(yaml@2.9.1)
 
   vue@3.5.48(typescript@6.0.3):
     dependencies:
@@ -1182,4 +3269,8 @@ snapshots:
     optionalDependencies:
       typescript: 6.0.3
 
+  yaml@2.9.1: {}
+
   zimmerframe@1.1.5: {}
+
+  zwitch@2.0.4: {}

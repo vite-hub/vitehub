@@ -853,7 +853,10 @@ describe("agent message protocol", () => {
     expect(finish.mock.calls[0]![0].runtime.trace).toBe(trace)
     expect(finish.mock.calls[0]![0].runtime.traceLog).toBe(traceLog)
     expect(onEntry).toHaveBeenCalledTimes(2)
-    expect(new Set(traceLog.entries().map(entry => entry.trace))).toEqual(new Set([trace]))
+    const traces = traceLog.entries().map(entry => entry.trace)
+    expect(traces).toEqual([trace, trace])
+    expect(traces).not.toContain(trace)
+    expect(traces[0]).not.toBe(traces[1])
   })
 
   it("records driver and finish-hook failures in default invocation traces", async () => {

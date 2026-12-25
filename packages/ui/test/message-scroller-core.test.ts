@@ -294,6 +294,28 @@ describe("message scroller core", () => {
     expect(scroller.metrics.scrollTop).toBe(400);
   });
 
+  it("counts only growth above the reader when history and a streamed answer arrive together", () => {
+    const scroller = setup({ manualScroll: () => true, metrics: { scrollTop: 200 } });
+    scroller.viewport.connect();
+    let ids = ["first", "answer"];
+    const content = scroller.core.content({ items: () => ids, jumpOnPrepend: () => false });
+    const first = document.createElement("div");
+    let above = 0;
+    first.getBoundingClientRect = () => new DOMRect(0, above - scroller.metrics.scrollTop, 100, 50);
+    scroller.core.item({ messageId: () => "first", scrollAnchor: () => false }).setElement(first);
+    content.connect();
+    content.measure();
+    ids = ["older", ...ids];
+    above = 100;
+    scroller.metrics.scrollHeight += 170;
+    content.rendered();
+    expect(scroller.metrics.scrollTop).toBe(300);
+    above += 80;
+    scroller.metrics.scrollHeight += 120;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(380);
+  });
+
   it("anchors a message below the peek of the one before it, and scrolls to a message by id", () => {
     const scroller = setup({ previousItemPeek: () => 40 });
     scroller.viewport.connect();

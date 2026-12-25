@@ -114,12 +114,15 @@ export default defineConfig({
       "src/ui/vue.ts",
       "src/usage.ts",
       "src/vue.ts",
+      "src/react.ts",
+      "src/svelte.svelte.ts",
       "src/vite.ts",
     ],
     exports: {
       customExports(exports) {
         return normalizePackageExports(Object.fromEntries(
-          Object.entries(exports).filter(([key]) => !privateEntryExports.has(key)).map(([key, value]) => {
+          Object.entries(exports).filter(([key]) => !privateEntryExports.has(key)).map(([entry, value]) => {
+            const key = entry.replace(/\.svelte$/, "");
             if (typeof value !== "string" || !value.endsWith(".js")) {
               return [key, value];
             }

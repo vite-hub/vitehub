@@ -6,7 +6,7 @@ import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 
 import * as v from "valibot";
 
 import { useRoute, useRouter } from "vue-router";
-import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
+import { encodeAgentRouteParam, resolveConsoleRouteName, routableAgentName } from "../console-route";
 import { requestConsole, requestConsoleUsage } from "../client/request";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
@@ -201,10 +201,10 @@ const summaryWindow = ref<UsageWindow>(window.value);
 const keptSummary = ref(false);
 const loading = ref(true);
 const error = ref<unknown>();
-const agent = computed(() => String(route.query.agent || ""));
+const agent = computed(() => typeof route.query.agent === "string" ? route.query.agent : undefined);
 const selectedAgent = computed({
-  get: () => agent.value ? `agent:${agent.value}` : "all",
-  set: (value: string) => setFilter("agent", value.startsWith("agent:") ? value.slice(6) : ""),
+  get: () => agent.value !== undefined ? `agent:${agent.value}` : "all",
+  set: (value: string) => void router.replace({ query: { ...route.query, agent: value.startsWith("agent:") ? value.slice(6) : undefined } }),
 });
 const status = computed({
   get: () => {
@@ -214,7 +214,7 @@ const status = computed({
   set: (value: string) => setFilter("status", value === "all" ? "" : value),
 });
 const search = computed(() => String(route.query.search || "").trim());
-const activeFilters = computed(() => [agent.value, search.value, status.value !== "all"].filter(Boolean).length);
+const activeFilters = computed(() => [agent.value !== undefined, search.value, status.value !== "all"].filter(Boolean).length);
 const filtered = computed(() => activeFilters.value > 0);
 const narrow = useMediaQuery("(max-width: 64rem)");
 const filtersOpen = ref(false);
@@ -264,7 +264,7 @@ const accounts = computed(() => {
     const current = !previous || status.readiness === "unavailable" || (status.readiness === previous.readiness && status.checkedAt > previous.checkedAt) ? status : previous;
     groups.set(id, { ...current, agents: [...(previous?.agents || []), status.agent] });
   }
-  return [...groups.values()].filter(status => !agent.value || status.agents.includes(agent.value));
+  return [...groups.values()].filter(status => agent.value === undefined || status.agents.includes(agent.value));
 });
 const statusError = ref<string>();
 const runCursor = ref<string>();
@@ -302,7 +302,7 @@ const agentOptions = computed(() => [
     .map((value) => ({ label: value, value: `agent:${value}` })),
 ]);
 function runRoute(run: { id: string; agent: string }) {
-  if (!run.agent) return { name: resolveConsoleRouteName(route.name, "vitehub-console-agents"), query: { invocation: run.id } };
+  if (!routableAgentName(run.agent)) return { name: resolveConsoleRouteName(route.name, "vitehub-console-agents"), query: { invocation: run.id } };
   try {
     return { name: resolveConsoleRouteName(route.name, "vitehub-console-invocation"), params: { agent: encodeAgentRouteParam(run.agent), invocation: run.id } };
   } catch { return undefined; }
@@ -398,7 +398,7 @@ const tokenTypeStats = computed(() => {
   ];
 });
 const averageRows = computed(() => [
-  ...(summary.value?.agents ?? []).map(row => ({ ...row, key: `agent:${row.agent}`, kind: "Agent", label: row.agent })),
+  ...(summary.value?.agents ?? []).map(row => ({ ...row, key: `agent:${row.agent}`, kind: "Agent", label: row.agent || "Unknown agent" })),
   ...(summary.value?.models ?? []).map(row => ({ ...row, key: `model:${row.model}`, kind: "Model", label: row.model })),
 ]);
 const tokenSegments = computed(() => summary.value ? consoleUsageTokenSegments(summary.value.totals) : undefined);
@@ -455,7 +455,7 @@ async function loadPage(page: { cursor: string | undefined; previous: Array<stri
       await requestConsoleUsage(props.base, {
         query: {
           window: requestedWindow,
-          ...(agent.value ? { agent: agent.value } : {}),
+          ...(agent.value !== undefined ? { agent: agent.value } : {}),
           ...(status.value !== "all" ? { status: status.value } : {}),
           ...(search.value ? { search: search.value } : {}),
           ...(page.cursor ? { cursor: page.cursor } : {}),
@@ -633,7 +633,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                   </thead>
                   <tbody>
                     <tr v-for="row in agentOverview" :key="row.agent" class="border-t border-default hover:bg-elevated/40">
-                      <td class="px-3 py-2.5 align-top font-medium text-highlighted"><span class="block truncate" :title="row.agent">{{ row.agent }}</span></td>
+                      <td class="px-3 py-2.5 align-top font-medium text-highlighted"><span class="block truncate" :title="row.agent">{{ row.agent || 'Unknown agent' }}</span></td>
                       <td class="px-3 py-2.5 align-top text-muted"><span class="block truncate" :title="row.models.join(', ')">{{ row.models.length ? row.models.join(', ') : 'Unavailable' }}</span></td>
                       <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.invocations, row.invocationsAvailable) }}</td>
                       <td class="px-3 py-2.5 text-right align-top tabular-nums">{{ formatTokenEvidence(row.inputTokens, row.inputTokensAvailable) }}</td>
@@ -840,7 +840,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
                 </li>
                 <li v-for="row in agentRows" :key="row.agent">
                   <button type="button" :aria-pressed="selectedAgent === `agent:${row.agent}`" @click="selectedAgent = `agent:${row.agent}`">
-                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name" :title="row.agent">{{ row.agent }}</span>
+                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name" :title="row.agent">{{ row.agent || 'Unknown agent' }}</span>
                     <span class="usage-filters__count">{{ keptSummary ? "" : row.count }}</span>
                   </button>
                 </li>

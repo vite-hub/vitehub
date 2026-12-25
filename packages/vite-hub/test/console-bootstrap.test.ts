@@ -231,6 +231,8 @@ it("restores session scope on back and forward navigation", async () => {
   expect(scope()).toBe("b");
   await router.push("/agents/b?scope=all");
   expect(scope()).toBeUndefined();
+  await router.push("/agents/b?scope=unnamed");
+  expect(scope()).toBe("");
   expect(sessionFilterGroups([], []).map(group => group.id)).toEqual(["origin"]);
 });
 

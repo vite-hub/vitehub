@@ -7,6 +7,7 @@
 import type { AgentToolStepItem, AgentRunResult, AgentUsageRecord, AgentUsage, MaybePromise, AgentToolSet } from "../types.ts"
 import type { AgentMessagePhase, StreamEvent } from "../messages.ts"
 import {
+  combineCallRecords,
   toAgentStreamEvent,
   isAsyncIterable,
   toAgentRunResult,
@@ -16,6 +17,7 @@ import {
   appendLatestFinalText,
   usageRecordFromStreamChunk,
 } from "../agent-output.ts"
+import { completeUsageTotals } from "../internal/auxiliary-usage.ts"
 import { isUIMessageStreamResult } from "../stream-output.ts"
 import type { cancellableAsyncIterableSource } from "../stream-output.ts"
 import { isRuntimeRecord, isRuntimeObject } from "../internal/runtime-type.ts"
@@ -239,7 +241,7 @@ export function nonBlockingPendingAsyncIterableSource(stream: AsyncIterable<unkn
   }
 }
 
-export function resultWithResolvedUsageRecord(result: unknown, usageRecord: AgentUsageRecord | undefined): unknown {
+export function resultWithResolvedUsageRecord(result: unknown, usageRecord: AgentUsageRecord | undefined, replaceUsage = false): unknown {
   if (!usageRecord || result instanceof Response) return result
   if (!result || typeof result !== "object") return resultWithUsageRecord(result, usageRecord)
   const prototype = Object.getPrototypeOf(result)
@@ -247,7 +249,7 @@ export function resultWithResolvedUsageRecord(result: unknown, usageRecord: Agen
     if (Object.isExtensible(result)) {
       try {
         Object.defineProperties(result, {
-          ...(usageRecord.usage && !("usage" in result)
+          ...(usageRecord.usage && (replaceUsage || !("usage" in result))
             ? {
                 usage: {
                   configurable: true,
@@ -278,7 +280,7 @@ export function resultWithResolvedUsageRecord(result: unknown, usageRecord: Agen
     }
   }
   return cloneWithPropertyDescriptors(result, {
-    ...(usageRecord.usage && !("usage" in result)
+    ...(usageRecord.usage && (replaceUsage || !("usage" in result))
       ? {
           usage: {
             configurable: true,
@@ -526,4 +528,13 @@ export function withStreamedResult(
       }
     })(),
   }
+}
+
+export async function includeReminderUsage(previous: AgentUsageRecord | undefined, current: unknown) {
+  const latest = await resolveAgentUsageRecord(current)
+  if (!previous && !latest) return current
+  const runs: AgentUsageRecord[] = [previous ?? {}, latest ?? {}]
+  const combined = combineCallRecords(runs, completeUsageTotals(runs))
+  if (combined) combined.calls = runs.flatMap(record => record.calls?.length ? record.calls : [record])
+  return resultWithResolvedUsageRecord(current, combined, true)
 }

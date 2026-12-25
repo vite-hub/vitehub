@@ -298,6 +298,8 @@ describe("message scroller behavior", () => {
       scrollHeight: () => 300 + 200 * content.children.length,
       scrollTop: 200,
     });
+    const retained = wrapper.get("[data-message-id='two']").element;
+    retained.getBoundingClientRect = () => new DOMRect(0, 200 * Array.from(content.children).indexOf(retained) - metrics.scrollTop, 100, 200);
     await viewport.trigger("scroll");
 
     items.value = ["one", "two"];

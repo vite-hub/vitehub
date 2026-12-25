@@ -32,7 +32,7 @@ export interface PluginMcpServerOptions {
   connection: string
 }
 
-interface PluginHostSession {
+export interface PluginHostSession {
   session: SandboxSession
   path: (hostPath: string) => string
   realpath: (hostPath: string) => Promise<string>
@@ -40,7 +40,9 @@ interface PluginHostSession {
 
 interface PluginMcpInvocation {
   servers: Map<string, { plugin: LoadedPlugin, server: string, transport?: PluginStdioTransport }>
-  host?: Promise<PluginHostSession & { close: () => Promise<void> }>
+  dataDirs: Map<string, Promise<string>>
+  getHost?: () => ReturnType<typeof openPluginHostSession>
+  host?: ReturnType<typeof openPluginHostSession>
 }
 
 const maxRedirects = 5
@@ -54,7 +56,7 @@ export function definePluginMcp(options: { servers: ReadonlyMap<string, Readonly
     invalidServerMessage: "[vitehub] A plugin MCP server gave no MCP client config.",
     servers(context) {
       const invocation = invocations.get(context)!
-      return getLoadedPlugins(context.context).flatMap(plugin => Object.entries(plugin.mcp?.servers ?? {}).map(([server, config]) => {
+      return getLoadedPlugins(context.context).filter(plugin => !plugin.native).flatMap(plugin => Object.entries(plugin.mcp?.servers ?? {}).map(([server, config]) => {
         const name = `${plugin.key}/${server}`
         const serverOptions = options.servers.get(plugin.key)
         const connection = serverOptions && Object.hasOwn(serverOptions, server) ? serverOptions[server]!.connection : undefined
@@ -82,12 +84,13 @@ export function definePluginMcp(options: { servers: ReadonlyMap<string, Readonly
   })
 
   return {
-    async resolve(context: AgentCapabilityRuntimeContext): Promise<void> {
-      invocations.set(context, { servers: new Map() })
+    async resolve(context: AgentCapabilityRuntimeContext, getHost?: () => ReturnType<typeof openPluginHostSession>): Promise<void> {
+      invocations.set(context, { dataDirs: new Map(), getHost, servers: new Map() })
       await capability.resolve!(context)
     },
     async close(context: AgentCapabilityRuntimeContext): Promise<void> {
-      const host = invocations.get(context)?.host
+      const invocation = invocations.get(context)
+      const host = invocation?.getHost ? undefined : invocation?.host
       invocations.delete(context)
       try {
         await capability.close?.(context)
@@ -111,14 +114,18 @@ async function stdioServer(
     return false as const
   }
   if (!plugin.processHost) return report("mcp.transport-unsupported", `MCP server "${server}" is a stdio server, and this host cannot start processes.`)
-  invocation.host ??= openHostSession(context.abortSignal)
-  const host = await invocation.host
-  await host.session.fs.mkdir(host.path(plugin.data), { recursive: true })
-  const directories = { root: plugin.root, data: await host.realpath(plugin.data) }
+  const host = await (invocation.getHost ? invocation.getHost() : (invocation.host ??= openPluginHostSession(context.abortSignal)))
+  let dataDir = invocation.dataDirs.get(plugin.data)
+  if (!dataDir) {
+    dataDir = host.session.fs.mkdir(host.path(plugin.data), { recursive: true }).then(() => host.realpath(plugin.data))
+    invocation.dataDirs.set(plugin.data, dataDir)
+  }
+  const directories = { root: plugin.root, data: await dataDir }
   const expanded = expandStdioServer(config, directories)
+  const realpath = (target: string) => target === plugin.root ? Promise.resolve(plugin.root) : target === plugin.data ? Promise.resolve(directories.data) : host.realpath(target)
   const [cwd, command] = await Promise.all([
-    expanded.cwd ? resolveContainedPath(expanded.cwd, host.realpath).catch(() => undefined) : undefined,
-    resolvePluginCommand(config.command, plugin.root, host.realpath),
+    expanded.cwd ? resolveContainedPath(expanded.cwd, realpath).catch(() => undefined) : undefined,
+    resolvePluginCommand(config.command, plugin.root, realpath),
   ])
   if (!cwd) return report("mcp.server-invalid", `The cwd of MCP server "${server}" does not resolve to a directory in its base directory.`, "cwd")
   if (!command) return report("mcp.server-invalid", `The command of MCP server "${server}" does not resolve to a file in the plugin root.`, "command")
@@ -127,7 +134,8 @@ async function stdioServer(
   return { connection: withMcpInitializationCompatibility({ transport }), cancelDiscovery: () => void transport.close(), skills: false }
 }
 
-async function openHostSession(signal: AbortSignal | undefined): Promise<PluginHostSession & { close: () => Promise<void> }> {
+/** Open the trusted-host Sandbox session that runs the processes of plugins. Paths in it are host paths. */
+export async function openPluginHostSession(signal: AbortSignal | undefined): Promise<PluginHostSession & { close: () => Promise<void> }> {
   // SAFETY: The split specifier keeps the optional Sandbox package out of the bundle; it resolves to @vite-hub/sandbox.
   const { useSandbox } = await import("@vite-hub/" + "sandbox") as typeof import("@vite-hub/sandbox")
   const [error, session] = await useSandbox(undefined, { cwd: "/", driver: "trusted-host" }).open({ signal })

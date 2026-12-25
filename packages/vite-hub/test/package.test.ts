@@ -23,6 +23,7 @@ import * as ownerBlobVue from "@vite-hub/blob/vue";
 import * as ownerAnalytics from "@vite-hub/analytics";
 import * as ownerCompress from "@vite-hub/compress";
 import * as ownerEnvVite from "@vite-hub/env/vite";
+import * as ownerPayments from "@vite-hub/payments";
 import * as ownerRateLimit from "@vite-hub/rate-limit";
 import * as ownerWebContainer from "@vite-hub/web-container";
 import * as ownerWebContainerConnect from "@vite-hub/web-container/connect";
@@ -43,6 +44,7 @@ import * as frameworkBlobVue from "vite-hub/blob/vue";
 import * as frameworkAnalytics from "vite-hub/analytics";
 import * as frameworkCompress from "vite-hub/compress";
 import * as frameworkEnvVite from "vite-hub/env/vite";
+import * as frameworkPayments from "vite-hub/payments";
 import * as frameworkRateLimit from "vite-hub/rate-limit";
 import * as frameworkWebContainer from "vite-hub/web-container";
 import * as frameworkWebContainerConnect from "vite-hub/web-container/connect";
@@ -140,10 +142,15 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/docs/runnable",
   "@vite-hub/ui/comment-marks.css",
   "@vite-hub/ui/diffs",
+  "@vite-hub/ui/diffs/core",
   "@vite-hub/ui/file-tree",
+  "@vite-hub/ui/file-tree/core",
   "@vite-hub/ui/highlight",
+  "@vite-hub/ui/highlight/core",
   "@vite-hub/ui/editor",
   "@vite-hub/ui/markdown",
+  "@vite-hub/ui/markdown/core",
+  "@vite-hub/ui/markdown/string-core",
   "@vite-hub/ui/message-parts",
   "@vite-hub/web-container/vivari",
   "@vite-hub/web-container/vivari-assets",
@@ -279,6 +286,7 @@ describe("framework package contract", () => {
     expect(frameworkBlobVue.useMultipartUpload).toBe(ownerBlobVue.useMultipartUpload);
     expect(frameworkAnalytics.analytics).toBe(ownerAnalytics.analytics);
     expect(frameworkCompress.createCompressor).toBe(ownerCompress.createCompressor);
+    expect(frameworkPayments.definePayments).toBe(ownerPayments.definePayments);
     expect(frameworkRateLimit.requireRateLimit).toBe(ownerRateLimit.requireRateLimit);
     expect(frameworkRateLimit.createRateLimiter).toBe(ownerRateLimit.createRateLimiter);
     expect(frameworkWebContainer.bootWebContainer).toBe(ownerWebContainer.bootWebContainer);

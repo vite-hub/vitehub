@@ -94,13 +94,14 @@ export async function finishStreamAgentInvocation<
     await lifecycle.finish(outcome)
     return
   }
+  const beforeReminder = result
   if (context.deliveryReminderRunner) {
     result = await context.deliveryReminderRunner(result)
   }
   let finishResult: unknown
   let finishUsage: AgentUsageRecord | undefined
   try {
-    const usageRecord = outcome.usageResolved
+    const usageRecord = outcome.usageResolved && result === beforeReminder
       ? outcome.usage && await resolveAgentUsageRecord({ usageRecord: outcome.usage }, context.run)
       : await resolveFinishUsageRecord(context, result)
     finishUsage = usageRecord

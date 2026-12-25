@@ -87,6 +87,25 @@ describe("Console session trace layout", () => {
     expect(partial.split("</button>").find(row => row.includes("invoke_agent research-lead"))).toContain("14.2s");
   });
 
+  it("shows the full failed OTLP interval when a child ends after the root", async () => {
+    const store = createMemoryAgentInvocationStore();
+    const traceId = "5b0c7e2a91d44f3a8e6d12c0b7a94f31";
+    const spanId = "1a2b3c4d5e001111";
+    const result = await ingestOtlpTraces(store, { resourceSpans: [{ scopeSpans: [{ spans: [
+      { traceId, spanId, name: "ai.generateText", startTimeUnixNano: "1797679201000000000", endTimeUnixNano: "1797679205000000000", status: { code: 2 } },
+      { traceId, spanId: "1a2b3c4d5e002222", parentSpanId: spanId, name: "ai.generateText.doGenerate", startTimeUnixNano: "1797679200000000000", endTimeUnixNano: "1797679206000000000" },
+    ] }] }] });
+    if (!result.ok) throw new Error("Invalid failed trace");
+    const run = await store.get(result.runIds[0]!);
+    if (!run) throw new Error("Missing failed trace");
+    expect(run.status).toBe("failed");
+    for (const observations of [run.observations, []]) {
+      const invocation = { ...run, observations };
+      const html = await renderToString(createSSRApp({ render: () => h(Trace, { invocation }) }));
+      expect(html.split("</button>").find(row => row.includes("invoke_agent "))).toContain("6s");
+    }
+  });
+
   it("renders the waterfall and detail panels with a vertical handle", async () => {
     const invocation: AgentInvocationView = {
       agentName: "support",

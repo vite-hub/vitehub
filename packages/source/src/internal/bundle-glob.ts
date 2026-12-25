@@ -1,9 +1,13 @@
 import { readFile } from "node:fs/promises"
+import { isAbsolute, relative, resolve } from "node:path"
 import { gzipSync } from "node:zlib"
 import * as v from "valibot"
 
+import { normalizeSourcePath } from "../core/path.ts"
 import { collectGlobFiles, globFilePath, resolveGlobInput } from "../sources/glob.ts"
+import { createPathMatcher } from "../sources/path.ts"
 
+import type { ViteDevServer } from "vite"
 import type { GlobInput } from "../sources/glob.ts"
 
 /** Prefix of the generated modules' ids. `\0` keeps other plugins from resolving or transforming them. */
@@ -95,6 +99,41 @@ export function findGlobCalls(program: Node): GlobCall[] {
   return calls
 }
 
+/** In dev the files of a `glob()` stay on disk and are not modules, so reload the module with the call when one of them changes. */
+export function createDevGlobReload(root: string, watcher: ViteDevServer["watcher"]) {
+  const tracked = new Map<string, { environment: string, module: string, matches: ((file: string) => boolean)[] }>()
+  return {
+    track(environment: string, module: string, calls: GlobCall[]) {
+      const key = `${environment}\0${module}`
+      const matches: ((file: string) => boolean)[] = []
+      for (const call of calls) {
+        if (call.input === undefined) continue
+        const { cwd = ".", dot = false, ignore = [], include } = resolveGlobInput(call.input)
+        const directory = resolve(root, isAbsolute(cwd) ? cwd : normalizeSourcePath(cwd))
+        const fromRoot = relative(root, directory).replaceAll("\\", "/")
+        if (fromRoot === ".." || fromRoot.startsWith("../") || isAbsolute(fromRoot)) continue
+        watcher.add(directory)
+        const included = createPathMatcher(include, dot)
+        const ignored = createPathMatcher(["**/.git/**", "**/node_modules/**", ...[ignore].flat()])
+        matches.push((file) => {
+          const path = relative(directory, file).replaceAll("\\", "/")
+          return path !== ".." && !path.startsWith("../") && included(path) && !ignored(path)
+        })
+      }
+      if (matches.length) tracked.set(key, { environment, module, matches })
+      else tracked.delete(key)
+    },
+    reload(server: Pick<ViteDevServer, "environments">, file: string) {
+      const affected = new Set<string>()
+      for (const [key, { environment, module, matches }] of tracked) {
+        if (module === file) tracked.delete(key)
+        else if (matches.some(match => match(file))) affected.add(environment)
+      }
+      for (const environment of affected) server.environments[environment]?.hot.send({ type: "full-reload" })
+    },
+  }
+}
+
 /** The id of the module that holds what one call matches. */
 export function bundledGlobId(call: GlobCall & { input: GlobInput }): string {
   return BUNDLED_GLOB_ID + encodeURIComponent(JSON.stringify({ filesModule: call.filesModule, input: call.input }))
@@ -156,7 +195,10 @@ export function renderBundledGlob(filesModule: string, entries: Record<string, U
     `  for (let index = 0; index < binary.length; index++) gzip[index] = binary.charCodeAt(index)`,
     `  return new Uint8Array(await new Response(new Response(gzip).body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())`,
     `}`,
-    `const file = (start, end) => async () => (await (unpacked ??= unpack(${JSON.stringify(packed)}))).slice(start, end)`,
+    `const file = (start, end) => {`,
+    `  const load = async () => (await (unpacked ??= unpack(${JSON.stringify(packed)}))).slice(start, end)`,
+    `  return Object.defineProperty(load, Symbol.for("vitehub.source.bundled-file"), { value: load })`,
+    `}`,
     `export default files({`,
     ...lines,
     `}${prefix ? `, { prefix: ${JSON.stringify(prefix)} }` : ""})`,

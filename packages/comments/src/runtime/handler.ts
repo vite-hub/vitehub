@@ -1,3 +1,4 @@
+import { contentRequestRuntime } from "@vite-hub/internal/content-host"
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { installRequestStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -15,6 +16,7 @@ import { can as policyCan, contextSchema, deniedError, mentionedPeople } from ".
 import { commentsRoute, normalizeCommentPage } from "../page.ts"
 import { resolveCommentsIdentity, resolveCommentsPage } from "./session.ts"
 
+import type { ContentHost } from "@vite-hub/internal/content-host"
 import type { Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
 import type { Comments } from "../index.ts"
 import type { CommentsGitHubLogin } from "./github-login.ts"
@@ -59,7 +61,7 @@ export interface CommentsHandlerOptions extends CommentsSessionOptions {
    */
   githubLogin?: CommentsGitHubLogin
   /** Inline edits of Content fields. Omitted when the app has no Content collections. */
-  content?: { runtime: CommentsContent, parseField: (value: string) => CommentsContentField | undefined }
+  content?: { runtime: ContentHost<CommentsContent>, parseField: (value: string) => CommentsContentField | undefined }
   /** Whether the page presence rooms run, because the host has a Realtime authority. */
   realtime: boolean
   attachments?: false
@@ -429,11 +431,11 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
     const [denied, allowed] = await access(request, "write", undefined, subject)
     if (denied) return [denied, undefined]
     const parsed = options.content.parseField(address)
-    const collection = parsed && options.content.runtime.collections().find(candidate => candidate.name === parsed.collection)
+    const collection = parsed && contentRequestRuntime(options.content.runtime).collections().find(candidate => candidate.name === parsed.collection)
     const id = collection?.kind === "singleton" ? collection.id : parsed?.id
     if (!parsed || !collection || !id) return [commentsErrors.COMMENTS_FIELD_INVALID({ field: address }), undefined]
     if (!allowed.author) return [commentsErrors.COMMENTS_FORBIDDEN({ action: "write" }), undefined]
-    if (!await options.content.runtime.can({ user: allowed.user ?? undefined, collection: collection.name, action: "write", id })) {
+    if (!await contentRequestRuntime(options.content.runtime).can({ user: allowed.user ?? undefined, collection: collection.name, action: "write", id })) {
       return [commentsErrors.COMMENTS_FIELD_FORBIDDEN({ field: address }), undefined]
     }
     const document = await collection.get(id, { ref: "draft" })

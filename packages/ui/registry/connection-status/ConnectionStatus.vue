@@ -1,30 +1,20 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./connection-status.css";
-import { computed, onBeforeUnmount, provide, ref, watch } from "vue";
+import { onBeforeUnmount, provide, ref, watch } from "vue";
 import ConnectionStatusIndicator from "./ConnectionStatusIndicator.vue";
 import ConnectionStatusLabel from "./ConnectionStatusLabel.vue";
 import { connectionStateKey } from "./context.ts";
+import { createConnectionState } from "./core.ts";
 import type { ConnectionStatusProps, ConnectionStatusSlots, ConnectionStatusState } from "./types.ts";
 
 const { status, delay = 1_500 } = defineProps<ConnectionStatusProps>();
 defineSlots<ConnectionStatusSlots>();
 
-const joined = ref(status === "connected");
-const lost = ref(false);
-let timer: ReturnType<typeof setTimeout> | undefined;
-watch(() => status, (next, previous) => {
-  if (next === "connected") {
-    clearTimeout(timer);
-    joined.value = true;
-    lost.value = false;
-  }
-  else if (previous === "connected") {
-    timer = setTimeout(() => (lost.value = true), delay);
-  }
-});
-onBeforeUnmount(() => clearTimeout(timer));
-const state = computed<ConnectionStatusState>(() => (!joined.value ? "connecting" : lost.value ? "reconnecting" : "connected"));
+const machine = createConnectionState(status, next => (state.value = next));
+const state = ref<ConnectionStatusState>(machine.state());
+watch(() => status, next => machine.set(next, delay));
+onBeforeUnmount(machine.stop);
 provide(connectionStateKey, state);
 </script>
 

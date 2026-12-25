@@ -1,10 +1,9 @@
 /*
  * Starts plugin processes and speaks MCP over their stdio (Agent Plugins specification 1.1.0, sections 7.2.1 and 9).
  *
- * A plugin process runs through a `SandboxSession` with `env -i`: its environment is `PATH`, `HOME`, `LANG` and
- * `TMPDIR` from the session, then the configured `env`, then `PLUGIN_ROOT` and `PLUGIN_DATA`. Later values win. The
- * session drops nothing else on its own, so `env -i` is what keeps the host environment out. The MCP transport writes
- * one JSON-RPC message per line to stdin and reads one per line from stdout. Drain standard error without copying it into reports.
+ * Configured MCP environments are applied inside the trusted-host session. Node passes the environment separately
+ * from the command and arguments, including keys that are not shell identifiers or that the sandbox reserves.
+ * Drain standard error without copying it into reports.
  */
 import type { MCPTransport } from "@ai-sdk/mcp"
 import type { PluginDirectories, PluginRealpath } from "@vite-hub/internal/agent-plugins"
@@ -14,8 +13,7 @@ import { commandTokenForm, resolveContainedPath, resolvePluginRelativePath } fro
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
-
-const launchScript = "exec env -i ${PATH+\"PATH=$PATH\"} ${HOME+\"HOME=$HOME\"} ${LANG+\"LANG=$LANG\"} ${TMPDIR+\"TMPDIR=$TMPDIR\"} \"$@\""
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 
 export interface PluginProcessOptions {
   command: string
@@ -38,14 +36,31 @@ export async function resolvePluginCommand(command: string, root: string, realpa
   return await resolveContainedPath(contained, realpath).catch(() => undefined)
 }
 
+const encoder = new TextEncoder()
+const launchWithEnvironment = `
+const { spawn } = require("node:child_process")
+const [config, command, ...args] = process.argv.slice(1)
+const env = { ...process.env, ...JSON.parse(config) }
+const child = spawn(command, args, { env, stdio: "inherit" })
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill(signal))
+child.on("error", () => process.exit(1))
+child.on("exit", code => process.exit(code ?? 1))
+`
+
 /** Start a plugin process with stdin open. */
 export async function spawnPluginProcess(session: SandboxSession, options: PluginProcessOptions): Promise<SandboxProcess> {
   if (!session.spawn) throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "cannot start processes" })
-  if (options.command.includes("=")) throw pluginDiagnostics.AGENT_PLUGIN_COMMAND_INVALID()
-  const env = [...Object.entries(options.env ?? {}), ["PLUGIN_ROOT", options.directories.root], ["PLUGIN_DATA", options.directories.data]]
-  return await session.spawn("sh", ["-c", launchScript, "sh", ...env.map(([name, value]) => `${name}=${value}`), options.command, ...options.args], {
+  const env = { ...options.env, PLUGIN_ROOT: options.directories.root, PLUGIN_DATA: options.directories.data }
+  if (options.env && Object.keys(options.env).length) {
+    return await session.spawn(process.execPath, ["-e", launchWithEnvironment, "--", JSON.stringify(env), options.command, ...options.args], { cwd: options.cwd, stdin: true })
+  }
+  if (options.command.length > 0 && !options.command.startsWith("-")) {
+    const command = `exec ${[options.command, ...options.args].map(shellQuote).join(" ")}`
+    return await session.spawn(command, [], { cwd: options.cwd, env, stdin: true })
+  }
+  return await session.spawn("sh", ["-c", "exec \"$0\" \"$@\"", options.command, ...options.args], {
     cwd: options.cwd,
-    env: {},
+    env,
     stdin: true,
   })
 }
@@ -61,7 +76,6 @@ export function createPluginStdioTransport(session: SandboxSession, options: Plu
   let writer: WritableStreamDefaultWriter<Uint8Array> | undefined
   let closing = false
   let exit: string | undefined
-  const encoder = new TextEncoder()
   const transport: PluginStdioTransport = {
     get exit() {
       return exit

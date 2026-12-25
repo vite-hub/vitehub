@@ -306,15 +306,16 @@ function pairedSpan(
 ): TraceSpan {
   const id = eventId(start);
   const attributes = Object.assign({}, ...events.map((event) => event.attributes ?? {}));
-  const startMs = timestamp(start.timestamp);
   const operation = operationName(start, attributes);
   const parentSpanId = stringValue(attributes["otlp.span.parent_id"]);
   const root = isRunRoot({ operation, parentSpanId });
+  const otlpRoot = root && invocation.origin === "otlp";
+  const startMs = timestamp(otlpRoot ? invocation.startedAt || invocation.createdAt : start.timestamp);
   const persistedEnd = root ? invocationOutcomeTimestamp(invocation.status, invocation) : undefined;
   const observedEndMs = timestamp(persistedEnd || finish?.timestamp || invocation.updatedAt);
   const target = operationTarget(operation, attributes, invocation);
   const status = root ? invocationSpanStatus(invocation.status) : spanStatus(finish, attributes, operation);
-  const durationMs = Math.max(0, traceDurationMs(operation, attributes, observedEndMs - startMs));
+  const durationMs = Math.max(0, otlpRoot ? observedEndMs - startMs : traceDurationMs(operation, attributes, observedEndMs - startMs));
   const endMs = traceSpanEndMs(startMs, observedEndMs, durationMs);
   return {
     activityId: activityId(start),
@@ -352,7 +353,7 @@ function terminalNames(start: Observation, invocation: AgentInvocationView): str
 function invocationSpan(invocation: AgentInvocationView, observations: Observation[]): TraceSpan {
   const start = observations.find((observation) => observation.name === "agent.invocation.start");
   const finish = observations.find((observation) => observation.name === "agent.invocation.finish");
-  const startMs = timestamp(start?.timestamp || invocation.startedAt || invocation.createdAt);
+  const startMs = timestamp((invocation.origin !== "otlp" && start?.timestamp) || invocation.startedAt || invocation.createdAt);
   const endMs = timestamp(
     invocationOutcomeTimestamp(invocation.status, invocation) ||
       finish?.timestamp ||
@@ -364,7 +365,7 @@ function invocationSpan(invocation: AgentInvocationView, observations: Observati
     depth: 0,
     durationMs: Math.max(
       0,
-      numeric(finish?.attributes?.["invocation.durationMs"]) ?? endMs - startMs,
+      invocation.origin === "otlp" ? endMs - startMs : numeric(finish?.attributes?.["invocation.durationMs"]) ?? endMs - startMs,
     ),
     endMs,
     eventNames: [start?.name, finish?.name].filter((value): value is string => Boolean(value)),

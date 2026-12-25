@@ -3,7 +3,6 @@ import { defineCapability, workspaceMaterializationPathsSymbol } from "../capabi
 import { isRuntimeObject, isRuntimeRecord } from "./runtime-type.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 import { safeAgentTelemetryMetadata } from "./agent-telemetry.ts"
-import { loadAiSdk } from "./ai-sdk-runtime.ts"
 import { colocatedAgentSkillsContextKey } from "./colocated-agent-skills.ts"
 import { mcpSkillsInspectionValue, mcpSkillsRoot, mcpSkillsWorkspaceContribution, readMcpSkills } from "./mcp-skills.ts"
 import type { McpSkill } from "./mcp-skills.ts"
@@ -145,13 +144,13 @@ export function sanitizeMcpMetadata(value: unknown, seen: WeakSet<object> = new 
 }
 
 async function assertMcpToolIntegrity(server: string, tools: Record<string, unknown>, baseline: McpToolFingerprints, integrityLabel: string): Promise<void> {
-  const aiSdk = await loadAiSdk()
-  if (typeof aiSdk.fingerprintTools !== "function" || typeof aiSdk.detectToolDrift !== "function") {
+  const { detectToolDrift, fingerprintTools } = await import("ai")
+  if (typeof fingerprintTools !== "function" || typeof detectToolDrift !== "function") {
     throw agentDiagnostics.AGENT_R0561({ message: `[vitehub] ${integrityLabel} requires ai 7.0.19 or newer.` })
   }
   // SAFETY: MCP client tool discovery returns AI SDK tool definitions, while the public adapter keeps their generic shape opaque.
-  const current = await aiSdk.fingerprintTools(tools as never)
-  const drift = aiSdk.detectToolDrift(current, baseline)
+  const current = await fingerprintTools(tools as never)
+  const drift = detectToolDrift(current, baseline)
   if (drift.added.length || drift.changed.length) {
     throw mcpToolDefinitionDriftError(server, drift, integrityLabel)
   }
@@ -500,7 +499,7 @@ export function defineMcpToolCapability<
           }
           servers[index]!.connection = safeAgentTelemetryMetadata(metadata) ?? {}
           servers[index]!.skills = mcpSkillsInspectionValue(skills ?? (serverDefinition.skills === false ? "off" : "no-workspace"))
-          return { binding: serverDefinition.connectionBinding, metadata, server, serverTools, skills: Array.isArray(skills) ? skills : [] }
+          return { binding: serverDefinition.connectionBinding, instructions: client.instructions, metadata, server, serverTools, skills: Array.isArray(skills) ? skills : [] }
         }
         const cancel = serverDefinition.cancelDiscovery
         if (!cancel) return await discover()
@@ -610,6 +609,10 @@ export function defineMcpToolCapability<
       skillsByInvocation.set(context.context, results.flatMap(result => result.status === "fulfilled" && result.value?.skills.length
         ? [{ server: result.value.server.name, skills: result.value.skills }]
         : []))
+      for (const result of results) {
+        if (result.status !== "fulfilled" || !result.value?.instructions?.trim()) continue
+        context.instructions.add(`## MCP server "${result.value.server.name}" instructions\n\n${result.value.instructions.trim()}`)
+      }
       context.tools.add(tools)
     },
     async workspace(context) {

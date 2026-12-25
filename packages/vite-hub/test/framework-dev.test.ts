@@ -5,6 +5,7 @@ import { createServer, isRunnableDevEnvironment, type Plugin } from "vite"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { frameworkHost } from "../src/internal/framework-host.ts"
+import { vitehub as wakuVitehub } from "../src/internal/framework-waku.ts"
 import { tempDir } from "./support/slice-b/temp-dir.ts"
 
 const options = { agent: false, console: false, database: false, env: false, host: "node", kv: true } as const
@@ -60,10 +61,21 @@ async function app(): Promise<string> {
   return root
 }
 
-async function dev(root: string, service: boolean, framework: Plugin) {
+const takesBaseOff = (base: string): Plugin => ({
+  name: "stand-in-astro-base",
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      if (!req.url?.startsWith(`${base}/`)) return res.writeHead(404).end("outside the base")
+      req.url = req.url.slice(base.length)
+      next()
+    })
+  },
+})
+
+async function dev(root: string, service: boolean, framework: Plugin, base?: string) {
   const server = await createServer({
     appType: "custom", root, configFile: false, logLevel: "silent",
-    plugins: [frameworkHost(options).plugins({ service }), framework],
+    plugins: [...base ? [takesBaseOff(base)] : [], frameworkHost(options).plugins({ service }), framework],
     server: { host: "127.0.0.1", port: 0, hmr: false, ws: false },
   })
   onTestFinished(() => server.close())
@@ -111,6 +123,60 @@ describe("vite dev for a framework that owns its server", () => {
     expect((await restarted.ask("/page")).status, pinned.registry).toBe(200)
   })
 
+  it("sends the first bytes of a page before the rest", { timeout: 120_000 }, async () => {
+    let release!: () => void
+    const received = new Promise<void>(resolve => (release = resolve))
+    let timedOut = false
+    const framework: Plugin = {
+      name: "stand-in-framework",
+      configureServer: server => () => {
+        server.middlewares.use(async (req, res, next) => {
+          if (req.url !== "/stream") return next()
+          res.write("first-part")
+          const timer = setTimeout(() => {
+            timedOut = true
+            release()
+          }, 10_000)
+          await received
+          clearTimeout(timer)
+          res.end("second-part")
+        })
+      },
+    }
+    const { ask } = await dev(await app(), false, framework)
+
+    const page = await ask("/stream")
+    const reader = page.body!.getReader()
+    const first = await reader.read()
+    release()
+    expect(timedOut, pinned.fetchNodeHandler).toBe(false)
+    expect(first.done).toBe(false)
+    const decoder = new TextDecoder()
+    let body = decoder.decode(first.value)
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) body += decoder.decode(chunk.value)
+    expect(body).toBe("first-partsecond-part")
+  })
+
+  it("keeps two cookies on a redirect", { timeout: 120_000 }, async () => {
+    const framework: Plugin = {
+      name: "stand-in-framework",
+      configureServer: server => () => {
+        server.middlewares.use((req, res, next) => {
+          if (req.url !== "/go") return next()
+          res.statusCode = 302
+          res.setHeader("location", "/about")
+          res.setHeader("set-cookie", ["first=1; Path=/", "second=2; Path=/"])
+          res.end()
+        })
+      },
+    }
+    const { ask } = await dev(await app(), false, framework)
+
+    const redirect = await ask("/go", { redirect: "manual" })
+    expect([redirect.status, redirect.headers.get("location")]).toEqual([302, "/about"])
+    expect(redirect.headers.getSetCookie(), pinned.fetchNodeHandler).toEqual(["first=1; Path=/", "second=2; Path=/"])
+  })
+
   it("gives Nitro a request that looks like an asset before a framework middleware that is first", { timeout: 120_000 }, async () => {
     const server = await createServer({
       appType: "custom", root: await app(), configFile: false, logLevel: "silent",
@@ -138,6 +204,19 @@ describe("vite dev for a framework that owns its server", () => {
     expect([await fromFramework.text(), fromFramework.headers.get("x-from-nitro")], pinned.fetchNodeHandler).toEqual(["framework static page", "yes"])
     expect(await (await ask("/page")).text(), pinned.fetchViteEnv).toBe("service GET ")
     expect(await (await ask("/static", { method: "POST", body: "a body" })).text(), pinned.fetchViteEnv).toBe("service POST a body")
+  })
+
+  it("gives the framework's dev middleware the base path back on the continuation, as Astro needs it", { timeout: 120_000 }, async () => {
+    const root = await app()
+    await writeFile(join(root, "app/entry-server.ts"), `
+      export default { fetch: async request => new Response("service " + new URL(request.url).pathname) }
+    `)
+    const { ask } = await dev(root, true, standIn({ "GET /static": () => ({ text: "framework static page" }) }), "/docs")
+
+    const html = { headers: { accept: "text/html" } }
+    expect(await (await ask("/docs/static", html)).text(), "Astro's dev middleware answers 404 to a page request that is outside its base, so the continuation keeps the base.").toBe("framework static page")
+    expect(await (await ask("/docs/page", html)).text(), pinned.fetchViteEnv).toBe("service /page")
+    expect((await ask("/static", html)).status).toBe(404)
   })
 
   it("keeps the module runner of a server environment that has a build input, and shares the runner import", { timeout: 120_000 }, async () => {
@@ -218,6 +297,35 @@ describe("vite dev for a framework that owns its server", () => {
     expect(await baseOf({ base: "/docs/" })).toBe("/docs/")
     expect(await baseOf({}, () => "/docs"), "SvelteKit sets the Vite base after the config is read.").toBe("/docs")
     expect(await baseOf({})).toBeUndefined()
+  })
+
+  it.each([
+    { waku: "/", assets: "/docs/", env: undefined, nitro: { baseURL: "/docs/" }, expected: "/docs/" },
+    { waku: "/docs/", assets: "https://cdn.example.com/assets/", env: undefined, nitro: {}, expected: "/docs/" },
+    { waku: "/docs/", env: undefined, nitro: {}, expected: "/docs/" },
+    { waku: "/", env: "/portal/", nitro: {}, expected: "/portal/" },
+    { waku: "/docs/", env: "/portal/", nitro: { baseURL: "/site/" }, expected: "/site/" },
+  ])("serves Waku and Nitro under $expected", { timeout: 120_000 }, async ({ waku, assets, env, nitro, expected }) => {
+    vi.stubEnv("NITRO_APP_BASE_URL", env)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const key = "import.meta.env.WAKU_CONFIG_BASE_PATH"
+    const server = await createServer({
+      appType: "custom", root: await app(), configFile: false, logLevel: "silent", nitro,
+      plugins: [
+        wakuVitehub(options),
+        { name: "waku:vite-plugins:environments", config: () => ({ base: assets ?? waku, define: { [key]: JSON.stringify(waku) } }) },
+        standIn({ "GET /page": () => ({ text: "page" }) }),
+      ],
+      server: { host: "127.0.0.1", port: 0, hmr: false, ws: false },
+    })
+    onTestFinished(() => server.close())
+    await server.listen()
+    expect(server.config.nitro?.baseURL).toBe(expected)
+    expect(server.config.base).toBe(expected)
+    expect(server.config.define?.[key]).toBe(JSON.stringify(expected))
+    const page = await fetch(new URL(`${expected}page`, server.resolvedUrls?.local[0]))
+    expect(page.headers.get("x-from-nitro")).toBe("yes")
+    expect(await page.text()).toBe("page")
   })
 
   it("stops a second dev server of another app in one process, and lets the same app restart", { timeout: 120_000 }, async () => {
