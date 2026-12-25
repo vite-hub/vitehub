@@ -60,7 +60,11 @@ export function createLocalSqliteClient(config: Config): Client {
     const sqlite = createClient({ ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs })
     const file = resolveLocalSqlitePath(config.url)
     const wal = !config.syncUrl && file !== ":memory:" && await useWriteAheadLog(sqlite, file)
-    return withSqliteWriteQueue(sqlite, config.url, wal ? () => sqlite.execute("PRAGMA synchronous = NORMAL") : undefined)
+    if (!wal) return withSqliteWriteQueue(sqlite, config.url)
+    return withSqliteWriteQueue(sqlite, config.url, async () => {
+      const { rows } = await sqlite.execute("PRAGMA journal_mode")
+      await sqlite.execute(rows[0]?.[0] === "wal" ? "PRAGMA synchronous = NORMAL" : "PRAGMA synchronous = FULL")
+    })
   })
   return client
 }

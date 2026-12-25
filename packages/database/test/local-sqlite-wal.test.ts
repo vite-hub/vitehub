@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { chmod, mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -83,15 +83,29 @@ describe("local SQLite journal mode", () => {
     }
   })
 
+  it("restores full flushes for writes after leaving WAL mode", async () => {
+    const client = open({ url: `file:${await tempFile()}` })
+    expect(await pragma(client, "journal_mode = DELETE")).toBe("delete")
+    const transaction = await client.transaction("write")
+    try {
+      expect(await pragma(transaction, "synchronous")).toBe(2)
+    }
+    finally {
+      await transaction.rollback()
+    }
+  })
+
   it("keeps the journal mode and the full flush of a file that cannot switch to WAL", async () => {
     const file = await tempFile()
     const old = createClient({ url: `file:${file}` })
     await old.execute("create table visits (id integer primary key)")
-    old.close()
-    await chmod(file, 0o444)
+    closers.push(() => old.close())
+    const reader = await old.transaction("read")
+    closers.unshift(() => reader.close())
+    await reader.execute("select * from visits")
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
 
-    const client = open({ url: `file:${file}` })
+    const client = open({ url: `file:${file}`, timeout: 0 })
     expect(await client.execute("select count(*) as count from visits")).toMatchObject({ rows: [{ count: 0 }] })
     expect(await pragma(client, "journal_mode")).toBe("delete")
 
