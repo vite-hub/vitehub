@@ -289,12 +289,6 @@ describe.each([
     expect(tagReads).toBe(2)
   })
 
-  it("rejects empty tags with a diagnostic", async () => {
-    await expect(invalidateTag("")).rejects.toThrow("Cache tags must be non-empty strings")
-    const broken = defineCachedFunction(async () => 1, { name: "broken", tags: () => [""], waitUntil })
-    await expect(broken()).rejects.toMatchObject({ code: "VITE_HUB_CACHE_TAG_INVALID" })
-  })
-
   it("runs a function tagged with content.tags() again after a Content publish", async () => {
     const cleanup: Array<() => Promise<void> | void> = []
     const content = defineContent({
@@ -326,5 +320,18 @@ describe.each([
       await content.dispose()
       for (const dispose of cleanup.splice(0).reverse()) await dispose()
     }
+  })
+})
+
+describe("cache tags", () => {
+  beforeEach(() => {
+    kvState.root = createStorage()
+    kvState.root.mount("cache", fakeKV())
+  })
+
+  it("rejects empty tags with a diagnostic", async () => {
+    await expect(invalidateTag("")).rejects.toThrow("Cache tags must be non-empty strings")
+    const broken = defineCachedFunction(async () => 1, { name: "broken", tags: () => [""], waitUntil })
+    await expect(broken()).rejects.toMatchObject({ code: "VITE_HUB_CACHE_TAG_INVALID" })
   })
 })

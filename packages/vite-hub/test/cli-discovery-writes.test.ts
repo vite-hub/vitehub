@@ -125,13 +125,12 @@ async function prepareAsDevServer(form: keyof typeof forms) {
   return root
 }
 
-const loads = {
-  "a serve config": (root: string) => loadViteHubCliConfig(root, "serve"),
-  "a build config, as `vitehub inspect routes` does": (root: string) => loadViteHubCliConfig(root, "build"),
-  "the preview stage, as `vitehub env list --stage preview` does": (root: string) => loadViteHubCliConfig(root, "serve", "preview"),
-}
-
-const cases = (Object.keys(forms) as (keyof typeof forms)[]).flatMap(form => (Object.keys(loads) as (keyof typeof loads)[]).map(load => [form, load] as const))
+// A serve config, a build config as `vitehub inspect routes` loads it, and the preview stage as `vitehub env list --stage preview` loads it.
+const loads = [
+  (root: string) => loadViteHubCliConfig(root, "serve"),
+  (root: string) => loadViteHubCliConfig(root, "build"),
+  (root: string) => loadViteHubCliConfig(root, "serve", "preview"),
+]
 
 describe("CLI discovery writes no files", () => {
   it("indexes generated Nitro declarations when the CLI prepares a clean project", async () => {
@@ -144,13 +143,14 @@ describe("CLI discovery writes no files", () => {
     expect(await readFile(join(root, ".vitehub/cli/nitro/standard-context.mjs"), "utf8")).toContain("installStandardContext")
   }, 120_000)
 
-  it.each(cases)("leaves every file of a %s project that the dev server prepared unchanged when the CLI resolves %s", async (form, load) => {
+  it.each(Object.keys(forms) as (keyof typeof forms)[])("leaves every file of a %s project that the dev server prepared unchanged when the CLI resolves a serve config, a build config, or the preview stage", async (form) => {
     const root = await prepareAsDevServer(form)
-    const before = await snapshot(root)
 
-    await loads[load](root)
-
-    expect(await snapshot(root)).toEqual(before)
+    for (const load of loads) {
+      const before = await snapshot(root)
+      await load(root)
+      expect(await snapshot(root)).toEqual(before)
+    }
   }, 120_000)
 
   it.each(Object.keys(forms) as (keyof typeof forms)[])("gives the Node test runner of a %s project its own current Workflow registry and leaves the dev server's generated code unchanged", async (form) => {
