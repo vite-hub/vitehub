@@ -4,7 +4,7 @@ import "../../core/vitehub.css";
 import "../prompt-input.css";
 import type { ChatStatus, FileUIPart } from "ai";
 import { ArrowUp, File as FileIcon, LoaderCircle, Plus, RefreshCw, Square } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, FormHTMLAttributes, HTMLAttributes } from "react";
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "../../attachment/react/index.ts";
 import type { NoEmits } from "../../core/contract.ts";
@@ -233,9 +233,16 @@ export function PromptInputTextarea({ maxlength }: PromptInputTextareaProps) {
   const context = useContext(Context);
   const [touch, setTouch] = useState(false);
   useEffect(() => setTouch(touchOnly()), []);
+  const element = useRef<HTMLTextAreaElement>(null);
+  const [initialText] = useState(context?.text);
+  const [, restoreText] = useReducer((count: number) => count + 1, 0);
+  useLayoutEffect(() => {
+    if (element.current && context && element.current.value !== context.text) element.current.value = context.text;
+  });
   if (!context) return null;
   return (
     <textarea
+      ref={element}
       data-slot="prompt-input-textarea"
       aria-label={context.label}
       enterKeyHint={touch ? "enter" : "send"}
@@ -245,8 +252,11 @@ export function PromptInputTextarea({ maxlength }: PromptInputTextareaProps) {
       readOnly={context.readonly}
       maxLength={maxlength}
       rows={1}
-      value={context.text}
-      onChange={(event) => context.setText(event.target.value)}
+      defaultValue={initialText}
+      onChange={(event) => {
+        context.setText(event.target.value);
+        restoreText();
+      }}
       onKeyDown={(event) => {
         if (!sendsOnEnter(event.nativeEvent)) return;
         event.preventDefault();
