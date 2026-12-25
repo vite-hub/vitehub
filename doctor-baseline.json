@@ -3787,12 +3787,6 @@
     {
       "code": "TS0016",
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/ui/src/components/comment-thread.ts",
-      "fingerprint": "5cc4ba484e8dcedcdc1c946a2bec3a6154cdc98d08cc142b13b0b81026247013"
-    },
-    {
-      "code": "TS0016",
-      "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
       "file": "packages/vite-hub/src/agent/console/attachment-cleanup.ts",
       "fingerprint": "d16a69bcb17db99387efd74553a51fbf85c69ef3125c0f8ff62b9ab8f1757c0b"
     },

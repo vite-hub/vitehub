@@ -214,17 +214,19 @@ export interface ConnectionBlueskyProvider<TApis extends object = object> {
   readonly "~apis"?: TApis
 }
 
-/** An AWS or Google Cloud identity that the host signs requests with. `aws()` and `googleCloud()` create it. */
+/** A cloud identity that the host signs requests with. `aws()`, `azure()`, and `googleCloud()` create it. */
 export interface ConnectionFederatedProvider<TApis extends object = object> {
   readonly kind: "federated"
-  readonly id: "aws" | "google-cloud"
+  readonly id: "aws" | "azure" | "google-cloud"
   /** Origins that receive signed requests. API catalog root URLs are also allowed. */
   readonly origins: readonly string[]
   readonly apis: { readonly [TApi in keyof TApis]: ConnectionApiCatalog }
   readonly requests?: ConnectionRequestPolicy
   readonly mcp?: never
-  /** The identity that inspection shows: a Worker binding, a role, or a service account. An approval belongs to it. */
+  /** The identity that inspection shows: a Worker binding, a role, a service account, or an app registration. An approval belongs to it. */
   readonly identity: string
+  /** Additional credential settings that must match when a write is approved. */
+  readonly approvalContext?: string
   /** Where to stop the access. ViteHub holds no grant, so a revoke is refused with this text. */
   readonly revokeAt: string
   /** Read the credential for one attempt, and return the function that signs and sends it. */

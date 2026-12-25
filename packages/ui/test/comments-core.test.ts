@@ -4,6 +4,7 @@ import { createCommentsClient, createMemoryOutboxStore, type CommentSubject, typ
 import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
+  commentPeople,
   commentThreadKey,
   commentThreadKeys,
   commentsSessionUser,
@@ -11,10 +12,12 @@ import {
   createCommentsCore,
   defaultCommentCan,
   draftPositionKey,
+  failedOutboxEntries,
   leavingCommentIds,
   listedComments,
   markedCommentIds,
   pageComments,
+  queuedOutboxEntries,
   selectComment,
   shownCommentIds,
   type CommentCan,
@@ -548,5 +551,31 @@ describe("permissions", () => {
     expect(setup([], { options: { can }, user: ben }).core.actions.can("delete", target)).toBe(true);
     expect(setup([], { options: { can }, user: null }).core.actions.can("delete", target)).toBe(false);
     expect(defaultCommentCan(undefined)("reply", target)).toBe(false);
+  });
+});
+
+describe("commentPeople", () => {
+  const cai: CommentUser = { id: "cai" };
+
+  it("knows each person once: found, given, authors, the resolver, and the user", () => {
+    const resolved = makeCommentThread(1, { resolvedBy: cai, author: ben });
+    const people = commentPeople({ found: [{ id: "dan", name: "Dan" }], people: [ana], threads: [resolved], user: { id: "eve", name: "Eve" } });
+    expect(people.map((person) => person.id)).toEqual(["dan", "ana", "ben", "cai", "eve"]);
+  });
+
+  it("replaces a person with a later entry only when the first has no username and the later has a username or a name", () => {
+    expect(commentPeople({ found: [{ id: "ana" }], people: [ana], threads: [], user: undefined })).toEqual([ana]);
+    expect(commentPeople({ found: [{ id: "ana", username: "ana" }], people: [{ id: "ana", name: "Other" }], threads: [], user: undefined })).toEqual([{ id: "ana", username: "ana" }]);
+    expect(commentPeople({ found: [], people: [], threads: [], user: undefined })).toEqual([]);
+  });
+});
+
+describe("outbox entries", () => {
+  const entry = (id: string, status: string) => ({ id, status }) as never;
+
+  it("splits what waits from what the server refused", () => {
+    const entries = [entry("a", "queued"), entry("b", "failed"), entry("c", "sending")];
+    expect(queuedOutboxEntries(entries).map((item) => item.id)).toEqual(["a", "c"]);
+    expect(failedOutboxEntries(entries).map((item) => item.id)).toEqual(["b"]);
   });
 });
