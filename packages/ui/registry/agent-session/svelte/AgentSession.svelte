@@ -83,8 +83,12 @@
     restoredKey = storageKey;
   });
   $effect(() => card.mount());
+  let written: { detailsOpen: boolean; maximized: boolean } | undefined;
   $effect(() => {
-    if (restoredKey === storageKey) writeLayout(storageKey, { detailsOpen, maximized: isMaximized });
+    const layout = { detailsOpen, maximized: isMaximized };
+    const last = written;
+    written = layout;
+    if (last && (last.detailsOpen !== layout.detailsOpen || last.maximized !== layout.maximized) && untrack(() => restoredKey === storageKey)) writeLayout(untrack(() => storageKey), layout);
   });
   $effect(() => {
     if (detailsInline) popoverOpen = false;

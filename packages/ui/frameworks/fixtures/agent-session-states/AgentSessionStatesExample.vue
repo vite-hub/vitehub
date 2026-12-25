@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { FileText, GitCompare } from "@lucide/vue";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { AgentSession, AgentSessionDetailsRow, AgentSessionDetailsSection, AgentSessionTimeline } from "../../../registry/agent-session/index.ts";
 import type { AgentSessionItem, AgentSessionSurface } from "../../../registry/agent-session/index.ts";
 
@@ -38,6 +38,28 @@ function advance() {
 
 const mounted = ref(0);
 const changes = ref(0);
+const storage = ref("agent-session-states-a");
+
+const open = ref(false);
+const picked = ref<string | null>(null);
+const refusing = ref(false);
+const asked = ref(0);
+function panelAsked(next: boolean) {
+  asked.value += 1;
+  if (!refusing.value) open.value = next;
+}
+function surfaceAsked(next: string | null) {
+  asked.value += 1;
+  if (!refusing.value) picked.value = next;
+}
+const controlledLog = computed(() => `${open.value ? "Panel open" : "Panel closed"}, surface ${picked.value ?? "none"}, asked ${asked.value}`);
+const hello: AgentSessionItem[] = [{ type: "user", id: "u1", text: "Hello" }];
+
+const detailCalls = ((globalThis as { detailCalls?: string[] }).detailCalls ??= []);
+function custom(entry: { id: string }) {
+  detailCalls.push(entry.id);
+  return entry.id === "e1";
+}
 
 const slotted: AgentSessionItem[] = [
   { type: "user", id: "u1", text: "Add a footer." },
@@ -74,7 +96,34 @@ const detailed: AgentSessionItem[] = [
       <p data-slot="example-panel-log">{{ `Panel changes ${changes}` }}</p>
       <div :style="frame">
         <AgentSession :key="mounted" title="Panel session" :surfaces="surfaces" storage-key="agent-session-states-panel" @update:panel-open="changes += 1">
-          <AgentSessionTimeline :items="[{ type: 'user', id: 'u1', text: 'Hello' }]" />
+          <AgentSessionTimeline :items="hello" />
+          <template #surface="{ surface }">
+            <p data-slot="example-surface">{{ surface.label }}</p>
+          </template>
+        </AgentSession>
+      </div>
+    </div>
+    <div data-slot="example-storage">
+      <button type="button" data-slot="example-switch" @click="storage = 'agent-session-states-b'">Switch</button>
+      <p data-slot="example-storage-log">{{ `Key ${storage.slice(-1)}` }}</p>
+      <div :style="frame">
+        <AgentSession title="Storage session" :storage-key="storage" default-details-closed>
+          <AgentSessionTimeline :items="hello" />
+          <template #details>
+            <AgentSessionDetailsSection title="Storage details">
+              <AgentSessionDetailsRow label="Key"><template #value><em data-slot="example-storage-value">{{ storage }}</em></template></AgentSessionDetailsRow>
+            </AgentSessionDetailsSection>
+          </template>
+        </AgentSession>
+      </div>
+    </div>
+    <div data-slot="example-controlled">
+      <button type="button" data-slot="example-refuse" @click="refusing = !refusing">{{ refusing ? "Accept changes" : "Refuse changes" }}</button>
+      <button type="button" data-slot="example-pick" @click="open = true; picked = 'changes'">Pick changes</button>
+      <p data-slot="example-controlled-log">{{ controlledLog }}</p>
+      <div :style="frame">
+        <AgentSession title="Controlled session" :surfaces="surfaces" :panel-open="open" :surface="picked" @update:panel-open="panelAsked" @update:surface="surfaceAsked">
+          <AgentSessionTimeline :items="hello" />
           <template #surface="{ surface }">
             <p data-slot="example-surface">{{ surface.label }}</p>
           </template>
@@ -111,7 +160,7 @@ const detailed: AgentSessionItem[] = [
     <div data-slot="example-detail" :style="frame">
       <AgentSession title="Detail session" default-details-closed>
         <AgentSessionTimeline :items="detailed">
-          <template #work-detail="{ entry }"><p v-if="entry.id === 'e1'" data-slot="example-entry-detail">{{ `Custom ${entry.detail}` }}</p></template>
+          <template #work-detail="{ entry }"><p v-if="custom(entry)" data-slot="example-entry-detail">{{ `Custom ${entry.detail}` }}</p></template>
         </AgentSessionTimeline>
       </AgentSession>
     </div>

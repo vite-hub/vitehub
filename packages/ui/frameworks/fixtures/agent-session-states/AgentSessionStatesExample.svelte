@@ -50,6 +50,25 @@
   let turn = $state(0);
   let mounted = $state(0);
   let changes = $state(0);
+  let storage = $state("agent-session-states-a");
+  let open = $state(false);
+  let picked = $state<string | null>(null);
+  let refusing = $state(false);
+  let requests = $state(0);
+  const detailCalls = ((globalThis as { detailCalls?: string[] }).detailCalls ??= []);
+
+  function panelAsked(next: boolean) {
+    requests += 1;
+    if (!refusing) open = next;
+  }
+  function surfaceAsked(next: string | null) {
+    requests += 1;
+    if (!refusing) picked = next;
+  }
+  function custom(entry: { id: string }) {
+    detailCalls.push(entry.id);
+    return entry.id === "e1";
+  }
 </script>
 
 {#snippet surfaceLabel({ surface }: { surface: AgentSessionSurface })}
@@ -75,6 +94,14 @@
     <AgentSessionDetailsRow label="Status" tone="success" value={status} />
   </AgentSessionDetailsSection>
 {/snippet}
+{#snippet storageValue()}
+  <em data-slot="example-storage-value">{storage}</em>
+{/snippet}
+{#snippet storageDetails()}
+  <AgentSessionDetailsSection title="Storage details">
+    <AgentSessionDetailsRow label="Key" value={storageValue} />
+  </AgentSessionDetailsSection>
+{/snippet}
 {#snippet asked({ item }: { item: Extract<AgentSessionItem, { type: "user" }> })}
   <p data-slot="example-user">Asked: {item.text}</p>
 {/snippet}
@@ -88,7 +115,7 @@
   <p data-slot="example-work">Worked: {item.entries.length}</p>
 {/snippet}
 {#snippet entryDetail({ entry }: AgentSessionWorkDetailScope)}
-  {#if entry.id === "e1"}<p data-slot="example-entry-detail">Custom {entry.detail}</p>{/if}
+  {#if custom(entry)}<p data-slot="example-entry-detail">Custom {entry.detail}</p>{/if}
 {/snippet}
 {#snippet ownBody()}
   <p data-slot="example-body-text">Own body</p>
@@ -113,6 +140,25 @@
           <AgentSessionTimeline items={hello} />
         </AgentSession>
       {/key}
+    </div>
+  </div>
+  <div data-slot="example-storage">
+    <button type="button" data-slot="example-switch" onclick={() => (storage = "agent-session-states-b")}>Switch</button>
+    <p data-slot="example-storage-log">{`Key ${storage.slice(-1)}`}</p>
+    <div style={frame}>
+      <AgentSession title="Storage session" storageKey={storage} defaultDetailsClosed details={storageDetails}>
+        <AgentSessionTimeline items={hello} />
+      </AgentSession>
+    </div>
+  </div>
+  <div data-slot="example-controlled">
+    <button type="button" data-slot="example-refuse" onclick={() => (refusing = !refusing)}>{refusing ? "Accept changes" : "Refuse changes"}</button>
+    <button type="button" data-slot="example-pick" onclick={() => { open = true; picked = "changes"; }}>Pick changes</button>
+    <p data-slot="example-controlled-log">{`${open ? "Panel open" : "Panel closed"}, surface ${picked ?? "none"}, asked ${requests}`}</p>
+    <div style={frame}>
+      <AgentSession title="Controlled session" {surfaces} bind:panelOpen={() => open, panelAsked} bind:surface={() => picked, surfaceAsked} renderSurface={surfaceLabel}>
+        <AgentSessionTimeline items={hello} />
+      </AgentSession>
     </div>
   </div>
   <div data-slot="example-slots" style={frame}>

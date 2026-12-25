@@ -13,6 +13,11 @@ const resizer = slot("panel", "workbench-resizer")
 const session = name => `${part(name)} [data-slot="agent-session"]`
 const width = view => view.getAttribute(resizer, "aria-valuenow").then(Number)
 const turn = number => view => view.waitForSelector(`${slot("live", "example-live-log")}:text("Turn ${number}")`)
+const log = view => text(view, slot("controlled", "example-controlled-log"))
+const asked = view => log(view).then(line => Number(line.match(/asked (\d+)/)[1]))
+const askedAfter = (view, before) => view.waitForFunction(([css, count]) => Number(document.querySelector(css)?.textContent.match(/asked (\d+)/)?.[1]) > count, [slot("controlled", "example-controlled-log"), before])
+const read = (view, key) => view.evaluate(name => localStorage.getItem(name), key)
+const calls = view => view.evaluate(() => [...new Set(globalThis.detailCalls)])
 let stored = 0
 
 export default quiet([
@@ -103,10 +108,13 @@ export default quiet([
     name: "a detail slot replaces the row detail only when it renders something",
     run: async (view) => {
       const lines = `${part("detail")} [data-slot="agent-session-work-line"]`
+      assert.deepEqual(await calls(view), [])
       await view.click(`${lines} >> nth=0`)
       assert.equal(await text(view, slot("detail", "example-entry-detail")), "Custom plain one")
+      assert.deepEqual(await calls(view), ["e1"])
       await view.click(`${lines} >> nth=1`)
       assert.equal(await text(view, `${part("detail")} pre[data-slot="agent-session-work-detail"]`), "plain two")
+      assert.deepEqual(await calls(view), ["e1", "e2"])
       await view.click(`${lines} >> nth=0`)
       assert.equal(await count(view, slot("detail", "example-entry-detail")), 0)
     },
@@ -169,6 +177,75 @@ export default quiet([
     },
   },
   {
+    name: "a mount stores no layout of its own",
+    run: async (view) => {
+      assert.deepEqual(Object.keys(JSON.parse(await read(view, "agent-session-states-a"))).filter(key => ["detailsOpen", "maximized"].includes(key)), [])
+    },
+  },
+  {
+    name: "a new storage key keeps the layout it finds",
+    run: async (view) => {
+      const seeded = JSON.stringify({ detailsOpen: true, maximized: true })
+      await view.evaluate(([key, value]) => localStorage.setItem(key, value), ["agent-session-states-b", seeded])
+      await view.click(slot("storage", "example-switch"))
+      await view.waitForSelector(`${slot("storage", "example-storage-log")}:text("Key b")`)
+      await view.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      const { detailsOpen, maximized } = JSON.parse(await read(view, "agent-session-states-b"))
+      assert.deepEqual({ detailsOpen, maximized }, { detailsOpen: true, maximized: true })
+    },
+  },
+  {
+    name: "a controlled panel opens and closes as its parent says",
+    run: async (view) => {
+      const open = slot("controlled", "agent-session-panel-toggle")
+      const close = slot("controlled", "workbench-panel-toggle")
+      assert.match(await log(view), /^Panel closed/)
+      assert.equal(await count(view, `${session("controlled")}[data-panel-open]`), 0)
+      await view.click(open)
+      await view.waitForSelector(`${slot("controlled", "example-controlled-log")}:text-matches("^Panel open")`)
+      await view.waitForSelector(`${session("controlled")}[data-panel-open]`)
+      await view.click(close)
+      await view.waitForSelector(`${slot("controlled", "example-controlled-log")}:text-matches("^Panel closed")`)
+      await view.waitForSelector(`${session("controlled")}:not([data-panel-open])`)
+    },
+  },
+  {
+    name: "a controlled surface is the one the parent picks",
+    run: async (view) => {
+      await view.click(slot("controlled", "example-pick"))
+      await view.waitForSelector(`${part("controlled")} [role="tab"][aria-selected="true"]:has-text("Changes")`)
+      await view.waitForSelector(`${session("controlled")}[data-panel-open]`)
+      assert.equal(await shown(view, slot("controlled", "example-surface")), "Changes")
+      assert.match(await log(view), /^Panel open, surface changes/)
+    },
+  },
+  {
+    name: "a parent that refuses keeps the panel and the surface as they are",
+    run: async (view) => {
+      await view.click(slot("controlled", "example-refuse"))
+      let before = await asked(view)
+      await view.click(slot("controlled", "workbench-panel-toggle"))
+      await askedAfter(view, before)
+      assert.equal(await count(view, `${session("controlled")}[data-panel-open]`), 1)
+      assert.match(await log(view), /^Panel open, surface changes/)
+      before = await asked(view)
+      await view.click(slot("controlled", "workbench-new-tab"))
+      await askedAfter(view, before)
+      assert.match(await log(view), /^Panel open, surface changes/)
+      assert.equal(await count(view, `${part("controlled")} [data-slot="agent-session-launcher"]:visible`), 0)
+      assert.equal(await count(view, `${part("controlled")} [role="tab"][aria-selected="true"]:has-text("Changes")`), 1)
+      assert.equal(await shown(view, slot("controlled", "example-surface")), "Changes")
+    },
+  },
+  {
+    name: "a parent that accepts again moves the panel",
+    run: async (view) => {
+      await view.click(slot("controlled", "example-refuse"))
+      await view.click(slot("controlled", "workbench-panel-toggle"))
+      await view.waitForSelector(`${slot("controlled", "example-controlled-log")}:text-matches("^Panel closed")`)
+    },
+  },
+  {
     name: "a reload restores the stored layout without a hydration warning",
     run: async (view) => {
       await view.reload()
@@ -176,6 +253,40 @@ export default quiet([
       await view.waitForSelector(`${session("panel")}[data-panel-open]`)
       assert.equal(await width(view), stored)
       assert.equal(await count(view, `${session("panel")}[data-maximized]`), 0)
+    },
+  },
+])
+
+export const mobile = quiet([
+  {
+    name: "the details open as a popover and close again",
+    run: async (view) => {
+      const toggle = slot("storage", "agent-session-details-toggle")
+      const card = slot("storage", "agent-session-details")
+      assert.equal(await view.getAttribute(card, "popover"), "auto")
+      assert.equal(await view.getAttribute(toggle, "aria-pressed"), "false")
+      assert.equal(await count(view, slot("storage", "example-storage-value")), 0)
+      await view.click(toggle)
+      await view.waitForSelector(`${card}:popover-open`)
+      await view.waitForSelector(`${slot("storage", "example-storage-value")}:visible`)
+      assert.equal(await view.getAttribute(toggle, "aria-pressed"), "true")
+      assert.equal(await view.getAttribute(session("storage"), "data-details"), "popover")
+      await view.keyboard.press("Escape")
+      await view.waitForSelector(slot("storage", "example-storage-value"), { state: "detached" })
+      assert.equal(await view.getAttribute(toggle, "aria-pressed"), "false")
+      assert.equal(await count(view, `${card}:popover-open`), 0)
+      assert.equal(await view.getAttribute(session("storage"), "data-details"), null)
+    },
+  },
+  {
+    name: "a second press on the details button closes the popover",
+    run: async (view) => {
+      const toggle = slot("storage", "agent-session-details-toggle")
+      await view.click(toggle)
+      await view.waitForSelector(`${slot("storage", "agent-session-details")}:popover-open`)
+      await view.click(toggle)
+      await view.waitForSelector(slot("storage", "example-storage-value"), { state: "detached" })
+      assert.equal(await view.getAttribute(toggle, "aria-pressed"), "false")
     },
   },
 ])

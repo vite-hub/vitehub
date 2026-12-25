@@ -47,10 +47,21 @@ const detailed: AgentSessionItem[] = [
   },
 ];
 
+const detailCalls = ((globalThis as { detailCalls?: string[] }).detailCalls ??= []);
+function custom(entry: { id: string }) {
+  detailCalls.push(entry.id);
+  return entry.id === "e1";
+}
+
 export function AgentSessionStatesExample() {
   const [turn, setTurn] = useState(0);
   const [mounted, setMounted] = useState(0);
   const [changes, setChanges] = useState(0);
+  const [storage, setStorage] = useState("agent-session-states-a");
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [refusing, setRefusing] = useState(false);
+  const [asked, setAsked] = useState(0);
   return (
     <div data-slot="example-agent-session-states">
       <div data-slot="example-live">
@@ -67,6 +78,42 @@ export function AgentSessionStatesExample() {
         <p data-slot="example-panel-log">{`Panel changes ${changes}`}</p>
         <div style={frame}>
           <AgentSession key={mounted} title="Panel session" surfaces={surfaces} storageKey="agent-session-states-panel" onPanelOpenChange={() => setChanges(count => count + 1)} renderSurface={({ surface }) => <p data-slot="example-surface">{surface.label}</p>}>
+            <AgentSessionTimeline items={hello} />
+          </AgentSession>
+        </div>
+      </div>
+      <div data-slot="example-storage">
+        <button type="button" data-slot="example-switch" onClick={() => setStorage("agent-session-states-b")}>Switch</button>
+        <p data-slot="example-storage-log">{`Key ${storage.slice(-1)}`}</p>
+        <div style={frame}>
+          <AgentSession
+            title="Storage session"
+            storageKey={storage}
+            defaultDetailsClosed
+            details={(
+              <AgentSessionDetailsSection title="Storage details">
+                <AgentSessionDetailsRow label="Key" value={<em data-slot="example-storage-value">{storage}</em>} />
+              </AgentSessionDetailsSection>
+            )}
+          >
+            <AgentSessionTimeline items={hello} />
+          </AgentSession>
+        </div>
+      </div>
+      <div data-slot="example-controlled">
+        <button type="button" data-slot="example-refuse" onClick={() => setRefusing(!refusing)}>{refusing ? "Accept changes" : "Refuse changes"}</button>
+        <button type="button" data-slot="example-pick" onClick={() => { setOpen(true); setPicked("changes"); }}>Pick changes</button>
+        <p data-slot="example-controlled-log">{`${open ? "Panel open" : "Panel closed"}, surface ${picked ?? "none"}, asked ${asked}`}</p>
+        <div style={frame}>
+          <AgentSession
+            title="Controlled session"
+            surfaces={surfaces}
+            panelOpen={open}
+            surface={picked}
+            onPanelOpenChange={(next) => { setAsked(count => count + 1); if (!refusing) setOpen(next); }}
+            onSurfaceChange={(next) => { setAsked(count => count + 1); if (!refusing) setPicked(next); }}
+            renderSurface={({ surface }) => <p data-slot="example-surface">{surface.label}</p>}
+          >
             <AgentSessionTimeline items={hello} />
           </AgentSession>
         </div>
@@ -99,7 +146,7 @@ export function AgentSessionStatesExample() {
       </div>
       <div data-slot="example-detail" style={frame}>
         <AgentSession title="Detail session" defaultDetailsClosed>
-          <AgentSessionTimeline items={detailed} work-detail={({ entry }) => (entry.id === "e1" ? <p data-slot="example-entry-detail">{`Custom ${entry.detail}`}</p> : <>{""}</>)} />
+          <AgentSessionTimeline items={detailed} work-detail={({ entry }) => (custom(entry) ? <p data-slot="example-entry-detail">{`Custom ${entry.detail}`}</p> : null)} />
         </AgentSession>
       </div>
       <div data-slot="example-body" style={frame}>
