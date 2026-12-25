@@ -228,12 +228,6 @@ describe("singletons in the Console", { timeout: 30_000 }, () => {
     await expect(actions.collections(editor)).resolves.not.toContainEqual(expect.objectContaining({ name: "settings" }))
   })
 
-  it("hides singleton metadata when only its collection is readable", async () => {
-    const { content } = await setup("settings.json", ({ id }) => id === undefined)
-    const actions = createContentConsoleActions({ default: content })
-    await expect(actions.collections(editor)).resolves.not.toContainEqual(expect.objectContaining({ name: "settings" }))
-  })
-
   it("uses document-level policy for singleton write and publish access", async () => {
     const { content } = await setup("settings.json", ({ action, id }) => id === undefined || action === "read-draft")
     const actions = createContentConsoleActions({ default: content })

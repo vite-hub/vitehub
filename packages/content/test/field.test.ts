@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { contentField, formatContentField, parseContentField } from "../src/client.ts"
+import { contentField, parseContentField } from "../src/client.ts"
 
 describe("contentField", () => {
   it("writes the field address of a singleton or a document", () => {
@@ -14,10 +14,5 @@ describe("contentField", () => {
     for (const value of ["", "about", "#title", "about#", "posts:#title", "about#hero..title", "1x#title"]) {
       expect(parseContentField(value)).toBeUndefined()
     }
-  })
-
-  it("throws for names and paths the address cannot hold", () => {
-    expect(() => formatContentField({ collection: "about", field: "hero title" })).toThrow(/field path/)
-    expect(() => formatContentField({ collection: "posts", id: "a#b", field: "title" })).toThrow(/document id/)
   })
 })

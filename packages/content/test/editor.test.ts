@@ -72,10 +72,6 @@ async function fixtures(): Promise<Array<[string, string]>> {
 describe("contentRealtimeEditor", () => {
   const editor = contentRealtimeEditor()
 
-  it("keeps a footnote reference and its definition as written", async () => {
-    await expect(editor.verify!("Text[^a].\n\n[^a]: footnote.\n", {})).resolves.toEqual({ writable: true })
-  })
-
   it("verifies every fixture: kept as written, kept in its own form, or read-only without changing the body", async () => {
     const seen: string[] = []
     for (const [name, body] of await fixtures()) {

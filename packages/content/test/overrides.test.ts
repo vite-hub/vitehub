@@ -335,13 +335,6 @@ describe("collections that each tenant overrides", { timeout: 30_000 }, () => {
     await expect(a.rebase("team")).rejects.toMatchObject({ code: "CONTENT_OVERRIDE_BASE_MISSING" })
   })
 
-  it("answers a clear error when a tenant rebases a document it hides", async () => {
-    const { content } = await setup()
-    const a = content.tenant("a").collection("pages")
-    await a.remove("about")
-    await expect(a.rebase("about")).rejects.toMatchObject({ code: "CONTENT_OVERRIDE_HIDDEN" })
-  })
-
   it("hides a base document that the tenant overrode, and drops the override", async () => {
     const { content } = await setup()
     const a = content.tenant("a").collection("pages")

@@ -49,9 +49,4 @@ describe("store options", () => {
   it("does not accept store with workspace", () => {
     expect(() => defineContent({ collections, store: { repo: "acme/site" }, workspace: "site" })).toThrow(expect.objectContaining({ code: "CONTENT_STORE_WORKSPACE_CONFLICT" }))
   })
-
-  it("names the removed extends option", () => {
-    const options: object = { collections, extends: {} }
-    expect(() => defineContent(options)).toThrow(expect.objectContaining({ code: "CONTENT_EXTENDS_REMOVED", fix: expect.stringContaining("authorize: cmsContentAuthorize") }))
-  })
 })

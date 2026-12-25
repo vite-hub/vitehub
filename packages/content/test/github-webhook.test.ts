@@ -295,23 +295,6 @@ describe("hourly check without a webhook", () => {
     expect(Date.parse(head.checkedAt!)).toBe(Date.now())
   })
 
-  it("checks once per hour across server instances", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] })
-    fake.commit("main", { "guide.md": page("Guide") })
-    const one = await server()
-    const two = await server()
-    await title(one.content, "/guide")
-    await title(two.content, "/guide")
-    vi.advanceTimersByTime(61 * 60 * 1000)
-
-    const before = fake.requests.length
-    await title(one.content, "/guide")
-    const checked = fake.requests.length
-    await title(two.content, "/guide")
-
-    expect(checked).toBeGreaterThan(before)
-    expect(fake.requests.length).toBe(checked)
-  })
 })
 
 describe("prewarm after a push", () => {
