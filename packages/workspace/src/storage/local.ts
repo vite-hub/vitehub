@@ -1292,6 +1292,7 @@ class LocalWorkspaceStore implements WorkspaceStore {
   async #globListPrefix(from: string, to: string): Promise<string | undefined> {
     if (to === from) return from
     await this.#assertPathComponents(from)
+    if (this.#ignoreGit && isExcludedWorkspacePath(to, await gitIgnoredWorkspacePaths(this.root))) return undefined
     let current = resolveInside(this.root, from)
     for (const name of to.slice(from ? from.length + 1 : 0).split("/")) {
       const dirents = await readdir(current, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {

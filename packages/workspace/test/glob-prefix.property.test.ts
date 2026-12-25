@@ -87,8 +87,8 @@ function stubVercelBlob(lists: string[] = []): string[] {
   return lists
 }
 
-async function seededLocalStoreWithLinksAndIgnoredFolders(options: { ignore?: "git", locks?: "process" } = {}) {
-  const root = await tempDir("vitehub-glob-prefix-")
+async function seededLocalStoreWithLinksAndIgnoredFolders(options: { ignore?: "git", locks?: "process" } = {}, directory?: string) {
+  const root = directory ?? await tempDir("vitehub-glob-prefix-")
   const store = createLocalWorkspaceStore(root, options)
   for (const path of files) await store.writeFile(path, { path, content: path })
   await symlink(join(root, "src/d1"), join(root, "src/link"))
@@ -158,6 +158,13 @@ describe("Workspace glob walks only the folder its patterns name", () => {
     expect((await store.glob("**/*.ts")).map(entry => entry.path)).not.toContain("src/nested/tmp/x.ts")
     expect(await store.glob("src/nested/tmp/*.ts")).toEqual([])
     expect(await store.glob("tmp/*.ts", { cwd: "src/nested" })).toEqual([])
+  })
+
+  it("does not read Git metadata inside an ignored folder", async () => {
+    const root = await tempDir("vitehub-glob-ignored-")
+    const store = await seededLocalStoreWithLinksAndIgnoredFolders({ ignore: "git" }, root)
+    await writeFile(join(root, "src/out/.git"), "invalid")
+    expect(await store.glob("src/out/*.ts")).toEqual([])
   })
 
   it("lists one folder for a pattern that names it", async () => {
