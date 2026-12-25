@@ -5,6 +5,7 @@ import { decodePlaygroundLink, zipFiles } from "../src/playground.ts"
 
 it.each([
   uiErrorDiagnostics.UI_CLIPBOARD_UNAVAILABLE(),
+  uiErrorDiagnostics.UI_MARKDOWN_UPLOAD_MISSING(),
   uiErrorDiagnostics.UI_MARKDOWN_UPLOAD_URL_MISSING({ route: "/api/upload", file: "photo.png" }),
   uiErrorDiagnostics.UI_ZIP_PATH_UNSAFE(),
 ])("gives $code a fix and its own docs page", (error) => {

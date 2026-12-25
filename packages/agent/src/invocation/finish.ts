@@ -4,6 +4,7 @@
  * A result that holds a stream finishes only after the caller reads the stream to its end.
  * This module does not prepare or run an Invocation. `index.ts` does.
  */
+import { filteredStreamText, hasNonAssistantContent } from "../internal/output-content.ts"
 import { isRuntimeRecord, isRuntimeObject } from "../internal/runtime-type.ts"
 import type {
   AgentRuntimeConfig,
@@ -75,6 +76,13 @@ function agentStructuredResult(result: unknown, text: string | undefined): unkno
   if (text !== undefined || result === undefined) return undefined
   if (Array.isArray(result)) return result
   if (!isRuntimeRecord(result)) return undefined
+  const seen = new Set<object>()
+  let source: unknown = result
+  while (isRuntimeRecord(source) && !seen.has(source)) {
+    seen.add(source)
+    if (hasNonAssistantContent(source) || source[filteredStreamText]) return
+    source = Object.getOwnPropertyDescriptor(source, "raw")?.value
+  }
   const prototype: unknown = Object.getPrototypeOf(result)
   return prototype === Object.prototype || prototype === null ? result : undefined
 }
@@ -710,7 +718,7 @@ export async function materializeAgentStructuredOutput(
       if (output && rejectedText !== undefined && streamError?.name === "AI_NoObjectGeneratedError") await validateAgentOutput(output, rejectedText)
       throw streamError ?? agentDiagnostics.AGENT_R0438({ message: event.error })
     }
-    if (event.type === "text-delta") text += event.text
+    if (event.type === "text-delta" && (event.role ?? "assistant") === "assistant") text += event.text
     if (event.type === "usage") usageRecord = event.usageRecord
   }
   return resultWithUsageRecord(text, usageRecord)
