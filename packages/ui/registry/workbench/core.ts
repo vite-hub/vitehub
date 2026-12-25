@@ -832,6 +832,7 @@ export function createWorkbench<Icon = unknown>(host: WorkbenchHost<Icon>) {
       if (now.active && known(now.active) && !state.tabs.includes(now.active)) set({ tabs: [...state.tabs, now.active] });
       if (props.floatable && stored.windows) set({ windows: stored.windows });
       settle();
+      syncSurface();
       tracked = trackedValues();
     });
     placeSurfaces();
