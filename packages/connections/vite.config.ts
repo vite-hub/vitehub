@@ -14,6 +14,7 @@ export default defineConfig({
       "src/index.ts",
       "src/agent.ts",
       "src/aws.ts",
+      "src/azure.ts",
       "src/bluesky.ts",
       "src/google.ts",
       "src/google-cloud.ts",

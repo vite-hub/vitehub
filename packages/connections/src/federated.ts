@@ -4,8 +4,9 @@
  * Invariants:
  * - `connect()` runs once per attempt, before the request starts. A missing binding, a missing token, or a failed
  *   exchange therefore never marks a write as sent.
- * - On Cloudflare the binding is read from the env of the current request and signs outside the Worker.
- * - On Vercel one provider object keeps one short-lived credential, and callers share its renewal.
+ * - On Cloudflare the binding is read from the env of the current request. A `federated_credentials` binding signs
+ *   outside the Worker. An `oidc_tokens` binding gives the Worker an identity token to exchange.
+ * - After an exchange one provider object keeps one short-lived credential. Callers share its renewal, except on Cloudflare.
  * - Nothing falls back to a stored key. An error never holds a token, a key, or a response body.
  */
 import { readEnv } from "@vite-hub/internal/env"
@@ -24,6 +25,17 @@ type FederatedHost = Pick<ConnectionFederatedProvider, "connect" | "identity" | 
 
 interface FederatedCredentialBinding {
   fetch: (request: Request) => Promise<Response>
+}
+
+interface OidcTokenBinding {
+  getToken: () => Promise<string>
+}
+
+function requestBinding<T>(binding: string): T {
+  // SAFETY: Wrangler gives each binding type its shape, and the caller names the type.
+  const value = ownValue(getActiveCloudflareEnv(), binding) as T | undefined
+  if (!value) throw connectionsErrorDiagnostics.CONNECTIONS_FEDERATED_BINDING_MISSING({ binding })
+  return value
 }
 
 export interface FederatedProviderOptions<TApis extends object> {
@@ -69,9 +81,7 @@ export function workerBinding(binding: string, trust: string): FederatedHost {
     identity: `Worker binding ${binding}`,
     revokeAt: `Remove \`${binding}\` from \`federated_credentials\` in the Wrangler config and deploy, or remove the Worker from ${trust}.`,
     connect: async () => {
-      // SAFETY: Wrangler gives a `federated_credentials` binding this shape.
-      const credentials = ownValue(getActiveCloudflareEnv(), binding) as FederatedCredentialBinding | undefined
-      if (!credentials) throw connectionsErrorDiagnostics.CONNECTIONS_FEDERATED_BINDING_MISSING({ binding })
+      const credentials = requestBinding<FederatedCredentialBinding>(binding)
       return async (url, init) => await credentials.fetch(new Request(url, init))
     },
   }
@@ -86,5 +96,25 @@ export function exchangeOptions(request: typeof fetch): OidcExchangeOptions {
       if (!token) throw connectionsErrorDiagnostics.CONNECTIONS_OIDC_TOKEN_MISSING()
       return token
     },
+  }
+}
+
+/** Exchange options that read the identity token from a Cloudflare `oidc_tokens` binding. */
+export function workerExchangeOptions(request: typeof fetch, binding: string): OidcExchangeOptions {
+  const options = exchangeOptions(request)
+  return {
+    ...options,
+    shareExchange: false,
+    token: async () => await requestBinding<OidcTokenBinding>(binding).getToken().catch(() => {
+      throw options.fail(`Cloudflare issued no OIDC token for \`${binding}\`.`)
+    }),
+  }
+}
+
+export function sendWithBearer(request: typeof fetch, accessToken: string): Awaited<ReturnType<ConnectionFederatedProvider["connect"]>> {
+  return async (url, init) => {
+    const headers = new Headers(init.headers)
+    headers.set("authorization", `Bearer ${accessToken}`)
+    return await request(url, { ...init, headers })
   }
 }

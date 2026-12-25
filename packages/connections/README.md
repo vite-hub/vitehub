@@ -246,7 +246,7 @@ A `400 invalid_token` from Google's revocation endpoint counts as confirmed revo
 
 After confirmed provider revocation, local recovery reads the current token revision. A persisted revoked marker restores `revoked` state. If the original token remains, recovery marks it `reauth_required` and retains its mutation fence. A newer replacement token is not changed.
 
-## AWS and Google Cloud without a stored key
+## AWS, Azure, and Google Cloud without a stored key
 
 `aws()` from `@vite-hub/connections/aws` and `googleCloud()` from `@vite-hub/connections/google-cloud` call provider APIs as an identity of the host. ViteHub stores no credential for them.
 
@@ -261,6 +261,8 @@ export default defineConnection({
 ```
 
 On Cloudflare, `binding` names a `federated_credentials` binding that you add to the Wrangler config. On Vercel, pass `region` and `roleArn` to `aws()`, or `workloadIdentityProvider` and an optional `serviceAccount` to `googleCloud()`, and ViteHub exchanges the OIDC token of the Function. Inspection shows the Connection as connected. `connect`, `set-key`, and `revoke` fail with `CONNECTIONS_INVALID_REQUEST`, and the message names where to remove the access. Read [AWS and Google Cloud](https://vitehub.dev/docs/connections/aws-google-cloud).
+
+`azure({ origins, tenantId, clientId, scope })` from `@vite-hub/connections/azure` calls an Azure API as a Microsoft Entra app registration in the same way. On Cloudflare, add `binding`, the name of an `oidc_tokens` binding. Read [Azure](https://vitehub.dev/docs/connections/azure).
 
 ## Bluesky app passwords
 
