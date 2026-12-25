@@ -73,6 +73,24 @@ it("installs on the host with a frozen lockfile and no host secrets or lifecycle
   expect(await readFile(join(root, ".git", "args.txt"), "utf8")).toBe("pnpm@10.34.6\ninstall\n--frozen-lockfile\n--ignore-scripts\n--ignore-pnpmfile\n--config.manage-package-manager-versions=false\n");
   expect(JSON.parse(await readFile(join(root, ".git", "vitehub-install.json"), "utf8"))).toMatchObject({ status: "installed", scripts: false });
 });
+it("installs from a store outside the workspace and copies files out of it", async () => {
+  const root = await fixture();
+  const store = join(root, "..", "shared-store");
+  await installGitHubPullRequestWorkspace(root, undefined, undefined, { store });
+  expect((await readFile(join(root, ".git", "args.txt"), "utf8")).split("\n")).toEqual([
+    "pnpm@10.34.6", "install", "--frozen-lockfile", "--ignore-scripts", "--ignore-pnpmfile", "--config.manage-package-manager-versions=false", `--store-dir=${store}`, "--package-import-method=copy", "",
+  ]);
+});
+it("reuses the cached pnpm version in a fresh workspace with a separate home", async () => {
+  const first = await fixture();
+  const store = await mkdtemp(join(tmpdir(), "vitehub-store-"));
+  roots.push(store);
+  await writeFile(join(first, "bin", "corepack"), '#!/bin/sh\nset -eu\nmkdir -p "$COREPACK_HOME" node_modules\nprintf "%s" "$HOME" > "$COREPACK_HOME/$1"\n');
+  await installGitHubPullRequestWorkspace(first, undefined, undefined, { store });
+  const second = await fixture();
+  await writeFile(join(second, "bin", "corepack"), '#!/bin/sh\nset -eu\ntest -f "$COREPACK_HOME/$1"\ntest "$(cat "$COREPACK_HOME/$1")" != "$HOME"\nmkdir node_modules\n');
+  await installGitHubPullRequestWorkspace(second, undefined, undefined, { store });
+});
 it("publishes cached runner output only through the validated snapshot", async () => {
   const root = await fixture();
   await installGitHubPullRequestWorkspace(root, undefined, async input => {
