@@ -1,7 +1,6 @@
 import type { Editor } from "@tiptap/core";
 // doctor-disable-next-line vitehub/prefer-vite-hub-imports -- vite-hub depends on @vite-hub/ui, so this package imports the owner path.
 import { uploadFiles } from "@vite-hub/blob/client";
-import { invariant } from "@vite-hub/internal/invariant";
 import { chooseFiles, uploadKey, uploadPlugin, type UploadOptions } from "comark-ui/editor";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { createEditorHandlers, type EditorHandlers } from "./handlers.ts";
@@ -92,7 +91,7 @@ export function createUploads(source: () => MarkdownUploadSource): { options: ()
   const options: UploadOptions = {
     upload: (file, progress) => {
       const current = sender();
-      invariant(current, "the upload plugin is registered only while an upload is set");
+      if (!current) throw uiErrorDiagnostics.UI_MARKDOWN_UPLOAD_MISSING();
       return current(file, progress);
     },
     accept: file => (source().accept ?? acceptMedia)(file),
