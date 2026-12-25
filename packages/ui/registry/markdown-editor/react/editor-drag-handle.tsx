@@ -1,0 +1,33 @@
+"use client";
+
+import { DragHandle } from "@tiptap/extension-drag-handle-react";
+import type { Editor } from "@tiptap/react";
+import { dragHandleClass, dragHandlePosition, followPlace, selectBlock } from "@vite-hub/ui/editor/core";
+import { GripVertical } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { Button } from "../../button/react/index.ts";
+
+export function EditorDragHandle({ editor }: { editor: Editor }) {
+  const current = useRef<number>(undefined);
+
+  useEffect(() => {
+    const root = editor.view.dom.parentElement?.querySelector<HTMLElement>('[data-part="editor-drag-handle-button"]')?.parentElement;
+    if (!root) return;
+    root.setAttribute("data-slot", "editor-drag-handle");
+    return followPlace(root);
+  }, [editor]);
+
+  return (
+    <DragHandle editor={editor} className="vh-editor-drag-handle" computePositionConfig={dragHandlePosition} onNodeChange={({ pos }) => { current.current = pos; }}>
+      <Button
+        aria-label="Drag to move, or press to select the block"
+        data-part="editor-drag-handle-button"
+        size="sm"
+        variant="ghost"
+        className={dragHandleClass(undefined)}
+        icon={<GripVertical aria-hidden="true" data-slot="icon" width="1em" height="1em" />}
+        onClick={() => selectBlock(editor, current.current)}
+      />
+    </DragHandle>
+  );
+}

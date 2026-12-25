@@ -5,6 +5,7 @@
     "paths": {
       "@vite-hub/ui/diffs": ["./.generated/motion-types/src/diffs-core.d.ts"],
       "@vite-hub/ui/diffs/core": ["./.generated/motion-types/src/diffs-core.d.ts"],
+      "@vite-hub/ui/editor/core": ["./.generated/motion-types/src/editor-core.d.ts"],
       "@vite-hub/ui/file-tree": ["./.generated/motion-types/src/file-tree-core.d.ts"],
       "@vite-hub/ui/file-tree/core": ["./.generated/motion-types/src/file-tree-core.d.ts"],
       "@vite-hub/ui/highlight/core": ["./.generated/motion-types/src/highlight-core.d.ts"],

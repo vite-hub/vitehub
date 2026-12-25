@@ -11,6 +11,7 @@ export const entrySources: Readonly<Record<string, string>> = {
   "./diffs/core": "src/diffs-core.ts",
   "./editor-preview": "src/editor-preview.ts",
   "./editor": "src/editor.ts",
+  "./editor/core": "src/editor-core.ts",
   "./file-tree": "src/file-tree.ts",
   "./file-tree/core": "src/file-tree-core.ts",
   "./headless": "src/headless.ts",

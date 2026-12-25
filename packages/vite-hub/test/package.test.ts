@@ -148,6 +148,7 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/ui/highlight",
   "@vite-hub/ui/highlight/core",
   "@vite-hub/ui/editor",
+  "@vite-hub/ui/editor/core",
   "@vite-hub/ui/markdown",
   "@vite-hub/ui/markdown/core",
   "@vite-hub/ui/markdown/string-core",

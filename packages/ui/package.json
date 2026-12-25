@@ -62,6 +62,11 @@
       "import": "./dist/editor-preview.js",
       "default": "./dist/editor-preview.js"
     },
+    "./editor/core": {
+      "types": "./dist/editor/core.d.ts",
+      "import": "./dist/editor/core.js",
+      "default": "./dist/editor/core.js"
+    },
     "./file-tree": {
       "types": "./dist/file-tree.d.ts",
       "import": "./dist/file-tree.js",
