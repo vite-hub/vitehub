@@ -30,6 +30,9 @@ supportedArchitectures:
     - current
     - wasm32
 catalogMode: prefer
+# Every checkout links its dependencies to one shared store instead of building its own copy of the tree.
+# Set explicitly because pnpm turns this off in CI by default.
+enableGlobalVirtualStore: true
 linkWorkspacePackages: true
 preferWorkspacePackages: true
 
