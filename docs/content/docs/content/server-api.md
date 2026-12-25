@@ -109,9 +109,9 @@ export const getPost = defineCachedFunction(
 )
 ```
 
-`content.tags("posts", "a b")` returns `["content:posts", "content:posts:a%20b"]`. In a [tenant](#tenants), the tags carry it: `content.tenant("acme").tags("posts")` returns `["content@acme:posts"]`. In a collection with [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant), a tenant's tags end with the base tags, such as `["content@acme:pages", "content:pages"]`, so a base publish drops the cached pages of every tenant. With `tenants.resolve`, `content.tags()` inside a request does the same, and outside a request it throws `CONTENT_TENANT_REQUIRED`.
+`content.tags("posts", "a b")` returns `["content:posts", "content:posts:a%20b"]`. In a [tenant](#tenants), the tags carry it: `content.tenant("acme").tags("posts")` returns `["content@acme:posts"]`. In a collection with [`tenants: 'override'`](/docs/cms/configure#base-documents-in-every-tenant), a tenant's tags end with the base tags, such as `["content@acme:pages", "content:pages"]`, so a base publish drops the cached pages of every tenant. In a request, use `(await content.forRequest(request)).tags("posts")`.
 
-Tags drop entries but don't split them: requests with the same cache key share one result, whatever their tenant. A cached handler's default key includes the host, which is enough when each tenant has its own host. A `getKey` like the one above, or a tenant chosen by a header, needs the tenant in the key: ``getKey: (id: string) => `${content.tenants.current() ?? ""}:${id}` ``. For a page cached by a route rule, name that header in the rule: `cache: { varies: ["x-tenant"] }`.
+Tags drop entries but don't split them: requests with the same cache key share one result, whatever their tenant. A cached handler's default key includes the host, which is enough when each tenant has its own host. A `getKey` like the one above, or a tenant chosen by a header, needs the tenant in the key: ``getKey: (tenant: string, id: string) => `${tenant}:${id}` ``. For a page cached by a route rule, name that header in the rule: `cache: { varies: ["x-tenant"] }`.
 
 ### Types
 
@@ -483,11 +483,13 @@ export async function tenantPosts(site: string) {
 }
 ```
 
-`content.tenant(id)` returns the collections runtime of one tenant: `collection()`, `publish()`, `schedule()`, `revisions()`, `sessions`, `can()`, and the other methods of this section. It has no Sources or SEO routes. `content.base` is the runtime without a tenant. The methods on `content` use it, or, with `tenants.resolve`, the tenant of the current request. `tenant` is the id, or `null` on `content.base`. Without `tenants` in `defineContent()`, `content.tenant(id)` and the `tenant` input of an operation throw `CONTENT_TENANTS_UNDEFINED`.
+`content.tenant(id)` returns the runtime of one tenant: `collection()`, `publish()`, `schedule()`, `revisions()`, `sessions`, `can()`, and the other methods of this section, and the reads `get()`, `list()`, `query()`, `search()`, `searchSections()`, `navigation()`, `manifest()`, `stat()`, `from()`, `getSource()`, `instances`, `cache`, `sitemap()`, `rss()`, `llms()`, `markdown()`, `hasMarkdown()`, `pages()`, `page()`, `history()`, `check()`, and `tags()`. `content.base` is the same runtime for the content without a tenant. `tenant` is the id, or `null` on `content.base`.
+
+`await content.forRequest(request)` returns the runtime of the tenant that `tenants.resolve` gives `request`: `content.tenant(id)`, or `content.base` for `null`. It calls `resolve` once per request. Inside a request that ViteHub serves, it returns the tenant of that request. Without `resolve`, it throws `CONTENT_TENANT_REQUIRED`. See [The tenant of a request](/docs/cms/tenants#the-tenant-of-a-request).
+
+With `tenants`, `content` itself has none of these methods: a call such as `content.list()` is a type error and throws `CONTENT_TENANT_REQUIRED`. Without `tenants`, `content` has all of them, and `content.base` is the same content. Without `tenants`, passing a tenant id to `content.tenant(id)` or an operation throws `CONTENT_TENANTS_UNDEFINED`.
 
 `content.tenants.list()` returns the ids of the tenants that have a save, sorted. `content.tenants.remove(id)` deletes a tenant and its history. A removed id cannot be used again: a later save in it throws `WORKSPACE_NOT_FOUND`. A bad id throws `CONTENT_TENANT_ID_INVALID`. See [Tenants](/docs/cms/tenants) for the setup.
-
-`content.tenants.run(request, callback)` runs `callback` in the tenant that `tenants.resolve` gives `request`, for code that ViteHub does not serve, such as a test or a custom server. ViteHub already runs each request of the app this way. Without `resolve`, it only runs `callback`. `content.tenants.current()` returns the tenant of the current request, `null` for the base content, or `undefined` outside a request.
 
 `content.publishDue()` of an app with `tenants` publishes the due schedules of the base content and of every tenant that has one, so it also works outside a request. See [Scheduled publishing](/docs/content/scheduling).
 

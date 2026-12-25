@@ -10,6 +10,7 @@ import { z } from "zod"
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { documents } from "../src/collections.ts"
 import { defineContent, defineContentChangesHandler, defineContentLlmsHandler, defineContentRobotsHandler, defineContentSitemapHandler, registerContentKV } from "../src/index.ts"
+import { contentTenantRequests } from "../src/tenant-request.ts"
 import { historyWorkspace } from "./history-workspace.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
@@ -66,10 +67,11 @@ async function setup(seo?: { sitemap: true, robots: true, llms: true }) {
 describe("github() refs in the tenant of a request", { timeout: 30_000 }, () => {
   it("reads the collections of the request's tenant inside a preview route", async () => {
     const content = await setup()
-    const titles = (tenant: string | null) => content.tenants.run(at(tenant, "/tree/main/-/guide"), async () => {
-      const response = await content.sources.route(at(tenant, "/tree/main/-/guide"), async () => {
-        const posts = content.instances.find(instance => instance.name === "posts")!
-        return Response.json({ list: (await content.list("posts")).map(file => file.data.title), instances: (await posts.list()).map(file => file.data.title) })
+    const titles = (tenant: string | null) => contentTenantRequests(content).run(at(tenant, "/tree/main/-/guide"), async () => {
+      const response = await content.sources.route(at(tenant, "/tree/main/-/guide"), async (request) => {
+        const site = await content.forRequest(request)
+        const posts = site.instances.find(instance => instance.name === "posts")!
+        return Response.json({ list: (await site.list("posts")).map(file => file.data.title), instances: (await posts.list()).map(file => file.data.title) })
       })
       return await response.json()
     })
@@ -83,7 +85,7 @@ describe("github() refs in the tenant of a request", { timeout: 30_000 }, () => 
     const content = await setup()
     await expect(content.sources.sign("main", "docs")).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
     await expect(content.sources.route(at("a", "/tree/main/-/guide"), () => new Response("ok"))).rejects.toMatchObject({ code: "CONTENT_TENANT_REQUIRED" })
-    const { token } = await content.tenants.run(at("a", "/"), () => content.sources.sign("main", "docs"))
+    const { token } = await contentTenantRequests(content).run(at("a", "/"), () => content.sources.sign("main", "docs"))
     expect(token).toMatch(/^r1\./)
   })
 })

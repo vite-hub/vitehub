@@ -1,9 +1,9 @@
 import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir, webPushPluginOptions, withWebPush } from "./storage-config.ts"
 import { applyCacheStorage, resolveCacheStorage, type CacheOptions } from "./cache-storage.ts"
-import { existsSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { invariant } from "@vite-hub/internal/invariant"
-import { basename, dirname, join, relative, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import frameworkPackageManifest from "../package.json" with { type: "json" }
@@ -39,13 +39,14 @@ import { assertQueueDriverHost, assertViteHubOptions, queueConfigObject } from "
 import { withPrintedDiagnostics } from "./hook-errors.ts"
 import { disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { generatedModules } from "./internal/generated-modules.ts"
-import { readLinkedProject } from "./internal/linked-project.ts"
+import { resolveCloudflareNames, resolveDeploymentIdentity, type DeploymentIdentity } from "./internal/deployment-identity.ts"
 import { agentChannelEnvPlugin } from "./agent-channel-env.ts"
 import { agentInvocationsVitePlugin } from "./agent-invocations-vite.ts"
 import { agentTurnQueueOffVitePlugin } from "./agent-turn-queue-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
 import { nuxtLayersPlugin } from "./internal/nuxt-layers.ts"
 import { vitestInlinePlugin } from "./vitest-inline.ts"
+import { installCloudflareLayout } from "./cloudflare-layout.ts"
 import { cloudflareNodeDevPlugin } from "./cloudflare-node-dev.ts"
 import { miniflareDevEnvPlugin } from "./miniflare-dev-env.ts"
 import { forgeBuildCheckPlugin } from "./internal/forge-build-check.ts"
@@ -209,6 +210,8 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/kv": true,
   "@vite-hub/markdown-template": true,
   "@vite-hub/mcp": true,
+  "@vite-hub/payments": true,
+  "@vite-hub/quotas": true,
   "@vite-hub/presets": true,
   "@vite-hub/web-push": true,
   "@vite-hub/queue": true,
@@ -216,6 +219,7 @@ const generatedOwnerPackageAccess = {
   "@vite-hub/realtime": true,
   "@vite-hub/runtime": true,
   "@vite-hub/schedule": true,
+  "@vite-hub/search": true,
   "@vite-hub/shell": true,
   "@vite-hub/source": true,
   "@vite-hub/sync": true,
@@ -604,7 +608,7 @@ export interface ViteHubOptions {
   /**
    * Page views and the events that `analytics.track()` and `track()` of `vite-hub/analytics/client` record. `true` keeps
    * them in the default Database and enables `database` when it is unset. `{ driver: "kv" }` keeps them in KV, and
-   * `{ driver: "posthog" }` sends them to PostHog.
+   * `{ driver: "posthog" }`, `"cloudflare"`, `"plausible"`, and `"umami"` send them to that platform.
    */
   analytics?: boolean | AnalyticsOptions
   /** `false` turns Auth off. `server/auth.ts` turns it on, and `defineAuth()` in that file holds every Auth option. */
@@ -801,73 +805,9 @@ export function resolveSandboxTaskDriver(sandboxTask: ViteHubSandboxOptions["tas
   return plan.services.sandbox.supported ? plan.services.sandbox.driver : undefined
 }
 
-type DeploymentIdentitySource = "WRANGLER_CI_OVERRIDE_NAME" | "package.json" | "root" | "vitehub.name"
-
-interface DeploymentIdentity {
-  name: string
-  source: DeploymentIdentitySource
-}
-
-function normalizeDeploymentName(value: string | undefined): string | undefined {
-  return value
-    ?.trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "") || undefined
-}
-
 function cloudflareR2BucketName(name: string): string {
   const scoped = cloudflareResourceScope(name)
   return scoped.length >= 3 ? scoped : `${scoped || "app"}-blob`
-}
-
-function packageName(root?: string): string | undefined {
-  let directory = resolve(process.cwd(), root || ".")
-  while (true) {
-    const manifestPath = join(directory, "package.json")
-    if (existsSync(manifestPath)) {
-      const name = JSON.parse(readFileSync(manifestPath, "utf8")).name
-      if (typeof name === "string" && name.trim()) return name
-    }
-    const parent = dirname(directory)
-    if (parent === directory) return
-    directory = parent
-  }
-}
-
-export function resolveDeploymentIdentity(
-  root: string | undefined,
-  configuredName: string | undefined,
-  workersBuildsName?: string,
-): DeploymentIdentity {
-  const configured = normalizeDeploymentName(configuredName)
-  if (configuredName !== undefined && !configured) {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0076({ message: "[vitehub] vitehub name must contain at least one letter or number." })
-  }
-  const workersBuilds = normalizeDeploymentName(workersBuildsName)
-  if (workersBuildsName?.trim() && !workersBuilds) {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0077({ message: "[vitehub] WRANGLER_CI_OVERRIDE_NAME must contain at least one letter or number." })
-  }
-  if (configured && workersBuilds && configured !== workersBuilds) {
-    throw viteHubErrorDiagnostics.VITE_HUB_R0078({ message: `[vitehub] deployment identity ${JSON.stringify(configured)} conflicts with WRANGLER_CI_OVERRIDE_NAME=${JSON.stringify(workersBuildsName)}.` })
-  }
-  if (configured) return { name: configured, source: "vitehub.name" }
-  if (workersBuilds) return { name: workersBuilds, source: "WRANGLER_CI_OVERRIDE_NAME" }
-  const manifestName = normalizeDeploymentName(packageName(root))
-  if (manifestName) return { name: manifestName, source: "package.json" }
-  return {
-    name: normalizeDeploymentName(basename(resolve(process.cwd(), root || "."))) || "vitehub",
-    source: "root",
-  }
-}
-
-export function resolveCloudflareNames(identity: DeploymentIdentity, projectRoot: string, workersBuildsName: string | undefined): { worker: string | undefined, resourceScope: string } {
-  const worker = workersBuildsName?.trim()
-  if (worker) return { worker, resourceScope: identity.name }
-  const linked = readLinkedProject(projectRoot, "cloudflare")
-  if (!linked) return { worker: undefined, resourceScope: identity.name }
-  const linkedScope = linked.name === cloudflareResourceScope(identity.name) ? identity.name : linked.name
-  return { worker: linked.name, resourceScope: normalizeDeploymentName(linked.resourceScope ?? linkedScope) ?? identity.name }
 }
 
 function requiredCloudflareSecretNames(registry: EnvRuntimeRegistry): string[] {
@@ -941,15 +881,6 @@ function configureCloudflarePrerender(config: Record<string, unknown>): void {
   config.rollupConfig = rollupConfig
 }
 
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'\\''`)}'`
-}
-
-function outputRelativeArgument(outputDir: string, file: string): string {
-  const path = relative(outputDir, file).replaceAll("\\", "/")
-  return /^[\w./-]+$/.test(path) ? `./${path}` : `./${shellQuote(path)}`
-}
-
 type ResolvedBuildConfig = {
   alias: ViteAlias[]
   conditions: string[]
@@ -985,10 +916,10 @@ function deploymentNitroModule(
       hook: ((name: "compiled", callback: () => Promise<void>) => void)
         & ((name: "build:config", callback: (nitro: unknown, config: { rolldown?: BundlerConfig, rollup?: BundlerConfig }) => void) => void)
       beforeEach: (callback: (event: { name: string }) => void) => void
-      hookOnce: (name: "compiled", callback: () => Promise<void>) => () => void
+      hookOnce: (name: "compiled" | "build:before", callback: () => Promise<void> | void) => () => void
     }
     logger: { warn(message: string): void }
-    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, serverDir: string }, preset?: string, rolldownConfig?: { output?: object | object[] }, rollupConfig?: { output?: object | object[] }, rootDir: string }
+    options: NitroCompatibilityDateOptions & { cloudflare?: { deployConfig?: boolean, nodeCompat?: boolean, wrangler?: unknown }, commands: Record<string, unknown>, dev?: boolean, output: { dir: string, publicDir: string, serverDir: string }, preset?: string, rolldownConfig?: { output?: object | object[] }, rollupConfig?: { output?: object | object[] }, rootDir: string }
   }) => {
     if (hostFromNitroPreset(nitro.options.preset) !== plan.host) return
     let writeCompileCacheEntry: typeof import("./compile-cache.ts").writeCompileCacheEntry | undefined
@@ -1002,10 +933,7 @@ function deploymentNitroModule(
     if (plan.host === "cloudflare") {
       applyCloudflareCompatibilityDate(nitro.options)
       applyCloudflareNodeCompatOptOut(nitro.options.cloudflare ??= {}, nitro.options.rootDir)
-    }
-    if (plan.host === "cloudflare" && nitro.options.cloudflare?.deployConfig !== false && !isDeployCommandOwned()) {
-      const config = outputRelativeArgument(nitro.options.output.dir, join(nitro.options.output.serverDir, "wrangler.json"))
-      nitro.options.commands.deploy = `npx wrangler deploy --config ${config}${sandboxTaskRequested ? " --containers-rollout=gradual" : ""}`
+      installCloudflareLayout(nitro, { directory: plan.output.directory, ownsDeploy: isDeployCommandOwned, sandboxTask: sandboxTaskRequested })
     }
     let serverPackages: DenoServerPackages | undefined
     if (plan.output.packaging === "deno-node-modules") {
@@ -1189,6 +1117,9 @@ function deploymentPlugins(
           Reflect.set(config, VITEHUB_DEPLOYMENT_HOST, plan.host)
           for (const service of requestedServices) assertHostService(plan, service)
           if (building && plan.host === "node") assertNodeScheduleWake(options.schedule)
+          if (building && plan.host === "aws-lambda" && options.schedule) {
+            throw viteHubErrorDiagnostics.VITE_HUB_R0137({ message: "[vitehub] ViteHub cannot wake Schedules on AWS Lambda. Disable Schedule or use a host with a Schedule driver." })
+          }
           const workersBuildsName = plan.host === "cloudflare" ? process.env.WRANGLER_CI_OVERRIDE_NAME : undefined
           const identity = resolveDeploymentIdentity(
             typeof config.root === "string" ? config.root : undefined,
@@ -2096,6 +2027,28 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       rateLimit: "vite-hub/rate-limit",
     },
   }))
+  if (ownerModules.paymentsVite) plugins.push(ownerModules.paymentsVite.hubPayments({
+    database: Boolean(options.database),
+    imports: {
+      runtime: "vite-hub/payments/runtime",
+      operations: "vite-hub/payments/operations",
+      database: "vite-hub/payments/database",
+      databases: "@vite-hub/database/runtime/registry",
+    },
+  }))
+  if (ownerModules.quotasVite) plugins.push(ownerModules.quotasVite.hubQuotas({
+    database: Boolean(options.database),
+    imports: { runtime: "vite-hub/quotas/runtime", operations: "vite-hub/quotas/operations", database: "vite-hub/quotas/database", databases: "vite-hub/database", types: "vite-hub/quotas" },
+  }))
+  if (ownerModules.searchVite) plugins.push(ownerModules.searchVite.hubSearch({
+    database: Boolean(options.database),
+    imports: {
+      runtime: "vite-hub/search/runtime",
+      operations: "vite-hub/search/operations",
+      databases: "@vite-hub/database/runtime/registry",
+      types: "vite-hub/search",
+    },
+  }))
   if (ownerModules.syncVite) plugins.push(ownerModules.syncVite.hubSync({
     database: Boolean(options.database),
     auth: Boolean(options.auth),
@@ -2133,7 +2086,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       types: "vite-hub/webhooks",
     },
   }))
-  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.flagsVite || !ownerModules.formsVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
+  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.flagsVite || !ownerModules.formsVite || !ownerModules.paymentsVite || !ownerModules.quotasVite || !ownerModules.searchVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
   plugins.push(optionalOwnerImportsPlugin())
   plugins.push(viteHubTaskPlugin())
   if (options.cache) plugins.push(viteHubCachePlugin())

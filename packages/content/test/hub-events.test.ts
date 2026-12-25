@@ -23,14 +23,18 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function setup(tenants?: true) {
+async function contentOptions() {
   installHubEventEmitter({
     listens: () => true,
     emit: async (name, data) => { emitted.push({ name, data }) },
     stage: async () => ({ statements: [] }),
   })
   const workspace = await historyWorkspace(cleanup)
-  const content = defineContent({ workspace, ...(tenants ? { tenants } : {}), collections: { posts: documents({ path: "posts/**/*.md", fields: { title: v.string() } }) }, logger: false })
+  return { workspace, collections: { posts: documents({ path: "posts/**/*.md", fields: { title: v.string() } }) }, logger: false } as const
+}
+
+async function setup() {
+  const content = defineContent(await contentOptions())
   cleanup.push(() => content.dispose())
   return content
 }
@@ -72,7 +76,8 @@ it("emits content.publish once for each published document and nothing for a dra
 })
 
 it("names the tenant, collection, and id of each document a tenant publishes", async () => {
-  const content = await setup(true)
+  const content = defineContent({ ...await contentOptions(), tenants: true })
+  cleanup.push(() => content.dispose())
   await content.tenant("acme").collection("posts").save("nested/first", { data: { title: "In acme" }, body: "x\n" })
   await content.tenant("acme").publish()
   expect(emitted).toEqual([{ name: "content.publish", data: { path: "posts/nested/first.md", tenant: "acme", collection: "posts", id: "nested/first" } }])

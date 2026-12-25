@@ -4,10 +4,10 @@ import { stripVTControlCharacters } from "node:util"
 
 import { createCloudflareProvisionClient } from "@vite-hub/internal/provision"
 import { isPlaceholderCloudflareId, vitehubD1BindingsFile } from "@vite-hub/internal/build/cloudflare"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { dirname, join } from "pathe"
 
 import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
-import { shellQuote } from "../add.ts"
 import { setupFailure, setupExitCodes } from "../envelope.ts"
 import { commandRejected, commitMessage, findUrl, hostCli, hostCliFailed, hostListFailed, isoTime, isRecord, optionalString, parseCommitMessage, splitManifestCommand, untilInterrupted } from "./host.ts"
 
@@ -268,7 +268,7 @@ export async function cloudflareAdapter(context: DeployContext): Promise<DeployA
           const pending = await pendingD1Migrations(target)
           if (!pending.length) continue
           throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_MIGRATIONS_PENDING({
-            apply: `npx wrangler d1 migrations apply ${shellQuote(target.binding)} --remote --config ${shellQuote(command.config)}${environment ? ` --env ${shellQuote(environment)}` : ""}`,
+            apply: `npx wrangler d1 migrations apply ${shellArgument(target.binding)} --remote --config ${shellArgument(command.config)}${environment ? ` --env ${shellArgument(environment)}` : ""}`,
             binding: target.binding,
             migrations: pending.join(", "),
           }), setupExitCodes.error)

@@ -223,23 +223,41 @@ export function defineSandboxConformance(host: SandboxConformanceHost): void {
 
     it.runIf(host.capabilities.fetch)("sends a request to a port of the Sandbox", async () => {
       await within(async (sandbox) => {
-        const script = `require("node:http").createServer((request, response) => { if (request.url === "/redirect") return response.writeHead(302, { location: "/path" }).end(); let body = ""; request.on("data", chunk => { body += chunk }); request.on("end", () => response.end(request.method + " " + request.url + " " + body)) }).listen(${host.port}, "127.0.0.1")`
+        const local = host.name === "trusted-host"
+        const script = `const server = require("node:http").createServer((request, response) => { if (request.url === "/redirect") return response.writeHead(302, { location: "/path" }).end(); let body = ""; request.on("data", chunk => { body += chunk }); request.on("end", () => response.end(request.method + " " + request.url + " " + body)) }).listen(${local ? 0 : host.port}, "127.0.0.1", () => console.log(server.address().port))`
         const [spawnError, server] = await sandbox.spawn("node", ["-e", script])
         expect(spawnError).toBeUndefined()
+        if (!server) throw new Error("spawn() returned no server")
         try {
+          let port = host.port
+          if (local) {
+            const reader = server.stdout.getReader()
+            let line = ""
+            try {
+              while (!line.includes("\n")) {
+                const { done, value } = await reader.read()
+                if (done) throw new Error("The server stopped before it reported its port.")
+                line += new TextDecoder().decode(value)
+              }
+              port = Number(line.trim())
+            }
+            finally {
+              reader.releaseLock()
+            }
+          }
           let text = ""
           for (let attempt = 0; attempt < 50 && !text; attempt++) {
-            const [error, response] = await sandbox.fetch(host.port, new Request("http://sandbox.test/path?query=1", { body: "sent", method: "POST" }))
+            const [error, response] = await sandbox.fetch(port, new Request("http://sandbox.test/path?query=1", { body: "sent", method: "POST" }))
             if (!error) text = await response!.text()
             else await new Promise(resolve => setTimeout(resolve, 200))
           }
           expect(text).toBe("POST /path?query=1 sent")
-          const [redirectError, redirect] = await sandbox.fetch(host.port, new Request("http://sandbox.test/redirect"))
+          const [redirectError, redirect] = await sandbox.fetch(port, new Request("http://sandbox.test/redirect"))
           expect(redirectError).toBeUndefined()
           expect(redirect?.status).toBe(302)
         }
         finally {
-          await server?.kill()
+          await server.kill()
         }
       })
     })

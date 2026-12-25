@@ -3,6 +3,7 @@
  * code read, and the adapters from it to the Driver run context and the trace context.
  * This module holds types and pure converters. It does not create the context.
  */
+import { preparePluginReminder } from "../internal/plugin-hooks.ts"
 import { agentHostCapabilities } from "../internal/host-capabilities.ts"
 import { loadAgentHost } from "#vitehub/agent/registry"
 import { createExecutionBudget } from "@vite-hub/runtime/internal/execution-budget"
@@ -78,6 +79,7 @@ export function deliveryReminderTranscript<TRuntimeConfig extends AgentRuntimeCo
   const messages = transcript ?? (invocation.messages.length ? [...invocation.messages] : invocation.prompt ? [createMessage({ role: "user", text: invocation.prompt })] : [])
   if (previousText) messages.push(createMessage({ role: "assistant", text: previousText }))
   messages.push(createMessage({ role: "user", text: instruction }))
+  preparePluginReminder(invocation.context, messages, Boolean(previousText))
   return messages
 }
 
@@ -134,6 +136,7 @@ export type AgentInvocationContext<
   modelExecutionInstrumentation: AgentCapabilityRegistries["modelExecutionInstrumentation"]
   outputRenderers: AgentCapabilityRegistries["outputRenderers"]
   instructions?: string
+  instructionParts?: AgentAdapterRunContext["instructionParts"]
   handledResponse?: Response
   /** Output returned by `defineAgent({ intercept })`. The Driver does not run. */
   intercepted?: { value: unknown }

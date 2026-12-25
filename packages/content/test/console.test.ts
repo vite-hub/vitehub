@@ -1,3 +1,4 @@
+import { contentTenantRequests } from "../src/tenant-request.ts"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -985,7 +986,7 @@ describe("Content Console section", () => {
     await base.save("about", { data: { title: "Base about", summary: "New summary" } })
     await content.base.publish()
     const request = new Request("https://a.test/", { headers: { "x-site": "a" } })
-    const inA = <T>(work: () => T | Promise<T>) => content.tenants.run(request, async () => await work())
+    const inA = <T>(work: () => T | Promise<T>) => contentTenantRequests(content).run(request, async () => await work())
 
     expect(await inA(() => actions.get({ collection: "pages", id: "about" }, editor))).toMatchObject({ origin: "override", baseChanged: true })
     const page = await inA(() => actions.list({ collection: "pages" }, editor))

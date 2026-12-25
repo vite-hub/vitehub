@@ -1,3 +1,4 @@
+import { contentTenantRequests } from "../src/tenant-request.ts"
 import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { ViteHubError } from "@vite-hub/runtime"
 import { afterEach, expect, it, vi } from "vitest"
@@ -315,7 +316,7 @@ it("uses the explicit tenant for sitemap pages even inside another tenant's requ
   await tenant.collection("posts").save("hello", { data: { title: "Hello" } })
   await tenant.publish()
   const request = new Request("https://example.com", { headers: { "x-site": "b" } })
-  const result = await content.tenants.run(request, () => run("sitemap", { tenant: "a", site: "https://example.com" }, request))
+  const result = await contentTenantRequests(content).run(request, () => run("sitemap", { tenant: "a", site: "https://example.com" }, request))
   expect(result).toMatchObject({ ok: true, output: { entries: [{ id: "hello" }] } })
 })
 
@@ -418,7 +419,7 @@ it("reverts, rebases, and hides a base document for the tenant of the request", 
   await content.base.publish()
   const registry = createOperationRegistry([{ operations: contentOperations }])
   const request = new Request("https://a.test/", { headers: { "x-site": "a" } })
-  const run = (name: string, input: object) => content.tenants.run(request, () => registry.call(`content.${name}`, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" }))
+  const run = (name: string, input: object) => contentTenantRequests(content).run(request, () => registry.call(`content.${name}`, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" }))
   const a = content.tenant("a").collection("pages")
 
   await a.save("about", { data: { title: "About a" } })

@@ -2,12 +2,10 @@ import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { describe, expect, it } from "vitest"
 
 import { compressOperations, createCompressOperations } from "../src/operations.ts"
-import { resolveCompressPlan } from "../src/plan.ts"
+import { compressHosts, resolveCompressPlan } from "../src/plan.ts"
 
-import type { CompressHost } from "../src/plan.ts"
 import type { CompressOption } from "../src/types.ts"
 
-const hosts: CompressHost[] = ["node", "cloudflare", "vercel", "netlify", "deno"]
 const modes = ["auto", "always", "off"] as const
 
 function call(operations: typeof compressOperations, input: unknown) {
@@ -24,11 +22,15 @@ describe("compress.plan operation", () => {
   })
 
   for (const mode of modes) {
-    for (const host of hosts) {
+    for (const host of compressHosts) {
       for (const dev of [false, true]) {
         it(`matches resolveCompressPlan for ${host}, mode ${mode}, dev ${dev}`, async () => {
           const options: CompressOption = { mode }
           const result = await call(createCompressOperations(options), { dev, host })
+          if (host === "aws-lambda" && mode === "always") {
+            expect(result).toMatchObject({ ok: false })
+            return
+          }
           expect(result).toEqual(expect.objectContaining({ ok: true, output: resolveCompressPlan(options, host, { dev }) }))
         })
       }

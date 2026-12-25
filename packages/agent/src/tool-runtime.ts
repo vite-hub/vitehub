@@ -8,6 +8,7 @@ import {
 import type { ExecutionBudget } from "@vite-hub/runtime"
 import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 
+import type { PluginHookTurn } from "./internal/plugin-hooks.ts"
 import { isAsyncIterable } from "./internal/stream-result.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
@@ -434,6 +435,43 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
   }
   // SAFETY: Every tool key and field is preserved; execute returns the output of the tool or its recorded output.
   return changed ? next as TTools : tools
+}
+
+/**
+ * Run plugin `PreToolUse` before each call and `PostToolUse` after each completed call, both with one `tool_use_id`.
+ * `before` throws to deny the call. A call that a tool policy stopped or held for approval, or that the turn aborted,
+ * has no completed result, so it gets no `after`.
+ */
+export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(tools: TTools, hooks: Pick<PluginHookTurn, "afterTool" | "beforeTool"> | undefined, signal?: AbortSignal): TTools {
+  if (!hooks || !tools) return tools
+
+  // SAFETY: Every tool key and field is preserved; execute returns the output of the tool.
+  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
+    if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
+      return [name, tool]
+    }
+
+    const execute = tool.execute
+    const wrappedExecute = async (input: unknown, context?: AgentToolExecutionContext) => {
+      const call = { context, id: context?.toolCallId || crypto.randomUUID(), input, name, tool }
+      await hooks.beforeTool(call)
+      signal?.throwIfAborted()
+      context?.abortSignal?.throwIfAborted()
+      let output: unknown
+      try {
+        output = await execute.call(tool, input, context)
+      }
+      catch (error) {
+        const code = error instanceof ViteHubError ? error.code : undefined
+        if (!context?.abortSignal?.aborted && code !== "APPROVAL_REQUIRED" && code !== "CAPABILITY_DENIED") await hooks.afterTool({ ...call, error })
+        throw error
+      }
+      await hooks.afterTool({ ...call, output })
+      return output
+    }
+    approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
+    return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]
+  })) as TTools
 }
 
 type AgentToolStepReporter = AgentRuntimeContext["toolStepReporter"]

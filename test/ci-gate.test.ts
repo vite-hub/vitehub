@@ -388,6 +388,7 @@ exit 7
     "checks",
     "select",
     "doctor",
+    "formal-models",
     "contract-tests",
     "package-tests",
     "typecheck",
