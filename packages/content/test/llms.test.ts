@@ -7,6 +7,7 @@ import { documents, singleton } from "../src/collections.ts"
 import { files } from "@vite-hub/source"
 
 import { acceptsMarkdown, contentSource, defineContent, defineContentLlmsHandler, defineContentMarkdownHandler, renderContentLlms, renderContentMarkdownNotFound, renderContentSitemapMarkdown, seo } from "../src/index.ts"
+import { createLlmsFullCache } from "../src/llms.ts"
 import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 import type { ContentPlugin } from "comark-content"
@@ -14,8 +15,9 @@ import type { DefineContentSeoOptions } from "../src/index.ts"
 
 const fixture = async (name: string) => await readFile(new URL(`./fixtures/docs-agent-files/${name}`, import.meta.url), "utf8")
 
-async function site(seoOptions: DefineContentSeoOptions = { site: "https://example.com", llms: { title: "Example", description: "Notes about examples." } }) {
+async function site(seoOptions: DefineContentSeoOptions = { site: "https://example.com", llms: { title: "Example", description: "Notes about examples." } }, plugins: ContentPlugin[] = []) {
   const content = createContent({
+    plugins,
     workspace: await createHistoryWorkspace(),
     collections: {
       settings: singleton({ path: "settings.json", fields: { title: z.string() }, url: "/settings" }),
@@ -84,6 +86,97 @@ describe("llms files", { timeout: 30_000 }, () => {
       "URL: https://example.com/es/guides/start\n\n# Empezar\n\nCuerpo.",
     ].join("\n\n---\n\n")}\n`)
     expect(await content.llms({ file: "llms-full.txt", locale: "fr" })).toBe(full)
+  })
+
+  it("builds llms-full.txt once for each published revision, site, and locale, without parsing a page into nodes", async () => {
+    let parsed = 0
+    let builds = 0
+    const counter: ContentPlugin = {
+      name: "count-parses",
+      setup(instance) {
+        instance.hooks.hook("file:parsed", () => {
+          parsed++
+        })
+      },
+    }
+    const content = await site({
+      site: "https://example.com",
+      llms: {
+        title: "Example",
+        sort: (left, right) => {
+          builds++
+          return left.path < right.path ? -1 : 1
+        },
+      },
+    }, [counter])
+    const full = () => content.llms({ file: "llms-full.txt" })
+    const built = async <T>(read: () => Promise<T>) => {
+      const before = builds
+      const value = await read()
+      return { value, built: builds > before }
+    }
+    const [first, ...others] = await Promise.all(Array.from({ length: 10 }, full))
+    const one = builds
+    expect(one).toBeGreaterThan(0)
+    expect(new Set(others)).toEqual(new Set([first]))
+    expect(await built(full)).toEqual({ value: first, built: false })
+    expect(parsed).toBe(0)
+    expect(await content.collection("posts").get("hello")).toMatchObject({ nodes: expect.any(Array) })
+    expect(parsed).toBeGreaterThan(0)
+    builds = 0
+    await content.llms({ file: "llms-full.txt", site: "https://other.test" })
+    expect(builds).toBe(one)
+
+    const other = await built(() => content.llms({ file: "llms-full.txt", site: "https://other.test" }))
+    expect(other.built).toBe(false)
+    expect(other.value).toContain("URL: https://other.test/blog/hello")
+    expect(other.value).not.toContain("https://example.com")
+    const spanish = await built(() => content.llms({ file: "llms-full.txt", locale: "es" }))
+    expect(spanish).toMatchObject({ built: true, value: expect.stringContaining("Cuerpo.") })
+    expect(await built(() => content.llms({ file: "llms-full.txt", locale: "fr" }))).toEqual({ value: first, built: false })
+
+    await content.collection("posts").save("hello", { data: { title: "Hello", description: "The first post." }, body: "Draft of the next body." })
+    expect(await built(full)).toEqual({ value: first, built: false })
+    await content.publish({ ids: ["hello"], collection: "posts" })
+    const next = await built(full)
+    expect(next.built).toBe(true)
+    expect(next.value).toBe(first!.replace("Hello body.", "Draft of the next body."))
+    expect(await built(() => content.llms({ file: "llms-full.txt", locale: "es" }))).toMatchObject({ built: true })
+  })
+
+  it("keeps llms-full.txt texts up to a size, and not a text whose state changed during its build", async () => {
+    let builds = 0
+    const text = (characters: number) => async () => {
+      builds++
+      return "a".repeat(characters)
+    }
+    const read = createLlmsFullCache(100)
+    expect(await read(async () => "small", text(50))).toHaveLength(50)
+    expect(await read(async () => "small", text(50))).toHaveLength(50)
+    expect(builds).toBe(1)
+    await read(async () => "large", text(51))
+    await read(async () => "large", text(51))
+    expect(builds).toBe(3)
+    await read(async () => "second", text(50))
+    await read(async () => "small", text(50))
+    expect(builds).toBe(5)
+
+    let revision = 1
+    const moving = async () => String(revision)
+    expect(await read(moving, async () => {
+      revision++
+      return "built on 1"
+    })).toBe("built on 1")
+    expect(await read(async () => "1", async () => "not kept")).toBe("not kept")
+    expect(await read(moving, async () => "built on 2")).toBe("built on 2")
+    expect(await read(moving, async () => "unused")).toBe("built on 2")
+
+    await expect(read(async () => "failed", async () => {
+      throw new Error("no store")
+    })).rejects.toThrow("no store")
+    expect(await read(async () => "failed", async () => "after the failure")).toBe("after the failure")
+    expect(await read(undefined, async () => "one")).toBe("one")
+    expect(await read(async () => undefined, async () => "two")).toBe("two")
   })
 
   it("orders pages, builds sections, sets headers, and heads each locale file as the app says", async () => {
@@ -227,8 +320,8 @@ describe("llms files", { timeout: 30_000 }, () => {
 })
 
 describe("Markdown copies of collections", { timeout: 30_000 }, () => {
+  const phrases = [["Hello", "สวัสดี"], ["Thank you", "ขอบคุณ"]]
   async function guideSite() {
-    const phrases = [["Hello", "สวัสดี"], ["Thank you", "ขอบคุณ"]]
     const content = createContent({
       workspace: await createHistoryWorkspace(),
       collections: {
@@ -270,6 +363,9 @@ describe("Markdown copies of collections", { timeout: 30_000 }, () => {
   it("joins the rendered copies without footers in llms-full.txt and get-page", async () => {
     const content = await guideSite()
     const full = await content.llms({ file: "llms-full.txt" })
+    phrases.push(["Goodbye", "ลาก่อน"])
+    expect(await content.llms({ file: "llms-full.txt" })).toMatch(/\| Goodbye \| ลาก่อน \|\n$/)
+    phrases.pop()
     expect(full).toContain("URL: https://example.com/thai\n\n# Speak Thai\n\nSource: https://example.com/thai (en, thai)\n\n")
     expect(full).not.toContain("URL: https://example.com/es/thai")
     expect(await content.llms({ file: "llms-full.txt", locale: "es" })).toContain("URL: https://example.com/es/thai\n\n# Hablar tailandés\n\nSource: https://example.com/es/thai (es, thai)\n\nLee [el viaje](https://example.com/es/trip).")
