@@ -662,14 +662,14 @@ async function startNewChat(): Promise<void> {
   if (!agentName) return;
   sessionsOpen.value = false;
   newChatAgentName.value = agentName;
-  updateSelectedAgentName(agentName);
   selectedInvocationId.value = undefined;
   closeDetails();
   await router.push({
     name: resolveConsoleRouteName(route.name, "vitehub-console-agent"),
     params: { agent: encodeAgentRouteParam(agentName) },
-    query: keptSessionQuery({ closeDetails: true }),
+    query: { ...keptSessionQuery({ closeDetails: true }), scope: sessionScope.value === "" ? undefined : sessionScopeQuery.value },
   });
+  updateSelectedAgentName(agentName);
   await nextTick();
   document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Test this Agent"]')?.focus();
 }

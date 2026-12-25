@@ -16,6 +16,12 @@ vi.mock("../src/console/runtime/components/console-usage.vue", () => ({ default:
 import ConsoleApp from "../src/console/runtime/components/console-app.vue"
 
 interface AgentsState {
+  agentNames: string[]
+  agentInvocationOptions: Record<string, { profiles: never[] }>
+  selectedAgentName: string | undefined
+  selectedInvocationId: string | undefined
+  newChatAgentName: string | undefined
+  startNewChat: () => Promise<void>
   detailsMaximized: boolean
   detailsOpen: boolean
   inspectorActiveSurface: string
@@ -51,6 +57,20 @@ async function mountAgents(path: string) {
   await nextTick()
   return { push, router, state }
 }
+
+it("starts a new chat without restoring the unnamed invocation during navigation", async () => {
+  const { router, state } = await mountAgents("/agents?invocation=otlp_old&scope=unnamed")
+  state.agentNames = ["support"]
+  state.agentInvocationOptions = { support: { profiles: [] } }
+  await nextTick()
+  expect(state.selectedInvocationId).toBe("otlp_old")
+  await state.startNewChat()
+  await nextTick()
+  expect(router.currentRoute.value.fullPath).toBe("/agents/support")
+  expect(state.selectedAgentName).toBe("support")
+  expect(state.newChatAgentName).toBe("support")
+  expect(state.selectedInvocationId).toBeUndefined()
+})
 
 it("restores the session filters, the details panel, and its tab from the URL", async () => {
   const { state } = await mountAgents("/agents/support/invocations/i1?capability=web&triggeredBy=Maxi&tab=trace&details=max&sessions=open")
