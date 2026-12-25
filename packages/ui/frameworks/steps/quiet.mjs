@@ -10,9 +10,15 @@ function listen(page) {
   page.on("pageerror", error => logs.push(`page error: ${error.message}`))
 }
 
+export const usedLogEntries = new Set()
+
 function check(page) {
   const where = new URL(page.url()).searchParams
-  const logs = heard.get(page).filter(log => !allowed.some(item => item.framework === where.get("framework") && [item.example ?? where.get("example")].flat().includes(where.get("example")) && log.includes(item.match)))
+  const logs = heard.get(page).filter(log => {
+    const entry = allowed.find(item => item.framework === where.get("framework") && [item.example ?? where.get("example")].flat().includes(where.get("example")) && log.includes(item.match))
+    if (entry) usedLogEntries.add(JSON.stringify(entry))
+    return !entry
+  })
   if (logs.length) throw new Error(`the steps logged:\n  ${logs.join("\n  ")}`)
 }
 

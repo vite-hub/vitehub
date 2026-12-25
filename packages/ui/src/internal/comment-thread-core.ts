@@ -11,11 +11,9 @@ import { consumedPointerEvents, pathOf, shakeDirtyComposers, swallowNextClick } 
 
 const imageExtensions = new Set(["apng", "avif", "bmp", "gif", "heic", "jpeg", "jpg", "png", "svg", "webp"]);
 
-const isError = (value: unknown): value is Error => Error.isError(value);
-
 /** The text to show for a failure: the message of an `Error`, else a fixed line. */
 export function commentErrorReason(error: unknown): string {
-  return isError(error) ? error.message : "That did not work. Try again.";
+  return error instanceof Error ? error.message : "That did not work. Try again.";
 }
 
 const fileName = (key: string) => key.split(/[/\\]/).at(-1) || key;
