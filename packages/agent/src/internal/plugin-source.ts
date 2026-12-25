@@ -70,7 +70,7 @@ export function resolvePluginSource(key: string, input: AgentPluginSource): Reso
     if (!digest) throw agentDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
     return { kind: "archive", digest, url: input.url }
   }
-  const { source } = normalizeWorkspaceSourceMetadata(key, input)
+  const source = { ...normalizeWorkspaceSourceMetadata(key, input).source }
   const origin = readSourceOrigin(source)
   const kind = origin?.kind
   const ref = origin?.ref

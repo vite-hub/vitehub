@@ -21,7 +21,7 @@ export function checkSkillFrontmatter(frontmatter: unknown, folder?: string): { 
   if (!isPlainRecord(frontmatter)) return { problem: "The frontmatter is not a YAML mapping." }
   const { description, name } = frontmatter
   if (typeof name !== "string" || name.length > 64 || !namePattern.test(name)) {
-    return { problem: `The frontmatter needs a \`name\` of lowercase letters, digits, and single hyphens, at most 64 characters. It is ${JSON.stringify(name)}.` }
+    return { problem: `The frontmatter needs a \`name\` of lowercase letters, digits, and single hyphens, at most 64 characters.${typeof name === "string" ? ` It is ${JSON.stringify(name)}.` : ""}` }
   }
   if (folder !== undefined && name !== folder) return { problem: `The frontmatter \`name\` is ${JSON.stringify(name)}, but the folder is ${JSON.stringify(folder)}.` }
   if (typeof description !== "string" || !description.trim() || description.length > 1024) return { problem: "The frontmatter needs a `description` of 1 to 1024 characters." }
