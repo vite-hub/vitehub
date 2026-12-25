@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import type { BabysitterInstall } from "../babysitter.ts";
+import { removeTree } from "./remove-tree.ts";
 
 const execFileAsync = promisify(execFile);
 const environmentNames = /^(?:PATH|HOME|USER|LOGNAME|LANG|LC_[A-Z]+|TMPDIR|TERM|SHELL|COREPACK_[A-Z_]+|npm_config_[a-z_]+|PNPM_HOME)$/;
@@ -84,7 +85,7 @@ async function nodeModulesTrees(cwd: string): Promise<string[]> {
 }
 
 async function removeNodeModules(cwd: string): Promise<void> {
-  for (const tree of await nodeModulesTrees(cwd)) await rm(join(cwd, tree), { force: true, recursive: true }).catch(() => {});
+  for (const tree of await nodeModulesTrees(cwd)) await removeTree(join(cwd, tree)).catch(() => {});
 }
 
 function untilSettled(running: Promise<void>, signal: AbortSignal): Promise<void> {
@@ -181,13 +182,13 @@ export function createBabysitterInstaller(install: BabysitterInstall, env: Recor
       await writeFile(join(staging, "trees.json"), JSON.stringify(trees));
       await rename(staging, entry);
     } catch {
-      await rm(staging, { force: true, recursive: true }).catch(() => {});
+      await removeTree(staging).catch(() => {});
       return;
     }
     const names = (await readdir(cache.directory).catch(() => [])).filter(name => /^[a-f0-9]{32}$/.test(name));
     const used = await Promise.all(names.map(async name => ({ name, at: (await stat(join(cache.directory, name)).catch(() => undefined))?.mtimeMs ?? 0 })));
     for (const old of used.sort((left, right) => right.at - left.at).slice(cache.entries)) {
-      await rm(join(cache.directory, old.name), { force: true, recursive: true }).catch(() => {});
+      await removeTree(join(cache.directory, old.name)).catch(() => {});
     }
   }
 

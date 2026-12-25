@@ -39,7 +39,8 @@
     "match": "The trigger has no accessible name",
     "example": [
       "relative-time",
-      "activity-timeline"
+      "activity-timeline",
+      "comments-thread"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
@@ -49,7 +50,8 @@
     "match": "The trigger has no accessible name",
     "example": [
       "relative-time",
-      "activity-timeline"
+      "activity-timeline",
+      "comments-thread"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
@@ -59,7 +61,8 @@
     "match": "The trigger has no accessible name",
     "example": [
       "relative-time",
-      "activity-timeline"
+      "activity-timeline",
+      "comments-thread"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
@@ -222,22 +225,34 @@
     "framework": "vue",
     "field": "unmount",
     "match": "media query listeners: 2",
-    "example": "markdown-states",
-    "reason": "markdown-states holds two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "example": [
+      "markdown-states",
+      "markdown-editor-states",
+      "comments-thread"
+    ],
+    "reason": "markdown-states, markdown-editor-states and comments-thread hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",
     "field": "unmount",
     "match": "media query listeners: 2",
-    "example": "markdown-states",
-    "reason": "markdown-states holds two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "example": [
+      "markdown-states",
+      "markdown-editor-states",
+      "comments-thread"
+    ],
+    "reason": "markdown-states, markdown-editor-states and comments-thread hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "svelte",
     "field": "unmount",
     "match": "media query listeners: 2",
-    "example": "markdown-states",
-    "reason": "markdown-states holds two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "example": [
+      "markdown-states",
+      "markdown-editor-states",
+      "comments-thread"
+    ],
+    "reason": "markdown-states, markdown-editor-states and comments-thread hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",
@@ -254,6 +269,48 @@
     "reference": "data-activation-direction=\"right\"",
     "port": "data-activation-direction=\"none\"",
     "reason": "After a tab closes or moves, @ui-sdk/vue marks the tab list and panel data-activation-direction=\"right\" and @ui-sdk/react keeps \"none\", because React removes the old tab before the SDK measures where the selection came from. Only the tabs indicator styles read the attribute (registry/tabs/tabs.css), and Workbench renders no indicator, so nothing on screen changes."
+  },
+  {
+    "framework": "vue",
+    "field": "logs",
+    "match": "The comment box could not load people to mention",
+    "example": "comments-thread",
+    "reason": "The fixture breaks its people lookup on purpose to show Couldn’t load people. The comment box reports the failed lookup to the console as a warning."
+  },
+  {
+    "framework": "react",
+    "field": "logs",
+    "match": "The comment box could not load people to mention",
+    "example": "comments-thread",
+    "reason": "The fixture breaks its people lookup on purpose to show Couldn’t load people. The comment box reports the failed lookup to the console as a warning."
+  },
+  {
+    "framework": "svelte",
+    "field": "logs",
+    "match": "The comment box could not load people to mention",
+    "example": "comments-thread",
+    "reason": "The fixture breaks its people lookup on purpose to show Couldn’t load people. The comment box reports the failed lookup to the console as a warning."
+  },
+  {
+    "framework": "react",
+    "field": "resources",
+    "match": "resize observers: 2",
+    "example": "comments-thread",
+    "reason": "The Vue comment box puts a ResizeObserver on its picture stack, one for each box, and keeps it while the box is mounted. The React port shows pictures as file chips for now, so it has no stack to observe and holds one observer for each box."
+  },
+  {
+    "framework": "react",
+    "field": "resources",
+    "match": "resize observers: 1",
+    "example": "comments-thread",
+    "reason": "The Vue comment box puts a ResizeObserver on its picture stack, one for each box, and keeps it while the box is mounted. The React port shows pictures as file chips for now, so it has no stack to observe and holds one observer for each box."
+  },
+  {
+    "framework": "react",
+    "field": "resources",
+    "match": "media query listeners: 2",
+    "example": "comments-thread",
+    "reason": "The motion engine reads the reduced-motion query once and keeps that listener for the life of the page. After hydration the React list reads it at load, and the Vue list reads it at its first change. Both hold the same two listeners afterwards."
   },
   {
     "example": "document-editor",

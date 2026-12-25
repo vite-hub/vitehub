@@ -6,7 +6,7 @@ import { createDrizzleWebhookEndpointStore, createDrizzleWebhookStore, webhooksT
 import { createMemberEndpoint, defineWebhook, sendToMemberEndpoint } from "../src/index.ts"
 import { deliverWebhookWake, getWebhookDelivery, installWebhooks } from "../src/runtime.ts"
 
-import type { Client } from "@libsql/client"
+import type { Client, InStatement } from "@libsql/client"
 import type { WebhookDeliveryState } from "../src/database.ts"
 import type { WebhooksRetention } from "../src/index.ts"
 
@@ -84,6 +84,24 @@ it("deletes at most one batch on each wake", async () => {
 
   await wakeOne(store)
   expect(await ids()).toHaveLength(51)
+})
+
+it("finds old sent and dead deliveries by due time, so a wake does not read every finished delivery", async () => {
+  const store = install()
+  const execute = vi.spyOn(client, "execute")
+  await store.prune({ sentBefore: now - 7 * day, deadBefore: now - 30 * day, limit: 100 })
+  const statements: InStatement[] = execute.mock.calls.map(([statement]) => statement)
+  execute.mockRestore()
+
+  const plans: string[] = []
+  for (const statement of statements) {
+    if (typeof statement === "string") throw new Error("Expected a statement with arguments.")
+    const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${statement.sql}`, args: statement.args })
+    plans.push(...plan.rows.map(row => String(row.detail)).filter(detail => detail.includes("vitehub_webhook_deliveries_state")))
+  }
+  const byState = "SEARCH vitehub_webhook_deliveries USING INDEX vitehub_webhook_deliveries_state (state=?)"
+  const byDueTime = "SEARCH vitehub_webhook_deliveries USING INDEX vitehub_webhook_deliveries_state (state=? AND due_at<?)"
+  expect(plans).toEqual([byDueTime, byDueTime, byState, byDueTime])
 })
 
 it("keeps a kind of delivery that retention sets to false", async () => {

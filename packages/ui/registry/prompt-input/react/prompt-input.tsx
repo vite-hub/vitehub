@@ -19,7 +19,7 @@ export type PromptInputProps = ReactProps<PromptInputContract, PromptInputEmits,
 export type PromptInputAttachProps = ReactProps<PromptInputAttachContract, NoEmits, PromptInputAttachSlots> & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "disabled">;
 export type PromptInputAttachmentsProps = ReactProps<PromptInputAttachmentsContract>;
 export type PromptInputSubmitProps = ReactProps<PromptInputSubmitContract, NoEmits, PromptInputSubmitSlots> & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "disabled">;
-export type PromptInputTextareaProps = ReactProps<NoEmits>;
+export type PromptInputTextareaProps = ReactProps<{ maxlength?: number }>;
 export type PromptInputToolbarProps = ReactProps<NoEmits, NoEmits, PromptInputToolbarSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children">;
 
 interface PromptInputContext {
@@ -229,7 +229,7 @@ export function PromptInputSubmit({ disabled = false, onClick, children, ...rest
   );
 }
 
-export function PromptInputTextarea(_props: PromptInputTextareaProps) {
+export function PromptInputTextarea({ maxlength }: PromptInputTextareaProps) {
   const context = useContext(Context);
   const [touch, setTouch] = useState(false);
   useEffect(() => setTouch(touchOnly()), []);
@@ -243,6 +243,7 @@ export function PromptInputTextarea(_props: PromptInputTextareaProps) {
       aria-busy={context.readonly ? "true" : undefined}
       disabled={context.disabled}
       readOnly={context.readonly}
+      maxLength={maxlength}
       rows={1}
       value={context.text}
       onChange={(event) => context.setText(event.target.value)}
