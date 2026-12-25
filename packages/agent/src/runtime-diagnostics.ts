@@ -829,6 +829,10 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "Agent quotas need a stable user ID.",
       fix: "Link the Invoker to an Auth user or pass subject(context) to quotas().",
     },
+    AGENT_QUOTAS_UNAVAILABLE: {
+      why: "The quotas() Capability could not load @vite-hub/quotas.",
+      fix: "Install @vite-hub/quotas in the app. Read error.cause for the import error.",
+    },
     AGENT_REPLAY_TASK_OTHER_AGENT: {
       why: ({ task }: { task: string | undefined }) => `Task "${task}" runs another Agent. Replay and dispatch() run tasks with run, or tasks of the replaying Agent; send this item through the Channel's webhook queue.`,
       fix: "Send the item through the Channel webhook queue, or make the Channel trigger select a task of the replaying Agent.",

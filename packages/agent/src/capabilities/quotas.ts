@@ -1,13 +1,7 @@
-/**
- * Reserves plan meters for one Driver call and settles them with the Invocation.
- * Quotas owns the plan, period, and atomic hold.
- */
 import { capabilityQuotaSymbol, defineCapability } from "../capability-runtime.ts"
 import type { SettleAgentQuota } from "../capability-runtime.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import type { AgentCapabilityDefinition, AgentCapabilityRuntimeContext, AgentInvoker, AgentUsage, MaybePromise } from "../types.ts"
-
-const quotasSpecifier = "@vite-hub/quotas"
 
 type TokenMeter = { meter: string, reserve: number }
 
@@ -40,7 +34,9 @@ export function quotas({ runs, tokens, subject }: QuotasOptions): AgentCapabilit
     async [capabilityQuotaSymbol](context: AgentCapabilityRuntimeContext): Promise<SettleAgentQuota> {
       const id = subject ? await subject(context) : defaultSubject(context.invoker)
       if (!id?.trim()) throw agentDiagnostics.AGENT_QUOTAS_SUBJECT_REQUIRED()
-      const { quotas: plans }: typeof import("@vite-hub/quotas") = await import(/* @vite-ignore */ quotasSpecifier)
+      const { quotas: plans } = await import("@vite-hub/quotas").catch((cause: unknown) => {
+        throw agentDiagnostics.AGENT_QUOTAS_UNAVAILABLE({ cause })
+      })
       const [error, hold] = await plans.reserve(id, {
         ...(runs && { [runs]: 1 }),
         ...(tokens && { [tokens.meter]: tokens.reserve }),
