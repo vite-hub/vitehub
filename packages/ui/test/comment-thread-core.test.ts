@@ -2,6 +2,7 @@
 
 import type { CommentMessage, CommentThread, CommentUser } from "@vite-hub/comments/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runInNewContext } from "node:vm";
 import {
   commentAttachmentItems,
   commentErrorReason,
@@ -52,6 +53,7 @@ const thread = (messages: CommentMessage[], author = ana): CommentThread => ({
 describe("error text and links", () => {
   it("shows the message of an Error and a fixed line for anything else", () => {
     expect(commentErrorReason(new Error("Server said no"))).toBe("Server said no");
+    expect(commentErrorReason(runInNewContext("new Error('From another realm')"))).toBe("From another realm");
     expect(commentErrorReason("nope")).toBe("That did not work. Try again.");
   });
 

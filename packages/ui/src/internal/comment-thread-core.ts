@@ -4,6 +4,7 @@
  * outside a thread, and the one-task-at-a-time wrapper. The Vue parts and the React and Svelte ports call these, and
  * each keeps its own state.
  */
+import { isRecord } from "@vite-hub/internal/object";
 import { hasMention, type CommentMessage, type CommentThread, type CommentUser } from "@vite-hub/comments/client";
 import { displayName } from "../../registry/comments/person.ts";
 import type { CommentAttachmentUrl, CommentThreadMenuItem } from "../../registry/comments/types.ts";
@@ -11,9 +12,9 @@ import { consumedPointerEvents, pathOf, shakeDirtyComposers, swallowNextClick } 
 
 const imageExtensions = new Set(["apng", "avif", "bmp", "gif", "heic", "jpeg", "jpg", "png", "svg", "webp"]);
 
-/** The text to show for a failure: the message of an `Error`, else a fixed line. */
+/** The text to show for a failure: the message of an `Error`, from any realm, else a fixed line. */
 export function commentErrorReason(error: unknown): string {
-  return error instanceof Error ? error.message : "That did not work. Try again.";
+  return isRecord(error) && typeof error.message === "string" ? error.message : "That did not work. Try again.";
 }
 
 const fileName = (key: string) => key.split(/[/\\]/).at(-1) || key;
