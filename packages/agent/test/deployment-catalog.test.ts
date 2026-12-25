@@ -410,40 +410,6 @@ describe("generated Agent deployment catalog", () => {
     expect(await broken.json()).toEqual({ message: "Agent inspection failed.", status: 500 })
   })
 
-  it("rejects inspection routes without an Agent parameter for multi-Agent deployments", async () => {
-    await runtime!.close()
-    runtime = undefined
-
-    await expect(createDeploymentRuntimeFixture("nitro", "support", "/internal/status"))
-      .rejects.toThrow("Multi-Agent inspection routes require an agent route parameter.")
-
-    await expect(createDeploymentRuntimeFixture("nitro", "support", "/internal/not[agent]"))
-      .rejects.toThrow("Multi-Agent inspection routes require an agent route parameter.")
-
-    runtime = await createDeploymentRuntimeFixture("nitro", "support", "/internal/agents/:agent/inspection")
-  })
-
-  it("rejects inspection routes that overlap generated routes", async () => {
-    await runtime!.close()
-    runtime = undefined
-
-    for (const route of [
-      "/_vitehub/agents/[agent]/chat",
-      "/_vitehub/agents/[agent]/webhooks/custom",
-    ]) {
-      await expect(createDeploymentRuntimeFixture("nitro", "support", route))
-        .rejects.toThrow("Agent inspection route conflicts with the generated route")
-    }
-    await expect(createDeploymentRuntimeFixture(
-      "nitro",
-      "support",
-      "/_vitehub/agents/[agent]/discord/gateway",
-      true,
-    )).rejects.toThrow("Agent inspection route conflicts with the generated route")
-
-    runtime = await createDeploymentRuntimeFixture()
-  })
-
   it("passes the configured state adapter and waitUntil to route handlers", async () => {
     await expect((await runtime!.request("reviewer", "chat")).json()).resolves.toMatchObject({ hasState: false })
     await expect((await runtime!.request("support", "webhooks/channel")).json()).resolves.toMatchObject({ hasState: true })
@@ -486,44 +452,6 @@ describe("generated Agent deployment catalog", () => {
     expect(extended?.description).toBe("Extended")
     expect(extended?.sourceRootDir).toBe(join(runtime!.supportRoot, "workspace"))
     expect(extended?.[Symbol.for("vitehub.agent.colocatedSkills")]).toEqual(skills)
-  })
-
-  it("decorates an owned Workspace with an inherited name in generated deployment output", async () => {
-    await runtime!.close()
-    runtime = await createDeploymentRuntimeFixture("nitro", "support", true, undefined, undefined, false, false, true)
-    const workspace = await runtime.workspace("support")
-
-    expect(workspace.sourceRootDir).toBe(join(runtime.supportRoot, "workspace"))
-    expect(workspace.sources).toMatchObject({
-      __vitehubAgentInstructions: { content: "Support the deployment catalog.\n", workspacePath: "AGENTS.md" },
-      "__vitehubAgentSkill:.agents/skills/review/SKILL.md": { workspacePath: ".agents/skills/review/SKILL.md" },
-    })
-  })
-
-  it("keeps bundled Skills and instructions out of a provider Driver Workspace in generated deployment output", async () => {
-    await runtime!.close()
-    runtime = await createDeploymentRuntimeFixture("nitro", "support", true, undefined, undefined, false, false, false, true)
-    const workspace = await runtime.workspace("support")
-    const skills = runtime.capture.registeredAgent?.[Symbol.for("vitehub.agent.colocatedSkills")] as Record<string, { content: Uint8Array }> | undefined
-
-    expect(Object.keys(workspace.sources ?? {}).filter(key => key.startsWith("__vitehubAgent"))).toEqual([])
-    expect(runtime.capture.registeredAgent?.[Symbol.for("vitehub.baseAgentDriver")]).toMatchObject({ instructions: "Support the deployment catalog.\n", kind: "provider" })
-    expect(new TextDecoder().decode(skills?.["__vitehubAgentSkill:.agents/skills/review/SKILL.md"]?.content)).toBe("# Review\n")
-  })
-
-  it.each([false, true])("keeps startup instructions with an explicit source root and explicit override %s", async (explicitInstructions) => {
-    await runtime!.close()
-    runtime = await createDeploymentRuntimeFixture("nitro", "support", true, undefined, undefined, true, explicitInstructions)
-    const workspace = await runtime.workspace("support")
-    expect(workspace.sourceRootDir).toBe(runtime.supportRoot)
-    expect(workspace.sources).toMatchObject({
-      __vitehubAgentInstructions: {
-        content: explicitInstructions ? "Explicit instructions" : "Support the deployment catalog.\n",
-        materialize: "startup",
-        mount: "",
-        workspacePath: "AGENTS.md",
-      },
-    })
   })
 
   it("materializes registered colocated files at startup and refreshes them after restart", async () => {
@@ -569,8 +497,71 @@ describe("generated Agent deployment catalog", () => {
     })
   })
 
+})
+
+describe("generated Agent deployment catalog fixtures", () => {
+  it("rejects inspection routes without an Agent parameter for multi-Agent deployments", async () => {
+    await expect(createDeploymentRuntimeFixture("nitro", "support", "/internal/status"))
+      .rejects.toThrow("Multi-Agent inspection routes require an agent route parameter.")
+
+    await expect(createDeploymentRuntimeFixture("nitro", "support", "/internal/not[agent]"))
+      .rejects.toThrow("Multi-Agent inspection routes require an agent route parameter.")
+
+    runtime = await createDeploymentRuntimeFixture("nitro", "support", "/internal/agents/:agent/inspection")
+  })
+
+  it("rejects inspection routes that overlap generated routes", async () => {
+    for (const route of [
+      "/_vitehub/agents/[agent]/chat",
+      "/_vitehub/agents/[agent]/webhooks/custom",
+    ]) {
+      await expect(createDeploymentRuntimeFixture("nitro", "support", route))
+        .rejects.toThrow("Agent inspection route conflicts with the generated route")
+    }
+    await expect(createDeploymentRuntimeFixture(
+      "nitro",
+      "support",
+      "/_vitehub/agents/[agent]/discord/gateway",
+      true,
+    )).rejects.toThrow("Agent inspection route conflicts with the generated route")
+  })
+
+  it("decorates an owned Workspace with an inherited name in generated deployment output", async () => {
+    runtime = await createDeploymentRuntimeFixture("nitro", "support", true, undefined, undefined, false, false, true)
+    const workspace = await runtime.workspace("support")
+
+    expect(workspace.sourceRootDir).toBe(join(runtime.supportRoot, "workspace"))
+    expect(workspace.sources).toMatchObject({
+      __vitehubAgentInstructions: { content: "Support the deployment catalog.\n", workspacePath: "AGENTS.md" },
+      "__vitehubAgentSkill:.agents/skills/review/SKILL.md": { workspacePath: ".agents/skills/review/SKILL.md" },
+    })
+  })
+
+  it("keeps bundled Skills and instructions out of a provider Driver Workspace in generated deployment output", async () => {
+    runtime = await createDeploymentRuntimeFixture("nitro", "support", true, undefined, undefined, false, false, false, true)
+    const workspace = await runtime.workspace("support")
+    const skills = runtime.capture.registeredAgent?.[Symbol.for("vitehub.agent.colocatedSkills")] as Record<string, { content: Uint8Array }> | undefined
+
+    expect(Object.keys(workspace.sources ?? {}).filter(key => key.startsWith("__vitehubAgent"))).toEqual([])
+    expect(runtime.capture.registeredAgent?.[Symbol.for("vitehub.baseAgentDriver")]).toMatchObject({ instructions: "Support the deployment catalog.\n", kind: "provider" })
+    expect(new TextDecoder().decode(skills?.["__vitehubAgentSkill:.agents/skills/review/SKILL.md"]?.content)).toBe("# Review\n")
+  })
+
+  it.each([false, true])("keeps startup instructions with an explicit source root and explicit override %s", async (explicitInstructions) => {
+    runtime = await createDeploymentRuntimeFixture("nitro", "support", true, undefined, undefined, true, explicitInstructions)
+    const workspace = await runtime.workspace("support")
+    expect(workspace.sourceRootDir).toBe(runtime.supportRoot)
+    expect(workspace.sources).toMatchObject({
+      __vitehubAgentInstructions: {
+        content: explicitInstructions ? "Explicit instructions" : "Support the deployment catalog.\n",
+        materialize: "startup",
+        mount: "",
+        workspacePath: "AGENTS.md",
+      },
+    })
+  })
+
   it("registers an explicitly named production Agent under its resolved Workspace name", async () => {
-    await runtime!.close()
     runtime = await createDeploymentRuntimeFixture("nitro", "support", true, undefined, "support-workspace")
 
     expect(Object.keys(runtime.capture.workspaceDefinitions)).toEqual(["support-workspace"])
@@ -581,7 +572,6 @@ describe("generated Agent deployment catalog", () => {
   })
 
   it("executes the same catalog through the Deno Adapter", async () => {
-    await runtime!.close()
     runtime = await createDeploymentRuntimeFixture("deno", "team/support")
 
     await expect((await runtime.request("team%2Fsupport", "chat")).json()).resolves.toMatchObject({

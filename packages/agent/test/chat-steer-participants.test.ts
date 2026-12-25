@@ -143,7 +143,7 @@ describe("steerFromParticipants", () => {
     const first = mention(agent.handler, -401, maxi, 8_401, "Check the import")
     await agent.started.promise
     const second = mention(agent.handler, -401, ana, 8_402, "Use the March file")
-    await new Promise(resolve => setTimeout(resolve, 200))
+    await vi.waitFor(() => expect(info.mock.calls.some(([line]) => typeof line === "string" && line.includes("\"steer.deferred\""))).toBe(true))
     expect(agent.sendInput).not.toHaveBeenCalled()
     agent.released.resolve()
     await Promise.all([first, second])
