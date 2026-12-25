@@ -91,10 +91,15 @@ describe("pluginFiles", () => {
 })
 
 describe("pluginArchive and pluginDigest", () => {
-  it("shares one archive across request origins", async () => {
+  it("isolates callers from changes to shared archive bytes", async () => {
     const first = pluginArchive(plugin, { origin: "https://one.example.com" })
     const second = pluginArchive(plugin, { origin: "https://two.example.com" })
-    expect(await first).toBe(await second)
+    const expected = (await second).slice()
+    const bytes = await first
+    bytes.fill(0)
+    expect(await second).toEqual(expected)
+    expect(await pluginArchive(plugin)).toEqual(expected)
+    expect(await pluginDigest(plugin)).toBe(sha256(expected))
   })
 
   it("snapshots nested manifest and command inputs before caching", () => {

@@ -417,6 +417,10 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
  * encoder can vary across runtimes, so persist these bytes with any digest that you store.
  */
 export function pluginArchive(plugin: Plugin, options: PluginPackageOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
+  return cachedArchive(plugin, options).then(bytes => bytes.slice())
+}
+
+function cachedArchive(plugin: Plugin, options: PluginPackageOptions): Promise<Uint8Array<ArrayBuffer>> {
   const origin = packageOrigin(plugin, options.origin)
   const cached = archives.get(plugin)
   if (cached && cached.origin === origin && matchesFiles(plugin.files, cached.snapshot)) return cached.archive
@@ -435,7 +439,7 @@ export function pluginArchive(plugin: Plugin, options: PluginPackageOptions = {}
 
 /** `sha256:<hex>` of {@link pluginArchive}: the digest that `index.json` of {@link servePlugin} lists. */
 export async function pluginDigest(plugin: Plugin, options: PluginPackageOptions = {}): Promise<string> {
-  return await sha256(await pluginArchive(plugin, options))
+  return await sha256(await cachedArchive(plugin, options))
 }
 
 /** Options of {@link servePlugin}. */
@@ -490,12 +494,12 @@ export async function servePlugin(request: Request, plugin: Plugin, options: Ser
   let body: Uint8Array<ArrayBuffer>
   let type: string
   if (path === "index.json") {
-    const archive = await pluginArchive(plugin, packageOptions)
+    const archive = await cachedArchive(plugin, packageOptions)
     body = encoder.encode(`${JSON.stringify({ name: plugin.name, version: plugin.version, digest: await sha256(archive) }, null, 2)}\n`)
     type = "application/json"
   }
   else if (path === `${plugin.name}.tar.gz`) {
-    body = await pluginArchive(plugin, packageOptions)
+    body = await cachedArchive(plugin, packageOptions)
     type = "application/gzip"
   }
   else if (path.startsWith(`${plugin.name}/`)) {
@@ -623,8 +627,8 @@ export async function handlePluginHook(request: Request, plugin: Plugin, handler
   if (!input.value) return hookProblem(400, input.reports.map(report => `${report.path.join(".") || "input"}: ${report.message}`).join(" "))
 
   // SAFETY: the handler of `event` takes the input of `event`, which buildPluginHookInput checked.
-  const handler = (Object.hasOwn(handlers, event) ? handlers[event] : undefined) as ((input: unknown, request: Request) => MaybePromise<unknown>) | undefined
-  const result = await handler?.(input.value, request)
+  const handler = handlers[event] as ((input: unknown, request: Request) => MaybePromise<unknown>) | undefined
+  const result = await handler?.call(handlers, input.value, request)
   if (result === undefined) return new Response(null, { status: 204 })
   for (const fields of outputForms[event]) {
     const output = parsePluginHookOutputValue(event, isPlainRecord(result) ? pick(result, fields) : result)
