@@ -12,7 +12,7 @@ const status = computed(() => {
   const { sandbox, forge, email, publicUrl, dev } = setup.value
   return [
     sandbox.ready
-      ? { name: "Sandbox", badge: "success" as const, label: "Ready", text: `Runs test and lint scripts with the ${sandbox.provider} provider.` }
+      ? { name: "Sandbox", badge: "success" as const, label: "Ready", text: `Runs test and lint scripts with the ${sandbox.driver} driver.` }
       : { name: "Sandbox", badge: "warning" as const, label: "Not configured", text: `Runs skip the checks. Use Docker in dev and on Node. ${sandbox.message}` },
     forge.ready
       ? { name: "GitHub", badge: "success" as const, label: "Ready", text: `Signs in with a ${forge.auth === "app" ? "GitHub App" : "token"}, reads private repositories and posts commit statuses.` }

@@ -160,15 +160,27 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
   if (latest.length !== ids.length || latest.some((entry, position) => entry.id !== ids[position])) return false
   const absent = latest.filter(entry => !stored.has(entry.id))
   const writes = statements.addAbsent(name, absent)
+  const replacementResults: number[] = []
+  const replaced: SearchEntry[] = []
   for (const entry of latest) {
     const current = stored.get(entry.id)
-    if (!current || sameText(current.fields, entry)) continue
+    if (!current || current.row > cursor.upTo || sameText(current.fields, entry)) continue
     writes.push(...statements.replace(current, entry))
-    cursor.updated++
+    replacementResults.push(writes.length - 1)
+    replaced.push(entry)
   }
-  writes.push(...statements.mark(name, ids, cursor.mark))
-  await db.batch(writes)
+  const marks = statements.mark(name, ids, cursor.mark)
+  if (!replaced.length) writes.push(...marks)
+  const results = await db.batch(writes)
   cursor.added += absent.length
+  if (!replaced.length) return true
+  const written = new Map((await statements.stored(name, replaced.map(entry => entry.id))).map(entry => [entry.id, entry]))
+  if (Array.isArray(results)) cursor.updated += replacementResults.filter(index => results[index].length > 0).length
+  for (const entry of replaced) {
+    const current = written.get(entry.id)
+    if (current && current.row === stored.get(entry.id)!.row && !sameText(current.fields, entry)) return false
+  }
+  await db.batch(marks)
   return true
 }
 
@@ -176,7 +188,8 @@ async function writePage(db: SearchBatchDatabase, name: string, definition: Sear
  * Make the index match `rows()`: add the rows that it does not have, replace the text that differs, and remove the
  * entries whose id `rows()` no longer gives. Before it adds or replaces text, it reads the page again, and it replaces the
  * text only if no `put()` and no other rebuild changed the entry since it read the index, so a write during the rebuild
- * keeps its newer text.
+ * keeps its newer text. When another rebuild changed the entry first, it does not count the replace. It reads the
+ * page again if the same row still holds different text.
  *
  * One call writes at most 5 pages of `rows()` or removes at most 2,500 entries, so it stays in the query limit of one
  * Worker invocation. It runs `rows()` up to 10 times, because it reads a page again before it adds or replaces text. While

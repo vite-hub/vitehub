@@ -3711,11 +3711,6 @@
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
       "file": "packages/content/src/documents.ts",
-      "fingerprint": "4629ed7599af3774f52d6bb4e4f94a91ee40a1e762739b50f8eb90ef25a32695"
-    },
-    {
-      "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
-      "file": "packages/content/src/documents.ts",
       "fingerprint": "6d0476ab70125200b804f21b3fafdc47654858b27156485cc9453564adf7a360"
     },
     {
@@ -15701,37 +15696,12 @@
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/rate-limit/src/vite.ts",
-      "fingerprint": "21af1a72f4183f5f7a22e8c00dae7f45fa6332efdb17e8beecb3f01eeb672e7b"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/rate-limit/src/vite.ts",
       "fingerprint": "4de9e5197a135d3510d4e558d54dce0d6f95edb950759a6b550fbe048b1edb6d"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/rate-limit/src/vite.ts",
       "fingerprint": "712edff718935306f8647494956ddbf63904a9189061a96547850d713a63c8a9"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/rate-limit/src/vite.ts",
-      "fingerprint": "72ab354263c9033f9ac52ceafe7d778ddb468e7b12a45ab9fd155ff5ee41f6a4"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/rate-limit/src/vite.ts",
-      "fingerprint": "c310fc53b7544daf5cb615a77ac9b313371bf1f2549cbbcc2421a9045ec864b6"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/rate-limit/src/vite.ts",
-      "fingerprint": "cbcefd5f529ed7a5af68a2463a8c9300d24318abec632b4fa3fe6e925c80ec37"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/rate-limit/src/vite.ts",
-      "fingerprint": "cdb977194d1e7234b30b3a1c7534edec40b6e41fb0872224f3d3d8ab9ce2788b"
     },
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",

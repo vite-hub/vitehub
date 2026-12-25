@@ -12,6 +12,26 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin, status, url }: { plugin: string, status: number, url: string }) => `[vitehub] The archive of plugin "${plugin}" at ${url} answered ${status}.`,
       fix: "Check that the URL of `pluginArchive({ url })` serves the `.tar.gz` archive of the plugin without authentication.",
     },
+    AGENT_PLUGIN_CODEX_HOME_REQUIRED: {
+      why: "[vitehub] codexDriver({ plugins }) requires a private Codex Home and a direct Codex launch.",
+      fix: "Set `isolated: true` on codexDriver(), and remove `launch`, `credentials`, `driver.env.CODEX_HOME`, `providerSettings.homePath`, the `chatgpt()` gateway, and the Sandbox from the Driver.",
+    },
+    AGENT_PLUGIN_CODEX_HOOKS_UNLISTED: {
+      why: ({ problem }: { problem: string }) => `[vitehub] The Codex app server did not list the hooks: ${problem}`,
+      fix: "Update the Codex CLI to a version whose `codex app-server` answers `hooks/list`.",
+    },
+    AGENT_PLUGIN_CODEX_INSTALL_FAILED: {
+      why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] Codex could not install plugin "${plugin}": ${problem}`,
+      fix: "Check that the Codex CLI supports `codex plugin add` and that the plugin name in plugin.json is a valid Codex plugin name.",
+    },
+    AGENT_PLUGIN_CODEX_NOT_LOADED: {
+      why: ({ plugin }: { plugin: string }) => `[vitehub] codexDriver({ plugins }) names plugin "${plugin}", but agentPlugins() did not load it for this Invocation.`,
+      fix: "Add the plugin under this key to `agentPlugins({ plugins })` of the same Agent, or remove the key from `codexDriver({ plugins })`.",
+    },
+    AGENT_PLUGIN_CODEX_SELECTION_INVALID: {
+      why: "[vitehub] codexDriver({ plugins }) requires an array of non-empty string keys.",
+      fix: "Pass an array of plugin keys from `agentPlugins()`.",
+    },
     AGENT_PLUGIN_COMMAND_INVALID: {
       why: "[vitehub] The plugin command contains `=`, so `env` would read it as an environment variable assignment.",
       fix: "Remove `=` from the executable name and its resolved path. Put command arguments in `args`.",
@@ -44,6 +64,10 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ path, plugin }: { path: string, plugin: string }) => `[vitehub] The path "${path}" of plugin "${plugin}" resolves outside the plugin root.`,
       fix: "Keep every file of the plugin inside its root directory. Replace a link that leaves the root with a copy of its target.",
     },
+    AGENT_PLUGIN_PROMPT_DENIED: {
+      why: ({ reasons }: { reasons: string }) => `[vitehub] A plugin hook denied the request: ${reasons}`,
+      fix: "Change the request so that it meets the reason, or remove the plugin whose UserPromptSubmit hook denied it.",
+    },
     AGENT_PLUGIN_SANDBOX_UNSUPPORTED: {
       why: ({ problem }: { problem: string }) => `[vitehub] The Sandbox that runs the plugin processes ${problem}.`,
       fix: "Run plugin hooks and stdio MCP servers in a Sandbox whose driver supports `fs.realpath()`, `spawn()`, and stdin, such as the trusted-host driver.",
@@ -55,6 +79,10 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_PLUGIN_SOURCE_UNPINNED: {
       why: ({ plugin }: { plugin: string }) => `[vitehub] The remote source of plugin "${plugin}" is not pinned, so its content can change without a review.`,
       fix: "Pin the source: set `ref` of `github()` to a full commit SHA, or set `integrity` of `pluginArchive()` to the `sha256-` digest of the archive.",
+    },
+    AGENT_PLUGIN_TOOL_DENIED: {
+      why: ({ reasons, tool }: { reasons: string, tool: string }) => `[vitehub] A plugin hook denied the call of tool "${tool}": ${reasons}`,
+      fix: "Do not call the tool this way again. Follow the reason, or answer without the tool.",
     },
     AGENT_PLUGIN_VERSION_UNSUPPORTED: {
       why: ({ plugin }: { plugin: string }) => `[vitehub] The plugin.json of plugin "${plugin}" names an Agent Plugins schema version that ViteHub does not support.`,

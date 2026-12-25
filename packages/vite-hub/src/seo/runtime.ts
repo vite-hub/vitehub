@@ -1,9 +1,11 @@
+import { contentRequestRuntime } from "@vite-hub/internal/content-host"
 import { getStandardContext } from "@vite-hub/runtime"
 import { mergeSitemapUrls, renderRobots, renderSitemap, sitemapUrlLimit } from "@vite-hub/internal/sitemap"
 
 import { trailingSlashPath } from "../_internal/runtime/redirects.ts"
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 
+import type { ContentHost } from "@vite-hub/internal/content-host"
 import type { SitemapUrl } from "@vite-hub/internal/sitemap"
 import type { SitemapEntries, SitemapEntry } from "../seo.ts"
 
@@ -31,7 +33,7 @@ export interface SitemapRouteOptions {
   /** Loads the default export of `server/sitemap.ts`. */
   app?: () => Promise<SitemapEntries>
   /** Loads the default export of `server/content.ts`. */
-  content?: () => Promise<SeoContent>
+  content?: () => Promise<ContentHost<SeoContent>>
 }
 
 interface Fetchable {
@@ -100,7 +102,8 @@ export function defineSitemapRoute(options: SitemapRouteOptions): Fetchable {
       const site = siteOf(options, request)
       const waitUntil = getStandardContext(request).waitUntil
       let deferred = false
-      const content = await options.content?.()
+      const loaded = await options.content?.()
+      const content = loaded && contentRequestRuntime(loaded)
       const [contentUrls, appEntries] = await Promise.all([
         content && content.seo?.sitemap !== false && await contentIsPublic(content)
           ? content.sitemap({
@@ -128,10 +131,11 @@ export function defineSitemapRoute(options: SitemapRouteOptions): Fetchable {
  * `/robots.txt` that allows crawling, keeps the `disallow` paths and Content's `seo.robots.disallow` paths out, and names
  * the sitemap: the ViteHub one, or Content's own when only Content serves one.
  */
-export function defineRobotsRoute(options: { site: string | null, sitemap: boolean, disallow: readonly string[], content?: () => Promise<SeoContent> }): Fetchable {
+export function defineRobotsRoute(options: { site: string | null, sitemap: boolean, disallow: readonly string[], content?: () => Promise<ContentHost<SeoContent>> }): Fetchable {
   return {
     async fetch(request) {
-      const seo = (await options.content?.())?.seo
+      const loaded = await options.content?.()
+      const seo = loaded && contentRequestRuntime(loaded).seo
       const contentDisallow = typeof seo?.robots === "object" ? seo.robots.disallow ?? [] : []
       const disallow = [...new Set([...options.disallow, ...contentDisallow])]
       const sitemap = options.sitemap || seo?.sitemap === true ? `${siteOf({ site: options.site, base: "/" }, request)}/sitemap.xml` : undefined

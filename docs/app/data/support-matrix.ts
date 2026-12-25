@@ -7,6 +7,7 @@ export const supportHosts = [
   "vercel",
   "netlify",
   "deno",
+  "aws-lambda",
   "nitro",
   "node",
 ] as const;
@@ -68,6 +69,12 @@ export const supportMatrixHosts: SupportMatrixHost[] = [
     to: "/docs/hosts/deno",
   },
   {
+    id: "aws-lambda",
+    label: "AWS Lambda",
+    icon: "i-simple-icons-awslambda",
+    to: "/docs/hosts#aws-lambda",
+  },
+  {
     id: "nitro",
     label: "Nitro / UnJS",
     icon: "i-unjs-nitro-mark",
@@ -93,6 +100,7 @@ export const supportMatrixCatalogHosts: Record<Exclude<SupportHost, "nitro">, Fe
   vercel: "vercel",
   netlify: "netlify",
   deno: "deno",
+  "aws-lambda": "aws-lambda",
   node: "node",
 };
 
@@ -140,6 +148,7 @@ function featureRow(
       vercel: catalog("vercel"),
       netlify: catalog("netlify"),
       deno: catalog("deno"),
+      "aws-lambda": catalog("aws-lambda"),
       nitro,
       node: catalog("node"),
     },
@@ -162,7 +171,7 @@ const serverPrimitives: SupportMatrixGroup = {
     )),
     featureRow("compress", "Response compression and weak body ETags", cell(
       "package",
-      "Compresses with node:zlib on Node presets and delegates coding to the edge while running weak ETag and 304 validation on Cloudflare, Vercel, Netlify and Deno.",
+      "Compresses with node:zlib on Node presets, delegates coding to the edge on Cloudflare, Vercel, Netlify, and Deno, and returns uncompressed responses with weak ETag and 304 validation on AWS Lambda.",
       "Node zlib / Host edge",
     )),
     featureRow("cache", "Nitro cache storage", cell(
@@ -269,7 +278,7 @@ const applicationFeatures: SupportMatrixGroup = {
     )),
     featureRow("analytics", "Page views and app events", cell(
       "package",
-      "Keeps events in the default Database of the app, in KV, or in PostHog.",
+      "Keeps events in the default Database of the app, in KV, or in Cloudflare Analytics Engine, Plausible, PostHog, or Umami.",
       "Host database",
     )),
     featureRow("auth", "Sign-in, sessions, and organizations", cell(
@@ -382,6 +391,7 @@ const syncSupportGroup: SupportMatrixGroup = {
       vercel: cell("package", "Configure hosted libSQL or Cloudflare D1 over HTTP. Local SQLite is not supported in Vercel functions.", "libSQL / D1 HTTP"),
       netlify: cell("package", "Configure hosted libSQL or Cloudflare D1 over HTTP.", "libSQL / D1 HTTP"),
       deno: cell("none", "Sync does not support Deno.", "—"),
+      "aws-lambda": cell("package", "Configure hosted libSQL or Cloudflare D1 over HTTP. Local SQLite does not persist across Lambda invocations.", "libSQL / D1 HTTP"),
       nitro: cell("package", "Uses the SQLite-compatible Database driver of the deployment host.", "Host driver"),
       node: cell("available", "Use local SQLite or configure hosted libSQL.", "SQLite / libSQL"),
     },
@@ -417,6 +427,10 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
             "package",
             "Agent chat and webhook routes, static Schedule wake output, and KV with deno-kv are supported.",
           ),
+          "aws-lambda": cell(
+            "package",
+            "Builds a Nitro aws-lambda bundle for Node 24. Blob uses S3 with the Lambda execution role, and KV needs shared storage. Set `workflow.postgres.url` to select OpenWorkflow.",
+          ),
           nitro: cell(
             "package",
             "Auth and Agent handlers, the Schedule Nitro bridge, Workspace runtime setup, and Database Nuxt D1 wiring are supported.",
@@ -448,6 +462,10 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
           deno: cell(
             "package",
             "deno-kv and generated Agent or Schedule output run locally with the documented Deno permissions.",
+          ),
+          "aws-lambda": cell(
+            "package",
+            "CI builds the aws-lambda host fixture locally. Development uses local providers without AWS credentials.",
           ),
           nitro: cell(
             "none",
@@ -483,6 +501,7 @@ export const supportMatrixGroups: SupportMatrixGroup[] = [
           ),
           netlify: cell("none", "ViteHub does not provide Netlify provisioning."),
           deno: cell("none", "ViteHub does not provide Deno provisioning."),
+          "aws-lambda": cell("none", "ViteHub does not provide AWS Lambda provisioning, link, or deploy."),
           nitro: cell("none", "ViteHub does not provide Nitro provisioning."),
           node: cell("none", "ViteHub does not provide one self-hosted provisioning plan."),
         },
@@ -504,6 +523,7 @@ const webhooksSupport: SupportMatrixGroup = {
       vercel: cell("package", "Use Vercel Queues with a libSQL Default Database.", "Vercel Queues + libSQL"),
       netlify: cell("none", "Queued Webhooks support is not documented for Netlify."),
       deno: cell("none", "Deno has no Queue provider for Webhook Definitions."),
+      "aws-lambda": cell("none", "AWS Lambda has no Queue provider for Webhook Definitions."),
       nitro: cell("package", "Use the Queue and SQLite-compatible Default Database for the deployment host.", "Depends on deployment host"),
     },
   }],
@@ -526,6 +546,7 @@ const markdownHostLabels: Record<SupportHost, string> = {
   vercel: "Vercel",
   netlify: "Netlify",
   deno: "Deno",
+  "aws-lambda": "AWS Lambda",
   nitro: "Nitro and UnJS",
   node: "Node and self-hosted",
 };

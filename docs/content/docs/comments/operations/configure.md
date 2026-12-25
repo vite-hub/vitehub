@@ -35,7 +35,7 @@ Return `true` to allow. The policy runs for every operation on every surface: th
 - Without `authorize`, the default policy of [Decide who can comment](/docs/comments/configure#decide-who-can-comment) applies. Operations run only after the Console admits the call to its Comments section. So without `identify`, those people may do all that their grant allows. Anonymous people may act only on the dev server, as guests.
 - Creating a thread asks `read`, then `write`, with its subject. Mention suggestions ask `read`, then `write`, with no thread or subject.
 - Each operation on a thread asks `read` first. A thread you may not read looks missing: `get` returns `null`, and `reply`, `edit`, `delete`, `resolve`, and `reopen` fail with `COMMENTS_R0002`.
-- People who may read a thread can edit and delete their own messages. Nobody else edits a message. An Agent has no such right, even for the author: `edit` needs `write`, and `delete` needs `delete`.
+- Signed-in people with `write` can edit and delete their own messages. Nobody else edits a message. An Agent also needs `delete` to delete a message, even for its author.
 - `delete` covers other people's messages. Deleting a whole thread, or its first message, needs `delete` unless every message in it is yours.
 - `resolve` covers resolving and reopening.
 - `list` asks `read` for each thread, up to 16 checks at once, and drops threads you may not read.

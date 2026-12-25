@@ -1,3 +1,4 @@
+import { shellArgument, shellQuote } from "@vite-hub/internal/shell-quote"
 import { defineErrors } from "@vite-hub/runtime"
 
 import { createPostgresLedger, insertPostgresLedgerRow, postgresLedgerTable } from "./internal/postgres-ledger.ts"
@@ -38,15 +39,10 @@ function quoteList(values: readonly string[]): string {
   return values.map(value => JSON.stringify(value)).join(", ")
 }
 
-function quoteShellArgument(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`
-}
-
 function ownerSql(database: string, statement: string, grantor = "a role that owns the database"): string {
   const sqlClient = `As ${grantor}, run \`${statement}\` in a SQL client`
   if (database.startsWith("-")) return `${sqlClient}.`
-  const target = /^[\w./][\w./-]*$/.test(database) ? database : quoteShellArgument(database)
-  return `${sqlClient}, or run \`vitehub database sql --remote --database ${target} ${quoteShellArgument(statement)}\` with that role in \`connection.url\`.`
+  return `${sqlClient}, or run \`vitehub database sql --remote --database ${shellArgument(database)} ${shellQuote(statement)}\` with that role in \`connection.url\`.`
 }
 
 function fileList(files: readonly string[]): string {
@@ -508,7 +504,7 @@ export const databaseErrorDiagnostics = /*#__PURE__*/ defineErrors({
       },
     },
     DATABASE_MISSING_HOSTED_CONNECTION: {
-      why: ({ databases }: { databases: readonly string[] }) => `Vercel output needs a hosted connection for ${quoteList(databases)}. A Vercel Function keeps no local SQLite file.`,
+      why: ({ databases, host }: { databases: readonly string[], host: "aws-lambda" | "netlify" | "vercel" }) => `${host === "aws-lambda" ? "AWS Lambda" : host === "netlify" ? "Netlify" : "Vercel"} output needs a hosted connection for ${quoteList(databases)}. A function cannot persist a local SQLite file.`,
       fix: "Set `connection.url` and `connection.authToken` to a remote libSQL database, for example `env({ source: env.source('TURSO_DATABASE_URL') })`. In Nuxt, set them in `vitehub.database.connection`. D1 over HTTP and Postgres also work.",
     },
     DATABASE_MIXED_DEFINITIONS: {

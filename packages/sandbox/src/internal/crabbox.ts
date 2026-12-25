@@ -26,7 +26,7 @@ import {
 } from "./requirements.ts"
 import { markBuiltInSandboxRuntime } from "./runtime.ts"
 import { createSandboxSession, type RuntimeSession } from "./session.ts"
-import { shellQuote } from "./shell-quote.ts"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import { sandboxErrorDiagnostics } from "../error-diagnostics.ts"
 
 export interface CrabboxOptions {

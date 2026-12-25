@@ -84,7 +84,8 @@ export type QuotaStatement = BatchItem<QuotasDialect>
 
 /**
  * Amounts that a reserve keeps for the subject until a commit or a release. A hold that nobody settles stops counting
- * after 15 minutes. A commit in the next 24 hours still counts once, and a later commit counts nothing.
+ * after 15 minutes. A later commit still counts once while the hold row exists. A reserve of the same subject deletes
+ * the holds that expired at least 24 hours ago, and a commit after that counts nothing.
  */
 export interface QuotaHold extends AsyncDisposable {
   readonly id: string

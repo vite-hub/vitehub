@@ -101,6 +101,17 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it("counts the meters in one order, whatever the key order of the amounts", async () => {
+  const quotas = createQuotas(definition, { db: (await sqlite()).db })
+  const meters = async (amounts: Record<string, number>) => {
+    const [, hold] = await quotas.reserve("user", amounts)
+    return hold!.statements().flatMap(statement => (statement as unknown as { getQuery: () => { params: unknown[] } }).getQuery().params.filter(param => param === "runs" || param === "publishes"))
+  }
+  const forward = await meters({ runs: 1, publishes: 1 })
+  expect(forward).toEqual(["publishes", "publishes", "runs", "runs"])
+  expect(await meters({ publishes: 1, runs: 1 })).toEqual(forward)
+})
+
 describe.each([["SQLite", sqlite], ["D1", d1], ["Postgres", postgres]] as const)("%s", (name, open) => {
   it("never lets concurrent reserves pass the limit", async () => {
     const { db } = await open()

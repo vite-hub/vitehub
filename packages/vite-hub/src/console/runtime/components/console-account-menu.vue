@@ -2,6 +2,7 @@
 import { computed, inject } from "vue";
 
 import { consoleAppearanceKey, consoleAppearanceOptions, consoleAppearances } from "../client/appearance";
+import { consoleExportItem } from "../client/download";
 import { openConsoleTeam, showConsoleAccountPage, signOutConsole, useConsoleProjects } from "../client/project-session";
 import { consoleDocsItem } from "../client/sidebar";
 import { useConsoleToast } from "../client/toast";
@@ -39,7 +40,7 @@ const identityItems = computed<ConsoleMenuItem[]>(() => [{ type: "label", label:
 const signOutItems: ConsoleMenuItem[] = [{ icon: "i-lucide-log-out", label: "Sign out", onSelect: () => void signOutConsole().catch(error => toast.show({ title: error instanceof Error ? error.message : "Try again." })) }];
 
 const items = computed<ConsoleMenuItem[][]>(() => {
-  if (!account.value) return [[...appearanceItems.value, consoleDocsItem]];
+  if (!account.value) return [[...appearanceItems.value, consoleExportItem, consoleDocsItem]];
   const personal = account.value.hiddenPersonalTeamId;
   return [
     identityItems.value,
@@ -52,6 +53,7 @@ const items = computed<ConsoleMenuItem[][]>(() => {
       { icon: "i-lucide-circle-user", label: "Account settings", onSelect: () => showConsoleAccountPage("settings") },
       { icon: "i-lucide-plug", label: "Connect your AI", onSelect: () => showConsoleAccountPage("settings", "connect-ai") },
       ...appearanceItems.value,
+      consoleExportItem,
       consoleDocsItem,
     ],
     signOutItems,

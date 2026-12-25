@@ -1,7 +1,8 @@
+import { contentRequestRuntime } from "@vite-hub/internal/content-host"
 import { HTTPError, defineHandler, getRouterParam } from "nitro/h3"
 
 import type { EventHandler, EventHandlerRequest } from "nitro/h3"
-import { content } from "#docs/content"
+import { content as host } from "#docs/content"
 import manifest from "#docs/manifest"
 import { readDocsPage } from "../content.ts"
 import { parseDocsDocument } from "../documents.ts"
@@ -13,6 +14,7 @@ import type { DocsPageResponse } from "../../page.ts"
 /** `/api/_docs/page/docs/kv.json` is the page at `/docs/kv`. The `.json` suffix lets static hosts store every page beside its folder. */
 const handler: EventHandler<EventHandlerRequest, Promise<DocsPageResponse>> = defineHandler(async (event) => {
   const path = `/${(getRouterParam(event, "_") ?? "").replace(/\.json$/, "")}`
+  const content = host && contentRequestRuntime(host)
   if (content && (content.preview.active() || content.preview.frame())) {
     const { docsDraftResponse } = await import("../../draft.ts")
     const draft = await docsDraftResponse(content, manifest, path, parseDocsDocument)

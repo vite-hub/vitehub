@@ -101,8 +101,26 @@ const blueskyDefinitionSchema = v.looseObject({
   scopes: v.optional(v.undefined()),
   ...rulesSchema,
 })
+const federatedDefinitionSchema = v.looseObject({
+  provider: v.pipe(
+    v.nonNullish(v.unknown()),
+    v.check(provider => Object.prototype.hasOwnProperty.call(provider, "kind")),
+    v.strictObject({
+      kind: v.literal("federated"),
+      id: v.picklist(["aws", "google-cloud"]),
+      origins: v.pipe(v.array(v.pipe(v.string(), v.check(value => apiKeyOrigin(value) === value))), v.minLength(1)),
+      apis: apiCatalogsSchema,
+      requests: requestsSchema,
+      identity: v.string(),
+      revokeAt: v.string(),
+      connect: v.function(),
+    }),
+  ),
+  scopes: v.optional(v.undefined()),
+  ...rulesSchema,
+})
 const definitionSchema = v.pipe(
-  v.union([oauthDefinitionSchema, apiKeyDefinitionSchema, blueskyDefinitionSchema, v.strictObject({
+  v.union([oauthDefinitionSchema, apiKeyDefinitionSchema, blueskyDefinitionSchema, federatedDefinitionSchema, v.strictObject({
     provider: chatgptProviderSchema,
     access: v.record(v.string(), v.strictObject({ read: v.optional(v.boolean()) })),
     docs: v.optional(v.string()),
