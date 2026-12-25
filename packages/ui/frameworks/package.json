@@ -8,7 +8,7 @@
   "scripts": {
     "generate": "node generate.ts",
     "typecheck": "node generate.ts && tsc --noEmit -p ./tsconfig.json && tsc -p ./tsconfig.motion.json && tsc -p ./tsconfig.react.json && svelte-check --tsconfig ./tsconfig.svelte.json",
-    "test": "node --test props.test.mjs && node parity.mjs",
+    "test": "node --test chat.test.mjs props.test.mjs && node parity.mjs",
     "test:pierre": "node --test pierre.test.mjs",
     "test:scroller": "node --test scroller.test.mjs"
   },

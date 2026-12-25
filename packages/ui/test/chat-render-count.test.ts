@@ -4,6 +4,7 @@ import type { ChatStatus, UIMessage } from "ai";
 import { beforeEach, expect, it } from "vitest";
 import type { DefineComponent } from "vue";
 import ChatRenderCount from "./fixtures/ChatRenderCount.vue";
+import ChatRenderCountDirect from "./fixtures/ChatRenderCountDirect.vue";
 import ChatRenderCountStable from "./fixtures/ChatRenderCountStable.vue";
 import { mountTest, stubResizeObserver } from "./support/dom.ts";
 
@@ -68,4 +69,18 @@ it("renders every message when the change reaches every message", async () => {
   expect(wrapper.findAll("[data-test=leading]")).toHaveLength(size);
   await wrapper.setProps({ showLeading: false });
   expect(wrapper.findAll("[data-test=leading]")).toHaveLength(0);
+});
+
+it("updates every message when only the app state that its slot reads changes", async () => {
+  const { messages, since, wrapper } = mountChat(ChatRenderCountDirect);
+  const texts = (slot: string) => wrapper.findAll(`[data-test=${slot}]`).map((node) => node.text());
+
+  expect(await since({ draft: "typed" })).toEqual([]);
+
+  await since({ label: "v2" });
+  expect(texts("actions")).toEqual(messages.map((message) => `v2 ${message.id}`));
+  expect(texts("message")).toEqual(messages.map((message, index) => `v2 ${index} ${message.id}`));
+
+  await since({ messages: messages.slice(1) });
+  expect(texts("message")).toEqual(messages.slice(1).map((message, index) => `v2 ${index} ${message.id}`));
 });
