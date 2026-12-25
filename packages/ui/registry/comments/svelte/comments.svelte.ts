@@ -193,6 +193,7 @@ export function useComments(options: UseCommentsOptions): CommentsState {
     keyOf,
     root: () => options.root,
     uiRoot: () => options.uiRoot,
+    // SAFETY: $state.snapshot copies the proxies of a value into plain objects of the same shape, so it has the type it was given.
     plain: (value) => $state.snapshot(value) as typeof value,
   });
 
