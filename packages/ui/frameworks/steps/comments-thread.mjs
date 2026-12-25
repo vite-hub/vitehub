@@ -16,6 +16,14 @@ const typed = async (page, selector, text) => {
 
 export default quiet([
   {
+    name: "React sends the draft text and mention IDs shown after editing",
+    run: async (page) => {
+      if (new URL(page.url()).searchParams.get("framework") !== "react") return
+      const result = await page.evaluate(async () => (await import("/steps/react-draft.mjs")).sendDraft())
+      assert.deepEqual(result, { rendered: "Hello @cy", submitted: { body: "Hello @cy", mentions: ["cy"] } })
+    },
+  },
+  {
     name: "mention: @ opens the people, an arrow and Enter put the mention in the box",
     run: async (page) => {
       await typed(page, field, "Hi @")
