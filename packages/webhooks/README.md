@@ -96,7 +96,7 @@ export default defineWebhook({
 })
 ```
 
-Agent, Workflow, Schedule, and Queue send the event when a run or job fails with no retry left. Payments sends `payment.failed` when `onPaid` throws in the first run for an order. The body has the `event`, the Agent, Workflow, Schedule, or Queue name or the order, the run, Invocation, or job id, `error: { message, code? }`, `failedAt`, and `text`, one line that a Slack incoming webhook shows as the message. With `debounce`, failures of the same Agent, Workflow, Schedule, or Queue collapse into one delivery, and all `payment.failed` events share one. The run must execute in a process that loads the app's Webhooks. Standalone cron entries, such as `Deno.cron` and `providerOutput: 'standalone'` output, and Vercel Workflow DevKit (`native`) runs do not send these events.
+Agent, Workflow, Schedule, and Queue send the event when a run or job fails with no retry left. Payments sends `payment.failed` when `onPaid` throws for the first time for an order. The body has the `event`, the Agent, Workflow, Schedule, or Queue name or the order, the run, Invocation, or job id, `error: { message, code? }`, `failedAt`, and `text`, one line that a Slack incoming webhook shows as the message. With `debounce`, failures of the same Agent, Workflow, Schedule, or Queue collapse into one delivery, and all `payment.failed` events share one. The run must execute in a process that loads the app's Webhooks. Standalone cron entries, such as `Deno.cron` and `providerOutput: 'standalone'` output, and Vercel Workflow DevKit (`native`) runs do not send these events.
 
 ## How a delivery works
 

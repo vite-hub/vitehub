@@ -25,7 +25,7 @@ export default defineWebhook({
 | `workflow.failed` | A Workflow run fails after its step retries. A failed step that OpenWorkflow or Cloudflare will try again does not send it. |
 | `schedule.failed` | The `run` of a Schedule throws. |
 | `queue.failed` | A Queue job fails and no retry is left. An attempt that will run again does not send it. See [Queue jobs](#queue-jobs). |
-| `payment.failed` | `onPaid` throws in the first run for an order. See [Payments](#payments). |
+| `payment.failed` | `onPaid` throws for the first time for an order. See [Payments](#payments). |
 
 The `debounce` is optional. With it, failures of the same Agent, Workflow, Schedule, or Queue in the window collapse into one delivery with the last failure, and `x-vitehub-events` counts them. A Workflow that fails 50 times in 10 minutes gives one alert, not 50. Other Workflows still get their own alert. All `payment.failed` events share one window, so 30 failed orders give one alert.
 
@@ -71,9 +71,9 @@ With `createCloudflareQueueBatchHandler()`, pass the same `deadLetter` as the Qu
 
 ## Payments
 
-ViteHub sends `payment.failed` when `onPaid` throws in the first run for an order. Stripe sends the event again and `payments.retry()` runs `onPaid` again, but these later runs do not send it, so one broken order gives one alert. ViteHub does not wait for the last Stripe retry, which can come 3 days later. The order stays `paid` until a run succeeds. See [When Stripe stops sending an event](/docs/payments/limits-and-errors#when-stripe-stops-sending-an-event).
+ViteHub sends `payment.failed` when `onPaid` throws for the first time for an order. Stripe sends the event again and `payments.retry()` runs `onPaid` again, but these later runs do not send it, so one broken order gives one alert. ViteHub does not wait for the last Stripe retry, which can come 3 days later. The order stays `paid` until a run succeeds. See [When Stripe stops sending an event](/docs/payments/limits-and-errors#when-stripe-stops-sending-an-event).
 
-The body has the order and the error, and no email or other customer data. When Auth deletes the user of the order before `onPaid` fails, `error.message` says that ViteHub did not send the message, because it can quote the email. A first run that stops without a throw, such as a process crash, sends no alert.
+The body has the order and the error, and no customer fields. `error.message` is the message that `onPaid` threw, so keep customer data out of it. When Auth deletes the user of the order before `onPaid` fails, `error.message` says that ViteHub did not send the message, because it can quote the email. A run that stops without a throw, such as a process crash, sends no alert, and the next run that throws sends it.
 
 ## Slack and Discord
 

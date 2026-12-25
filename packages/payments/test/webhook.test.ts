@@ -384,6 +384,19 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     expect(events).toHaveLength(1)
   })
 
+  it("sends payment.failed for the first run that throws after a run that crashed", async () => {
+    const events = failureEvents()
+    const { runtime: dead, db, session, clock } = await opened(() => new Promise(() => {}))
+    void dead.fetch(await signedRequest(completed(session)))
+    await vi.waitFor(async () => expect((await dead.get("order-1"))[1]).toMatchObject({ attempts: 1, status: "paid" }), { timeout: 20_000 })
+    clock.now += 5 * 60_000
+    const { runtime: next } = makeRuntime(db, () => { throw new Error("mail server down") }, { clock })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    await next.retry("order-1")
+    await next.retry("order-1")
+    expect(events).toMatchObject([{ error: { message: "mail server down" }, order: "order-1" }])
+  })
+
   it("sends payment.failed without the error message when the user is deleted during onPaid", async () => {
     const events = failureEvents()
     const gate = deferred()

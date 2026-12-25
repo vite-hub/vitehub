@@ -194,7 +194,8 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
     catch (error) {
       await store.release(row.order, token, error instanceof Error ? error.message : String(error), now())
       logFailure({ error, field: "payments", fields: { order: row.order, attempt: row.attempts }, message: "onPaid failed. Stripe sends the event again." }, () => console.error("[vitehub] payments: onPaid failed for an order. Stripe sends the event again.", error))
-      if (row.attempts === 1) {
+      // A run that crashed stores no error, so the next run that throws still alerts. A deleted user has no stored error either.
+      if (row.attempts === 1 || (row.lastError === null && row.forgottenAt === null)) {
         const failure = toRunFailedError(error)
         const current = await store.get(row.order).catch(() => undefined)
         await emitRunFailed({ event: "payment.failed", order: row.order, error: current?.forgottenAt === null ? failure : { ...failure, message: forgottenUserError }, failedAt: new Date(now()).toISOString() })
