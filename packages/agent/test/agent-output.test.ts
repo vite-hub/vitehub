@@ -1073,6 +1073,15 @@ describe("agent output helpers", () => {
     ])
   })
 
+  it("keeps assistant text independent of user phases with the same id", async () => {
+    const { collectAgentOutput } = await import("../src/server/chat-delivery.ts")
+    const stream = (async function* () {
+      yield { type: "text-delta", id: "shared", role: "user", phase: "commentary", text: "question" }
+      yield { type: "text-delta", id: "shared", role: "assistant", text: "answer" }
+    })()
+    expect(await collectAgentOutput(stream)).toBe("answer")
+  })
+
   it("uses only assistant commentary for chat progress", async () => {
     const { createManualDeliveryProgressUpdater } = await import("../src/server/chat-delivery.ts")
     const edits: unknown[] = []

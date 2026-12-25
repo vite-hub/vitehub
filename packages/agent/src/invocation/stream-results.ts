@@ -4,6 +4,7 @@
  * Driver result, and a `Response` passes through unchanged.
  * This module does not run finish hooks or delivery effects. The finish code in `finish.ts` does.
  */
+import { hasNonAssistantContent } from "../internal/output-content.ts"
 import type { AgentToolStepItem, AgentRunResult, AgentUsageRecord, AgentUsage, MaybePromise, AgentToolSet } from "../types.ts"
 import type { AgentMessagePhase, StreamEvent } from "../messages.ts"
 import {
@@ -109,7 +110,7 @@ function toAgentRunResultWithInheritedProperties(result: unknown, readInherited 
   }
   if (!readInherited) return normalized
   for (const key of ["artifacts", "finishReason", "text", "usage", "usageRecord", "warnings"] as const) {
-    if (normalized[key] !== undefined) continue
+    if (normalized[key] !== undefined || (key === "text" && hasNonAssistantContent(result))) continue
     try {
       if (!Reflect.has(result, key)) continue
       const value = Reflect.get(result, key)

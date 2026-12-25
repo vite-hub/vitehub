@@ -737,6 +737,7 @@ function projectUiMessageStream(
     },
     transform(chunk, controller) {
       const type = streamEventType(chunk)
+      if (type?.startsWith("text-") && isRuntimeRecord(chunk) && (chunk.role ?? "assistant") !== "assistant") return
       if (projection.reasoning === "hidden" || projection.commentary === "hidden") {
         if (projection.reasoning === "hidden" && type?.startsWith("reasoning-")) return
         const text = isRuntimeRecord(chunk) ? chunk : {}
@@ -814,6 +815,7 @@ async function* uiMessageChunksFromEvents(
     const type = streamEventType(event)
     if (!type || !isRuntimeRecord(event)) continue
     if (type === "usage" && usageRecord) continue
+    if (type.startsWith("text-") && (event.role ?? "assistant") !== "assistant") continue
     if (options.projection?.reasoning === "hidden" || options.projection?.commentary === "hidden") {
       const id = typeof event.id === "string" ? event.id : undefined
       if (type === "text-start" && id) {

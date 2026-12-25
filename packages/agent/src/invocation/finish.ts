@@ -4,6 +4,7 @@
  * A result that holds a stream finishes only after the caller reads the stream to its end.
  * This module does not prepare or run an Invocation. `index.ts` does.
  */
+import { hasNonAssistantContent } from "../internal/output-content.ts"
 import { isRuntimeRecord, isRuntimeObject } from "../internal/runtime-type.ts"
 import type {
   AgentRuntimeConfig,
@@ -71,12 +72,6 @@ import {
 import { agentInvocationScope, traceAgentInvocationChildFinish } from "./parent-scope.ts"
 import { withEagerStreamUsageExtensions } from "./stream-usage.ts"
 
-function hasNonAssistantContent(result: unknown): boolean {
-  if (!isRuntimeRecord(result)) return false
-  const content: unknown = Object.getOwnPropertyDescriptor(result, "content")?.value
-  return Array.isArray(content) && content.some(part => isRuntimeRecord(part) && (Object.getOwnPropertyDescriptor(part, "role")?.value ?? "assistant") !== "assistant")
-}
-
 function agentStructuredResult(result: unknown, text: string | undefined): unknown {
   if (text !== undefined || result === undefined) return undefined
   if (Array.isArray(result)) return result
@@ -85,8 +80,7 @@ function agentStructuredResult(result: unknown, text: string | undefined): unkno
   let source: unknown = result
   while (isRuntimeRecord(source) && !seen.has(source)) {
     seen.add(source)
-    const steps: unknown = Object.getOwnPropertyDescriptor(source, "steps")?.value
-    if (hasNonAssistantContent(source) || (Array.isArray(steps) && steps.some(hasNonAssistantContent))) return
+    if (hasNonAssistantContent(source)) return
     source = Object.getOwnPropertyDescriptor(source, "raw")?.value
   }
   const prototype: unknown = Object.getPrototypeOf(result)

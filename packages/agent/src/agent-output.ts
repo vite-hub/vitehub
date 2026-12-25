@@ -1,3 +1,4 @@
+import { hasNonAssistantContent, hasNonAssistantParts, ownValue } from "./internal/output-content.ts"
 import { hostReadableStream, isResponse } from "./internal/response.ts"
 
 import { isRuntimeObject, isRuntimeRecord } from "./internal/runtime-type.ts"
@@ -102,12 +103,8 @@ function textFromContent(content: unknown): string | undefined {
   return text ? text : undefined
 }
 
-function ownValue(record: Record<string, unknown>, key: string): unknown {
-  const descriptor = Object.getOwnPropertyDescriptor(record, key)
-  return descriptor && "value" in descriptor ? descriptor.value : undefined
-}
-
 function textFromResult(result: Record<string, unknown>): string | undefined {
+  if (hasNonAssistantContent(result)) return structuredTextFromResult(result)
   const text = ownValue(result, "text")
   if (typeof text === "string" && text) return text
   const output = ownValue(result, "output")
@@ -147,7 +144,7 @@ function contentFromSteps(steps: unknown[]): unknown[] {
     const content = ownValue(step, "content")
     const text = ownValue(step, "text")
     if (!Array.isArray(content)) return typeof text === "string" && text ? [{ text, type: "text" }] : []
-    return typeof text === "string" && text && textFromContent(content) === undefined
+    return typeof text === "string" && text && !hasNonAssistantParts(content) && textFromContent(content) === undefined
       ? [...content, { text, type: "text" }]
       : content
   })
@@ -761,24 +758,25 @@ export function toAgentStreamEvent(
       ? "final"
       : undefined
   const textId = typeof value.id === "string" ? value.id : undefined
+  const phases = (value.role ?? "assistant") === "assistant" ? textPhases : undefined
   if (type === "text-start") {
     if (textId) {
-      textPhases?.delete(textId)
-      if (hasExplicitPhase) textPhases?.set(textId, phase ?? "hidden")
+      phases?.delete(textId)
+      if (hasExplicitPhase) phases?.set(textId, phase ?? "hidden")
     }
     return undefined
   }
   if (type === "text-end") {
-    if (textId) textPhases?.delete(textId)
+    if (textId) phases?.delete(textId)
     return undefined
   }
   if (type === "text-delta" || type === "text") {
     if (textId && hasExplicitPhase) {
-      textPhases?.delete(textId)
-      textPhases?.set(textId, phase ?? "hidden")
+      phases?.delete(textId)
+      phases?.set(textId, phase ?? "hidden")
     }
     if (hasExplicitPhase && !phase) return undefined
-    const inheritedPhase = !hasExplicitPhase && textId ? textPhases?.get(textId) : undefined
+    const inheritedPhase = !hasExplicitPhase && textId ? phases?.get(textId) : undefined
     if (inheritedPhase === "hidden") return undefined
     const textPhase = phase ?? inheritedPhase
     // SAFETY: Stream text-delta chunks carry a string role forwarded verbatim on the normalized event.

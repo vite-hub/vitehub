@@ -20,6 +20,7 @@
  *
  * This module does not start Invocations, admit messages, read the webhook queue, or resolve Chat State.
  */
+import { hasNonAssistantContent } from "../internal/output-content.ts"
 import { formatChannelCitationMessage, formatChannelCitationStream, formatChannelCitationText, transformChannelTextStream } from "../internal/channel-citations.ts"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { StreamingPlan, convertEmojiPlaceholders } from "chat"
@@ -91,7 +92,7 @@ export async function collectAgentOutput(
   if (result && typeof result === "object" && !isAsyncIterable(result) && !hasTraceableStreamResult(result)) {
     const descriptor = Object.getOwnPropertyDescriptor(result, "text")
     const text = descriptor && "value" in descriptor ? descriptor.value : undefined
-    if (typeof text === "string") return text.trim()
+    if (typeof text === "string" && !hasNonAssistantContent(result)) return text.trim()
   }
 
   let explicitPhaseSeen = false

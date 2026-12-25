@@ -217,14 +217,17 @@ describe("Agent telemetry", () => {
     expect(await streamed.finishResult()).toMatchObject({ text: "answer" })
   })
 
-  it.each(["content", "steps", "stream"])("omits user-only %s from output telemetry", async (kind) => {
+  it.each(["content", "steps", "stream", "aggregate", "step-text", "stream-text"])("omits user-only %s from output telemetry", async (kind) => {
     const host = hostRuntime()
     const exporter = vi.fn()
     const content = [{ type: "text", role: "user", text: "private question" }]
     const agent = defineAgent({
       capabilities: [defineCapability({ id: "output", telemetry: { content: { outputs: true }, exporter } })],
       driver: { run: async () => {
-        if (kind === "stream") return { content, fullStream: (async function* () {
+        const text = "private question"
+        if (kind === "aggregate") return { content, text }
+        if (kind === "step-text") return { steps: [{ content, text }] }
+        if (kind.startsWith("stream")) return { content, ...(kind === "stream-text" ? { text } : {}), fullStream: (async function* () {
           yield { type: "text-delta", role: "user", text: "private question" }
           yield { type: "finish" }
         })() }
@@ -232,7 +235,7 @@ describe("Agent telemetry", () => {
       } },
     })
     const context = host.context({ run: { runId: "output" } })
-    if (kind === "stream") {
+    if (kind.startsWith("stream")) {
       const stream = await streamAgentInline(agent, context, {})
       for await (const _event of stream as AsyncIterable<unknown>) {}
     }
