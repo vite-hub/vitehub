@@ -21,7 +21,7 @@
 
   let root: HTMLElement | undefined;
   let cards: HTMLElement | undefined;
-  const thumbnails: HTMLElement[] = [];
+  const thumbnails = $state<HTMLElement[]>([]);
   const view = $state<ImageStackView>({ bounds: stackBounds(), fanned: false });
   const pictures = $derived(images.map(({ key, name, url }) => ({ key, name, src: url })));
   const zoom = useImageZoom(() => pictures, (index) => thumbnails[index]);

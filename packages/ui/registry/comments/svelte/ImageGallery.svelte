@@ -12,7 +12,7 @@
 
   let { images }: ImageGalleryProps = $props();
 
-  const tiles: HTMLElement[] = [];
+  const tiles = $state<HTMLElement[]>([]);
   const zoom = useImageZoom(() => images, (index) => tiles[Math.min(index, tileCount - 1)]);
   const count = $derived(images.length);
   const current = $derived(zoom.current);

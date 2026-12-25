@@ -6,7 +6,7 @@ import { threadPortals } from "./portals.ts";
 
 export function useImageZoom(images: () => readonly GalleryImage[], origin: (index: number) => HTMLElement | undefined) {
   const view = $state<ImageZoomView>({ closing: false, current: null, failed: {} });
-  const refs: { body?: HTMLElement; picture?: HTMLImageElement } = {};
+  const refs = $state<{ body?: HTMLElement; picture?: HTMLImageElement }>({});
   const portals = getContext<Set<ThreadPortal> | undefined>(threadPortals);
   const portal: ThreadPortal = () => refs.body;
   portals?.add(portal);

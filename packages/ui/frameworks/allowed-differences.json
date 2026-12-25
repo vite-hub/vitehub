@@ -40,7 +40,8 @@
     "example": [
       "relative-time",
       "activity-timeline",
-      "comments-thread"
+      "comments-thread",
+      "comments-list"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
@@ -51,7 +52,8 @@
     "example": [
       "relative-time",
       "activity-timeline",
-      "comments-thread"
+      "comments-thread",
+      "comments-list"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
@@ -62,7 +64,8 @@
     "example": [
       "relative-time",
       "activity-timeline",
-      "comments-thread"
+      "comments-thread",
+      "comments-list"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
@@ -289,18 +292,25 @@
     "reason": "The fixture breaks its people lookup on purpose to show Couldn’t load people. The comment box reports the failed lookup to the console as a warning."
   },
   {
-    "framework": "react",
-    "field": "resources",
-    "match": "resize observers: 2",
-    "example": "comments-thread",
-    "reason": "The Vue comment box puts a ResizeObserver on its picture stack, one for each box, and keeps it while the box is mounted. The React port shows pictures as file chips for now, so it has no stack to observe and holds one observer for each box."
+    "framework": "vue",
+    "field": "logs",
+    "match": "The content renders inside a form",
+    "example": "comments-list",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a dialog's content renders inside a form. The picture stack of a comment box sits in the form of the box and opens its pictures in a dialog from there, so the dialog content belongs to that form. The Vue item logs the same warning, and a production build has no warning."
   },
   {
     "framework": "react",
-    "field": "resources",
-    "match": "resize observers: 1",
-    "example": "comments-thread",
-    "reason": "The Vue comment box puts a ResizeObserver on its picture stack, one for each box, and keeps it while the box is mounted. The React port shows pictures as file chips for now, so it has no stack to observe and holds one observer for each box."
+    "field": "logs",
+    "match": "The content renders inside a form",
+    "example": "comments-list",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a dialog's content renders inside a form. The picture stack of a comment box sits in the form of the box and opens its pictures in a dialog from there, so the dialog content belongs to that form. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "framework": "svelte",
+    "field": "logs",
+    "match": "The content renders inside a form",
+    "example": "comments-list",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a dialog's content renders inside a form. The picture stack of a comment box sits in the form of the box and opens its pictures in a dialog from there, so the dialog content belongs to that form. The Vue item logs the same warning, and a production build has no warning."
   },
   {
     "framework": "react",
