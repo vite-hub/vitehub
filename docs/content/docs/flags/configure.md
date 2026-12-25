@@ -77,7 +77,7 @@ Values of one user never go into HTML that a cache can share. On a route with `s
 
 ## Measure a flag with Analytics
 
-Record a flag's value as a property on an [Analytics](/docs/analytics) event, then group by `props.<flag>` to compare outcomes:
+Send the flag's value with two [Analytics](/docs/analytics) events: one when a person sees the feature, and one when they reach the goal. This route records the goal:
 
 ```ts [server/api/publish.post.ts]
 import { analytics } from 'vite-hub/analytics'
@@ -96,22 +96,21 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-Compare the counts per flag value with `analytics.query()`:
+Track `editor_opened` with the same property in the route that opens the editor. Then group both events by `props.newEditor`:
 
-```ts [server/api/analytics/editor-comparison.get.ts]
+```ts [server/utils/editor-comparison.ts]
 import { analytics } from 'vite-hub/analytics'
-import { defineEventHandler } from 'vite-hub/server'
 
-export default defineEventHandler(async () => {
-  const [error, rows] = await analytics.query({
-    event: 'document_published',
-    by: 'props.newEditor',
-    since: '7d',
-  })
-  if (error) return { error: error.code }
-  // rows: [{ group: 'true', value: 42 }, { group: 'false', value: 18 }]
-  return { rows }
-})
+export async function compareEditors() {
+  const query = { by: 'props.newEditor', metric: 'visitors', since: '7d' } as const
+  const [openedError, opened] = await analytics.query({ ...query, event: 'editor_opened' })
+  if (openedError) throw openedError
+  const [publishedError, published] = await analytics.query({ ...query, event: 'document_published' })
+  if (publishedError) throw publishedError
+  // opened:    [{ group: 'false', value: 90 }, { group: 'true', value: 10 }]
+  // published: [{ group: 'false', value: 18 }, { group: 'true', value: 5 }]
+  return { opened, published }
+}
 ```
 
-Boolean flag values appear in `group` as `'true'` and `'false'`. Pass `metric: 'visitors'` or `metric: 'users'` to count distinct visitors or signed-in users instead of total events.
+Compare the rates, not the totals. Here 5 of 10 visitors published with the new editor, and 18 of 90 without it. Boolean values appear in `group` as `'true'` and `'false'`.

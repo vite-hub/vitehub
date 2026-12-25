@@ -532,7 +532,7 @@ export const comments = defineComments({
       const [error] = await webPush.send({
         to: { user: user.id },
         title: `${message.author.name ?? 'Someone'} mentioned you`,
-        body: message.body,
+        body: message.body.slice(0, 200),
         url: link,
       })
       if (error) console.error(error.why)
@@ -541,7 +541,7 @@ export const comments = defineComments({
 })
 ```
 
-`user.id` matches the user ids stored by Web Push only when Comments uses the app's Auth users (without a custom `people` directory, or with a `people` directory that returns the same Auth user ids).
+A push message holds about 4 KB, so send only the start of the comment. `user.id` matches the user ids stored by Web Push only when Comments uses the app's Auth users (without a custom `people` directory, or with a `people` directory that returns the same Auth user ids).
 
 `onComment({ thread, message, mentions, waitUntil })` runs after each new thread or reply saves, before the response. Give slow work to `waitUntil`, so the writer does not wait for it:
 
