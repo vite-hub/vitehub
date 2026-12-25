@@ -78,6 +78,11 @@
       "import": "./dist/agent/cloudflare.js",
       "default": "./dist/agent/cloudflare.js"
     },
+    "./agent/cloudflare/tracing": {
+      "types": "./dist/agent/cloudflare/tracing.d.ts",
+      "import": "./dist/agent/cloudflare/tracing.js",
+      "default": "./dist/agent/cloudflare/tracing.js"
+    },
     "./agent/eval": {
       "types": "./dist/agent/eval.d.ts",
       "import": "./dist/agent/eval.js",
