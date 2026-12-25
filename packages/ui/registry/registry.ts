@@ -126,7 +126,7 @@ export function importsOf(content: string): string[] {
 const selfName = "@vite-hub/ui";
 const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`, `${selfName}/message-parts`]);
 const coreImports = new Set([`${selfName}/comments/core`, `${selfName}/diffs/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
-const uiRanges = ["^0.6.1", ">=0.6.2 <1.0.0", ">0.17.0 <1.0.0"];
+const uiRanges = ["^0.6.1", ">=0.6.2 <1.0.0", ">0.17.1 <1.0.0"];
 const rangeThatFitsNextToCoreEntries = ">=0.6.1 <1.0.0";
 
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>, implicit: readonly string[] = frameworks.vue.implicit): { registry: string[]; packages: string[] } {

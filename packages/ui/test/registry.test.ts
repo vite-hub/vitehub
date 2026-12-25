@@ -78,7 +78,7 @@ describe("@vitehub registry", () => {
     expect(item("file-tree")?.dependencies).toEqual([ui]);
     expect(item("example-code-block")?.dependencies).toEqual([ui]);
     expect(item("comments")?.registryDependencies).toEqual(["@vitehub/avatar-stack", "@vitehub/core", "@vitehub/motion", "@vitehub/relative-time"]);
-    expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", "@vite-hub/ui@>0.17.0 <1.0.0"]);
+    expect(item("comments")?.dependencies).toEqual(["@lucide/vue", "@vite-hub/comments", "@vite-hub/ui@>0.17.1 <1.0.0"]);
     expect(dependenciesOf("mixed", ['import "@vite-hub/ui/motion"; import("@vite-hub/ui/diffs");'], {}).packages).toEqual([ui]);
     expect(item("markdown")?.registryDependencies).toEqual(["@vitehub/code-block", "@vitehub/core"]);
     expect(item("markdown")?.dependencies).toEqual(["@lucide/vue", `@ui-sdk/vue@${pins["@ui-sdk/vue"]}`, ui]);
@@ -204,9 +204,9 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
 
   it("asks for @vite-hub/ui in ranges that one version meets, so items installed together do not pull an old package", () => {
     const ranges = new Set(ported.flatMap((entry) => (built(entry.name).dependencies as string[] | undefined) ?? []).filter((dependency) => dependency.startsWith("@vite-hub/ui@")));
-    expect([...ranges].sort()).toEqual(["@vite-hub/ui@>0.17.0 <1.0.0", "@vite-hub/ui@>=0.6.1 <1.0.0", "@vite-hub/ui@>=0.6.2 <1.0.0"].filter((range) => ranges.has(range)));
+    expect([...ranges].sort()).toEqual(["@vite-hub/ui@>0.17.1 <1.0.0", "@vite-hub/ui@>=0.6.1 <1.0.0", "@vite-hub/ui@>=0.6.2 <1.0.0"].filter((range) => ranges.has(range)));
     expect(built("motion").dependencies).toEqual(["@vite-hub/ui@>=0.6.1 <1.0.0"]);
-    expect(built("code-block").dependencies).toContain("@vite-hub/ui@>0.17.0 <1.0.0");
+    expect(built("code-block").dependencies).toContain("@vite-hub/ui@>0.17.1 <1.0.0");
   });
 
   it("has the example of each ported item that has one in Vue, so the parity check covers the item", () => {
