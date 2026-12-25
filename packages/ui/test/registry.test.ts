@@ -229,6 +229,10 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
     }
   });
 
+  it("stops while an unfinished item has no folder for this port", () => {
+    expect([...unfinishedPorts].filter((name) => list(`registry/${name}/${port}/`).length === 0)).toEqual([]);
+  });
+
   it("stops when a shipped file imports a file that is for Vue only", () => {
     const broken: RegistrySource = { list, read: (path) => (path.endsWith(`/button/${port}/index.ts`) ? `export { default } from "../Button.vue";\n` : read(path)) };
     expect(() => buildRegistry(broken, port)).toThrow(`The ${port} item "button" ships "registry/button/${port}/index.ts", which imports "../Button.vue". That file is for Vue only.`);
