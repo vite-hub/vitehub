@@ -44,7 +44,7 @@ describe("trustProxy", () => {
   })
 
   it("reads the client address from the last X-Forwarded-For value, which the proxy adds", () => {
-    const request = new Request("http://app.test/api/auth/sign-in/email", { headers: { "x-forwarded-for": "203.0.113.9, 198.51.100.7" } })
+    const request = new Request("http://app.test/api/auth/sign-in/email", { headers: { "x-forwarded-for": "203.0.113.9, 198.51.100.7, , " } })
     Object.defineProperty(request, "ip", { configurable: true, value: "127.0.0.1" })
     const event = new H3Event(request)
     trustProxyHeaders(event)

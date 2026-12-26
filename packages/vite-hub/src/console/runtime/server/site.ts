@@ -1,5 +1,4 @@
 import "#vitehub/console/app"
-import { readConsolePublicKeys } from "@vite-hub/internal/console-signature"
 import { isSecureOrigin, matchesPublicOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { viteHubPageToolsQuery, viteHubPageToolsResetCookie, viteHubSessionMarkerCookie } from "@vite-hub/internal/runtime/page-tools-shared"
 import { createSiteIntent, createSiteState, isSiteIntent, isSitePath, readSiteVisitPreview, siteRoute, siteStateHash, siteVisitUrl, verifySiteHandoff, verifySiteToken } from "@vite-hub/internal/site-token"
@@ -8,7 +7,7 @@ import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { configuredPublicOrigins } from "@vite-hub/runtime/internal/public-url"
 
 import { installedConsoleAccessPolicy } from "./access-policy.ts"
-import { consoleRequestEnv } from "./console-signature.ts"
+import { readConsoleRequestPublicKeys } from "./console-signature.ts"
 import { isConsoleLoopbackRequest } from "./loopback.ts"
 import { consoleRequestError, consoleRoute, isConsoleDevelopmentRuntime } from "./request.ts"
 import { cookieValue, siteCookieNames, siteSessionLifetime } from "./site-visitor.ts"
@@ -45,7 +44,7 @@ function siteApp(request: Request, base: string): string {
 }
 
 async function signIn(event: ConsoleRequestEvent, request: Request, app: string, token: string, intent: string | null, siteAccess: boolean, names: Awaited<ReturnType<typeof siteCookieNames>>): Promise<Response> {
-  const keys = readConsolePublicKeys(consoleRequestEnv(request))
+  const keys = readConsoleRequestPublicKeys(request)
   if (!(keys instanceof Map)) {
     globalThis.console.error(`[vitehub] ${keys.message}`)
     return siteProblemPage(500, keys.code === "CONSOLE_KEY_MALFORMED" ? "CONSOLE_KEY_MALFORMED" : "CONSOLE_KEY_NOT_CONFIGURED", keys.message)
@@ -80,7 +79,7 @@ async function visit(request: Request, app: string, url: URL, requestedIntent: s
   const issuer = url.searchParams.get("issuer")
   const handoff = url.searchParams.get("handoff")
   if (issuer !== null || handoff !== null) {
-    const keys = readConsolePublicKeys(consoleRequestEnv(request))
+    const keys = readConsoleRequestPublicKeys(request)
     if (intent !== null || !issuer || !handoff || !project || !(keys instanceof Map) || !await verifySiteHandoff({ app, issuer, project, path: page, handoff, keys })) {
       throw consoleRequestError(400, "This Site access handoff is invalid or expired. Ask the issuing Console for a new link.")
     }

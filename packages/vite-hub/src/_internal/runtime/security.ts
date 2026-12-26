@@ -57,16 +57,23 @@ function limitBody(request: Request, limit: number): Request {
  * `X-Frame-Options: DENY`, keeps it. A WebSocket upgrade (101) is left as it is.
  */
 export function addSecurityHeaders(response: Response, headers: SecurityPolicy["headers"]): Response {
-  if (response.status === 101) return response
-  const missing = headers.filter(([name]) => !response.headers.has(name))
-  if (missing.length === 0) return response
+  if (response.status === 101 || headers.length === 0) return response
+  const responseHeaders = response.headers
+  let index = 0
   try {
-    for (const [name, value] of missing) response.headers.set(name, value)
+    for (; index < headers.length; index++) {
+      const header = headers[index]!
+      if (!responseHeaders.has(header[0])) responseHeaders.set(header[0], header[1])
+    }
     return response
   }
   catch {
     const copy = new Response(response.body, response)
-    for (const [name, value] of missing) copy.headers.set(name, value)
+    const copyHeaders = copy.headers
+    for (; index < headers.length; index++) {
+      const header = headers[index]!
+      if (!copyHeaders.has(header[0])) copyHeaders.set(header[0], header[1])
+    }
     return copy
   }
 }
@@ -159,7 +166,16 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
     }
     const response: Response = await Reflect.apply(fetch, nitroApp, [input, ...rest])
     if (headers.length === 0) return response
-    const headersNeitherResponseSets = live ? headers.filter(([name]) => !live.hasHeader(name)) : headers
-    return addSecurityHeaders(response, headersNeitherResponseSets)
+    if (live) {
+      let hasLiveHeader = false
+      for (let index = 0; index < headers.length; index++) {
+        if (live.hasHeader(headers[index]![0])) {
+          hasLiveHeader = true
+          break
+        }
+      }
+      if (hasLiveHeader) return addSecurityHeaders(response, headers.filter(([name]) => !live.hasHeader(name)))
+    }
+    return addSecurityHeaders(response, headers)
   }
 }

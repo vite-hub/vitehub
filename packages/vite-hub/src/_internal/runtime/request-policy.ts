@@ -2,6 +2,32 @@ import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-look
 import { applicationRequestOrigin, setApplicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
 
+declare const __VITEHUB_PUBLIC_URL__: unknown
+
+const hasStaticBuiltPublicUrl = typeof __VITEHUB_PUBLIC_URL__ !== "undefined"
+const staticBuiltPublicOrigin = hasStaticBuiltPublicUrl ? configuredAppOrigin() : undefined
+
+let hasCachedPublicOrigin = false
+let cachedBuiltPublicUrl: unknown
+let cachedRawPublicUrl: string | undefined
+let cachedResolvedPublicOrigin: string | undefined
+
+function cachedConfiguredAppOrigin(target: unknown, request: Pick<Request, "url">): string | undefined {
+  if (hasStaticBuiltPublicUrl) return staticBuiltPublicOrigin
+  const built: unknown = Reflect.get(globalThis, "__VITEHUB_PUBLIC_URL__")
+  const binding = getCloudflareEnv(target)?.VITEHUB_PUBLIC_URL
+  const raw = typeof binding === "string" ? binding : globalThis.process?.env?.VITEHUB_PUBLIC_URL
+  if (hasCachedPublicOrigin && built === cachedBuiltPublicUrl && raw === cachedRawPublicUrl) {
+    return cachedResolvedPublicOrigin
+  }
+  const resolved = configuredAppOrigin(request)
+  cachedBuiltPublicUrl = built
+  cachedRawPublicUrl = raw
+  cachedResolvedPublicOrigin = resolved
+  hasCachedPublicOrigin = true
+  return resolved
+}
+
 /** The request options of `vitehub({ trustProxy, sameOriginWrites })` that the generated Nitro plugin passes. */
 export interface RequestPolicyOptions {
   trustProxy?: boolean
@@ -36,8 +62,15 @@ const safeMethods = new Set(["GET", "HEAD", "OPTIONS"])
  */
 export function trustForwardedProto(event: RequestEventLike): void {
   if (event.url.protocol !== "http:") return
-  const protocol = event.req.headers.get("x-forwarded-proto")?.split(",", 1)[0]?.trim().toLowerCase()
-  if (protocol === "https") event.url.protocol = "https:"
+  const raw = event.req.headers.get("x-forwarded-proto")
+  if (!raw) return
+  if (raw === "https") {
+    event.url.protocol = "https:"
+    return
+  }
+  const comma = raw.indexOf(",")
+  const first = (comma === -1 ? raw : raw.slice(0, comma)).trim().toLowerCase()
+  if (first === "https") event.url.protocol = "https:"
 }
 
 /**
@@ -47,8 +80,18 @@ export function trustForwardedProto(event: RequestEventLike): void {
  * they are never read.
  */
 export function trustForwardedFor(event: RequestEventLike): void {
-  const address = event.req.headers.get("x-forwarded-for")?.split(",").map(value => value.trim()).findLast(Boolean)
-  if (address) Object.defineProperty(event.req, "ip", { configurable: true, enumerable: true, value: address })
+  const header = event.req.headers.get("x-forwarded-for")
+  if (!header) return
+  let end = header.length
+  while (end > 0) {
+    const comma = header.lastIndexOf(",", end - 1)
+    const part = header.slice(comma + 1, end).trim()
+    if (part) {
+      Object.defineProperty(event.req, "ip", { configurable: true, enumerable: true, value: part })
+      return
+    }
+    end = comma
+  }
 }
 
 /** The Node `request` hook of `trustProxy`: the protocol and client address the proxy sends. */
@@ -57,11 +100,17 @@ export function trustProxyHeaders(event: RequestEventLike): void {
   trustForwardedFor(event)
 }
 
-function excluded(pathname: string, exclude: readonly string[]): boolean {
-  return exclude.some((prefix) => {
-    const path = prefix.endsWith("/") ? prefix.slice(0, -1) : prefix
-    return pathname === path || pathname.startsWith(`${path}/`)
-  })
+function normalizeExcludePrefixes(exclude: readonly string[]): readonly string[] {
+  return exclude.map(prefix => prefix.endsWith("/") ? prefix.slice(0, -1) : prefix)
+}
+
+function excluded(pathname: string, exclude: readonly string[], normalized = false): boolean {
+  for (let index = 0; index < exclude.length; index++) {
+    const raw = exclude[index]!
+    const path = normalized || !raw.endsWith("/") ? raw : raw.slice(0, -1)
+    if (pathname === path || (pathname.startsWith(path) && pathname.charCodeAt(path.length) === 47)) return true
+  }
+  return false
 }
 
 /**
@@ -91,14 +140,19 @@ function crossOriginWriteResponse(): Response {
 /** True when the `VITEHUB_TRUST_PROXY` variable of the server is `1` or `true`. It is read on each request. */
 export function trustProxyFromEnv(event: RequestEventLike): boolean {
   const binding = getCloudflareEnv(event)?.VITEHUB_TRUST_PROXY
-  const value = (typeof binding === "string" ? binding : globalThis.process?.env?.VITEHUB_TRUST_PROXY)?.trim().toLowerCase()
+  const raw = typeof binding === "string" ? binding : globalThis.process?.env?.VITEHUB_TRUST_PROXY
+  if (!raw) return false
+  if (raw === "1" || raw === "true") return true
+  if (raw === "0" || raw === "false") return false
+  const value = raw.trim().toLowerCase()
   return value === "1" || value === "true"
 }
 
 function usePublicOrigin(event: RequestEventLike): void {
-  const origin = configuredAppOrigin(event.req)
+  const origin = cachedConfiguredAppOrigin(event, event.req)
   if (!origin) return
   setApplicationRequestOrigin(event.req, origin)
+  if (event.url.origin === origin) return
   const url = new URL(origin)
   url.pathname = event.url.pathname
   url.search = event.url.search
@@ -114,8 +168,9 @@ function usePublicOrigin(event: RequestEventLike): void {
  */
 export function installRequestPolicy(nitroApp: NitroAppLike, options: RequestPolicyOptions): void {
   if (nitroApp.hooks) {
+    const applyTrustProxy = options.trustProxyAddress ? trustProxyHeaders : trustForwardedProto
     const hook: RequestHook = (event) => {
-      if (options.trustProxy || trustProxyFromEnv(event)) (options.trustProxyAddress ? trustProxyHeaders : trustForwardedProto)(event)
+      if (options.trustProxy || trustProxyFromEnv(event)) applyTrustProxy(event)
       if (options.publicOrigin) usePublicOrigin(event)
     }
     const requestHooks = nitroApp.hooks._hooks?.request
@@ -125,7 +180,18 @@ export function installRequestPolicy(nitroApp: NitroAppLike, options: RequestPol
   const sameOriginWrites = options.sameOriginWrites
   const fetch = nitroApp.fetch
   if (!sameOriginWrites || !(fetch instanceof Function)) return
-  nitroApp.fetch = (request: Request, ...rest: unknown[]) => isCrossOriginWrite(request, sameOriginWrites.exclude, options.publicOrigin ? configuredAppOrigin(request) : undefined)
-    ? crossOriginWriteResponse()
-    : Reflect.apply(fetch, nitroApp, [request, ...rest])
+  const normalizedExclude = normalizeExcludePrefixes(sameOriginWrites.exclude)
+  const usePublic = Boolean(options.publicOrigin)
+  nitroApp.fetch = (request: Request, ...rest: unknown[]) => {
+    if (!safeMethods.has(request.method) && request.headers.has("cookie")) {
+      const site = request.headers.get("sec-fetch-site")
+      const origin = request.headers.get("origin")
+      const crossSite = Boolean(site) && site !== "same-origin" && site !== "none"
+      const publicOrigin = usePublic ? cachedConfiguredAppOrigin(request, request) : undefined
+      if ((crossSite || (origin && origin !== (publicOrigin ?? applicationRequestOrigin(request)))) && !excluded(new URL(request.url).pathname, normalizedExclude, true)) {
+        return crossOriginWriteResponse()
+      }
+    }
+    return Reflect.apply(fetch, nitroApp, [request, ...rest])
+  }
 }

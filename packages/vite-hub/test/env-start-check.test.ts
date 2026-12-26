@@ -53,10 +53,15 @@ async function startBuiltServer(serverEnv: Record<string, string>): Promise<{ ou
 describe("renderEnvStartCheck", () => {
   const required = createRuntimeEnvRegistry({ token: env({ secret: true, source: env.source("START_CHECK_TOKEN") }) });
 
-  it("checks at start on Node and on the first request on Cloudflare", () => {
-    expect(renderEnvStartCheck(required, "node")).toContain("  warnMissingServerEnv(registry)\n");
+  it("checks at start on Node and on the first request on Cloudflare without statically importing the Env runtime", () => {
+    const node = renderEnvStartCheck(required, "node");
+    expect(node).not.toMatch(/^import\b/m);
+    expect(node).toContain("import(");
+    expect(node).toContain("warnMissingServerEnv(registry)");
     const cloudflare = renderEnvStartCheck(required, "cloudflare");
+    expect(cloudflare).not.toMatch(/^import\b/m);
     expect(cloudflare).toContain(`nitroApp.hooks.hook("request"`);
+    expect(cloudflare).toContain("import(");
     expect(cloudflare).toContain("warnMissingServerEnv(registry, event)");
   });
 
