@@ -449,7 +449,7 @@ describe("rooms of a definition without a document", () => {
   })
 
   it("falls back safely for legacy untagged realtime sockets while ignoring unrelated untagged sockets", () => {
-    const { durableTargets } = createRoomTargets(new Map(), new Map())
+    const { durableTargets, invalidateSocketScan } = createRoomTargets(new Map(), new Map())
     const key = JSON.stringify(["docs", "page", "user:ada"])
     const roomTag = durableRoomTag(key)
     const socket = (id: string, topic: string) => ({
@@ -461,11 +461,14 @@ describe("rooms of a definition without a document", () => {
     const legacy = socket("legacy", `vitehub:realtime:${key}`)
     const unrelated = socket("other", "app:chat:lobby")
 
-    const active = [tagged, legacy, unrelated]
+    const active: typeof tagged[] = []
     const tags = new WeakMap<object, string[]>([[tagged, [roomTag]], [legacy, []], [unrelated, []]])
     const getWebSockets = vi.fn((tag?: string) => tag ? active.filter(ws => (tags.get(ws) ?? []).includes(tag)) : active)
     const durable = { getWebSockets, getTags: (ws: object) => tags.get(ws) ?? [] }
 
+    expect(durableTargets([key], durable)).toEqual([])
+    active.push(tagged, legacy, unrelated)
+    invalidateSocketScan()
     expect(durableTargets([key], durable).map(target => target.id)).toEqual(["tagged", "legacy"])
 
     active.splice(active.indexOf(legacy), 1)

@@ -902,6 +902,9 @@ describe("Postgres bus message index and bounded retention delete", () => {
     let nextId = 0
     const run = async (text: string, values: unknown[]) => {
       queries.push({ text, values })
+      if (options.indexError && text.startsWith("select to_regclass")) {
+        return Object.assign([{ rooms: true, messages: true }], { count: 1 })
+      }
       if (text.startsWith("create index if not exists vitehub_realtime_messages_created_at") && options.indexError) {
         throw options.indexError
       }
@@ -958,9 +961,11 @@ describe("Postgres bus message index and bounded retention delete", () => {
     { label: "direct 42501", error: Object.assign(new Error("must be owner of table"), { code: "42501" }) },
     { label: "nested cause 42501", error: new Error("query failed", { cause: Object.assign(new Error("permission denied"), { code: "42501" }) }) },
   ])("tolerates DML-only roles when creating the message index ($label)", async ({ error }) => {
-    const { sql } = createRecordingPostgres({ indexError: error })
+    const { queries, sql } = createRecordingPostgres({ indexError: error })
     const bus = await createPostgresRealtimeBus({ client: sql, namespace: "dml-only" })
     await bus.close()
+    expect(queries.some(entry => entry.text.startsWith("create table"))).toBe(false)
+    expect(queries.some(entry => entry.text.startsWith("create index"))).toBe(true)
   })
 
   it("rethrows non-permission errors when creating the message index", async () => {

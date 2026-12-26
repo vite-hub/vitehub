@@ -1724,7 +1724,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   const pendingRequests = new Map<string, { peer: string, settle: (result: RealtimeRoomRequestResult) => void }>()
   const peerSeen = new Map<string, number>()
 
-  const { connectedUsers, durableTargets, requestTargets } = createRoomTargets(openRooms, peerSeen)
+  const { connectedUsers, durableTargets, invalidateSocketScan, requestTargets } = createRoomTargets(openRooms, peerSeen)
 
   async function requestRoom(definitionName: string, documentId: string, body: unknown, ask: LocalRequestOptions, durable?: DurableSockets): Promise<RealtimeRoomRequestResult> {
     let definition: RealtimeDefinition
@@ -2137,6 +2137,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         inactiveMemoryRoomKeys.delete(room.key)
         peerSeen.set(peer.id, Date.now())
         peer.subscribe(room.channel)
+        if (pendingDurableSocketTags().delete(event.req)) invalidateSocketScan()
         if (awarenessClient !== undefined && room.awarenessOwners.claim(room.awareness, peer, awarenessClient, identity)) {
           publishClaim(awarenessClient)
         }

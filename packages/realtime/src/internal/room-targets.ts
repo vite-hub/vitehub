@@ -81,7 +81,11 @@ function hasAnyTopic(topics: ReadonlySet<string>, channels: ReadonlySet<string>)
 
 export function createRoomTargets(openRooms: ReadonlyMap<string, { peers: Set<WebSocketPeer> }>, peerSeen: ReadonlyMap<string, number>) {
   const peerCache = new WeakMap<DurableSocket, CachedDurablePeer>()
-  const untaggedChecked = new WeakMap<DurableSockets, boolean>()
+  let untaggedChecked = new WeakMap<DurableSockets, boolean>()
+
+  function invalidateSocketScan() {
+    untaggedChecked = new WeakMap()
+  }
 
   function readDurablePeer(socket: DurableSocket): CachedDurablePeer | undefined {
     const cached = peerCache.get(socket)
@@ -204,5 +208,5 @@ export function createRoomTargets(openRooms: ReadonlyMap<string, { peers: Set<We
     return [...users]
   }
 
-  return { connectedUsers, durableTargets, requestTargets }
+  return { connectedUsers, durableTargets, invalidateSocketScan, requestTargets }
 }

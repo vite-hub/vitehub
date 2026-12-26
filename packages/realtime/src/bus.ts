@@ -412,8 +412,9 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
   try {
     await sql.begin(async (transaction) => {
       await transaction`select pg_advisory_xact_lock(${postgresSetupLock})`
-      await transaction`create table if not exists vitehub_realtime_rooms (namespace text not null, room_key text not null, epoch text not null, digest text, state bytea not null, pending boolean not null default false, updated_at timestamptz not null default now(), primary key (namespace, room_key))`
-      await transaction`create table if not exists vitehub_realtime_messages (id bigserial primary key, payload bytea not null, created_at timestamptz not null default now())`
+      const [tables] = await transaction`select to_regclass('vitehub_realtime_rooms') is not null as rooms, to_regclass('vitehub_realtime_messages') is not null as messages`
+      if (!tables?.rooms) await transaction`create table if not exists vitehub_realtime_rooms (namespace text not null, room_key text not null, epoch text not null, digest text, state bytea not null, pending boolean not null default false, updated_at timestamptz not null default now(), primary key (namespace, room_key))`
+      if (!tables?.messages) await transaction`create table if not exists vitehub_realtime_messages (id bigserial primary key, payload bytea not null, created_at timestamptz not null default now())`
       try {
         await transaction.savepoint(async (inner) => {
           await inner`create index if not exists vitehub_realtime_messages_created_at on vitehub_realtime_messages (created_at)`
