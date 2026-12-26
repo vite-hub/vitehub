@@ -17,7 +17,6 @@ function runtime() {
  */
 export const payments = {
   checkout: (input: CheckoutInput): Promise<Result<Checkout>> => runtime().checkout(input),
-  /** Refresh the stored session after checkout. Authorize the order before calling this. */
   sync: (order: string): Promise<Result<Payment>> => runtime().sync(order),
   get: (order: string): Promise<Result<Payment>> => runtime().get(order),
 }

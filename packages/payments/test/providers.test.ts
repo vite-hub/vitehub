@@ -21,10 +21,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+type PaymentFields = { amount?: number, currency?: string, secret?: string }
+
 interface Vendor {
   provider: PaymentProvider
   states: Map<string, PaymentSessionState>
-  paid: (session: string, fields?: { amount?: number, currency?: string, secret?: string }) => Promise<Request>
+  paid: (session: string, fields?: PaymentFields) => Promise<Request>
   failed: (session: string) => Promise<Request>
 }
 
@@ -33,7 +35,7 @@ function stripeVendor(): Vendor {
   return {
     provider: createStripeProvider(fetcher),
     states,
-    paid: (session: string, { amount = 1990, currency = "eur", secret }: { amount?: number, currency?: string, secret?: string } = {}) => {
+    paid: (session: string, { amount = 1990, currency = "eur", secret }: PaymentFields = {}) => {
       states.set(session, { kind: "paid", session, amount, currency, email: null, paymentIntent: `pi_${session}` })
       return signedRequest(completed(session), secret)
     },
@@ -62,7 +64,7 @@ function polarVendor(): Vendor {
   return {
     provider: polar({ sandbox: true }),
     states,
-    async paid(session, { amount = 1990, currency = "eur", secret } = {}) {
+    async paid(session, { amount = 1990, currency = "eur", secret }: PaymentFields = {}) {
       const item = { ...polarPaid, id: `pi_${session}`, checkout_id: session, subtotal_amount: amount, total_amount: amount, currency }
       orders.set(session, item)
       return notification("order.paid", 0, secret, item)
@@ -100,7 +102,7 @@ function qrVendor() {
     states,
     requests,
     send,
-    paid: (session: string, { amount = 1990, currency = "eur", secret }: { amount?: number, currency?: string, secret?: string } = {}) => send({ kind: "paid", session, amount, currency, email: null, paymentIntent: `pi_${session}` }, secret),
+    paid: (session: string, { amount = 1990, currency = "eur", secret }: PaymentFields = {}) => send({ kind: "paid", session, amount, currency, email: null, paymentIntent: `pi_${session}` }, secret),
     failed: (session: string) => send({ kind: "failed", session }),
   }
 }
