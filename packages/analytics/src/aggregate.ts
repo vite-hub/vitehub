@@ -94,6 +94,31 @@ export function compareGroups(left: AnalyticsRow, right: AnalyticsRow): number {
   return left.group < right.group ? -1 : 1
 }
 
+/** Groups rows by key in one pass and returns them in the order of `keys`. */
+export function orderGroupedRows<Key, Row>(keys: readonly Key[], rows: readonly Row[], keyOf: (row: Row) => Key | undefined): Row[]
+export function orderGroupedRows<Key, Row, Output>(keys: readonly Key[], rows: readonly Row[], keyOf: (row: Row) => Key | undefined, project: (row: Row, key: Key) => Output): Output[]
+export function orderGroupedRows<Key, Row, Output>(
+  keys: readonly Key[],
+  rows: readonly Row[],
+  keyOf: (row: Row) => Key | undefined,
+  project?: (row: Row, key: Key) => Output,
+): Array<Row | Output> {
+  const buckets = new Map<Key | undefined, Row[]>()
+  for (const row of rows) {
+    const key = keyOf(row)
+    const bucket = buckets.get(key)
+    if (bucket) bucket.push(row)
+    else buckets.set(key, [row])
+  }
+  const ordered: Array<Row | Output> = []
+  for (const key of keys) {
+    const bucket = buckets.get(key)
+    if (!bucket) continue
+    for (const row of bucket) ordered.push(project ? project(row, key) : row)
+  }
+  return ordered
+}
+
 /** Runs a query over events in memory. The `memory` and `kv` drivers use it. */
 export function aggregate(all: readonly AnalyticsEvent[], query: ResolvedAnalyticsQuery): AnalyticsRow[] {
   const { by, every, metric } = query

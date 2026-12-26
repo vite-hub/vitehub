@@ -1,4 +1,4 @@
-import { aggregate, aggregateFunnel, compareGroups, intervalMs, weekOffset } from "../aggregate.ts"
+import { aggregate, aggregateFunnel, compareGroups, intervalMs, orderGroupedRows, weekOffset } from "../aggregate.ts"
 import { analyticsErrors } from "../errors.ts"
 import { request, requiredEnv, rowsOf } from "./http.ts"
 
@@ -156,7 +156,7 @@ export function createCloudflareAnalyticsDriver(options: CloudflareAnalyticsOpti
       const ranking = (await read({ ...plain, every: undefined })).filter(({ row }) => row.value > 0).sort((left, right) => compareGroups(left.row, right.row)).slice(0, query.limit)
       if (!query.every || !ranking.length) return ranking.map(({ row }) => row)
       const rows = await read(plain, ranking.map(({ group }) => group))
-      return ranking.flatMap(({ group }) => rows.filter(other => other.group === group).map(({ row }) => row))
+      return orderGroupedRows(ranking.map(({ group }) => group), rows, other => other.group, ({ row }) => row)
     },
     async funnel(query) {
       return aggregateFunnel(await events(query, [`${blob("name")} IN (${query.steps.map(quote).join(", ")})`]), query)

@@ -10,7 +10,6 @@
  * - The subscription keys sit next to the VAPID key in the Database. Sealing the VAPID key keeps a copy of the Database
  *   from being enough to send. A private key that an app's own migration copied in plain text is sealed on first use.
  */
-import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { parseDuration, toResultError } from "@vite-hub/runtime"
 
 import { webPushErrors } from "./errors.ts"
@@ -20,7 +19,9 @@ import { createVapidSigner, generateVapidKeys, isPushSubscription, maxPayloadByt
 import type { Result } from "@vite-hub/runtime"
 import type { WebPushDatabase, StoredKeys, StoredSubscription } from "./store.ts"
 import type { WebPush, WebPushErrorCode, WebPushMessage, WebPushOwner, WebPushSendOptions, WebPushSubscriptionInput } from "./types.ts"
+import type { VapidSigner } from "./web-push.ts"
 
+const encoder = new TextEncoder()
 const sealPurpose = "web-push:vapid"
 const plainPrivateKey = /^[\w-]{43}$/
 const settlingMs = 60_000
@@ -50,7 +51,7 @@ function encodeMessage({ to: _to, ttl = "1d", data, ...notification }: WebPushMe
   if (!notification.title && !data) throw invalid("it has no `title` and no `data`.")
   let payload: Uint8Array<ArrayBuffer>
   try {
-    payload = new TextEncoder().encode(JSON.stringify({ ...data, ...notification }))
+    payload = encoder.encode(JSON.stringify({ ...data, ...notification }))
   }
   catch (cause) {
     throw invalid("its `data` is not JSON.", cause)
@@ -67,6 +68,7 @@ function encodeMessage({ to: _to, ttl = "1d", data, ...notification }: WebPushMe
 /** Creates Web Push over a Drizzle Database, for a script or a test. In an app, import `webPush`. */
 export function createWebPush({ database, seal, sessions, subject, unseal }: CreateWebPushOptions): WebPushInstance {
   const store = createWebPushStore(database)
+  let cachedSigner: { key: string, signer: Promise<VapidSigner> } | undefined
 
   const run = async <T>(action: string, task: () => Promise<T>): Promise<Result<T, WebPushErrorCode>> => {
     try {
@@ -86,15 +88,32 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
     return (await store.readKeys())!
   }
 
-  const vapidKeys = async () => {
-    const { privateKey, publicKey } = await storedKeys()
-    if (plainPrivateKey.test(privateKey)) {
-      await store.sealKeys(privateKey, await seal(sealPurpose, privateKey))
-      return { publicKey, privateKey }
+  const vapidSigner = async (): Promise<VapidSigner> => {
+    const stored = await storedKeys()
+    const contact = subject()
+    let sealedPrivateKey = stored.privateKey
+    let plainKey: string | undefined
+    if (plainPrivateKey.test(sealedPrivateKey)) {
+      plainKey = sealedPrivateKey
+      sealedPrivateKey = await seal(sealPurpose, plainKey)
+      await store.sealKeys(plainKey, sealedPrivateKey)
     }
-    const [error, opened] = await unseal(sealPurpose, privateKey)
-    if (error || typeof opened !== "string") throw webPushErrors.WEB_PUSH_KEYS_UNREADABLE({ cause: error })
-    return { publicKey, privateKey: opened }
+    const cacheKey = `${stored.publicKey}\0${sealedPrivateKey}\0${contact}`
+    if (cachedSigner?.key === cacheKey) return await cachedSigner.signer
+    const create = async () => {
+      const privateKey = plainKey ?? await (async () => {
+        const [error, opened] = await unseal(sealPurpose, sealedPrivateKey)
+        if (error || typeof opened !== "string") throw webPushErrors.WEB_PUSH_KEYS_UNREADABLE({ cause: error })
+        return opened
+      })()
+      return await createVapidSigner({ publicKey: stored.publicKey, privateKey, subject: contact })
+    }
+    const entry = { key: cacheKey, signer: create() }
+    cachedSigner = entry
+    entry.signer.catch(() => {
+      if (cachedSigner === entry) cachedSigner = undefined
+    })
+    return await entry.signer
   }
 
   const live = async (rows: StoredSubscription[], user: string, event: unknown): Promise<StoredSubscription[]> => {
@@ -120,39 +139,45 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
       const report = { sent: 0, gone: 0, failed: 0 }
       const rows = await live(await store.find(message.to), message.to.user, event)
       if (!rows.length) return report
-      const authorize = await createVapidSigner({ ...await vapidKeys(), subject: subject() })
-      await mapWithLimit(rows, maxParallelSends, async (row, index) => {
-        const current = async (delayed: boolean) => {
-          if (delayed && row.session && !(await live([row], row.user, event)).length) return false
-          return store.unchanged(row)
-        }
-        const post = () => sendWebPush(row, payload, authorize, ttlSeconds)
-        try {
-          if (!await current(index >= maxParallelSends)) return
-          let response = await post()
-          if (isGone(response) && Date.now() - row.createdAt < settlingMs) {
-            await new Promise(resolve => setTimeout(resolve, 1000))
-            if (!await current(true)) {
-              report.gone++
-              return
+      const authorize = await vapidSigner()
+      for (let start = 0; start < rows.length; start += maxParallelSends) {
+        const wave = rows.slice(start, start + maxParallelSends)
+        const liveWave = start > 0 ? await live(wave, message.to.user, event) : wave
+        if (!liveWave.length) continue
+        const stillUnchanged = await store.unchangedBatch(liveWave)
+        const ready = liveWave.filter(row => stillUnchanged.has(row.endpoint))
+        await Promise.all(ready.map(async (row) => {
+          const post = () => sendWebPush(row, payload, authorize, ttlSeconds)
+          try {
+            let response = await post()
+            if (isGone(response) && Date.now() - row.createdAt < settlingMs) {
+              await new Promise(resolve => setTimeout(resolve, 1000))
+              if (row.session && !(await live([row], row.user, event)).length) {
+                report.gone++
+                return
+              }
+              if (!await store.unchanged(row)) {
+                report.gone++
+                return
+              }
+              response = await post()
             }
-            response = await post()
+            if (response.ok) report.sent++
+            else if (isGone(response)) {
+              await store.removeUnchanged(row)
+              report.gone++
+            }
+            else {
+              report.failed++
+              console.error(`[vitehub] Web Push could not reach a device: ${new URL(row.endpoint).host} answered ${response.status}`)
+            }
           }
-          if (response.ok) report.sent++
-          else if (isGone(response)) {
-            await store.removeUnchanged(row)
-            report.gone++
-          }
-          else {
+          catch {
             report.failed++
-            console.error(`[vitehub] Web Push could not reach a device: ${new URL(row.endpoint).host} answered ${response.status}`)
+            console.error("[vitehub] Web Push could not reach a device")
           }
-        }
-        catch {
-          report.failed++
-          console.error("[vitehub] Web Push could not reach a device")
-        }
-      })
+        }))
+      }
       return report
     }),
   }

@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import { defineErrors } from "@vite-hub/runtime"
 
+import { orderGroupedRows } from "../src/aggregate.ts"
 import { analyticsPostgresTables, analyticsTables } from "../src/database.ts"
 import { createDatabaseAnalyticsDriver } from "../src/drivers/database.ts"
 import { createKVAnalyticsDriver } from "../src/drivers/kv.ts"
@@ -254,4 +255,119 @@ describe("KV user deletion", () => {
     expect(await first.query!(query({ metric: "users" }))).toEqual([{ value: 0 }])
     expect(await first.query!(query())).toEqual([{ value: 2 }])
   })
+
+  it("deletes a user across retention days in parallel batches and reads day parts concurrently", async () => {
+    const kv = memoryKV()
+    const seeder = createKVAnalyticsDriver(kv)
+    for (let d = 0; d < 40; d++) {
+      await seeder.write([event({ time: now - d * day, user: d % 4 === 0 ? "alice" : "bob" }), event({ time: now - d * day })])
+    }
+    let inFlight = 0
+    let peak = 0
+    const slow: typeof kv = {
+      ...kv,
+      async list(options) {
+        peak = Math.max(peak, ++inFlight)
+        await new Promise(resolve => setTimeout(resolve, 2))
+        inFlight--
+        return kv.list(options)
+      },
+      async set(key, value, options) {
+        peak = Math.max(peak, ++inFlight)
+        await new Promise(resolve => setTimeout(resolve, 2))
+        inFlight--
+        return kv.set(key, value, options)
+      },
+    }
+    const driver = createKVAnalyticsDriver(slow)
+    await driver.deleteUser!("alice")
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(16)
+    expect(JSON.stringify([...kv.values])).not.toContain("alice")
+    expect(await seeder.query!(query({ since: now - 45 * day, metric: "users" }))).toEqual([{ value: 1 }])
+
+    peak = 0
+    await driver.query!(query({ since: now, until: now + 1 }))
+    expect(peak).toBe(2)
+  })
+})
+
+describe("database funnel and indexes", () => {
+  it("runs a multi-step funnel in one SQL query and enforces range, order, and zero matches", async () => {
+    const client = createClient({ url: ":memory:" })
+    await client.executeMultiple(analyticsTables.join(";\n"))
+    const indexRows = (await client.execute("select name from sqlite_master where type = 'index' and tbl_name = 'vitehub_analytics_events'")).rows
+    expect(indexRows.map(row => row.name)).toEqual(expect.arrayContaining([
+      "vitehub_analytics_events_user",
+      "vitehub_analytics_events_name_visitor_time",
+    ]))
+
+    let queries = 0
+    const tracked = Object.assign(Object.create(client), {
+      execute: async (stmt: Parameters<typeof client.execute>[0]) => {
+        queries++
+        return client.execute(stmt)
+      },
+    })
+    const driver = createDatabaseAnalyticsDriver(drizzle({ client: tracked }))
+
+    queries = 0
+    expect(await driver.funnel!({ since, until: now, steps: ["s1", "s2", "s3", "s4"] })).toEqual([
+      { event: "s1", visitors: 0 },
+      { event: "s2", visitors: 0 },
+      { event: "s3", visitors: 0 },
+      { event: "s4", visitors: 0 },
+    ])
+    expect(queries).toBe(1)
+
+    await driver.write([
+      event({ time: since - 1, name: "s1", visitor: "early" }),
+      event({ time: since + 10, name: "s2", visitor: "early" }),
+      event({ time: since + 10, name: "s1", visitor: "same-ts" }),
+      event({ time: since + 10, name: "s2", visitor: "same-ts" }),
+      event({ time: since + 20, name: "s3", visitor: "same-ts" }),
+      event({ time: now, name: "s4", visitor: "same-ts" }),
+      event({ time: since + 50, name: "s1", visitor: "reversed" }),
+      event({ time: since + 40, name: "s2", visitor: "reversed" }),
+      event({ time: since + 10, name: "s1", visitor: null }),
+      event({ time: since + 20, name: "s2", visitor: null }),
+    ])
+
+    queries = 0
+    expect(await driver.funnel!({ since, until: now, steps: ["s1", "s2", "s3", "s4"] })).toEqual([
+      { event: "s1", visitors: 2 },
+      { event: "s2", visitors: 1 },
+      { event: "s3", visitors: 1 },
+      { event: "s4", visitors: 0 },
+    ])
+    expect(queries).toBe(1)
+    client.close()
+  })
+
+  it("creates user and funnel covering indexes in Postgres", async () => {
+    const pg = new PGlite()
+    await pg.exec(analyticsPostgresTables.join(";\n"))
+    const result = await pg.query<{ indexname: string }>("select indexname from pg_indexes where tablename = 'vitehub_analytics_events'")
+    expect(result.rows.map(row => row.indexname)).toEqual(expect.arrayContaining([
+      "vitehub_analytics_events_user",
+      "vitehub_analytics_events_name_visitor_time",
+    ]))
+    await pg.close()
+  })
+})
+
+it("orders grouped rows in one pass while preserving null groups and skipping unranked rows", () => {
+  const rows = [
+    { group: "b", time: "t1", value: 1 },
+    { group: null, time: "t1", value: 2 },
+    { group: "dropped", time: "t1", value: 9 },
+    { group: "a", time: "t1", value: 3 },
+    { group: "b", time: "t2", value: 4 },
+  ]
+  expect(orderGroupedRows(["a", null, "missing", "b"], rows, row => row.group)).toEqual([
+    { group: "a", time: "t1", value: 3 },
+    { group: null, time: "t1", value: 2 },
+    { group: "b", time: "t1", value: 1 },
+    { group: "b", time: "t2", value: 4 },
+  ])
 })
