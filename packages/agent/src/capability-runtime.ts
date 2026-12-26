@@ -307,7 +307,7 @@ export function normalizeMode(value: unknown, label: string): AgentCapabilityMod
   throw agentDiagnostics.AGENT_C0007({ label })
 }
 
-const normalizedCapabilitiesCache = new WeakMap<readonly unknown[], { input: readonly unknown[], observability: AgentCapabilityDefinition | undefined, result: AgentCapabilityDefinition[] }>()
+const normalizedCapabilitiesCache = new WeakMap<readonly unknown[], { ids: string[], result: AgentCapabilityDefinition[] }>()
 
 export function normalizeCapabilities(
   capabilities: AgentStaticCapabilitiesList | undefined = [],
@@ -316,7 +316,9 @@ export function normalizeCapabilities(
   const observability = hostObservability()?.capability
   if (capabilities.length === 0 && !observability) return []
   const cached = normalizedCapabilitiesCache.get(capabilities)
-  if (cached && cached.observability === observability && cached.input.length === capabilities.length && cached.input.every((item, index) => item === capabilities[index])) {
+  if (!observability && cached && cached.result.length === capabilities.length && cached.result.every((item, index) =>
+    item === capabilities[index] && item.id === cached.ids[index] && item.capabilities === undefined && item.cli === undefined && !isHostObservabilityCapability(item),
+  )) {
     return cached.result.slice()
   }
   const explicit: AgentCapabilityDefinition[] = []
@@ -346,9 +348,8 @@ export function normalizeCapabilities(
     if (seen.has(observability.id)) throw agentDiagnostics.AGENT_C0009({ id: observability.id })
     add(defineCapability(observability))
   }
-  const entry = { input: capabilities.slice(), observability, result: normalized }
-  normalizedCapabilitiesCache.set(capabilities, entry)
-  normalizedCapabilitiesCache.set(normalized, { input: normalized.slice(), observability, result: normalized })
+  if (observability || explicit.length !== capabilities.length || explicit.some(item => item.capabilities !== undefined || item.cli !== undefined)) return normalized
+  normalizedCapabilitiesCache.set(capabilities, { ids: normalized.map(item => item.id), result: normalized })
   return normalized.slice()
 }
 

@@ -126,6 +126,9 @@ describe("messages brand guards and incremental text-delta validation", () => {
     expect(() => applyStreamEvent(messages, { type: "text-delta", id: "t2", messageId: "msg-1", text: undefined as unknown as string })).toThrow()
     expect(() => applyStreamEvent(messages, { type: "text-delta", id: "t1", messageId: "msg-1", role: "invalid" as "assistant", text: "x" })).toThrow()
 
+    messages[0]!.parts[0] = { type: "text", text: "replacement" }
+    expect(() => applyStreamEvent(messages, { type: "text-delta", id: "t1", messageId: "msg-1", text: "!" })).toThrow("must follow a matching tool-call")
+
     const mutated = { ...messages[0]!, createdAt: new Date() as unknown as string }
     expect(() => applyStreamEvent([mutated], { type: "text-delta", id: "t1", messageId: "msg-1", text: "!" })).toThrow("must be serialized before storing")
   })
@@ -174,6 +177,14 @@ describe("capability runtime hooks, normalization cache, and O(T) MCP transforms
     expect(normalizeCapabilities(list).map(c => c.id)).toEqual(["cap-a", "cap-b"])
   })
 
+  it("drops removed nested capabilities when the resolver reuses its list", () => {
+    const children = [defineCapability({ id: "child" })]
+    const list = [defineCapability({ id: "parent", capabilities: children })]
+    expect(normalizeCapabilities(list).map(item => item.id)).toEqual(["child", "parent"])
+    children.pop()
+    expect(normalizeCapabilities(list).map(item => item.id)).toEqual(["parent"])
+  })
+
   it("preserves MCP provenance and original names across renames and rejects unattributed replacements", async () => {
     const initial: AgentToolSet = {
       first: { name: "first", metadata: { mcpServer: "srv", originalName: "read" } },
@@ -216,6 +227,8 @@ describe("cached JSON-Schema tool input validation", () => {
     await expect(validateToolInput(tool, { query: "ok2" })).resolves.toEqual({ query: "ok2" })
     await expect(validateToolInput(tool, { query: "a" })).rejects.toThrow('Invalid input for Agent tool "search"')
     await expect(validateToolInput(tool, { query: "ok", extra: true })).rejects.toThrow('Invalid input for Agent tool "search"')
+    schema.required = ["query", "limit"]
+    await expect(validateToolInput(tool, { query: "ok" })).rejects.toThrow('Invalid input for Agent tool "search"')
     await expect(validateToolInput(otherTool, { n: 3 })).resolves.toEqual({ n: 3 })
     await expect(validateToolInput(otherTool, { n: "bad" })).rejects.toThrow('Invalid input for Agent tool "count"')
   })

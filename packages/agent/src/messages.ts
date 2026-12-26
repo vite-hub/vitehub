@@ -547,46 +547,6 @@ function assertSerializable(value: unknown, field: string): void {
   }
 }
 
-interface ValidatedMessageFingerprint {
-  createdAt: string | undefined
-  id: string
-  lastPart: MessagePart | undefined
-  metadata: MessageMetadata | undefined
-  partCount: number
-  role: MessageRole
-}
-
-const validatedMessages = new WeakMap<Message, ValidatedMessageFingerprint>()
-
-function isValidMessageRole(role: unknown): role is MessageRole {
-  return role === "assistant" || role === "system" || role === "tool" || role === "user"
-}
-
-function recordValidatedMessage(message: Message): void {
-  validatedMessages.set(message, {
-    createdAt: message.createdAt,
-    id: message.id,
-    lastPart: message.parts.at(-1),
-    metadata: message.metadata,
-    partCount: message.parts.length,
-    role: message.role,
-  })
-}
-
-function isValidatedMessageUnchanged(message: Message | undefined): boolean {
-  if (!message) return false
-  const snapshot = validatedMessages.get(message)
-  return Boolean(
-    snapshot
-    && snapshot.id === message.id
-    && snapshot.role === message.role
-    && snapshot.createdAt === message.createdAt
-    && snapshot.metadata === message.metadata
-    && snapshot.partCount === message.parts.length
-    && snapshot.lastPart === message.parts.at(-1),
-  )
-}
-
 export function validateMessage(message: Message): void {
   assertString(message.id, "message.id")
   assertSerializable(message.id, "message.id")
@@ -602,6 +562,12 @@ export function validateMessage(message: Message): void {
   }
   if (!Array.isArray(message.parts)) {
     throw messageDiagnostics.AGENT_R0653({ message: "[vitehub:messages] message.parts must be an array." })
+  }
+
+  const first = message.parts[0]
+  if (message.parts.length === 1 && first?.type === "text" && typeof first.text === "string") {
+    assertSerializable(first, "message.parts[0]")
+    return
   }
 
   const openToolCalls = new Map<string, ToolCallPart | ApprovalRequestPart>()
@@ -676,19 +642,17 @@ export function validateMessage(message: Message): void {
         throw messageDiagnostics.AGENT_R0664({ message: `[vitehub:messages] Unsupported message part type: ${String((part as { type?: unknown }).type)}.` })
     }
   }
-  recordValidatedMessage(message)
 }
 
-function findOrCreateMessage(messages: Message[], event: StreamEvent): { created: boolean, index: number, message: Message } {
+function findOrCreateMessage(messages: Message[], event: StreamEvent): Message {
   const fallback = messages.at(-1)
   const id = event.messageId || (fallback?.role === "assistant" ? fallback.id : createId("msg"))
-  const index = messages.findIndex(item => item.id === id)
-  if (index !== -1) {
-    return { created: false, index, message: messages[index]! }
+  let message = messages.find(item => item.id === id)
+  if (!message) {
+    message = createMessage({ id, parts: [], role: "assistant" })
+    messages.push(message)
   }
-  const message = createMessage({ id, parts: [], role: "assistant" })
-  messages.push(message)
-  return { created: true, index: messages.length - 1, message }
+  return message
 }
 
 export function applyStreamEvent(messages: Message[], event: StreamEvent): Message[] {
@@ -700,25 +664,16 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
     return next
   }
 
-  const { created, index, message } = findOrCreateMessage(next, event)
-  const sourceValid = created || isValidatedMessageUnchanged(messages[index])
+  const message = findOrCreateMessage(next, event)
   if ("role" in event && event.role) message.role = event.role
 
   if (event.type === "text-delta") {
     const last = message.parts.at(-1)
     if (last?.type === "text" && (!event.id || last.id === event.id)) {
       last.text += event.text
-      if (sourceValid && typeof event.text === "string" && isValidMessageRole(message.role)) {
-        recordValidatedMessage(message)
-        return next
-      }
     }
     else {
       message.parts.push(omitUndefined({ id: event.id, text: event.text, type: "text" }) as TextPart)
-      if (sourceValid && typeof event.text === "string" && (event.id === undefined || typeof event.id === "string") && isValidMessageRole(message.role)) {
-        recordValidatedMessage(message)
-        return next
-      }
     }
   }
   else if ("data" in event && (event.type === "data" || event.type.startsWith("data-"))) {

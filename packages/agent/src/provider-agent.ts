@@ -1474,7 +1474,7 @@ type JsonSchemaValidator = InstanceType<JsonSchemaValidatorModule["Validator"]>
 type JsonSchemaInput = ConstructorParameters<JsonSchemaValidatorModule["Validator"]>[0]
 
 let jsonSchemaValidatorModule: Promise<JsonSchemaValidatorModule> | undefined
-const compiledToolInputValidators = new WeakMap<object, JsonSchemaValidator>()
+const compiledToolInputValidators = new WeakMap<object, { source: string, validator: JsonSchemaValidator }>()
 
 function loadJsonSchemaValidatorModule(): Promise<JsonSchemaValidatorModule> {
   return jsonSchemaValidatorModule ??= import("@cfworker/json-schema").catch((error: unknown) => {
@@ -1492,14 +1492,17 @@ export async function validateToolInput(tool: AgentToolDefinition, input: unknow
     if (result.issues?.length) throw agentDiagnostics.AGENT_R0697({ message: `[vitehub] Invalid input for Agent tool "${tool.name}".` })
     return "value" in result ? result.value : input
   }
-  let validator = compiledToolInputValidators.get(tool.inputSchema)
-  if (!validator) {
+  const schema = tool.inputSchema
+  const source = JSON.stringify(schema)
+  let compiled = compiledToolInputValidators.get(schema)
+  if (!compiled || compiled.source !== source) {
     const { Validator } = await loadJsonSchemaValidatorModule()
-    // SAFETY: Non-Standard-Schema tool input schemas are JSON Schema draft-07 objects accepted by @cfworker/json-schema.
-    validator = new Validator({ ...tool.inputSchema } as JsonSchemaInput, "7")
-    compiledToolInputValidators.set(tool.inputSchema, validator)
+    // SAFETY: The serialized tool schema is a draft-07 JSON Schema. Parse a private copy so later edits cannot change compiled references.
+    const validator = new Validator(JSON.parse(source) as JsonSchemaInput, "7")
+    compiled = { source, validator }
+    compiledToolInputValidators.set(schema, compiled)
   }
-  const result = validator.validate(input)
+  const result = compiled.validator.validate(input)
   if (!result.valid) throw agentDiagnostics.AGENT_R0698({ message: `[vitehub] Invalid input for Agent tool "${tool.name}": ${result.errors.map(error => error.error).join("; ")}` })
   return input
 }

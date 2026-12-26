@@ -18,7 +18,15 @@ const builtinTags = [
 
 const regExpSourceGetter = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!
 const regExpFlagsGetter = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags")!.get!
-const urlHrefGetter = Object.getOwnPropertyDescriptor(URL.prototype, "href")!.get!
+function resolveUrlHrefGetter() {
+  for (let prototype: object | null = URL.prototype; prototype; prototype = Object.getPrototypeOf(prototype)) {
+    const getter = Object.getOwnPropertyDescriptor(prototype, "href")?.get
+    if (getter) return getter
+  }
+  return URL.prototype.toString
+}
+
+const urlHrefGetter = resolveUrlHrefGetter()
 const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!
 const sharedArrayBufferByteLengthGetter = typeof SharedArrayBuffer === "undefined"
   ? undefined
