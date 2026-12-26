@@ -6,11 +6,18 @@ const still = "[data-slot=\"example-still\"]"
 const copy = root => `${root} [data-slot="copy-button"]`
 const written = () => window.written
 
+export const served = ["data-comark-typeset"]
+
 export const ready = async (page) => {
   await page.waitForSelector(`${document} [data-slot="markdown-image-unavailable"]`)
   await page.waitForSelector(`${document} [data-slot="code-block"]`)
   await page.waitForSelector("[data-slot=\"example-caller\"] [data-slot=\"caller-pre\"]")
   await untilQuiet(page)
+  const shared = await page.evaluate(() => {
+    const styles = [...window.document.querySelectorAll("style[data-comark-typeset]")]
+    return styles.length >= 2 && styles.filter(style => style.textContent).length <= 1 && window.document.adoptedStyleSheets.length === 1
+  })
+  if (!shared) throw new Error("Markdown documents did not share their styles")
 }
 
 export default quiet([
