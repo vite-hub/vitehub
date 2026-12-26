@@ -140,6 +140,7 @@ export interface EditorPreviewCore {
 
 export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore {
   let activeTarget: HTMLElement | undefined;
+  let activeTargetPath: string | undefined;
   let originPath: string | undefined;
   let origin: "editor" | "preview" | undefined;
   let lastEdit: EditorPreviewEdit | undefined;
@@ -197,10 +198,12 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     const color = pane && frames.length ? getComputedStyle(pane).getPropertyValue("--vh-source-link") : "";
     for (const root of frames) root.style.setProperty("--vh-source-link", color);
     mark("hovered", target(host.hoveredPath()));
-    const active = target(host.activePath());
+    const path = host.activePath();
+    const active = target(path);
     mark("active", active);
-    if (active && active !== activeTarget) scrollWithin(active, pane);
+    if (active && (active !== activeTarget || path !== activeTargetPath)) scrollWithin(active, pane);
     activeTarget = active;
+    activeTargetPath = path;
   }
 
   function place(pane: HTMLElement, element: HTMLElement): EditorPreviewPlace {
@@ -366,6 +369,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       for (const remove of instrumented.values()) remove();
       instrumented.clear();
       activeTarget = undefined;
+      activeTargetPath = undefined;
       clearTimeout(leaving);
       clearTimeout(revealed);
     };
