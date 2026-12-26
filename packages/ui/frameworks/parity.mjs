@@ -140,7 +140,9 @@ function readPage() {
     animation.pause()
     animation.currentTime = 0
   }
-  const attributes = element => [...element.attributes].filter(({ name }) => name !== "data-v-app" && name !== "value" && name !== "checked").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [], element.checked === true ? [{ name: "checked", value: "" }] : [])
+  const attributes = element => [...element.attributes]
+    .filter(({ name, value }) => !(name === "data-comark-typeset-root" && value === "" && element.dataset.slot === "markdown"))
+    .filter(({ name }) => name !== "data-v-app" && name !== "value" && name !== "checked").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [], element.checked === true ? [{ name: "checked", value: "" }] : [])
     .map(({ name, value }) => {
       if (references.has(name)) return [name, value.split(/\s+/).filter(Boolean).map(token).join(" ")]
       if (name === "style") return [name, [...element.style].map(property => `${property}: ${element.style.getPropertyValue(property)}`).sort().join("; ")]

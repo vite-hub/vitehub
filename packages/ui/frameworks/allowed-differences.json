@@ -88,6 +88,7 @@
       "comments-panel",
       "copy-button",
       "drop-field",
+      "editor-preview-states",
       "hold-to-delete",
       "inline-edit",
       "markdown",
@@ -99,7 +100,7 @@
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, editor-preview, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
   },
   {
     "framework": "react",
@@ -117,6 +118,7 @@
       "comments-panel",
       "copy-button",
       "drop-field",
+      "editor-preview-states",
       "hold-to-delete",
       "inline-edit",
       "markdown",
@@ -128,7 +130,7 @@
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, editor-preview, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
   },
   {
     "framework": "svelte",
@@ -145,6 +147,7 @@
       "code-block",
       "copy-button",
       "drop-field",
+      "editor-preview-states",
       "hold-to-delete",
       "inline-edit",
       "markdown",
@@ -156,7 +159,7 @@
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, editor-preview, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
   },
   {
     "framework": "react",
@@ -346,27 +349,6 @@
     "match": "The content renders inside a form",
     "example": "comments-list",
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a dialog's content renders inside a form. The picture stack of a comment box sits in the form of the box and opens its pictures in a dialog from there, so the dialog content belongs to that form. The Vue item logs the same warning, and a production build has no warning."
-  },
-  {
-    "framework": "react",
-    "field": "resources",
-    "match": "media query listeners: 2",
-    "example": "comments-thread",
-    "reason": "The motion engine reads the reduced-motion query once and keeps that listener for the life of the page. After hydration the React list reads it at load, and the Vue list reads it at its first change. Both hold the same two listeners afterwards."
-  },
-  {
-    "framework": "react",
-    "field": "resources",
-    "match": "media query listeners: 2",
-    "example": "comments-panel",
-    "reason": "After the panel opens a thread, the React and Svelte pages hold one more page-lifetime media query listener than Vue: the shared @ui-sdk/core preference reader that the comments-thread example also holds in all three frameworks. The count stays at two through every later step, so it does not grow, and it does not belong to the panel."
-  },
-  {
-    "framework": "svelte",
-    "field": "resources",
-    "match": "media query listeners: 2",
-    "example": "comments-panel",
-    "reason": "After the panel opens a thread, the React and Svelte pages hold one more page-lifetime media query listener than Vue: the shared @ui-sdk/core preference reader that the comments-thread example also holds in all three frameworks. The count stays at two through every later step, so it does not grow, and it does not belong to the panel."
   },
   {
     "example": "document-editor",

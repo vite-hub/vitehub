@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
+import { Plugin } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/vue-3";
 import { h } from "vue";
 import { describe, expect, it, vi } from "vitest";
@@ -105,7 +106,11 @@ describe("EditorPreview", () => {
   });
 
   it("starts from the default props when nothing is bound", async () => {
-    await mounted({ defaultHoveredPath: "1", defaultViewport: "mobile" });
+    await mounted({ defaultHoveredPath: "1", defaultActivePath: "2", defaultViewport: "mobile" });
+    const reveal = wrapper.find<HTMLButtonElement>('[data-slot="editor-preview-reveal"]');
+    reveal.element.focus();
+    await reveal.trigger("click");
+    expect(preview("blockquote").attributes("data-source-revealed")).toBe("");
     expect(preview("[data-source-hovered]").text()).toBe("First paragraph.");
     expect(preview("[data-slot=\"browser-frame\"]").html()).toContain("mobile");
   });
@@ -142,11 +147,56 @@ describe("EditorPreview", () => {
     expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("2.0");
   });
 
+  it("clears Edit when the hovered block disappears", async () => {
+    await mounted();
+    const target = preview("blockquote");
+    await target.trigger("pointerover");
+    expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(true);
+    target.element.remove();
+    await vi.waitFor(() => expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(false));
+    expect(emitted("update:hoveredPath")).toBeUndefined();
+  });
+
+  it("updates Edit when a hovered element changes paths", async () => {
+    await mounted();
+    const target = preview("blockquote");
+    await target.trigger("pointerover");
+    target.element.setAttribute("data-source-path", "1");
+    await vi.waitFor(() => expect(emitted("update:hoveredPath")).toBe("1"));
+    await wrapper.find('[data-slot="editor-preview-edit"]').trigger("click");
+    expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("1");
+  });
+
   it("links an element with no path by its text", async () => {
     await mounted();
     await preview("[data-source-text]").trigger("pointerover");
     expect(emitted("update:hoveredPath")).toBe("3");
     expect(block(3).hasAttribute("data-source-hovered")).toBe(true);
+  });
+
+  it("follows a text-linked Edit target when only the editor gains a block", async () => {
+    await mounted();
+    await preview("[data-source-text]").trigger("pointerover");
+    editor.registerPlugin(new Plugin({
+      appendTransaction(transactions, _, state) {
+        if (transactions.some(transaction => transaction.getMeta("prepend"))) return state.tr.insert(0, state.doc.firstChild!);
+      },
+    }));
+    editor.view.dispatch(editor.state.tr.setMeta("prepend", true));
+    await vi.waitFor(() => expect(emitted("update:hoveredPath")).toBe("4"));
+    await wrapper.find('[data-slot="editor-preview-edit"]').trigger("click");
+    expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("4");
+  });
+
+  it("restores hover when preview text matches again", async () => {
+    await mounted();
+    const target = preview("[data-source-text]");
+    await target.trigger("pointerover");
+    expect(emitted("update:hoveredPath")).toBe("3");
+    target.element.textContent = "No match";
+    await vi.waitFor(() => expect(emitted("update:hoveredPath")).toBeUndefined());
+    target.element.textContent = "First paragraph.";
+    await vi.waitFor(() => expect(emitted("update:hoveredPath")).toBe("1"));
   });
 
   it("outlines the element of a hovered block, and leaves the editor block alone", async () => {
@@ -158,6 +208,21 @@ describe("EditorPreview", () => {
     expect(block(1).hasAttribute("data-source-hovered")).toBe(false);
     await wrapper.find('[data-slot="editor-preview-editor-scroll"]').trigger("pointerleave");
     expect(preview("p").attributes("data-source-hovered")).toBeUndefined();
+  });
+
+  it.each(["mutation", "load"])("scrolls a reused active block after a preview %s above it", async change => {
+    await mounted({}, { default: () => [h("img"), ...render()] });
+    editor.commands.focus(sourceBlock(editor.state.doc, "2.0")!.pos + 1);
+    await flushPromises();
+    const active = preview("blockquote").element;
+    expect(active.hasAttribute("data-source-active")).toBe(true);
+    const parent = active.parentElement!;
+    Object.defineProperties(parent, { scrollHeight: { value: 500 }, clientHeight: { value: 100 } });
+    vi.spyOn(parent, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
+    vi.spyOn(active, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 200 - parent.scrollTop, 200, 20));
+    if (change === "load") preview("img").element.dispatchEvent(new Event("load"));
+    else preview("p").element.textContent = "More content above the active block.";
+    await vi.waitFor(() => expect(parent.scrollTop).toBe(136));
   });
 
   it("follows the caret from the keyboard: the active block, Show in preview, and Enter on a linked element", async () => {

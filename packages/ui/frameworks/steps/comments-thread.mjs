@@ -14,6 +14,8 @@ const typed = async (page, selector, text) => {
   await page.locator(selector).first().pressSequentially(text)
 }
 
+export const ready = page => page.evaluate(() => import("/steps/thread-motion.mjs"))
+
 export default quiet([
   {
     name: "React sends the draft text and mention IDs shown after editing",
