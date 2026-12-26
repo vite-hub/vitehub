@@ -201,6 +201,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const t = raw(`"${table}"`)
   /** The keys that `dedupeFor` holds after a job has run. A row stays until its `until` has passed. */
   const dedupeName = `"${table}_dedupe"`
+  const dedupeUntilIndexName = `"${table}_dedupe_until"`
+  const dedupePruneBatchSize = 500
   const d = raw(dedupeName)
   let sweptAt = 0
   const times = sql`to_json(run_at) #>> '{}' as run_at, to_json(created_at) #>> '{}' as created_at, to_json(failed_at) #>> '{}' as failed_at, to_json(updated_at) #>> '{}' as updated_at, to_json(locked_until) #>> '{}' as locked_until`
@@ -226,7 +228,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   async function existingTables(query: PostgresQueueQuery) {
     const { rows: [row] } = await run(sql`select
       to_regclass(${`"${table}"`}) is not null as jobs,
-      to_regclass(${dedupeName}) is not null as dedupe`, query)
+      to_regclass(${dedupeName}) is not null as dedupe,
+      to_regclass(${dedupeUntilIndexName}) is not null as dedupe_until`, query)
     return row
   }
 
@@ -234,7 +237,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     ready ??= (async () => {
       const control = await ownConnection()
       const existing = await existingTables(control.query)
-      if (existing?.jobs && existing.dedupe) return
+      if (existing?.jobs && existing.dedupe && existing.dedupe_until) return
       await control.begin(async (tx) => {
         await run(sql`select pg_advisory_xact_lock(hashtext(${`vitehub:queue:${table}`}))`, tx)
         const existing = await existingTables(tx)
@@ -245,6 +248,20 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
           until timestamptz not null,
           primary key (queue, idempotency_key)
         )`, tx)
+        if (!existing?.dedupe_until) {
+          if (existing?.dedupe && existing?.jobs) {
+            await run(sql`savepoint dedupe_until_index`, tx)
+            try {
+              await run(sql`create index if not exists ${raw(dedupeUntilIndexName)} on ${d} (until)`, tx)
+              await run(sql`release savepoint dedupe_until_index`, tx)
+            }
+            catch (error) {
+              await run(sql`rollback to savepoint dedupe_until_index`, tx)
+              if (!isRecord(error) || error.code !== "42501") throw error
+            }
+          }
+          else await run(sql`create index if not exists ${raw(dedupeUntilIndexName)} on ${d} (until)`, tx)
+        }
         if (existing?.jobs) return
         await run(sql`create table if not exists ${t} (
           id uuid primary key,
@@ -608,6 +625,40 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   }
 
   const identityQuery = `select current_database() as database, extract(epoch from pg_postmaster_start_time())::text as started, to_regclass('${table}')::oid::text as relation`
+  let ownIdentity: Promise<Record<string, unknown> | undefined> | undefined
+  const verifiedTransactions = new WeakMap<object, Promise<void>>()
+
+  function readOwnIdentity(): Promise<Record<string, unknown> | undefined> {
+    if (ownIdentity) return ownIdentity
+    const clearIfCurrent = () => { if (ownIdentity === pending) ownIdentity = undefined }
+    const pending: Promise<Record<string, unknown> | undefined> = ownConnection()
+      .then(conn => conn.query(identityQuery))
+      .then(({ rows: [row] }) => row?.relation ? row : (clearIfCurrent(), undefined))
+      .catch((error: unknown) => { clearIfCurrent(); throw error })
+    ownIdentity = pending
+    return pending
+  }
+
+  const identitiesMatch = (ours: Record<string, unknown> | undefined, theirs: Record<string, unknown> | undefined) =>
+    Boolean(ours?.relation && theirs && !["database", "started", "relation"].some(key => theirs[key] !== ours[key]))
+
+  function verifyTransaction(transaction: QueueTransaction, query: (text: string, params: readonly unknown[]) => Promise<Record<string, unknown>[]>, skipCache: boolean): Promise<void> {
+    const cached = skipCache ? undefined : verifiedTransactions.get(transaction)
+    if (cached) return cached
+    const clearTx = () => { if (verifiedTransactions.get(transaction) === check) verifiedTransactions.delete(transaction) }
+    const check: Promise<void> = (async () => {
+      const cachedOurs = ownIdentity !== undefined
+      const [ours, [theirs]] = await Promise.all([readOwnIdentity(), query(identityQuery, [])])
+      if (identitiesMatch(ours, theirs)) return
+      if (cachedOurs) {
+        ownIdentity = undefined
+        if (identitiesMatch(await readOwnIdentity(), theirs)) return
+      }
+      throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" })
+    })().catch((error: unknown) => { clearTx(); throw error })
+    if (!skipCache) verifiedTransactions.set(transaction, check)
+    return check
+  }
 
   function transactionQuery(transaction: QueueTransaction) {
     const query = transaction.$query
@@ -630,11 +681,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   async function enqueueInTransaction(queue: string, prepared: readonly PreparedJob[], transaction: QueueTransaction) {
     const query = transactionQuery(transaction)
     await ensureTable()
-    const { rows: [ours] } = await (await ownConnection()).query(identityQuery)
-    const [theirs] = await query(identityQuery, [])
-    if (!ours?.relation || !theirs || ["database", "started", "relation"].some(key => theirs[key] !== ours[key])) {
-      throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" })
-    }
+    await verifyTransaction(transaction, query, prepared.length === 0)
     return await insertJobs(queue, prepared, query)
   }
 
@@ -677,7 +724,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       }
       if (windows.size > 0 && Date.now() - sweptAt > 60_000) {
         sweptAt = Date.now()
-        await query(`delete from ${dedupeName} where until <= statement_timestamp()`, [])
+        await query(`delete from ${dedupeName} where ctid = any(array(select ctid from ${dedupeName} where until <= statement_timestamp() limit ${dedupePruneBatchSize}))`, [])
       }
     }
     const jobs = prepared.filter(({ entry }) => entry.idempotencyKey === undefined || (firstOfKey.get(entry.idempotencyKey) === entry.id && !accepted.has(entry.idempotencyKey)))
@@ -738,6 +785,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     async close() {
       if (closed) return
       closed = true
+      ownIdentity = undefined
       listenLive = false
       clearTimer()
       await started

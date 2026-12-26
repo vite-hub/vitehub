@@ -12,10 +12,12 @@ import { createCloudflareQueueClient } from "../src/drivers/cloudflare.ts"
 import { createLocalQueueClient, localQueueDeliveryRules } from "../src/drivers/local.ts"
 import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeOutbox, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
+import { queueCapabilities } from "../src/internal/capabilities.ts"
 import { namedQueueHandle, useQueueOutbox } from "../src/runtime/client.ts"
+import { sweepQueueOutbox } from "../src/runtime/outbox.ts"
 
 import type { LocalQueueEngine } from "../src/drivers/local.ts"
-import type { QueueTransaction } from "../src/types.ts"
+import type { QueueOutboxEntry, QueueOutboxStore, QueueTransaction, VercelQueueBatchSendResult } from "../src/types.ts"
 
 interface TestDatabase {
   execute: (query: ReturnType<typeof sql>) => Promise<unknown>
@@ -266,5 +268,203 @@ describe("without a Default Database", () => {
     expect(await audit.send({}, { transaction: { rollback: () => { throw rollback } } })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
     expect(await audit.stage({})).toMatchObject([{ code: "QUEUE_OUTBOX_UNAVAILABLE" }, undefined])
     expect(await useQueueOutbox().sweep()).toMatchObject([{ code: "QUEUE_OUTBOX_UNAVAILABLE" }, undefined])
+  })
+})
+
+describe("sweepQueueOutbox batching and concurrency", () => {
+  function pendingEntries(count: number, customize?: (index: number) => Partial<QueueOutboxEntry>): QueueOutboxEntry[] {
+    const now = Date.now()
+    return Array.from({ length: count }, (_, index) => ({
+      attempts: 1,
+      claimedUntil: now + 300_000,
+      createdAt: now - (count - index),
+      id: `outbox-${index}`,
+      idempotencyKey: `key-${index}`,
+      nextAttemptAt: now,
+      payload: { index },
+      state: "pending" as const,
+      topic: "audit",
+      ...customize?.(index),
+    }))
+  }
+
+  function memoryStore(entries: QueueOutboxEntry[], onSettle?: (entry: QueueOutboxEntry, options?: { error?: string }) => Promise<QueueOutboxEntry["state"] | undefined> | QueueOutboxEntry["state"] | undefined): {
+    settled: Array<{ error?: string, id: string, state: QueueOutboxEntry["state"] | undefined }>
+    store: QueueOutboxStore
+  } {
+    const settled: Array<{ error?: string, id: string, state: QueueOutboxEntry["state"] | undefined }> = []
+    const store: QueueOutboxStore = {
+      claim: async () => entries,
+      list: async () => [],
+      prune: async () => 0,
+      retry: async () => false,
+      settle: async (entry, options) => {
+        const state = onSettle
+          ? await onSettle(entry, options)
+          : options?.error === undefined ? "sent" : entry.attempts >= 10 ? "failed" : "pending"
+        settled.push({ error: options?.error, id: entry.id, state })
+        return state
+      },
+      stage: async () => ({ duplicate: false, id: "" }),
+      statement: async () => ({ id: "", statement: {} }),
+    }
+    return { settled, store }
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("sends per-entry drivers with bounded concurrency and caches client lookups per topic", async () => {
+    const entries = pendingEntries(25, index => ({ topic: index % 2 === 0 ? "audit" : "emails" }))
+    const { settled, store } = memoryStore(entries)
+    let active = 0
+    let peak = 0
+    const send = vi.fn(async () => {
+      active++
+      peak = Math.max(peak, active)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      active--
+      return { messageId: "provider-id" }
+    })
+    const clientFactory = vi.fn(async (topic: string) => await createVercelQueueClient({
+      client: { handleCallback: vi.fn(), send },
+      driver: "vercel",
+      topic,
+    }))
+    const result = await sweepQueueOutbox(store, {
+      capabilities: () => queueCapabilities("vercel"),
+      client: clientFactory,
+      context: () => ({ driver: "vercel", rules: "vercel" }),
+    })
+    expect(result).toEqual({ failed: 0, pending: 0, pruned: 0, sent: 25 })
+    expect(settled).toHaveLength(25)
+    expect(clientFactory).toHaveBeenCalledTimes(2)
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(10)
+  })
+
+  it("batches eligible Vercel entries per topic and isolates dedupeFor/region entries", async () => {
+    const now = Date.now()
+    const entries = [
+      ...pendingEntries(4, index => ({
+        options: index === 0 ? { deliverAt: now + 60_000, retention: "2h" } : undefined,
+      })),
+      ...pendingEntries(2, index => ({
+        id: `special-${index}`,
+        idempotencyKey: `special-key-${index}`,
+        options: index === 0 ? { dedupeUntil: now + 60_000 } : { region: "sfo1" },
+      })),
+    ]
+    const { settled, store } = memoryStore(entries)
+    const send = vi.fn(async () => ({ messageId: "single-id" }))
+    const sendBatch = vi.fn(async (_topic: string, messages: readonly unknown[]): Promise<readonly VercelQueueBatchSendResult[]> =>
+      messages.map((_, index) => ({ messageId: `batch-${index}`, status: "sent" })))
+    const client = await createVercelQueueClient({
+      client: { handleCallback: vi.fn(), send, sendBatch },
+      driver: "vercel",
+      topic: "audit",
+    })
+    const result = await sweepQueueOutbox(store, {
+      capabilities: () => queueCapabilities("vercel"),
+      client: async () => client,
+      context: () => ({ driver: "vercel", rules: "vercel" }),
+    })
+    expect(result).toEqual({ failed: 0, pending: 0, pruned: 0, sent: 6 })
+    expect(sendBatch).toHaveBeenCalledTimes(1)
+    expect(sendBatch.mock.calls[0]?.[1]).toHaveLength(4)
+    expect(sendBatch.mock.calls[0]?.[1]?.[0]).toMatchObject({ idempotencyKey: "key-0", retentionSeconds: 7200 })
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(settled.every(item => item.state === "sent")).toBe(true)
+  })
+
+  it("handles partial and whole-batch failures from Vercel sendBatch so failed entries retry", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const entries = pendingEntries(4, index => ({ attempts: index === 2 ? 10 : 1 }))
+    const { settled, store } = memoryStore(entries)
+    const sendBatch = vi.fn(async (): Promise<readonly VercelQueueBatchSendResult[]> => [
+      { messageId: "m-0", status: "sent" },
+      { messageId: null, status: "deferred" },
+      { error: "rate limited", retryable: true, status: "failed", statusCode: 429 },
+      { error: "bad gateway", retryable: true, status: "failed", statusCode: 502 },
+    ])
+    const client = await createVercelQueueClient({
+      client: { handleCallback: vi.fn(), send: vi.fn(), sendBatch },
+      driver: "vercel",
+      topic: "audit",
+    })
+    const result = await sweepQueueOutbox(store, {
+      capabilities: () => queueCapabilities("vercel"),
+      client: async () => client,
+      context: () => ({ driver: "vercel", rules: "vercel" }),
+    })
+    expect(result).toEqual({ failed: 1, pending: 1, pruned: 0, sent: 2 })
+    expect(settled).toEqual([
+      { error: undefined, id: "outbox-0", state: "sent" },
+      { error: undefined, id: "outbox-1", state: "sent" },
+      { error: "rate limited", id: "outbox-2", state: "failed" },
+      { error: "bad gateway", id: "outbox-3", state: "pending" },
+    ])
+
+    const transportEntries = pendingEntries(3)
+    const transport = memoryStore(transportEntries)
+    sendBatch.mockRejectedValueOnce(new Error("connection reset"))
+    const failedResult = await sweepQueueOutbox(transport.store, {
+      capabilities: () => queueCapabilities("vercel"),
+      client: async () => client,
+      context: () => ({ driver: "vercel", rules: "vercel" }),
+    })
+    expect(failedResult).toEqual({ failed: 0, pending: 3, pruned: 0, sent: 0 })
+    expect(transport.settled.every(item => item.state === "pending" && item.error?.includes("vercel"))).toBe(true)
+  })
+
+  it("isolates partial send failures and propagates settle failures cleanly", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const entries = pendingEntries(12, index => ({ attempts: index === 3 ? 10 : 1 }))
+    const { settled, store } = memoryStore(entries)
+    const send = vi.fn(async (_topic: string, payload: unknown) => {
+      const { index } = payload as { index: number }
+      if (index === 3 || index === 7) throw new Error(`provider-${index}`)
+      return { messageId: `m-${index}` }
+    })
+    const client = await createVercelQueueClient({
+      client: { handleCallback: vi.fn(), send },
+      driver: "vercel",
+      topic: "audit",
+    })
+    const result = await sweepQueueOutbox(store, {
+      capabilities: () => queueCapabilities("vercel"),
+      client: async () => client,
+      context: () => ({ driver: "vercel", rules: "vercel" }),
+    })
+    expect(result).toEqual({ failed: 1, pending: 1, pruned: 0, sent: 10 })
+    expect(settled.find(item => item.id === "outbox-3")?.state).toBe("failed")
+    expect(settled.find(item => item.id === "outbox-7")?.state).toBe("pending")
+
+    const dbError = new Error("connection terminated")
+    const dropEntries = pendingEntries(25)
+    let startedSends = 0
+    const dropClient = await createVercelQueueClient({
+      client: {
+        handleCallback: vi.fn(),
+        send: async () => {
+          startedSends++
+          await new Promise(resolve => setTimeout(resolve, 5))
+          return { messageId: "m" }
+        },
+      },
+      driver: "vercel",
+      topic: "audit",
+    })
+    const { store: dropStore } = memoryStore(dropEntries, async (entry) => {
+      if (entry.id === "outbox-0") throw dbError
+      return "sent" as const
+    })
+    await expect(sweepQueueOutbox(dropStore, {
+      capabilities: () => queueCapabilities("vercel"),
+      client: async () => dropClient,
+      context: () => ({ driver: "vercel", rules: "vercel" }),
+    })).rejects.toBe(dbError)
+    expect(startedSends).toBeLessThan(25)
   })
 })
