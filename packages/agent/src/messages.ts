@@ -1,3 +1,4 @@
+import { fromBase64 } from "./internal/base64.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { AgentUsageRecord } from "./types.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
@@ -322,6 +323,10 @@ export function attachmentStringByteLength(value: string, mediaType: string): nu
 }
 
 function base64ByteLength(value: string): number {
+  if (!/[\s\uD800-\uDBFF]/.test(value)) {
+    const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0
+    return Math.floor(value.length * 3 / 4) - padding
+  }
   let normalizedLength = 0
   let previous = ""
   let last = ""
@@ -347,7 +352,7 @@ function utf8ByteLength(value: string): number {
 function base64Bytes(value: string): Uint8Array {
   const normalized = value.replaceAll(/\s/g, "").replaceAll("-", "+").replaceAll("_", "/")
   const padded = normalized.padEnd(normalized.length + (4 - normalized.length % 4) % 4, "=")
-  return Uint8Array.from(atob(padded), character => character.charCodeAt(0))
+  return fromBase64(padded)
 }
 
 export function isTextAttachmentMediaType(mediaType: string): boolean {
