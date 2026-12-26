@@ -9,7 +9,7 @@ export const paid = {
   subtotal_amount: 1990, total_amount: 2300, currency: "eur", refunded_amount: 0, refunded_tax_amount: 0,
 }
 
-export function notification(type = "order.paid", age = 0, secret = "polar_secret", data: object = paid) {
+export function notification(type = "order.paid", age = 0, secret = "polar_secret", data: typeof paid | { id: string, status: string } = paid) {
   const time = String(Math.floor(Date.now() / 1000) - age)
   const body = JSON.stringify({ type, data })
   const signature = createHmac("sha256", secret).update(`msg.${time}.${body}`).digest("base64")
