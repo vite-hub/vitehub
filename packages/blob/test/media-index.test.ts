@@ -1,0 +1,289 @@
+import { memory } from "files-sdk/memory"
+import sharp from "sharp"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { createFilesSdkDriver } from "../src/drivers/files-sdk.ts"
+import { mediaCropRefsPrefix, mediaHashesPrefix, mediaRecordsPrefix } from "../src/media/records.ts"
+import { createBlobStorage } from "../src/storage.ts"
+import { ok } from "./support/storage.ts"
+
+import type { BlobDriverAdapter, BlobStorage } from "../src/types.ts"
+
+function photo(width: number, height: number, color = { b: 40, g: 120, r: 200 }) {
+  return sharp({ create: { background: { ...color, alpha: 1 }, channels: 3, height, width } }).jpeg().toBuffer()
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
+}
+
+function createTestStore(): { driver: BlobDriverAdapter<unknown>, storage: BlobStorage } {
+  const driver = createFilesSdkDriver({ bucket: "media-index-test", driver: "s3" }, () => memory())
+  const storage = createBlobStorage(driver, "default", { images: false })
+  return { driver, storage }
+}
+
+function spyRecordScans(driver: BlobDriverAdapter<unknown>) {
+  const listSpy = vi.spyOn(driver, "list")
+  const getSpy = vi.spyOn(driver, "get")
+  return {
+    recordGets: () => getSpy.mock.calls.map(([pathname]) => pathname).filter(pathname => pathname.startsWith(mediaRecordsPrefix)),
+    recordLists: () => listSpy.mock.calls.filter(([options]) => options?.prefix?.startsWith(mediaRecordsPrefix)),
+    reset() {
+      listSpy.mockClear()
+      getSpy.mockClear()
+    },
+  }
+}
+
+describe("media O(1) hash and crop-replacement indexes", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("removes a unique media object in O(1) without scanning bucket records", async () => {
+    const { driver, storage } = createTestStore()
+    for (let i = 0; i < 20; i++) {
+      ok(await storage.media.put(`item-${i}.txt`, `payload-${i}`))
+    }
+    const target = ok(await storage.media.put("target.txt", "unique-payload"))
+    const scans = spyRecordScans(driver)
+
+    ok(await storage.media.remove("target.txt"))
+
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(scans.recordGets()).toEqual([`${mediaRecordsPrefix}target.txt.json`])
+    expect(await driver.head(`${mediaHashesPrefix}${target.hash}.json`)).toBeNull()
+  })
+
+  it("maintains duplicate hash references across primary, non-primary, and final deletes in O(1)", async () => {
+    const { driver, storage } = createTestStore()
+    const first = ok(await storage.media.put("first.txt", "same"))
+    ok(await storage.media.put("second.txt", "same"))
+    ok(await storage.media.put("third.txt", "same"))
+    ok(await storage.media.put("other.txt", "different"))
+    const hashFile = `${mediaHashesPrefix}${first.hash}.json`
+    const scans = spyRecordScans(driver)
+
+    ok(await storage.media.remove("first.txt"))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(scans.recordGets()).toEqual([`${mediaRecordsPrefix}first.txt.json`])
+    expect(JSON.parse(await (await driver.get(hashFile))!.text())).toEqual({
+      pathname: "second.txt",
+      pathnames: ["second.txt", "third.txt"],
+    })
+    expect(ok(await storage.media.put("probe.txt", "same", { dedupe: true })).pathname).toBe("second.txt")
+
+    scans.reset()
+    ok(await storage.media.remove("third.txt"))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(JSON.parse(await (await driver.get(hashFile))!.text())).toEqual({
+      pathname: "second.txt",
+      pathnames: ["second.txt"],
+    })
+
+    scans.reset()
+    ok(await storage.media.remove("second.txt"))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(await driver.head(hashFile)).toBeNull()
+    expect(ok(await storage.media.put("fresh.txt", "same", { dedupe: true })).pathname).toBe("fresh.txt")
+  })
+
+  it("heals stale primary hash references during dedupe when another copy still exists", async () => {
+    const { driver, storage } = createTestStore()
+    const first = ok(await storage.media.put("first.txt", "shared"))
+    ok(await storage.media.put("second.txt", "shared"))
+    ok(await storage.delete("first.txt"))
+
+    const deduped = ok(await storage.media.put("third.txt", "shared", { dedupe: true }))
+    expect(deduped.pathname).toBe("second.txt")
+    expect(ok(await storage.head("third.txt"))).toBeNull()
+    expect(JSON.parse(await (await driver.get(`${mediaHashesPrefix}${first.hash}.json`))!.text())).toEqual({
+      pathname: "second.txt",
+      pathnames: ["second.txt"],
+    })
+  })
+
+  it("swaps, reverts, and updates crop replacements in O(1) without scanning bucket records", async () => {
+    const { driver, storage } = createTestStore()
+    for (let i = 0; i < 10; i++) ok(await storage.media.put(`bg-${i}.txt`, `bg-${i}`))
+    ok(await storage.media.put("hero.jpg", await photo(200, 100)))
+    const firstImg = await photo(80, 100, { b: 10, g: 20, r: 200 })
+    const secondImg = await photo(80, 100, { b: 200, g: 20, r: 10 })
+
+    const withFirst = ok(await storage.media.replaceCrop("hero.jpg", "mobile", firstImg))
+    const firstPath = withFirst.crops!.mobile!.replacement!.pathname
+    const firstRefPath = `${mediaCropRefsPrefix}${await sha256Hex(firstPath)}.json`
+    expect(await driver.head(firstPath)).not.toBeNull()
+    expect(await driver.head(firstRefPath)).not.toBeNull()
+
+    const scans = spyRecordScans(driver)
+    const withSecond = ok(await storage.media.replaceCrop("hero.jpg", "mobile", secondImg))
+    const secondPath = withSecond.crops!.mobile!.replacement!.pathname
+    const secondRefPath = `${mediaCropRefsPrefix}${await sha256Hex(secondPath)}.json`
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(await driver.head(firstPath)).toBeNull()
+    expect(await driver.head(firstRefPath)).toBeNull()
+    expect(await driver.head(secondPath)).not.toBeNull()
+    expect(await driver.head(secondRefPath)).not.toBeNull()
+
+    scans.reset()
+    ok(await storage.media.replaceCrop("hero.jpg", "mobile", null))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(await driver.head(secondPath)).toBeNull()
+    expect(await driver.head(secondRefPath)).toBeNull()
+
+    const withThird = ok(await storage.media.replaceCrop("hero.jpg", "mobile", firstImg))
+    const thirdPath = withThird.crops!.mobile!.replacement!.pathname
+    scans.reset()
+    ok(await storage.media.update("hero.jpg", { crops: { mobile: null } }))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(await driver.head(thirdPath)).toBeNull()
+  })
+
+  it("keeps a shared crop replacement until its last reference is removed, in O(1)", async () => {
+    const { driver, storage } = createTestStore()
+    ok(await storage.media.put("a.jpg", await photo(100, 100, { b: 10, g: 10, r: 200 })))
+    ok(await storage.media.put("b.jpg", await photo(100, 100, { b: 200, g: 10, r: 10 })))
+    const aWithCrop = ok(await storage.media.replaceCrop("a.jpg", "mobile", await photo(50, 60)))
+    const sharedReplacement = aWithCrop.crops!.mobile!.replacement!
+    const refPath = `${mediaCropRefsPrefix}${await sha256Hex(sharedReplacement.pathname)}.json`
+
+    const bRecordPath = `${mediaRecordsPrefix}b.jpg.json`
+    const bRecord = JSON.parse(await (await driver.get(bRecordPath))!.text()) as Record<string, unknown>
+    bRecord.crops = { mobile: { aspect: "5:6", replacement: sharedReplacement } }
+    await driver.put(bRecordPath, JSON.stringify(bRecord), { contentType: "application/json" })
+    await driver.put(refPath, JSON.stringify({ pathnames: ["a.jpg", "b.jpg"] }), { contentType: "application/json" })
+
+    const scans = spyRecordScans(driver)
+    ok(await storage.media.remove("a.jpg"))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(await driver.head(sharedReplacement.pathname)).not.toBeNull()
+    expect(JSON.parse(await (await driver.get(refPath))!.text())).toEqual({ pathnames: ["b.jpg"] })
+
+    scans.reset()
+    ok(await storage.media.remove("b.jpg"))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(await driver.head(sharedReplacement.pathname)).toBeNull()
+    expect(await driver.head(refPath)).toBeNull()
+  })
+
+  it("updates hash and crop-replacement references cleanly across moveMedia and overwrites", async () => {
+    const { driver, storage } = createTestStore()
+    const src = ok(await storage.media.put("src.jpg", await photo(100, 100, { b: 10, g: 200, r: 10 })))
+    ok(await storage.media.put("src-dup.jpg", await photo(100, 100, { b: 10, g: 200, r: 10 })))
+    const dst = ok(await storage.media.put("dst.jpg", await photo(100, 100, { b: 200, g: 10, r: 200 })))
+    ok(await storage.media.put("dst-dup.jpg", await photo(100, 100, { b: 200, g: 10, r: 200 })))
+    const srcWithCrop = ok(await storage.media.replaceCrop("src.jpg", "mobile", await photo(40, 50, { b: 10, g: 10, r: 250 })))
+    const dstWithCrop = ok(await storage.media.replaceCrop("dst.jpg", "mobile", await photo(40, 50, { b: 250, g: 10, r: 10 })))
+
+    const scans = spyRecordScans(driver)
+    const moved = ok(await storage.media.move("src.jpg", "dst.jpg", { overwrite: true }))
+    expect(scans.recordLists()).toHaveLength(0)
+
+    expect(JSON.parse(await (await driver.get(`${mediaHashesPrefix}${src.hash}.json`))!.text())).toEqual({
+      pathname: "dst.jpg",
+      pathnames: ["dst.jpg", "src-dup.jpg"],
+    })
+    expect(JSON.parse(await (await driver.get(`${mediaHashesPrefix}${dst.hash}.json`))!.text())).toEqual({
+      pathname: "dst-dup.jpg",
+      pathnames: ["dst-dup.jpg"],
+    })
+    expect(await driver.head(srcWithCrop.crops!.mobile!.replacement!.pathname)).toBeNull()
+    expect(await driver.head(dstWithCrop.crops!.mobile!.replacement!.pathname)).toBeNull()
+    expect(await driver.head(moved.crops!.mobile!.replacement!.pathname)).not.toBeNull()
+
+    scans.reset()
+    ok(await storage.media.remove("dst.jpg"))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(ok(await storage.media.put("check.jpg", await photo(100, 100, { b: 10, g: 200, r: 10 }), { dedupe: true })).pathname).toBe("src-dup.jpg")
+    expect(await driver.head(moved.crops!.mobile!.replacement!.pathname)).toBeNull()
+
+    const oldCopy = ok(await storage.media.put("reused-a.txt", "old-body"))
+    ok(await storage.media.put("reused-b.txt", "old-body"))
+    scans.reset()
+    ok(await storage.media.put("reused-a.txt", "new-body"))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(JSON.parse(await (await driver.get(`${mediaHashesPrefix}${oldCopy.hash}.json`))!.text())).toEqual({
+      pathname: "reused-b.txt",
+      pathnames: ["reused-b.txt"],
+    })
+  })
+
+  it("repairs and heals legacy hash indexes lacking pathnames using bounded concurrency", async () => {
+    const { driver, storage } = createTestStore()
+    const first = ok(await storage.media.put("legacy-1.txt", "legacy-dup"))
+    ok(await storage.media.put("legacy-2.txt", "legacy-dup"))
+    ok(await storage.media.put("legacy-3.txt", "legacy-dup"))
+    for (let i = 0; i < 6; i++) ok(await storage.media.put(`other-${i}.txt`, `other-${i}`))
+
+    const hashFile = `${mediaHashesPrefix}${first.hash}.json`
+    await driver.put(hashFile, JSON.stringify({ pathname: "legacy-1.txt" }), { contentType: "application/json" })
+
+    const realGet = driver.get.bind(driver)
+    let active = 0
+    let maxActive = 0
+    const getSpy = vi.spyOn(driver, "get").mockImplementation(async (pathname, options) => {
+      if (pathname.startsWith(mediaRecordsPrefix)) {
+        active++
+        maxActive = Math.max(maxActive, active)
+        await new Promise(resolve => setTimeout(resolve, 10))
+        try {
+          return await realGet(pathname, options)
+        }
+        finally {
+          active--
+        }
+      }
+      return realGet(pathname, options)
+    })
+
+    ok(await storage.media.remove("legacy-1.txt"))
+    expect(maxActive).toBeGreaterThan(1)
+    expect(JSON.parse(await (await realGet(hashFile))!.text())).toEqual({
+      pathname: "legacy-2.txt",
+      pathnames: ["legacy-2.txt", "legacy-3.txt"],
+    })
+    expect(ok(await storage.media.put("probe.txt", "legacy-dup", { dedupe: true })).pathname).toBe("legacy-2.txt")
+
+    getSpy.mockRestore()
+    const scans = spyRecordScans(driver)
+    ok(await storage.media.remove("legacy-2.txt"))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(JSON.parse(await (await driver.get(hashFile))!.text())).toEqual({
+      pathname: "legacy-3.txt",
+      pathnames: ["legacy-3.txt"],
+    })
+
+    scans.reset()
+    ok(await storage.media.remove("legacy-3.txt"))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(await driver.head(hashFile)).toBeNull()
+  })
+
+  it("falls back to bounded-concurrency scan and heals legacy crop replacements lacking a ref index", async () => {
+    const { driver, storage } = createTestStore()
+    ok(await storage.media.put("a.jpg", await photo(100, 100, { b: 10, g: 10, r: 200 })))
+    ok(await storage.media.put("b.jpg", await photo(100, 100, { b: 200, g: 10, r: 10 })))
+    const withCrop = ok(await storage.media.replaceCrop("a.jpg", "mobile", await photo(50, 60)))
+    const sharedReplacement = withCrop.crops!.mobile!.replacement!
+    const refPath = `${mediaCropRefsPrefix}${await sha256Hex(sharedReplacement.pathname)}.json`
+
+    const bRecordPath = `${mediaRecordsPrefix}b.jpg.json`
+    const bRecord = JSON.parse(await (await driver.get(bRecordPath))!.text()) as Record<string, unknown>
+    bRecord.crops = { mobile: { aspect: "5:6", replacement: sharedReplacement } }
+    await driver.put(bRecordPath, JSON.stringify(bRecord), { contentType: "application/json" })
+    await driver.delete([refPath])
+
+    ok(await storage.media.remove("a.jpg"))
+    expect(await driver.head(sharedReplacement.pathname)).not.toBeNull()
+    expect(JSON.parse(await (await driver.get(refPath))!.text())).toEqual({ pathnames: ["b.jpg"] })
+
+    const scans = spyRecordScans(driver)
+    ok(await storage.media.remove("b.jpg"))
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(await driver.head(sharedReplacement.pathname)).toBeNull()
+    expect(await driver.head(refPath)).toBeNull()
+  })
+})
