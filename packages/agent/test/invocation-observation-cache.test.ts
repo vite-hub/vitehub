@@ -35,8 +35,11 @@ it("parses each stored observation once while a run keeps appending", async () =
 it("rereads rows that another process changed instead of trusting the cache", async () => {
   const { clients, stores } = await openStores(2)
   try {
-    for (let sequence = 1; sequence <= 12; sequence++) await stores[sequence % 2]!.update("run", { observation: event(sequence), timestamp }, "owner")
     const expected = Array.from({ length: 12 }, (_, index) => index + 1)
+    for (const sequence of expected) {
+      const result = await stores[sequence % 2]!.update("run", { observation: event(sequence), timestamp }, "owner")
+      expect(result?.observations.map(observation => observation.sequence)).toEqual(expected.slice(0, sequence))
+    }
     expect((await stores[0]!.get("run"))?.observations.map(observation => observation.sequence)).toEqual(expected)
     await stores[0]!.update("run", { status: "completed", timestamp }, "owner")
     const reader = await createLibsqlAgentInvocationStore({ ...options, client: clients[1]! }).get("run")
