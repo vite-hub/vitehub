@@ -312,6 +312,26 @@ describe("mcpResources", () => {
     expect(transport.close).toHaveBeenCalledOnce()
   })
 
+  it("discovers an HTTP server and reads resources without a session", async () => {
+    const methods: string[] = []
+    const fetch = async (_url: string | URL, init?: RequestInit) => {
+      const { id, method, params } = JSON.parse(String(init?.body))
+      const headers = new Headers(init?.headers)
+      methods.push(method)
+      expect(headers.get("mcp-method")).toBe(method)
+      expect(headers.get("mcp-protocol-version")).toBe("2026-07-28")
+      expect(params._meta["io.modelcontextprotocol/protocolVersion"]).toBe("2026-07-28")
+      if (method === "resources/read") expect(headers.get("mcp-name")).toBe(resource.uri)
+      const result = method === "server/discover"
+        ? { capabilities: initialize.capabilities, supportedVersions: ["2026-07-28"], _meta: { "io.modelcontextprotocol/serverInfo": initialize.serverInfo } }
+        : method === "resources/list" ? { resources: [resource] } : { contents: [{ text: "hello", uri: resource.uri }] }
+      return Response.json({ jsonrpc: "2.0", id, result })
+    }
+    const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", fetch } } })
+    await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "hello" })
+    expect(methods).toEqual(["server/discover", "resources/list", "resources/read"])
+  })
+
   it("resumes HTTP sessions without another handshake", async () => {
     const fetch = vi.fn(async (_url: string | URL, init?: RequestInit) => {
       expect(new Headers(init?.headers).get("mcp-session-id")).toBe("existing")

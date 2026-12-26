@@ -1,3 +1,4 @@
+import { mcpDiscoveryFetch } from "@vite-hub/internal/mcp-discovery"
 import { abortable } from "@vite-hub/internal/abort"
 
 import { mcpResourcesSourceCapabilities } from "../capabilities.ts"
@@ -184,6 +185,7 @@ async function createMcpTransport(config: McpResourcesTransportConfig): Promise<
     return new SSEClientTransport(new URL(url), options as SSEClientTransportOptions)
   }
   const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
+  if (!("sessionId" in options) || options.sessionId === undefined) options.fetch = mcpDiscoveryFetch(options.fetch).fetch
   return new StreamableHTTPClientTransport(new URL(url), options as StreamableHTTPClientTransportOptions)
 }
 

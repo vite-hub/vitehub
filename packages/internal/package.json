@@ -43,6 +43,11 @@
       "import": "./dist/console-mcp.js",
       "default": "./dist/console-mcp.js"
     },
+    "./mcp-discovery": {
+      "types": "./dist/mcp-discovery.d.ts",
+      "import": "./dist/mcp-discovery.js",
+      "default": "./dist/mcp-discovery.js"
+    },
     "./console-operations": {
       "types": "./dist/console-operations/index.d.ts",
       "import": "./dist/console-operations/index.js",
