@@ -86,6 +86,13 @@ export function registerAgentInvocationCancellation(owner: AgentInvocationStore,
   }
 }
 
+export function abortDeletedAgentInvocations(owner: AgentInvocationStore, ids: readonly string[]): void {
+  const active = handles(owner)
+  for (const id of ids) {
+    if (active.has(id)) abortLocalAgentInvocation(owner, id, createAgentInvocationCancellationError(id))
+  }
+}
+
 /** Aborts every run in this process that holds the journaled Invocation. */
 export function abortLocalAgentInvocation(owner: AgentInvocationStore, id: string, reason: unknown): LocalAgentInvocationCancellation {
   const entries = [...handles(owner).get(id) ?? []]
