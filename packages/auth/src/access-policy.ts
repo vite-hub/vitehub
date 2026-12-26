@@ -2,6 +2,7 @@ import { invariant } from "@vite-hub/internal/invariant"
 import { parseDuration } from "@vite-hub/runtime"
 import { createAuthMiddleware } from "better-auth/api"
 import { deleteSessionCookie, parseCookies } from "better-auth/cookies"
+import { getAuthTables } from "better-auth/db"
 import { decryptOAuthToken } from "better-auth/oauth2"
 
 import type { AuthContext, BetterAuthPlugin } from "better-auth"
@@ -50,6 +51,18 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
   const recheck = parseDuration(policy?.recheck ?? defaultRecheck, "recheck")
   const allowedUntil = new Map<string, number>()
   let auth: AuthContext | undefined
+  let reuseSessionUser: boolean | undefined
+
+  const canReuseSessionUser = (options: AuthContext["options"]): boolean => {
+    if (reuseSessionUser !== undefined) return reuseSessionUser
+    if (options.secondaryStorage) return reuseSessionUser = false
+    const fields = [
+      ...Object.values(getAuthTables(options).user?.fields ?? {}),
+      ...Object.values(options.user?.additionalFields ?? {}),
+      ...(options.plugins ?? []).flatMap(plugin => Object.values(plugin.schema?.user?.fields ?? {})),
+    ]
+    return reuseSessionUser = !fields.some(field => field?.returned === false)
+  }
 
   const isAllowed = (cacheKey: string): boolean => {
     const until = allowedUntil.get(cacheKey)
@@ -131,7 +144,11 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
           if (ctx.path === "/get-session" && !usesCookieCache && isAllowed(await getSessionKey())) return
           const stored = await ctx.context.internalAdapter.findSession(token)
           const live = stored && new Date(stored.session.expiresAt).getTime() > Date.now()
-          const user = live ? (stored.user ?? await ctx.context.internalAdapter.findUserById(stored.session.userId)) : null
+          const user = live
+            ? (canReuseSessionUser(ctx.context.options)
+                ? (stored.user ?? await ctx.context.internalAdapter.findUserById(stored.session.userId))
+                : await ctx.context.internalAdapter.findUserById(stored.session.userId))
+            : null
           if (user && await allowsHashed(user, await getSessionKey(), ctx.context)) return
           if (stored) await ctx.context.internalAdapter.deleteSession(token)
           deleteSessionCookie(ctx)
