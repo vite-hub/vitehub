@@ -1,6 +1,7 @@
 import { invariantError } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { utf8ByteLength } from "../internal/invocation-observation-bytes.ts"
 import { applyAgentInvocationStoreUpdate, terminalStatus } from "../invocations.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
@@ -42,6 +43,18 @@ export interface PostgresAgentInvocationStoreOptions extends AgentRetentionPolic
 const terminalStatuses = ["completed", "failed", "cancelled"] as const
 const terminal = terminalStatuses.map(status => `'${status}'`).join(", ")
 const observationInsertChunkSize = 200
+const maxCachedActiveInvocations = 64
+const maxCachedObservationBytes = 32 * 1024 * 1024
+
+interface CachedActiveInvocation {
+  bytes: number
+  client: WeakRef<AgentInvocationPostgresClient>
+  observationBytes: number
+  tableId: string
+  id: string
+  rawRecord: string
+  rows: readonly PostgresRow[]
+}
 
 function serialize(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? String(item) : item)
@@ -174,12 +187,37 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     for (const selection of pruneSelections(count)) await sql.unsafe(deleteSelection(selection), selection.values)
   }
   const insertObservations = async (sql: AgentInvocationPostgresQuery, sequence: string, observations: readonly TraceEventLogEntry[]) => {
+    const rows: PostgresRow[] = []
+    let bytes = 0
     for (let start = 0; start < observations.length; start += observationInsertChunkSize) {
       const chunk = observations.slice(start, start + observationInsertChunkSize)
-      await sql.unsafe(
-        `INSERT INTO ${observationTable} (invocation_sequence, name, observation) VALUES ${chunk.map((_, index) => `($1::bigint, $${index * 2 + 2}, $${index * 2 + 3})`).join(", ")}`,
-        [sequence, ...chunk.flatMap(observation => [plainText(observation.name), serialize(observation)])],
+      const serialized = chunk.map(serialize)
+      for (const text of serialized) bytes += utf8ByteLength(text)
+      const inserted = await sql.unsafe(
+        `INSERT INTO ${observationTable} (invocation_sequence, name, observation) VALUES ${chunk.map((_, index) => `($1::bigint, $${index * 2 + 2}, $${index * 2 + 3})`).join(", ")} RETURNING position::text AS position`,
+        [sequence, ...chunk.flatMap((observation, index) => [plainText(observation.name), serialized[index]!])],
       )
+      for (const [index, row] of inserted.entries()) rows.push({ observation: serialized[index], position: row.position })
+    }
+    return { bytes, rows }
+  }
+  const activeObservations = new Map<string, CachedActiveInvocation>()
+  let cachedObservationBytes = 0
+  const forgetActiveInvocation = (sequence: string) => {
+    const previous = activeObservations.get(sequence)
+    if (!previous) return
+    cachedObservationBytes -= previous.bytes
+    activeObservations.delete(sequence)
+  }
+  const rememberActiveInvocation = (sequence: string, entry: CachedActiveInvocation) => {
+    forgetActiveInvocation(sequence)
+    if (entry.bytes > maxCachedObservationBytes) return
+    activeObservations.set(sequence, entry)
+    cachedObservationBytes += entry.bytes
+    while (activeObservations.size > maxCachedActiveInvocations || cachedObservationBytes > maxCachedObservationBytes) {
+      const oldest = activeObservations.keys().next().value
+      if (oldest === undefined) break
+      forgetActiveInvocation(oldest)
     }
   }
 
@@ -272,26 +310,49 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     async update(id, input, claimId) {
       const sql = await client()
       const count = countRetentionDue(maxRecords)
-      return await sql.begin(async (transaction) => {
-        const [row] = await transaction.unsafe(`SELECT sequence::text AS sequence, record, claim_id FROM ${table} WHERE id = $1 FOR UPDATE`, [id])
+      const remembered: { entry?: CachedActiveInvocation, sequence?: string } = {}
+      const result = await sql.begin(async (transaction) => {
+        remembered.entry = remembered.sequence = undefined
+        const [row] = await transaction.unsafe(
+          `SELECT sequence::text AS sequence, record, claim_id, tableoid::text AS table_id FROM ${table} WHERE id = $1 FOR UPDATE`,
+          [id],
+        )
         if (!row || (claimId !== undefined && row.claim_id !== claimId)) return undefined
         const sequence = String(row.sequence)
         const stored = parseRecord(row.record, sequence)
-        const rows = observationRows(await transaction.unsafe(
+        const [stats] = await transaction.unsafe(
+          `SELECT count(*)::text AS observation_count, coalesce(max(position), 0)::text AS observation_max_position
+            FROM ${observationTable} WHERE invocation_sequence = $1::bigint`,
+          [sequence],
+        )
+        const observationCount = Number(stats?.observation_count)
+        const cached = activeObservations.get(sequence)
+        const cacheHit = cached !== undefined
+          && cached.client.deref() === sql
+          && cached.tableId === row.table_id
+          && cached.id === id
+          && cached.rawRecord === row.record
+          && cached.rows.length === observationCount
+          && Number(cached.rows.at(-1)?.position ?? 0) === Number(stats?.observation_max_position)
+        const raw = cacheHit ? cached.rows : observationCount === 0 ? [] : await transaction.unsafe(
           `SELECT o.position::text AS position, o.observation FROM ${observationTable} o WHERE o.invocation_sequence = $1::bigint ORDER BY o.position`,
           [sequence],
-        ))
+        )
+        const storedBytes = cacheHit ? cached.observationBytes : raw.reduce((bytes, item) => bytes + utf8ByteLength(String(item.observation)), 0)
+        const rows = observationRows(raw)
         const record = rows.length ? { ...stored, observations: [...stored.observations, ...rows.map(item => item.observation)] } : stored
         const updated = applyAgentInvocationStoreUpdate(record, input)
         if (updated === record) return record
+        remembered.sequence = sequence
         const next = storedRecord(updated)
         const ended = terminalStatus(updated.status)
         const changes = ended ? undefined : observationRowChanges(stored.observations, rows, updated.observations)
         const recordRow = { ...next, observations: ended ? next.observations : changes ? stored.observations : [] }
+        const values = recordValues(next, recordRow)
         await transaction.unsafe(
           `UPDATE ${table} SET ${recordColumns.map((column, index) => `${column} = $${index + 2}${column === "capability_ids" ? "::text::jsonb" : ""}`).join(", ")}, revision = revision + 1
             WHERE sequence = $1::bigint`,
-          [sequence, ...recordValues(next, recordRow)],
+          [sequence, ...values],
         )
         if (changes) {
           if (changes.removed.length) {
@@ -304,11 +365,30 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         else if (rows.length) {
           await transaction.unsafe(`DELETE FROM ${observationTable} WHERE invocation_sequence = $1::bigint`, [sequence])
         }
-        await insertObservations(transaction, sequence, ended ? [] : changes ? changes.added : updated.observations)
+        const added = ended ? [] : changes ? changes.added : updated.observations
+        const inserted = await insertObservations(transaction, sequence, added)
         if (ended && withSteps.has(sql)) await transaction.unsafe(`DELETE FROM ${stepTable} WHERE invocation_sequence = $1::bigint`, [sequence])
         if (ended) await prune(transaction, count)
+        if (!ended && !changes?.removed.length && inserted.rows.length === added.length) {
+          const rawRecord = String(values.at(-1))
+          const observationBytes = (changes ? storedBytes : 0) + inserted.bytes
+          remembered.entry = {
+            bytes: observationBytes + utf8ByteLength(rawRecord),
+            client: new WeakRef(sql),
+            id,
+            observationBytes,
+            rawRecord,
+            tableId: String(row.table_id),
+            rows: [...(changes ? raw : []), ...inserted.rows],
+          }
+        }
         return updated
       })
+      if (remembered.sequence !== undefined) {
+        if (remembered.entry) rememberActiveInvocation(remembered.sequence, remembered.entry)
+        else forgetActiveInvocation(remembered.sequence)
+      }
+      return result
     },
     async putStep(id, claimId, step) {
       const sql = await client()
