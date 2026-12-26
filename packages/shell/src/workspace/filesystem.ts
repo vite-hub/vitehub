@@ -170,7 +170,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   constructor(
     private readonly workspace: ReadonlyShellWorkspace | WritableShellWorkspace,
     writeFs: boolean,
-    private readonly incrementalPathIndex = false,
+    private readonly pathIndex: "full" | "incremental" | "none" = "full",
   ) {
     this.writeFs = writeFs
   }
@@ -391,7 +391,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   async #recordAddedPath(relativePath: string) {
-    if (!this.incrementalPathIndex || !this.#indexed || this.#refreshPromise) {
+    if (this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
       await this.#refreshPaths()
       return
     }
@@ -412,6 +412,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   async #refreshPaths() {
+    if (this.pathIndex === "none") return
     this.#indexed = false
     this.#refreshAgain = true
     this.#refreshPromise ||= Promise.resolve().then(async () => {
@@ -441,5 +442,10 @@ export function createReadonlyWorkspaceFs(workspace: ReadonlyShellWorkspace): Wo
 }
 
 export function createWritableWorkspaceFs(workspace: WritableShellWorkspace, options?: WritableWorkspaceFsOptions): WorkspaceShellFileSystem {
-  return new WorkspaceFileSystem(workspace, true, options?.incrementalPathIndex)
+  return new WorkspaceFileSystem(workspace, true, options?.incrementalPathIndex ? "incremental" : "full")
+}
+
+/** Just Bash reads directories directly. Only public mounts need a snapshot for getAllPaths(). */
+export function createShellWriteFs(workspace: WritableShellWorkspace): WorkspaceShellFileSystem {
+  return new WorkspaceFileSystem(workspace, true, "none")
 }
