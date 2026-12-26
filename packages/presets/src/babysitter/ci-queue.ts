@@ -3,13 +3,17 @@ import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 /** Queued GitHub Actions runs in a repository at which the host stops refreshing branches. */
 export const queuedRunLimit = 20;
 
+const queuedRunMaxAgeMs = 24 * 3_600_000;
+
 /** How long past its retry time a PR may stay parked for room. Then it wakes as it did before the host read the queue. */
 export const queueParkLimitMs = 30 * 60_000;
 
 /**
  * Whether GitHub Actions has room for one more branch refresh. Every refresh queues a full CI run, so
  * refreshes sent into a long queue delay the checks that let other PRs merge. The count is read once a
- * minute per repository and each admitted refresh adds to it. An unreadable queue admits the refresh.
+ * minute per repository and each admitted refresh adds to it. Only runs created in the last 24 hours
+ * count: GitHub does not start a run that waited longer, and such a run stays listed as queued for ever.
+ * An unreadable queue admits the refresh.
  *
  * `hold` keeps the place for the PR: the host asks with it before it wakes a PR that waits for room, and
  * the pass that then refreshes the branch uses that place instead of a second one.
@@ -28,7 +32,8 @@ export function createCiQueueLimit(
         queuedRuns.set(repository, { at: Date.now(), count: undefined, held: new Set() });
         return true;
       }
-      const page = await readPage(`repos/${repository}/actions/runs?status=queued&per_page=1`, readSignal).catch((error: unknown) => {
+      const since = new Date(Math.floor((Date.now() - queuedRunMaxAgeMs) / 3_600_000) * 3_600_000).toISOString().replace(".000Z", "Z");
+      const page = await readPage(`repos/${repository}/actions/runs?status=queued&per_page=1&created=${encodeURIComponent(`>=${since}`)}`, readSignal).catch((error: unknown) => {
         signal.throwIfAborted();
         onReadError(error, repository);
         return undefined;
