@@ -301,7 +301,6 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     const woken = new Set(pendingQueues)
     pendingAll = false
     pendingQueues.clear()
-    let failed = false
     try {
       if (closed) return
       await options.refreshConnection?.()
@@ -322,15 +321,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       }
     }
     catch (error) {
-      failed = true
       wait = Math.max(wait, 5000)
-      console.error(`[vitehub:queue] The postgres provider cannot read the jobs in ${base}. It tries again in ${Math.round(wait / 1000)} s.`, error)
+      console.error(`[vitehub:queue] The postgres provider cannot read the jobs in ${base}. It retries on the next poll.`, error)
     }
     finally {
       queueMicrotask(() => {
         pumping = undefined
         if (closed) return
-        if (all || failed || !timer) arm(wait)
+        if (all || !timer) arm(wait)
         if (pendingAll || pendingQueues.size) pumping = pump()
       })
     }

@@ -103,10 +103,11 @@ describe("postgres queue pump", () => {
   it("serves a wake that lands during a running pass", async () => {
     const pool = new CountingPool({ pglite })
     const other = vi.fn(async () => {})
-    const engine = start({ busy: { run: async () => {} }, other: { run: other } }, pool)
+    const engine = start({ other: { run: other }, busy: { run: async () => {} } }, pool)
     const claiming = deferred()
     const release = deferred()
     pool.onClaim = async () => {
+      if (pool.claims.length < 2) return
       pool.onClaim = undefined
       claiming.resolve()
       await release.promise
