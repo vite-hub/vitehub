@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ViteHubError } from "@vite-hub/runtime"
+import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { parseStripeEvent } from "../src/stripe.ts"
 import { completed, dialects, makeRuntime, order, signedRequest, webhookSecret } from "./setup.ts"
 
+import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
 import type { Payment } from "../src/index.ts"
 
 beforeEach(() => {
@@ -346,6 +349,88 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     gate.resolve()
     expect((await running).status).toBe(500)
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "paid", email: null, lastError: null })
+  })
+
+  function failureEvents() {
+    const events: RunFailedEvent[] = []
+    const stop = onRunFailed(event => { events.push(event) })
+    onTestFinished(stop)
+    return events
+  }
+
+  const alertMessage = "The onPaid handler threw an error."
+
+  it("sends payment.failed for the first onPaid run of an order that throws, and not for later runs", async () => {
+    const events = failureEvents()
+    const onPaid = vi.fn().mockRejectedValue(new ViteHubError("MAIL_DOWN", "mail server down"))
+    const { runtime, session } = await opened(onPaid)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(500)
+    expect(events).toEqual([{ error: { code: "MAIL_DOWN", message: alertMessage }, event: "payment.failed", failedAt: new Date(1_800_000_000_000).toISOString(), order: "order-1" }])
+    expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(500)
+    await runtime.retry("order-1")
+    expect(onPaid).toHaveBeenCalledTimes(3)
+    expect(events).toHaveLength(1)
+  })
+
+  it.each([true, false])("ignores an expired claim that throws after its replacement (failed: %s)", async (failed) => {
+    const events = failureEvents()
+    const gate = deferred()
+    const { runtime, db, session, clock } = await opened(async () => {
+      await gate.promise
+      throw new Error("late failure")
+    })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const first = runtime.fetch(await signedRequest(completed(session)))
+    await vi.waitFor(async () => expect((await runtime.get("order-1"))[1]).toMatchObject({ attempts: 1 }), { timeout: 20_000 })
+    clock.now += 5 * 60_000
+    const next = makeRuntime(db, () => {
+      if (failed) throw new Error("replacement failed")
+    }, { clock })
+    await next.runtime.retry("order-1")
+    gate.resolve()
+    await first
+    expect(events).toHaveLength(failed ? 1 : 0)
+  })
+
+  it.each([true, false])("sends payment.failed after a crash (user deleted: %s)", async (deleted) => {
+    const events = failureEvents()
+    const db = await open()
+    const { runtime: dead, clock } = makeRuntime(db, () => new Promise(() => {}))
+    const [, checkout] = await dead.checkout({ ...order(), user: "user-1" })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    await dead.fetch(await signedRequest(completed(checkout!.session, { currency: "usd", amount_total: 2190 })))
+    expect((await dead.get("order-1"))[1]?.lastError).toContain("usd")
+    void dead.fetch(await signedRequest(completed(checkout!.session)))
+    await vi.waitFor(async () => expect((await dead.get("order-1"))[1]).toMatchObject({ attempts: 1, status: "paid" }), { timeout: 20_000 })
+    if (deleted) await deleteUser(dead, "user-1")
+    clock.now += 5 * 60_000
+    const { runtime: next } = makeRuntime(db, () => { throw new Error("mail server down") }, { clock })
+    await next.retry("order-1")
+    await next.retry("order-1")
+    expect((await next.get("order-1"))[1]?.lastError).toContain("usd")
+    expect(events).toMatchObject([{ error: { message: alertMessage }, order: "order-1" }])
+  })
+
+  it.each([
+    Object.assign(new Error("no mailbox for buyer@example.com"), { code: "buyer@example.com" }),
+    new ViteHubError("buyer@example.com", "no mailbox for buyer@example.com"),
+  ])("keeps the email out of payment.failed for $name", async (error) => {
+    const events = failureEvents()
+    const { runtime, session } = await opened(() => { throw error })
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(500)
+    expect(events).toMatchObject([{ error: { message: alertMessage }, order: "order-1" }])
+    expect(JSON.stringify(events)).not.toContain("buyer@example.com")
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ lastError: "no mailbox for buyer@example.com" })
+  })
+
+  it("answers 500 when a payment.failed listener throws", async () => {
+    onTestFinished(onRunFailed(() => { throw new Error("alert down") }))
+    const { runtime, session } = await opened(vi.fn().mockRejectedValue(new Error("mail server down")))
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    expect((await runtime.fetch(await signedRequest(completed(session)))).status).toBe(500)
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "paid", lastError: "mail server down" })
   })
 
   it("stores the email of the payer on a guest order", async () => {

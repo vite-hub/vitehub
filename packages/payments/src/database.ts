@@ -8,6 +8,7 @@
  * lease ends by time: a process that stops inside `onPaid` leaves the row claimed until then. `forgotten_at` marks a
  * row whose user was deleted: no later event or `onPaid` run stores an email or an error, which can quote the email, on
  * it again. `held_reason` is about money that a person must check, and quotes no email, so nothing clears it.
+ * An empty last_error on a forgotten row records only that onPaid failed. Public reads hide that marker.
  */
 import { and, desc, eq, inArray, is, isNotNull, isNull, lte, or, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, PgAsyncDatabase, pgTable, text as pgText, uniqueIndex as pgUniqueIndex } from "drizzle-orm/pg-core"
@@ -153,6 +154,7 @@ export interface PaymentRecord extends Payment {
   sessionExpiresAt: number | null
   claimToken: string | null
   claimedUntil: number | null
+  hadFailure?: boolean
 }
 
 function toRecord(row: Row): PaymentRecord {
@@ -275,9 +277,10 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
       claimToken: token,
       claimedUntil: now + claimMs,
       attempts: sql`${t.attempts} + 1`,
+      lastError: sql`case when ${t.attempts} > 0 then ${t.lastError} end`,
       updatedAt: now,
     }).where(and(where, or(isNull(t.claimedUntil), lte(t.claimedUntil, now)))).returning()
-    return rows[0] ? toRecord(rows[0]) : undefined
+    return rows[0] ? { ...toRecord(rows[0]), hadFailure: rows[0].lastError !== null } : undefined
   }
 
   return {
@@ -351,7 +354,7 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
     }),
     release: (order, token, error, now) => guarded("release a payment", async () => {
       const t = table()
-      return changed(await db().update(t).set({ claimToken: null, claimedUntil: null, lastError: sql`case when ${t.forgottenAt} is null then ${error.slice(0, 2000)} end`, updatedAt: now })
+      return changed(await db().update(t).set({ claimToken: null, claimedUntil: null, lastError: sql`case when ${t.forgottenAt} is null then ${error.slice(0, 2000)} else '' end`, updatedAt: now })
         .where(and(eq(t.order, order), eq(t.claimToken, token))).returning({ order: t.order }))
     }),
     fail: (session, now) => guarded("fail a payment", async () => {
@@ -372,7 +375,7 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
     }),
     forgetUser: (user, now) => guarded("forget a user", async () => {
       const t = table()
-      await db().update(t).set({ email: null, user: null, lastError: null, forgottenAt: now, updatedAt: now }).where(eq(t.user, user))
+      await db().update(t).set({ email: null, user: null, lastError: sql`case when ${t.lastError} is not null and ${t.attempts} > 0 then '' end`, forgottenAt: now, updatedAt: now }).where(eq(t.user, user))
     }),
   }
 }

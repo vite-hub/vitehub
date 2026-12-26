@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, chmod, lstat, mkdir, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { invariant } from "@vite-hub/internal/invariant";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
 import { validateGitHubInstallInputs } from "./install-inputs.ts";
@@ -131,6 +131,15 @@ export interface GitHubInstallOptions {
   store?: string;
 }
 
+const storeActivity = new Map<string, { running: number; finished: number }>();
+
+/** How many installs use `store` right now, and how many have finished since this process started. */
+export function installStoreActivity(store: string): { running: number; finished: number } {
+  const key = resolve(store);
+  if (!storeActivity.has(key)) storeActivity.set(key, { running: 0, finished: 0 });
+  return storeActivity.get(key)!;
+}
+
 const pnpmProtectedFlags = ["--ignore-scripts", "--ignore-pnpmfile", "--config.manage-package-manager-versions=false"];
 
 async function packageManagerEnvironment(target: string): Promise<NodeJS.ProcessEnv> {
@@ -179,10 +188,13 @@ export async function installGitHubPullRequestWorkspace(target: string, signal?:
   if (!(await exists(join(target, "package.json"))) && !(await exists(join(target, "pnpm-workspace.yaml")))) return;
   signal?.throwIfAborted();
   const release = await (options.slots ?? defaultInstallSlots).acquire(signal);
+  const activity = options.store ? installStoreActivity(options.store) : undefined;
+  if (activity) activity.running++;
   try {
     signal?.throwIfAborted();
     await installWorkspace(target, signal, run, options.store);
   } finally {
+    if (activity) { activity.running--; activity.finished++; }
     release();
   }
 }

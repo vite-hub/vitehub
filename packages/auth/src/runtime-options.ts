@@ -348,10 +348,7 @@ export function resolveAuthOptions(
   return {
     get options() { return resolveSnapshot() },
     get providerOptions() {
-      const options = resolveSnapshot()
-      const environment = resolveEnvironment()
-      ensureWebContainerRequestState()
-      return withResolvedSecrets(withWebContainerCookies(withPasswordHasher(stripViteHubOptions(definition, options, environment))), environment)
+      return providerOptionsFromSnapshot(definition, resolveSnapshot(), input.event, resolveEnvironment())
     },
     get providerKey() {
       if (callback && definition.cacheByInput && request) {
@@ -365,4 +362,14 @@ export function resolveAuthOptions(
     },
     requestRuntimeOptions,
   }
+}
+
+export function providerOptionsFromSnapshot(
+  definition: AuthDefinition,
+  options: AuthRuntimeOptions & Record<string, unknown>,
+  event?: ViteHubContext,
+  environment = readProviderEnvironment(options, event),
+) {
+  ensureWebContainerRequestState()
+  return withResolvedSecrets(withWebContainerCookies(withPasswordHasher(stripViteHubOptions(definition, options, environment))), environment)
 }

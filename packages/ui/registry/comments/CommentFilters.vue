@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./comments.css";
-import { type CommentFilterState, useCommentsContext } from "@vite-hub/ui/headless";
+import { commentFilterItems } from "@vite-hub/ui/comments/core";
+import { useCommentsContext } from "@vite-hub/ui/headless";
 import { computed } from "vue";
 import { RollNumber } from "../motion/index.ts";
 import type { CommentFiltersProps } from "./props.ts";
@@ -10,11 +11,7 @@ defineOptions({ name: "CommentFilters" });
 const props = defineProps<CommentFiltersProps>();
 const comments = useCommentsContext(props.comments);
 
-const filters = computed((): Array<{ key: keyof CommentFilterState, label: string, count?: number }> => [
-  { key: "open", label: "Open", count: comments.counts.value.open },
-  { key: "resolved", label: "Resolved", count: comments.counts.value.resolved },
-  { key: "mine", label: "Mine" },
-]);
+const filters = computed(() => commentFilterItems(comments.counts.value));
 </script>
 
 <template>

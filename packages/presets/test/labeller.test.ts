@@ -253,7 +253,7 @@ describe("labeller preset", () => {
 
     const live = defineAgent({ extends: labeller, options: { labels: { Receipts: {} }, cleanup, client, dryRun: false, trashEnabled: true } })
     await expect(cleanupLabeller(live, { apply: true })).resolves.toMatchObject({ applied: true })
-    expect(requests.slice(3)).toEqual(["GET messages", "POST messages/batchModify"])
+    expect(requests.slice(3)).toEqual(["GET messages", "POST messages/m1/trash"])
   })
 
   it("moves the matches of each rule to Trash with one request", async () => {
@@ -275,14 +275,25 @@ describe("labeller preset", () => {
     const client = async (request: { method: string, path: string }) => {
       requests.push(`${request.method} ${request.path}`)
       if (request.method === "POST") throw Object.assign(new Error("Too Many Requests"), { status: 429 })
-      return { messages: [{ id: "m1" }, { id: "m2" }] }
+      return { messages: [{ id: "m1" }, { id: "m2" }, { id: "m3" }] }
     }
     const cleanup = { receipts: { label: "Receipts", olderThan: 30 }, work: { label: "Work", olderThan: 7 } }
     await expect(cleanupLabeller(configured({ cleanup, client, dryRun: false, trashEnabled: true }), { apply: true })).rejects.toMatchObject({ status: 429 })
     expect(requests).toEqual(["GET messages", "POST messages/batchModify"])
   })
 
-  it("searches Spam too and moves the messages one by one when Gmail answers 404 to the batch", async () => {
+  it("moves one or two matches without a batch", async () => {
+    const requests: string[] = []
+    const client = async (request: { method: string, path: string }) => {
+      requests.push(`${request.method} ${request.path}`)
+      return request.path === "messages" ? { messages: [{ id: "m1" }, { id: "m2" }] } : {}
+    }
+    const cleanup = { receipts: { label: "Receipts", olderThan: 30 } }
+    await cleanupLabeller(configured({ cleanup, client, dryRun: false, trashEnabled: true }), { apply: true })
+    expect(requests).toEqual(["GET messages", "POST messages/m1/trash", "POST messages/m2/trash"])
+  })
+
+  it.each([400, 404])("searches Spam too and moves the messages one by one when Gmail answers %i to the batch", async (status) => {
     const requests: string[] = []
     const queries: unknown[] = []
     const client = async (request: { method: string, path: string, query?: Record<string, unknown> }) => {
@@ -291,7 +302,8 @@ describe("labeller preset", () => {
         queries.push(request.query)
         return { messages: [{ id: "m1" }, { id: "gone" }, ...(request.query?.includeSpamTrash === true ? [{ id: "spam" }] : [])] }
       }
-      if (request.path === "messages/batchModify" || request.path === "messages/gone/trash") throw Object.assign(new Error("Not Found"), { status: 404 })
+      if (request.path === "messages/batchModify") throw Object.assign(new Error("Batch refused"), { status })
+      if (request.path === "messages/gone/trash") throw Object.assign(new Error("Not Found"), { status: 404 })
       return {}
     }
     const query = 'label:"Shop/Deals" older_than:14d -is:starred -in:trash'

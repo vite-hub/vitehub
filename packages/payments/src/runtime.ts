@@ -11,8 +11,11 @@
  * second. The local pay page calls the same completion code with an event that it builds itself, with no signature, and
  * exists only when the generated handler passes `local` on a development server. Its URL carries the return URLs, so a
  * reload of the development server between checkout and Pay keeps them.
+ * Only the first onPaid failure for an order sends payment.failed to listeners such as Webhooks.
  */
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
+import { getViteHubErrorShape } from "@vite-hub/runtime"
+import { emitRunFailed } from "@vite-hub/runtime/internal/run-failed"
 import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 
 import { createPaymentsStore, paymentsClaimMs } from "./database.ts"
@@ -66,6 +69,7 @@ function failed(error: unknown): [ResultError, undefined] {
   throw error
 }
 
+const alertMessage = "The onPaid handler threw an error."
 const currencyPattern = /^[a-z]{3}$/
 const paidStatuses = new Set<PaymentStatus>(["paid", "fulfilled", "refunded"])
 const webProtocols = new Set(["http:", "https:"])
@@ -207,8 +211,13 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
       await onPaid({ ...publicPayment(row), paidAmount: row.paidAmount ?? row.amount })
     }
     catch (error) {
-      await store.release(row.order, token, error instanceof Error ? error.message : String(error), now())
+      const released = await store.release(row.order, token, error instanceof Error ? error.message : String(error), now())
       logFailure({ error, field: "payments", fields: { order: row.order, attempt: row.attempts }, message: "onPaid failed. The provider sends the event again." }, () => console.error("[vitehub] payments: onPaid failed for an order. The provider sends the event again.", error))
+      if (released && (row.attempts === 1 || !row.hadFailure)) {
+        const code = getViteHubErrorShape(error)?.code
+        const alertError = code && /^[A-Z][A-Z0-9_]*$/.test(code) ? { code, message: alertMessage } : { message: alertMessage }
+        await emitRunFailed({ event: "payment.failed", order: row.order, error: alertError, failedAt: new Date(now()).toISOString() })
+      }
       return { outcome: "threw", error }
     }
     if (await store.finish(row.order, token, now())) return { outcome: "done" }
@@ -373,7 +382,7 @@ function retryRefusal(row: PaymentRecord): string {
 }
 
 function publicPayment(row: PaymentRecord): Payment {
-  const { checkoutAttempt: _attempt, sessionUrl: _url, sessionQr: _qr, sessionExpiresAt: _expires, claimToken: _token, claimedUntil: _until, ...payment } = row
+  const { checkoutAttempt: _attempt, sessionUrl: _url, sessionQr: _qr, sessionExpiresAt: _expires, claimToken: _token, claimedUntil: _until, hadFailure: _failure, ...payment } = row
   return payment
 }
 

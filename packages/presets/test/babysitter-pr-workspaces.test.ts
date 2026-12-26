@@ -1,10 +1,11 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGitHubHost } from "../src/github/index.ts";
 import { defineAgent } from "@vite-hub/agent";
 import { babysitter } from "../src/babysitter.ts";
+import { installGitHubPullRequestWorkspace } from "../src/github/install.ts";
 import { createPullRequestWorkspaces, providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaceRecord } from "../src/babysitter/pr-workspaces.ts";
 import { gitAsTest as git, tempDir } from "./support/git.ts";
 
@@ -373,5 +374,108 @@ describe("Babysitter PR workspaces", () => {
     await expect(workspaces.sweep(async () => { throw new Error("boom"); })).rejects.toThrow("boom");
     const recovered = await workspaces.sweep(async () => "open");
     expect(recovered.kept).toBe(1);
+  });
+});
+
+describe("install store bound", () => {
+  const budgetGb = 0.0001;
+  const open = async () => "open" as const;
+  const setup = async () => {
+    const base = await tempDir("vitehub-store-cap-");
+    const store = join(base, "pnpm-store");
+    const root = join(base, "pr-workspaces");
+    let clock = 1_000_000;
+    const workspaces = createPullRequestWorkspaces({ root, store, budgetGb, now: () => clock });
+    const fill = async (kilobytes: number) => {
+      await mkdir(join(store, "files"), { recursive: true });
+      await writeFile(join(store, "files", "package"), Buffer.alloc(kilobytes * 1024, 1));
+    };
+    const install = async (run?: () => Promise<void>) => {
+      const target = await mkdtemp(join(base, "target-"));
+      await mkdir(join(target, ".git"));
+      await writeFile(join(target, "package.json"), "{}");
+      await writeFile(join(target, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+      await installGitHubPullRequestWorkspace(target, undefined, async ({ cwd }) => {
+        await run?.();
+        await mkdir(join(cwd, "node_modules"));
+      }, { store });
+    };
+    return { base, store, root, workspaces, fill, install, advance: (ms: number) => { clock += ms; } };
+  };
+
+  it("removes a store over the bound while no install runs, and leaves no trash", async () => {
+    const { base, store, root, workspaces, fill } = await setup();
+    await fill(64);
+    const result = await workspaces.sweep(open);
+    expect(result.store).toMatchObject({ measured: true, removed: true });
+    expect(existsSync(store)).toBe(false);
+    expect((await readdir(root)).filter(name => name.startsWith(".trash-"))).toEqual([]);
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("keeps the store under a running install and removes it once the install ends", async () => {
+    const { base, store, workspaces, fill, install } = await setup();
+    await fill(64);
+    let finish!: () => void;
+    let started!: () => void;
+    const hasStarted = new Promise<void>(resolve => started = resolve);
+    const running = install(() => { started(); return new Promise<void>(resolve => finish = resolve); });
+    await hasStarted;
+    const during = await workspaces.sweep(open);
+    expect(during.store).toMatchObject({ removed: false });
+    expect(existsSync(join(store, "files", "package"))).toBe(true);
+    finish();
+    await running;
+    const after = await workspaces.sweep(open);
+    expect(after.store).toMatchObject({ measured: false, removed: true });
+    expect(existsSync(store)).toBe(false);
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("drops a small store without a walk when the disk has less free space than the bound", async () => {
+    const base = await tempDir("vitehub-store-low-disk-");
+    const store = join(base, "pnpm-store");
+    const workspaces = createPullRequestWorkspaces({ root: join(base, "pr-workspaces"), store, budgetGb: 1e9 });
+    await mkdir(join(store, "files"), { recursive: true });
+    await writeFile(join(store, "files", "package"), "x");
+    const result = await workspaces.sweep(open);
+    expect(result.store).toEqual({ bytes: 0, measured: false, removed: true });
+    expect(existsSync(store)).toBe(false);
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("finishes the delete of a store that a crash left in the trash", async () => {
+    const { base, root, workspaces } = await setup();
+    const leftover = join(root, ".trash-store-crashed");
+    await mkdir(join(leftover, "files"), { recursive: true });
+    await writeFile(join(leftover, "files", "package"), "x");
+    const result = await workspaces.sweep(open);
+    expect(existsSync(leftover)).toBe(false);
+    expect(result.store).toEqual({ bytes: 0, measured: false, removed: false });
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("sweeps without a store", async () => {
+    const { base, workspaces } = await setup();
+    expect((await workspaces.sweep(open)).store).toEqual({ bytes: 0, measured: false, removed: false });
+    await rm(base, { recursive: true, force: true });
+  });
+
+  it("walks the store once, then again only after an install has finished and 15 minutes have passed", async () => {
+    const { base, store, workspaces, fill, install, advance } = await setup();
+    await fill(4);
+    const walks: boolean[] = [];
+    for (let sweep = 0; sweep < 4; sweep++) {
+      walks.push((await workspaces.sweep(open)).store!.measured);
+      advance(5 * 60_000);
+    }
+    expect(walks).toEqual([true, false, false, false]);
+    expect(existsSync(store)).toBe(true);
+    await install();
+    expect((await workspaces.sweep(open)).store!.measured).toBe(true);
+    await install();
+    advance(60_000);
+    expect((await workspaces.sweep(open)).store!.measured).toBe(false);
+    await rm(base, { recursive: true, force: true });
   });
 });

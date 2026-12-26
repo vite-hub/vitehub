@@ -351,15 +351,18 @@ export interface CleanupLabellerResult {
 
 const cleanupLimit = 500
 const trashConcurrency = 5
+const trashBatchMinimum = 3
 const messageList = v.object({ messages: v.optional(v.array(v.object({ id: v.string() }))) })
 
 async function trashMessages(client: GmailClient, ids: string[]) {
-  try {
-    await client({ method: "POST", path: "messages/batchModify", body: { ids, addLabelIds: ["TRASH"], removeLabelIds: ["INBOX"] } })
-    return
-  }
-  catch (error) {
-    if (!isRuntimeRecord(error) || error.status !== 404) throw error
+  if (ids.length >= trashBatchMinimum) {
+    try {
+      await client({ method: "POST", path: "messages/batchModify", body: { ids, addLabelIds: ["TRASH"], removeLabelIds: ["INBOX"] } })
+      return
+    }
+    catch (error) {
+      if (!isRuntimeRecord(error) || (error.status !== 400 && error.status !== 404)) throw error
+    }
   }
   for (let start = 0; start < ids.length; start += trashConcurrency) {
     await Promise.all(ids.slice(start, start + trashConcurrency).map(async (id) => {

@@ -108,9 +108,16 @@ export function bodyText(parts: GmailApiPart[], limit: number): string {
   const data = part?.body?.data ?? ""
   const contentType = part?.headers?.find(header => header.name.toLowerCase() === "content-type")?.value
   const charset = contentType?.match(/;\s*charset\s*=\s*(?:"([^"\r\n]+)"|([^;\s]+))/i)
+  let offset = 0
+  let prefix = ""
   for (let length = Math.max(limit * 8, 65_536); ; length *= 4) {
-    const partial = length < data.length
-    const decoded = decodeMimeBody(partial ? data.slice(0, length) : data, charset?.[1] || charset?.[2], partial)
+    while (prefix.length < length && offset < data.length) {
+      const chunk = data.slice(offset, offset + length - prefix.length)
+      offset += chunk.length
+      prefix += chunk.replace(/\s+/g, "")
+    }
+    const partial = offset < data.length
+    const decoded = decodeMimeBody(prefix, charset?.[1] || charset?.[2], partial)
     const text = (part?.mimeType === "text/html" ? htmlToText(decoded, partial) : decoded)
       .replace(/\r\n?/g, "\n")
       .replace(/[ \t\f\v]+/g, " ")

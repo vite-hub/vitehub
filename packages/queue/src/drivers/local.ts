@@ -8,7 +8,7 @@ import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/capabilities.ts"
 import { queueBatchOptionsError, queueDedupeError, queueIdempotencyPrerequisiteError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
-import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
+import { createQueueDeliveryErrorReport, emitQueueFailed, isNonRetryableQueueError, lastAttemptStoppedError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { normalizeQueueConcurrency, queueEnqueueReceipts, resolveQueueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
@@ -368,10 +368,15 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     await pruneDead(job.queue)
   }
 
+  async function failed(job: StoredJob) {
+    if (job.error) await emitQueueFailed(job.queue, job.id, job.error, job.failedAt)
+  }
+
   async function expire(job: StoredJob) {
     expiringKeys.add(job.key)
     try {
       await mutate(async () => markDead(job, await readPayload(job), { message: "[vitehub] The job expired at the end of its retention period.", name: "Error" }, "because its retention period ended"))
+      await failed(job)
     }
     catch (error) {
       console.error(`[vitehub:queue] The local provider cannot update the job file in ${base}.`, error)
@@ -403,7 +408,8 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       const payload = await readPayload(job)
       retries = await options.load(job.queue).then(retryPolicy).catch(() => retries)
       if (job.attempts > retries.limit) {
-        await markDead(job, payload, { message: "[vitehub] The process stopped during the last attempt of this job.", name: "Error" })
+        await markDead(job, payload, lastAttemptStoppedError)
+        await failed(job)
         return
       }
       const attempts = job.attempts + 1
@@ -425,6 +431,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         reportQueueDeliveryError(error, context)
         if (isNonRetryableQueueError(error) || job.attempts > retries.limit) {
           await markDead(job, payload, createQueueDeliveryErrorReport(error, context).error)
+          await failed(job)
         }
         else {
           job.availableAt = Date.now() + retries.delayMs(job.attempts)
