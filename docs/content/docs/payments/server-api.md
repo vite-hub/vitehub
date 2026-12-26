@@ -10,11 +10,18 @@ icon: i-lucide-code-2
 
 | Import | Use |
 | --- | --- |
-| `vite-hub/payments` | `payments`, `definePayments()`, `stripe()`, `paymentsErrors`, and the types. |
+| `vite-hub/payments` | `payments`, `definePayments()`, `stripe()`, `paymentsErrors`, and the types, such as `PaymentProvider`. |
 
 ## checkout
 
-`payments.checkout(input)` returns `[error, { url, session }]`. Send the buyer to `url`.
+`payments.checkout(input)` returns `[error, checkout]`:
+
+| Field | Value |
+| --- | --- |
+| `url` | The payment page. Send the buyer to it. It is `null` when the provider gives a QR code. |
+| `qr` | The text of the QR code, for a provider that gives one. Draw the code from it. It is `null` when there is a `url`, as with `stripe()`. |
+| `session` | The id of the payment session. |
+| `expiresAt` | When the session ends, in milliseconds since the epoch, or `null`. |
 
 For a signed-in buyer, pass `user` with their Auth user id so account deletion clears personal data from their orders:
 
@@ -42,22 +49,22 @@ export default defineEventHandler(async (event) => {
 
 | Field | Value |
 | --- | --- |
-| `order` | Your order id, 1 to 200 characters, unique per purchase. |
-| `amount` | A whole number of 0 or more, in the smallest currency unit, such as cents. Stripe sets the decimals per currency: `500` is 500 JPY, 5.00 EUR, 5.00 HUF, 5 ISK, 5 UGX, or 0.500 KWD. See [Stripe currencies](https://docs.stripe.com/currencies#minor-units). |
+| `order` | Your order id, 1 to 200 characters, unique per purchase and buyer. |
+| `amount` | A whole number of 0 or more, in the smallest currency unit, such as cents. The provider sets the decimals per currency. For Stripe, `500` is 500 JPY, 5.00 EUR, 5.00 HUF, 5 ISK, 5 UGX, or 0.500 KWD. See [Stripe currencies](https://docs.stripe.com/currencies#minor-units). |
 | `currency` | A three-letter ISO 4217 code, such as `eur`. |
 | `name` | The line that the payer sees. |
 | `email` | Optional. Stripe fills it in for the payer. |
-| `user` | Optional. The Auth user id. When Auth deletes that user, ViteHub clears `user`, `email`, and `lastError` on their orders and keeps the rows for accounting. Later events and retries cannot restore the email or save `onPaid` error messages, but a currency mismatch can still set `lastError`. |
-| `successUrl`, `cancelUrl` | Absolute URLs. `{CHECKOUT_SESSION_ID}` becomes the session id. |
-| `stripe` | Optional. Extra [Checkout Session fields](/docs/payments/configure#stripe-checkout-options). |
+| `user` | Optional. The Auth user id. When Auth deletes that user, ViteHub clears `user`, `email`, and `lastError` on their orders and keeps the rows for accounting. Later events and retries cannot restore the email or save `onPaid` error messages. A note about a payment in another currency, of another amount, or a second payment stays in `lastError`. |
+| `successUrl`, `cancelUrl` | Absolute URLs. Stripe and the local pay page replace `{CHECKOUT_SESSION_ID}` with the session id. |
+| `stripe` | Optional, only with `stripe()`. Extra [Checkout Session fields](/docs/payments/configure#stripe-checkout-options). |
 
-ViteHub stores the order before calling Stripe and sends an idempotency key. Two calls for the same open order return the same session. After a session fails or Stripe reports it expired, the next call opens a new session. A changed `successUrl`, `email`, or `stripe` option opens a new session only when no session is stored yet.
+ViteHub stores the order before it calls the provider. `stripe()` sends an idempotency key. Two calls for the same open order return the same session. After a session fails or the provider reports it expired, the next call opens a new session. A changed `successUrl`, `email`, or `stripe` option opens a new session only when no session is stored yet.
 
 Each error carries its HTTP status and diagnostic code, so `throw error` in a route answers with that status. See [Payments diagnostics](/docs/payments/diagnostics) for every code and fix.
 
 ## get
 
-`payments.get(order)` returns `[error, payment]`. `payment.status` is `open`, `paid`, `fulfilled`, `failed`, or `refunded`. `paid` means `onPaid` has not returned yet. If no order matches, it returns [`PAYMENTS_NOT_FOUND`](/docs/payments/diagnostics/payments_not_found).
+`payments.get(order)` returns `[error, payment]`. `payment.provider` is the `id` of the provider, such as `stripe`. `payment.status` is `open`, `paid`, `fulfilled`, `failed`, or `refunded`. `paid` means `onPaid` has not returned yet. If no order matches, it returns [`PAYMENTS_NOT_FOUND`](/docs/payments/diagnostics/payments_not_found).
 
 For orders created with `user` above, check ownership before returning the order status. `payments.get()` does not check who made the request.
 
@@ -79,15 +86,15 @@ export default defineEventHandler(async (event) => {
 
 ## The webhook route
 
-`POST /_vitehub/payments/webhook` verifies the `Stripe-Signature` header, then finds the order by its Checkout Session id.
+`POST /_vitehub/payments/webhook` lets the provider verify the request, then finds the order by its session id. `stripe()` checks the `Stripe-Signature` header.
 
 | Status | When |
 | --- | --- |
-| `200` | ViteHub applied the event, or the event changes nothing (such as a repeat or an unknown session). A paid session in another currency also answers `200`: the order stays `open` with no checkout URL (so `checkout()` returns [`PAYMENTS_PROCESSING`](/docs/payments/diagnostics/payments_processing)), the reason is stored in `lastError`, and `onPaid` does not run. |
+| `200` | ViteHub applied the event, or the event changes nothing (such as a repeat or an unknown session). A paid session in another currency, or of another amount when the provider does not [allow it](/docs/payments/configure#your-own-provider), also answers `200`: the order stays `open` with no URL or QR code (so `checkout()` returns [`PAYMENTS_PROCESSING`](/docs/payments/diagnostics/payments_processing)), the reason is stored in `lastError`, and `onPaid` does not run. A second payment of one order answers `200` too, and `lastError` names it. |
 | `400` | The signature or the body is invalid. |
-| `409` | Another request is running `onPaid` for this order, or took the order after the 5-minute hold ended. Stripe sends the event again later. |
-| `500` | `onPaid` threw. Stripe sends the event again later. |
-| `503` | `STRIPE_WEBHOOK_SECRET` is not set. |
+| `409` | Another request is running `onPaid` for this order, or took the order after the 5-minute hold ended. The provider sends the event again later. |
+| `500` | `onPaid` or the provider threw. The provider sends the event again later. |
+| `503` | A key of the provider is not set, such as `STRIPE_WEBHOOK_SECRET`. |
 
 ## CLI and MCP
 
