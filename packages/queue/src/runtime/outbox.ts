@@ -149,7 +149,9 @@ function supportsVercelBatch(client: QueueClient): client is VercelQueueClient {
 }
 
 function isBatchableOptions(options: QueueEnqueueOptions): boolean {
+  const safeHeaderValue = options.idempotencyKey === undefined || /^[ -~]*$/.test(options.idempotencyKey)
   return options.contentType === undefined && options.dedupeFor === undefined && options.region === undefined
+    && safeHeaderValue
 }
 
 async function sendVercelBatch(

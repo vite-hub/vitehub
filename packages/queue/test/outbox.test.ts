@@ -344,11 +344,15 @@ describe("sweepQueueOutbox batching and concurrency", () => {
     expect(peak).toBeLessThanOrEqual(10)
   })
 
-  it("batches eligible Vercel entries per topic and isolates dedupeFor/region entries", async () => {
+  it("batches eligible Vercel entries per topic and isolates special options and unsafe header values", async () => {
     const now = Date.now()
     const entries = [
       ...pendingEntries(4, index => ({
         options: index === 0 ? { deliverAt: now + 60_000, retention: "2h" } : undefined,
+      })),
+      ...pendingEntries(2, index => ({
+        id: `header-${index}`,
+        idempotencyKey: index === 0 ? "order-💥" : "bad\nkey",
       })),
       ...pendingEntries(2, index => ({
         id: `special-${index}`,
@@ -370,11 +374,11 @@ describe("sweepQueueOutbox batching and concurrency", () => {
       client: async () => client,
       context: () => ({ driver: "vercel", rules: "vercel" }),
     })
-    expect(result).toEqual({ failed: 0, pending: 0, pruned: 0, sent: 6 })
+    expect(result).toEqual({ failed: 0, pending: 0, pruned: 0, sent: 8 })
     expect(sendBatch).toHaveBeenCalledTimes(1)
     expect(sendBatch.mock.calls[0]?.[1]).toHaveLength(4)
     expect(sendBatch.mock.calls[0]?.[1]?.[0]).toMatchObject({ idempotencyKey: "key-0", retentionSeconds: 7200 })
-    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenCalledTimes(4)
     expect(settled.every(item => item.state === "sent")).toBe(true)
   })
 
