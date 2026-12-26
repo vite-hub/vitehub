@@ -1096,6 +1096,10 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         filters.push("agent_name = ?")
         args.push(agentName)
       }
+      if (listOptions.conversation) {
+        filters.push("json_extract(summary, '$.threadId') = ? AND json_extract(summary, '$.origin') = ?")
+        args.push(listOptions.conversation.threadId, listOptions.conversation.origin)
+      }
       const capabilityId = listOptions.capabilityId?.trim()
       if (capabilityId) {
         filters.push(`(capability_ids IS NULL OR EXISTS (

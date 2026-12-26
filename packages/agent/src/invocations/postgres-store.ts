@@ -520,6 +520,10 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       if (statuses.length) filters.push(`status IN (${statuses.map(status => parameter(status)).join(", ")})`)
       if (typeof listOptions.updatedSince === "string") filters.push(`updated_at >= ${parameter(listOptions.updatedSince)}`)
       if (listOptions.agentName) filters.push(`agent_name = ${parameter(plainText(listOptions.agentName))}`)
+      if (listOptions.conversation) {
+        filters.push(`(summary::json -> 'threadId')::text = ${parameter(JSON.stringify(listOptions.conversation.threadId))}`)
+        filters.push(`(summary::json -> 'origin')::text = ${parameter(JSON.stringify(listOptions.conversation.origin))}`)
+      }
       if (listOptions.capabilityId) filters.push(`capability_ids @> ${parameter(JSON.stringify([plainText(listOptions.capabilityId)]))}::text::jsonb`)
       if (listOptions.triggeredBy) filters.push(`triggered_by IS NOT NULL AND btrim(triggered_by, ${parameter(sqlTrimWhitespace)}) = ${parameter(plainText(listOptions.triggeredBy))}`)
       if (listOptions.search) filters.push(`search LIKE ${parameter(`%${plainText(listOptions.search.toLowerCase()).replace(/[\\%_]/g, match => `\\${match}`)}%`)} ESCAPE '\\'`)

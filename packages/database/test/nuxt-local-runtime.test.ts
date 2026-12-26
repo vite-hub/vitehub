@@ -71,7 +71,7 @@ describe("Nuxt production Node Database runtime", () => {
     expect(config.exportConditions).toEqual(["node"])
     const runtime = config.alias["@vite-hub/database/runtime/registry"]
     await rm(join(root, ".nuxt"), { recursive: true, force: true })
-    await expect(readFile(runtime!, "utf8")).resolves.toContain("return createUseDatabase(databases, Object.keys(configured()))(name)")
+    await expect(readFile(runtime!, "utf8")).resolves.toContain("resolvedUseDatabase ??= createUseDatabase(configured(), Object.keys(configured()))")
 
     const entry = join(root, "server.mjs")
     await writeFile(entry, [

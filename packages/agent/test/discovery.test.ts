@@ -7,7 +7,7 @@ import { Readable } from "node:stream"
 
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { createAgentEvalInclude, discoverAgentDefinitions, discoverAgentEvalFiles, discoverOpenChannelAuthority } from "../src/discovery.ts"
+import { agentsMayDeclareWebhookPaths, createAgentEvalInclude, discoverAgentDefinitions, discoverAgentEvalFiles, discoverOpenChannelAuthority } from "../src/discovery.ts"
 import { getMessageText } from "../src/messages.ts"
 import { installStubPackages } from "./support/stub-packages.ts"
 
@@ -284,6 +284,21 @@ describe("open Channel authority", () => {
 })
 
 describe("agent discovery", () => {
+  it.each([
+    ["export default defineAgent({ options: {}, configure: () => defineAgent({ channels: { support: discord({ webhooks: { path: '/hook' } }) } }) })", true],
+    ["const opts = {}; opts.webhooks = { path: '/hook' }; export default defineAgent({ channels: { support: discord(opts) } })", true],
+    ["export default defineAgent({ channels: { support: discord({ triggers: { event: { webhooks: { path: '/hook' } } } }) } })", true],
+    ["export default defineAgent({ channels: { support: discord({}) } })", false],
+  ] as const)("checks webhook paths in %s", async (source, expected) => {
+    const root = await createTempRoot("vitehub-webhook-discovery-")
+    await writeFileAt(root, "server/agents/support.ts", [
+      "import { defineAgent } from 'vite-hub/agent'",
+      "import { discord } from 'vite-hub/agent/channels'",
+      source,
+    ].join("\n"))
+    expect(agentsMayDeclareWebhookPaths(discoverServerAgents(root))).toBe(expected)
+  })
+
   it("discovers Vite suffix agents without scanning server files", async () => {
     const root = await createTempRoot("vitehub-agent-vite-")
     await writeFileAt(root, "src/triager.agent.ts", "export default {}")
