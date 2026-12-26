@@ -139,6 +139,7 @@ export interface EditorPreviewCore {
 }
 
 export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore {
+  let activeTarget: HTMLElement | undefined;
   let originPath: string | undefined;
   let origin: "editor" | "preview" | undefined;
   let lastEdit: EditorPreviewEdit | undefined;
@@ -196,7 +197,10 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     const color = pane && frames.length ? getComputedStyle(pane).getPropertyValue("--vh-source-link") : "";
     for (const root of frames) root.style.setProperty("--vh-source-link", color);
     mark("hovered", target(host.hoveredPath()));
-    mark("active", target(host.activePath()));
+    const active = target(host.activePath());
+    mark("active", active);
+    if (active && active !== activeTarget) scrollWithin(active, pane);
+    activeTarget = active;
   }
 
   function place(pane: HTMLElement, element: HTMLElement): EditorPreviewPlace {
@@ -361,6 +365,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       for (const remove of removals) remove();
       for (const remove of instrumented.values()) remove();
       instrumented.clear();
+      activeTarget = undefined;
       clearTimeout(leaving);
       clearTimeout(revealed);
     };
@@ -372,8 +377,14 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       onDestroy();
       return () => undefined;
     }
+    let selection = editor.state.selection;
     const onTransaction = ({ transaction }: EditorEvents["transaction"]) => {
-      if (transaction.before === editor.state.doc) return;
+      const moved = !selection.eq(editor.state.selection);
+      selection = editor.state.selection;
+      if (transaction.before === editor.state.doc) {
+        if (moved) syncActive();
+        return;
+      }
       if (editor.view.hasFocus()) {
         const path = sourcePathAt(editor.state.doc, editor.state.selection.from);
         if (path !== host.activePath()) host.setActivePath(path);
@@ -387,14 +398,12 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     editor.registerPlugin(sourceLinkPlugin());
     editor.on("destroy", onDestroy);
     editor.on("transaction", onTransaction);
-    editor.on("selectionUpdate", syncActive);
     if (editTarget?.hasAttribute("data-source-text")) refresh();
     markEditor();
     return () => {
       layout.disconnect();
       editor.off("destroy", onDestroy);
       editor.off("transaction", onTransaction);
-      editor.off("selectionUpdate", syncActive);
       if (!editor.isDestroyed) editor.unregisterPlugin(sourceLinkKey);
     };
   }
@@ -406,9 +415,6 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
 
   function activeChanged() {
     applyMarks();
-    const path = host.activePath();
-    const element = target(path);
-    if (element) scrollWithin(element, host.previewPane());
     placeReveal();
   }
 
