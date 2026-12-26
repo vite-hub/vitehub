@@ -3,6 +3,9 @@ import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 /** Queued GitHub Actions runs in a repository at which the host stops refreshing branches. */
 export const queuedRunLimit = 20;
 
+/** How long past its retry time a PR may stay parked for room. Then it wakes as it did before the host read the queue. */
+export const queueParkLimitMs = 30 * 60_000;
+
 /**
  * Whether GitHub Actions has room for one more branch refresh. Every refresh queues a full CI run, so
  * refreshes sent into a long queue delay the checks that let other PRs merge. The count is read once a
