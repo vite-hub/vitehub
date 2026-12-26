@@ -126,7 +126,7 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
   }, [sender, subjectKey]);
 
   const openedId = opened?.id;
-  useEffect(() => (openedId ? state.retainMark(openedId) : undefined), [state, openedId]);
+  useEffect(() => (openedId ? latest.current.state.retainMark(openedId) : undefined), [openedId]);
 
   function setThread(id: string | null) {
     latest.current.threadId = id;
@@ -168,9 +168,16 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
     after(() => root.current?.querySelector<HTMLElement>("[data-slot='comment-thread']")?.focus());
   }
   const indexOf = (id: string | undefined) => commentPanelRowIndex(root.current, id);
+  const returnFocus = useRef<{ id: string | undefined; at: number }>(undefined);
+  useEffect(() => {
+    const target = returnFocus.current;
+    if (!target || (target.id !== undefined && opened?.id === target.id)) return;
+    returnFocus.current = undefined;
+    commentPanelFocusTarget(root.current, target.id, target.at)?.focus();
+  });
   function close(id = opened?.id, focus = true, at = indexOf(id)) {
     if (latest.current.threadId !== null) setThread(null);
-    if (focus) after(() => commentPanelFocusTarget(root.current, id, at)?.focus());
+    if (focus) returnFocus.current = { id, at };
   }
 
   const attachmentsOn = attachments.enabled();

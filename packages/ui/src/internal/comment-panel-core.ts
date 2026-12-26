@@ -84,7 +84,6 @@ function reason(error: unknown): string {
 export function createCommentPanelSend(host: CommentPanelSendHost) {
   let sending = 0;
   return {
-    /** Forget the sends in progress and empty the draft, such as when the subject changes. */
     reset() {
       sending++;
       host.setDraft(emptyDraft());

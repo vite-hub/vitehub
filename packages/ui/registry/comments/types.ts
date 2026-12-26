@@ -286,20 +286,16 @@ export interface CommentCardComposerEmits {
 
 export type CommentPanelVariant = "docked" | "floating";
 
-/** The scope of the `group-header` slot: the label that `group` gave, and the threads under it. */
 export interface CommentGroupSlotScope {
   group: string;
   threads: CommentThread[];
 }
 
-/** Puts a thread under a heading of the list, such as `"From earlier versions"`. `undefined` keeps it in the first, unnamed group. */
 export type CommentGroup = (thread: CommentThread) => string | undefined;
 
-/** A place that comments come from, such as an app or a service. The panel shows it as a chip that turns on and off. */
 export interface CommentSource<Icon = never> {
   id: string;
   label: string;
-  /** An icon name, or a component that draws the icon. */
   icon?: string | Icon;
 }
 

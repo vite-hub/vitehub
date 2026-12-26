@@ -2780,6 +2780,8 @@
         "data-view"
       ],
       "types": [
+        "CommentPanelProps",
+        "CommentPanelEmits",
         "CommentPanelSlots"
       ]
     },

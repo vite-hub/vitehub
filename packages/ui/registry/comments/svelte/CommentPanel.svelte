@@ -57,14 +57,14 @@
     "mention-item": mentionItem, "mention-empty": mentionEmpty,
   }: CommentPanelProps = $props();
 
-  const state = untrack(() => {
+  const comments = untrack(() => {
     const found = given ?? useOptionalComments();
     if (found) return found;
     if (!ownSubject) throw new Error("CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `subject`.");
     const subject = ownSubject;
     return useComments({ client, hotkey: false, subject, user: ownUser });
   });
-  provideComments(state);
+  provideComments(comments);
 
   let root = $state<HTMLElement | null>(null);
   let localThread = $state<string | null>(null);
@@ -75,11 +75,11 @@
   const activeSources = $derived(activeProp ?? localSources ?? sources?.map((source) => source.id) ?? none);
   let selection: CommentSelection = { id: null, thread: undefined };
   const opened = $derived.by(() => {
-    selection = selectComment(state.threads, threadId, selection);
+    selection = selectComment(comments.threads, threadId, selection);
     return selection.thread;
   });
   const pinned = $derived(inline ? opened : undefined);
-  const rows = $derived(commentPanelRows(state.threads, { pinned: pinned?.id, scope: state.scope, status, subject: state.subject }));
+  const rows = $derived(commentPanelRows(comments.threads, { pinned: pinned?.id, scope: comments.scope, status, subject: comments.subject }));
   const single = $derived(inline ? undefined : opened);
   const groups = $derived(commentPanelGroups(rows, group));
 
@@ -90,16 +90,16 @@
   let failure = $state<string>();
 
   const attachments = createCommentAttachments({
-    outboxEnabled: () => state.outbox.enabled,
+    outboxEnabled: () => comments.outbox.enabled,
     queueFiles: () => queueFiles,
-    supportsAttachments: () => state.client.transport.supportsAttachments,
+    supportsAttachments: () => comments.client.transport.supportsAttachments,
     upload: () => upload,
   });
   const attachmentsOn = $derived(attachments.enabled());
   const sender = createCommentPanelSend({
     attachments,
     busy: () => busy,
-    create: (input) => state.create(input),
+    create: (input) => comments.create(input),
     draft: () => ({ body, files, mentions }),
     setBusy: (value) => (busy = value),
     setDraft: (draft) => {
@@ -110,11 +110,11 @@
     setFailure: (value) => (failure = value),
   });
 
-  onChange(() => `${state.subject.kind}\u0000${state.subject.id}`, sender.reset);
+  onChange(() => `${comments.subject.kind}\u0000${comments.subject.id}`, sender.reset);
 
   $effect(() => {
     const id = opened?.id;
-    return id ? state.retainMark(id) : undefined;
+    return id ? untrack(() => comments.retainMark(id)) : undefined;
   });
 
   let shownOpened: CommentThreadModel | undefined = untrack(() => opened);
@@ -175,7 +175,7 @@
     setStatus(value === "open" ? "resolved" : "open");
     void tick().then(() => radios?.querySelector<HTMLElement>("[role=radio][aria-checked=true]")?.focus());
   }
-  const empty = $derived(commentPanelEmpty({ failed: state.status === "error", loading: state.status === "loading" && state.threads.length === 0, status }));
+  const empty = $derived(commentPanelEmpty({ failed: comments.status === "error", loading: comments.status === "loading" && comments.threads.length === 0, status }));
 </script>
 
 {#snippet threadView(thread: CommentThreadModel)}
@@ -185,25 +185,25 @@
       {attachmentUrl}
       attachments={attachmentsOn}
       {can}
-      detached={state.positions.get(thread.id)?.detached === true}
+      detached={comments.positions.get(thread.id)?.detached === true}
       dismissible={false}
       navigation={inline ? "close" : "back"}
       onClose={() => close()}
       onDelete={async (messageId) => {
         const at = indexOf(thread.id);
-        if (!(await state.remove(thread.id, messageId))) close(thread.id, true, at);
+        if (!(await comments.remove(thread.id, messageId))) close(thread.id, true, at);
       }}
-      onEdit={(messageId, text, ids) => state.edit(thread.id, messageId, text, ids)}
-      onReopen={() => state.reopen(thread.id)}
+      onEdit={(messageId, text, ids) => comments.edit(thread.id, messageId, text, ids)}
+      onReopen={() => comments.reopen(thread.id)}
       onReply={async (text, ids, list) => {
         const prepared = await attachments.prepare(list);
-        return state.reply(thread.id, text, ids, prepared.attachments, prepared.files);
+        return comments.reply(thread.id, text, ids, prepared.attachments, prepared.files);
       }}
-      onResolve={() => state.resolve(thread.id)}
+      onResolve={() => comments.resolve(thread.id)}
       {people}
       {readOnly}
       {thread}
-      user={state.user}
+      user={comments.user}
       body={bodySlot}
       {replyAttachments}
       {footer}
@@ -237,7 +237,7 @@
             type="button"
           >
             {#if rowSlot}{@render rowSlot(rowSlotScope(thread))}{:else}
-              <CommentRow detached={state.positions.get(thread.id)?.detached === true} preview={preview ? threadPreview : undefined} site={state.scope === "site"} {thread} {unnumbered} />
+              <CommentRow detached={comments.positions.get(thread.id)?.detached === true} preview={preview ? threadPreview : undefined} site={comments.scope === "site"} {thread} {unnumbered} />
             {/if}
           </button>
         {/if}
@@ -277,24 +277,22 @@
     <header data-slot="comment-panel-header">
       {#if heading}<h2 data-slot="comment-panel-title">{title}</h2>{/if}
       <div aria-label="Filter comments" data-slot="comment-panel-filters" role="radiogroup">
-        {@render filter("open", "Open", state.counts.open)}
-        {@render filter("resolved", "Resolved", state.counts.resolved)}
+        {@render filter("open", "Open", comments.counts.open)}
+        {@render filter("resolved", "Resolved", comments.counts.resolved)}
       </div>
       {#if sources?.length}
         <div aria-label="Sources" data-slot="comment-panel-sources" role="group">
           {#each sources as source (source.id)}
-            {@const on = activeSources.includes(source.id)}
-            {@const Icon = source.icon}
             <CommentButton
-              aria-pressed={on}
+              aria-pressed={activeSources.includes(source.id)}
               color="neutral"
               data-slot="comment-panel-source"
-              icon={typeof Icon === "string" ? Icon : undefined}
+              icon={typeof source.icon === "string" ? source.icon : undefined}
               onclick={() => toggleSource(source.id)}
               size="xs"
-              variant={on ? "soft" : "ghost"}
+              variant={activeSources.includes(source.id) ? "soft" : "ghost"}
             >
-              {#if Icon && typeof Icon !== "string"}<Icon aria-hidden="true" data-slot="icon" />{/if}
+              {#if source.icon && typeof source.icon !== "string"}<source.icon aria-hidden="true" data-slot="icon" />{/if}
               <span>{source.label}</span>
             </CommentButton>
           {/each}
@@ -337,7 +335,7 @@
           onSubmit={(submit) => void sender.send(submit)}
           {people}
           placeholder="Comment on this page"
-          user={state.user}
+          user={comments.user}
           {extra}
           mention-item={mentionItem}
           mention-empty={mentionEmpty}
