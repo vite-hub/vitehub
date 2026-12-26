@@ -603,7 +603,11 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
         }
 
         async function plannedSourceChanged() {
-          if (meta?.etag || !planned?.sourceBody) return false
+          if (!planned?.sourceBody) return false
+          if (meta?.etag) {
+            const snapshot = await driver.head(normalizedPath, { fresh: true })
+            return snapshot?.etag !== meta.etag || snapshot?.contentType !== meta.contentType
+          }
           const current = await driver.get(normalizedPath)
           return !current || await hashBlob(current) !== sourceVersion
         }

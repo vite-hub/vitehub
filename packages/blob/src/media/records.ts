@@ -338,7 +338,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         if (!latest) return mode === "color" ? null : record
         if (mode === "color") {
           if (latest.etag !== record.etag || latest.hash !== record.hash) return null
-          if (latest.color) return latest
+          if (latest.color || !record.color) return latest
           record = { ...latest, color: record.color }
         }
         else if (JSON.stringify(latest) !== JSON.stringify(mode)) {
@@ -453,7 +453,6 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!bytes) return null
       if (await sha256(new Uint8Array(bytes)) === stored.hash) {
         const color = await averageImageColor(selected.transformer, new Blob([bytes], { type: selected.type }))
-        if (!color) return { record: stored }
         const saved = await saveAnalysis({ ...stored, color }, "color")
         if (saved) return { record: saved }
       }

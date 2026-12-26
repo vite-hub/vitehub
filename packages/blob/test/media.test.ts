@@ -703,13 +703,14 @@ describe("image variants on the fs driver", () => {
     expect(ok(await storage.media.get("photo.jpg"))).toMatchObject({ focal: { x: 0.9, y: 0.5 } })
   })
 
-  it("reloads a concurrent upload before applying an edit during color backfill", async () => {
+  it.each([true, false])("reloads a concurrent upload before editing during color backfill, extraction succeeds: %s", async (succeeds) => {
     ok(await storage.put("edit.jpg", await photo(400, 200)))
     await (await storage.serve(request(), "edit.jpg", { variant: { width: 380 } })).body?.cancel()
     const { getArrayBuffer } = driver
     vi.spyOn(driver, "getArrayBuffer").mockImplementationOnce(async (path, options) => {
       const bytes = await getArrayBuffer.call(driver, path, options)
       ok(await storage.media.put(path, await photo(100, 300), { alt: "Portrait" }))
+      if (!succeeds) vi.spyOn(transformer, "transform").mockRejectedValueOnce(new Error("Color unavailable"))
       return bytes
     })
     ok(await storage.media.update("edit.jpg", { caption: "Edited" }))
