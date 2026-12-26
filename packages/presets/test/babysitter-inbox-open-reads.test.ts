@@ -1,8 +1,8 @@
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { PullRequestInbox, type Snapshot } from '../src/babysitter/inbox/store.ts'
 import { tempDir } from './support/git.ts'
-import { openLibsqlState, openSqlite, samplePullRequest as pr } from './support/inbox.ts'
+import { createTestBabysitterRuntime, openLibsqlState, openSqlite, samplePullRequest as pr } from './support/inbox.ts'
 
 const first = 'acme/app', second = 'acme/web'
 const closed = (number: number) => pr(number, { state: 'closed', updated_at: '2026-09-13T11:00:00Z' })
@@ -135,4 +135,29 @@ it('loads only changed, due and independently probed waits on a scheduler tick',
   expect(await inbox.acknowledgeWait(retry!, undefined, undefined, { retryAt: now + 90_000 })).toBe(true)
   expect(await due(now + 60_000)).toEqual([3, 4, 5])
   expect(await due(now + 90_000)).toEqual([2, 3, 4, 5])
+})
+
+it('reads only the due wait across status recovery and wait evaluation on a normal tick', async () => {
+  const { storage } = await recorded(Date.now)
+  const { runtime } = await createTestBabysitterRuntime({ runtime: { inboxStorage: storage, stallMs: 30_000 } })
+  const { inbox } = runtime
+  const later = Date.now() + 600_000
+  for (const key of ['idle-wait-sweep-next', 'snapshot-reconcile-next', 'change-detect-next']) await inbox.setMeta(key, later)
+  await inbox.setMeta(`bootstrap-rest-v1:${first}`, { at: new Date().toISOString() })
+  for (let number = 1; number <= 3; number++) {
+    await inbox.seed(first, pr(number, { author_association: 'MEMBER' }))
+    const [claim] = await inbox.claim(1)
+    await inbox.finish(claim!, { text: 'waiting', wait: { ...wait, retryAt: number === 1 ? Date.now() : later } })
+  }
+  vi.spyOn(inbox, 'claim').mockResolvedValue([])
+  const reads: number[] = []
+  const execute = storage.execute.bind(storage)
+  storage.execute = async (statement, args) => {
+    const rows = await execute(statement, args)
+    if (statement.includes('waiting=1 AND lease IS NULL')) reads.push(rows.length)
+    return rows
+  }
+  await runtime.reconcile('test', { track: async work => await work })
+  expect(reads).toEqual([0, 1])
+  expect((await inbox.get(first, 1))?.status).toBe('ready')
 })

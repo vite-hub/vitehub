@@ -1491,6 +1491,14 @@ export class PullRequestInbox {
     return await this.waitingSnapshots(`AND (generation>handled OR COALESCE(
       CASE WHEN json_valid(summary) THEN json_extract(summary, '$.waitUntil') END <= ?, 1))`, [now])
   }
+  async workerBlockerCandidates(): Promise<Snapshot[]> {
+    return await this.waitingSnapshots(`AND CASE
+      WHEN NOT json_valid(summary) THEN 1
+      WHEN json_type(summary, '$.wait') IS NOT 'object' THEN 1
+      ELSE json_extract(summary, '$.wait.kind')='external'
+        AND json_extract(summary, '$.wait.wake') IS NULL
+        AND json_extract(summary, '$.wait.retryAt') IS NULL END`)
+  }
   private async waitingSnapshots(condition: string, args: number[] = []): Promise<Snapshot[]> {
     if (!this.repositories.length) return []
     const repositories = this.repositoryFilter()
