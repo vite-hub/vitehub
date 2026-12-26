@@ -141,8 +141,8 @@ function createMemoryBucket() {
   }
   return {
     objects,
-    async delete(key: string) {
-      objects.delete(key)
+    async delete(keys: string | string[]) {
+      for (const key of Array.isArray(keys) ? keys : [keys]) objects.delete(key)
     },
     async get(key: string) {
       const object = objects.get(key)

@@ -228,17 +228,59 @@ describe("media records on the fs driver", () => {
     return () => pages
   }
 
-  it("stops repairing the hash index at the first page with a matching record", async () => {
+  it("updates the hash index in O(1) without scanning records when removing a duplicate", async () => {
     ok(await storage.media.put("original.txt", "same"))
     ok(await storage.media.put("a.txt", "other"))
     ok(await storage.media.put("b.txt", "same"))
     ok(await storage.media.put("c.txt", "same"))
     const pages = countSingleItemPages("_vitehub/media/records/")
 
+    ok(await storage.media.remove("c.txt"))
+    ok(await storage.media.remove("original.txt"))
+
+    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
+    expect(pages()).toBe(0)
+  })
+
+  it("falls back to scanning records and stops at the first matching page for legacy hash entries", async () => {
+    const original = ok(await storage.media.put("original.txt", "same"))
+    ok(await storage.media.put("a.txt", "other"))
+    ok(await storage.media.put("b.txt", "same"))
+    ok(await storage.media.put("c.txt", "same"))
+    await driver.put(`_vitehub/media/hashes/${original.hash}.json`, JSON.stringify({ pathname: "original.txt" }), { contentType: "application/json" })
+    const pages = countSingleItemPages("_vitehub/media/records/")
+
     ok(await storage.media.remove("original.txt"))
 
     expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
     expect(pages()).toBe(2)
+  })
+
+  it("removes owner-scoped crop replacements without scanning other records", async () => {
+    ok(await storage.media.put("hero.jpg", await photo(100, 100)))
+    const withCrop = ok(await storage.media.replaceCrop("hero.jpg", "mobile", await photo(80, 100)))
+    ok(await storage.media.put("other.jpg", await photo(50, 50)))
+    const pages = countSingleItemPages("_vitehub/media/records/")
+
+    ok(await storage.media.remove("hero.jpg"))
+
+    expect(pages()).toBe(0)
+    expect(ok(await storage.head(withCrop.crops!.mobile!.replacement!.pathname))).toBeNull()
+  })
+
+  it("removes a folder containing shared-hash duplicates cleanly with bounded concurrency", async () => {
+    for (let index = 0; index < 16; index++) {
+      ok(await storage.media.put(`batch/file-${index}.txt`, index % 2 === 0 ? "shared-content" : `unique-${index}`))
+    }
+    ok(await storage.media.put("keep.txt", "shared-content"))
+
+    expect(ok(await storage.media.removeFolder("batch", { force: true }))).toEqual({ removed: 16 })
+    expect(ok(await storage.list({ prefix: "batch/" })).items).toEqual([])
+    expect(ok(await storage.list({ prefix: "_vitehub/media/records/batch/" })).items).toEqual([])
+    expect(ok(await storage.media.put("deduped.txt", "shared-content", { dedupe: true })).pathname).toBe("keep.txt")
+
+    ok(await storage.media.remove("keep.txt"))
+    expect(ok(await storage.list({ prefix: "_vitehub/media/hashes/" })).items).toEqual([])
   })
 
   it("stops at the first non-marker page in an occupied move destination", async () => {
