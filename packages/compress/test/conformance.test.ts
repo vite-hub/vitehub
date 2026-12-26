@@ -413,6 +413,26 @@ describe.each([
       expect(await decode(out)).toBe(text)
     })
 
+    it("keeps the source paused during replay and forwards cancellation", async () => {
+      const cancel = vi.fn()
+      let pulls = 0
+      const source = new ReadableStream<Uint8Array<ArrayBuffer>>({
+        pull(controller) {
+          controller.enqueue(Uint8Array.of(++pulls))
+        },
+        cancel,
+      }, { highWaterMark: 0 })
+      const internal = createCompressorInternal(codecs(), { maxBuffer: 3 })
+      const out = await answer(internal, {}, source)
+      if (!out.body) throw new Error("expected response body")
+      const reader = out.body.getReader()
+      expect((await reader.read()).value).toEqual(Uint8Array.of(1))
+      expect((await reader.read()).value).toEqual(Uint8Array.of(2))
+      expect(pulls).toBe(4)
+      await reader.cancel("stop")
+      expect(cancel).toHaveBeenCalledWith("stop")
+    })
+
     it("streams a body whose Content-Length is past maxBuffer", async () => {
       const length = String(new TextEncoder().encode(text).byteLength)
       const internal = createCompressorInternal(codecs(), { maxBuffer: 100 })

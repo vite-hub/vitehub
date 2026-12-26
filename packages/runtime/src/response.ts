@@ -1,3 +1,4 @@
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { isRuntimeDiagnostic } from "./diagnostics.ts"
 import { isNativeError, isRuntimeArrayBuffer, isRuntimeObject } from "./internal/runtime-type.ts"
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
@@ -311,15 +312,6 @@ function isBase64(value: string): boolean {
   const compact = value.replace(/[\t\n\f\r ]/g, "")
   const unpadded = compact.length % 4 === 0 ? compact.replace(/={1,2}$/, "") : compact
   return unpadded.length % 4 !== 1 && !/[^A-Za-z0-9+/]/.test(unpadded)
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  if (typeof Buffer !== "undefined") return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64")
-  let binary = ""
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
-  }
-  return btoa(binary)
 }
 
 function base64ToBytes(value: string): Uint8Array<ArrayBuffer> {

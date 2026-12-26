@@ -51,7 +51,7 @@ afterAll(async () => {
 })
 
 export const dialects = {
-  sqlite: async (migrate = true): Promise<PaymentsDatabase> => {
+  sqlite: async (migrate = true) => {
     const client = createClient({ url: ":memory:" })
     if (migrate) for (const statement of await (sqliteMigration ??= generateSqliteMigration())) await client.execute(statement)
     return drizzle({ client })
@@ -63,7 +63,7 @@ export const dialects = {
     await database.batch(statements.map(statement => database.prepare(statement)))
     return drizzleD1(database)
   },
-  postgres: async (migrate = true): Promise<PaymentsDatabase> => {
+  postgres: async (migrate = true) => {
     const client = await (sharedPglite ??= PGlite.create())
     await client.exec("DROP TABLE IF EXISTS vitehub_payments; DROP TABLE IF EXISTS vitehub_payment_sessions")
     if (migrate) for (const statement of await (postgresMigration ??= generatePostgresMigration())) await client.exec(statement)
@@ -100,7 +100,14 @@ export function stripeServer(options: { rejectEmail?: string } = {}) {
       const id = path.split("/").at(-1)!
       gets.push(id)
       if (failGets) return Response.json({ error: { message: "Stripe is down" } }, { status: 500 })
-      return Response.json({ id, status: states.get(id) ?? "open", payment_status: states.get(id) === "complete" ? "paid" : "unpaid" })
+      const state = states.get(id)
+      if (typeof state === "object") {
+        return Response.json({
+          id, status: "complete", payment_status: "paid", amount_total: state.amount, currency: state.currency,
+          payment_intent: { id: state.paymentIntent, latest_charge: { amount_refunded: state.refundedAmount ?? 0, refunded: state.fullyRefunded ?? false } },
+        })
+      }
+      return Response.json({ id, status: state ?? "open", payment_status: "unpaid" })
     }
     const key = new Headers(init.headers).get("idempotency-key") ?? ""
     const body = String(init.body)
