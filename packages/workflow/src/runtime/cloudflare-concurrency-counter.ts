@@ -66,7 +66,8 @@ async function hasEnded(binding: WorkflowInstanceBinding, run: string): Promise<
  * request reads the instance status of the runs that hold a place, so two runs cannot take the last place. A holder whose
  * instance ended, or that Cloudflare no longer knows (it throws after retention), loses its place. `release()` moves a
  * run to the released runs, which the count skips, so an instance that replays after its release step still finds its
- * place. A released run goes at the next count after its instance ended.
+ * place. A replay reads the saved acquisition step and calls holds(). A fresh acquisition
+ * for the same ID starts a new execution and must compete for a place again.
  */
 export function createCloudflareConcurrencyCounter(state: CounterState, env: Record<string, unknown>) {
   const instancesOf = (binding: string) => {
@@ -81,16 +82,28 @@ export function createCloudflareConcurrencyCounter(state: CounterState, env: Rec
   }
   return {
     acquire: async (run: string, limit: number, binding: string): Promise<boolean> => await state.blockConcurrencyWhile(async () => {
-      let holders = await readRuns(state.storage, holdersKey)
-      const released = await readRuns(state.storage, releasedKey)
-      if (holders.includes(run) || released.includes(run)) return true
-      if (released.length > 0) await state.storage.put(releasedKey, await live(released, binding))
-      if (holders.length >= limit) {
+      let [holders, released] = await Promise.all([readRuns(state.storage, holdersKey), readRuns(state.storage, releasedKey)])
+      if (holders.includes(run)) return true
+      if (released.includes(run)) {
+        released = released.filter(id => id !== run)
+        await state.storage.put(releasedKey, released)
+      }
+      const atLimit = holders.length >= limit
+      const pruneReleased = released.length > 0 && (atLimit || released.length >= Math.max(limit, 16))
+      if (atLimit && pruneReleased) {
+        const [nextReleased, nextHolders] = await Promise.all([live(released, binding), live(holders, binding)])
+        await state.storage.put(releasedKey, nextReleased)
+        holders = nextHolders
+      }
+      else if (pruneReleased) {
+        await state.storage.put(releasedKey, await live(released, binding))
+      }
+      else if (atLimit) {
         holders = await live(holders, binding)
-        if (holders.length >= limit) {
-          await state.storage.put(holdersKey, holders)
-          return false
-        }
+      }
+      if (holders.length >= limit) {
+        await state.storage.put(holdersKey, holders)
+        return false
       }
       await state.storage.put(holdersKey, [...holders, run])
       return true

@@ -4,7 +4,7 @@ import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { agentErrorMessage } from "./agent-error.ts"
 import { channelsConsoleHost } from "./channels-console-host.ts"
 import "./index.ts"
-import { channelItemRetryFailure, reserveAgentChannelItem } from "./internal/channel-item-reservation.ts"
+import { channelItemRetryFailure, isInlineChannelItemReservation, reserveAgentChannelItem, reservedAgentInvocationJournal } from "./internal/channel-item-reservation.ts"
 import { runAgentWithContext } from "./internal/agent-run.ts"
 import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity.ts"
 import { agentInvocationId, type AgentInvocationSummary, exclusiveAgentInvocation, inheritedAgentInvocationClaim, type AgentInvocationJournal, type AgentInvocationRecordStatus, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations } from "./invocations.ts"
@@ -202,6 +202,16 @@ function isWorkflowRun(value: unknown): boolean {
   return isRuntimeRecord(value) && typeof value.id === "string" && typeof value.driver === "string" && typeof value.status === "string"
 }
 
+function sameMetadataAnnotations(
+  left: Record<string, unknown> | undefined,
+  right: Record<string, unknown> | undefined,
+): boolean {
+  const leftEntries = left ? Object.entries(left) : []
+  const rightEntries = new Map(right ? Object.entries(right) : [])
+  if (leftEntries.length !== rightEntries.size) return false
+  return leftEntries.every(([key, value]) => rightEntries.has(key) && Object.is(value, rightEntries.get(key)))
+}
+
 interface ChannelItemRun<TRuntimeConfig extends AgentRuntimeConfig> {
   invoker?: AgentInvoker
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>
@@ -284,12 +294,24 @@ async function runChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(
       "vitehub.channel.key": key,
       ...(run.label !== undefined ? { triggeredBy: run.label } : {}),
     } }
-    if (reservation && !await reservation.setRunMetadata({ ...runMetadata, annotations: pendingAgentInvocationAnnotations(runMetadata.annotations) })) {
+    const metadataUnchanged = reservation?.createdNew === true
+      && runMetadata.channelId === itemRuntime.run.channelId
+      && runMetadata.origin === itemRuntime.run.origin
+      && runMetadata.threadId === itemRuntime.run.threadId
+      && sameMetadataAnnotations(runMetadata.annotations, itemRuntime.run.annotations)
+    if (reservation && !metadataUnchanged && !await reservation.setRunMetadata({ ...runMetadata, annotations: pendingAgentInvocationAnnotations(runMetadata.annotations) })) {
       throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the claimed Invocation run metadata" })
     }
-    const token = await reservation?.handoffClaim()
-    if (reservation && !token) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "transfer the Invocation execution claim" })
-    const output = await runAgentWithContext(run.agent, { ...itemRuntime, ...(token ? { [inheritedAgentInvocationClaim]: token } : {}), run: runMetadata }, {
+    const inlineReuse = reservation !== undefined && isInlineChannelItemReservation(run.agent, itemRuntime)
+    const token = inlineReuse ? undefined : await reservation?.handoffClaim()
+    if (reservation && !inlineReuse && !token) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "transfer the Invocation execution claim" })
+    const output = await runAgentWithContext(run.agent, {
+      ...itemRuntime,
+      ...(inlineReuse
+        ? { [reservedAgentInvocationJournal]: { invocations: run.agent.invocations, journal: reservation } }
+        : token ? { [inheritedAgentInvocationClaim]: token } : {}),
+      run: runMetadata,
+    }, {
       ...invocation.input,
       ...(run.invoker ? { context: { ...invocation.input.context, invoker: run.invoker } } : {}),
       ...(run.dryRun ? { dryRun: true } : {}),
