@@ -11,6 +11,7 @@ const docsRoot = resolve(import.meta.dirname, "..");
 const packageRoot = resolve(docsRoot, "../packages/docs");
 const trustPages = ["about", "contact", "privacy"];
 const workspacePages = ["learn/choices", "learn/first-agent", "learn/first-server-primitive", "playground", "templates/agent", "templates/dashboard"];
+const templatePages = ["calories", "cms", "email-labeller", "jobs", "my-pull-requests", "starter"].map(slug => `templates/${slug}`);
 
 describe("agent-ready HTTP contracts", () => {
   it("negotiates Markdown through nuxt-agent-discovery from @vite-hub/docs", async () => {
@@ -25,7 +26,7 @@ describe("agent-ready HTTP contracts", () => {
     expect(Object.keys(docsPackage.dependencies)).toEqual(expect.arrayContaining(["nuxt-agent-discovery"]));
     expect(workspace).toContain("nuxt-agent-discovery@0.9.0: patches/nuxt-agent-discovery@0.9.0.patch");
     const manifest = await createDocsManifest({ dir: resolve(docsRoot, "content"), base: "/docs" });
-    expect(manifest.pages.map(page => page.path).filter(path => path !== "/")).toEqual([...trustPages, ...workspacePages].sort().map(page => `/${page}`));
+    expect(manifest.pages.map(page => page.path).filter(path => path !== "/")).toEqual([...trustPages, ...workspacePages, ...templatePages].sort().map(page => `/${page}`));
     expect(source).not.toContain("routeRules:");
     expect(source).toContain('{ href: "/openapi.json", rel: "service-desc", type: "application/vnd.oai.openapi+json"');
   });

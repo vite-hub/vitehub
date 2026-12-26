@@ -1,6 +1,8 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
-import { applyAgentInvocationStoreUpdate, byteBoundedObservations, isAppendedObservation, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, observationLimits, terminalStatus } from "../invocations.ts"
+import { applyAgentInvocationStoreUpdate, byteBoundedObservations, invocationCapabilityIds, isAppendedObservation, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, MAX_CAPABILITY_IDS, observationLimits, terminalStatus } from "../invocations.ts"
+import { summaryUsageFields } from "../usage.ts"
+import { fetchByIds } from "./batch-ids.ts"
 import { countRetentionDue } from "./retention.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { searchableAgentInvocationText } from "./search.ts"
@@ -72,6 +74,8 @@ function tableName(prefix = "vitehub_agent_") {
   return table
 }
 
+const needsCapabilityFallback = `(json_type(summary, '$.usageIncomplete') IS NULL OR json_array_length(summary, '$.capabilityIds') >= ${MAX_CAPABILITY_IDS})`
+
 /** Idempotent statements that create the journal table. The store applies them on first use unless `migrate` is false. */
 export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOptions, "tablePrefix"> = {}): readonly string[] {
   const table = tableName(options.tablePrefix)
@@ -93,6 +97,10 @@ export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOpti
     `CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`,
     `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
+    `CREATE INDEX IF NOT EXISTS ${table}_agent_name_status_sequence ON ${table} (agent_name, status, sequence DESC)`,
+    `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name ON ${table} (json_extract(summary, '$.annotations.triggeredBy'), agent_name) WHERE json_type(summary, '$.annotations.triggeredBy') = 'text'`,
+    `CREATE INDEX IF NOT EXISTS ${table}_capability_fallback ON ${table} (agent_name) WHERE ${needsCapabilityFallback}`,
+    `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids ON ${table} (agent_name, json_extract(summary, '$.capabilityIds')) WHERE json_extract(summary, '$.capabilityIds') IS NOT NULL`,
     `CREATE TABLE IF NOT EXISTS ${table}_superseded_claims (
       id TEXT NOT NULL,
       claim_id TEXT NOT NULL,
@@ -145,7 +153,13 @@ function summary(row: { sequence: number, summary: string }): AgentInvocationSum
 
 function columns(input: AgentInvocationStoreCreateInput) {
   const { observations: _observations, ...metadata } = input
-  return [input.status, input.agentName || "", searchableAgentInvocationText(input), serializeStoredAgentInvocation(metadata), input.updatedAt, serializeStoredAgentInvocation(input)]
+  const capabilityIds = invocationCapabilityIds(input)
+  const summaryMetadata: Omit<AgentInvocationSummary, "cursor"> = {
+    ...metadata,
+    ...(capabilityIds.length ? { capabilityIds } : {}),
+    ...summaryUsageFields(input),
+  }
+  return [input.status, input.agentName || "", searchableAgentInvocationText(input), serializeStoredAgentInvocation(summaryMetadata), input.updatedAt, serializeStoredAgentInvocation(input)]
 }
 
 function fitRecord(input: AgentInvocationStoreCreateInput, append = false) {
@@ -299,10 +313,25 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
       const result = await db.prepare(`SELECT sequence, ${projection.sql} AS record, revision FROM ${table} WHERE id = ?`).bind(...projection.args, id).all<RecordRow>()
       return result.results[0] ? record(result.results[0]) : undefined
     },
+    async getMany(ids, options) {
+      const db = await database()
+      const projection = observationRecordProjection(options)
+      return await fetchByIds(ids, async (chunk) => {
+        const result = await db.prepare(`SELECT sequence, ${projection.sql} AS record, revision FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`).bind(...projection.args, JSON.stringify(chunk)).all<RecordRow>()
+        return result.results.map(record)
+      })
+    },
     async getSummary(id) {
       const db = await database()
       const result = await db.prepare(`SELECT sequence, summary FROM ${table} WHERE id = ?`).bind(id).all<{ sequence: number, summary: string }>()
       return result.results[0] ? summary(result.results[0]) : undefined
+    },
+    async getSummaries(ids) {
+      const db = await database()
+      return await fetchByIds(ids, async (chunk) => {
+        const result = await db.prepare(`SELECT sequence, summary FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(chunk)).all<{ sequence: number, summary: string }>()
+        return result.results.map(summary)
+      })
     },
     async claim(id, claimId, leaseMs, claimOptions) {
       if (!Number.isSafeInteger(leaseMs) || leaseMs < 1) throw agentDiagnostics.AGENT_R0916({ message: "[vitehub] D1 Agent Invocation leaseMs must be a positive safe integer." })
@@ -446,8 +475,11 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         values.push(listOptions.agentName.trim())
       }
       if (listOptions.capabilityId?.trim()) {
-        filters.push(`(EXISTS (SELECT 1 FROM json_each(record, '$.capabilityIds') WHERE value = ?)
-          OR EXISTS (SELECT 1 FROM json_each(record, '$.observations') WHERE json_extract(value, '$.attributes."capability.id"') = ?))`)
+        filters.push(`(EXISTS (SELECT 1 FROM json_each(json_extract(summary, '$.capabilityIds')) WHERE value = ?)
+          OR (${needsCapabilityFallback} AND EXISTS (
+            SELECT 1 FROM json_each(record, '$.observations')
+            WHERE json_extract(value, '$.attributes."capability.id"') = ?
+          )))`)
         values.push(listOptions.capabilityId.trim(), listOptions.capabilityId.trim())
       }
       if (listOptions.triggeredBy?.trim()) {
@@ -472,13 +504,19 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
     async listCapabilityIds(agentName) {
       const db = await database()
       const selectedAgent = agentName?.trim()
-      const result = await db.prepare(`SELECT DISTINCT capability_id FROM (
-        SELECT trim(value) AS capability_id, agent_name FROM ${table}, json_each(record, '$.capabilityIds') WHERE type = 'text'
-        UNION ALL
-        SELECT trim(json_extract(value, '$.attributes."capability.id"')) AS capability_id, agent_name
-          FROM ${table}, json_each(record, '$.observations') WHERE json_type(value, '$.attributes."capability.id"') = 'text'
-        ) WHERE capability_id <> ''${selectedAgent ? " AND agent_name = ?" : ""} ORDER BY capability_id`)
-        .bind(...(selectedAgent ? [selectedAgent] : [])).all<{ capability_id: string }>()
+      const result = await db.prepare(`SELECT trim(capability.value) AS capability_id
+        FROM ${table}, json_each(json_extract(summary, '$.capabilityIds')) AS capability
+        WHERE json_extract(summary, '$.capabilityIds') IS NOT NULL
+          AND capability.type = 'text'
+          AND trim(capability.value) <> ''${selectedAgent ? " AND agent_name = ?" : ""}
+        UNION
+        SELECT trim(json_extract(observation.value, '$.attributes."capability.id"')) AS capability_id
+        FROM ${table}, json_each(record, '$.observations') AS observation
+        WHERE ${needsCapabilityFallback}
+          AND json_type(observation.value, '$.attributes."capability.id"') = 'text'
+          AND trim(json_extract(observation.value, '$.attributes."capability.id"')) <> ''${selectedAgent ? " AND agent_name = ?" : ""}
+        ORDER BY capability_id`)
+        .bind(...(selectedAgent ? [selectedAgent, selectedAgent] : [])).all<{ capability_id: string }>()
       return result.results.map(row => row.capability_id)
     },
     async listTriggeredBy(agentName) {

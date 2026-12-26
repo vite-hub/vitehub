@@ -9,6 +9,7 @@ import { isRuntimeNumber, isRuntimeString } from '../../internal/runtime-type.ts
 import { isRuntimeRecord } from '../../internal/runtime-type.ts'
 import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
+import { nonDefaultBase } from '../stack.ts'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import type { ClaimState } from './claim-state.ts'
 import { isStatusDeliveryCurrent, statusContentKey, statusProjectionText, statusAcknowledgementSchema, statusDeliverySchema, statusOutboxPrefix, statusSentPrefix, statusWriterPrefix, statusTargetKey, workerBlockerPrefix, type StatusDelivery } from './status-delivery.ts'
@@ -17,7 +18,7 @@ import type { GitHubPullRequestFilter, GitHubPullRequestFilterContext } from '@v
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
 import { maintainerApproval, type HostHead } from '../approval.ts'
 import { parsePullRequest, parseEvidence, parseThread, parseDelivery, type GitHubDelivery, type GitHubEvidence, type GitHubReviewThread, type GitHubPullRequestRecord } from './types.ts'
-import { abortReason, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestMarks, type PendingIngest } from './ingest.ts'
+import { abortReason, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestDelivery, type IngestMarks, type PendingIngest } from './ingest.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
 
 export type Snapshot = {
@@ -408,8 +409,14 @@ export class PullRequestInbox {
     return snapshot
   }
   private async getIn(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<Snapshot | undefined> {
+    const row = await this.readSnapshotRow(tx, repository, number)
+    return row && this.decodeSnapshot(row)
+  }
+  private async readSnapshotRow(tx: PullRequestInboxExecutor, repository: string, number: number) {
     const [row] = await tx.execute(`SELECT value, summary FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
-    if (!row) return undefined
+    return row
+  }
+  private decodeSnapshot(row: PullRequestInboxRow): Snapshot {
     const value = stringValue(row.value)
     const snapshot = this.cleanSnapshot(parseSnapshot(JSON.parse(value)))
     this.stored.set(snapshot, { value, summary: stringValue(row.summary) })
@@ -470,7 +477,8 @@ export class PullRequestInbox {
     if (!s.lease) delete s.prospectivePush
     this.compactTerminal(s)
     const head = s.pr?.head?.sha
-    const value = JSON.stringify(s), summary = JSON.stringify(summaryOf(s))
+    const waitUntil = s.wait && !s.wait.wake && !(s.pr && nonDefaultBase(s.pr)) ? s.wait.retryAt ?? Number.MAX_SAFE_INTEGER : undefined
+    const value = JSON.stringify(s), summary = JSON.stringify({ ...summaryOf(s), waitUntil })
     const stored = this.stored.get(s)
     if (stored?.value !== value || stored.summary !== summary) {
       const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
@@ -507,9 +515,11 @@ export class PullRequestInbox {
     return row ? JSON.parse(stringValue(row.value)) : undefined
   }
   private async setMetaIn(tx: PullRequestInboxExecutor, key: string, value: unknown): Promise<void> {
-    await tx.execute(`INSERT OR REPLACE INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)`, [this.scope, key, JSON.stringify(value)])
+    const upsert = `INSERT INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)
+      ON CONFLICT(scope, key) DO UPDATE SET value=excluded.value WHERE value IS NOT excluded.value`
+    await tx.execute(upsert, [this.scope, key, JSON.stringify(value)])
     if (key.startsWith(ciEvidencePrefix) && isRuntimeRecord(value) && isRuntimeNumber(value.fetchedAt))
-      await tx.execute(`INSERT OR REPLACE INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)`, [this.scope, ciEvidenceAtPrefix + key.slice(ciEvidencePrefix.length), JSON.stringify(value.fetchedAt)])
+      await tx.execute(upsert, [this.scope, ciEvidenceAtPrefix + key.slice(ciEvidencePrefix.length), JSON.stringify(value.fetchedAt)])
   }
   async meta(key: string): Promise<unknown> {
     await this.init()
@@ -1093,11 +1103,27 @@ export class PullRequestInbox {
       else for (const item of batch) await this.settleIngestBatch([item])
     }
   }
-  private async ingestBatch(batch: PendingIngest[]): Promise<IngestBatchOutcome[]> {
+  /** Replay ordered snapshot evidence. If a batch rolls back, stop at the first failing delivery. */
+  async replaySnapshot(deliveries: Pick<IngestDelivery, 'id' | 'event' | 'payload'>[], signal?: AbortSignal): Promise<void> {
+    await this.init()
+    for (let i = 0; i < deliveries.length; i += maxIngestBatchSize) {
+      signal?.throwIfAborted()
+      const batch = deliveries.slice(i, i + maxIngestBatchSize)
+      if (!this.ingestFlushing && batch.length > 1) {
+        try {
+          await this.ingestBatch(batch.map(item => ({ ...item, payload: parseDelivery(item.payload), signal })), signal)
+          continue
+        } catch {
+          signal?.throwIfAborted()
+        }
+      }
+      for (const item of batch) await this.ingest(item.id, item.event, item.payload, signal)
+    }
+  }
+  private async ingestBatch(batch: IngestDelivery[], transactionSignal = batch.length === 1 ? batch[0]!.signal : undefined): Promise<IngestBatchOutcome[]> {
     if (!batch.some(item => !item.signal?.aborted)) return batch.map(item => ({ aborted: true, error: abortReason(item.signal!) }))
-    const singleSignal = batch.length === 1 ? batch[0]!.signal : undefined
     return await this.storage.transaction(async tx => {
-      singleSignal?.throwIfAborted()
+      transactionSignal?.throwIfAborted()
       await this.syncClock(tx)
       const outcomes = await executeIngestBatch(batch, {
         tx,
@@ -1112,7 +1138,8 @@ export class PullRequestInbox {
         isFeedback,
         isOutcomeComment: comment => this.isOutcomeComment(comment),
         cleanReviewComments: snapshot => this.cleanReviewComments(snapshot),
-        getIn: (executor, repository, number) => this.getIn(executor, repository, number),
+        readSnapshotRow: (executor, repository, number) => this.readSnapshotRow(executor, repository, number),
+        decodeSnapshot: row => this.decodeSnapshot(row),
         put: (executor, snapshot) => this.put(executor, snapshot),
         empty: (repository, number) => this.empty(repository, number),
         filterContext: pullRequestFilterContext,
@@ -1123,7 +1150,7 @@ export class PullRequestInbox {
         eligible: (repository, pr, snapshot) => this.eligible(repository, pr, snapshot),
         reportInvalidRow: (repository, number, error) => this.reportInvalidRow(repository, number, error),
       })
-      singleSignal?.throwIfAborted()
+      transactionSignal?.throwIfAborted()
       return outcomes
     })
   }
@@ -1481,11 +1508,28 @@ export class PullRequestInbox {
   }
   /** Waiting PRs that received events since the host last evaluated their wait. */
   async waitsToEvaluate(includeExternal = false, includeIdle = false): Promise<Snapshot[]> {
+    const waits = await this.waitingSnapshots(includeExternal || includeIdle ? '' : 'AND generation>handled')
+    return waits.filter(snapshot => snapshot.generation > snapshot.handled || includeExternal && (snapshot.wait?.wake || snapshot.wait?.retryAt !== undefined) || includeIdle && !snapshot.wait?.wake)
+  }
+  /** Skip unchanged waits until their retry time. Stacks, external probes and older summaries have no waitUntil. */
+  async dueWaits(now: number): Promise<Snapshot[]> {
+    return await this.waitingSnapshots(`AND (generation>handled OR COALESCE(
+      CASE WHEN json_valid(summary) THEN json_extract(summary, '$.waitUntil') END <= ?, 1))`, [now])
+  }
+  async workerBlockerCandidates(): Promise<Snapshot[]> {
+    return await this.waitingSnapshots(`AND CASE
+      WHEN NOT json_valid(summary) THEN 1
+      WHEN json_type(summary, '$.wait') IS NOT 'object' THEN 1
+      ELSE json_extract(summary, '$.wait.kind')='external'
+        AND json_extract(summary, '$.wait.wake') IS NULL
+        AND json_extract(summary, '$.wait.retryAt') IS NULL END`)
+  }
+  private async waitingSnapshots(condition: string, args: number[] = []): Promise<Snapshot[]> {
     if (!this.repositories.length) return []
     const repositories = this.repositoryFilter()
     const rows = await this.read(`SELECT repository, number, value FROM ${this.openRows()} WHERE scope=? AND status IN ${notTerminal} AND ${repositories.sql}
-      AND waiting=1 AND lease IS NULL ${includeExternal || includeIdle ? '' : 'AND generation>handled'} ORDER BY dirty_at, number, repository`, [this.scope, ...repositories.args])
-    return rows.flatMap(row => this.parseRow(row, value => this.cleanSnapshot(parseSnapshot(value))) ?? []).filter(snapshot => snapshot.generation > snapshot.handled || includeExternal && (snapshot.wait?.wake || snapshot.wait?.retryAt !== undefined) || includeIdle && !snapshot.wait?.wake)
+      AND waiting=1 AND lease IS NULL ${condition} ORDER BY dirty_at, number, repository`, [this.scope, ...repositories.args, ...args])
+    return rows.flatMap(row => this.parseRow(row, value => this.cleanSnapshot(parseSnapshot(value))) ?? [])
   }
   /** Records that the host evaluated a wait's new events and the wait still holds. */
   async acknowledgeWait(observed: Snapshot, signal?: AbortSignal, mergeBlocker?: string, diagnosis?: { retryAt: number; action?: string }): Promise<boolean> {
@@ -1581,14 +1625,22 @@ export class PullRequestInbox {
     }
     return tracked
   }
-  async summary(): Promise<GitHubInboxSummary[]> {
+  /** Queue diagnostics count all active PRs and open terminal PRs that may be suppressed. */
+  async summary(view: 'all' | 'queue' = 'all'): Promise<GitHubInboxSummary[]> {
     if (!this.repositories.length) return []
     const repositories = this.repositoryFilter()
+    const table = this.tables.pullRequests
+    const columns = 'scope, repository, number, summary, state, dirty_at, base_ref, base_repo'
+    const source = view === 'queue' ? `(
+      SELECT ${columns} FROM ${this.openRows()} WHERE status IN ${notTerminal}
+      UNION ALL
+      SELECT ${columns} FROM ${table} INDEXED BY ${table}_head WHERE status='terminal' AND state='open'
+    )` : table
     const rows = await this.read(`SELECT p.repository, p.number, p.summary, p.state, p.dirty_at, (SELECT parent.number FROM ${this.tables.pullRequests} parent
       WHERE parent.scope=p.scope AND parent.repository=p.repository AND parent.number<>p.number
         AND parent.state='open' AND parent.head_ref=p.base_ref
         AND parent.head_repo = COALESCE(p.base_repo, p.repository) COLLATE NOCASE ORDER BY +parent.number LIMIT 1) AS stack_parent
-      FROM ${this.tables.pullRequests} p WHERE p.scope=? AND p.${repositories.sql} ORDER BY p.repository, p.number`, [this.scope, ...repositories.args])
+      FROM ${source} p WHERE p.scope=? AND p.${repositories.sql} ORDER BY p.repository, p.number`, [this.scope, ...repositories.args])
     return rows.flatMap(row => {
       const parsed = this.parseRow(row, parseSummary, 'summary')
       if (!parsed) return []

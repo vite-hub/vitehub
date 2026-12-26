@@ -1,8 +1,9 @@
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
-import { PullRequestInbox, type Snapshot } from '../src/babysitter/inbox/store.ts'
+import { expect, it, vi } from 'vitest'
+import { babysitterQueueHealth } from '../src/babysitter/queue-health.ts'
+import { budgetParks, PullRequestInbox, type Snapshot } from '../src/babysitter/inbox/store.ts'
 import { tempDir } from './support/git.ts'
-import { openLibsqlState, openSqlite, samplePullRequest as pr } from './support/inbox.ts'
+import { createTestBabysitterRuntime, openLibsqlState, openSqlite, samplePullRequest as pr } from './support/inbox.ts'
 
 const first = 'acme/app', second = 'acme/web'
 const closed = (number: number) => pr(number, { state: 'closed', updated_at: '2026-09-13T11:00:00Z' })
@@ -65,6 +66,29 @@ it('reads open pull requests the same as a filter over every stored snapshot', a
   expect((await inbox.claim(1)).map(claim => id(claim.snapshot))).toEqual([`${first}#3`])
 }, 30_000)
 
+it('keeps queue counters, stacks and ordered budget parks while skipping closed history', async () => {
+  const now = 1_000_000
+  const { inbox, execute, statements } = await recorded(() => now)
+  await mixed(inbox)
+  const table = 'vitehub_agent_state_babysitter_pull_requests'
+  await execute(`UPDATE ${table} SET state=NULL WHERE number=6`)
+  await execute(`UPDATE ${table} SET head_repo=repository WHERE number=3`)
+  await execute(`UPDATE ${table} SET base_ref='fix-3' WHERE number=4`)
+  await execute(`UPDATE ${table} SET summary=json_set(summary, '$.wait.reason', 'daily-pass-budget') WHERE number=2`)
+  await execute(`UPDATE ${table} SET status='terminal', summary=json_set(summary, '$.status', 'terminal') WHERE number=5`)
+  const all = await inbox.summary()
+  const queue = await inbox.summary('queue')
+  expect(all).toHaveLength(12)
+  expect(queue).toEqual(all.filter(item => item.status !== 'terminal' || item.state === 'open'))
+  expect(babysitterQueueHealth(queue, now)).toEqual(babysitterQueueHealth(all, now))
+  expect(babysitterQueueHealth(queue, now)).toMatchObject({ suppressed: 2, stackBlocked: 1 })
+  expect(budgetParks(queue).map(item => item.repository)).toEqual([first, second])
+  const [query, args] = statements.find(([sql]) => sql.includes('stack_parent') && sql.includes('UNION ALL'))!
+  const plan = (await execute(`EXPLAIN QUERY PLAN ${query}`, args)).map(row => row.detail)
+  expect(plan).toContain(`SEARCH ${table} USING INDEX ${table}_queue (scope=? AND status=?)`)
+  expect(plan).toContain(`SEARCH ${table} USING INDEX ${table}_head (scope=? AND repository=? AND state=?)`)
+}, 30_000)
+
 it('reads open pull requests through the queue and lease indexes, whatever the closed history holds', async () => {
   const { inbox, statements, execute } = await recorded(() => 1_000_000)
   await mixed(inbox)
@@ -109,3 +133,55 @@ it('adds the lease index to a database that an earlier version created', async (
   expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_lease'`).get()?.sql).toMatch(/WHERE lease IS NOT NULL/)
   expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(4)
 }, 30_000)
+
+it('loads only changed, due and independently probed waits on a scheduler tick', async () => {
+  const now = 1_000_000
+  const { inbox, execute } = await recorded(() => now)
+  const repo = { full_name: first, owner: { login: 'acme' }, default_branch: 'main' }
+  for (let number = 1; number <= 5; number++) {
+    await inbox.seed(first, pr(number, { base: { ref: number === 3 ? 'parent' : 'main', repo } }))
+  }
+  for (const claim of await inbox.claim(5)) {
+    const number = claim.snapshot.number
+    expect(await inbox.finish(claim, { text: 'waiting', wait: {
+      ...wait,
+      ...(number === 2 ? { retryAt: now + 60_000, diagnosis: 'retry' } : {}),
+      ...(number === 4 ? { wake: { kind: 'pull-request' as const, repository: first, number: 42 } } : {}),
+    } })).toBe(true)
+  }
+  await execute(`UPDATE vitehub_agent_state_babysitter_pull_requests SET summary=json_remove(summary, '$.waitUntil') WHERE number=5`)
+  const due = async (time: number) => (await inbox.dueWaits(time)).map(s => s.number)
+  expect((await inbox.waitsToEvaluate(true, true)).map(s => s.number)).toEqual([1, 2, 3, 4, 5])
+  expect(await due(now)).toEqual([3, 4, 5])
+  expect(await due(now + 60_000)).toEqual([2, 3, 4, 5])
+  expect(await due(now - 1)).toEqual([3, 4, 5])
+  const [retry] = await inbox.dueWaits(now + 60_000)
+  expect(await inbox.acknowledgeWait(retry!, undefined, undefined, { retryAt: now + 90_000 })).toBe(true)
+  expect(await due(now + 60_000)).toEqual([3, 4, 5])
+  expect(await due(now + 90_000)).toEqual([2, 3, 4, 5])
+})
+
+it('reads only the due wait across status recovery and wait evaluation on a normal tick', async () => {
+  const { storage } = await recorded(Date.now)
+  const { runtime } = await createTestBabysitterRuntime({ runtime: { inboxStorage: storage, stallMs: 30_000 } })
+  const { inbox } = runtime
+  const later = Date.now() + 600_000
+  for (const key of ['idle-wait-sweep-next', 'snapshot-reconcile-next', 'change-detect-next']) await inbox.setMeta(key, later)
+  await inbox.setMeta(`bootstrap-rest-v1:${first}`, { at: new Date().toISOString() })
+  for (let number = 1; number <= 3; number++) {
+    await inbox.seed(first, pr(number, { author_association: 'MEMBER' }))
+    const [claim] = await inbox.claim(1)
+    await inbox.finish(claim!, { text: 'waiting', wait: { ...wait, retryAt: number === 1 ? Date.now() : later } })
+  }
+  vi.spyOn(inbox, 'claim').mockResolvedValue([])
+  const reads: number[] = []
+  const execute = storage.execute.bind(storage)
+  storage.execute = async (statement, args) => {
+    const rows = await execute(statement, args)
+    if (statement.includes('waiting=1 AND lease IS NULL')) reads.push(rows.length)
+    return rows
+  }
+  await runtime.reconcile('test', { track: async work => await work })
+  expect(reads).toEqual([0, 1])
+  expect((await inbox.get(first, 1))?.status).toBe('ready')
+})

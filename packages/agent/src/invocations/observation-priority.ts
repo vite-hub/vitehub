@@ -3,7 +3,55 @@ import type { TraceEventLogEntry } from "@vite-hub/runtime"
 export const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
 export const APPENDED_OBSERVATION_ATTRIBUTE = "vitehub.observation.appended"
 
+export const MAX_CAPABILITY_IDS: number = 256
 const MAX_METADATA_STRING_LENGTH = 512
+
+export function cloneObservation(observation: TraceEventLogEntry): TraceEventLogEntry {
+  return {
+    ...observation,
+    ...(observation.activity ? { activity: { ...observation.activity } } : {}),
+    ...(observation.attributes ? { attributes: structuredClone(observation.attributes) } : {}),
+    ...(observation.payload ? { payload: structuredClone(observation.payload) } : {}),
+    ...(observation.trace ? { trace: { ...observation.trace } } : {}),
+  }
+}
+
+export function sameObservation(left: TraceEventLogEntry, right: TraceEventLogEntry): boolean {
+  if (left === right) return true
+  const leftIdentity = observationIdentity(left)
+  const rightIdentity = observationIdentity(right)
+  return leftIdentity !== undefined && rightIdentity !== undefined && leftIdentity === rightIdentity
+}
+
+export function observationPersistenceKey(observation: TraceEventLogEntry): string | number {
+  return observationIdentity(observation) ?? observation.sequence
+}
+
+export function normalizedCapabilityId(value: unknown): string | undefined {
+  if (typeof value !== "string") return
+  const trimmed = value.trim()
+  const capabilityId = trimmed.length > MAX_METADATA_STRING_LENGTH ? trimmed.slice(0, MAX_METADATA_STRING_LENGTH) : trimmed
+  return capabilityId || undefined
+}
+
+export function observationCapabilityId(observation: TraceEventLogEntry | undefined): string | undefined {
+  return normalizedCapabilityId(observation?.attributes?.["capability.id"])
+}
+
+export function invocationCapabilityIds(record: { capabilityIds?: readonly string[], observations: readonly TraceEventLogEntry[] }): string[] {
+  const capabilityIds = new Set<string>()
+  for (const value of record.capabilityIds || []) {
+    const capabilityId = normalizedCapabilityId(value)
+    if (capabilityId) capabilityIds.add(capabilityId)
+    if (capabilityIds.size >= MAX_CAPABILITY_IDS) return [...capabilityIds]
+  }
+  for (const observation of record.observations) {
+    const capabilityId = observationCapabilityId(observation)
+    if (capabilityId) capabilityIds.add(capabilityId)
+    if (capabilityIds.size >= MAX_CAPABILITY_IDS) return [...capabilityIds]
+  }
+  return [...capabilityIds]
+}
 
 export function observationIdentity(observation: TraceEventLogEntry): string | undefined {
   const identity = observation.attributes?.[AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]

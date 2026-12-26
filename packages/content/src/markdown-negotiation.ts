@@ -91,6 +91,8 @@ export interface ContentMarkdownHandlerOptions extends ContentHandlerOptions {
    * that has no such route and is not a Content document gets its HTML converted.
    */
   render?: (request: Request) => Response | Promise<Response>
+  /** @internal Generated for default negotiation when only app routes can serve Markdown. */
+  routesOnly?: true
 }
 
 const notFound = Symbol.for("h3.notFound")
@@ -217,6 +219,7 @@ function etagMatches(header: string | null, etag: string): boolean {
  */
 export function defineContentMarkdownHandler(content: ContentHost<ContentMarkdownRuntime> | (() => ContentHost<ContentMarkdownRuntime> | Promise<ContentHost<ContentMarkdownRuntime>>), options: ContentMarkdownHandlerOptions = {}): ContentMiddleware {
   const render = options.render
+  const defaultSeo = render && options.routesOnly ? { markdown: true } : undefined
   return async (event, next) => {
     if (typeof content !== "function" && !contentRequestRuntime(content).seo?.markdown) return
     const request = event.req
@@ -232,7 +235,7 @@ export function defineContentMarkdownHandler(content: ContentHost<ContentMarkdow
     const load = async () => loaded ??= contentRequestRuntime(typeof content === "function" ? await content() : content)
     const userAgent = request.headers.get("user-agent")?.toLowerCase()
     const accepted = page && acceptsMarkdown(request.headers.get("accept"))
-    const byAgent = page && !accepted && !!userAgent && markdownUserAgents((await load()).seo).some(name => userAgent.includes(name.toLowerCase()))
+    const byAgent = page && !accepted && !!userAgent && markdownUserAgents(defaultSeo ?? (await load()).seo).some(name => userAgent.includes(name.toLowerCase()))
     const negotiated = accepted || byAgent
     const setHeader = (name: string, value: string) => {
       event.res?.headers.set(name, value)
@@ -245,6 +248,10 @@ export function defineContentMarkdownHandler(content: ContentHost<ContentMarkdow
     const vary = (result: unknown, seo: DefineContentSeoOptions | undefined) => setHeader("vary", mergeNegotiatedVary(seo, resultHeaders(result)?.get("vary")))
     const alternate = async (result: unknown) => {
       if (!page || !event.res) return result
+      if (defaultSeo) {
+        vary(result, defaultSeo)
+        return result
+      }
       const status = responseStatus(result) ?? event.res.status ?? 200
       const runtime = await load()
       const seo = runtime.seo

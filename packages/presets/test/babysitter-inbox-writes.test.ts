@@ -76,3 +76,23 @@ it('keeps results and deduplicates ignored and accepted deliveries without stori
   expect(await post(inbox, 'accepted', 'issue_comment', comment)).toMatchObject({ duplicate: true })
   await inbox.close()
 })
+
+it('writes only changed metadata and keeps the CI evidence expiry time current', async () => {
+  const storage = createNodeSqliteInboxStorage(':memory:')
+  const inbox = new PullRequestInbox({ storage, repositories: [repository] })
+  const changes = async () => (await storage.execute('SELECT total_changes() AS count'))[0]!.count
+  const key = 'ci-evidence:v1:job-log:7'
+  try {
+    await inbox.setMeta(key, { fetchedAt: 1, log: 'first' })
+    const before = Number(await changes())
+    await inbox.setMeta(key, { fetchedAt: 1, log: 'first' })
+    expect(await changes()).toBe(before)
+    await inbox.setMeta(key, { fetchedAt: 1, log: 'second' })
+    expect(await changes()).toBe(before + 1)
+    expect(await inbox.meta(key)).toEqual({ fetchedAt: 1, log: 'second' })
+    await inbox.setMeta(key, { fetchedAt: 2, log: 'second' })
+    expect(await inbox.meta('ci-evidence-at:v1:job-log:7')).toBe(2)
+  } finally {
+    await storage.close?.()
+  }
+})
