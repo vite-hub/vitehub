@@ -495,7 +495,8 @@ function callHooks<
   context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>,
   agentHooks?: AgentCapabilityHooks<TRuntimeConfig, Name> & AgentHookObserverHooks,
 ): Promise<void> | undefined {
-  const capabilityHook = context.capability.hooks?.[name]
+  const capabilityHooks = context.capability.hooks
+  const capabilityHook = capabilityHooks?.[name]
   const agentHook = agentHooks?.[name]
   const observers = agentHooks?.["hook:observe"]
   if (!capabilityHook && !agentHook && (!observers || (typeof observers !== "function" && observers.length === 0))) return
@@ -505,8 +506,8 @@ function callHooks<
     owner: "capability",
     phase: name.replace(/^capability:/, "").replace(/:after$/, ""),
   }, async () => {
-    await capabilityHook?.(context)
-    await agentHook?.(context)
+    await capabilityHook?.call(capabilityHooks, context)
+    await agentHook?.call(agentHooks, context)
   })
 }
 

@@ -141,13 +141,13 @@ describe("capability runtime hooks, normalization cache, and O(T) MCP transforms
     const cap = defineCapability({
       id: "alpha",
       hooks: {
-        "capability:prepare": () => { events.push("cap:prepare") },
+        "capability:prepare"() { expect(this).toBeDefined(); events.push("cap:prepare") },
       },
     })
     await resolveAgentCapabilities({
       capabilities: [cap],
       hooks: {
-        "capability:prepare:after": () => { events.push("agent:prepare:after") },
+        "capability:prepare:after"() { expect(this).toBeDefined(); events.push("agent:prepare:after") },
         "hook:observe": (event) => { observed.push(event.name) },
       },
     }, runtime(), { prompt: "hi" })
@@ -237,11 +237,13 @@ describe("cached JSON-Schema tool input validation", () => {
 describe("toJsonCompatibleValue fast paths and bad conditions", () => {
   it("preserves exact JSON conversion semantics for primitives, plain structures, and exotic values", () => {
     const plain = { a: "text", b: 42, c: true, d: null, e: [1, "two", { nested: false }] }
-    expect(toJsonCompatibleValue(plain)).toBe(plain)
+    expect(toJsonCompatibleValue(plain)).toEqual(plain)
 
     const shared = { ok: true }
     const dag = { first: shared, second: shared }
-    expect(toJsonCompatibleValue(dag)).toBe(dag)
+    const snapshot = toJsonCompatibleValue(dag)
+    shared.ok = false
+    expect(snapshot).toEqual({ first: { ok: true }, second: { ok: true } })
 
     expect(toJsonCompatibleValue(undefined)).toBeNull()
     expect(toJsonCompatibleValue(null)).toBeNull()
