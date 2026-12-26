@@ -662,12 +662,12 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
             }
           })()
           if (cachedStream) {
-            if (await plannedSourceChanged()) {
-              await cachedStream.body.cancel()
-              return false
-            }
-            const contentType = cachedStream.type || "application/octet-stream"
             try {
+              if (await plannedSourceChanged()) {
+                await cachedStream.body.cancel()
+                return false
+              }
+              const contentType = cachedStream.type || "application/octet-stream"
               headers.set("X-Content-Type-Options", "nosniff")
               headers.set("Content-Length", String(cachedStream.size))
               headers.set("Content-Type", contentType)
