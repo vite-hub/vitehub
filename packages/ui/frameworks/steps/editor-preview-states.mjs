@@ -104,6 +104,7 @@ export default quiet([
       await page.click(`${part("bound")} [data-slot="example-focus"]`)
       await until(page, () => JSON.parse(document.querySelector('[data-slot="example-bound"] output').textContent).active === "3")
       await away(page)
+      await lacks(page, shown("bound", 1), "data-source-revealed")
     },
   },
   {
