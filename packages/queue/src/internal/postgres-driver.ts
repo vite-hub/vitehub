@@ -88,12 +88,13 @@ function observePostgresJsListenClose(listenFn: unknown, onClose: () => void): (
   if (!isRecordOrFunction(options)) return () => {}
   let handlers = postgresJsListenCloseHandlers.get(options)
   if (!handlers) {
-    handlers = new Set()
-    postgresJsListenCloseHandlers.set(options, handlers)
-    const previous = typeof options.onclose === "function" ? options.onclose as (id?: number) => void : undefined
+    const activeHandlers = new Set<() => void>()
+    handlers = activeHandlers
+    postgresJsListenCloseHandlers.set(options, activeHandlers)
+    const previous = typeof options.onclose === "function" ? options.onclose : undefined
     options.onclose = (id?: number) => {
-      for (const handler of handlers!) handler()
-      previous?.(id)
+      for (const handler of activeHandlers) handler()
+      if (previous) Reflect.apply(previous, undefined, [id])
     }
   }
   handlers.add(onClose)
