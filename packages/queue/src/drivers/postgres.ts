@@ -682,7 +682,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       const inserted = await query(`with inserted as (
         insert into "${table}" (id, message_id, queue, payload, run_at, idempotency_key)
         select (job->>'id')::uuid, job->>'messageId', $1::text, (job->>'payload')::jsonb,
-          statement_timestamp() + make_interval(secs => (job->>'secs')::double precision) + n * interval '1 microsecond', job->>'key'
+          statement_timestamp() + make_interval(secs => (job->>'secs')::double precision) + (n - 1) * interval '1 microsecond', job->>'key'
         from jsonb_array_elements($2::text::jsonb) with ordinality as sent(job, n) order by n
         on conflict (queue, idempotency_key) where idempotency_key is not null and status <> 'dead'
         do update set updated_at = "${table}".updated_at
