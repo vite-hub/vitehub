@@ -1,5 +1,5 @@
 import { withFix } from "@vite-hub/internal/diagnostics"
-import { defineDiagnostics } from "nostics"
+import { defineDiagnostics } from "./lazy-diagnostics.ts"
 import { agentDocsBase } from "./agent-diagnostic-options.ts"
 
 export const messageDiagnostics = /*#__PURE__*/ defineDiagnostics({

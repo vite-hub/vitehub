@@ -12,7 +12,7 @@ import { invariantError } from "@vite-hub/internal/invariant"
 import { createExecutionContext, detectHost, isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { createRuntimeWaitUntilController } from "@vite-hub/runtime/internal/context"
 import type { LeaseStore } from "@vite-hub/runtime"
-import { Chat, ThreadImpl } from "chat"
+import { loadChatSdk } from "./chat-sdk.ts"
 
 import {
   portableAgentWorkflowInput,
@@ -126,7 +126,7 @@ import { type AgentChatQueuedFinishExtension, collectAgentOutput, createManualDe
 import { createAgentWebhookTriggerInput, defaultWebhookConcurrencyTtlMs, webhookScopeComponent, resolveWebhookStateBackendId, resolveAgentWebhookState, webhookOwnershipKey, defaultWebhookQueueRetryMs, positiveWebhookConcurrencyLimit, cloneWebhookResponse, webhookReceipt, persistedWebhookRequest, isJsonSafe, persistedWebhookInvocation, type AgentWebhookQueueState, type WebhookActiveInvocationScope, steerQueuedWebhookDelivery, positiveWebhookDuration, hasActiveWorkflowRuntime, startWebhookLockHeartbeat, executeQueuedWebhookDelivery, resolveChatAdapters, queuedTriggerDelivery, createQueuedChannelDispatch } from "./webhook-queue.ts"
 
 const defaultChatInvocationTimeoutMs = 28_000
-import type { Adapter, ChatConfig, Lock, Message as ChatSdkMessage, MessageContext, QueueEntry, StateAdapter, Thread, WebhookOptions } from "chat"
+import type { Adapter, Chat, ChatConfig, Lock, Message as ChatSdkMessage, MessageContext, QueueEntry, StateAdapter, Thread, WebhookOptions } from "chat"
 import type { WebhookQueue, WebhookQueueDelivery, WebhookQueueRegistration } from "@vite-hub/channels/server/internal"
 import type { AgentInvocations, AgentInvocationStep } from "../invocations.ts"
 import type { AgentChannelDeliveryTracker, AgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
@@ -2588,14 +2588,14 @@ async function handleChatSdkMessage(
 
 type AgentMessageDeliveryKindResolver = (message: ChatSdkMessage) => MaybePromise<AgentMessageDeliveryKind | undefined>
 
-function createChatSdkMessageThread(
+async function createChatSdkMessageThread(
   chat: Chat,
   adapter: Adapter,
   state: StateAdapter,
   source: Thread,
   message: ChatSdkMessage,
   options: AgentChatOptions | undefined,
-): Thread {
+): Promise<Thread> {
   const configuredPlaceholderText = options?.loading?.text ?? options?.fallbackStreamingPlaceholderText
   const fallbackStreamingPlaceholderText = typeof configuredPlaceholderText === "string"
     ? formatChannelCitationText(configuredPlaceholderText)
@@ -2603,6 +2603,7 @@ function createChatSdkMessageThread(
       ? null
       : undefined
   const recorder = transcriptRecorders.get(chat)
+  const { ThreadImpl } = await loadChatSdk()
   const created = new ThreadImpl({
     adapter,
     channelId: adapter.channelIdFromThreadId(message.threadId),
@@ -2662,7 +2663,7 @@ async function handleChatSdkMessages(
     for (const queuedMessage of messages) {
       let claimedDelivery: AgentChannelDeliveryTracker | undefined
       try {
-        const queuedThread = individualMessages ? createChatSdkMessageThread(chat, thread.adapter, state.state, thread, queuedMessage, options) : thread
+        const queuedThread = individualMessages ? await createChatSdkMessageThread(chat, thread.adapter, state.state, thread, queuedMessage, options) : thread
         const queuedMessageId = agentChannelDeliverySourceValue(queuedMessage.id)
         const queuedDeliveryId = individualMessages ? lockTracker.queuedDeliveryId(queuedMessage) : undefined
         const payloadFingerprints = individualMessages && !queuedDeliveryId ? await agentChannelDeliveryPayloadFingerprints(queuedMessage.raw).catch(() => []) : []
@@ -2806,6 +2807,7 @@ async function createChannelChat(
   if (options && options.transcripts !== transcripts) options = { ...options, transcripts }
   else if (!options && transcripts) options = { transcripts }
   const recorder = transcripts ? createTranscriptRecorder(resolvedState.state, resolvedState.titleKeyPrefix) : undefined
+  const { Chat } = await loadChatSdk()
   const chat = new Chat(createChatSdkConfig(adapterName, adapter, lockTracker.state, options))
   if (recorder) {
     recorder.chat = chat

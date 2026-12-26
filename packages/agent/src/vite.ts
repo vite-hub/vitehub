@@ -1922,7 +1922,7 @@ async function generateAgentDeploymentCatalog(
       ...(options.inspection && typescript ? [`import type { ResolvedAgentRuntimeContext } from ${JSON.stringify(agentRuntimeModule("index"))}`] : []),
       `import { ${serverInternalImports} } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`,
       ...(channelHandlers || options.inspection ? [`import { createWebhookRequest } from ${JSON.stringify(channelsRuntimeModule("server/internal"))}`] : []),
-      ...(options.workspaceRegistry !== false
+      ...(options.workspaceRegistry !== false && workspaceEntries
         ? [`import { setAgentWorkspaceDefinitions } from ${JSON.stringify(agentRuntimeModule("server/workspace"))}`]
         : []),
       ...hostedWorkspaceRuntime.imports,
@@ -1964,9 +1964,9 @@ async function generateAgentDeploymentCatalog(
         ? [`withDeclaredAgentWorkspace(resolveAgentModule(agent${index}), ${JSON.stringify(definition.name)})`]
         : []),
       ...hostedWorkspaceRuntime.setup,
-      ...(options.workspaceRegistry !== false
+      ...(options.workspaceRegistry !== false && workspaceEntries
         ? [
-            `setAgentWorkspaceDefinitions(Object.fromEntries([${workspaceEntries ? `\n  ${workspaceEntries}\n` : ""}].flatMap(entry => entry ? [entry] : [])))`,
+            `setAgentWorkspaceDefinitions(Object.fromEntries([\n  ${workspaceEntries}\n].flatMap(entry => entry ? [entry] : [])))`,
             "",
           ]
         : []),

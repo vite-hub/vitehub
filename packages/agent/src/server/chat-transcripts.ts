@@ -14,9 +14,8 @@
  *
  * This module does not decide whether transcripts are on, read transcripts, or resolve the Chat State.
  */
-import { Chat } from "chat"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import type { Adapter, Message as ChatSdkMessage, MessageContext, StateAdapter, Thread } from "chat"
+import type { Adapter, Chat, Message as ChatSdkMessage, MessageContext, StateAdapter, Thread } from "chat"
 
 interface TranscriptRecorder {
   chat?: Chat

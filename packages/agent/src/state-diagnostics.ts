@@ -1,5 +1,5 @@
 import { withFix } from "@vite-hub/internal/diagnostics"
-import { defineDiagnostics } from "nostics"
+import { defineDiagnostics } from "./lazy-diagnostics.ts"
 import { agentDiagnosticOptions } from "./agent-diagnostic-options.ts"
 
 const stateDisconnected = withFix("Call connect() on the Agent State before you use it. A Channel does this when it starts, so check that your code does not use the State before that.")
