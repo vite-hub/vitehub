@@ -544,7 +544,7 @@ describe("Gmail HTTP Batch API", () => {
     },
   )
 
-  it("refreshes the OAuth token once when the batch endpoint answers 401", async () => {
+  it.each(["envelope", "part"])("refreshes the OAuth token once when a batch %s answers 401", async (source) => {
     let tokenCount = 0
     let batchAttempts = 0
     const fetchImpl: typeof globalThis.fetch = async (input, init) => {
@@ -554,6 +554,12 @@ describe("Gmail HTTP Batch API", () => {
         return Response.json({ access_token: `tok-${tokenCount}`, expires_in: 3600 })
       }
       batchAttempts += 1
+      if (batchAttempts === 1 && source === "part") {
+        return buildBatchResponse([
+          { body: rawApiMessage("m1", "One", "Body 1"), status: 200 },
+          { body: { error: { code: 401, message: "Expired" } }, status: 401 },
+        ])
+      }
       if (batchAttempts === 1) return Response.json({ error: { code: 401, message: "Expired" } }, { status: 401 })
       expect(new Headers(init?.headers).get("authorization")).toBe("Bearer tok-2")
       return buildBatchResponse([
@@ -561,7 +567,7 @@ describe("Gmail HTTP Batch API", () => {
         { body: rawApiMessage("m2", "Two", "Body 2"), contentId: "<response-item-1>", status: 200 },
       ])
     }
-    const client = createGmailOAuthClient({ clientId: "c-401", clientSecret: "s", refreshToken: "r" }, fetchImpl)
+    const client = createGmailOAuthClient({ clientId: `c-401-${source}`, clientSecret: "s", refreshToken: "r" }, fetchImpl)
     const messages = await getGmailMessages(client, ["m1", "m2"], 1000)
     expect(tokenCount).toBe(2)
     expect(batchAttempts).toBe(2)

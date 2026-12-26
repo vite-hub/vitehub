@@ -362,9 +362,12 @@ export function createGmailOAuthClient(credentials: GmailOAuthCredentials, fetch
       method: "POST",
       signal: withTimeout(),
     })
-    let response = await send(false)
-    if (response.status === 401) response = await send(true)
-    return await parseBatchHttpResponse(response, requests.length)
+    const response = await send(false)
+    if (response.status !== 401) {
+      const batch = await parseBatchHttpResponse(response, requests.length)
+      if (batch.fallback || !batch.parts.some(part => part.status === 401)) return batch
+    }
+    return await parseBatchHttpResponse(await send(true), requests.length)
   })
   if (fetchImpl === globalThis.fetch) oauthClients.set(cacheKey, client)
   return client
