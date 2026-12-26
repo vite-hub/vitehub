@@ -1,8 +1,7 @@
-import { readConsolePublicKeys } from "@vite-hub/internal/console-signature"
 import { siteStateHash, verifySiteToken } from "@vite-hub/internal/site-token"
 import { resolvePublicUrl } from "@vite-hub/runtime"
-import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
+import { readConsoleRequestPublicKeys } from "./console-signature.ts"
 import { isConsoleDevelopmentBuild } from "./development.ts"
 
 import type { ViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools"
@@ -40,7 +39,7 @@ async function readVisitor(request: Request, base: string, development: boolean)
   if (!request.headers.has("cookie")) return undefined
   const value = cookieValue(request, (await siteCookieNames(base)).session)
   if (!value || value[siteStateLength] !== ".") return undefined
-  const keys = readConsolePublicKeys({ ...globalThis.process?.env, ...getStandardContext(request).runtime?.cloudflare?.env })
+  const keys = readConsoleRequestPublicKeys(request)
   if (!(keys instanceof Map)) return undefined
   let app: string | undefined
   try {

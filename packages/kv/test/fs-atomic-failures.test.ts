@@ -1,15 +1,18 @@
 import { promises } from "node:fs"
+import { readFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
-import { openFsLiteDriver, tempDir } from "./fixtures/setup.ts"
+import { openFsLite, openFsLiteDriver, tempDir } from "./fixtures/setup.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
   const { promises: nativePromises } = await vi.importActual<typeof import("node:fs")>("node:fs")
   return {
     ...actual,
+    rename: (...args: Parameters<typeof actual.rename>) => nativePromises.rename(...args),
+    readFile: vi.fn(actual.readFile),
     unlink: (...args: Parameters<typeof actual.unlink>) => nativePromises.unlink(...args),
     writeFile: (...args: Parameters<typeof actual.writeFile>) => nativePromises.writeFile(...args),
   }
@@ -74,4 +77,60 @@ it.each([true, false])("increment leaves no partial counter after a failed write
   await expect(driver.getItem("counter", {})).resolves.toBe(live ? "9" : null)
   vi.setSystemTime(Date.now() + 10_000)
   await expect(driver.getItem("counter", {})).resolves.toBeNull()
+})
+
+it("keeps the original deadline until the replacement value is published", async () => {
+  const driver = await openFsLiteDriver(base)
+  const folder = join(base, ".unstorage-tmp-vitehub-flat-v1", "expires")
+  vi.useFakeTimers({ toFake: ["Date"] })
+  try {
+    const deadline = Date.now() + 1000
+    await driver.setItem!("ticket", "old", { ttl: 1 })
+    const path = join(folder, (await promises.readdir(folder))[0]!)
+    const rename = promises.rename
+    vi.spyOn(promises, "rename").mockImplementation(async (from, to) => {
+      if (to !== join(base, "key-ticket")) return rename(from, to)
+      vi.setSystemTime(deadline + 1)
+      expect(await promises.readFile(path, "utf8")).toBe(String(deadline))
+      return rename(from, to)
+    })
+    await driver.setItem!("ticket", "new", { ttl: 60 })
+    await expect(driver.getItem("ticket", {})).resolves.toBe("new")
+  }
+  finally {
+    vi.useRealTimers()
+  }
+})
+
+it("reads duplicate getMany keys once", async () => {
+  const storage = openFsLite(base)
+  await storage.setItem("ticket", "active")
+  vi.mocked(readFile).mockClear()
+  expect(await storage.getMany(["ticket", "ticket"])).toEqual(["active", "active"])
+  expect(vi.mocked(readFile).mock.calls.filter(([path]) => path === join(base, "key-ticket"))).toHaveLength(1)
+})
+
+it("restores the original value and deadline if extending the expiry fails", async () => {
+  const driver = await openFsLiteDriver(base)
+  await driver.setItem!("ticket", "old", { ttl: 30, metadata: { original: true } })
+  const deadline = await driver.expiryItem!("ticket")
+  const rename = promises.rename
+  const failure = Object.assign(new Error("Cannot publish expiry"), { code: "EACCES" })
+  vi.spyOn(promises, "rename").mockImplementation(async (from, to) => {
+    if (basename(dirname(String(to))) === "expires") throw failure
+    return rename(from, to)
+  })
+  await expect(driver.setItem!("ticket", "new", { ttl: 60 })).rejects.toBe(failure)
+  await expect(driver.getItem("ticket", {})).resolves.toBe("old")
+  await expect(driver.expiryItem!("ticket")).resolves.toBe(deadline)
+  expect((await driver.listKeys!({ limit: 10 })).details?.get("ticket")?.metadata).toEqual({ original: true })
+})
+
+it.skipIf(process.platform === "win32")("keeps private values private on replacement", async () => {
+  const driver = await openFsLiteDriver(base)
+  const path = join(base, "key-ticket")
+  await driver.setItem!("ticket", "old", {})
+  await promises.chmod(path, 0o600)
+  await driver.setItem!("ticket", "new", {})
+  expect((await promises.stat(path)).mode & 0o777).toBe(0o600)
 })

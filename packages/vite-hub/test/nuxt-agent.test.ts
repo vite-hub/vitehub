@@ -131,13 +131,13 @@ it.each([false, true].flatMap(dev => [undefined, false, true].map(noExternals =>
         lazy: true,
         route: "/_vitehub/agents/:agent/webhooks/:webhook",
       },
-      {
-        handler: join(buildDir, "vitehub/agent/declared-webhook-route.ts"),
-        lazy: true,
-        middleware: true,
-        route: "/**",
-      },
       ...(dev ? [
+        {
+          handler: join(buildDir, "vitehub/agent/declared-webhook-route.ts"),
+          lazy: true,
+          middleware: true,
+          route: "/**",
+        },
         {
           handler: join(buildDir, "vitehub/agent/invocations-dev-handler.ts"),
           lazy: true,

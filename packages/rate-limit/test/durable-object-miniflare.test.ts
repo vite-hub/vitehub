@@ -121,7 +121,7 @@ describe("the ViteHubRateLimit Durable Object in workerd", { timeout: 60_000 }, 
 
     const window = 3_000
     await expect(call("consume", "sliding-idle", 2, "", window, "sliding-window")).resolves.toMatchObject({ allowed: true, used: 1 })
-    expect(await call("storage", "sliding-idle", 2, "", window, "sliding-window")).toEqual({ alarm: expect.any(Number), tables: ["sliding_windows"] })
+    expect(await call("storage", "sliding-idle", 2, "", window, "sliding-window")).toEqual({ alarm: expect.any(Number), tables: ["sliding_windows", "sliding_hits"] })
 
     await vi.waitFor(async () => {
       expect(await call("storage", "sliding-idle", 2, "", window, "sliding-window")).toEqual({ alarm: null, tables: [] })
