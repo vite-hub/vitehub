@@ -1,5 +1,5 @@
 import type { CommentDelivery, CommentMessage, CommentStatus, CommentThread, CommentUser } from "@vite-hub/comments/client";
-import type { CommentCan, CommentComposerSubmit, CommentComposerVariant } from "@vite-hub/ui/comments/core";
+import type { CommentCan, CommentCardAnchor, CommentCardInset, CommentCardKind, CommentComposerSubmit, CommentComposerVariant, PlaceholderContext } from "@vite-hub/ui/comments/core";
 
 export interface CommentPinProps {
   number?: number;
@@ -244,3 +244,92 @@ export interface CommentThreadEmits {
   "update:mentions": [value: string[]];
   "update:files": [value: File[]];
 }
+
+export interface CommentCardProps {
+  kind: CommentCardKind;
+  anchor?: CommentCardAnchor | null;
+  inset?: CommentCardInset;
+  label?: string;
+}
+
+export interface CommentCardEmits {
+  close: [];
+}
+
+export interface CommentCardComposerProps {
+  modelValue?: string;
+  defaultValue?: string;
+  mentions?: string[];
+  defaultMentions?: string[];
+  files?: File[];
+  defaultFiles?: File[];
+  user?: CommentUser;
+  people?: CommentUser[];
+  users?: (query: string) => Promise<CommentUser[]>;
+  accept?: string;
+  attachments?: boolean;
+  autofocus?: boolean;
+  guard?: boolean;
+  size?: CommentComposerSize;
+  busy?: boolean;
+  error?: string;
+  context?: PlaceholderContext;
+}
+
+export interface CommentCardComposerEmits {
+  "update:modelValue": [value: string];
+  "update:mentions": [mentions: string[]];
+  "update:files": [files: File[]];
+  submit: [sent: CommentComposerSubmit];
+  cancel: [];
+}
+
+export type CommentPanelVariant = "docked" | "floating";
+
+export interface CommentGroupSlotScope {
+  group: string;
+  threads: CommentThread[];
+}
+
+export type CommentGroup = (thread: CommentThread) => string | undefined;
+
+export interface CommentSource<Icon = never> {
+  id: string;
+  label: string;
+  icon?: string | Icon;
+}
+
+export interface CommentPanelProps<Icon = never> {
+  variant?: CommentPanelVariant;
+  thread?: string | null;
+  status?: CommentStatus;
+  title?: string;
+  heading?: boolean;
+  composer?: boolean;
+  readOnly?: boolean;
+  upload?: (files: File[]) => Promise<string[]>;
+  queueFiles?: boolean;
+  accept?: string;
+  attachmentUrl?: CommentAttachmentUrl;
+  allowEmpty?: boolean;
+  people?: CommentUser[];
+  can?: CommentCan;
+  group?: CommentGroup;
+  inline?: boolean;
+  unnumbered?: boolean;
+  sources?: CommentSource<Icon>[];
+  activeSources?: string[];
+  defaultActiveSources?: string[];
+}
+
+export interface CommentPanelEmits {
+  "update:thread": [id: string | null];
+  "update:status": [status: CommentStatus];
+  "update:activeSources": [ids: string[]];
+  select: [thread: CommentThread];
+}
+
+export type CommentPanelSlots<Children = unknown> = CommentThreadSlots<Children> & CommentRowSlots<Children> & {
+  "group-header"?: (scope: CommentGroupSlotScope) => Children;
+  "list-actions"?: () => Children;
+};

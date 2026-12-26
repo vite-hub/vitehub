@@ -1,8 +1,11 @@
 export * from "./headless/comment-visibility.ts";
+export { closesCommentCard, commentCardComposerView, commentCardStyle, commentPlaceholder, followCommentCard, placeCommentCard } from "./headless/comment-card.ts";
+export type { CommentCardAnchor, CommentCardCorner, CommentCardInset, CommentCardKind, CommentCardPlacement, PlaceholderContext } from "./headless/comment-card.ts";
 export * from "./internal/comment-attachments-core.ts";
 export * from "./internal/comment-composer-core.ts";
 export * from "./internal/comment-image-stack-core.ts";
 export * from "./internal/comment-mentions.ts";
+export * from "./internal/comment-panel-core.ts";
 export * from "./internal/comment-parts-core.ts";
 export * from "./internal/comment-thread-core.ts";
 export * from "./internal/comments-core.ts";

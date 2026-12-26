@@ -6,4 +6,8 @@ export { CommentFilters, CommentList, CommentPin, CommentSelectionBar, CommentTo
 export type { CommentFiltersProps, CommentListProps, CommentPinProps, CommentSelectionBarProps, CommentToolbarProps, CommentTriggerProps } from "./list.tsx";
 export { CommentsProvider, useComments, useCommentsContext } from "./state.ts";
 export type { CommentsOutboxState, CommentsState, UseCommentsOptions } from "./state.ts";
-export type { CommentAttachmentLink, CommentAttachmentUrl, CommentMentionEmptyScope, CommentMentionItemScope, CommentReplySlotScope, CommentStatusSlotScope, CommentThreadMenuItem, CommentThreadSlotScope } from "../types.ts";
+export { CommentCard, CommentCardComposer } from "./card.tsx";
+export type { CommentCardComposerHandle, CommentCardComposerProps, CommentCardProps } from "./card.tsx";
+export { CommentPanel } from "./panel.tsx";
+export type { CommentPanelProps } from "./panel.tsx";
+export type { CommentAttachmentLink, CommentAttachmentUrl, CommentGroup, CommentGroupSlotScope, CommentMentionEmptyScope, CommentMentionItemScope, CommentPanelVariant, CommentReplySlotScope, CommentSource, CommentStatusSlotScope, CommentThreadMenuItem, CommentThreadSlotScope } from "../types.ts";

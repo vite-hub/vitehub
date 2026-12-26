@@ -41,6 +41,7 @@
       "relative-time",
       "activity-timeline",
       "comments-thread",
+      "comments-panel",
       "comments-list"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
@@ -53,6 +54,7 @@
       "relative-time",
       "activity-timeline",
       "comments-thread",
+      "comments-panel",
       "comments-list"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
@@ -65,6 +67,7 @@
       "relative-time",
       "activity-timeline",
       "comments-thread",
+      "comments-panel",
       "comments-list"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
@@ -82,6 +85,7 @@
       "chat-session",
       "chat-session-states",
       "code-block",
+      "comments-panel",
       "copy-button",
       "drop-field",
       "hold-to-delete",
@@ -110,6 +114,7 @@
       "chat-session",
       "chat-session-states",
       "code-block",
+      "comments-panel",
       "copy-button",
       "drop-field",
       "hold-to-delete",
@@ -253,9 +258,10 @@
       "markdown-states",
       "markdown-editor-states",
       "comments-thread",
-      "comments-list"
+      "comments-list",
+      "comments-panel"
     ],
-    "reason": "markdown-states, markdown-editor-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, markdown-editor-states, comments-thread, comments-list and comments-panel can hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",
@@ -265,9 +271,10 @@
       "markdown-states",
       "markdown-editor-states",
       "comments-thread",
-      "comments-list"
+      "comments-list",
+      "comments-panel"
     ],
-    "reason": "markdown-states, markdown-editor-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, markdown-editor-states, comments-thread, comments-list and comments-panel can hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "svelte",
@@ -277,9 +284,10 @@
       "markdown-states",
       "markdown-editor-states",
       "comments-thread",
-      "comments-list"
+      "comments-list",
+      "comments-panel"
     ],
-    "reason": "markdown-states, markdown-editor-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, markdown-editor-states, comments-thread, comments-list and comments-panel can hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",
@@ -345,6 +353,20 @@
     "match": "media query listeners: 2",
     "example": "comments-thread",
     "reason": "The motion engine reads the reduced-motion query once and keeps that listener for the life of the page. After hydration the React list reads it at load, and the Vue list reads it at its first change. Both hold the same two listeners afterwards."
+  },
+  {
+    "framework": "react",
+    "field": "resources",
+    "match": "media query listeners: 2",
+    "example": "comments-panel",
+    "reason": "After the panel opens a thread, the React and Svelte pages hold one more page-lifetime media query listener than Vue: the shared @ui-sdk/core preference reader that the comments-thread example also holds in all three frameworks. The count stays at two through every later step, so it does not grow, and it does not belong to the panel."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "media query listeners: 2",
+    "example": "comments-panel",
+    "reason": "After the panel opens a thread, the React and Svelte pages hold one more page-lifetime media query listener than Vue: the shared @ui-sdk/core preference reader that the comments-thread example also holds in all three frameworks. The count stays at two through every later step, so it does not grow, and it does not belong to the panel."
   },
   {
     "example": "document-editor",

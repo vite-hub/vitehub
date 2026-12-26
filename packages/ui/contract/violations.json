@@ -215,10 +215,6 @@
   },
   {
     "component": "CommentPanel",
-    "rule": "emits-type"
-  },
-  {
-    "component": "CommentPanel",
     "rule": "model-without-default",
     "prop": "status"
   },
@@ -226,10 +222,6 @@
     "component": "CommentPanel",
     "rule": "model-without-default",
     "prop": "thread"
-  },
-  {
-    "component": "CommentPanel",
-    "rule": "props-type"
   },
   {
     "component": "CommentPanel",

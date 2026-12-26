@@ -6,5 +6,8 @@ export * from "./comment-layer.ts";
 export * from "./comment-panel.ts";
 export * from "./comment-thread.ts";
 export * from "../../registry/comments/index.ts";
+export type { CommentCardComposerEmits, CommentCardComposerProps } from "./comment-card-composer.ts";
+export type { CommentCardEmits, CommentCardProps } from "./comment-card.ts";
+export type { CommentPanelSlots, CommentPanelVariant, CommentSource } from "./comment-panel.ts";
 export { CommentSelectionBar } from "./comment-selection-bar.ts";
 export { repliedSinceResolved } from "../../registry/comments/status.ts";
