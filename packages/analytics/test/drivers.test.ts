@@ -260,6 +260,7 @@ describe("KV user deletion", () => {
     const kv = memoryKV()
     const seeder = createKVAnalyticsDriver(kv)
     for (let d = 0; d < 40; d++) {
+      await seeder.write([event({ time: now - d * day, user: "alice" })])
       await seeder.write([event({ time: now - d * day, user: d % 4 === 0 ? "alice" : "bob" }), event({ time: now - d * day })])
     }
     let inFlight = 0

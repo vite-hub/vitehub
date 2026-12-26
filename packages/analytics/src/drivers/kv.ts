@@ -126,9 +126,8 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "ge
       for (let index = 0; index < days.length; index += 16) {
         await Promise.all(days.slice(index, index + 16).map(async (day) => {
           const parts = await listParts("user", day, { left: Number.POSITIVE_INFINITY })
-          const matching = parts.filter(part => part.events.some(event => event.user === user))
-          for (let partIndex = 0; partIndex < matching.length; partIndex += 16) {
-            await Promise.all(matching.slice(partIndex, partIndex + 16).map(part => unwrap(kv.set(part.key, forget(part.events), expiry(day)))))
+          for (const part of parts) {
+            if (part.events.some(event => event.user === user)) await unwrap(kv.set(part.key, forget(part.events), expiry(day)))
           }
         }))
       }

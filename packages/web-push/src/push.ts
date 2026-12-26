@@ -142,10 +142,19 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
       const authorize = await vapidSigner()
       for (let start = 0; start < rows.length; start += maxParallelSends) {
         const wave = rows.slice(start, start + maxParallelSends)
-        const liveWave = start > 0 ? await live(wave, message.to.user, event) : wave
-        if (!liveWave.length) continue
-        const stillUnchanged = await store.unchangedBatch(liveWave)
-        const ready = liveWave.filter(row => stillUnchanged.has(row.endpoint))
+        let liveWave = wave
+        let ready: StoredSubscription[]
+        try {
+          if (start > 0) liveWave = await live(wave, message.to.user, event)
+          if (!liveWave.length) continue
+          const stillUnchanged = await store.unchangedBatch(liveWave)
+          ready = liveWave.filter(row => stillUnchanged.has(row.endpoint))
+        }
+        catch {
+          report.failed += liveWave.length
+          console.error("[vitehub] Web Push could not verify the subscriptions")
+          continue
+        }
         await Promise.all(ready.map(async (row) => {
           const post = () => sendWebPush(row, payload, authorize, ttlSeconds)
           try {
