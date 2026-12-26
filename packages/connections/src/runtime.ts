@@ -586,6 +586,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       let releaseLease = true
       try {
         if ((await connections.secrets.inspect(key))?.revision !== revision) continue
+        currentState = await requireConnected(name)
         return await refreshLeasedToken(name, definition, latest, revision, currentState, () => { dispatched = true }, () => { rejected = true })
       }
       catch (error) {

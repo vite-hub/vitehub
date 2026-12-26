@@ -50,7 +50,8 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
   if (mcpEndpoint) allowedOrigins.add(mcpEndpoint.origin)
 
   function prepare(url: string | URL, input?: RequestInit["headers"]): Record<string, string> {
-    const origin = (url instanceof URL ? url : new URL(url)).origin
+    const { origin, username, password } = url instanceof URL ? url : new URL(url)
+    if (username || password) throw new TypeError("Connection URLs cannot contain credentials")
     if (!allowedOrigins.has(origin)) {
       throw connectionsErrorDiagnostics.CONNECTIONS_ORIGIN_NOT_ALLOWED({ connection: name, origin })
     }

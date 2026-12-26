@@ -90,7 +90,7 @@ it("keeps the Connection usable when one lease release fails after a settled ref
   expect(await test.runtime.inspect("mail")).toMatchObject({ status: "connected" })
 })
 
-it("reuses loaded state and checks token revision without decrypting during proactive refresh", async () => {
+it("rechecks connected state and checks token revision without decrypting during proactive refresh", async () => {
   const test = await connectMail(undefined, { expires_in: 1 })
   test.provider.tokenResponses.push({ body: { access_token: "rotated-access", refresh_token: "rotated-refresh", expires_in: 3600 } })
   test.provider.valid.add("rotated-access")
@@ -100,7 +100,7 @@ it("reuses loaded state and checks token revision without decrypting during proa
 
   await expect(test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).resolves.toEqual({ labels: [{ id: "INBOX" }] })
 
-  expect(stateGet).toHaveBeenCalledTimes(1)
+  expect(stateGet).toHaveBeenCalledTimes(2)
   expect(secretRead).not.toHaveBeenCalled()
   expect(secretInspect).toHaveBeenCalledTimes(1)
 })
@@ -131,4 +131,18 @@ it("detects a concurrent token revision change via secrets.inspect before callin
 
   expect(test.provider.calls.filter(call => call.url === AUTH_TOKEN_URL)).toHaveLength(beforeCalls)
   expect(test.provider.calls.at(-1)?.headers.get("authorization")).toBe("Bearer concurrent-access")
+})
+
+it("does not refresh a grant quarantined before lease acquisition", async () => {
+  const test = await connectMail(undefined, { expires_in: 1 })
+  const claim = test.store.refreshLeases.claim
+  test.store.refreshLeases.claim = async (input) => {
+    const state = await test.store.state.get(input.name)
+    if (!state) throw new Error("Expected connected state")
+    await test.store.state.putForToken({ ...state, status: "reauth_required" }, input.revision)
+    return await claim(input)
+  }
+  const before = test.provider.calls.length
+  await expect(test.runtime.client("mail", {}).call("mail.labels.list", { userId: "me" })).rejects.toMatchObject({ code: "CONNECTIONS_NEEDS_RECONNECT" })
+  expect(test.provider.calls).toHaveLength(before)
 })

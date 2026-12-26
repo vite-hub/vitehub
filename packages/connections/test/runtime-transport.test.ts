@@ -22,6 +22,9 @@ it.each(["oauth2", "api-key"] as const)("confines %s catalog requests to credent
   test.provider.valid.add("stored-key")
   const before = test.provider.calls.length
   const client = test.runtime.client("mail", { access: agentEnvAccess({ name: "worker" }) })
+  for (const credentials of ["user", ":password"]) {
+    await expect(client.fetch(`https://${credentials}@mail.example.com/items`, { method: "POST" })).rejects.toThrow(TypeError)
+  }
   for (const resource of ["https://foreign.example.com/items", "//foreign.example.com/items"]) {
     for (const action of ["resources.get", "resources.update"]) {
       await expect(client.call(action, { resource })).rejects.toMatchObject({ code: "CONNECTIONS_ORIGIN_NOT_ALLOWED" })
