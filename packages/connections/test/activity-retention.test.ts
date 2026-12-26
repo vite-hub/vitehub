@@ -86,6 +86,18 @@ describe("Connection activity retention", () => {
     }))
   })
 
+  it("runs one age prune for concurrent completions and still samples count prunes", async () => {
+    const { db } = setup(false)
+    const { recording, prunes } = recordSqlitePrunes(db)
+    const store = createDatabaseConnectionStore({ db: recording, encryptionKeys })
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5)
+    await Promise.all(Array.from({ length: 5 }, () => store.access.append(activityEvent())))
+    expect(prunes).toHaveLength(1)
+    random.mockReturnValue(0)
+    await Promise.all([store.access.append(activityEvent()), store.access.append(activityEvent())])
+    expect(prunes).toHaveLength(3)
+  })
+
   it("prunes after every event", async () => {
     const { db, store } = setup({ maxRecords: 1 })
     await store.access.append(activityEvent())
@@ -185,5 +197,26 @@ describe("Connection activity retention", () => {
     for (const item of otherEvents) await other.access.append(item)
     await store.access.append(activityEvent())
     expect(await ids(db, "default")).toEqual(otherEvents.map(item => item.id))
+  })
+
+  it("skips pruning on started events and throttles maxAge deletes within one minute", async () => {
+    const { db } = setup()
+    const { prunes, recording } = recordSqlitePrunes(db)
+    let now = Date.parse("2026-10-01T00:00:00.000Z")
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    const store = createDatabaseConnectionStore({ db: recording, encryptionKeys })
+    await store.access.append(activityEvent({ outcome: "started" }))
+    expect(prunes).toHaveLength(0)
+    await store.access.append(activityEvent({ outcome: "succeeded" }))
+    expect(prunes).toHaveLength(1)
+    for (let index = 0; index < 10; index += 1) {
+      await store.access.append(activityEvent({ outcome: "started" }))
+      await store.access.append(activityEvent({ outcome: "succeeded" }))
+    }
+    expect(prunes).toHaveLength(1)
+    now += 60_000
+    await store.access.append(activityEvent({ outcome: "succeeded" }))
+    expect(prunes).toHaveLength(2)
   })
 })

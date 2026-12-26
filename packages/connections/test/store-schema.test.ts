@@ -12,6 +12,8 @@ const encryptionKeys = [new Uint8Array(32).fill(6)]
 const state = { name: "mail", scopes: ["mail.read"], status: "connected" as const, updatedAt: "2026-09-30T00:00:00Z" }
 const connectionSchema = ["vitehub_connection_approvals", "vitehub_connection_approvals_status", "vitehub_connection_authorizations", "vitehub_connection_refresh_leases", "vitehub_connection_state"]
 const envSchema = ["vitehub_env_activity", "vitehub_env_activity_key", "vitehub_env_grants", "vitehub_env_secrets"]
+const activityIndexes = ["vitehub_connections_activity_sequence", "vitehub_connections_activity_time"]
+const fullSchema = [...connectionSchema, ...activityIndexes, ...envSchema].sort()
 
 describe("Connection store schema on D1", () => {
   let worker: Miniflare
@@ -50,13 +52,21 @@ describe("Connection store schema on D1", () => {
   }
   const names = async () => (await d1.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'vitehub_%' AND sql IS NOT NULL ORDER BY name").all<{ name: string }>()).results.map(row => row.name)
 
-  it("creates the Connection tables in one round trip and the Env tables in another", async () => {
+  it("creates the Connection tables, Env tables, and activity indexes in one round trip", async () => {
     const { store, trips } = open()
     await store.state.put(state)
-    expect(trips).toEqual(["batch 5", "INSERT INTO"])
-    expect(await names()).toEqual(connectionSchema)
+    expect(trips).toEqual(["batch 11", "INSERT INTO"])
+    expect(await names()).toEqual(fullSchema)
     expect(await store.secrets.inspect("connection/mail")).toBeUndefined()
-    expect(trips.slice(2)).toEqual(["batch 4", "SELECT payload,"])
+    expect(trips.slice(2)).toEqual(["SELECT payload,"])
+    await store.access.append(activityEvent({ id: "after-init" }))
+    expect(trips.slice(3)).toEqual(["INSERT INTO", "DELETE FROM"])
+  })
+
+  it("omits the activity indexes when activity retention is false", async () => {
+    const { store, trips } = open(false)
+    await store.state.put(state)
+    expect(trips).toEqual(["batch 9", "INSERT INTO"])
     expect(await names()).toEqual([...connectionSchema, ...envSchema])
   })
 
@@ -64,7 +74,7 @@ describe("Connection store schema on D1", () => {
     await open().store.state.put(state)
     const { store, trips } = open()
     expect(await store.state.get("mail")).toEqual(state)
-    expect(trips).toEqual(["batch 5", "SELECT name,"])
+    expect(trips).toEqual(["batch 11", "SELECT name,"])
   })
 
   it("adds the table and the index that an old database misses", async () => {
@@ -78,7 +88,7 @@ describe("Connection store schema on D1", () => {
     expect(await store.refreshLeases.claim({ expiresAt: 2, name: "mail", now: 1, owner: "a", revision: "r" })).toBe("acquired")
     expect(await store.state.get("mail")).toEqual(state)
     expect(await store.secrets.inspect("connection/mail")).toBeUndefined()
-    expect(await names()).toEqual([...connectionSchema, ...envSchema])
+    expect(await names()).toEqual(fullSchema)
   })
 
   it("lets two stores start together on an empty database", async () => {
@@ -95,21 +105,21 @@ describe("Connection store schema on D1", () => {
     expect(await names()).toEqual(["vitehub_connection_approvals_status"])
     await d1.exec("DROP TABLE vitehub_connection_approvals_status")
     await store.state.put(state)
-    expect(trips).toEqual(["batch 5", "batch 5", "INSERT INTO"])
+    expect(trips).toEqual(["batch 11", "batch 9", "batch 11", "INSERT INTO"])
     expect(await store.state.get("mail")).toEqual(state)
   })
 
-  it("creates the activity indexes in a second round trip that can fail alone", async () => {
+  it("falls back to core tables when the activity indexes fail, and retries them on the next prune", async () => {
     await d1.exec("CREATE TABLE vitehub_connections_activity_time (id TEXT)")
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const { store, trips } = open()
     await store.access.append(activityEvent({ id: "first" }))
-    expect(trips).toEqual(["batch 4", "INSERT INTO", "batch 2"])
+    expect(trips).toEqual(["batch 11", "batch 9", "INSERT INTO", "batch 2"])
     expect(warn).toHaveBeenCalledOnce()
     await d1.exec("DROP TABLE vitehub_connections_activity_time")
     await store.access.append(activityEvent({ id: "second" }))
-    expect(trips.slice(3)).toEqual(["INSERT INTO", "batch 2", "DELETE FROM"])
-    expect(await names()).toEqual(["vitehub_connections_activity_sequence", "vitehub_connections_activity_time", ...envSchema])
+    expect(trips.slice(4)).toEqual(["INSERT INTO", "batch 2", "DELETE FROM"])
+    expect(await names()).toEqual(fullSchema)
     expect((await open(false).store.access.activity({ key: "connection/mail", limit: 10 })).map(event => event.id)).toEqual(["second", "first"])
   })
 })

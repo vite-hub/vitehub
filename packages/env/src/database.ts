@@ -227,14 +227,19 @@ const revisionRow = v.object({ revision: identifier });
 const listRow = v.object({ key: identifier, revision: identifier, updated_at: timestamp, preview: v.nullable(v.string()) });
 const namespaceRow = v.object({ namespace: v.string() });
 
-async function createEnvTables(db: EnvSqlRunner): Promise<void> {
+/** `CREATE ... IF NOT EXISTS` statements for the Env store tables and indexes. */
+export function envTableStatements(db: Pick<EnvSqlRunner, "postgres">): SQL[] {
   const sequence = db.postgres ? "BIGSERIAL PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT";
-  await db.define(
+  return [
     sql`CREATE TABLE IF NOT EXISTS vitehub_env_secrets (namespace TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL, revision TEXT NOT NULL, updated_at TEXT NOT NULL, preview TEXT, PRIMARY KEY (namespace, key))`,
     sql`CREATE TABLE IF NOT EXISTS vitehub_env_activity (sequence ${sql.raw(sequence)}, namespace TEXT NOT NULL, key TEXT NOT NULL, id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_env_activity_key ON vitehub_env_activity (namespace, key, sequence)`,
     sql`CREATE TABLE IF NOT EXISTS vitehub_env_grants (namespace TEXT NOT NULL, key TEXT NOT NULL, actor_kind TEXT NOT NULL, actor_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (namespace, key, actor_kind, actor_id))`,
-  );
+  ];
+}
+
+async function createEnvTables(db: EnvSqlRunner): Promise<void> {
+  await db.define(...envTableStatements(db));
 }
 
 function prefixUpperBound(
@@ -333,6 +338,8 @@ function isLowerHexRange(value: string, start: number, end: number): boolean {
 export function createDatabaseEnvStore(options: {
   db: EnvStoreDatabase;
   encryptionKeys: readonly Uint8Array[];
+  /** Custom schema initializer when a caller creates the Env tables inside a combined DDL batch. */
+  initialize?: () => Promise<void>;
   namespace?: string;
   previews?: boolean;
 }): DatabaseEnvStore {
@@ -375,11 +382,11 @@ export function createDatabaseEnvStore(options: {
     throw failure;
   }
   let ready: Promise<void> | undefined;
-  const initialize = () =>
+  const initialize = options.initialize ?? (() =>
     (ready ??= createEnvTables(db).catch((error: unknown) => {
       ready = undefined;
       throw error;
-    }));
+    })));
   async function row(key: string): Promise<v.InferOutput<typeof secretRow> | undefined> {
     await initialize();
     const stored = (
