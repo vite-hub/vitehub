@@ -6,6 +6,7 @@ import { forgeErrorStatus, NotFoundError, repoRef, type GitHubProvider } from '@
 import { isBabysitterCheckRun } from '../check-run.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
 import { isRuntimeRecord } from '../../internal/runtime-type.ts'
+import { isTransientNetworkError } from '../transient.ts'
 
 /** Reads every page of a GitHub REST list endpoint, or `[resource]` when `projection` is `"."`. */
 export type ReadGitHubSnapshot = (path: string, projection?: string, signal?: AbortSignal) => Promise<unknown[]>
@@ -246,6 +247,7 @@ export function openPullRequestChecksSettled(pr: OpenPullRequest): boolean {
   const state = pr.commits.nodes[0]?.commit.statusCheckRollup?.state
   return typeof state === 'string' && !runningRollup.has(state)
 }
+const soloRepositories = new WeakMap<PullRequestInbox, Set<string>>()
 const changeDetectionInFlight = new WeakMap<PullRequestInbox, { signal?: AbortSignal }>()
 const detectConcurrency = 4
 const detectBatchSize = 10
@@ -279,10 +281,25 @@ interface OpenRead { repository: string; owner: string; name: string; open: Map<
 
 const installationNotFound = (error: unknown) => isRuntimeRecord(error) && forgeErrorStatus(error.cause) === 404
 
-async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: string) => ReadGraphql, issues: boolean, signal?: AbortSignal): Promise<void> {
+interface DetectCycle { solo: Set<string>; failedAlone: number; stopped?: { error: unknown } }
+const rateLimitMessage = /rate limit/i
+const failedAloneLimit = 3
+
+function recordSoloFailure(cycle: DetectCycle, read: OpenRead, error: unknown) {
+  cycle.solo.delete(read.repository)
+  cycle.solo.add(read.repository)
+  if (++cycle.failedAlone >= failedAloneLimit) cycle.stopped = { error }
+}
+
+async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: string) => ReadGraphql, issues: boolean, cycle: DetectCycle, signal?: AbortSignal): Promise<void> {
   let pending = reads
+  const readEach = () => runBounded(pending, 1, read => readOpenPullRequests([read], graphql, issues, cycle, signal), signal)
   while (pending.length) {
     signal?.throwIfAborted()
+    if (cycle.stopped) {
+      for (const read of pending) read.failure = cycle.stopped
+      return
+    }
     const variables: Record<string, string | null> = {}
     pending.forEach((read, index) => Object.assign(variables, { [`o${index}`]: read.owner, [`n${index}`]: read.name, [`a${index}`]: read.after }))
     let raw: unknown
@@ -295,7 +312,9 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
         pending = pending.slice(1)
         continue
       }
+      if (pending.length > 1 && isTransientNetworkError(error)) { await readEach(); return }
       for (const read of pending) read.failure = { error }
+      if (pending.length === 1 && isTransientNetworkError(error)) recordSoloFailure(cycle, pending[0]!, error)
       return
     }
     signal?.throwIfAborted()
@@ -305,6 +324,9 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
       return
     }
     const errors = response.output.errors ?? []
+    const unscoped = errors.filter(error => typeof error.path?.[0] !== 'string' || !/^r\d+$/.test(error.path[0]))
+    const retryableQueryError = unscoped.length > 0 && !unscoped.some(error => rateLimitMessage.test(error.message))
+    if (pending.length > 1 && retryableQueryError) { await readEach(); return }
     const data = isRuntimeRecord(response.output.data) ? response.output.data : {}
     const next: OpenRead[] = []
     pending.forEach((read, index) => {
@@ -318,8 +340,13 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
         if (read.after) { read.cursors.add(read.after); next.push(read) }
       } catch (error) {
         read.failure = { error }
+        if (retryableQueryError) recordSoloFailure(cycle, read, error)
       }
     })
+    if (!next.length && pending.length === 1 && !pending[0]!.failure) {
+      cycle.failedAlone = 0
+      cycle.solo.delete(pending[0]!.repository)
+    }
     pending = next
   }
 }
@@ -347,9 +374,25 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
     if (!owner || !name) continue
     byOwner.set(owner, [...byOwner.get(owner) ?? [], { repository, owner, name, open: new Map(), cursors: new Set(), after: null }])
   }
-  const batches = [...byOwner.values()].flatMap(reads => Array.from({ length: Math.ceil(reads.length / detectBatchSize) }, (_, index) => reads.slice(index * detectBatchSize, (index + 1) * detectBatchSize)))
-  await runBounded(batches, detectConcurrency, async batch => {
-    await readOpenPullRequests(batch, graphql, Boolean(inbox.issuePriorityOwner), signal)
+  const solo = soloRepositories.get(inbox) ?? new Set<string>()
+  soloRepositories.set(inbox, solo)
+  const cycle: DetectCycle = { solo, failedAlone: 0 }
+  const individual = new Map<string, OpenRead>()
+  const batches = [...byOwner.values()].flatMap(reads => {
+    const shared: OpenRead[] = []
+    for (const read of reads) {
+      if (solo.has(read.repository)) individual.set(read.repository, read)
+      else shared.push(read)
+    }
+    return Array.from({ length: Math.ceil(shared.length / detectBatchSize) }, (_, index) => shared.slice(index * detectBatchSize, (index + 1) * detectBatchSize))
+  })
+  const retries: OpenRead[][] = []
+  for (const repository of solo) {
+    const read = individual.get(repository)
+    if (read) retries.push([read])
+  }
+  const processBatch = async (batch: OpenRead[]) => {
+    await readOpenPullRequests(batch, graphql, Boolean(inbox.issuePriorityOwner), cycle, signal)
     for (const { repository, open, failure } of batch) {
     try {
     if (failure) throw failure.error
@@ -392,7 +435,9 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
       onError?.(repository, error)
     }
     }
-  }, signal)
+  }
+  await runBounded(batches, detectConcurrency, processBatch, signal)
+  await runBounded(retries, detectConcurrency, processBatch, signal)
 
   } finally {
     if (changeDetectionInFlight.get(inbox) === run) changeDetectionInFlight.delete(inbox)
