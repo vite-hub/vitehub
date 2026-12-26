@@ -1410,6 +1410,7 @@ describe("gmail() Channel", () => {
     expect(first.calls.filter(call => call.path === "profile")).toHaveLength(1)
     vi.stubEnv("GMAIL_REFRESH_TOKEN", "rotated-token")
     current = second
+    expect((await push("max@example.com", 99)).status).toBe(400)
     expect((await push("other@example.com", 110)).status).toBe(204)
     expect(second.calls.filter(call => call.path === "profile")).toHaveLength(1)
     expect((await push("max@example.com", 115)).status).toBe(400)

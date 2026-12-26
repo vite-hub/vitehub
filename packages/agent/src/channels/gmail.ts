@@ -195,13 +195,13 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
             return Response.json({ accepted: false, reason: "Gmail notification belongs to another mailbox." }, { status: 400 })
           }
           const { isGmailNotificationCovered, syncGmailMailbox } = await import("../internal/gmail-channel.ts")
-          if ((!connection || verified) && isGmailNotificationCovered(cursors, state, notifiedMailbox, push.historyId)) return new Response(null, { status: 204 })
+          if ((options.client || verified) && isGmailNotificationCovered(cursors, state, notifiedMailbox, push.historyId)) return new Response(null, { status: 204 })
           try {
             const mailbox = (verified ?? (await mailboxProfile(key, client)).address).trim().toLowerCase()
             if (notifiedMailbox !== mailbox) {
               return Response.json({ accepted: false, reason: "Gmail notification belongs to another mailbox." }, { status: 400 })
             }
-            if (connection && isGmailNotificationCovered(cursors, state, mailbox, push.historyId)) return new Response(null, { status: 204 })
+            if (!options.client && !verified && isGmailNotificationCovered(cursors, state, mailbox, push.historyId)) return new Response(null, { status: 204 })
             const result = await syncGmailMailbox({
               bodyLimit,
               client,
