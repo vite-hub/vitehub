@@ -249,18 +249,9 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
           primary key (queue, idempotency_key)
         )`, tx)
         if (!existing?.dedupe_until) {
-          if (existing?.dedupe && existing?.jobs) {
-            await run(sql`savepoint dedupe_until_index`, tx)
-            try {
-              await run(sql`create index if not exists ${raw(dedupeUntilIndexName)} on ${d} (until)`, tx)
-              await run(sql`release savepoint dedupe_until_index`, tx)
-            }
-            catch (error) {
-              await run(sql`rollback to savepoint dedupe_until_index`, tx)
-              if (!isRecord(error) || error.code !== "42501") throw error
-            }
-          }
-          else await run(sql`create index if not exists ${raw(dedupeUntilIndexName)} on ${d} (until)`, tx)
+          const canIndex = !existing?.dedupe || (await run(sql`select pg_has_role(relowner, 'USAGE') as allowed
+            from pg_class where oid = to_regclass(${dedupeName})`, tx)).rows[0]?.allowed
+          if (canIndex) await run(sql`create index if not exists ${raw(dedupeUntilIndexName)} on ${d} (until)`, tx)
         }
         if (existing?.jobs) return
         await run(sql`create table if not exists ${t} (
@@ -712,7 +703,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       }
       if (windows.size > 0 && Date.now() - sweptAt > 60_000) {
         sweptAt = Date.now()
-        await query(`delete from ${dedupeName} where ctid = any(array(select ctid from ${dedupeName} where until <= statement_timestamp() limit ${dedupePruneBatchSize}))`, [])
+        const deleted = await query(`delete from ${dedupeName} where ctid = any(array(select ctid from ${dedupeName} where until <= statement_timestamp() limit ${dedupePruneBatchSize})) returning 1`, [])
+        if (deleted.length === dedupePruneBatchSize) sweptAt = 0
       }
     }
     const jobs = prepared.filter(({ entry }) => entry.idempotencyKey === undefined || (firstOfKey.get(entry.idempotencyKey) === entry.id && !accepted.has(entry.idempotencyKey)))

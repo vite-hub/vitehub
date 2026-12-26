@@ -277,5 +277,10 @@ describe("postgres dedupe expiry index and bounded prune", () => {
       from "${dedupeTable}"`)
     expect(Number(remaining.rows[0]?.expired)).toBe(700)
     expect(Number(remaining.rows[0]?.active)).toBe(101)
+    for (const expired of [200, 0]) {
+      expect((await client.send({}, { dedupeFor: "1h", idempotencyKey: `next-${expired}` }))[0]).toBeUndefined()
+      const backlog = await pglite.query(`select count(*)::int as expired from "${dedupeTable}" where until <= now()`)
+      expect(backlog.rows).toEqual([{ expired }])
+    }
   })
 })

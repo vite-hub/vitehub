@@ -176,6 +176,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     })
     await admin`create role ${role}`
     await engine({ connection: { url: connection.href }, table: name }).status()
+    await admin`drop index ${schema}.${admin(`${name}_dedupe_until`)}`
     await admin`grant usage on schema ${schema} to ${role}`
     await admin`grant select, insert, update, delete on all tables in schema ${schema} to ${role}`
     connection.searchParams.set("role", roleName)

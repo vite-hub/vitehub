@@ -378,6 +378,24 @@ describe("sweepQueueOutbox batching and concurrency", () => {
     expect(settled.every(item => item.state === "sent")).toBe(true)
   })
 
+  it("attempts every settlement after a delivered batch has a store failure", async () => {
+    const { store } = memoryStore(pendingEntries(25))
+    const settle = vi.spyOn(store, "settle").mockRejectedValueOnce(new Error("store unavailable"))
+    const sendBatch = async (_topic: string, messages: readonly unknown[]): Promise<readonly VercelQueueBatchSendResult[]> =>
+      messages.map((_, index) => ({ messageId: `batch-${index}`, status: "sent" }))
+    const client = await createVercelQueueClient({
+      client: { handleCallback: vi.fn(), send: vi.fn(), sendBatch },
+      driver: "vercel",
+      topic: "audit",
+    })
+    await expect(sweepQueueOutbox(store, {
+      capabilities: () => queueCapabilities("vercel"),
+      client: async () => client,
+      context: () => ({ driver: "vercel", rules: "vercel" }),
+    })).rejects.toThrow("store unavailable")
+    expect(settle).toHaveBeenCalledTimes(25)
+  })
+
   it("handles partial and whole-batch failures from Vercel sendBatch so failed entries retry", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const entries = pendingEntries(4, index => ({ attempts: index === 2 ? 10 : 1 }))

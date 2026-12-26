@@ -247,13 +247,24 @@ export async function sweepQueueOutbox(store: QueueOutboxStore, sender: QueueOut
         batches.push({ client, entries: batchable.slice(offset, offset + vercelBatchLimit) })
       }
     }
-    const batchOutcomes = batches.length > 0
-      ? (await mapWithLimit(batches, sweepConcurrency, ({ client, entries }) => sendVercelBatch(client, entries))).flat()
-      : []
+    let failure: { cause: unknown } | undefined
+    const settlementLimit = Math.max(1, Math.floor(sweepConcurrency / Math.max(1, batches.length)))
+    const batchStates = await mapWithLimit(batches, sweepConcurrency, async ({ client, entries }) => {
+      if (failure) return []
+      const outcomes = await sendVercelBatch(client, entries)
+      return await mapWithLimit(outcomes, settlementLimit, async ({ entry, error }) => {
+        try {
+          return await settleEntry(store, entry, error)
+        }
+        catch (cause) {
+          failure ??= { cause }
+          return undefined
+        }
+      })
+    })
+    if (failure) throw failure.cause
     const states = [
-      ...(batchOutcomes.length > 0
-        ? await mapWithLimit(batchOutcomes, sweepConcurrency, ({ entry, error }) => settleEntry(store, entry, error))
-        : []),
+      ...batchStates.flat(),
       ...(singles.length > 0
         ? await mapWithLimit(singles, sweepConcurrency, entry => sendEntry(store, sender, entry, loadClient, capabilities))
         : []),
