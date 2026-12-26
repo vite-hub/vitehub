@@ -91,11 +91,44 @@ describe("Gmail message body", () => {
     expect(await bodyText("text/html", html, 100)).toBe(text)
   })
 
+  function trackDecodedChunks(): number[] {
+    const lengths: number[] = []
+    const nativeFromBase64: unknown = Reflect.get(Uint8Array, "fromBase64")
+    if (typeof nativeFromBase64 === "function") {
+      const descriptor = Object.getOwnPropertyDescriptor(Uint8Array, "fromBase64")
+      Object.defineProperty(Uint8Array, "fromBase64", {
+        configurable: true,
+        writable: true,
+        value(this: unknown, data: string, options?: { alphabet?: "base64" | "base64url" }) {
+          lengths.push(data.length)
+          return Reflect.apply(nativeFromBase64, this, [data, options])
+        },
+      })
+      onTestFinished(() => {
+        if (descriptor) Object.defineProperty(Uint8Array, "fromBase64", descriptor)
+        else Reflect.deleteProperty(Uint8Array, "fromBase64")
+      })
+      return lengths
+    }
+    const originalAtob = globalThis.atob
+    const atobSpy = vi.spyOn(globalThis, "atob").mockImplementation((data: string) => {
+      lengths.push(data.length)
+      return originalAtob(data)
+    })
+    onTestFinished(() => atobSpy.mockRestore())
+    return lengths
+  }
+
   it("decodes only the start of a body that has more text than the limit", async () => {
-    const atob = vi.spyOn(globalThis, "atob")
-    onTestFinished(() => atob.mockRestore())
-    expect(await bodyText("text/plain", "Line of text\r\n".repeat(400_000), 20)).toBe("Line of text\nLine of")
-    expect(atob.mock.calls.map(([data]) => data.length)).toEqual([65_536])
+    const decodedLengths = trackDecodedChunks()
+    const validPrefix = Buffer.from("Line of text\r\n".repeat(10_000)).toString("base64url").slice(0, 65_536)
+    const client = async () => ({ id: "m1", threadId: "thread-1", payload: {
+      mimeType: "text/plain",
+      headers: [{ name: "Content-Type", value: "text/plain; charset=UTF-8" }],
+      body: { data: `${validPrefix}${"!".repeat(100_000)}` },
+    } })
+    expect((await getGmailMessage(client, "m1", 20))?.body).toBe("Line of text\nLine of")
+    expect(decodedLengths).toEqual([65_536])
   })
 
   it.each([
@@ -126,11 +159,39 @@ describe("Gmail message body", () => {
   })
 
   it("does not re-decode a large HTML email past its first chunk because of a <header> element", async () => {
-    const atob = vi.spyOn(globalThis, "atob")
-    onTestFinished(() => atob.mockRestore())
-    const html = `<header>Banner text</header><main>${"<p>Body paragraph content.</p>".repeat(12_000)}</main>`
-    expect(await bodyText("text/html", html, 30)).toBe("Banner text Body paragraph con")
-    expect(atob.mock.calls.map(([data]) => data.length)).toEqual([65_536])
+    const decodedLengths = trackDecodedChunks()
+    const html = `<header>Banner text</header><main>${"<p>Body paragraph content.</p>".repeat(4_000)}</main>`
+    const validPrefix = Buffer.from(html).toString("base64url").slice(0, 65_536)
+    const client = async () => ({ id: "m1", threadId: "thread-1", payload: {
+      mimeType: "text/html",
+      headers: [{ name: "Content-Type", value: "text/html; charset=UTF-8" }],
+      body: { data: `${validPrefix}${"!".repeat(100_000)}` },
+    } })
+    expect((await getGmailMessage(client, "m1", 30))?.body).toBe("Banner text Body paragraph con")
+    expect(decodedLengths).toEqual([65_536])
+  })
+
+  it("uses native Uint8Array.fromBase64 when available for both base64url and standard base64", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Uint8Array, "fromBase64")
+    const calls: { alphabet: string | undefined, length: number }[] = []
+    Object.defineProperty(Uint8Array, "fromBase64", {
+      configurable: true,
+      writable: true,
+      value(data: string, options?: { alphabet?: "base64" | "base64url" }) {
+        calls.push({ alphabet: options?.alphabet, length: data.length })
+        const buf = Buffer.from(data, options?.alphabet === "base64url" ? "base64url" : "base64")
+        return new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
+      },
+    })
+    onTestFinished(() => {
+      if (descriptor) Object.defineProperty(Uint8Array, "fromBase64", descriptor)
+      else Reflect.deleteProperty(Uint8Array, "fromBase64")
+    })
+    const urlClient = async () => ({ id: "m1", threadId: "t1", payload: { mimeType: "text/plain", body: { data: Buffer.from("Hello?>world").toString("base64url") } } })
+    expect((await getGmailMessage(urlClient, "m1", 50))?.body).toBe("Hello?>world")
+    const stdClient = async () => ({ id: "m2", threadId: "t2", payload: { mimeType: "text/plain", body: { data: Buffer.from("Hello?>world").toString("base64") } } })
+    expect((await getGmailMessage(stdClient, "m2", 50))?.body).toBe("Hello?>world")
+    expect(calls.map(call => call.alphabet)).toEqual(["base64url", "base64"])
   })
 
   it.each([

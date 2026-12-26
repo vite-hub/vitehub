@@ -280,4 +280,35 @@ describe("gateway.ask()", () => {
     await expect(askAiGateway(typesafe({ apiKey: "ts-key", fetch }), "ticket", largeQuestions, { signal: controller.signal })).rejects.toThrow("caller cancelled")
     expect(fetch.mock.calls.length).toBeLessThanOrEqual(5)
   })
+
+  it("reflects mutations to a reused questions object across calls", async () => {
+    const sentPrompts: string[] = []
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { questions: { flag: { instructions: string } } }
+      sentPrompts.push(body.questions.flag.instructions)
+      return Response.json({ answers: { flag: { type: "noul", noul: 0.9 } } })
+    })
+    const mutableQuestions = { flag: ask.if("Is it urgent?") }
+    await typesafe({ apiKey: "ts-key", fetch }).ask("state", mutableQuestions)
+    mutableQuestions.flag = ask.if("Is it spam?")
+    await typesafe({ apiKey: "ts-key", fetch }).ask("state", mutableQuestions)
+    expect(sentPrompts).toEqual(["Is it urgent?", "Is it spam?"])
+  })
+
+  it("records request usage even when response validation rejects a missing answer", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({
+      answers: {},
+      model: "jev-test",
+      usage: { input_tokens: 55, output_tokens: 0 },
+    }))
+    const onUsage = vi.fn()
+    await expect(typesafe({ apiKey: "ts-key", fetch }).ask("state", { flag: ask.if("Is it urgent?") }, { onUsage })).rejects.toMatchObject({
+      code: "GATEWAYS_JEV_RESPONSE_INVALID",
+    })
+    expect(onUsage).toHaveBeenCalledWith({
+      model: "jev-test",
+      provider: "typesafe",
+      usage: { inputTokens: 55, outputTokens: 0, totalTokens: 55 },
+    })
+  })
 })

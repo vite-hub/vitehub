@@ -20,15 +20,17 @@ export interface GmailApiPart {
 
 type Base64DecoderFn = (data: string, options?: { alphabet?: "base64" | "base64url" }) => Uint8Array<ArrayBuffer>
 
-const nativeFromBase64: Base64DecoderFn | undefined = typeof Reflect.get(Uint8Array, "fromBase64") === "function"
+function nativeBase64Decoder(): Base64DecoderFn | undefined {
+  const candidate: unknown = Reflect.get(Uint8Array, "fromBase64")
   // SAFETY: Feature-detected Uint8Array.fromBase64 accepts the alphabet option and returns Uint8Array<ArrayBuffer>.
-  ? (Reflect.get(Uint8Array, "fromBase64") as Base64DecoderFn)
-  : undefined
+  return typeof candidate === "function" ? (candidate as Base64DecoderFn) : undefined
+}
 
 const utf8Decoder = new TextDecoder()
 
 export function decodeBase64UrlBytes(data: string): Uint8Array<ArrayBuffer> {
   if (!data) return new Uint8Array(0)
+  const nativeFromBase64 = nativeBase64Decoder()
   if (nativeFromBase64) {
     if (!data.includes("+") && !data.includes("/")) {
       return nativeFromBase64.call(Uint8Array, data, { alphabet: "base64url" })

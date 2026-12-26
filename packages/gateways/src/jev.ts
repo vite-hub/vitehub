@@ -393,11 +393,7 @@ interface JevBatch {
   wire: JevQuestions
 }
 
-const preparedQuestionsCache = new WeakMap<AskQuestions, readonly PreparedQuestion[]>()
-
 function prepareJevQuestions(questions: AskQuestions): readonly PreparedQuestion[] {
-  const cached = preparedQuestionsCache.get(questions)
-  if (cached) return cached
   const prepared: PreparedQuestion[] = []
   for (const [name, question] of Object.entries(questions)) {
     if (!isObject(question)) throw invalidQuestion(name)
@@ -410,7 +406,6 @@ function prepareJevQuestions(questions: AskQuestions): readonly PreparedQuestion
       wire: toJevQuestion(advocaat),
     })
   }
-  preparedQuestionsCache.set(questions, prepared)
   return prepared
 }
 
@@ -444,7 +439,7 @@ function jevQuestionBatches(state: AdvocaatEntry, prepared: readonly PreparedQue
 }
 
 type JevBatchOutcome =
-  | { answers: [string, unknown][], ok: true, usage?: AiGatewayUsage }
+  | { answers: [string, unknown][], ok: true }
   | { error: Extract<AiGatewayAskError, { status: number }>, ok: false }
 
 /** Runs independent keyed questions in bounded Jev requests; empty questions require no credentials or API call. */
@@ -461,8 +456,9 @@ export async function askJev<const Q extends AskQuestions>(context: JevRequestCo
   const batches = jevQuestionBatches(entry, prepared)
   const options = await context.route()
   const advocaat = await loadAdvocaat()
+  const batchUsages: (AiGatewayUsage | undefined)[] = Array.from({ length: batches.length })
 
-  const runBatch = async (batchIndex: number, signal: AbortSignal | undefined): Promise<JevBatchOutcome> => {
+  const runBatch = async (batchIndex: number, signal: AbortSignal | undefined, immediateUsage: boolean): Promise<JevBatchOutcome> => {
     signal?.throwIfAborted()
     const current = batches[batchIndex]!
     const observed = await observeJevBatch(
@@ -481,6 +477,10 @@ export async function askJev<const Q extends AskQuestions>(context: JevRequestCo
       }
       await observed.usage(response)
       const usage = jevUsageRecord(options.name, response)
+      if (usage) {
+        if (immediateUsage) context.recordUsage?.(usage)
+        else batchUsages[batchIndex] = usage
+      }
       signal?.throwIfAborted()
       const answers: [string, unknown][] = []
       for (let index = 0; index < current.items.length; index++) {
@@ -497,7 +497,7 @@ export async function askJev<const Q extends AskQuestions>(context: JevRequestCo
         answers.push([name, resolved])
         await observed.answered(name, resolved, response.model)
       }
-      return { answers, ok: true, usage }
+      return { answers, ok: true }
     }
     catch (error) {
       await observed.failed(error)
@@ -506,9 +506,8 @@ export async function askJev<const Q extends AskQuestions>(context: JevRequestCo
   }
 
   if (batches.length === 1) {
-    const outcome = await runBatch(0, context.abortSignal)
+    const outcome = await runBatch(0, context.abortSignal, true)
     if (!outcome.ok) return [outcome.error, undefined]
-    if (outcome.usage) context.recordUsage?.(outcome.usage)
     // SAFETY: Each requested key has an SDK answer; choice distributions are validated and score legends restore public criteria.
     return [undefined, Object.fromEntries(outcome.answers) as AskAnswers<Q>]
   }
@@ -534,7 +533,7 @@ export async function askJev<const Q extends AskQuestions>(context: JevRequestCo
     while (nextIndex < batches.length && !signal.aborted) {
       const index = nextIndex++
       try {
-        const outcome = await runBatch(index, signal)
+        const outcome = await runBatch(index, signal, false)
         results[index] = outcome
         if (!outcome.ok) recordFailure({ index, kind: "error", value: outcome.error })
       }
@@ -545,9 +544,9 @@ export async function askJev<const Q extends AskQuestions>(context: JevRequestCo
     }
   }))
 
-  for (let index = 0; index < results.length; index++) {
-    const outcome = results[index]
-    if (outcome?.ok && outcome.usage) context.recordUsage?.(outcome.usage)
+  for (let index = 0; index < batchUsages.length; index++) {
+    const usage = batchUsages[index]
+    if (usage) context.recordUsage?.(usage)
   }
   context.abortSignal?.throwIfAborted()
   if (firstFailure) {
