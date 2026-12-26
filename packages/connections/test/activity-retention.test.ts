@@ -186,4 +186,25 @@ describe("Connection activity retention", () => {
     await store.access.append(activityEvent())
     expect(await ids(db, "default")).toEqual(otherEvents.map(item => item.id))
   })
+
+  it("skips pruning on started events and throttles maxAge deletes within one minute", async () => {
+    const { db } = setup()
+    const { prunes, recording } = recordSqlitePrunes(db)
+    let now = Date.parse("2026-10-01T00:00:00.000Z")
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    const store = createDatabaseConnectionStore({ db: recording, encryptionKeys })
+    await store.access.append(activityEvent({ outcome: "started" }))
+    expect(prunes).toHaveLength(0)
+    await store.access.append(activityEvent({ outcome: "succeeded" }))
+    expect(prunes).toHaveLength(1)
+    for (let index = 0; index < 10; index += 1) {
+      await store.access.append(activityEvent({ outcome: "started" }))
+      await store.access.append(activityEvent({ outcome: "succeeded" }))
+    }
+    expect(prunes).toHaveLength(1)
+    now += 60_000
+    await store.access.append(activityEvent({ outcome: "succeeded" }))
+    expect(prunes).toHaveLength(2)
+  })
 })

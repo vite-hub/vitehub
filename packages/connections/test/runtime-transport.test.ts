@@ -31,3 +31,12 @@ it.each(["oauth2", "api-key"] as const)("confines %s catalog requests to credent
   expect((await test.runtime.approvals()).approvals).toEqual([])
   await expect(client.call("resources.get", { resource: "mail/v1/labels" })).resolves.toEqual({ labels: [{ id: "INBOX" }] })
 })
+
+it("rejects forbidden and invalid HTTP methods in fetch without allocating a Request", async () => {
+  const test = createTestRuntime()
+  await connect(test)
+  const client = test.runtime.client("mail", {})
+  for (const method of ["CONNECT", "trace", "TRACK", "bad method", ""]) {
+    await expect(client.fetch("https://mail.example.com/mail/v1/labels", { method })).rejects.toThrow(TypeError)
+  }
+})
