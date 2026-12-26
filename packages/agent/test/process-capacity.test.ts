@@ -333,7 +333,13 @@ describe("process Agent capacity", () => {
       const value = String(path)
       if (value === "/proc/self/cgroup") return "0::/tenant.slice/foo:bar/service\n"
       if (value === "/proc/self/mountinfo") {
-        return "29 23 0:26 /tenant.slice/foo:bar/service /run/cgroup\\040view rw - cgroup2 cgroup rw\n"
+        return [
+          "26 23 0:20 / /tmp rw - tmpfs tmpfs rw",
+          "malformed cgroup2",
+          "27 23 0:21 / /cgroup2 rw - tmpfs tmpfs rw",
+          "28 23 0:26 /tenant.slice/foo:bar /run/parent rw - cgroup2 cgroup rw",
+          "29 23 0:26 /tenant.slice/foo:bar/service /run/cgroup\\040view rw -\tcgroup2 cgroup rw",
+        ].join("\n")
       }
       if (value.endsWith("/memory.current")) return String(resources.memoryCurrent)
       if (value.endsWith("/memory.high")) return String(resources.memoryHigh)
@@ -348,6 +354,8 @@ describe("process Agent capacity", () => {
     await sample({ active: 0, concurrency: 6, pending: 1, signal: new AbortController().signal })
 
     expect(vi.mocked(readFile)).toHaveBeenCalledWith("/run/cgroup view/memory.current", expect.any(Object))
+    expect(vi.mocked(readFile)).toHaveBeenCalledWith("/run/parent/memory.current", expect.any(Object))
+    expect(vi.mocked(readFile)).not.toHaveBeenCalledWith("/cgroup2/memory.current", expect.any(Object))
   })
 
   it.each(["not-a-number", "", "1.5", "1e3"])("falls back to Node memory when cgroup memory.current is malformed (%s)", async value => {

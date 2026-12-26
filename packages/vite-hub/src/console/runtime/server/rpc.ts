@@ -1,9 +1,9 @@
 import "#vitehub/console/app"
 import { consoleBodySha256 } from "@vite-hub/internal/console-signature"
-import { assertOperationConfirmation, assertOperationConfirmed, assertOperationProject, isPromptFreeMcpWrite, operationAccessAllows, operationCall, operationConfirmationHeader, operationRootHeader, operationRpcBase, operationSection, operationSurfaceHeader, projectRootHash } from "@vite-hub/internal/operations"
+import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
+import { assertOperationConfirmation, assertOperationConfirmed, assertOperationProject, failureStatus, isPromptFreeMcpWrite, operationAccessAllows, operationCall, operationConfirmationHeader, operationRootHeader, operationRpcBase, operationSection, operationSurfaceHeader, projectRootHash } from "@vite-hub/internal/operations"
 import { isRecord } from "@vite-hub/internal/object"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
-import { createHttpHandler } from "@vite-hub/internal/operation-rpc"
 
 import { consoleRpcHeader } from "../rpc.ts"
 import { readConsoleOperationUser, withConsoleAccess, type ConsoleAccess } from "./access.ts"
@@ -15,12 +15,13 @@ import { consoleHttpError } from "./http-error.ts"
 import { consoleErrorResult, consoleRequestError, consoleRoute } from "./request.ts"
 
 import type { ConsoleRoute } from "./request.ts"
-import type { AnyOperation, OperationApp, OperationCaller, OperationUser } from "@vite-hub/internal/operations"
-import type { Result } from "@vite-hub/internal/operations"
+import type { AnyOperation, Failure, OperationApp, OperationCaller, OperationUser, Result } from "@vite-hub/internal/operations"
 
 const maximumConsoleRpcRequestBytes = 64 * 1_024
 const compressionThresholdBytes = 1_024
 const rpcTextEncoder = new TextEncoder()
+const rpcTextDecoder = new TextDecoder()
+const emptyBytes = new Uint8Array()
 
 const responseHeaders = {
   "cache-control": "no-store",
@@ -78,42 +79,11 @@ function consoleOperationSurface(access: ConsoleAccess, request: Request): { cal
   return { caller: surface === "mcp" ? "mcp" : surface === "console" ? "ui" : "http", surface }
 }
 
-async function checkedRequest(request: Request, operation: AnyOperation | undefined, caller: OperationCaller, access: ConsoleAccess): Promise<Request> {
-  const bodySha256 = access.signature?.bodySha256
-  const confirms = operation !== undefined && operation.exclude?.[caller] === undefined && (access.surface !== undefined || request.headers.get(operationConfirmationHeader) === "required")
-  const check = async (bytes: Uint8Array<ArrayBuffer>) => {
-    if (bodySha256 && await consoleBodySha256(bytes) !== bodySha256) throw consoleRequestError(401, "The request body is not the body that was signed.", "CONSOLE_SIGNATURE_BODY")
-    let input: unknown
-    try {
-      input = bytes.byteLength ? JSON.parse(new TextDecoder().decode(bytes)) : {}
-    }
-    catch {
-      return
-    }
-    if (Array.isArray(input)) throw consoleRequestError(400, "Invalid Console input.")
-    if (confirms) await assertConsoleConfirmation(operation, input, request, access)
+function whocallsRefusal(operation: string, failure: Failure): { result: Result, status: number } {
+  return {
+    result: { changed: "no", durationMs: 0, failure, ok: false, operation },
+    status: failure.status ?? failureStatus(failure.code),
   }
-  if (!request.body) {
-    await check(new Uint8Array())
-    return request
-  }
-  const chunks: Uint8Array[] = []
-  const body = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-    transform(chunk, controller) {
-      chunks.push(chunk)
-      controller.enqueue(chunk)
-    },
-    async flush() {
-      const bytes = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.byteLength, 0))
-      let offset = 0
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset)
-        offset += chunk.byteLength
-      }
-      await check(bytes)
-    },
-  }))
-  return new Request(request.url, { body, duplex: "half", headers: request.headers, method: request.method, signal: request.signal })
 }
 
 async function answerConsoleRpc(request: Request, context: ConsoleRpcContext): Promise<{ result: Result, status: number }> {
@@ -124,34 +94,73 @@ async function answerConsoleRpc(request: Request, context: ConsoleRpcContext): P
   const base = operationRpcBase(url.pathname)
   if (!base) throw consoleRequestError(404, "Console RPC endpoint not found.")
   if (request.method !== "POST") throw consoleRequestError(405, "Method not allowed")
+  const name = url.pathname.slice(base.length + 1)
+  const contentType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
+  if (contentType !== "application/json") {
+    return whocallsRefusal(name, {
+      code: "WHOCALLS_UNSUPPORTED_MEDIA_TYPE",
+      why: `The request body is ${contentType ? `\`${contentType}\`` : "untyped"}, and operations take JSON.`,
+      fix: "Send `content-type: application/json`.",
+    })
+  }
   const registry = consoleOperationRegistry()
-  const operation = registry.get(url.pathname.slice(base.length + 1))
+  const operation = registry.get(name)
+  const limit = operation?.http?.maxBytes ?? maximumConsoleRpcRequestBytes
+  const bytes = await readBoundedHttpBody(request, limit)
+  if (bytes === undefined) {
+    return whocallsRefusal(name, {
+      code: "WHOCALLS_BODY_TOO_LARGE",
+      why: `The request body is larger than ${limit} bytes.`,
+      fix: "Send a smaller input.",
+    })
+  }
+  const bodySha256 = access.signature?.bodySha256
+  if (bodySha256 && await consoleBodySha256(bytes) !== bodySha256) {
+    throw consoleRequestError(401, "The request body is not the body that was signed.", "CONSOLE_SIGNATURE_BODY")
+  }
+  let input: unknown = {}
+  if (bytes.byteLength > 0) {
+    try {
+      input = JSON.parse(rpcTextDecoder.decode(bytes))
+    }
+    catch {
+      return whocallsRefusal(name, {
+        code: "WHOCALLS_INVALID_JSON",
+        why: "The request body is not JSON.",
+        fix: "Send the operation's input as a JSON body.",
+      })
+    }
+  }
+  if (Array.isArray(input)) throw consoleRequestError(400, "Invalid Console input.")
   const { caller, surface } = consoleOperationSurface(access, request)
-  const origin = request.headers.get("origin")
-  const handler = createHttpHandler(registry, {
-    base,
-    caller: () => caller,
-    async context() {
-      const user = operation?.user === false ? undefined : await readConsoleOperationUser(access)
-      const app: OperationApp = {
-        access,
-        ...consoleDevelopmentContext(),
-        request,
-        surface,
-        // SAFETY: A Console user from the Auth adapter has the id that the operation user needs.
-        user: user ? user as OperationUser : null,
-        ...(context.env ? { env: context.env } : {}),
-        ...(context.event ? { event: context.event } : {}),
-        ...(context.waitUntil ? { waitUntil: context.waitUntil } : {}),
-      }
-      return { app, readOnly: access.readOnly === true }
-    },
-    maxBytes: maximumConsoleRpcRequestBytes,
-    ...(origin ? { origins: [origin] } : {}),
-  })
-  const response = await handler.fetch(await checkedRequest(request, operation, caller, access))
-  // SAFETY: The whocalls HTTP handler answers every POST with a Result.
-  return { result: await response.json() as Result, status: response.status }
+  const confirms = operation !== undefined && operation.exclude?.[caller] === undefined && (access.surface !== undefined || request.headers.get(operationConfirmationHeader) === "required")
+  if (confirms) await assertConsoleConfirmation(operation, structuredClone(input), request, access)
+  let result: Result
+  try {
+    const user = operation?.user === false ? undefined : await readConsoleOperationUser(access)
+    const app: OperationApp = {
+      access,
+      ...consoleDevelopmentContext(),
+      request,
+      surface,
+      // SAFETY: A Console user from the Auth adapter has the id that the operation user needs.
+      user: user ? user as OperationUser : null,
+      ...(context.env ? { env: context.env } : {}),
+      ...(context.event ? { event: context.event } : {}),
+      ...(context.waitUntil ? { waitUntil: context.waitUntil } : {}),
+    }
+    const readOnly = access.readOnly === true || request.headers.get("whocalls-read-only") === "1"
+    result = await registry.call(name, input, { app, caller, readOnly, signal: request.signal })
+  }
+  catch {
+    return whocallsRefusal(name, {
+      code: "WHOCALLS_HOST_FAILED",
+      why: `The host failed before ${name || "the request"} could run: one of its own functions, such as context, allow or approval.check, threw.`,
+      fix: "This is a bug in the host, not in the call. Its error is not shown because it may hold secrets; check the host's logs.",
+    })
+  }
+  const status = result.ok ? operation?.http?.status ?? 200 : result.failure.status ?? failureStatus(result.failure.code)
+  return { result, status }
 }
 
 function matchesIfNoneMatch(header: string | null, etag: string): boolean {
@@ -161,15 +170,33 @@ function matchesIfNoneMatch(header: string | null, etag: string): boolean {
   return header.match(/(?:W\/)?"[^"]*"/g)?.some(tag => tag.replace(/^W\//, "") === target) ?? false
 }
 
-async function weakEtag(text: string): Promise<string> {
-  const bytes = rpcTextEncoder.encode(text)
+async function weakEtag(bytes: Uint8Array<ArrayBuffer>, fallbackText: string): Promise<string> {
   if (globalThis.crypto?.subtle) {
     const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes))
     let hex = ""
     for (let index = 0; index < 16; index++) hex += digest[index]!.toString(16).padStart(2, "0")
     return `W/"${hex}"`
   }
-  return `W/"${projectRootHash(text)}"`
+  return `W/"${projectRootHash(fallbackText)}"`
+}
+
+const plainOperationName = /^[a-z0-9._-]+$/
+
+function encodeResultWithOutput(result: Extract<Result, { ok: true }>, outputBytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
+  let prefixText: string
+  if (result.message === undefined && plainOperationName.test(result.operation) && Number.isFinite(result.durationMs)) {
+    prefixText = `{"ok":true,"operation":"${result.operation}","changed":"${result.changed}","durationMs":${result.durationMs},"output":`
+  }
+  else {
+    const { output: _output, ...envelope } = result
+    prefixText = `${JSON.stringify(envelope).slice(0, -1)},"output":`
+  }
+  const prefix = rpcTextEncoder.encode(prefixText)
+  const rawBytes = new Uint8Array(prefix.byteLength + outputBytes.byteLength + 1)
+  rawBytes.set(prefix, 0)
+  rawBytes.set(outputBytes, prefix.byteLength)
+  rawBytes[rawBytes.byteLength - 1] = 0x7d
+  return rawBytes
 }
 
 function preferredResponseEncoding(header: string | null | undefined): "br" | "gzip" | undefined {
@@ -248,14 +275,20 @@ export async function handleConsoleRpcRequest(request: Request, context: Console
   const root = context.access.mode === "local" ? installedConsoleProjectRoot() : undefined
   const headers = new Headers(responseHeaders)
   if (root) headers.set(operationRootHeader, projectRootHash(root))
+  let rawBytes: Uint8Array<ArrayBuffer>
   if (result.ok && result.changed === "no" && status === 200) {
-    const etag = await weakEtag(result.output === undefined ? "" : JSON.stringify(result.output))
+    const outputJson = result.output === undefined ? undefined : JSON.stringify(result.output)
+    const outputBytes = outputJson === undefined ? emptyBytes : rpcTextEncoder.encode(outputJson)
+    const etag = await weakEtag(outputBytes, outputJson ?? "")
     headers.set("etag", etag)
     if (matchesIfNoneMatch(request.headers.get("if-none-match"), etag)) {
       return new Response(null, { headers, status: 304 })
     }
+    rawBytes = outputJson === undefined ? rpcTextEncoder.encode(JSON.stringify(result)) : encodeResultWithOutput(result, outputBytes)
   }
-  const rawBytes = rpcTextEncoder.encode(JSON.stringify(result))
+  else {
+    rawBytes = rpcTextEncoder.encode(JSON.stringify(result))
+  }
   const compressed = context.cloudflare ? undefined : compressResponseBytes(rawBytes, request.headers.get("accept-encoding"))
   headers.set("content-type", "application/json")
   if (compressed) {

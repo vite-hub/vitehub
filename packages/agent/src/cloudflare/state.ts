@@ -28,6 +28,7 @@ interface CloudflareDurableObjectState {
 export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
   declare protected ctx: CloudflareDurableObjectState
   private readonly sql: CloudflareSqlStorage
+  private scheduledAlarmAt: number | null = null
 
   constructor(ctx: CloudflareDurableObjectState, env: TEnv) {
     super(ctx, env)
@@ -47,16 +48,17 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
       const now = Date.now()
       this.sql.exec("DELETE FROM locks WHERE thread_id = ? AND expires_at <= ?", threadId, now)
       const existing = this.sql.exec("SELECT 1 FROM locks WHERE thread_id = ? LIMIT 1", threadId).toArray()
-      if (existing.length > 0) return { lock: null, values: [] }
+      if (existing.length > 0) return { earliestExpiresAt: null, lock: null, values: [] }
 
       const token = crypto.randomUUID()
       const expiresAt = now + ttlMs
       this.sql.exec("INSERT INTO locks (thread_id, token, expires_at) VALUES (?, ?, ?)", threadId, token, expiresAt)
-      this.applyCacheMutations(mutations)
-      return { lock: { expiresAt, threadId, token }, values: keys.map(key => this.cacheGet(key)) }
+      const mutationExpiry = this.applyCacheMutations(mutations)
+      const earliestExpiresAt = mutationExpiry !== null && mutationExpiry < expiresAt ? mutationExpiry : expiresAt
+      return { earliestExpiresAt, lock: { expiresAt, threadId, token }, values: keys.map(key => this.cacheGet(key)) }
     })
-    if (result.lock) this.scheduleCleanupIfNeeded()
-    return result
+    if (result.lock && result.earliestExpiresAt !== null) this.scheduleCleanupIfNeeded(result.earliestExpiresAt)
+    return { lock: result.lock, values: result.values }
   }
 
   alarm(): Promise<void> {
@@ -64,32 +66,43 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
   }
 
   cacheMutateWithLock(threadId: string, token: string, mutations: readonly AgentStateCacheMutation[]): boolean {
-    return this.ctx.storage.transactionSync(() => {
-      if (!this.holdsLock(threadId, token)) return false
-      this.applyCacheMutations(mutations)
-      return true
+    const result = this.ctx.storage.transactionSync(() => {
+      if (!this.holdsLock(threadId, token)) return { committed: false, earliestExpiresAt: null }
+      return { committed: true, earliestExpiresAt: this.applyCacheMutations(mutations) }
     })
+    if (result.committed && result.earliestExpiresAt !== null) this.scheduleCleanupIfNeeded(result.earliestExpiresAt)
+    return result.committed
   }
 
   /** Applies `mutations` while the lease is live, releases the lock, then reads `keys`, in one request and one transaction. */
   releaseLockWith(threadId: string, token: string, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]): { committed: boolean, values: Array<string | null> } {
-    return this.ctx.storage.transactionSync(() => {
+    const result = this.ctx.storage.transactionSync(() => {
       const committed = this.holdsLock(threadId, token)
-      if (committed) this.applyCacheMutations(mutations)
+      const earliestExpiresAt = committed ? this.applyCacheMutations(mutations) : null
       this.releaseLock(threadId, token)
-      return { committed, values: keys.map(key => this.cacheGet(key)) }
+      return { committed, earliestExpiresAt, values: keys.map(key => this.cacheGet(key)) }
     })
+    if (result.committed && result.earliestExpiresAt !== null) this.scheduleCleanupIfNeeded(result.earliestExpiresAt)
+    return { committed: result.committed, values: result.values }
   }
 
   private holdsLock(threadId: string, token: string): boolean {
     return this.sql.exec("SELECT 1 FROM locks WHERE thread_id = ? AND token = ? AND expires_at > ?", threadId, token, Date.now()).toArray().length > 0
   }
 
-  private applyCacheMutations(mutations: readonly AgentStateCacheMutation[]): void {
+  private applyCacheMutations(mutations: readonly AgentStateCacheMutation[]): number | null {
+    let earliestExpiresAt: number | null = null
     for (const mutation of mutations) {
-      if (mutation.type === "delete") this.sql.exec("DELETE FROM cache WHERE key = ?", mutation.key)
-      else this.cacheSet(mutation.key, JSON.stringify(mutation.value), mutation.ttlMs)
+      if (mutation.type === "delete") {
+        this.sql.exec("DELETE FROM cache WHERE key = ?", mutation.key)
+      }
+      else {
+        const expiresAt = mutation.ttlMs ? Date.now() + mutation.ttlMs : null
+        this.sql.exec("INSERT OR REPLACE INTO cache (key, value, expires_at) VALUES (?, ?, ?)", mutation.key, JSON.stringify(mutation.value), expiresAt)
+        if (expiresAt !== null && (earliestExpiresAt === null || expiresAt < earliestExpiresAt)) earliestExpiresAt = expiresAt
+      }
     }
+    return earliestExpiresAt
   }
 
   cacheDelete(key: string): void {
@@ -102,10 +115,18 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
     return typeof rows[0]?.value === "string" ? rows[0].value : null
   }
 
+  cacheGetMany(keys: readonly string[]): Array<string | null> {
+    const now = Date.now()
+    return keys.map((key) => {
+      const rows = this.sql.exec("SELECT value FROM cache WHERE key = ? AND (expires_at IS NULL OR expires_at > ?)", key, now).toArray()
+      return typeof rows[0]?.value === "string" ? rows[0].value : null
+    })
+  }
+
   cacheSet(key: string, value: string, ttlMs?: number): void {
     const expiresAt = ttlMs ? Date.now() + ttlMs : null
     this.sql.exec("INSERT OR REPLACE INTO cache (key, value, expires_at) VALUES (?, ?, ?)", key, value, expiresAt)
-    if (expiresAt !== null) this.scheduleCleanupIfNeeded()
+    if (expiresAt !== null) this.scheduleCleanupIfNeeded(expiresAt)
   }
 
   cacheSetIfNotExists(key: string, value: string, ttlMs?: number): boolean {
@@ -119,7 +140,7 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
       this.sql.exec("INSERT INTO cache (key, value, expires_at) VALUES (?, ?, ?)", key, value, expiresAt)
       return { expiresAt, inserted: true }
     })
-    if (result.inserted && result.expiresAt !== null) this.scheduleCleanupIfNeeded()
+    if (result.inserted && result.expiresAt !== null) this.scheduleCleanupIfNeeded(result.expiresAt)
     return result.inserted
   }
 
@@ -150,7 +171,7 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
       )
       return Number(this.sql.exec("SELECT COUNT(*) as cnt FROM queue WHERE thread_id = ?", threadId).one().cnt)
     })
-    this.scheduleCleanupIfNeeded()
+    this.scheduleCleanupIfNeeded(entry.expiresAt)
     return result
   }
 
@@ -163,40 +184,45 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
   }
 
   queueReplaceHead(threadId: string, expected: string | null, replacement: string[], maxSize: number): boolean {
-    const replaced = this.ctx.storage.transactionSync(() => {
+    const result = this.ctx.storage.transactionSync(() => {
       this.sql.exec("DELETE FROM queue WHERE thread_id = ? AND expires_at <= ?", threadId, Date.now())
       const queue = this.sql.exec("SELECT value FROM queue WHERE thread_id = ? ORDER BY id ASC", threadId).toArray()
       const current = typeof queue[0]?.value === "string" ? queue[0].value : null
-      if (current !== expected) return false
+      if (current !== expected) return { earliestExpiresAt: null, replaced: false }
       const retained = queue.slice(expected === null ? 0 : 1).flatMap((row) => (typeof row.value === "string" ? [row.value] : []))
       const next = maxSize > 0 ? [...replacement, ...retained].slice(-maxSize) : [...replacement, ...retained]
       this.sql.exec("DELETE FROM queue WHERE thread_id = ?", threadId)
+      let earliestExpiresAt: number | null = null
       for (const value of next) {
         const entry = parseAgentStateQueueEntry(value)
         this.sql.exec("INSERT INTO queue (thread_id, value, enqueued_at, expires_at) VALUES (?, ?, ?, ?)", threadId, value, entry.enqueuedAt, entry.expiresAt)
+        if (earliestExpiresAt === null || entry.expiresAt < earliestExpiresAt) earliestExpiresAt = entry.expiresAt
       }
-      return true
+      return { earliestExpiresAt, replaced: true }
     })
-    if (replaced) this.scheduleCleanupIfNeeded()
-    return replaced
+    if (result.replaced && result.earliestExpiresAt !== null) this.scheduleCleanupIfNeeded(result.earliestExpiresAt)
+    return result.replaced
   }
 
   extendLock(threadId: string, token: string, ttlMs: number): boolean {
-    return this.ctx.storage.transactionSync(() => {
+    const result = this.ctx.storage.transactionSync(() => {
       const now = Date.now()
+      const expiresAt = now + ttlMs
       const rows = this.sql
         .exec(
           `UPDATE locks SET expires_at = ?
           WHERE thread_id = ? AND token = ? AND expires_at > ?
           RETURNING thread_id`,
-          now + ttlMs,
+          expiresAt,
           threadId,
           token,
           now,
         )
         .toArray()
-      return rows.length > 0
+      return { expiresAt, updated: rows.length > 0 }
     })
+    if (result.updated) this.scheduleCleanupIfNeeded(result.expiresAt)
+    return result.updated
   }
 
   forceReleaseLock(threadId: string): void {
@@ -223,7 +249,7 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
         )
       }
     })
-    if (expiresAt !== null) this.scheduleCleanupIfNeeded()
+    if (expiresAt !== null) this.scheduleCleanupIfNeeded(expiresAt)
   }
 
   listGet(key: string): string[] {
@@ -252,6 +278,7 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
   }
 
   private async cleanupExpiredState(): Promise<void> {
+    this.scheduledAlarmAt = null
     try {
       const now = Date.now()
       this.sql.exec("DELETE FROM locks WHERE expires_at <= ?", now)
@@ -259,9 +286,14 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
       this.sql.exec("DELETE FROM queue WHERE expires_at <= ?", now)
       this.sql.exec("DELETE FROM lists WHERE expires_at IS NOT NULL AND expires_at <= ?", now)
       const next = this.nextExpiry()
-      if (next !== null) await this.ctx.storage.setAlarm(next)
+      if (next !== null) {
+        this.scheduledAlarmAt = next
+        await this.ctx.storage.setAlarm(next)
+      }
     } catch {
-      await this.ctx.storage.setAlarm(Date.now() + 30_000)
+      const retryAt = Date.now() + 30_000
+      this.scheduledAlarmAt = retryAt
+      await this.ctx.storage.setAlarm(retryAt)
     }
   }
 
@@ -342,10 +374,23 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
     return typeof row.next_expiry === "number" ? row.next_expiry : null
   }
 
-  private scheduleCleanupIfNeeded(): void {
-    const next = this.nextExpiry()
-    if (next !== null) {
-      this.ctx.storage.setAlarm(next).catch(() => undefined)
+  private scheduleCleanupIfNeeded(expiresAt?: number): void {
+    const now = Date.now()
+    if (expiresAt !== undefined && this.scheduledAlarmAt !== null && this.scheduledAlarmAt > now) {
+      if (expiresAt >= this.scheduledAlarmAt) return
+      this.setCleanupAlarm(expiresAt)
+      return
     }
+    const next = this.nextExpiry()
+    if (next === null) return
+    if (this.scheduledAlarmAt !== null && this.scheduledAlarmAt > now && this.scheduledAlarmAt <= next) return
+    this.setCleanupAlarm(next)
+  }
+
+  private setCleanupAlarm(timestamp: number): void {
+    this.scheduledAlarmAt = timestamp
+    this.ctx.storage.setAlarm(timestamp).catch(() => {
+      if (this.scheduledAlarmAt === timestamp) this.scheduledAlarmAt = null
+    })
   }
 }

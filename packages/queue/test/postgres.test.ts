@@ -176,6 +176,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     })
     await admin`create role ${role}`
     await engine({ connection: { url: connection.href }, table: name }).status()
+    await admin`drop index ${schema}.${admin(`${name}_dedupe_until`)}`
     await admin`grant usage on schema ${schema} to ${role}`
     await admin`grant select, insert, update, delete on all tables in schema ${schema} to ${role}`
     connection.searchParams.set("role", roleName)
@@ -1237,6 +1238,20 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
         await expect(client.send("retained", { transaction: retained })).resolves.toMatchObject([error, undefined])
       })
       expect(await producer.jobs()).toEqual([])
+    }, false)
+  })
+
+  it.each(["postgres-js", "node-postgres"] as const)("rejects a second %s send when a temporary table shadows the jobs table", async (driver) => {
+    await withRuntime(driver, async (db) => {
+      const name = table()
+      const client = createPostgresQueueClient(engine({ table: name }), "jobs")
+      await db.transaction(async (tx) => {
+        expect((await client.send("first", { transaction: tx }))[0]).toBeUndefined()
+        await tx.execute(`create temporary table ${name} (like ${name} including all) on commit drop`)
+        const [error] = await client.send("second", { transaction: tx })
+        expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH" })
+      })
+      expect(await sql!`select id from ${sql!(name)}`).toHaveLength(1)
     }, false)
   })
 

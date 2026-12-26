@@ -3,6 +3,7 @@ import { defineConfig } from "vite-plus";
 import { normalizePackageExports, packDefaults } from "@vite-hub/internal/package-exports";
 
 const privateEntries = new Set([
+  "./internal/cloudflare-config",
   "./internal/schema-worker",
   "./runtime/agent",
   "./runtime/chunk-parameters",
@@ -61,6 +62,7 @@ export default defineConfig({
       "src/vite.ts",
       "src/connect.ts",
       "src/connect/node.ts",
+      "src/internal/cloudflare-config.ts",
       "src/internal/schema-worker.ts",
       "src/runtime/agent.ts",
       "src/runtime/chunk-parameters.ts",

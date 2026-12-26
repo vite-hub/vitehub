@@ -48,6 +48,11 @@
       "import": "./dist/console-mcp.js",
       "default": "./dist/console-mcp.js"
     },
+    "./mcp-discovery": {
+      "types": "./dist/mcp-discovery.d.ts",
+      "import": "./dist/mcp-discovery.js",
+      "default": "./dist/mcp-discovery.js"
+    },
     "./console-operations": {
       "types": "./dist/console-operations/index.d.ts",
       "import": "./dist/console-operations/index.js",
@@ -667,7 +672,8 @@
     "@standard-schema/spec": "catalog:runtime",
     "@types/node": "catalog:tooling",
     "@vercel/nft": "catalog:vercel",
-    "h3": "catalog:unjs",
+    "h3": "2.1.2",
+    "h3-mcp-tools": "catalog:unjs",
     "magic-string": "^1.4.5",
     "minimatch": "catalog:workspace",
     "nostics": "catalog:runtime",

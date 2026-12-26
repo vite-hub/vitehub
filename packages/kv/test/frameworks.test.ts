@@ -138,20 +138,26 @@ describe("hubKV", () => {
     expect(code).toContain("\"driver\": \"cloudflare\"")
   })
 
-  it("registers the Cloudflare request env middleware once, before other middleware", async () => {
+  it("registers the Cloudflare request env middleware once in dev, and omits it in production builds", async () => {
     const middleware = resolve(import.meta.dirname, "../dist/runtime/cloudflare-request-env.js")
     const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
     const config = { nitro: { handlers: [{ handler: "server/middleware/auth.ts", middleware: true }] } }
-    const configure = testHook(plugin.config, (_value: typeof config): void | Promise<void> => undefined)
+    const configure = testHook(plugin.config, (_value: typeof config, _env?: { command: "build" | "serve", mode: string }): void | Promise<void> => undefined)
 
-    await configure(config)
-    await configure(config)
+    await configure(config, { command: "serve", mode: "development" })
+    await configure(config, { command: "serve", mode: "development" })
 
     expect(config.nitro.handlers).toEqual([
       { handler: middleware, middleware: true, route: "/**" },
       { handler: "server/middleware/auth.ts", middleware: true },
     ])
     expect(existsSync(middleware)).toBe(true)
+
+    const buildConfig = { nitro: { handlers: [{ handler: "server/middleware/auth.ts", middleware: true }] } }
+    await configure(buildConfig, { command: "build", mode: "production" })
+    expect(buildConfig.nitro.handlers).toEqual([
+      { handler: "server/middleware/auth.ts", middleware: true },
+    ])
   })
 
   it("mounts the default store at `kv` and named stores at `kv-<name>` in Nitro storage", async () => {
@@ -214,21 +220,35 @@ describe("hubKV", () => {
 
   it.each(["before", "after"])("reconciles the request env middleware when Nitro setup runs %s config resolution", async (setupOrder) => {
     const middleware = resolve(import.meta.dirname, "../dist/runtime/cloudflare-request-env.js")
-    const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
-    const auth = { handler: "server/middleware/auth.ts", middleware: true }
-    const options = { handlers: [auth] }
-    const config = { plugins: [{ name: "nitro:main" }], root: "/app" }
-    const configureResolved = testHook(plugin.configResolved, (_value: typeof config): void | Promise<void> => undefined)
+    const root = await mkdtemp(join(tmpdir(), "vitehub-kv-reconcile-"))
+    try {
+      const plugin = hubKV({ binding: "KV", driver: "cloudflare" })
+      const auth = { handler: "server/middleware/auth.ts", middleware: true }
+      const options = { dev: true, handlers: [auth] }
+      const config = { command: "serve" as const, plugins: [{ name: "nitro:main" }], root }
+      const configureResolved = testHook(plugin.configResolved, (_value: typeof config): void | Promise<void> => undefined)
 
-    if (setupOrder === "before") plugin.nitro.setup({ options })
-    await configureResolved(config)
-    if (setupOrder === "after") plugin.nitro.setup({ options })
+      if (setupOrder === "before") plugin.nitro.setup({ options })
+      await configureResolved(config)
+      if (setupOrder === "after") plugin.nitro.setup({ options })
 
-    expect(options).toHaveProperty("cloudflare.wrangler.kv_namespaces", [{ binding: "KV" }])
-    expect(options.handlers).toEqual([{ handler: middleware, middleware: true, route: "/**" }, auth])
+      expect(options).toHaveProperty("cloudflare.wrangler.kv_namespaces", [{ binding: "KV" }])
+      expect(options.handlers).toEqual([{ handler: middleware, middleware: true, route: "/**" }, auth])
 
-    await configureResolved(config)
-    expect(options.handlers).toEqual([{ handler: middleware, middleware: true, route: "/**" }, auth])
+      await configureResolved(config)
+      expect(options.handlers).toEqual([{ handler: middleware, middleware: true, route: "/**" }, auth])
+
+      const buildOptions = { dev: false, preset: "cloudflare-module", handlers: [{ handler: middleware, middleware: true, route: "/**" }, auth] }
+      const buildPlugin = hubKV({ binding: "KV", driver: "cloudflare" })
+      const buildResolved = testHook(buildPlugin.configResolved, (_value: { command: "build", plugins: Array<{ name: string }>, root: string }): void | Promise<void> => undefined)
+      if (setupOrder === "before") buildPlugin.nitro.setup({ options: buildOptions })
+      await buildResolved({ command: "build", plugins: [{ name: "nitro:main" }], root })
+      if (setupOrder === "after") buildPlugin.nitro.setup({ options: buildOptions })
+      expect(buildOptions.handlers).toEqual([auth])
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
   })
 
   it("reads provisioned Cloudflare KV namespace ids into Nitro-owned output", async () => {

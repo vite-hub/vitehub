@@ -4,12 +4,12 @@ import { access, chmod, lstat, mkdir, open, readFile, realpath, rm, writeFile } 
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { invariant } from "@vite-hub/internal/invariant";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
-import { validateGitHubInstallInputs } from "./install-inputs.ts";
+import { type InstallLockfile, validateGitHubInstallInputs, validateWorkspaceInputs } from "./install-inputs.ts";
 import { createGitHubInstallSnapshot, publishGitHubInstallSnapshot } from "./install-snapshot.ts";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import * as v from "valibot";
-import { parse, parseAllDocuments } from "yaml";
+import { parse } from "yaml";
 import { isObject } from "@vite-hub/internal/object";
 
 const exec = promisify(execFile);
@@ -224,12 +224,13 @@ async function installWorkspace(target: string, signal?: AbortSignal, run?: GitH
     snapshot = await createGitHubInstallSnapshot(target);
     const source = snapshot.directory;
     const inputs: Record<string, string> = {};
-    const fingerprint = await validateGitHubInstallInputs(source, undefined, inputs);
+    const pnpm: InstallLockfile = {};
+    const fingerprint = await validateWorkspaceInputs(source, undefined, inputs, pnpm);
     const version = await packageManagerVersion(source);
     if (await exists(join(source, "pnpm-lock.yaml"))) {
       const lockfile = join(source, "pnpm-lock.yaml");
-      const documents = parseAllDocuments(await readFile(lockfile, "utf8"));
-      if (documents.map(document => document.delete("pnpmfileChecksum")).some(Boolean)) await writeFile(lockfile, documents.map(String).join(""));
+      if (!pnpm.parsed || await readFile(lockfile, "utf8") !== pnpm.parsed.source) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_INPUTS_CHANGED();
+      if (pnpm.parsed.withoutHook !== undefined) await writeFile(lockfile, pnpm.parsed.withoutHook);
       if (store) env.COREPACK_HOME = join(store, "corepack");
       command = "corepack";
       args = [`pnpm@${version("pnpm", "10.34.6")}`, "install", "--frozen-lockfile", ...pnpmProtectedFlags, ...store ? [`--store-dir=${store}`, "--package-import-method=copy"] : []];
@@ -281,7 +282,7 @@ async function installWorkspace(target: string, signal?: AbortSignal, run?: GitH
       throw error;
     }
     retryable = false;
-    const current = await validateGitHubInstallInputs(target).catch(error => {
+    const current = await validateWorkspaceInputs(target, undefined, undefined, pnpm).catch(error => {
       if (isSystemError(error)) throw error;
       return undefined;
     });

@@ -204,6 +204,7 @@ export interface AgentInvocationRecord {
 }
 
 export interface AgentInvocationListOptions {
+  conversation?: { origin: string, threadId: string }
   agentName?: string
   capabilityId?: string
   cursor?: string
@@ -1833,6 +1834,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       for (let index = indexBefore(before); index >= 0 && candidates.length <= limit; index--) {
         const record = records.get(order[index]!)!
         if ((!agentName || record.agentName === agentName)
+          && (!options.conversation || (record.origin === options.conversation.origin && record.threadId === options.conversation.threadId))
           && (!capabilityId || invocationCapabilityIds(record).includes(capabilityId))
           && (!triggeredBy || (typeof record.annotations?.triggeredBy === "string" && record.annotations.triggeredBy.trim() === triggeredBy))
           && (!statuses || statuses.has(record.status))

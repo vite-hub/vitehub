@@ -349,16 +349,27 @@ export async function testWebhook(name: string, options: { body?: unknown } = {}
 /** How many finished deliveries one wake or one member send deletes at most. */
 export const webhookPruneBatch = 100
 
+const webhookPruneIntervalMs = 60_000
+const prunedAt = new WeakMap<WebhookDeliveryStore, number>()
+
 /**
- * Deletes one batch of finished deliveries that are older than the retention. Each wake of the Queue and each member
- * send runs it, so the table stops growing: every delivery gets at least one wake or send, and each deletes up to
- * `webhookPruneBatch` old rows. A failure is logged and does not stop the delivery.
+ * Deletes one batch of finished deliveries that are older than the retention. After a full batch, the next wake or member send
+ * continues pruning. Otherwise the store waits one minute. A failure is logged and does not stop the delivery.
  */
 export async function pruneWebhookDeliveries(installed: InstalledWebhooks, now = Date.now()): Promise<number> {
   const { sentMs, deadMs } = installed.retention
   if (sentMs === null && deadMs === null) return 0
+  const last = prunedAt.get(installed.store)
+  if (last !== undefined && now >= last && now - last < webhookPruneIntervalMs) return 0
+  prunedAt.set(installed.store, now)
   try {
-    return await installed.store.prune({ sentBefore: sentMs === null ? null : now - sentMs, deadBefore: deadMs === null ? null : now - deadMs, limit: webhookPruneBatch })
+    const count = await installed.store.prune({
+      sentBefore: sentMs === null ? null : now - sentMs,
+      deadBefore: deadMs === null ? null : now - deadMs,
+      limit: webhookPruneBatch,
+    })
+    if (count === webhookPruneBatch && prunedAt.get(installed.store) === now) prunedAt.delete(installed.store)
+    return count
   }
   catch (error) {
     console.error("[vitehub] Webhooks did not delete old deliveries.", error)
@@ -392,8 +403,9 @@ export async function deliverWebhookWake(payload: unknown): Promise<void> {
   const { store } = installed
   const now = Date.now()
   await pruneWebhookDeliveries(installed, now)
-  const takeOver = await store.claimExpired?.(payload.id, payload.revision, now, now - claimLeaseMs)
-  const claim = takeOver ?? await store.claim(payload.id, payload.revision, now, now - claimLeaseMs)
+  const pending = await store.claim(payload.id, payload.revision, now, store.claimExpired ? 0 : now - claimLeaseMs)
+  const takeOver = pending ? undefined : await store.claimExpired?.(payload.id, payload.revision, now, now - claimLeaseMs)
+  const claim = pending ?? takeOver
   if (takeOver) {
     const error = await wake(installed, takeOver, claimLeaseMs + 1)
     if (error) throw error
