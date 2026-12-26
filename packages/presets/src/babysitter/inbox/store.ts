@@ -16,46 +16,12 @@ import { isStatusDeliveryCurrent, statusContentKey, statusProjectionText, status
 
 import type { GitHubPullRequestFilter, GitHubPullRequestFilterContext } from '@vite-hub/agent/channels'
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
-import { maintainerApproval, type HostHead } from '../approval.ts'
-import { parsePullRequest, parseEvidence, parseThread, parseDelivery, type GitHubDelivery, type GitHubEvidence, type GitHubReviewThread, type GitHubPullRequestRecord } from './types.ts'
+import { maintainerApproval } from '../approval.ts'
+import { parsePullRequest, parseEvidence, parseThread, parseDelivery, type Snapshot, type SnapshotPatch, type GitHubDelivery, type GitHubEvidence, type GitHubReviewThread, type GitHubPullRequestRecord } from './types.ts'
 import { abortReason, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestDelivery, type IngestMarks, type PendingIngest } from './ingest.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
 
-export type Snapshot = {
-  repository: string; number: number; pr: GitHubPullRequestRecord | null
-  generation: number; handled: number; dirtyAt: number; nextAt: number; revision?: number
-  status: 'ready' | 'working' | 'waiting' | 'terminal'
-  wait?: PullRequestWait
-  lastRepair?: { head: string; summary: string; session?: string }
-  mergedHead?: string
-  lease: string | null; leaseUntil: number; attempts: number
-  progressBudget?: ProgressBudget
-  /** Review-driven pushes on this PR. Set when `budgets.reviewPushes` is configured. */
-  reviewPushBudget?: ReviewPushBudget
-  /** Model passes in the last 24 hours. Set when `budgets.dailyPasses` is configured. */
-  dailyPassBudget?: DailyPassBudget
-  /** Generation of the last human comment or review. A wait rejected before it stays free. */
-  humanFeedbackGeneration?: number
-  metadataEdits?: Partial<Record<'title' | 'body', { generation: number; externalGeneration: number }>>
-  recoveryHead?: string
-  sourcePushHead?: string
-  sourcePushHeads?: string[]
-  sourcePushOverflow?: boolean
-  prospectivePush?: { token: string; heads: string[] }
-  /** Heads the host pushed whose new commits are all its own, oldest first. An approval carries over along them. */
-  hostHeads?: HostHead[]
-  /** Heads the host asked GitHub to update with the base. The host's own `synchronize` from one adds a `hostHeads` entry. */
-  hostUpdates?: string[]
-  threadReopens?: Record<string, number>
-  /** Authenticated outcome replies, including IDs used by thread-only reads. */
-  ownedReviewCommentIds?: string[]
-  hydrated: boolean; refresh: boolean; feedbackRefresh: boolean
-  comments: Record<string, GitHubEvidence>; reviews: Record<string, GitHubEvidence>
-  reviewComments: Record<string, GitHubEvidence>; checks: Record<string, GitHubEvidence>; statuses: Record<string, GitHubEvidence>
-  ciEvidence?: Record<string, unknown>[]
-  threads: GitHubReviewThread[]; threadsHydrated?: boolean; reasons: string[]; lastResult?: string
-}
-export type SnapshotPatch = Partial<Pick<Snapshot, 'pr' | 'comments' | 'reviews' | 'reviewComments' | 'checks' | 'statuses' | 'threads' | 'hydrated' | 'refresh' | 'feedbackRefresh' | 'threadsHydrated' | 'ciEvidence'>>
+export type { Snapshot, SnapshotPatch } from './types.ts'
 export interface GitHubInboxDeliveryResult { accepted: true; duplicate?: boolean; queued: number[]; updated: number[]; ignored?: boolean; reason?: string }
 export interface GitHubInboxSummary {
   repository: string; number: number; head?: string; generation: number; handled: number; status: Snapshot['status']; reasons: string[]
@@ -1044,9 +1010,12 @@ export class PullRequestInbox {
     const approval = maintainerApproval(snapshot, pr.head.sha, writers)
     return approval.approved && !approval.changesRequested.length
   }
+  private assertSeedRepository(repository: string) {
+    invariant(this.repositories.includes(repository), 'the runtime seeds only repositories that its repository source lists')
+  }
   async seed(repository: string, value: unknown, signal?: AbortSignal): Promise<Snapshot> {
     repository = repository.toLowerCase()
-    invariant(this.repositories.includes(repository), 'the runtime seeds only repositories that its repository source lists')
+    this.assertSeedRepository(repository)
     const pr = normalizePullRequest(value)
     return await this.transaction(async tx => {
       const s = await this.getIn(tx, repository, pr.number) ?? this.empty(repository, pr.number)
@@ -1069,7 +1038,7 @@ export class PullRequestInbox {
     const batchSize = 32
     for (let i = 0; i < values.length; i += batchSize) {
       signal?.throwIfAborted()
-      invariant(this.repositories.includes(repository), 'the runtime seeds only repositories that its repository source lists')
+      this.assertSeedRepository(repository)
       const batch = values.slice(i, i + batchSize)
       try {
         const prs = batch.map(normalizePullRequest)
