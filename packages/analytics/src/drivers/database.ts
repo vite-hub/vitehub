@@ -22,6 +22,8 @@ export interface DatabaseAnalyticsOptions {
   retention?: Duration
 }
 
+const retentionDeleteLimit = 1_000
+
 function isMissingTable(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth++) {
     // provider-message-match: SQLite, D1 and Postgres error codes do not identify which Analytics table is missing.
@@ -124,7 +126,16 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
       const created = await db().insert(salts()).values({ day, salt: crypto.randomUUID() }).onConflictDoNothing().returning({ salt: salts().salt })
       if (created[0]) {
         await db().delete(salts()).where(lt(salts().day, day))
-        await db().delete(events()).where(lt(events().time, Date.parse(day) - retention))
+        const table = events()
+        const cutoff = Date.parse(day) - retention
+        if (postgres()) {
+          await db().delete(table).where(sql`ctid = any(array(select ctid from ${table} where ${lt(table.time, cutoff)} limit ${retentionDeleteLimit}))`)
+        }
+        else {
+          const rowId = sql`rowid`
+          const expired = db().select({ rowId }).from(table).where(lt(table.time, cutoff)).limit(retentionDeleteLimit)
+          await db().delete(table).where(inArray(rowId, expired))
+        }
         return created[0].salt
       }
       const [row] = await db().select({ salt: salts().salt }).from(salts()).where(eq(salts().day, day))
@@ -156,7 +167,8 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
       }))
     }),
     deleteUser: user => guarded(async () => {
-      await db().update(events()).set({ user: null }).where(eq(events().user, user))
+      const table = events()
+      await db().update(table).set({ user: null }).where(and(eq(table.user, user), isNotNull(table.user)))
     }),
   }
 }
