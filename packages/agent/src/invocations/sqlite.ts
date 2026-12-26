@@ -975,9 +975,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     return result
   }
   return {
-    async open() {
-      await initialize()
-    },
+    async open() { await initialize() },
     async claim(id, claimId, leaseMs, options) {
       return write(async () => {
         await initialize()
@@ -1015,21 +1013,15 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
                 sql: `INSERT OR IGNORE INTO ${table} (id, status, agent_name, search, search_version, summary, updated_at, record) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
               },
             ]
-            if (input.status === "completed" || input.status === "failed" || input.status === "cancelled") {
-              statements.push(...pruneStatements(count, retentionNow, ageDue))
-            }
-            statements.push({
-              args: [input.id],
-              sql: `SELECT sequence, record FROM ${table} WHERE id = ? LIMIT 1`,
-            }, observationRowsStatement(input.id))
+            if (input.status === "completed" || input.status === "failed" || input.status === "cancelled") statements.push(...pruneStatements(count, retentionNow, ageDue))
+            statements.push({ args: [input.id], sql: `SELECT sequence, record FROM ${table} WHERE id = ? LIMIT 1` }, observationRowsStatement(input.id))
             const results = await batchWrite(statements)
             if (ageDue) ageRetention.checked(retentionNow)
             const row = results.at(-2)?.rows[0]
             const stored = row ? deserialize(row.record, row.sequence) : undefined
             const record = stored && withObservationRows(stored, results.at(-1)?.rows ?? [])
             if (!record) throw agentDiagnostics.AGENT_R0634({ message: `[vitehub] SQLite Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
-            const created = results[insertIndex]!.rowsAffected > 0
-            return { created, record }
+            return { created: results[insertIndex]!.rowsAffected > 0, record }
           }
           const initialAgeDue = ageRetention.due(retentionNow) || ageRetention.expired(input.status, input.updatedAt, retentionNow)
           let outcome = await runCreate(initialAgeDue)
@@ -1043,11 +1035,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     },
     async getClaimToken(id) {
       const client = await initialize()
-      const result = await client.execute({
-        args: [id],
-        sql: `SELECT claim_token FROM ${table}_claims WHERE id = ?`,
-      })
-      const claimToken = result.rows[0]?.claim_token
+      const claimToken = (await client.execute({ args: [id], sql: `SELECT claim_token FROM ${table}_claims WHERE id = ?` })).rows[0]?.claim_token
       return typeof claimToken === "string" ? claimToken : undefined
     },
     get: read,
@@ -1071,9 +1059,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         },
       })
       const { limit, search } = listOptions
-      const statuses = listOptions.status === undefined
-        ? []
-        : Array.isArray(listOptions.status) ? listOptions.status : [listOptions.status]
+      const statuses = listOptions.status === undefined ? [] : Array.isArray(listOptions.status) ? listOptions.status : [listOptions.status]
       if (Array.isArray(listOptions.status) && listOptions.status.length === 0) return { invocations: [] }
       const before = listOptions.cursor === undefined ? undefined : numberValue(listOptions.cursor)
       const filters: string[] = []
