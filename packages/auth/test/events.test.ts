@@ -184,6 +184,34 @@ describe("auth event SQLite store", () => {
     await failingStore.append(event("h", new Date().toISOString()))
     expect(deleteQueries()).toHaveLength(1)
   })
+  it("shares age cleanup across concurrent appends", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.99)
+    const { db, queries } = database()
+    const store = createDatabaseAuthEventStore({ db })
+    await Promise.all(["a", "b", "c"].map(id => store.append(event(id))))
+    expect(queries.filter(query => query.includes("WHERE time <"))).toHaveLength(1)
+  })
+  it("retries a failed count delete on the next append before resuming sampling", async () => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.99)
+    const { db, queries } = database()
+    let attempts = 0
+    const store = createDatabaseAuthEventStore({
+      db: {
+        all: query => db.all(query),
+        run(query) {
+          const result = db.run(query)
+          if (queries.at(-1)?.includes("OFFSET") && ++attempts === 1) throw new Error("count prune failed")
+          return result
+        },
+      },
+    })
+    random.mockReturnValueOnce(0)
+    await expect(store.append(event("a"))).rejects.toThrow("count prune failed")
+    await store.append(event("b"))
+    expect(attempts).toBe(2)
+    await store.append(event("c"))
+    expect(attempts).toBe(2)
+  })
   it("checks maxRecords on every append when <= 100 and samples at 1 in min(ceil(maxRecords/100), 250) when larger", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-10-21T10:00:00.000Z"))

@@ -201,6 +201,8 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
   const maxRecordsSample = retention
     ? (retention.maxRecords <= 100 ? 1 : Math.min(Math.ceil(retention.maxRecords / 100), Math.floor(maxPruneBatchSize / 2)))
     : 0
+  let agePrune: Promise<void> | undefined
+  let retryCountPrune = false
   let lastAgePrunedAt: number | undefined
 
   async function pruneByAge(now: number): Promise<void> {
@@ -226,10 +228,17 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
     if (retention) {
       const now = Date.now()
       if (lastAgePrunedAt === undefined || now < lastAgePrunedAt || now - lastAgePrunedAt >= agePruneIntervalMs) {
-        await pruneByAge(now)
+        agePrune ??= pruneByAge(now).finally(() => { agePrune = undefined })
+        await agePrune
       }
-      if (maxRecordsSample === 1 || Math.random() * maxRecordsSample < 1) {
-        await pruneByCount()
+      if (retryCountPrune || maxRecordsSample === 1 || Math.random() * maxRecordsSample < 1) {
+        retryCountPrune = false
+        try {
+          await pruneByCount()
+        } catch (error) {
+          retryCountPrune = true
+          throw error
+        }
       }
     }
     return result === "saved" || alreadySaved
