@@ -2,28 +2,103 @@
  * Route support: small helpers that the Agent routes and the route modules share.
  *
  * This module owns:
- * - the HTTP errors of a route and of a bad request body.
+ * - the HTTP errors, JSON error responses, and bad-request responses of a route.
  * - the conversion of a trigger result into a UI message stream.
  * - the bounded serialization of an error for a log line.
  * - the copy of a request with a new body, and the parsed payload and headers of a webhook request.
  * - the resolution of a value, a function, or a `{ resolve }` object against a runtime context.
- * - random tokens and the expiry check of a stored entry.
+ * - Agent invocation naming, invoker run annotations, Channel retention metadata, and random tokens.
  *
  * Callers rely on these invariants:
  * - An error log value has at most 5 levels, 100 objects, 20 properties for each object, 2,048 characters for each
  *   string, and 12,000 string characters in total. A data URL becomes its length, and a cycle becomes `[Circular]`.
  * - A webhook body that is empty or that is not JSON gives an `undefined` payload. It does not throw.
  * - A copied request keeps the URL, method, headers, and standard context of the original request.
+ * - Transcripts are kept only with a durable State or an explicit `transcripts` config. `false` turns them off.
  *
- * This module does not read Agent definitions, Chat State, or the webhook queue, and it does not import `chat`.
+ * This module does not read Chat SDK adapters, Channel history, or the webhook queue, and it has no runtime `chat` import.
  */
 import { isReadableStreamLike, isResponseLike, isRuntimeRecord } from "../internal/runtime-type.ts"
-import { agentHttpError, type AgentHttpError } from "../http-error.ts"
+import { isDurableAgentState } from "../internal/state-lock.ts"
+import { agentHttpError } from "../http-error.ts"
+import { agentInvokerLabel } from "../invoker.ts"
 import { keepStandardContext } from "@vite-hub/channels/server/internal"
-import type { AgentRuntimeContext, MaybeResolvable } from "../types.ts"
+import type { StateAdapter, TranscriptsConfig } from "chat"
+import type { AgentChatMessageTriggerInput } from "../chat-trigger.ts"
+import type { AgentChatOptions, AgentHostIdentity, AgentInput, AgentInvoker, AgentRuntimeContext, MaybeResolvable } from "../types.ts"
+import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
+import type { AgentChannelRetention } from "./channel-history.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 
-export function createRouteError(statusCode: number, message: string): AgentHttpError {
+export function createJsonErrorResponse(status: number, message: string): Response {
+  return Response.json(
+    {
+      error: true,
+      status,
+      statusText: message,
+      message,
+    },
+    { status },
+  )
+}
+
+export function createBadRequest(message: string): Response {
+  return createJsonErrorResponse(400, message)
+}
+
+/** The name that identifies this Agent's Invocations. It matches the name of the Invocation journal. */
+export function routeAgentInvocationName(agent: AgentInput<ViteAgentRouteRuntimeContext>, identity: AgentHostIdentity | undefined): string | undefined {
+  return (isRuntimeRecord(agent) && typeof agent.name === "string" && agent.name) || identity?.name
+}
+
+export function withAgentInvokerRunAnnotation(
+  input: AgentChatMessageTriggerInput,
+  invoker: AgentInvoker,
+): AgentChatMessageTriggerInput {
+  if (!input.run) return input
+  const annotations = { ...input.run.annotations }
+  delete annotations.triggeredBy
+  const triggeredBy = agentInvokerLabel(invoker)
+  return {
+    ...input,
+    run: {
+      ...input.run,
+      annotations: {
+        ...(triggeredBy ? { triggeredBy } : {}),
+        ...annotations,
+      },
+    },
+  }
+}
+
+export function firstString(...values: unknown[]): string | undefined {
+  return values.find((value): value is string => typeof value === "string" && value.length > 0)
+}
+
+/**
+ * The transcripts of a chat Channel. ViteHub keeps every inbound and outbound message in Chat SDK's transcript store
+ * when the State is durable, `false` turns it off, and a config sets the limits. Without a durable State and without a
+ * config, nothing is kept.
+ */
+export function effectiveTranscripts(options: AgentChatOptions | undefined, state: StateAdapter): TranscriptsConfig | undefined {
+  const configured = options?.transcripts
+  if (configured === false) return undefined
+  if (configured) return configured
+  return isDurableAgentState(state) ? {} : undefined
+}
+
+export function channelRetention(chatOptions: AgentChatOptions | undefined, state: StateAdapter): AgentChannelRetention {
+  const configuredHistory = isRuntimeRecord(chatOptions?.threadHistory) ? chatOptions.threadHistory : {}
+  const transcripts = effectiveTranscripts(chatOptions, state) !== undefined
+  return {
+    durable: transcripts && isDurableAgentState(state),
+    maxMessages: typeof configuredHistory.maxMessages === "number" ? configuredHistory.maxMessages : 100,
+    transcripts,
+    ttlMs: typeof configuredHistory.ttlMs === "number" ? configuredHistory.ttlMs : 7 * 24 * 60 * 60 * 1000,
+  }
+}
+
+export function createRouteError(statusCode: number, message: string): Error & { status: number; statusCode: number } {
   return agentHttpError(statusCode, message)
 }
 

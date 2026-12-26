@@ -20,49 +20,18 @@
  * This module does not read a thread from the chat provider, check the caller, or resolve the Chat State. The routes
  * module does that and then uses these parts.
  */
-import { isDurableAgentState } from "../internal/state-lock.ts"
-import type { Adapter, Attachment, Message as ChatSdkMessage, StateAdapter, TranscriptsConfig } from "chat"
+import type { Adapter, Attachment, Message as ChatSdkMessage } from "chat"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { agentInvocationResultText } from "../invocations.ts"
 import { attachmentStringBytes, isAttachmentBlob, isUint8ArrayValue } from "../messages.ts"
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
-import type { AgentChannelHistory, AgentChannelHistoryQuery, AgentChatOptions, AgentHostIdentity, AgentInput } from "../types.ts"
+import type { AgentChannelHistory, AgentChannelHistoryQuery, AgentInput } from "../types.ts"
 import { type ChannelConversationInvocation, type ChannelConversationMessage, type ChannelTranscriptEntry, stripChannelModelHeader } from "../internal/channel-conversation.ts"
 import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { isoDate, objectWithoutUndefined } from "./chat-messages.ts"
+import { channelRetention, createBadRequest, createJsonErrorResponse, effectiveTranscripts, routeAgentInvocationName } from "./route-support.ts"
 
-export function createJsonErrorResponse(status: number, message: string): Response {
-  return Response.json(
-    {
-      error: true,
-      status,
-      statusText: message,
-      message,
-    },
-    { status },
-  )
-}
-
-export function createBadRequest(message: string): Response {
-  return createJsonErrorResponse(400, message)
-}
-
-/**
- * The transcripts of a chat Channel. ViteHub keeps every inbound and outbound message in Chat SDK's transcript store
- * when the State is durable, `false` turns it off, and a config sets the limits. Without a durable State and without a
- * config, nothing is kept.
- */
-export function effectiveTranscripts(options: AgentChatOptions | undefined, state: StateAdapter): TranscriptsConfig | undefined {
-  const configured = options?.transcripts
-  if (configured === false) return undefined
-  if (configured) return configured
-  return isDurableAgentState(state) ? {} : undefined
-}
-
-/** The name that identifies this Agent's Invocations. It matches the name of the Invocation journal. */
-export function routeAgentInvocationName(agent: AgentInput<ViteAgentRouteRuntimeContext>, identity: AgentHostIdentity | undefined): string | undefined {
-  return (isRuntimeRecord(agent) && typeof agent.name === "string" && agent.name) || identity?.name
-}
+export { channelRetention, createBadRequest, createJsonErrorResponse, effectiveTranscripts, routeAgentInvocationName }
 
 export const channelHistoryAttachmentMaxBytes: number = 25 * 1024 * 1024
 export const channelHistoryArchiveMaxBytes: number = 35 * 1024 * 1024
@@ -521,17 +490,6 @@ export interface AgentChannelConversation {
 
 /** The most transcript entries that the reader takes for one person. */
 export const channelTranscriptReadLimit = 500
-
-export function channelRetention(chatOptions: AgentChatOptions | undefined, state: StateAdapter): AgentChannelRetention {
-  const configuredHistory = isRuntimeRecord(chatOptions?.threadHistory) ? chatOptions.threadHistory : {}
-  const transcripts = effectiveTranscripts(chatOptions, state) !== undefined
-  return {
-    durable: transcripts && isDurableAgentState(state),
-    maxMessages: typeof configuredHistory.maxMessages === "number" ? configuredHistory.maxMessages : 100,
-    transcripts,
-    ttlMs: typeof configuredHistory.ttlMs === "number" ? configuredHistory.ttlMs : 7 * 24 * 60 * 60 * 1000,
-  }
-}
 
 type JournalObservations = { observations: readonly { name: string, attributes?: Record<string, unknown> }[] }
 

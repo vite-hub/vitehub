@@ -44,7 +44,6 @@ import type { AgentChannelQueuedDispatch } from "../internal/channel-delivery-ha
 import { activeAgentInvocation, registerActiveAgentInvocation } from "../internal/agent-invocation-control.ts"
 import { createRuntimeContext, resolveRuntimeWaitUntil, routeAgentIdentity, runWithRuntimeCloudflareEnv } from "./route-runtime.ts"
 import type { ViteAgentRouteRuntimeConfig, ViteAgentRouteRuntimeContext, AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
-import { routeAgentInvocationName } from "./channel-history.ts"
 import { detachAgentChannelDelivery, openAgentChannelDelivery, resumeAgentChannelDelivery, withAgentChannelDelivery } from "../internal/channel-delivery.ts"
 import type { AgentChatOptions, AgentInput, AgentRunInput, AgentRunMetadata, AgentWaitUntil, AgentWebhookRegistrationDefinition, MaybeResolvable, ResolvedAgentTriggerDefinition } from "../types.ts"
 import type { Adapter, Lock, StateAdapter } from "chat"
@@ -52,7 +51,7 @@ import type { WebhookQueue, WebhookQueueDelivery, WebhookQueueLease, WebhookQueu
 import type { AgentInvocations } from "../invocations.ts"
 import type { AgentChannelDeliveryTracker } from "../internal/channel-delivery.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { resolveMaybe, parseWebhookPayload, requestHeaders } from "./route-support.ts"
+import { resolveMaybe, parseWebhookPayload, requestHeaders, routeAgentInvocationName } from "./route-support.ts"
 import { channelDeliveryError, recordChannelDeliveryEvidence, settleChannelDeliveryInvocation, handledResponseReason } from "./channel-delivery-evidence.ts"
 import { getAgentChatOptions, findAgentWebhookRegistration, chatRegistrationOrigin } from "./chat-state.ts"
 

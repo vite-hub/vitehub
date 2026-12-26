@@ -30,7 +30,6 @@ import { CHAT_FINISH_EXTENSION_CONTEXT_KEY, resolveChatErrorFallbackText } from 
 import { uiMessagesToAgentMessages } from "../chat-message-input.ts"
 import { deliveryArtifactAttachments } from "../delivery-artifacts.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { agentInvokerLabel } from "../invoker.ts"
 import { createChatMetadataEchoFilter, stripEchoedChatMessageMetadata } from "../internal/chat-message-header.ts"
 import { chatFinishDeliveryRegistrarKey, chatFinishDirectReplyTrace, chatFinishPrimaryReplyTrace } from "../internal/chat-finish-delivery.ts"
 import type { ChatFinishDeliveryCallback, ChatFinishDeliveryCapture, ChatFinishDeliveryRegistrar } from "../internal/chat-finish-delivery.ts"
@@ -38,10 +37,11 @@ import { isChatReplyTargetId } from "../internal/chat-reply.ts"
 import type { ViteAgentRouteRuntimeConfig, ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import { isTextChatMessage } from "./chat-messages.ts"
 import type { AgentChatMessageTriggerInput } from "../chat-trigger.ts"
-import type { AgentChatErrorHookArgs, AgentChatFinishExtension, AgentChatMessage, AgentChatOptions, PublishedAgentDeliveryArtifact, AgentInvocationReference, AgentInvoker, AgentRunInput, AgentRunMetadata, AgentToolStepItem, AgentWaitUntil, AgentWebhookRegistrationDefinition } from "../types.ts"
+import type { AgentChatErrorHookArgs, AgentChatFinishExtension, AgentChatMessage, AgentChatOptions, PublishedAgentDeliveryArtifact, AgentInvocationReference, AgentRunInput, AgentRunMetadata, AgentToolStepItem, AgentWaitUntil, AgentWebhookRegistrationDefinition } from "../types.ts"
 import type { Adapter, AdapterPostableMessage, Attachment, Message as ChatSdkMessage, Thread } from "chat"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { serializeErrorForLog } from "./route-support.ts"
+import { serializeErrorForLog, withAgentInvokerRunAnnotation } from "./route-support.ts"
+export { withAgentInvokerRunAnnotation }
 import { channelDeliveryError } from "./channel-delivery-evidence.ts"
 import { chatRegistrationOrigin } from "./chat-state.ts"
 import { transcriptThreads } from "./chat-transcripts.ts"
@@ -1344,26 +1344,6 @@ export function withChatFinishExtension<CALL_OPTIONS>(input: AgentRunInput<CALL_
     context: {
       ...input.context,
       [CHAT_FINISH_EXTENSION_CONTEXT_KEY]: chat,
-    },
-  }
-}
-
-export function withAgentInvokerRunAnnotation(
-  input: AgentChatMessageTriggerInput,
-  invoker: AgentInvoker,
-): AgentChatMessageTriggerInput {
-  if (!input.run) return input
-  const annotations = { ...input.run.annotations }
-  delete annotations.triggeredBy
-  const triggeredBy = agentInvokerLabel(invoker)
-  return {
-    ...input,
-    run: {
-      ...input.run,
-      annotations: {
-        ...(triggeredBy ? { triggeredBy } : {}),
-        ...annotations,
-      },
     },
   }
 }
