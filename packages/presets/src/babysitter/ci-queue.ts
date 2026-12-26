@@ -14,12 +14,17 @@ export const queuedRunLimit = 20;
 export function createCiQueueLimit(
   readPage: (path: string, signal: AbortSignal) => Promise<unknown>,
   onReadError: (error: unknown, repository: string) => void,
-): (repository: string, pullRequest: number, signal: AbortSignal, hold?: boolean) => Promise<boolean> {
+): (repository: string, pullRequest: number, signal: AbortSignal, hold?: boolean, deadline?: AbortSignal) => Promise<boolean> {
   const queuedRuns = new Map<string, { at: number; count: number | undefined; held: Set<number> }>();
-  return async (repository, pullRequest, signal, hold = false) => {
+  return async (repository, pullRequest, signal, hold = false, deadline) => {
     let queue = queuedRuns.get(repository);
     if (!queue || queue.at < Date.now() - 60_000) {
-      const readSignal = hold ? AbortSignal.any([signal, AbortSignal.timeout(5_000)]) : signal;
+      const readSignal = hold ? AbortSignal.any([signal, deadline ?? AbortSignal.timeout(5_000)]) : signal;
+      if (readSignal.aborted) {
+        signal.throwIfAborted();
+        queuedRuns.set(repository, { at: Date.now(), count: undefined, held: new Set() });
+        return true;
+      }
       const page = await readPage(`repos/${repository}/actions/runs?status=queued&per_page=1`, readSignal).catch((error: unknown) => {
         signal.throwIfAborted();
         onReadError(error, repository);

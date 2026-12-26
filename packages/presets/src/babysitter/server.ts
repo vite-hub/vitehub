@@ -1604,6 +1604,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   /** Retests deferred checks on a fixed base, or wakes a parked PR when its new events need work. */
   async function evaluateWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
     signal.throwIfAborted();
+    let queueDeadline: AbortSignal | undefined;
     for (const snapshot of await pullRequestInbox.waitsToEvaluate(true, true)) {
       step("waits", `${snapshot.repository}#${snapshot.number}`);
       const parentMerged = await stackParentMerged(snapshot, signal);
@@ -1611,7 +1612,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const nextReadKey = `dependency-next:${snapshot.repository}#${snapshot.number}`;
       const probeDue = snapshot.wait?.wake && ((await pullRequestInbox.metaNumber(nextReadKey)) ?? 0) <= Date.now();
       const retryDue = (snapshot.wait?.retryAt ?? Infinity) <= Date.now();
-      const waitsForCi = retryDue && snapshot.wait?.reasonCode === "ci-queue" && !await ciHasRoom(snapshot.repository, snapshot.number, signal, true);
+      const waitsForCi = retryDue && snapshot.wait?.reasonCode === "ci-queue" &&
+        !await ciHasRoom(snapshot.repository, snapshot.number, signal, true, queueDeadline ??= AbortSignal.timeout(5_000));
       if (!parentMerged && !probeDue && snapshot.generation <= snapshot.handled && (!retryDue || waitsForCi)) continue;
       const checkSignal = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
       const checks = await requiredCheckState(snapshot, checkSignal);

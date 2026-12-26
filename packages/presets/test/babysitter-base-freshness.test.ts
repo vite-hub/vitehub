@@ -158,6 +158,19 @@ describe("Babysitter base freshness", () => {
     expect(admitted.filter(Boolean)).toHaveLength(1);
   });
 
+  it("skips further repository reads after the shared queue deadline", async () => {
+    const deadline = new AbortController();
+    const read = vi.fn(async () => {
+      deadline.abort();
+      throw new Error("timeout");
+    });
+    const room = createCiQueueLimit(read, () => {});
+    expect(await room("acme/app", 1, signal, true, deadline.signal)).toBe(true);
+    expect(await room("acme/library", 2, signal, true, deadline.signal)).toBe(true);
+    expect(await room("acme/library", 2, signal)).toBe(true);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it("admits all waits on a failed read but limits an empty queue", async () => {
     const read = vi.fn(async (path: string) => {
       if (path.includes("acme/app/")) throw new Error("HTTP 502");
