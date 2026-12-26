@@ -1,4 +1,4 @@
-import { hasStreamTokenCounts, streamUsageAfterChunk } from "./internal/auxiliary-usage.ts"
+import { streamUsageAfterChunk } from "./internal/auxiliary-usage.ts"
 import { hasNonAssistantContent, hasNonAssistantParts, ownValue } from "./internal/output-content.ts"
 import { hostReadableStream, isResponse } from "./internal/response.ts"
 
@@ -213,7 +213,7 @@ export function toAgentRunResult(value: unknown): AgentRunResult {
   const selectedUsageRecord = selectedValue("usageRecord")
   const usageRecord = isUsageRecord(selectedUsageRecord)
     ? withFallbackUsageMetadata(withFallbackUsageMetadata(selectedUsageRecord, result), normalized)
-    : usageRecordFromUsage(selectedValue("usage") ?? selectedValue("totalUsage"), result, normalized)
+    : usageRecordFromUsage(selectedValue("totalUsage") ?? selectedValue("usage"), result, normalized)
   const artifacts = publishedDeliveryArtifactsFromUnknown(selectedValue("artifacts"))
   const sessionLog = selectedValue("sessionLog")
   return {
@@ -222,7 +222,7 @@ export function toAgentRunResult(value: unknown): AgentRunResult {
     raw,
     ...(typeof sessionLog === "string" ? { sessionLog } : {}),
     text: selectedChannelOutput && typeof explicitText === "string" ? explicitText : textFromResult(result),
-    usage: selectedValue("usage") ?? usageRecord?.usage,
+    usage: selectedValue("totalUsage") ?? selectedValue("usage") ?? usageRecord?.usage,
     usageRecord,
     warnings: selectedValue("warnings"),
   }
@@ -601,7 +601,7 @@ function usageRecordFromStreamChunkOnce(chunk: unknown, fallbackMetadataSource?:
 
 async function usageFromResult(result: unknown, run?: Partial<AgentRunMetadata>): Promise<AgentUsageRecord | undefined> {
   if (!isRuntimeRecord(result)) return
-  return usageRecordFromUsage(await resolveUsageValue(readableRecordValue(result, "usage") ?? readableRecordValue(result, "totalUsage")), result, undefined, run)
+  return usageRecordFromUsage(await resolveUsageValue(readableRecordValue(result, "totalUsage") ?? readableRecordValue(result, "usage")), result, undefined, run)
 }
 
 export function workspaceFallbackFinishEvent(event: unknown, synthesisUsage: unknown, answered = true) {
@@ -668,11 +668,11 @@ export async function resolveAgentUsageRecordDuringStream(value: unknown, run?: 
   if (!isRuntimeRecord(value)) return
   const usageRecord = ownValue(value, "usageRecord")
   if (isUsageRecord(usageRecord)) return withFallbackUsageMetadata(usageRecord, value, run)
-  const usage = usageMetadataValue(value, "usage") ?? usageMetadataValue(value, "totalUsage")
+  const usage = usageMetadataValue(value, "totalUsage") ?? usageMetadataValue(value, "usage")
   if (usage !== undefined) return usageRecordFromUsage(await resolveUsageValue(usage), value, undefined, run)
   const raw = usageMetadataValue(value, "raw")
   if (!isRuntimeRecord(raw)) return
-  const rawUsage = usageMetadataValue(raw, "usage") ?? usageMetadataValue(raw, "totalUsage")
+  const rawUsage = usageMetadataValue(raw, "totalUsage") ?? usageMetadataValue(raw, "usage")
   return usageRecordFromUsage(await resolveUsageValue(rawUsage), raw, undefined, run)
 }
 
@@ -905,7 +905,6 @@ async function* streamChunksToEvents(
   const textPhases = new Map<string, AgentMessagePhase>()
   const messageState: { messageId?: string } = {}
   let usageRecord: AgentUsageRecord | undefined
-  let explicitUsageEvent = false
   let finishEvent: StreamEvent | undefined
   try {
     for await (const chunk of chunks) {
@@ -915,7 +914,7 @@ async function* streamChunksToEvents(
         && (!("role" in chunk) || (chunk.role ?? "assistant") === "assistant")
       if (explicitlyPhasedTextChunk && observation) observation.explicitTextPhaseSeen = true
       const event = toAgentStreamEvent(chunk, toolNames, textPhases, undefined, messageState)
-      if ((!explicitUsageEvent || event?.type === "finish") && event?.type !== "usage") {
+      if (event?.type !== "usage") {
         const reported = usageRecordFromStreamChunk(chunk, usageSource)
         if (reported) {
           usageRecord = streamUsageAfterChunk(chunk, usageRecord, reported)
@@ -929,7 +928,6 @@ async function* streamChunksToEvents(
       if (event.type === "usage") {
         usageRecord = streamUsageAfterChunk(chunk, usageRecord, withFallbackUsageMetadata(event.usageRecord, usageSource))
         onUsage?.(usageRecord)
-        explicitUsageEvent ||= hasStreamTokenCounts(event.usageRecord)
         continue
       }
       if (event.type === "finish") {

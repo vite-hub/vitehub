@@ -1000,7 +1000,7 @@ function createUsageCapture(executionBudget?: ExecutionBudget) {
 
   const capture = (event: unknown) => {
     const record = typeof event === "object" && event !== null ? event as { totalUsage?: unknown, usage?: unknown } : undefined
-    const usage = record?.usage ?? record?.totalUsage
+    const usage = record?.totalUsage ?? record?.usage
     if (usage === undefined) return undefined
     capturedUsage = usage
     metadataSource = event

@@ -7,6 +7,7 @@ import { beforeEach, expect, it, vi } from "vitest"
 
 import { capabilityFinishDeliveryReminderSymbol, capabilityInvocationStartSymbol } from "../src/capability-runtime.ts"
 import { quotas } from "../src/capabilities.ts"
+import { usage } from "../src/capabilities/usage.ts"
 import { combineCallRecords, isAsyncIterable, sumCallUsage } from "../src/agent-output.ts"
 import { isUIMessageStreamResult } from "../src/stream-output.ts"
 import { defineChatCapability } from "../src/chat-trigger.ts"
@@ -369,4 +370,40 @@ it("uses the cumulative finish total after an explicit usage event", async () =>
   for await (const event of stream) events.push(event)
   expect(events).toContainEqual(expect.objectContaining({ type: "finish" }))
   expect(await counts()).toEqual([1, 160])
+})
+
+it("charges cumulative Driver usage instead of the last step", async () => {
+  const run = () => ({ text: "ok", usage: { totalTokens: 5 }, totalUsage: { totalTokens: 160 } })
+  await runAgentWithContext(defineAgent({ capabilities: [quotas(limits)], driver: { run } }), runtime, input)
+  expect(await counts()).toEqual([1, 160])
+})
+
+it("adds steps after an explicit usage snapshot on early close", async () => {
+  async function* chunks() {
+    yield { type: "usage", usageRecord: { usage: { totalTokens: 5 } } }
+    yield { type: "finish-step", usage: { totalTokens: 150 } }
+    yield { type: "text-delta", text: "answer" }
+    yield { type: "finish" }
+  }
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ fullStream: chunks() }) } })
+  const stream = await streamAgentInline(agent, runtime, input)
+  if (!isAsyncIterable(stream)) throw new Error("Expected an Agent stream")
+  for await (const _chunk of stream) break
+  expect(await counts()).toEqual([0, 155])
+})
+
+it("keeps reported steps when an eager extension sees a bare finish", async () => {
+  async function* chunks() {
+    yield { type: "finish-step", usage: { totalTokens: 150 } }
+    yield { type: "finish-step", usage: { totalTokens: 5 } }
+    yield { type: "finish" }
+  }
+  const run = () => ({ fullStream: chunks(), usage: { totalTokens: 5 } })
+  const agent = defineAgent({ capabilities: [quotas(limits), usage({ pricing: false })], driver: { run } })
+  const result = await runAgentWithContext(agent, runtime, input)
+  if (!result || typeof result !== "object" || !("fullStream" in result) || !isAsyncIterable(result.fullStream)) throw new Error("Expected fullStream")
+  const events: unknown[] = []
+  for await (const event of result.fullStream) events.push(event)
+  expect(events).toContainEqual(expect.objectContaining({ type: "finish" }))
+  expect(await counts()).toEqual([1, 155])
 })

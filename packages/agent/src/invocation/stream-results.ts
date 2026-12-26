@@ -348,13 +348,11 @@ export async function resultWithStreamedTextAndUsage(
     const hasSourceUsageRecord = Object.keys(sourceUsageRecordProperties).length > 0
     const sourceUsage = normalizedAgentUsage(sourceUsageRecordProperties.usage)
     let resolvedUsage = normalized.usage
-    if (resolvedUsage === undefined) {
-      try {
-        if (Reflect.has(result, "totalUsage")) resolvedUsage = Reflect.get(result, "totalUsage")
-      }
-      catch {
-        // Ignore provider totalUsage getters that cannot be read during finalization.
-      }
+    try {
+      resolvedUsage = Reflect.get(result, "totalUsage") ?? resolvedUsage
+    }
+    catch {
+      // Ignore provider totalUsage getters that cannot be read during finalization.
     }
     if (resolvedUsage && typeof resolvedUsage === "object") {
       let then: unknown
@@ -385,7 +383,7 @@ export async function resultWithStreamedTextAndUsage(
     if (normalizedUsage) {
       try {
         const metadataSource = Object.create(result)
-        Object.defineProperty(metadataSource, "usage", {
+        Object.defineProperty(metadataSource, "totalUsage", {
           configurable: true,
           enumerable: true,
           value: normalizedUsage,
