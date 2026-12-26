@@ -4,12 +4,61 @@ import { privateHostAnswer } from "@vite-hub/runtime/internal/egress-resolve"
 import type { CDPClient } from "../controllers/cdp.ts"
 
 const localSchemes = new Set(["about:", "blob:", "data:"])
+const DNS_CACHE_TTL_MS = 5_000
+const DNS_CACHE_MAX_ENTRIES = 256
+
+export type HostCheck = (hostname: string) => Promise<string | undefined>
+
+export interface GuardPublicNetworkOptions {
+  checkHost?: HostCheck
+  /** Skip per-request DNS resolution when an in-process egress proxy enforces every connection. */
+  skipHostResolution?: boolean
+}
+
+/**
+ * Per-session bounded short-TTL cache of public DNS answers. Caches only verified public hosts (`undefined` result)
+ * and coalesces concurrent lookups for the same host; private or failed answers are never cached.
+ */
+export function createPublicHostCache(
+  resolveHost: HostCheck = privateHostAnswer,
+  ttlMs = DNS_CACHE_TTL_MS,
+  maxEntries = DNS_CACHE_MAX_ENTRIES,
+): HostCheck {
+  const allowed = new Map<string, number>()
+  const inflight = new Map<string, Promise<string | undefined>>()
+  return (hostname: string) => {
+    const key = hostname.toLowerCase()
+    const expiresAt = allowed.get(key)
+    if (expiresAt !== undefined) {
+      if (expiresAt > Date.now()) return Promise.resolve(undefined)
+      allowed.delete(key)
+    }
+    const existing = inflight.get(key)
+    if (existing) return existing
+    const lookup = Promise.resolve(resolveHost(hostname)).then((reason) => {
+      inflight.delete(key)
+      if (reason === undefined && ttlMs > 0 && maxEntries > 0) {
+        if (allowed.size >= maxEntries) {
+          const oldest = allowed.keys().next().value
+          if (oldest !== undefined) allowed.delete(oldest)
+        }
+        allowed.set(key, Date.now() + ttlMs)
+      }
+      return reason
+    }, (error) => {
+      inflight.delete(key)
+      throw error
+    })
+    inflight.set(key, lookup)
+    return lookup
+  }
+}
 
 /**
  * Why the browser must not load a URL under `network: "public"`, or `undefined` when it may. `about:`, `blob:`, and
  * `data:` URLs stay inside the browser. On Node.js the host name is also resolved, and every answer must be public.
  */
-export async function blockedBrowserUrl(raw: string): Promise<string | undefined> {
+export async function blockedBrowserUrl(raw: string, checkHost: HostCheck = privateHostAnswer): Promise<string | undefined> {
   let url: URL
   try {
     url = new URL(raw)
@@ -18,7 +67,7 @@ export async function blockedBrowserUrl(raw: string): Promise<string | undefined
     return `${raw} is not a valid URL`
   }
   if (localSchemes.has(url.protocol)) return undefined
-  return privateDestination(url) ?? (url.hostname.startsWith("[") ? undefined : await privateHostAnswer(url.hostname))
+  return privateDestination(url) ?? (url.hostname.startsWith("[") ? undefined : await checkHost(url.hostname))
 }
 
 interface PausedRequest {
@@ -34,6 +83,7 @@ interface AttachedTarget {
 const autoAttach = { autoAttach: true, flatten: true, waitForDebuggerOnStart: true }
 const interceptAll = { patterns: [{ urlPattern: "*" }] }
 const serviceWorkerBlocked = "service workers cannot run under `network: \"public\"` with request checks"
+const skipHostCheck: HostCheck = async () => undefined
 
 /**
  * Pause every request of a page, its frames, its workers, and the windows that it opens, and fail the ones that
@@ -48,8 +98,10 @@ export async function guardPublicNetwork(
   page: { sessionId: string, targetId: string },
   onBlocked: (url: string, reason: string) => void,
   onUnsupportedTarget: (targetType: string) => void,
+  options?: GuardPublicNetworkOptions,
 ): Promise<void> {
   const { sessionId } = page
+  const checkHost = options?.skipHostResolution ? skipHostCheck : (options?.checkHost ?? createPublicHostCache())
   const guarded = new Set([sessionId])
   const targets = new Set([page.targetId])
   const serviceWorkers = new Set<string>()
@@ -62,8 +114,10 @@ export async function guardPublicNetwork(
       return
     }
     void (async () => {
-      await client.send("Fetch.enable", interceptAll, session)
-      await client.send("Target.setAutoAttach", autoAttach, session)
+      await Promise.all([
+        client.send("Fetch.enable", interceptAll, session),
+        client.send("Target.setAutoAttach", autoAttach, session),
+      ])
       await client.send("Runtime.runIfWaitingForDebugger", {}, session)
     })().catch(() => {
       if (guarded.has(session)) onUnsupportedTarget(type)
@@ -75,7 +129,7 @@ export async function guardPublicNetwork(
     const { request, requestId } = params as PausedRequest
     if (!requestId) return
     const url = request?.url ?? ""
-    const check = serviceWorkers.has(eventSessionId) ? Promise.resolve(serviceWorkerBlocked) : blockedBrowserUrl(url)
+    const check = serviceWorkers.has(eventSessionId) ? Promise.resolve(serviceWorkerBlocked) : blockedBrowserUrl(url, checkHost)
     void check.then((reason) => {
       if (!reason) return client.send("Fetch.continueRequest", { requestId }, eventSessionId)
       onBlocked(url, reason)
@@ -105,7 +159,9 @@ export async function guardPublicNetwork(
       serviceWorkers.delete(child)
     }
   })
-  await client.send("Fetch.enable", interceptAll, sessionId)
-  await client.send("Target.setAutoAttach", autoAttach, sessionId)
-  await client.send("Target.setAutoAttach", { ...autoAttach, filter: [{ type: "page" }] })
+  await Promise.all([
+    client.send("Fetch.enable", interceptAll, sessionId),
+    client.send("Target.setAutoAttach", autoAttach, sessionId),
+    client.send("Target.setAutoAttach", { ...autoAttach, filter: [{ type: "page" }] }),
+  ])
 }
