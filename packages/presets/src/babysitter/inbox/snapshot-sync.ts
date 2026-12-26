@@ -343,9 +343,9 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
         if (retryableQueryError) recordSoloFailure(cycle, read, error)
       }
     })
-    if (pending.length === 1 && !pending[0]!.failure) {
+    if (!next.length && pending.length === 1 && !pending[0]!.failure) {
       cycle.failedAlone = 0
-      if (!next.length) cycle.solo.delete(pending[0]!.repository)
+      cycle.solo.delete(pending[0]!.repository)
     }
     pending = next
   }
@@ -386,11 +386,12 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
     }
     return Array.from({ length: Math.ceil(shared.length / detectBatchSize) }, (_, index) => shared.slice(index * detectBatchSize, (index + 1) * detectBatchSize))
   })
+  const retries: OpenRead[][] = []
   for (const repository of solo) {
     const read = individual.get(repository)
-    if (read) batches.push([read])
+    if (read) retries.push([read])
   }
-  await runBounded(batches, detectConcurrency, async batch => {
+  const processBatch = async (batch: OpenRead[]) => {
     await readOpenPullRequests(batch, graphql, Boolean(inbox.issuePriorityOwner), cycle, signal)
     for (const { repository, open, failure } of batch) {
     try {
@@ -434,7 +435,9 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
       onError?.(repository, error)
     }
     }
-  }, signal)
+  }
+  await runBounded(batches, detectConcurrency, processBatch, signal)
+  await runBounded(retries, detectConcurrency, processBatch, signal)
 
   } finally {
     if (changeDetectionInFlight.get(inbox) === run) changeDetectionInFlight.delete(inbox)
