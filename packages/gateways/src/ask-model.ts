@@ -27,7 +27,7 @@ interface ModelReply {
 
 async function loadAi(caller = "askWithModel()") {
   try {
-    return await import("./ask-sdk.ts")
+    return await import("ai")
   }
   catch (error) {
     throw gatewayDiagnostics.GATEWAYS_R0011({
