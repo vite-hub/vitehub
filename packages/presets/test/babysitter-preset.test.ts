@@ -3062,7 +3062,7 @@ describe("Babysitter preset runtime", () => {
     let queued = 20;
     f.command.mockImplementation(async (args, request) => {
       if (cause === "overlap" && args.includes("repos/acme/app/pulls/12/files?per_page=100")) return { stdout: JSON.stringify({ filename: "source.ts" }), stderr: "" };
-      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) return { stdout: JSON.stringify({ total_count: queued, workflow_runs: [] }), stderr: "" };
+      if (args.some(arg => arg.startsWith("repos/acme/app/actions/runs?status=queued&per_page=1"))) return { stdout: JSON.stringify({ total_count: queued, workflow_runs: [] }), stderr: "" };
       return await command(args, request);
     });
     const updates = () => f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"));
@@ -3079,12 +3079,33 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   }, 30_000);
 
+  it("counts only queued runs from the last 24 hours, so runs GitHub never started do not close the gate", async () => {
+    const f = await fixture(false, false, { merge: "direct", mergeableState: "behind" });
+    const command = f.command.getMockImplementation()!;
+    const staleRuns = 18;
+    const paths: string[] = [];
+    f.command.mockImplementation(async (args, request) => {
+      const path = args.find(arg => arg.startsWith("repos/acme/app/actions/runs?status=queued&per_page=1"));
+      if (!path) return await command(args, request);
+      paths.push(path);
+      const since = /created=%3E%3D(.+)$/.exec(path)?.[1];
+      return { stdout: JSON.stringify({ total_count: 3 + (since ? 0 : staleRuns), workflow_runs: [] }), stderr: "" };
+    });
+    try {
+      await f.reconcile();
+      expect(paths).toHaveLength(1);
+      expect(decodeURIComponent(paths[0]!.split("created=")[1]!)).toMatch(/^>=\d{4}-\d{2}-\d{2}T\d{2}:00:00Z$/);
+      expect(f.command.mock.calls.filter(([args]) => args.includes("repos/acme/app/pulls/12/update-branch"))).toHaveLength(1);
+      expect(f.events).not.toHaveBeenCalledWith("babysitter.branch.update_deferred", expect.anything());
+    } finally { await f.runtime.inbox.close(); }
+  }, 30_000);
+
   it("keeps PRs that wait for a shorter GitHub Actions queue parked, and wakes only the ones that fit", async () => {
     const f = await fixture(false, false, { merge: "direct", mergeableState: "behind", concurrency: 3 });
     const command = f.command.getMockImplementation()!;
     let queued: number | Error = 20;
     f.command.mockImplementation(async (args, request) => {
-      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) {
+      if (args.some(arg => arg.startsWith("repos/acme/app/actions/runs?status=queued&per_page=1"))) {
         if (queued instanceof Error) throw queued;
         return { stdout: JSON.stringify({ total_count: queued, workflow_runs: [] }), stderr: "" };
       }
@@ -3104,7 +3125,7 @@ describe("Babysitter preset runtime", () => {
       const requests = f.command.mock.calls.length;
       for (let tick = 0; tick < 3; tick++) await f.reconcile();
       const calls = f.command.mock.calls.slice(requests).filter(([args]) => !args.some(arg => arg.includes("BabysitterOpenPullRequests")));
-      expect(calls.map(([args]) => args.at(-1))).toEqual(["repos/acme/app/actions/runs?status=queued&per_page=1"]);
+      expect(calls.map(([args]) => args.at(-1)?.split("&created=")[0])).toEqual(["repos/acme/app/actions/runs?status=queued&per_page=1"]);
       expect(count("babysitter.owner.started")).toBe(3);
 
       await f.runtime.inbox.ingest("comment-while-full", "issue_comment", {
@@ -3133,7 +3154,7 @@ describe("Babysitter preset runtime", () => {
     inheritFailure(f, failedLog([" FAIL  test/a.test.ts > adds"]));
     const command = f.command.getMockImplementation()!;
     f.command.mockImplementation(async (args, request) => {
-      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) return { stdout: JSON.stringify({ total_count: 20 }), stderr: "" };
+      if (args.some(arg => arg.startsWith("repos/acme/app/actions/runs?status=queued&per_page=1"))) return { stdout: JSON.stringify({ total_count: 20 }), stderr: "" };
       return command(args, request);
     });
     let time = Date.now();
@@ -3159,7 +3180,7 @@ describe("Babysitter preset runtime", () => {
     const command = f.command.getMockImplementation()!;
     let reads = 0;
     f.command.mockImplementation(async (args, request) => {
-      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) { reads++; return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" }; }
+      if (args.some(arg => arg.startsWith("repos/acme/app/actions/runs?status=queued&per_page=1"))) { reads++; return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" }; }
       return await command(args, request);
     });
     const started = () => f.events.mock.calls.filter(([event]) => event === "babysitter.owner.started").length;
@@ -3187,7 +3208,7 @@ describe("Babysitter preset runtime", () => {
     const f = await fixture(false, false, { merge: "direct", mergeableState: "behind" });
     const command = f.command.getMockImplementation()!;
     f.command.mockImplementation(async (args, request) => {
-      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" };
+      if (args.some(arg => arg.startsWith("repos/acme/app/actions/runs?status=queued&per_page=1"))) return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" };
       return await command(args, request);
     });
     const started = () => f.events.mock.calls.filter(([event]) => event === "babysitter.owner.started").length;
@@ -3215,7 +3236,7 @@ describe("Babysitter preset runtime", () => {
     const f = await fixture(false, false, { merge: "direct", mergeableState: "behind", parents });
     const command = f.command.getMockImplementation()!;
     f.command.mockImplementation(async (args, request) => {
-      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" };
+      if (args.some(arg => arg.startsWith("repos/acme/app/actions/runs?status=queued&per_page=1"))) return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" };
       if (args.includes("repos/acme/app/pulls/7")) return { stdout: JSON.stringify({ number: 7, state: "closed", merged_at: "2026-11-13T00:00:00Z" }), stderr: "" };
       return await command(args, request);
     });
@@ -3247,7 +3268,7 @@ describe("Babysitter preset runtime", () => {
     let hang = false;
     let hangingReads = 0;
     f.command.mockImplementation(async (args, request) => {
-      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) {
+      if (args.some(arg => arg.startsWith("repos/acme/app/actions/runs?status=queued&per_page=1"))) {
         if (hang) { hangingReads++; await new Promise((_resolve, reject) => request?.signal?.addEventListener("abort", () => reject(request.signal!.reason))); }
         return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" };
       }
