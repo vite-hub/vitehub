@@ -380,3 +380,29 @@ test('mixed snapshot evidence has the same state and queued deliveries as serial
  }
  assert.deepEqual(await reconcile(false), await reconcile(true))
 })
+
+test('a transient snapshot read failure retries the batch without losing comments', async t => {
+ const base = createNodeSqliteInboxStorage(':memory:')
+ let failRead = false
+ const inbox = new PullRequestInbox({ repositories: [repo], storage: {
+  ...base, transaction: run => base.transaction(tx => run({
+   execute: async (sql, args) => {
+    if (failRead && sql.startsWith('SELECT value, summary FROM')) {
+     failRead = false
+     throw new Error('snapshot read failed')
+    }
+    return tx.execute(sql, args)
+   },
+  })),
+ } })
+ t.onTestFinished(() => inbox.close())
+ await inbox.seed(repo, pr)
+ failRead = true
+ await inbox.replaySnapshot([1, 2].map(id => ({
+  id: String(id), event: 'issue_comment',
+  payload: { repository: { full_name: repo }, action: 'edited', issue: { number: 7, pull_request: {} },
+   comment: { id, user: { login: 'human' }, body: 'Please fix' } },
+ })))
+ assert.equal(failRead, false)
+ assert.deepEqual(Object.keys((await inbox.get(repo, 7))!.comments), ['1', '2'])
+})

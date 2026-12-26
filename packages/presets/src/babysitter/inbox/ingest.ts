@@ -13,7 +13,7 @@ import { isBabysitterCheckRun } from '../check-run.ts'
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
 import { checksStillRunning } from '../wait.ts'
 import type { ProgressGrant } from './budgets.ts'
-import type { PullRequestInboxExecutor } from './storage.ts'
+import type { PullRequestInboxExecutor, PullRequestInboxRow } from './storage.ts'
 import type { GitHubInboxDeliveryResult, Snapshot } from './store.ts'
 import type { GitHubDelivery, GitHubEvidence, GitHubPullRequestRecord } from './types.ts'
 
@@ -51,7 +51,8 @@ export interface IngestBatchContext {
   isFeedback(comment: GitHubEvidence | undefined): boolean
   isOutcomeComment(comment: GitHubEvidence | undefined): boolean
   cleanReviewComments(snapshot: Snapshot): void
-  getIn(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<Snapshot | undefined>
+  readSnapshotRow(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<PullRequestInboxRow | undefined>
+  decodeSnapshot(row: PullRequestInboxRow): Snapshot
   put(tx: PullRequestInboxExecutor, snapshot: Snapshot): Promise<void>
   empty(repository: string, number: number): Snapshot
   filterContext(repository: string, pr: GitHubPullRequestRecord | null): ReturnType<typeof import('./store.ts').pullRequestFilterContext>
@@ -98,13 +99,6 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
   const pendingMarks: IngestMarks[] = []
   const matchesPendingHead = (s: Snapshot, sha: string, now: number) =>
     s.wait?.headSha === sha || Boolean(s.lease && s.leaseUntil > now && (s.sourcePushHeads?.includes(sha) || s.prospectivePush?.token === s.lease && s.prospectivePush.heads.includes(sha)))
-  const loadSnapshot = async (repository: string, number: number): Promise<Snapshot | undefined> => {
-    const key = snapshotKey(repository, number)
-    if (snapshots.has(key)) return snapshots.get(key)
-    const existing = await context.getIn(tx, repository, number)
-    snapshots.set(key, existing)
-    return existing
-  }
   const lookupHead = async (repository: string, sha: string): Promise<number[]> => {
     const cacheKey = `${repository}\0${sha}`
     let rows = headMatches.get(cacheKey)
@@ -211,13 +205,16 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
     for (const number of numbers) {
       const key = snapshotKey(repository, number)
       if (invalidKeys.has(key)) continue
-      let existing: Snapshot | undefined
-      try { existing = await loadSnapshot(repository, number) }
-      catch (error) {
-        invalidKeys.add(key)
-        context.reportInvalidRow(repository, number, error)
-        continue
+      if (!snapshots.has(key)) {
+        const row = await context.readSnapshotRow(tx, repository, number)
+        try { snapshots.set(key, row && context.decodeSnapshot(row)) }
+        catch (error) {
+          invalidKeys.add(key)
+          context.reportInvalidRow(repository, number, error)
+          continue
+        }
       }
+      const existing = snapshots.get(key)
       const s = existing ?? context.empty(repository, number)
       if (!existing && !matchesBabysitterPullRequestFilter({ ...context.filterContext(repository, payload.pull_request ?? null), actor: payload.sender?.login ?? payload.comment?.user?.login, action: payload.action }, { actor: context.filter?.actor, action: context.filter?.action }, 'event')) continue
       const pushRefMatch = event === 'push' && (payload.ref === `refs/heads/${s.pr?.base?.ref}` || payload.ref === `refs/heads/${s.pr?.head?.ref}`)

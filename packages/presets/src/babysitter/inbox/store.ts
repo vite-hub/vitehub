@@ -409,8 +409,14 @@ export class PullRequestInbox {
     return snapshot
   }
   private async getIn(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<Snapshot | undefined> {
+    const row = await this.readSnapshotRow(tx, repository, number)
+    return row && this.decodeSnapshot(row)
+  }
+  private async readSnapshotRow(tx: PullRequestInboxExecutor, repository: string, number: number) {
     const [row] = await tx.execute(`SELECT value, summary FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
-    if (!row) return undefined
+    return row
+  }
+  private decodeSnapshot(row: PullRequestInboxRow): Snapshot {
     const value = stringValue(row.value)
     const snapshot = this.cleanSnapshot(parseSnapshot(JSON.parse(value)))
     this.stored.set(snapshot, { value, summary: stringValue(row.summary) })
@@ -1132,7 +1138,8 @@ export class PullRequestInbox {
         isFeedback,
         isOutcomeComment: comment => this.isOutcomeComment(comment),
         cleanReviewComments: snapshot => this.cleanReviewComments(snapshot),
-        getIn: (executor, repository, number) => this.getIn(executor, repository, number),
+        readSnapshotRow: (executor, repository, number) => this.readSnapshotRow(executor, repository, number),
+        decodeSnapshot: row => this.decodeSnapshot(row),
         put: (executor, snapshot) => this.put(executor, snapshot),
         empty: (repository, number) => this.empty(repository, number),
         filterContext: pullRequestFilterContext,
