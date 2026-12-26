@@ -209,6 +209,28 @@ describe("postgres queue LISTEN idle backoff", () => {
     }
   })
 
+  it("keeps a delayed queue's deadline when another claim fails during startup", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const pool = new TrackedPool({ pglite })
+    const run = vi.fn(async () => {})
+    const { engine } = createEngine({ later: { run }, other: { run: async () => {} } }, pool)
+    await engine.enqueue("other", [{ id: "now", payload: {} }])
+    await engine.enqueue("later", [{ delaySeconds: 0.3, id: "later", payload: {} }])
+    const query = pool.query.bind(pool)
+    let failed = false
+    vi.spyOn(pool, "query").mockImplementation(async (text, params) => {
+      if (!failed && text.includes("next_jobs") && params?.[0] === "other") {
+        failed = true
+        throw new Error("Claim failed")
+      }
+      return await query(text, params)
+    })
+
+    await engine.start()
+    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1), { timeout: 1500 })
+    expect(failed).toBe(true)
+  })
+
   it("shortens the idle timer when a notification claim fails", async () => {
     const pool = new TrackedPool({ pglite })
     const { engine } = createEngine({ jobs: { run: async () => {} } }, pool)

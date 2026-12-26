@@ -367,6 +367,12 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     const backoffActive = useListenBackoff && listenLive
     let wait = backoffActive ? idlePollIntervalMs : pollIntervalMs
     let shortenTo: number | undefined
+    let deadline = Infinity
+    const recordWake = (ms: number | undefined, requestedAt: number) => {
+      if (ms === undefined) return
+      const startAt = ms > 0 ? requestedAt : performance.now()
+      deadline = Math.min(deadline, startAt + backoffWait(ms))
+    }
     try {
       if (closed) return
       await options.refreshConnection?.()
@@ -386,12 +392,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         candidates.push({ free, queue })
       }
       let toClaim = candidates
-      let nextWakeMs: number | undefined
-      const recordWake = (ms: number | undefined) => {
-        if (ms === undefined) return
-        nextWakeMs = nextWakeMs === undefined ? ms : Math.min(nextWakeMs, ms)
-      }
       if (all && backoffActive && candidates.length > 0) {
+        const requestedAt = performance.now()
         const probes = await probeQueues(candidates.map(entry => entry.queue))
         if (probes !== undefined) {
           const byQueue = new Map(probes.map(probe => [probe.queue, probe]))
@@ -399,7 +401,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
           for (const candidate of candidates) {
             const probe = byQueue.get(candidate.queue)
             if (!probe || probe.due) toClaim.push(candidate)
-            else recordWake(probe.waitMs)
+            else recordWake(probe.waitMs, requestedAt)
           }
         }
       }
@@ -412,14 +414,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         for (const row of claimed) start(row, claimedAt)
       }
       if (useListenBackoff && listenLive && queuesWithCapacity.length > 0) {
-        recordWake(await nextWakeDelay(queuesWithCapacity))
+        const requestedAt = performance.now()
+        recordWake(await nextWakeDelay(queuesWithCapacity), requestedAt)
       }
-      if (useListenBackoff && listenLive) {
-        const computed = backoffWait(nextWakeMs)
-        if (all) wait = computed
-        else if (nextWakeMs !== undefined) shortenTo = computed
-      }
-      else {
+      if (!useListenBackoff || !listenLive) {
         wait = pollIntervalMs
       }
     }
@@ -432,6 +430,11 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       queueMicrotask(() => {
         pumping = undefined
         if (closed) return
+        if (Number.isFinite(deadline)) {
+          const remaining = Math.max(0, deadline - performance.now())
+          wait = Math.min(wait, remaining)
+          shortenTo = Math.min(shortenTo ?? Infinity, remaining)
+        }
         if (all || !timer) arm(wait)
         else if (shortenTo !== undefined) armSooner(shortenTo)
         if (pendingAll || pendingQueues.size) pumping = pump()
