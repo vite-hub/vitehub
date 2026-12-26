@@ -82,9 +82,15 @@ describe("Gmail message body", () => {
     expect(atob.mock.calls.map(([data]) => data.length)).toEqual([65_536])
   })
 
-  it.each([1, 2, 3, 76])("reads a long body whose base64 has a line break every %i characters", async (width) => {
+  it.each([
+    [1, "\r\n"],
+    [2, "\r\n"],
+    [3, "\r\n"],
+    [76, "\r\n"],
+    [20_000, "\n"],
+  ])("reads a long body whose base64 has a line break every %i characters", async (width, newline) => {
     const content = "Line of text\r\n".repeat(20_000)
-    const data = Buffer.from(content).toString("base64").replace(new RegExp(`.{${width}}`, "g"), "$&\r\n")
+    const data = Buffer.from(content).toString("base64").replace(new RegExp(`.{${width}}`, "g"), `$&${newline}`)
     const client = async () => ({ id: "m1", threadId: "thread-1", payload: { mimeType: "text/plain", body: { data } } })
     expect((await getGmailMessage(client, "m1", 20))?.body).toBe("Line of text\nLine of")
   })
