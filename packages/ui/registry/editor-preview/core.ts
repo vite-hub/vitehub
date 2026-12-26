@@ -140,6 +140,7 @@ export interface EditorPreviewCore {
 export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore {
   let originPath: string | undefined;
   let origin: "editor" | "preview" | undefined;
+  let lastEdit: EditorPreviewEdit | undefined;
   let editTarget: HTMLElement | undefined;
   let editPath: string | undefined;
   let leaving: ReturnType<typeof setTimeout> | undefined;
@@ -210,7 +211,10 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
 
   function placeEdit() {
     const pane = host.previewPane();
-    host.setEdit(editTarget?.isConnected && pane ? { path: editPath, ...place(pane, editTarget) } : undefined);
+    const next = editTarget?.isConnected && pane ? { path: editPath, ...place(pane, editTarget) } : undefined;
+    if (lastEdit?.path === next?.path && lastEdit?.top === next?.top && lastEdit?.left === next?.left) return;
+    lastEdit = next;
+    host.setEdit(next);
   }
 
   function pathOf(element: HTMLElement) {
@@ -311,8 +315,8 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       if (path !== editPath) {
         if (origin === "preview" && host.hoveredPath() === editPath) hover(path, "preview");
         editPath = path;
-        placeEdit();
       }
+      placeEdit();
     }
     applyMarks();
   }
@@ -361,7 +365,9 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
 
   function connectEditor(editor: Editor) {
     const onTransaction = ({ transaction }: EditorEvents["transaction"]) => {
-      if (transaction.before !== editor.state.doc && editTarget?.hasAttribute("data-source-text")) refresh();
+      if (transaction.before === editor.state.doc) return;
+      if (editTarget?.hasAttribute("data-source-text")) refresh();
+      else if (host.activePath() || host.hoveredPath()) applyMarks();
     };
     const layout = new ResizeObserver(placeReveal);
     layout.observe(editor.view.dom);
