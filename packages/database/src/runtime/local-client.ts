@@ -31,6 +31,23 @@ async function useWriteAheadLog(client: Client, file: string): Promise<boolean> 
   return false
 }
 
+const walClients = new Set<Client>()
+
+/** Moves the commits in the `-wal` file into the database file, so that a copy of it after a clean stop is complete. */
+async function checkpointWalClients(): Promise<void> {
+  for (const client of walClients) {
+    if (!client.closed) await client.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+  }
+}
+
+async function checkpointOnShutdown(client: Client): Promise<void> {
+  for (const other of walClients) if (other.closed) walClients.delete(other)
+  walClients.add(client)
+  const { onShutdownRelease, shutdownState } = await import("@vite-hub/runtime/internal/shutdown")
+  const registered = [...shutdownState().releases].some(entry => entry.release === checkpointWalClients)
+  if (!registered) onShutdownRelease("database.sqlite", checkpointWalClients)
+}
+
 /**
  * The libSQL client for a local SQLite database. It loads `@libsql/client` on the first query, so an app that reaches
  * its database through a D1 binding never loads libSQL. A StackBlitz WebContainer cannot load native libSQL or
@@ -41,7 +58,7 @@ async function useWriteAheadLog(client: Client, file: string): Promise<boolean> 
  * WAL mode when it opens, and each write sets `synchronous = NORMAL` on the connection it runs on, because libSQL opens
  * several connections and that setting is per connection. A commit then waits for no disk flush: a process crash loses
  * nothing, and a power loss can lose the last commits but cannot corrupt the file. When the file cannot switch to WAL,
- * it keeps its journal mode and its full flush.
+ * it keeps its journal mode and its full flush. A server that stops cleanly empties the `-wal` file before it exits.
  */
 export function createLocalSqliteClient(config: Config): Client {
   const protocol = libsqlProtocol(config.url)
@@ -61,6 +78,7 @@ export function createLocalSqliteClient(config: Config): Client {
     const file = resolveLocalSqlitePath(config.url)
     const wal = !config.syncUrl && file !== ":memory:" && await useWriteAheadLog(sqlite, file)
     if (!wal) return withSqliteWriteQueue(sqlite, config.url)
+    await checkpointOnShutdown(sqlite)
     return withSqliteWriteQueue(sqlite, config.url, async () => {
       const { rows } = await sqlite.execute("PRAGMA journal_mode")
       await sqlite.execute(rows[0]?.[0] === "wal" ? "PRAGMA synchronous = NORMAL" : "PRAGMA synchronous = FULL")

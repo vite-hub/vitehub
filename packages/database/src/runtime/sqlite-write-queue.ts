@@ -211,8 +211,8 @@ export function withSqliteWriteQueue(client: Client, url: string, beforeWrite?: 
 
   async function startWrite<T>(run: () => Promise<T>): Promise<T> {
     if (!beforeWrite) return run()
-    const ready = Promise.withResolvers<void>()
-    preparing = ready.promise
+    let ready!: () => void
+    preparing = new Promise<void>((resolve) => { ready = resolve })
     try {
       if (readsInFlight.size) await Promise.allSettled(readsInFlight)
       await beforeWrite()
@@ -220,7 +220,7 @@ export function withSqliteWriteQueue(client: Client, url: string, beforeWrite?: 
     }
     finally {
       preparing = undefined
-      ready.resolve()
+      ready()
     }
   }
 

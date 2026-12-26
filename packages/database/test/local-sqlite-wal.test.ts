@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
+import { copyFile, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
+import { shutdownState } from "@vite-hub/runtime/internal/shutdown"
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 
 import { createLocalSqliteClient } from "../src/runtime/local-client.ts"
@@ -113,6 +114,24 @@ describe("local SQLite journal mode", () => {
     expect(await pragma(transaction, "synchronous")).toBe(2)
     await transaction.rollback()
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not switch"))
+  })
+
+  it("leaves every commit in the database file when the server stops, so a copy of that file is complete", async () => {
+    const files = [await tempFile(), await tempFile()]
+    for (const file of files) {
+      const client = open({ url: `file:${file}` })
+      await client.execute("create table visits (id integer primary key)")
+      await client.execute("insert into visits default values")
+    }
+    const releases = [...shutdownState().releases].filter(entry => entry.name === "database.sqlite")
+    expect(releases).toHaveLength(1)
+    await releases[0]!.release()
+
+    for (const file of files) {
+      await copyFile(file, `${file}.copy`)
+      const copy = open({ url: `file:${file}.copy` })
+      expect((await copy.execute("select count(*) from visits")).rows[0]![0]).toBe(1)
+    }
   })
 
   it("leaves an in-memory database alone", async () => {
