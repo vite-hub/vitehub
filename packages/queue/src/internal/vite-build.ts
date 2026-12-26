@@ -286,7 +286,6 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
   const cloudflare = cloudflareQueues && cloudflareRuntime
   const cloudflareGlobals = cloudflareRuntime && !development
   const cloudflareIdempotency = queueConfig !== false && queueConfig.driver === "cloudflare" && queueConfig.defaultDatabase
-  const databaseImports = [...(outbox ? ["useOutbox"] : []), ...(cloudflareIdempotency ? ["withIdempotency"] : [])]
   const clientSpec = driver ? runtimeClientSpecs.get(driver) : undefined
   return [
     "import { definePlugin } from 'nitro'",
@@ -295,7 +294,6 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     ...(cloudflareGlobals ? ["import * as vitehubCloudflareWorkers from 'cloudflare:workers'"] : []),
     ...(cloudflare ? [`import { createQueueCloudflareWorker } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/cloudflare-vite")))}`] : []),
     ...(clientSpec ? [`import { ${clientSpec.imports} } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule(clientSpec.module)))}`] : []),
-    ...(databaseImports.length > 0 ? [`import { ${databaseImports.join(", ")} } from ${JSON.stringify(idempotencyImport)}`] : []),
     `import { setQueueRuntimeConfig, setQueueRuntimeEventDefaults, ${cloudflareIdempotency ? "setQueueRuntimeIdempotency, " : ""}${outbox ? "setQueueRuntimeOutbox, " : ""}setQueueRuntimeRegistry } from ${JSON.stringify(createImportPath(pluginFile, resolveRuntimeModule("internal/runtime/state")))}`,
     `import queueRegistry from ${JSON.stringify(createImportPath(pluginFile, registryFile))}`,
     "",
@@ -309,8 +307,8 @@ function renderNitroPlugin(pluginFile: string, registryFile: string, queueConfig
     `export default definePlugin((${cloudflare || localRuntime || postgresRuntime ? "nitro" : ""}) => {`,
     `  setQueueRuntimeConfig(queueConfig${clientSpec ? `, ${clientSpec.factory}` : ""})`,
     "  setQueueRuntimeRegistry(queueRegistry)",
-    ...(cloudflareIdempotency ? ['  setQueueRuntimeIdempotency((key, send, options) => withIdempotency(key, send, { ttl: options?.ttl ?? "1d" }))'] : []),
-    ...(outbox ? ["  setQueueRuntimeOutbox(() => useOutbox())"] : []),
+    ...(cloudflareIdempotency ? [`  setQueueRuntimeIdempotency(async (key, send, options) => (await import(${JSON.stringify(idempotencyImport)})).withIdempotency(key, send, { ttl: options?.ttl ?? "1d" }))`] : []),
+    ...(outbox ? [`  setQueueRuntimeOutbox(() => import(${JSON.stringify(idempotencyImport)}).then(module => module.useOutbox()))`] : []),
     ...(cloudflareGlobals ? ["  setQueueRuntimeEventDefaults({ env: vitehubEnv, waitUntil: vitehubWaitUntil })"] : []),
     ...(cloudflare ? ["  nitro.hooks.hook('cloudflare:queue', ({ batch, context, env }) => queueWorker.queue(batch, env, context))"] : []),
     ...(localRuntime ? ["  startLocalQueue(queueConfig)", "  nitro.hooks.hook('close', closeLocalQueues)"] : []),
@@ -333,13 +331,29 @@ function renderNitroMiddleware(middlewareFile: string, queueConfig: NormalizedQu
     "import { defineMiddleware } from 'nitro'",
     ...(vercel ? [`import { waitUntil as vitehubWaitUntil } from ${JSON.stringify(createImportPath(middlewareFile, resolveVercelDependency("@vercel/functions")))}`] : []),
     ...(cloudflareGlobals ? ["import * as vitehubCloudflareWorkers from 'cloudflare:workers'"] : []),
-    `import { runWithQueueRequestEvent } from ${JSON.stringify(createImportPath(middlewareFile, resolveRuntimeModule("internal/runtime/state")))}`,
+    `import { runWithQueueRequestEvent${cloudflareGlobals ? ", runWithQueueRuntimeEvent" : ""} } from ${JSON.stringify(createImportPath(middlewareFile, resolveRuntimeModule("internal/runtime/state")))}`,
     "",
-    ...(cloudflareGlobals ? ["const { env: vitehubEnv, waitUntil: vitehubWaitUntil } = vitehubCloudflareWorkers as unknown as { env: Record<string, unknown>, waitUntil(promise: Promise<unknown>): void }", ""] : []),
+    ...(cloudflareGlobals ? [
+      "const { env: vitehubEnv, waitUntil: vitehubWaitUntil } = vitehubCloudflareWorkers as unknown as { env: Record<string, unknown>, waitUntil(promise: Promise<unknown>): void }",
+      "const vitehubCloudflareWorker = typeof (globalThis as Record<string, unknown>).WebSocketPair === 'function'",
+      "const vitehubEvlogKey = Symbol.for('vitehub.evlog')",
+      "",
+    ] : []),
     "export default defineMiddleware((event, next) => {",
     ...(cloudflare ? ["  const runtimeEvent = event as any"] : []),
     ...(vercel ? ["  Object.assign(event, { waitUntil: vitehubWaitUntil })"] : []),
-    ...(cloudflare ? [`  Object.assign(event, { env: runtimeEvent.env ?? runtimeEvent.context?.cloudflare?.env ?? runtimeEvent.context?._platform?.cloudflare?.env ?? runtimeEvent.req?.runtime?.cloudflare?.env${cloudflareGlobals ? " ?? vitehubEnv, waitUntil: vitehubWaitUntil" : ""} })`] : []),
+    ...(cloudflareGlobals
+      ? [
+          "  if (vitehubCloudflareWorker) {",
+          "    if (!(vitehubEvlogKey in globalThis) && runtimeEvent.req?.context?.log === undefined && runtimeEvent.context?.log === undefined) return next()",
+          "    Object.assign(event, { env: runtimeEvent.env ?? runtimeEvent.context?.cloudflare?.env ?? runtimeEvent.context?._platform?.cloudflare?.env ?? runtimeEvent.req?.runtime?.cloudflare?.env ?? vitehubEnv, waitUntil: vitehubWaitUntil })",
+          "    return runWithQueueRuntimeEvent(event, next)",
+          "  }",
+          "  Object.assign(event, { env: runtimeEvent.env ?? runtimeEvent.context?.cloudflare?.env ?? runtimeEvent.context?._platform?.cloudflare?.env ?? runtimeEvent.req?.runtime?.cloudflare?.env ?? vitehubEnv, waitUntil: vitehubWaitUntil })",
+        ]
+      : cloudflare
+        ? ["  Object.assign(event, { env: runtimeEvent.env ?? runtimeEvent.context?.cloudflare?.env ?? runtimeEvent.context?._platform?.cloudflare?.env ?? runtimeEvent.req?.runtime?.cloudflare?.env })"]
+        : []),
     "  return runWithQueueRequestEvent(event, next)",
     "})",
     "",
