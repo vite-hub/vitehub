@@ -6,8 +6,9 @@ import { workspaceConflict, workspaceError } from "../core/errors.ts"
 import { contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { createSnapshotFromEntries, diffSnapshots } from "../storage/utils.ts"
-import { assertDiffInsideSessionPaths, assertPathInSessionScope, filterSessionDiff, isMissingWorkspacePathError, leafDirectories, pathIntersectsSessionScope, scopedSearchQuery } from "./scope.ts"
-import { createPeriodicWorkspaceProgress, withWorkspaceProgress, type WorkspaceProgressReporter } from "./progress.ts"
+import { assertDiffInsideSessionPaths, assertPathInSessionScope, filterSessionDiff, leafDirectories, pathIntersectsSessionScope, scopedSearchQuery } from "./scope.ts"
+import { listSessionEntries } from "./entries.ts"
+import { withWorkspaceProgress, type WorkspaceProgressReporter } from "./progress.ts"
 import { createTarGz, type TarEntry } from "./tar.ts"
 import { resolveWorkspaceRevisionMaterializer } from "../storage/materialization.ts"
 
@@ -631,85 +632,20 @@ function normalizeSessionPaths(options?: WorkspaceSessionOptions): string[] | un
   return paths.sort((left, right) => left.length - right.length || left.localeCompare(right))
 }
 
-const sessionEntriesProgressIntervalMs = 5_000
+const sessionArchiveReadConcurrency = 16
+const sessionUtf8Decoder = new TextDecoder()
 
 async function sessionEntries(
   workspace: Pick<Workspace, "list" | "stat">,
   options?: WorkspaceSessionOptions,
   progress?: WorkspaceProgressReporter,
 ): Promise<WorkspaceEntry[]> {
-  const abortSignal = options?.signal
-  abortSignal?.throwIfAborted()
-  const paths = normalizeSessionPaths(options)
-  const entries = new Map<string, WorkspaceEntry>()
-  const directories = paths ? [] : [""]
-  let completedDirectories = 0
-  let completedListingMs = 0
-  let activeListingStartedAt: number | undefined
-
-  const snapshot = () => ({
-    directories: completedDirectories,
-    entries: entries.size,
-    listingMs: completedListingMs + (activeListingStartedAt === undefined ? 0 : Math.max(0, Date.now() - activeListingStartedAt)),
+  return await listSessionEntries(workspace, {
+    isExcluded: isExcludedSessionSourcePath,
+    paths: normalizeSessionPaths(options),
+    progress,
+    signal: options?.signal,
   })
-  const tracker = progress ? createPeriodicWorkspaceProgress(progress, sessionEntriesProgressIntervalMs, snapshot) : undefined
-
-  let failed = false
-  tracker?.start()
-  try {
-    if (paths) {
-      for (let index = 0; index < paths.length; index++) {
-        abortSignal?.throwIfAborted()
-        const path = paths[index]!
-        const excluded = isExcludedSessionSourcePath(path)
-        if (excluded && path !== ".vitehub") continue
-        const stat = await workspace.stat(path).catch((error) => {
-          if (isMissingWorkspacePathError(error)) return undefined
-          throw error
-        })
-        if (!stat) continue
-        if (!excluded) entries.set(stat.path, stat)
-        if (stat.type === "directory") directories.push(stat.path)
-        if (index + 1 < paths.length || directories.length > 0) await tracker?.maybeUpdate()
-      }
-    }
-
-    const visited = new Set<string>()
-    for (let index = 0; index < directories.length; index++) {
-      abortSignal?.throwIfAborted()
-      const directory = directories[index]!
-      if (visited.has(directory)) continue
-      visited.add(directory)
-      const listingStartedAt = Date.now()
-      activeListingStartedAt = listingStartedAt
-      let listed: WorkspaceEntry[]
-      try {
-        listed = await workspace.list(directory)
-      }
-      finally {
-        completedListingMs += Math.max(0, Date.now() - listingStartedAt)
-        activeListingStartedAt = undefined
-      }
-      completedDirectories++
-      for (const entry of listed) {
-        const excluded = isExcludedSessionSourcePath(entry.path)
-        if (!excluded) entries.set(entry.path, entry)
-        if (entry.type === "directory" && (!excluded || entry.path === ".vitehub")) {
-          directories.push(entry.path)
-        }
-      }
-      if (index + 1 < directories.length) await tracker?.maybeUpdate()
-    }
-  }
-  catch (error) {
-    failed = true
-    throw error
-  }
-  finally {
-    await tracker?.stop()
-  }
-  if (!failed) tracker?.throwIfFailed()
-  return [...entries.values()].sort((left, right) => left.path.localeCompare(right.path))
 }
 
 async function observeRetainedWorkspaceRevision(workspace: Workspace, options?: WorkspaceSessionOptions) {
@@ -943,29 +879,53 @@ async function materializeWorkspace(
     const archiveBudget = Math.min(host.archiveMaxBytes ?? 0, sessionArchiveMaxBytes)
     const tryArchive = async () => {
       let remaining = archiveBudget
-      const archive: TarEntry[] = entries.filter(entry => entry.type === "directory").map(entry => ({ path: entry.path, type: "directory" }))
-      for (const entry of files) {
-        abortSignal?.throwIfAborted()
-        const symlink = isGitSymlinkEntry(entry)
-        const content = symlink && typeof entry.metadata?.symlinkTarget === "string"
-          ? contentToBytes(entry.metadata.symlinkTarget)
-          : contentToBytes(await workspace.readFile(entry.path, { encoding: "binary" }))
-        remaining -= content.byteLength
-        if (remaining < 0) return false
-        if (symlink) {
-          const target = new TextDecoder().decode(content)
-          if (isSafeHostSymlink(root, entry.path, target)) archive.push({ path: entry.path, type: "symlink", target })
-          else {
-            matchesRetained = false
-            archive.push({ path: entry.path, type: "file", content: contentToBytes(target) })
+      let exceeded = false
+      let next = 0
+      let firstFailure: { error: unknown } | undefined
+      let archiveMatchesRetained = matchesRetained
+      const fileEntries: Array<TarEntry | undefined> = Array.from({ length: files.length })
+      const worker = async () => {
+        try {
+          while (!exceeded && !firstFailure && next < files.length) {
+            abortSignal?.throwIfAborted()
+            const index = next++
+            const entry = files[index]!
+            const symlink = isGitSymlinkEntry(entry)
+            const content = symlink && typeof entry.metadata?.symlinkTarget === "string"
+              ? contentToBytes(entry.metadata.symlinkTarget)
+              : contentToBytes(await workspace.readFile(entry.path, { encoding: "binary" }))
+            if (exceeded || firstFailure) return
+            remaining -= content.byteLength
+            if (remaining < 0) {
+              exceeded = true
+              return
+            }
+            if (symlink) {
+              const target = sessionUtf8Decoder.decode(content)
+              if (isSafeHostSymlink(root, entry.path, target)) fileEntries[index] = { path: entry.path, type: "symlink", target }
+              else {
+                archiveMatchesRetained = false
+                fileEntries[index] = { path: entry.path, type: "file", content: contentToBytes(target) }
+              }
+            }
+            else fileEntries[index] = { path: entry.path, type: "file", content, executable: entry.metadata?.gitMode === "100755" }
+            if (archiveMatchesRetained && !await matchesRetainedWorkspaceFile(workspace, entry, content, retained?.files.get(entry.path))) archiveMatchesRetained = false
           }
         }
-        else archive.push({ path: entry.path, type: "file", content, executable: entry.metadata?.gitMode === "100755" })
-        if (matchesRetained && !await matchesRetainedWorkspaceFile(workspace, entry, content, retained?.files.get(entry.path))) matchesRetained = false
+        catch (error) {
+          firstFailure ??= { error }
+        }
       }
+      await Promise.all(Array.from({ length: Math.min(sessionArchiveReadConcurrency, files.length) }, worker))
+      if (firstFailure) throw firstFailure.error
       abortSignal?.throwIfAborted()
+      if (exceeded) return false
+      const archive: TarEntry[] = entries.filter(entry => entry.type === "directory").map(entry => ({ path: entry.path, type: "directory" }))
+      for (const entry of fileEntries) if (entry) archive.push(entry)
       const compressed = await createTarGz(archive, archiveBudget)
-      return !!compressed && compressed.byteLength <= archiveBudget && await extractSessionArchive(host, root, compressed, abortSignal)
+      const extracted = !!compressed && compressed.byteLength <= archiveBudget && await extractSessionArchive(host, root, compressed, abortSignal)
+      if (extracted) matchesRetained = archiveMatchesRetained
+      return extracted
     }
     if (archiveBudget > 0 && files.length >= sessionArchiveMinFiles && bytes <= archiveBudget && await tryArchive()) return
     await mapHostMaterialization(host, leafDirectories(entries), async (path) => {
