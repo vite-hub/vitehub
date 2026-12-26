@@ -7,6 +7,7 @@ import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { readDerivedHeader } from "../internal/derived-header.ts"
 import { isReservedPath } from "../internal/pathname.ts"
 import { averageImageColor } from "./color.ts"
+import { createMediaIndexes, mediaCropRefsPrefix } from "./indexes.ts"
 import { defaultMediaScreens, isMediaScreens, screenVariants } from "./screens.ts"
 import { probeImage } from "./probe.ts"
 import { selectImageTransformer } from "./transformers.ts"
@@ -42,6 +43,8 @@ export const mediaCropsPrefix = "_vitehub/media/crops/"
 export const mediaHashesPrefix = "_vitehub/media/hashes/"
 /** Empty object that keeps an otherwise empty folder visible. */
 export const mediaFolderMarker = ".keep"
+
+export { mediaCropRefsPrefix }
 
 const maxMediaListPages = 10
 const transformableTypes = new Set(["image/avif", "image/jpeg", "image/png", "image/webp"])
@@ -332,6 +335,11 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
 
   async function saveAnalysis(record: MediaRecord, mode: "create" | "color" | MediaRecord): Promise<MediaRecord | null> {
     const path = recordPath(record.pathname)
+    async function indexAnalysis() {
+      if (mode === "color" || !record.hash) return
+      await addHashReference(record.hash, record.pathname)
+      if (mode !== "create" && mode.hash && mode.hash !== record.hash) await removeHashReference(mode.hash, record.pathname)
+    }
     try {
       let condition: BlobDriverPutCondition
       if (mode === "create" && driver.putIf && driver.capabilities?.createOnly !== false) {
@@ -350,7 +358,10 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
           return latest.etag === record.etag && latest.hash === record.hash ? latest : withEditorialFields(record, latest)
         }
         if (!driver.putIf || !head?.etag) {
-          if (mode !== "color") await writeRecord(record)
+          if (mode !== "color") {
+            await writeRecord(record)
+            await indexAnalysis()
+          }
           return record
         }
         condition = { type: "replace", etag: head.etag }
@@ -361,6 +372,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
           return latest.etag === record.etag && latest.hash === record.hash ? latest : withEditorialFields(record, latest)
         }
         await writeRecord(record)
+        await indexAnalysis()
         return record
       }
       const { url: _url, ...stored } = record
@@ -374,8 +386,12 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         if (mode === "color") return null
         if (winner) return withEditorialFields(record, winner)
         if (existing?.etag) {
-          await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, { type: "replace", etag: existing.etag })
+          const replaced = await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, { type: "replace", etag: existing.etag })
+          if (replaced) await indexAnalysis()
         }
+      }
+      else {
+        await indexAnalysis()
       }
     }
     catch (error) {
@@ -474,44 +490,36 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
   }
 
   async function requireRecord(pathname: string): Promise<MediaRecord> {
-    const record = await load(pathname)
+    const record = await load(pathname, { fresh: true })
     if (!record) throw blobError("BLOB_NOT_FOUND", "media", store, { detail: `Blob ${pathname} was not found in store ${store}.` })
     return record
   }
 
-  async function findByHash(hash: string): Promise<MediaRecord | undefined> {
-    const options = { fresh: true }
-    const entry = await readJson(hashPath(hash), options)
-    if (!isRecord(entry) || !isString(entry.pathname)) return undefined
-    const record = await load(entry.pathname, options)
-    return record?.hash === hash ? record : undefined
-  }
-
-  async function* otherRecords(excluding?: string) {
-    for await (const object of listObjects(mediaRecordsPrefix)) {
-      const record = sanitizeMediaRecord(await readJson(object.pathname))
-      if (record && (!excluding || canonical(record.pathname) !== canonical(excluding))) yield record
-    }
-  }
-
-  async function repairHashIndex(hash: string, excluding: string): Promise<void> {
-    for await (const record of otherRecords(excluding)) {
-      if (record.hash === hash) {
-        await writeJson(hashPath(hash), { pathname: record.pathname })
-        return
-      }
-    }
-    await driver.delete([hashPath(hash)])
-  }
-
-  async function removeReplacement(replacement: MediaCropReplacement, excluding?: string): Promise<void> {
-    const path = canonical(replacement.pathname)
-    for await (const record of otherRecords(excluding)) {
-      if (Object.values(record.crops ?? {}).some(crop => crop.replacement && canonical(crop.replacement.pathname) === path)) return
-    }
-    await driver.delete([replacement.pathname])
-    await context.clearDerived(replacement.pathname)
-  }
+  const {
+    addHashReference,
+    addReplacementReference,
+    findByHash,
+    hasReplacement,
+    recordReplacements,
+    removeHashReference,
+    removeReplacement,
+    replaceHashReference,
+    resetBackfillAfterDelete,
+    uniqueReplacements,
+  } = createMediaIndexes({
+    canonical,
+    clearDerived: context.clearDerived,
+    deleteObjects: pathnames => driver.delete(pathnames),
+    hashPath,
+    listRecordBatch: async (cursor, limit) => unwrap(await context.storage.list({ prefix: mediaRecordsPrefix, cursor, limit })),
+    listRecordPages: () => listPages(mediaRecordsPrefix),
+    loadRecord: load,
+    readJson,
+    recordPath,
+    sanitizeRecord: sanitizeMediaRecord,
+    sha256,
+    writeJson,
+  })
 
   async function cropPath(pathname: string, name: string, hash: string, format: string): Promise<string> {
     const owner = await sha256(new TextEncoder().encode(canonical(pathname)))
@@ -523,16 +531,14 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
   }
 
   async function removeMedia(pathname: string): Promise<void> {
-    const record = await readRecord(pathname)
+    const record = await readRecord(pathname, { fresh: true })
     unwrap(await context.storage.delete(pathname))
-    for (const crop of Object.values(record?.crops ?? {})) {
-      if (crop.replacement) await removeReplacement(crop.replacement, pathname)
+    for (const replacement of recordReplacements(record)) {
+      await removeReplacement(replacement, pathname)
     }
     await driver.delete([recordPath(pathname)])
-    if (record?.hash) {
-      const entry = await readJson(hashPath(record.hash))
-      if (isRecord(entry) && entry.pathname === pathname) await repairHashIndex(record.hash, pathname)
-    }
+    await resetBackfillAfterDelete()
+    if (record?.hash) await removeHashReference(record.hash, pathname)
   }
 
   async function moveMedia(from: string, to: string, overwrite: boolean): Promise<MediaRecord> {
@@ -540,7 +546,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     if (!object) throw blobError("BLOB_NOT_FOUND", "media", store, { detail: `Blob ${from} was not found in store ${store}.` })
     if (canonical(from) === canonical(to)) return await requireRecord(from)
     if (!overwrite && await driver.head(to)) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Blob ${to} already exists in store ${store}.` })
-    const destination = overwrite ? await readRecord(to) : undefined
+    const destination = overwrite ? await readRecord(to, { fresh: true }) : undefined
     const record = await requireRecord(from)
     const moved = await copyObject(from, to)
     let crops: Record<string, MediaCrop> | undefined
@@ -553,7 +559,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const path = await cropPath(moved.pathname, name, crop.replacement.hash, probeFormat(crop.replacement.contentType))
       const body = await driver.get(crop.replacement.pathname)
       if (body) {
+        const reused = await driver.head(path, { fresh: true })
         await driver.put(path, body, { contentType: crop.replacement.contentType })
+        await addReplacementReference(path, moved.pathname, Boolean(reused))
         crops[name] = { ...crop, replacement: { ...crop.replacement, pathname: path } }
       }
       else {
@@ -566,19 +574,19 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     if (crops) next.crops = crops
     await context.clearDerived(moved.pathname)
     await writeRecord(next)
-    if (next.hash) await writeJson(hashPath(next.hash), { pathname: next.pathname })
-    if (destination?.hash && destination.hash !== next.hash) {
-      const entry = await readJson(hashPath(destination.hash))
-      if (isRecord(entry) && entry.pathname === to) await driver.delete([hashPath(destination.hash)])
-    }
-    for (const crop of Object.values(destination?.crops ?? {})) {
-      if (crop.replacement) await removeReplacement(crop.replacement)
+    if (next.hash) await replaceHashReference(next.hash, from, next.pathname)
+    if (destination) {
+      if (destination.hash && destination.hash !== next.hash) await removeHashReference(destination.hash, destination.pathname)
+      for (const replacement of recordReplacements(destination)) {
+        if (!hasReplacement(next, replacement.pathname)) await removeReplacement(replacement, destination.pathname)
+      }
     }
     unwrap(await context.storage.delete(from))
-    for (const crop of Object.values(record.crops ?? {})) {
-      if (crop.replacement) await removeReplacement(crop.replacement, from)
+    for (const replacement of recordReplacements(record)) {
+      await removeReplacement(replacement, from)
     }
     await driver.delete([recordPath(from)])
+    await resetBackfillAfterDelete()
     return next
   }
 
@@ -606,13 +614,17 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     return folder
   }
 
-  async function* listObjects(prefix: string): AsyncGenerator<BlobObject> {
+  async function* listPages(prefix: string): AsyncGenerator<BlobObject[]> {
     let cursor: string | null = null
     do {
       const page: BlobListResult = unwrap(await context.storage.list({ prefix, cursor }))
-      yield* page.items
+      if (page.items.length) yield page.items
       cursor = page.cursor
     } while (cursor)
+  }
+
+  async function* listObjects(prefix: string): AsyncGenerator<BlobObject> {
+    for await (const items of listPages(prefix)) yield* items
   }
 
   async function snapshotFolderPaths(folder: string): Promise<string[]> {
@@ -634,7 +646,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
     const contentType = putOptions.contentType ?? blobType ?? analysis.probe?.contentType
     const object = unwrap(await context.storage.put(pathname, bytes, { ...putOptions, ...(contentType ? { contentType } : {}) }))
-    const previous = await readRecord(object.pathname)
+    const previous = await readRecord(object.pathname, { fresh: true })
     const now = new Date().toISOString()
     const record = probed({ ...objectRecord(object, previous), updatedAt: now }, object, analysis)
     if (!previous) record.createdAt = now
@@ -645,13 +657,12 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     if (appliedCrops) record.crops = appliedCrops.crops
     if (previous) await context.clearDerived(object.pathname)
     await writeRecord(record)
-    if (dedupe || !await readJson(hashPath(analysis.hash))) await writeJson(hashPath(analysis.hash), { pathname: record.pathname })
-    for (const replacement of appliedCrops?.removed ?? []) await removeReplacement(replacement)
+    await addHashReference(analysis.hash, record.pathname, !dedupe)
+    for (const replacement of uniqueReplacements(appliedCrops?.removed ?? [])) {
+      if (!hasReplacement(record, replacement.pathname)) await removeReplacement(replacement, record.pathname)
+    }
     if (previous?.hash && previous.hash !== analysis.hash) {
-      const entry = await readJson(hashPath(previous.hash))
-      if (isRecord(entry) && isString(entry.pathname) && canonical(entry.pathname) === canonical(record.pathname)) {
-        await driver.delete([hashPath(previous.hash)])
-      }
+      await removeHashReference(previous.hash, record.pathname)
     }
     await prepareScreens(record)
     return record
@@ -729,7 +740,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         next.quality = patch.quality
       }
       await writeRecord(next)
-      for (const replacement of removed) await removeReplacement(replacement)
+      for (const replacement of uniqueReplacements(removed)) {
+        if (!hasReplacement(next, replacement.pathname)) await removeReplacement(replacement, target)
+      }
       if (patch.focal !== undefined || patch.crops !== undefined || patch.screens !== undefined || patch.quality !== undefined) {
         await context.clearDerived(target)
         await prepareScreens(next)
@@ -747,7 +760,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         const { replacement, ...crop } = existing
         next.crops![name] = crop
         await writeRecord(next)
-        if (replacement) await removeReplacement(replacement)
+        if (replacement && !hasReplacement(next, replacement.pathname)) await removeReplacement(replacement, target)
         if (Object.hasOwn(next.screens ?? images?.screens ?? defaultMediaScreens, name)) await prepareScreens(next)
         return withUrl(next)
       }
@@ -756,11 +769,17 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!probe || !transformableTypes.has(probe.contentType)) throw invalid(`Crop "${name}" replacement must be a JPEG, PNG, WebP, or AVIF image.`)
       const hash = await sha256(bytes)
       const path = await cropPath(target, name, hash, probe.format)
+      const reused = await driver.head(path, { fresh: true })
       await driver.put(path, bytes, { contentType: probe.contentType })
+      if (!existing?.replacement || canonical(existing.replacement.pathname) !== canonical(path)) {
+        await addReplacementReference(path, target, Boolean(reused))
+      }
       const replacement: MediaCropReplacement = { contentType: probe.contentType, hash, height: probe.height, pathname: path, size: bytes.byteLength, width: probe.width }
       next.crops![name] = { ...existing, aspect: existing?.aspect ?? reducedAspect(probe.width, probe.height), replacement }
       await writeRecord(next)
-      if (existing?.replacement && existing.replacement.pathname !== path) await removeReplacement(existing.replacement)
+      if (existing?.replacement && canonical(existing.replacement.pathname) !== canonical(path) && !hasReplacement(next, existing.replacement.pathname)) {
+        await removeReplacement(existing.replacement, target)
+      }
       if (Object.hasOwn(next.screens ?? images?.screens ?? defaultMediaScreens, name)) await prepareScreens(next)
       return withUrl(next)
     }),
