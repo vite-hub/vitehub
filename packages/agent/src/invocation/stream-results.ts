@@ -34,24 +34,37 @@ import {
   mergedUsageRecordMetadata,
 } from "./stream-usage.ts"
 
-export function appendAgentToolResult(results: AgentToolStepItem[], result: AgentToolStepItem): void {
-  const id = result.toolCallId ?? result.id
-  if (id !== undefined && results.some(candidate => (candidate.toolCallId ?? candidate.id) === id)) return
-  results.push(result)
+export class AgentToolResults {
+  readonly #results: AgentToolStepItem[] = []
+  #streamIds: Set<string> | undefined = new Set()
+
+  report(result: AgentToolStepItem): void {
+    this.#streamIds = undefined
+    const id = result.toolCallId ?? result.id
+    if (id !== undefined && this.#results.some(candidate => (candidate.toolCallId ?? candidate.id) === id)) return
+    this.#results.push(result)
+  }
+
+  collect(event: Extract<StreamEvent, { type: "tool-result" }>): void {
+    if (event.error || this.#streamIds?.has(event.id)) return
+    const result = { output: event.output, toolCallId: event.id, toolName: event.name }
+    if (!this.#streamIds) return this.report(result)
+    this.#streamIds.add(event.id)
+    this.#results.push(result)
+  }
+
+  snapshot(): AgentToolStepItem[] {
+    this.#streamIds = undefined
+    return [...this.#results]
+  }
 }
 
-export function agentToolResultStreamCollector(toolResults: AgentToolStepItem[]): (chunk: unknown) => void {
+export function agentToolResultStreamCollector(toolResults: AgentToolResults): (chunk: unknown) => void {
   const toolNames = new Map<string, string>()
   const textPhases = new Map<string, AgentMessagePhase | "hidden">()
   return (chunk) => {
     const event = toAgentStreamEvent(chunk, toolNames, textPhases)
-    if (event?.type === "tool-result" && !event.error) {
-      appendAgentToolResult(toolResults, {
-        output: event.output,
-        toolCallId: event.id,
-        toolName: event.name,
-      })
-    }
+    if (event?.type === "tool-result") toolResults.collect(event)
   }
 }
 
@@ -459,7 +472,7 @@ export function withStreamedResult(
   result: unknown,
   fallbackUsageRecord?: Extract<StreamEvent, { type: "usage" }>["usageRecord"]
     | ((resolveUsage: boolean) => MaybePromise<Extract<StreamEvent, { type: "usage" }>["usageRecord"] | undefined>),
-  toolResults?: AgentToolStepItem[],
+  toolResults?: AgentToolResults,
   tools?: AgentToolSet,
   onUsage?: (record: AgentUsageRecord) => void,
 ) {
@@ -492,13 +505,7 @@ export function withStreamedResult(
     stream: (async function* () {
       for await (const chunk of stream) {
         const event = toAgentStreamEvent(chunk, toolNames, textPhases, toolDefaults, messageState, toolTitles)
-        if (toolResults && event?.type === "tool-result" && !event.error) {
-          appendAgentToolResult(toolResults, {
-            output: event.output,
-            toolCallId: event.id,
-            toolName: event.name,
-          })
-        }
+        if (event?.type === "tool-result") toolResults?.collect(event)
         const explicitlyPhasedTextChunk = chunk && typeof chunk === "object"
           && "phase" in chunk && chunk.phase !== undefined
           && "type" in chunk && ["text", "text-delta", "text-end", "text-start"].includes(String(chunk.type))

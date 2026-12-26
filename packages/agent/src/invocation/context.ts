@@ -29,7 +29,6 @@ import type {
   AgentRunContext,
   AgentChannels,
   AgentChannelDeliveryEffectIntent,
-  AgentToolStepItem,
   AgentDriverContribution,
   AgentChannelDeliveryFinishEffect,
   AgentErrorHookEvent,
@@ -48,6 +47,7 @@ import type {
 } from "../types.ts"
 import type { ReadonlyWorkspaceFacade, WorkspaceName, WritableWorkspaceFacade, WorkspaceDefinition } from "@vite-hub/workspace"
 import { syntheticWorkspaceRun } from "../definition/base-agent-keys.ts"
+import type { AgentToolResults } from "./stream-results.ts"
 import type { ActiveAgentActivity } from "./activity.ts"
 import type { AgentTelemetryScheduler } from "./telemetry.ts"
 import { hasAgentDefinition } from "./workflow-binding.ts"
@@ -102,7 +102,7 @@ type SharedInvocationContext<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPT
   activity?: ActiveAgentActivity
   channels?: AgentChannels<TRuntimeConfig>
   close: () => Promise<void>
-  toolResults: AgentToolStepItem[]
+  toolResults: AgentToolResults
   finalOutputRenderers: AgentCapabilityRegistries["finalOutputRenderers"]
   finishDeliveryEffectProviders: AgentChannelDeliveryFinishEffect[]
   finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]

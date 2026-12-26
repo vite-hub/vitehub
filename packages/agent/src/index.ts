@@ -153,7 +153,6 @@ import type {
   AgentToolDefinition,
   AgentToolSchema,
   AgentToolSet,
-  AgentToolStepItem,
   AgentUsageRecord,
   MaybePromise,
   ResolvedAgentRuntimeContext,
@@ -279,7 +278,7 @@ import { traceUiMessageStream, maybeTraceAgentStream, maybeTraceUiMessageStreamO
 import { withEagerStreamUsageExtensions, withEagerUiMessageStreamUsageExtensions } from "./invocation/stream-usage.ts"
 import {
   includeReminderUsage, resultWithPreservedProperties,
-  appendAgentToolResult,
+  AgentToolResults,
   withStreamedResult,
   resultWithStreamedTextAndUsage,
   nonBlockingPendingAsyncIterableSource,
@@ -1884,10 +1883,10 @@ async function createAgentInvocationContext<
   const telemetryInvocationId = createTraceId()
   let telemetryScheduler: AgentTelemetryScheduler | undefined
   const telemetryChanged = (entry: TraceEventLogEntry) => telemetryScheduler?.changed(entry)
-  const toolResults: AgentToolStepItem[] = []
+  const toolResults = new AgentToolResults()
   const toolStepReporter: NonNullable<AgentRuntimeContext<TRuntimeConfig>["toolStepReporter"]> = async (step) => {
     if (step.toolResults?.length) {
-      for (const result of step.toolResults) appendAgentToolResult(toolResults, result)
+      for (const result of step.toolResults) toolResults.report(result)
     }
     await context.toolStepReporter?.(step)
   }
