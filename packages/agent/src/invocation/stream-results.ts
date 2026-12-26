@@ -18,7 +18,7 @@ import {
   appendLatestFinalText,
   usageRecordFromStreamChunk,
 } from "../agent-output.ts"
-import { completeUsageTotals } from "../internal/auxiliary-usage.ts"
+import { completeUsageTotals, streamUsageAfterChunk } from "../internal/auxiliary-usage.ts"
 import { isUIMessageStreamResult } from "../stream-output.ts"
 import type { cancellableAsyncIterableSource } from "../stream-output.ts"
 import { isRuntimeRecord, isRuntimeObject } from "../internal/runtime-type.ts"
@@ -522,9 +522,10 @@ export function withStreamedResult(
           // SAFETY: Stream chunks carrying usageRecord use the internal AgentUsageRecord shape.
           ? (chunk as { usageRecord?: AgentUsageRecord }).usageRecord
           : undefined
-        usageRecord = event?.type === "usage"
+        const reported = event?.type === "usage"
           ? event.usageRecord
-          : attachedUsageRecord ?? usageRecordFromStreamChunk(chunk, result) ?? usageRecord
+          : attachedUsageRecord ?? usageRecordFromStreamChunk(chunk, result)
+        if (reported) usageRecord = streamUsageAfterChunk(chunk, usageRecord, reported)
         if (usageRecord) onUsage?.(usageRecord)
         yield chunk
         if (event?.type === "error" && !event.recoverable) {

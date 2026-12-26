@@ -320,3 +320,19 @@ it("retains token counts alongside metadata-only usage records", async () => {
   await runAgentWithContext(defineAgent({ capabilities: [quotas(limits)], driver: { run } }), runtime, input)
   expect(await counts()).toEqual([1, 150])
 })
+
+it.each([true, false])("counts stream steps until a cumulative total arrives (early close %s)", async (early) => {
+  async function* chunks() {
+    yield { type: "finish-step", usage: { totalTokens: 150 } }
+    yield { type: "finish-step", usage: { totalTokens: 5 } }
+    yield { type: "text-delta", text: "answer" }
+    yield { type: "finish", totalUsage: { totalTokens: 160 } }
+  }
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ fullStream: chunks() }) } })
+  const stream = await streamAgentInline(agent, runtime, input)
+  if (!isAsyncIterable(stream)) throw new Error("Expected an Agent stream")
+  for await (const _chunk of stream) {
+    if (early) break
+  }
+  expect(await counts()).toEqual(early ? [0, 155] : [1, 160])
+})

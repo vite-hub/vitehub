@@ -52,3 +52,9 @@ export function completeUsageTotals(calls: AgentUsageRecord[]) {
   }
   return usage
 }
+
+export function streamUsageAfterChunk(chunk: unknown, previous: AgentUsageRecord | undefined, reported: AgentUsageRecord) {
+  if (!previous || !chunk || typeof chunk !== "object" || !("type" in chunk) || chunk.type !== "finish-step") return reported
+  const calls = [...(previous.calls?.length ? previous.calls : [previous]), reported]
+  return { calls, usage: completeUsageTotals(calls) }
+}

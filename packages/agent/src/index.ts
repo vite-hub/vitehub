@@ -2670,6 +2670,7 @@ async function executeAgentInvocationWithCapacityLease<
           if (!reminder) break
           firstReminder = false
           reminderResultSettled = false
+          if (invocation.pendingReminderUsage && !hasRecordedDriverUsage(invocation.context)) nextResult = await includeReminderUsage(invocation.pendingReminderUsage, nextResult)
           invocation.pendingReminderUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(nextResult)
           invocation.input.abortSignal?.throwIfAborted()
           const previousText = finalTextFromAgentOutput(nextResult)?.trim() || undefined
@@ -2722,9 +2723,7 @@ async function executeAgentInvocationWithCapacityLease<
     if (isAsyncIterable(value)) {
       stream = custom ? value : streamAgentOutputToEvents(value, observe)
     }
-    else if (hasTraceableStreamResult(value)) {
-      stream = streamAgentOutputToEvents(value, observe)
-    }
+    else if (hasTraceableStreamResult(value)) stream = streamAgentOutputToEvents(value, observe)
     else {
       const normalized = normalizeUIMessageStreamResponse(value)
       if (normalized) stream = toReadableAsyncIterableStream(uiMessageStreamFromResponse(normalized))
@@ -2732,7 +2731,9 @@ async function executeAgentInvocationWithCapacityLease<
     if (!stream) return
     const streamed = withStreamedResult(stream, value, undefined, context.toolResults, context.tools, observe)
     try {
-      for await (const _chunk of streamed.stream) {}
+      for await (const chunk of streamed.stream) {
+        if (isRuntimeRecord(chunk) && chunk.type === "error" && !chunk.recoverable) throw new Error(String(chunk.error))
+      }
     }
     catch (error) {
       const previous = context.pendingReminderUsage

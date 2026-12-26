@@ -1,3 +1,4 @@
+import { streamUsageAfterChunk } from "./internal/auxiliary-usage.ts"
 import { hasNonAssistantContent, hasNonAssistantParts, ownValue } from "./internal/output-content.ts"
 import { hostReadableStream, isResponse } from "./internal/response.ts"
 
@@ -594,7 +595,7 @@ function usageRecordFromStreamChunkOnce(chunk: unknown, fallbackMetadataSource?:
   return usageRecordFromUsage(type === "finish-step"
     ? readableRecordValue(chunk, "usage")
     : type === "finish"
-      ? readableRecordValue(chunk, "usage") ?? readableRecordValue(chunk, "totalUsage")
+      ? readableRecordValue(chunk, "totalUsage") ?? readableRecordValue(chunk, "usage")
       : undefined, chunk, fallbackMetadataSource, run)
 }
 
@@ -917,8 +918,8 @@ async function* streamChunksToEvents(
       if (!explicitUsageEvent && event?.type !== "usage") {
         const reported = usageRecordFromStreamChunk(chunk, usageSource)
         if (reported) {
-          usageRecord = reported
-          onUsage?.(reported)
+          usageRecord = streamUsageAfterChunk(chunk, usageRecord, reported)
+          onUsage?.(usageRecord)
         }
       }
       if (!event) continue
