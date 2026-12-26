@@ -536,7 +536,6 @@ export class PullRequestInbox {
   /** Reads the entries whose keys start with `prefix` and writes what `update` returns, in one transaction. */
   async updateMetaEntries<T>(prefix: string, update: (entries: Array<[string, unknown]>) => { write?: [string, unknown]; result: T }, signal?: AbortSignal): Promise<T> {
     return await this.transaction(async tx => {
-      // Keep the original comparison for empty or non-ASCII prefixes without a safe range end.
       const rows = /^[ -~]+$/.test(prefix)
         ? await tx.execute(...this.metaRangeQuery(prefix))
         : await tx.execute(`SELECT key, value FROM ${this.tables.meta} WHERE scope=? AND substr(key, 1, ?)=? ORDER BY key`, [this.scope, prefix.length, prefix])
