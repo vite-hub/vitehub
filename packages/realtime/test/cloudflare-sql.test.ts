@@ -1,5 +1,8 @@
+import { DatabaseSync } from "node:sqlite"
 import { describe, expect, it, vi } from "vitest"
 import { hasCloudflareSqlExec, hasNativeCloudflareSql } from "../src/cloudflare-sql.ts"
+import { realtimeRoomKey } from "../src/internal/server.ts"
+import { createMemoryAdapter, createStubEditor, createTestServer, nativeSqlCarrier } from "./harness.ts"
 
 describe("Cloudflare SQL carrier discovery", () => {
   it("accepts an explicit own data executor", () => {
@@ -254,5 +257,33 @@ describe("Cloudflare SQL carrier discovery", () => {
   it("returns false if proxy inspection throws", () => {
     const sql = new Proxy({}, { getOwnPropertyDescriptor() { throw new Error("unavailable") } })
     expect(hasCloudflareSqlExec(sql)).toBe(false)
+  })
+
+  it("indexes vitehub_realtime_document_updates by (room_key, sequence) without AUTOINCREMENT", async () => {
+    const db = new DatabaseSync(":memory:")
+    const exec = (query: string, ...bindings: unknown[]) => {
+      const upper = query.trim().toUpperCase()
+      const params = bindings.map(value => value instanceof ArrayBuffer ? new Uint8Array(value) : value) as (string | number | Uint8Array | null)[]
+      if (upper.startsWith("SELECT")) {
+        return { toArray: () => db.prepare(query).all(...params) as Record<string, unknown>[] }
+      }
+      if (params.length === 0) db.exec(query)
+      else db.prepare(query).run(...params)
+      return { toArray: () => [] }
+    }
+    const { adapter } = createMemoryAdapter({ "a.md": { body: "hello" } })
+    const server = createTestServer(
+      { access: "public", document: adapter, editor: createStubEditor().editor },
+      { durable: { carrier: nativeSqlCarrier(exec) } },
+    )
+    const client = await server.connect("a.md")
+    client.close()
+
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'vitehub_realtime_document_updates'").get()).toBeDefined()
+    const selectPlan = db.prepare("EXPLAIN QUERY PLAN SELECT update_blob, client_update FROM vitehub_realtime_document_updates WHERE room_key = ? ORDER BY sequence").all(realtimeRoomKey("docs", "a.md")).map(row => String(row.detail))
+    const deletePlan = db.prepare("EXPLAIN QUERY PLAN DELETE FROM vitehub_realtime_document_updates WHERE room_key = ?").all(realtimeRoomKey("docs", "a.md")).map(row => String(row.detail))
+    expect(selectPlan.some(detail => detail.includes("vitehub_realtime_document_updates_room_seq"))).toBe(true)
+    expect(deletePlan.some(detail => detail.includes("vitehub_realtime_document_updates_room_seq"))).toBe(true)
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'sqlite_sequence'").get()).toBeUndefined()
   })
 })
