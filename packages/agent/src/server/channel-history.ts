@@ -28,7 +28,7 @@ import { attachmentStringBytes, isAttachmentBlob, isUint8ArrayValue } from "../m
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import type { AgentChannelHistory, AgentChannelHistoryQuery, AgentChatOptions, AgentHostIdentity, AgentInput } from "../types.ts"
 import { type ChannelConversationInvocation, type ChannelConversationMessage, type ChannelTranscriptEntry, stripChannelModelHeader } from "../internal/channel-conversation.ts"
-import { bytesToBase64 } from "../internal/base64.ts"
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { isoDate, objectWithoutUndefined } from "./chat-messages.ts"
 
 export function createJsonErrorResponse(status: number, message: string): Response {
