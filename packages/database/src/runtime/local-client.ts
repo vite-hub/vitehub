@@ -33,8 +33,7 @@ async function useWriteAheadLog(client: Client, file: string): Promise<boolean> 
 
 const walClients = new Set<Client>()
 
-/** Moves the commits in the `-wal` file into the database file, so that a copy of it after a clean stop is complete. */
-async function checkpointWalClients(): Promise<void> {
+async function emptyWalFiles(): Promise<void> {
   for (const client of walClients) {
     if (!client.closed) await client.execute("PRAGMA wal_checkpoint(TRUNCATE)")
   }
@@ -44,8 +43,8 @@ async function checkpointOnShutdown(client: Client): Promise<void> {
   for (const other of walClients) if (other.closed) walClients.delete(other)
   walClients.add(client)
   const { onShutdownRelease, shutdownState } = await import("@vite-hub/runtime/internal/shutdown")
-  const registered = [...shutdownState().releases].some(entry => entry.release === checkpointWalClients)
-  if (!registered) onShutdownRelease("database.sqlite", checkpointWalClients)
+  const registered = [...shutdownState().releases].some(entry => entry.release === emptyWalFiles)
+  if (!registered) onShutdownRelease("database.sqlite", emptyWalFiles)
 }
 
 /**
