@@ -626,7 +626,6 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
   const identityQuery = `select current_database() as database, extract(epoch from pg_postmaster_start_time())::text as started, to_regclass('${table}')::oid::text as relation`
   let ownIdentity: Promise<Record<string, unknown> | undefined> | undefined
-  const verifiedTransactions = new WeakMap<object, Promise<void>>()
 
   function readOwnIdentity(): Promise<Record<string, unknown> | undefined> {
     if (ownIdentity) return ownIdentity
@@ -641,24 +640,6 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
   const identitiesMatch = (ours: Record<string, unknown> | undefined, theirs: Record<string, unknown> | undefined) =>
     Boolean(ours?.relation && theirs && !["database", "started", "relation"].some(key => theirs[key] !== ours[key]))
-
-  function verifyTransaction(transaction: QueueTransaction, query: (text: string, params: readonly unknown[]) => Promise<Record<string, unknown>[]>, skipCache: boolean): Promise<void> {
-    const cached = skipCache ? undefined : verifiedTransactions.get(transaction)
-    if (cached) return cached
-    const clearTx = () => { if (verifiedTransactions.get(transaction) === check) verifiedTransactions.delete(transaction) }
-    const check: Promise<void> = (async () => {
-      const cachedOurs = ownIdentity !== undefined
-      const [ours, [theirs]] = await Promise.all([readOwnIdentity(), query(identityQuery, [])])
-      if (identitiesMatch(ours, theirs)) return
-      if (cachedOurs) {
-        ownIdentity = undefined
-        if (identitiesMatch(await readOwnIdentity(), theirs)) return
-      }
-      throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" })
-    })().catch((error: unknown) => { clearTx(); throw error })
-    if (!skipCache) verifiedTransactions.set(transaction, check)
-    return check
-  }
 
   function transactionQuery(transaction: QueueTransaction) {
     const query = transaction.$query
@@ -681,7 +662,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   async function enqueueInTransaction(queue: string, prepared: readonly PreparedJob[], transaction: QueueTransaction) {
     const query = transactionQuery(transaction)
     await ensureTable()
-    await verifyTransaction(transaction, query, prepared.length === 0)
+    const cachedOurs = ownIdentity !== undefined
+    const [ours, [theirs]] = await Promise.all([readOwnIdentity(), query(identityQuery, [])])
+    if (!identitiesMatch(ours, theirs)) {
+      if (cachedOurs) ownIdentity = undefined
+      if (!cachedOurs || !identitiesMatch(await readOwnIdentity(), theirs)) {
+        throw queueErrorDiagnostics.QUEUE_TRANSACTION_DATABASE_MISMATCH({ reason: "database" })
+      }
+    }
     return await insertJobs(queue, prepared, query)
   }
 

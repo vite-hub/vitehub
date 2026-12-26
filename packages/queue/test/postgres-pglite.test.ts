@@ -100,7 +100,7 @@ function createTrackedPGliteDatabase(target: PGlite, onQuery?: (text: string) =>
 }
 
 describe("postgres transactional enqueue identity caching", () => {
-  it("caches own identity across transactions and transaction identity within a transaction", async () => {
+  it("caches own identity across transactions and checks the transaction on each send", async () => {
     const table = `jobs_${++tables}`
     let ownIdentityQueries = 0
     let txIdentityQueries = 0
@@ -144,7 +144,7 @@ describe("postgres transactional enqueue identity caching", () => {
       }
     })
     expect(ownIdentityQueries).toBe(0)
-    expect(txIdentityQueries).toBe(1)
+    expect(txIdentityQueries).toBe(10)
 
     ownIdentityQueries = 0
     txIdentityQueries = 0

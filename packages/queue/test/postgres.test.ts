@@ -1240,6 +1240,20 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
     }, false)
   })
 
+  it.each(["postgres-js", "node-postgres"] as const)("rejects a second %s send when a temporary table shadows the jobs table", async (driver) => {
+    await withRuntime(driver, async (db) => {
+      const name = table()
+      const client = createPostgresQueueClient(engine({ table: name }), "jobs")
+      await db.transaction(async (tx) => {
+        expect((await client.send("first", { transaction: tx }))[0]).toBeUndefined()
+        await tx.execute(`create temporary table ${name} (like ${name} including all) on commit drop`)
+        const [error] = await client.send("second", { transaction: tx })
+        expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH" })
+      })
+      expect(await sql!`select id from ${sql!(name)}`).toHaveLength(1)
+    }, false)
+  })
+
   it.each(["postgres-js", "node-postgres"] as const)("measures delay from the %s send, not the transaction start", async (driver) => {
     await withRuntime(driver, async (db) => {
       const name = table()
