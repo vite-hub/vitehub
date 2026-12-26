@@ -341,6 +341,44 @@ describe("D1 journal and inline channel optimizations", () => {
     }
   })
 
+  it("keeps the finish event when a full batch is in flight", async () => {
+    const d1 = createSqliteD1("full_")
+    let resume = () => {}
+    const held = new Promise<void>((resolve) => { resume = resolve })
+    try {
+      const store = createD1AgentInvocationStore({ database: d1.db, maxAge: false, maxRecords: false, migrate: false, tablePrefix: "full_" })
+      const invocations = defineAgentInvocations({ observations: { maxCount: 4 }, store })
+      const journal = await bindAgentInvocations(invocations, { ...runtime(), run: { runId: "full-batch" } }, { agentName: "labeller" })
+      expect(await journal?.running()).toBe(true)
+
+      const update = store.update
+      let batchSize = 0
+      store.update = async (id, input, claimId) => {
+        if (input.observations) {
+          batchSize = input.observations.length
+          await held
+        }
+        return update(id, input, claimId)
+      }
+      const log = journal!.context.traceLog!
+      await Promise.all(Array.from({ length: 4 }, () => log.append({ name: "agent.tool.call", type: "run" })))
+      await vi.waitFor(() => expect(batchSize).toBe(4))
+      await log.append({ attributes: { "result.text": "done" }, name: "agent.invocation.finish", type: "run" })
+      resume()
+      await journal!.finish("completed")
+
+      const saved = await store.get(journal!.id)
+      expect(saved).toMatchObject({ observationsTruncated: true, status: "completed" })
+      expect(saved?.observations).toHaveLength(4)
+      expect(saved?.observations.some(item => item.name === "agent.invocation.finish")).toBe(true)
+      expect(await store.getClaimToken(journal!.id)).toBeUndefined()
+    }
+    finally {
+      resume()
+      d1.close()
+    }
+  })
+
   it("recovers from a dropped D1 connection mid-observation flush and still commits terminal outcome", async () => {
     let failNextObservationBatch = false
     const d1 = createSqliteD1("drop_", {

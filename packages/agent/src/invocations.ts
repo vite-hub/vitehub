@@ -2885,6 +2885,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             }
           }
           const terminalOutcomes = batchInFinish ? pendingOutcomes : pendingOutcomes.slice(-1)
+          const hasDiscardedObservations = () => discardedObservationKeys.some(key => !persistedObservations.has(key))
           const finishOnce = async (verifyClaim = false) => {
             if (finished) return false
             const atomicRelease = Boolean(outcome.status && terminalStatus(outcome.status) && ownsRecord && supportsAtomicRelease())
@@ -2892,6 +2893,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
               ...(observedCapabilityIds.size ? { capabilityIds: [...observedCapabilityIds] } : {}),
               ...(failure ? { error: failure } : {}),
               ...(atomicRelease ? { releaseClaim: true } : {}),
+              ...(atomicRelease && hasDiscardedObservations() ? { observationsTruncated: true } : {}),
               cancelNotEnforcedBy: cancelNotEnforcedBy ?? null,
               cancelWarningPending: false,
               retryPending: outcome.status === "failed" && (bindOptions.retryPending === true || (typeof bindOptions.retryPending === "function" && bindOptions.retryPending(error))),
@@ -2921,9 +2923,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
                 }
               }
             }
-            if (discardedObservationKeys.some(key => !persistedObservations.has(key))) {
-              await markTruncated(bindOptions.terminalTakeover)
-            }
+            if (!atomicRelease && hasDiscardedObservations()) await markTruncated(bindOptions.terminalTakeover)
             finished = true
             stopWatchingCancellation()
             stopHeartbeat()
