@@ -323,11 +323,24 @@ interface PendingUpdate {
   resolve: (record: AgentInvocationRecord | undefined) => void
 }
 
+function isolatedUpdateResult(record: AgentInvocationRecord): AgentInvocationRecord {
+  let observations: AgentInvocationRecord["observations"] | undefined
+  return {
+    ...record,
+    get observations() {
+      return observations ??= structuredClone(record.observations)
+    },
+    set observations(value) {
+      observations = value
+    },
+  }
+}
+
 interface CachedActiveInvocation {
   maxPosition: number
   observationBytes: number
   rawRecord: string
-  rows: { observation: string, position: number }[]
+  rows: ObservationRow[]
   id: string
 }
 
@@ -512,7 +525,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           return inputs.map(() => undefined)
         }
         const rows = cacheHit
-          ? cached.rows.map(item => ({ observation: parsedObservation(item.observation)!, position: item.position }))
+          ? cached.rows
           : obsCount === 0
             ? []
             : observationRows((await transaction.execute({
@@ -587,11 +600,11 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         await transaction.commit()
         if (canCacheAfterCommit && insertedPositions.length === addedObservations.length) {
           const removedSet = changes.removed.length ? new Set(changes.removed) : undefined
-          const previous = cacheHit ? cached.rows : rows.map(item => ({ observation: stringify(item.observation), position: item.position }))
-          const nextRows = removedSet ? previous.filter(item => !removedSet.has(item.position)) : previous.slice()
+          const nextRows = removedSet ? rows.filter(item => !removedSet.has(item.position)) : rows.slice()
           for (let index = 0; index < addedObservations.length; index++) {
             const added = addedObservations[index]!
-            nextRows.push({ observation: serializedAdded.get(added) ?? stringify(added), position: insertedPositions[index]! })
+            const observation = parsedObservation(serializedAdded.get(added) ?? stringify(added))!
+            nextRows.push({ observation, position: insertedPositions[index]! })
           }
           rememberActiveInvocation(sequence, {
             maxPosition: nextRows.length ? nextRows.at(-1)!.position : 0,
@@ -1224,7 +1237,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             items.forEach((item, index) => {
               const result = results[index]
               if (result instanceof Error) item.reject(result)
-              else item.resolve(result)
+              else item.resolve(result && isolatedUpdateResult(result))
             })
           }
           catch (error) {

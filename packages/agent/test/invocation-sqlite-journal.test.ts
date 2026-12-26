@@ -455,12 +455,14 @@ describe("SQLite invocation journal", () => {
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     await store.create(invocation("run"))
     const first = await store.update("run", { observation: step(1), timestamp: at(1) })
-    Object.assign(first!.observations[0]!, { name: "changed" })
+    Object.assign(first!.observations[0]!, { name: "changed", sequence: 2 })
     const second = await store.update("run", { observation: step(2), timestamp: at(2) })
     expect(second?.observations).toEqual((await store.get("run"))?.observations)
-    Object.assign(second!.observations[0]!, { name: "changed again" })
+    Object.assign(second!.observations[0]!, { name: "changed again", sequence: 3 })
+    Object.assign(second!.observations[0]!.attributes!, { "message.content": "changed" })
     const third = await store.update("run", { observation: step(3), timestamp: at(3) })
     expect(third?.observations).toEqual((await store.get("run"))?.observations)
+    expect(third?.observations.map(entry => entry.sequence)).toEqual([1, 2, 3])
   })
 
   it("reloads observations when another store or SQL writer modifies a running invocation", async () => {
