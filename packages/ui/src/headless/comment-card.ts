@@ -95,7 +95,7 @@ export function placeCommentCard({ kind, anchor, size, viewport, inset = {} }: {
 export type CommentCardPlacement = ReturnType<typeof placeCommentCard>;
 
 /** Place the card again when the page scrolls, the window resizes, or the card changes height. Returns the cleanup. */
-export function followCommentCard(element: HTMLElement, input: () => { kind: CommentCardKind; anchor: CommentCardAnchor; inset?: CommentCardInset }, apply: (placement: CommentCardPlacement) => void): () => void {
+export function followCommentCard(element: HTMLElement, input: () => { kind: CommentCardKind; anchor: CommentCardAnchor; inset?: CommentCardInset }, apply: (placement: CommentCardPlacement) => void) {
   const place = () => apply(placeCommentCard({
     ...input(),
     size: { width: 0, height: element.offsetHeight },
@@ -106,11 +106,11 @@ export function followCommentCard(element: HTMLElement, input: () => { kind: Com
   observer.observe(element, { box: "border-box" });
   window.addEventListener("scroll", place, true);
   window.addEventListener("resize", place);
-  return () => {
+  return Object.assign(() => {
     observer.disconnect();
     window.removeEventListener("scroll", place, true);
     window.removeEventListener("resize", place);
-  };
+  }, { place });
 }
 
 /** The inline style of a card placed beside its anchor, or `undefined` when the host owns the layout. */

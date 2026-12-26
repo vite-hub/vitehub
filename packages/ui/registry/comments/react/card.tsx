@@ -18,13 +18,24 @@ export type CommentCardProps = ReactProps<CommentCardContract, CommentCardEmits>
 export function CommentCard({ kind, anchor, inset, label, onClose, children, ref, style, onKeyDown, ...rest }: CommentCardProps) {
   const root = useRef<HTMLElement>(null);
   const [placement, setPlacement] = useState<CommentCardPlacement>();
-  const { top, right, bottom, left } = inset ?? {};
+  const follow = useRef<ReturnType<typeof followCommentCard> | undefined>(undefined);
+  const latest = useRef({ kind, anchor, inset });
   useImperativeHandle(ref, () => root.current!, []);
   useLayoutEffect(() => {
-    const element = root.current;
-    if (!element || !anchor) return;
-    return followCommentCard(element, () => ({ kind, anchor, inset: { top, right, bottom, left } }), setPlacement);
-  }, [anchor, kind, top, right, bottom, left]);
+    latest.current = { kind, anchor, inset };
+    if (!anchor) {
+      follow.current?.();
+      follow.current = undefined;
+    } else if (follow.current) {
+      follow.current.place();
+    } else if (root.current) {
+      follow.current = followCommentCard(root.current, () => ({ ...latest.current, anchor: latest.current.anchor! }), setPlacement);
+    }
+  }, [anchor, kind, inset]);
+  useLayoutEffect(() => () => {
+    follow.current?.();
+    follow.current = undefined;
+  }, []);
   const card = anchor ? placement : undefined;
   const thread = kind === "thread";
   const placementStyle: CSSProperties | undefined = commentCardStyle(card);

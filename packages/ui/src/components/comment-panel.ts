@@ -2,7 +2,6 @@ import type { CommentsClient, CommentStatus, CommentSubject, CommentThread as Co
 import { type Component, computed, defineComponent, h, nextTick, type PropType, ref, type SlotsType, type VNode, watch } from "vue";
 import { RollNumber } from "./motion.ts";
 import { type CommentCan, type CommentsState, provideComments, useComments, useCommentsContext } from "../headless/comments.ts";
-import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import type { CommentUpload } from "../internal/comment-attachments-core.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
 import { shakeDirtyComposers } from "../internal/comment-outside.ts";
@@ -13,7 +12,7 @@ import type { CommentGroup, CommentGroupSlotScope, CommentSource as CommentSourc
 import { commentThreadKey, useSelectedComment } from "../internal/comment-selection.ts";
 import { commentTitle, deliveryAttributes } from "../../registry/comments/status.ts";
 import { injectComments } from "../internal/comments-context.ts";
-import { commentPanelEmpty, commentPanelFocusTarget, commentPanelGroups, commentPanelRowIndex, commentPanelRows, createCommentPanelSend, isCommentPanelArrow, toggledCommentSources } from "../internal/comment-panel-core.ts";
+import { commentPanelEmpty, commentPanelFocusTarget, commentPanelGroups, commentPanelRowIndex, commentPanelRows, createCommentPanelSend, isCommentPanelArrow, missingCommentPanelState, toggledCommentSources } from "../internal/comment-panel-core.ts";
 import { CommentComposer, type CommentComposerSubmit } from "./comment-composer.ts";
 import { type CommentAttachmentUrl, CommentThread, type CommentThreadSlots } from "./comment-thread.ts";
 import { ViteHubButton } from "../ui-sdk/components.ts";
@@ -77,9 +76,7 @@ export const CommentPanel = defineComponent({
   setup(props, { emit, slots }) {
     const inherited = props.comments ?? injectComments();
     if (!inherited && !props.subject) {
-      throw uiErrorDiagnostics.UI_R0002({
-        message: "CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `subject`.",
-      });
+      throw missingCommentPanelState();
     }
     // SAFETY: the check above leaves `subject` defined whenever no state was found.
     // A panel of its own has no comment mode, so it takes no hotkey.

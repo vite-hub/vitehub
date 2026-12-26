@@ -64,6 +64,20 @@ export default quiet([
     },
   },
   {
+    name: "group headers and list actions render while a row expands inline",
+    run: async (page) => {
+      const toggle = page.getByRole("button", { name: "Group comments" })
+      await toggle.click()
+      assert.equal(await page.locator('[data-slot="comment-panel-actions"]').textContent(), "Options")
+      assert.deepEqual((await page.locator('[data-slot="comment-panel-group-header"]').allTextContents()).sort(), ["Ana Ruiz (1)", "Ben Okafor (1)"])
+      await page.locator(`${items}[data-thread-id="thread-2"]`).click()
+      await page.locator('[data-slot="comment-panel-group"] [data-slot="comment-thread"]').waitFor()
+      assert.deepEqual(await ids(page), ["thread-1"])
+      await page.getByRole("button", { name: "Close", exact: true }).first().click()
+      await toggle.click()
+    },
+  },
+  {
     name: "the panel composer creates a page thread",
     run: async (page) => {
       await page.locator(panelField).fill("A new page note.")
@@ -80,6 +94,12 @@ export default quiet([
       const box = await page.locator(card).boundingBox()
       assert.ok(box && box.width > 0 && box.height > 0)
       assert.equal(await page.locator(card).evaluate(node => getComputedStyle(node).position), "fixed")
+      assert.equal(await page.locator(card).evaluate(node => node.style.zIndex), "101")
+      await page.locator(cardField).press("F2")
+      await page.waitForFunction(selector => document.querySelector(selector)?.style.left === "140px", card)
+      assert.equal(await page.locator(card).evaluate(node => node.style.width), "340px")
+      await page.locator(cardField).press("F2")
+      await page.waitForFunction(selector => document.querySelector(selector)?.style.width === "288px", card)
       await page.locator(cardField).focus()
       await page.locator(cardField).press("Escape")
       await log(page, "Cancelled.")
@@ -90,7 +110,23 @@ export default quiet([
     name: "a failing card send keeps the text and shows the error, the retry sends it",
     run: async (page) => {
       await page.getByRole("button", { name: "New comment", exact: true }).click()
-      await page.getByRole("button", { name: "Fail next send", exact: true }).click()
+      const retry = page.getByRole("button", { name: "Fail next send", exact: true })
+      const subscriptions = await retry.evaluate(async button => {
+        let added = 0
+        const listen = window.addEventListener
+        window.addEventListener = function (...args) {
+          if (args[0] === "scroll" && args[2] === true) added++
+          return listen.apply(this, args)
+        }
+        try {
+          button.click()
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+          return added
+        } finally {
+          window.addEventListener = listen
+        }
+      })
+      assert.equal(subscriptions, 0)
       await page.locator(cardField).fill("Pin note")
       await page.locator(cardField).press("Enter")
       await page.waitForSelector(`${card} [data-slot="comment-composer-error"]`)
