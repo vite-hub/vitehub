@@ -126,6 +126,19 @@ describe("MCP 2026-07-28 requests", () => {
     })
   })
 
+  it("pages the visible tools with a catalog cursor", async () => {
+    const handler = server({ tools: Object.fromEntries(Array.from({ length: 101 }, (_, index) => [`share_${index}`, shareDrop])) })
+    const first = await post(handler, "tools/list")
+    expect(first.body.result?.tools).toHaveLength(100)
+    const cursor = first.body.result?.nextCursor
+    expect(cursor).toBeTypeOf("string")
+    expect((await post(server({ tools: {} }), "tools/list", { cursor })).body.error?.code).toBe(-32602)
+    const last = await post(handler, "tools/list", { cursor })
+    expect(last.body.result?.tools).toHaveLength(1)
+    expect(last.body.result?.nextCursor).toBeUndefined()
+    expect((await post(handler, "tools/list", { cursor: "invalid" })).body.error?.code).toBe(-32602)
+  })
+
   it("names the server in the _meta of every result", async () => {
     const serverInfo = { "io.modelcontextprotocol/serverInfo": { name: "drops", title: "drops", version: "1" } }
     expect((await post(server(), "tools/list")).body.result?._meta).toEqual(serverInfo)
@@ -230,10 +243,10 @@ describe("MCP 2026-07-28 elicitation", () => {
     expect(declined.body.result).toMatchObject({ content: [{ text: "Did not share notes: decline." }], resultType: "complete" })
   })
 
-  it("asks again when the answer has no accept, decline, or cancel action", async () => {
+  it("rejects answers with an unknown action", async () => {
     const { body } = await post(server(), "tools/call", call)
     const again = await post(server(), "tools/call", { ...call, inputResponses: { "question-1": { action: "maybe" } }, requestState: body.result?.requestState })
-    expect(again.body.result).toMatchObject({ inputRequests: { "question-1": { method: "elicitation/create" } }, resultType: "input_required" })
+    expect(again.body.error?.code).toBe(-32602)
   })
 
   it("refuses a state that was changed, or that belongs to another call or caller", async () => {
