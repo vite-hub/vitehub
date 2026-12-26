@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createGmailOAuthClient, gmail, gmailLabelPalette } from "../src/adapters.ts"
-import { getGmailChannelConfig, getGmailMessage, installChannelServerEnv, listGmailHistory, readGmailSettings } from "../src/server/internal.ts"
+import { createGmailChannelSyncProvider, getGmailChannelConfig, getGmailMessage, installChannelServerEnv, listGmailHistory, modifyGmailMessage, readGmailSettings, verifyGoogleOidcToken } from "../src/server/internal.ts"
 
 afterEach(() => {
   installChannelServerEnv(undefined)
@@ -102,5 +102,142 @@ describe("Gmail message body", () => {
     { name: "a style block", mimeType: "text/html", content: `ab<style>${"a{}".repeat(20_000)}</style>cd`, limit: 4, text: "ab c" },
   ])("reads more of the body when its decoded start ends inside $name", async ({ mimeType, content, limit, text }) => {
     expect(await bodyText(mimeType, content, limit)).toBe(text)
+  })
+})
+
+describe("Gmail OIDC key caching and label lookups", () => {
+  async function createSignedJwt(privateKey: Parameters<typeof crypto.subtle.sign>[1], kid: string, audience: string, serviceAccount: string) {
+    const now = Math.floor(Date.now() / 1000)
+    const header = Buffer.from(JSON.stringify({ alg: "RS256", kid, typ: "JWT" })).toString("base64url")
+    const payload = Buffer.from(JSON.stringify({
+      aud: audience,
+      email: serviceAccount,
+      email_verified: true,
+      exp: now + 3600,
+      iat: now,
+      iss: "https://accounts.google.com",
+    })).toString("base64url")
+    const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, new TextEncoder().encode(`${header}.${payload}`))
+    return `${header}.${payload}.${Buffer.from(new Uint8Array(signature)).toString("base64url")}`
+  }
+
+  it("caches imported RSA keys, dedupes concurrent JWKS fetches, rejects bad signatures, and handles rotated kids", async () => {
+    const first = await crypto.subtle.generateKey(
+      { hash: "SHA-256", modulusLength: 2048, name: "RSASSA-PKCS1-v1_5", publicExponent: new Uint8Array([1, 0, 1]) },
+      true,
+      ["sign", "verify"],
+    )
+    const second = await crypto.subtle.generateKey(
+      { hash: "SHA-256", modulusLength: 2048, name: "RSASSA-PKCS1-v1_5", publicExponent: new Uint8Array([1, 0, 1]) },
+      true,
+      ["sign", "verify"],
+    )
+    const jwk1 = await crypto.subtle.exportKey("jwk", first.publicKey)
+    const jwk2 = await crypto.subtle.exportKey("jwk", second.publicKey)
+    const audience = "https://mail.example.com/webhooks/gmail"
+    const serviceAccount = "push@example.iam.gserviceaccount.com"
+    let rotated = false
+    let certsFetches = 0
+    const fetchImpl: typeof globalThis.fetch = async () => {
+      certsFetches++
+      await new Promise(resolve => setTimeout(resolve, 10))
+      return Response.json({
+        keys: rotated
+          ? [{ ...jwk1, alg: "RS256", kid: "kid-1", use: "sig" }, { ...jwk2, alg: "RS256", kid: "kid-2", use: "sig" }]
+          : [{ ...jwk1, alg: "RS256", kid: "kid-1", use: "sig" }],
+      })
+    }
+    const importSpy = vi.spyOn(crypto.subtle, "importKey")
+    onTestFinished(() => importSpy.mockRestore())
+
+    const token1 = await createSignedJwt(first.privateKey, "kid-1", audience, serviceAccount)
+    const badSigToken = await createSignedJwt(second.privateKey, "kid-1", audience, serviceAccount)
+    const results = await Promise.all(Array.from({ length: 5 }, () => verifyGoogleOidcToken(token1, { audience, fetch: fetchImpl, serviceAccount })))
+    expect(results).toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(certsFetches).toBe(1)
+    expect(importSpy).toHaveBeenCalledTimes(1)
+    await expect(verifyGoogleOidcToken(badSigToken, { audience, fetch: fetchImpl, serviceAccount })).resolves.toBe("invalid signature")
+    expect(importSpy).toHaveBeenCalledTimes(1)
+
+    rotated = true
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000)
+    onTestFinished(() => nowSpy.mockRestore())
+    const token2 = await createSignedJwt(second.privateKey, "kid-2", audience, serviceAccount)
+    await expect(verifyGoogleOidcToken(token2, { audience, fetch: fetchImpl, serviceAccount })).resolves.toBeUndefined()
+    expect(certsFetches).toBe(2)
+    expect(importSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it("dedupes concurrent label list fetches and skips GET labels for system labels", async () => {
+    let labelFetches = 0
+    const modifies: unknown[] = []
+    const client = async (request: { body?: Record<string, unknown>, method: string, path: string }) => {
+      if (request.path === "labels") {
+        labelFetches++
+        await new Promise(resolve => setTimeout(resolve, 10))
+        return { labels: [{ id: "Label_1", name: "Work" }, { id: "Label_2", name: "Receipts" }] }
+      }
+      if (request.path === "messages/m1/modify") modifies.push(request.body)
+      return {}
+    }
+    await modifyGmailMessage(client, "m1", { addLabels: ["STARRED"], removeLabels: ["INBOX", "UNREAD"] }, {})
+    expect(labelFetches).toBe(0)
+    await modifyGmailMessage(client, "m1", { addLabels: ["Work"], removeLabels: ["Receipts"] }, {})
+    await modifyGmailMessage(client, "m1", { addLabels: ["Receipts"], currentLabelIds: ["Label_2"], removeLabels: ["Work"] }, {})
+    expect(labelFetches).toBe(1)
+    expect(modifies).toEqual([
+      { addLabelIds: ["STARRED"], removeLabelIds: ["INBOX", "UNREAD"] },
+      { addLabelIds: ["Label_1"], removeLabelIds: ["Label_2"] },
+    ])
+  })
+})
+
+describe("createGmailChannelSyncProvider()", () => {
+  it("fetches colored label details with bounded concurrency and reuses planned labels in apply()", async () => {
+    const labelNames = Array.from({ length: 14 }, (_, index) => `Label_${index + 1}`)
+    const declared = Object.fromEntries(labelNames.map(name => [name, { color: { backgroundColor: "#000000", textColor: "#ffffff" } }]))
+    let listCalls = 0
+    let detailCalls = 0
+    let inFlight = 0
+    let maxInFlight = 0
+    const provider = createGmailChannelSyncProvider({
+      client: () => async (request) => {
+        if (request.path === "labels") {
+          listCalls += 1
+          return { labels: labelNames.map((name, index) => ({ id: `L_${index + 1}`, labelListVisibility: "labelShow", messageListVisibility: "show", name, type: "user" })) }
+        }
+        if (request.path.startsWith("labels/")) {
+          detailCalls += 1
+          inFlight += 1
+          if (inFlight > maxInFlight) maxInFlight = inFlight
+          await new Promise(resolve => setTimeout(resolve, 10))
+          inFlight -= 1
+          const id = request.path.slice("labels/".length)
+          const index = Number(id.slice(2)) - 1
+          return { color: { backgroundColor: "#000000", textColor: "#ffffff" }, id, labelListVisibility: "labelShow", messageListVisibility: "show", name: labelNames[index]!, type: "user" }
+        }
+        if (request.path === "watch") return { expiration: String(Date.now() + 86_400_000), historyId: "200" }
+        return {}
+      },
+      labels: declared,
+      resourceKey: "gmail:test@example.com",
+      topic: "projects/example/topics/mail",
+    })
+
+    const plan = await provider.plan({ fetch: globalThis.fetch, force: false })
+    expect(listCalls).toBe(1)
+    expect(detailCalls).toBe(14)
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(5)
+    expect(Object.keys(plan.current.labels as Record<string, unknown>)).toEqual(labelNames)
+
+    const applied = await provider.apply(plan, globalThis.fetch)
+    expect(applied).toMatchObject({ labels: { created: [], updated: [] }, watch: { historyId: "200" } })
+    expect(listCalls).toBe(1)
+    expect(detailCalls).toBe(14)
+
+    await provider.apply(plan, globalThis.fetch)
+    expect(listCalls).toBe(2)
+    expect(detailCalls).toBe(28)
   })
 })

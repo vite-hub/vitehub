@@ -2,7 +2,7 @@ import { once } from "node:events"
 import { createServer } from "node:http"
 import type { RequestListener } from "node:http"
 import { afterEach, expect, it } from "vitest"
-import { startChatGPTTransport } from "../src/internal/chatgpt-transport.ts"
+import { redactToken, startChatGPTTransport } from "../src/internal/chatgpt-transport.ts"
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
@@ -24,6 +24,42 @@ async function fixture(handler: RequestListener) {
   const headers = { authorization: `Bearer ${transport.key}` }
   return { transport, credential, abort, headers }
 }
+
+it("redacts like a whole response at every byte split, including repeated and overlapping tokens", async () => {
+  for (const [token, body] of [
+    ["abc", "before abcabc after ab"],
+    ["ababa", "abaababababaabab"],
+    ["aaaa", "aaaaaaaaa"],
+    ["🚲é", "🚲🚲é🚲é終🚲"],
+    ["x", "xx any x"],
+    ["never", "no match here"],
+    ["longer", ""],
+  ]) {
+    const bytes = Buffer.from(body)
+    for (let split = 0; split <= bytes.length; split++) {
+      const stream = redactToken(token)
+      const output: Buffer[] = []
+      stream.on("data", chunk => output.push(chunk))
+      const ended = once(stream, "end")
+      stream.write(bytes.subarray(0, split))
+      stream.write(Buffer.alloc(0))
+      stream.end(bytes.subarray(split))
+      await ended
+      expect(Buffer.concat(output)).toEqual(Buffer.from(body.replaceAll(token, "[REDACTED]")))
+    }
+  }
+})
+
+it("withholds only the longest possible token prefix when a response drops", async () => {
+  const stream = redactToken("ababa")
+  const output: Buffer[] = []
+  stream.on("data", chunk => output.push(chunk))
+  for (const byte of Buffer.from("data: abaab ab ab ab ababa abab")) stream.write(Buffer.of(byte))
+  const closed = once(stream, "close")
+  stream.destroy()
+  await closed
+  expect(Buffer.concat(output).toString()).toBe("data: abaab ab ab ab [REDACTED] ")
+})
 
 it("streams Responses with runtime-owned authentication, attribution and token redaction", async () => {
   const received: unknown[] = []

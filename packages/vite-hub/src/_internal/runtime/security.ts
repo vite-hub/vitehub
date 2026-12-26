@@ -40,6 +40,13 @@ function declaredLength(request: Request): number {
   return value && /^\d+$/.test(value) ? Number(value) : 0
 }
 
+function nodeRequestHasBody(req: NodeServerRequest): boolean {
+  const { headers } = req
+  if (headers["transfer-encoding"] !== undefined) return true
+  const contentLength = headers["content-length"]
+  return contentLength !== undefined && contentLength !== "0"
+}
+
 function limitBody(request: Request, limit: number): Request {
   const limited = limitRequestBody(request, limit, { createError: bodyTooLargeError })
   if (limited === request) return request
@@ -132,8 +139,8 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
     let input = request
     if (maxBodySize !== undefined) {
       if (declaredLength(request) > maxBodySize) return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
-      input = limitBody(request, maxBodySize)
-      if (node) {
+      if (request.body !== null) input = limitBody(request, maxBodySize)
+      if (node && (input.body !== null || nodeRequestHasBody(node.req))) {
         let body: ArrayBuffer | null = null
         try {
           if (input.body) body = await input.arrayBuffer()

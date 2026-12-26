@@ -33,8 +33,12 @@ function logSetupFailure(code: ConsoleSignatureCode, message: string): void {
 }
 
 /** The host environment of this request: the Cloudflare `env`, then `process.env` for the names it does not set. */
-export function consoleRequestEnv(event: Request | ConsoleRequestEvent): Record<string, unknown> {
-  return { ...globalThis.process?.env, ...getStandardContext(event).runtime?.cloudflare?.env }
+export function consoleRequestEnv(event: Request | ConsoleRequestEvent): Readonly<Record<string, unknown>> {
+  const processEnv = globalThis.process?.env
+  const cloudflareEnv = getStandardContext(event).runtime?.cloudflare?.env
+  if (!cloudflareEnv) return processEnv ?? {}
+  if (!processEnv) return cloudflareEnv
+  return { ...processEnv, ...cloudflareEnv }
 }
 
 /** Reads only `VITEHUB_CONSOLE_KEY_*` bindings from `process.env` and Cloudflare `env` without cloning the full env. */
