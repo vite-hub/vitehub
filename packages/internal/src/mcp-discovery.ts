@@ -38,7 +38,12 @@ async function streamedReply(response: Response, id: unknown) {
 export function mcpDiscoveryFetch(send: Send = fetch) {
   let stateless = false
   const fetchMcp: Send = async (url, init) => {
-    if (stateless && init?.method === "GET") return new Response(null, { status: 405 })
+    if (stateless && init?.method === "GET") {
+      const headers = new Headers(init.headers)
+      if (!headers.has("last-event-id")) return new Response(null, { status: 405 })
+      headers.set("MCP-Protocol-Version", version)
+      return send(url, { ...init, headers })
+    }
     if (init?.method !== "POST" || typeof init.body !== "string" || !init.body.startsWith("{")) return send(url, init)
     const message: unknown = JSON.parse(init.body)
     if (!isRecord(message) || typeof message.method !== "string") return send(url, init)
@@ -58,8 +63,8 @@ export function mcpDiscoveryFetch(send: Send = fetch) {
       "io.modelcontextprotocol/clientCapabilities": {},
     }
     const response = await send(url, { ...init, headers, body: JSON.stringify({ ...message, method, params }) })
-    const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
-    if (!discover && response.status === 404 && mediaType === "application/json") {
+    const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
+    if (!discover && response.status === 404 && contentType === "application/json") {
       const reply: unknown = await response.clone().json().catch(() => undefined)
       if (isRecord(reply) && reply.jsonrpc === "2.0" && message.id != null && reply.id === message.id && !("result" in reply)
         && isRecord(reply.error) && reply.error.code === -32601 && typeof reply.error.message === "string") {
@@ -71,12 +76,12 @@ export function mcpDiscoveryFetch(send: Send = fetch) {
       await response.body?.cancel()
       return send(url, init)
     }
-    const streamed = mediaType === "text/event-stream"
-    if (!response.ok || (!streamed && mediaType !== "application/json")) return response
+    const streamed = contentType === "text/event-stream"
+    if (!response.ok || (!streamed && contentType !== "application/json")) return response
     const reply: unknown = streamed ? await streamedReply(response, message.id) : await response.json()
     if (streamed && reply === undefined) return send(url, init)
     if (!isRecord(reply)) return Response.json(reply)
-    if (isRecord(reply.error) && (reply.error.code === -32601 || reply.error.code === -32022)) return send(url, init)
+    if (isRecord(reply.error) && typeof reply.error.code === "number" && [-32601, -32600, -32000, -32022].includes(reply.error.code)) return send(url, init)
     const result = reply.result
     if (isRecord(result) && Array.isArray(result.supportedVersions)) {
       if (!result.supportedVersions.includes(version)) return send(url, init)

@@ -1,5 +1,6 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
+import { createNodeSqliteInboxStorage } from '../src/babysitter/inbox/storage.ts'
 import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
 import { hydrateSnapshot, reconcileOneSnapshot, readForgePullRequestThreads, readHeadChecks, readSnapshot } from '../src/babysitter/inbox/snapshot-sync.ts'
 import { createGitHubRest } from '../src/babysitter/github-rest.ts'
@@ -151,24 +152,23 @@ test('REST hydration preserves all reviewer bots and maps full inline text to ex
 
 test('reconcile keeps review and comment delivery IDs when only the embedded PR changed', async t => {
  let now = 1000
- const inbox = new PullRequestInbox({path: ':memory:', repositories: [repo], clock: () => now}); t.onTestFinished(() => inbox.close()); await inbox.seed(repo, pr)
+ const storage = createNodeSqliteInboxStorage(':memory:')
+ const inbox = new PullRequestInbox({storage, repositories: [repo], clock: () => now}); t.onTestFinished(() => inbox.close()); await inbox.seed(repo, pr)
  let current = { ...pr, updated_at: '2026-11-01T00:00:00Z', mergeable_state: 'clean' }
  const review = { id: 9, state: 'COMMENTED', body: 'nit', user: { login: 'human' }, commit_id: 'a' }
  const comment = { id: 5, body: 'repair', user: { login: 'human' }, path: 'a.ts' }
  const fetch = async (path: string) => path.endsWith('/pulls/7') ? [current] : path.includes('/reviews') ? [review] : path.includes('/pulls/7/comments') ? [comment] : read(path)
- const stored: string[] = []
- const ingest = inbox.ingest.bind(inbox)
- inbox.ingest = async (id, event, value) => { const result = await ingest(id, event, value); if (!result.duplicate && event !== 'pull_request') stored.push(event); return result }
+ const stored = async () => (await storage.execute(`SELECT id FROM ${storage.tablePrefix}deliveries WHERE event IN ('pull_request_review', 'pull_request_review_comment') ORDER BY id`))
  await reconcileOneSnapshot(inbox, fetch, now)
  now += 15 * 60_000; await reconcileOneSnapshot(inbox, fetch, now)
- const first = stored.length
- assert.ok(first >= 2)
+ const first = await stored()
+ assert.equal(first.length, 2)
  current = { ...current, updated_at: '2026-11-01T00:15:00Z', mergeable_state: 'blocked' }
  now += 15 * 60_000; await reconcileOneSnapshot(inbox, fetch, now)
- assert.equal(stored.length, first)
+ assert.deepEqual(await stored(), first)
  current = { ...current, head: { sha: 'b', ref: 'fix' } }
  now += 15 * 60_000; await reconcileOneSnapshot(inbox, fetch, now)
- assert.ok(stored.length > first)
+ assert.equal((await stored()).length, 4)
 })
 
 test('forge thread reader keeps comment authors, so a bot-only thread does not block a ready pull request', async () => {
@@ -288,4 +288,121 @@ test('readSnapshot and readHeadChecks paginate once via Link headers and share c
  assert.equal(freshChecks.statuses.shared?.state, 'success')
  assert.equal(requests.length, 6)
  assert.equal(requests.filter(request => request.status !== 304).length, 0)
+})
+
+test('snapshot replay bounds transaction count and ignores repeated evidence', async t => {
+ const base = createNodeSqliteInboxStorage(':memory:')
+ let transactions = 0
+ const inbox = new PullRequestInbox({ repositories: [repo], storage: {
+  ...base, transaction: run => { transactions++; return base.transaction(run) },
+ } })
+ t.onTestFinished(() => inbox.close())
+ await inbox.seed(repo, pr)
+ await inbox.setMeta('snapshot-reconcile-next', 0)
+ const comments = Array.from({ length: 130 }, (_, i) => ({ id: i + 1, body: 'Please fix', user: { login: 'human' } }))
+ const fetch = async (path: string) => path.includes('/issues/') ? comments : read(path)
+ transactions = 0
+ await reconcileOneSnapshot(inbox, fetch, 1000)
+ assert.ok(transactions <= 6)
+ const first = await inbox.get(repo, 7)
+ assert.equal(Object.keys(first!.comments).length, 130)
+ assert.equal(first!.checks['check_run:1']?.conclusion, 'success')
+ await reconcileOneSnapshot(inbox, fetch, 1000 + 15 * 60_000)
+ assert.deepEqual(await inbox.get(repo, 7), first)
+})
+
+test('a failed snapshot batch stops at the bad delivery and retries the remaining evidence later', async t => {
+ const storage = createNodeSqliteInboxStorage(':memory:')
+ const inbox = new PullRequestInbox({ storage, repositories: [repo] })
+ t.onTestFinished(() => inbox.close())
+ await inbox.seed(repo, pr)
+ const deliveries = [1, 2, 3].map(id => ({
+  id: String(id), event: 'issue_comment',
+  payload: { repository: { full_name: repo }, action: 'edited', issue: { number: 7, pull_request: {} },
+   comment: { id, user: { login: 'human' }, body: 'Please fix' } },
+ }))
+ await storage.execute(`CREATE TRIGGER reject_second BEFORE INSERT ON ${storage.tablePrefix}deliveries
+  WHEN NEW.id = '2' BEGIN SELECT RAISE(ABORT, 'reject second'); END`)
+ await assert.rejects(inbox.replaySnapshot(deliveries), /reject second/)
+ assert.deepEqual(Object.keys((await inbox.get(repo, 7))!.comments), ['1'])
+ await storage.execute('DROP TRIGGER reject_second')
+ await inbox.replaySnapshot(deliveries)
+ assert.deepEqual(Object.keys((await inbox.get(repo, 7))!.comments), ['1', '2', '3'])
+})
+
+test('aborting inside a snapshot batch rolls it back and leaves earlier batches committed', async t => {
+ const base = createNodeSqliteInboxStorage(':memory:')
+ const controller = new AbortController()
+ let inserts = 0
+ const inbox = new PullRequestInbox({ repositories: [repo], storage: {
+  ...base, transaction: run => base.transaction(tx => run({
+   execute: async (sql, args) => {
+    const rows = await tx.execute(sql, args)
+    if (sql.startsWith(`INSERT INTO ${base.tablePrefix}deliveries`) && ++inserts === 3) controller.abort()
+    return rows
+   },
+  })),
+ } })
+ t.onTestFinished(() => inbox.close())
+ await inbox.seed(repo, pr)
+ await inbox.setMeta('snapshot-reconcile-next', 0)
+ const comments = Array.from({ length: 130 }, (_, i) => ({ id: i + 1, body: 'Please fix', user: { login: 'human' } }))
+ const fetch = async (path: string) => path.includes('/issues/') ? comments : read(path)
+ await assert.rejects(reconcileOneSnapshot(inbox, fetch, 1000, undefined, [], controller.signal), { name: 'AbortError' })
+ assert.equal(Object.keys((await inbox.get(repo, 7))!.comments).length, 64)
+ await reconcileOneSnapshot(inbox, fetch, 1000 + 15 * 60_000)
+ assert.equal(Object.keys((await inbox.get(repo, 7))!.comments).length, 130)
+})
+
+test('mixed snapshot evidence has the same state and queued deliveries as serial replay', async t => {
+ const user = { login: 'human', type: 'User' }
+ const fetch = async (path: string) => {
+  if (path.includes('/issues/')) return [{ id: 1, user, body: 'Please fix' }]
+  if (path.includes('/reviews?')) return [{ id: 2, user, state: 'CHANGES_REQUESTED', body: 'Needs work' }]
+  if (path.includes('/comments?')) return [{ id: 3, user, body: 'Change this line' }]
+  if (path.includes('/statuses?')) return [{ id: 4, context: 'test', state: 'success' }]
+  return read(path)
+ }
+ const reconcile = async (serial: boolean) => {
+  const storage = createNodeSqliteInboxStorage(':memory:')
+  const inbox = new PullRequestInbox({ storage, repositories: [repo], clock: () => 1000, activityAuthors: ['bot'] })
+  t.onTestFinished(() => inbox.close())
+  if (serial) inbox.replaySnapshot = async (items, signal) => {
+   for (const item of items) await inbox.ingest(item.id, item.event, item.payload, signal)
+  }
+  await inbox.seed(repo, pr)
+  await inbox.setMeta('snapshot-reconcile-next', 0)
+  await reconcileOneSnapshot(inbox, fetch, 1000)
+  const snapshot = await inbox.get(repo, 7)
+  const deliveries = await storage.execute(`SELECT id, event, result FROM ${storage.tablePrefix}deliveries ORDER BY rowid`)
+  assert.equal(deliveries.length, 6)
+  return { snapshot, deliveries }
+ }
+ assert.deepEqual(await reconcile(false), await reconcile(true))
+})
+
+test('a transient snapshot read failure retries the batch without losing comments', async t => {
+ const base = createNodeSqliteInboxStorage(':memory:')
+ let failRead = false
+ const inbox = new PullRequestInbox({ repositories: [repo], storage: {
+  ...base, transaction: run => base.transaction(tx => run({
+   execute: async (sql, args) => {
+    if (failRead && sql.startsWith('SELECT value, summary FROM')) {
+     failRead = false
+     throw new Error('snapshot read failed')
+    }
+    return tx.execute(sql, args)
+   },
+  })),
+ } })
+ t.onTestFinished(() => inbox.close())
+ await inbox.seed(repo, pr)
+ failRead = true
+ await inbox.replaySnapshot([1, 2].map(id => ({
+  id: String(id), event: 'issue_comment',
+  payload: { repository: { full_name: repo }, action: 'edited', issue: { number: 7, pull_request: {} },
+   comment: { id, user: { login: 'human' }, body: 'Please fix' } },
+ })))
+ assert.equal(failRead, false)
+ assert.deepEqual(Object.keys((await inbox.get(repo, 7))!.comments), ['1', '2'])
 })

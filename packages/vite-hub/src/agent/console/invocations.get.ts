@@ -5,6 +5,7 @@ import { invocationUsage } from "./usage.ts"
 import type {
   AgentInvocationListOptions,
   AgentInvocationListResult,
+  AgentInvocationRecord,
   AgentInvocationRecordStatus,
   AgentInvocationSummary,
   AgentInvocations,
@@ -76,21 +77,50 @@ async function listLifecyclePage(
   return getConsoleInvocations().list(options)
 }
 
-async function summaryWithUsage(
-  invocations: AgentInvocations,
-  summary: AgentInvocationSummary,
-): Promise<ConsoleInvocationSummary> {
-  const observationNames = ["agent.invocation.finish"]
-  if (summary.origin === "otlp") observationNames.push("agent.model.call.finish", "agent.model.call.error", "agent.usage.recorded")
-  if (summary.status === "cancelled") observationNames.push("agent.invocation.cancelled")
-  if (summary.status === "failed") observationNames.push("agent.invocation.error")
-  const invocation = await invocations.get(summary.id, { observationNames })
-  if (!invocation) return summary
-  const usage = invocationUsage(invocation)
-  return {
-    ...summary,
-    ...(usage ? { usage } : {}),
+function usageObservationNames(summaries: readonly AgentInvocationSummary[]): string[] {
+  const names = new Set<string>(["agent.invocation.finish", "agent.usage.recorded"])
+  for (const summary of summaries) {
+    if (summary.origin === "otlp") {
+      names.add("agent.model.call.finish")
+      names.add("agent.model.call.error")
+      names.add("otlp.usage")
+    }
+    if (summary.status === "cancelled") names.add("agent.invocation.cancelled")
+    if (summary.status === "failed") names.add("agent.invocation.error")
   }
+  return [...names]
+}
+
+async function readSummaries(
+  invocations: AgentInvocations,
+  ids: readonly string[],
+): Promise<readonly AgentInvocationSummary[]> {
+  if (typeof invocations.getSummaries === "function") return await invocations.getSummaries(ids)
+  return (await Promise.all(ids.map(id => invocations.getSummary(id)))).filter(summary => summary !== undefined)
+}
+
+async function summariesWithUsage(
+  invocations: AgentInvocations,
+  summaries: readonly AgentInvocationSummary[],
+): Promise<ConsoleInvocationSummary[]> {
+  const legacy = summaries.filter(summary => summary.usage === undefined && summary.usageIncomplete === undefined)
+  if (legacy.length === 0) return [...summaries]
+  const observationNames = usageObservationNames(legacy)
+  const records: readonly AgentInvocationRecord[] = typeof invocations.getMany === "function"
+    ? await invocations.getMany(legacy.map(summary => summary.id), { observationNames })
+    : (await Promise.all(legacy.map(summary => invocations.get(summary.id, { observationNames }))))
+        .filter(record => record !== undefined)
+  const byId = new Map(records.map(record => [record.id, record]))
+  return summaries.map((summary) => {
+    if (summary.usage !== undefined || summary.usageIncomplete !== undefined) return summary
+    const invocation = byId.get(summary.id)
+    if (!invocation) return summary
+    const usage = invocationUsage(invocation)
+    return {
+      ...summary,
+      ...(usage ? { usage } : {}),
+    }
+  })
 }
 
 interface ConsoleInvocationListQuery {
@@ -110,12 +140,9 @@ export async function listConsoleInvocations(query: ConsoleInvocationListQuery):
   }
   if (ids.length > 0) {
     const invocations = getConsoleInvocations()
-    const records = await Promise.all(ids.map(async (id) => {
-      const summary = await invocations.getSummary(id)
-      return summary && summaryWithUsage(invocations, summary)
-    }))
+    const summaries = await readSummaries(invocations, ids)
     return {
-      invocations: records.filter(record => record !== undefined),
+      invocations: await summariesWithUsage(invocations, summaries),
     }
   }
   const cursor = decodeCursor(query.cursor || undefined)
@@ -264,12 +291,12 @@ export async function listConsoleInvocations(query: ConsoleInvocationListQuery):
   const workingIds = new Set(working.invocations.map(invocation => invocation.id))
   const invocations = getConsoleInvocations()
   const result: AgentInvocationListResult = {
-    invocations: await Promise.all([
+    invocations: await summariesWithUsage(invocations, [
       ...working.invocations.filter(invocation => !doneIds.has(invocation.id) && !historyIds.has(invocation.id)),
       ...queued.invocations.filter(invocation => !workingIds.has(invocation.id) && !doneIds.has(invocation.id) && !historyIds.has(invocation.id)),
       ...done.invocations.filter(invocation => !historyIds.has(invocation.id)),
       ...history.invocations,
-    ].map(summary => summaryWithUsage(invocations, summary))),
+    ]),
     remainingStatuses: [...new Set<AgentInvocationRecordStatus>([
       ...("working" in next ? ["running" as const] : []),
       ...("queued" in next ? ["pending" as const] : []),

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { AsyncLocalStorage } from "node:async_hooks"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
   clearActiveCloudflareEnv,
@@ -202,5 +203,24 @@ describe("Cloudflare environment context", () => {
       return getActiveCloudflareEnv()
     })).resolves.toBe(request)
     expect(getActiveCloudflareEnv()).toBe(fallback)
+  })
+
+  it("caches unsupported AsyncLocalStorage.enterWith after the first failure", async () => {
+    const enterWith = vi.spyOn(AsyncLocalStorage.prototype, "enterWith").mockImplementation(() => {
+      throw new Error("AsyncLocalStorage.enterWith is not implemented")
+    })
+    try {
+      const workerCopy = await import("../src/runtime/cloudflare-env.ts?copy=enter-with-unsupported")
+      const env = { KV: "worker-kv" }
+      for (let index = 0; index < 10; index++) workerCopy.setActiveCloudflareEnv(env)
+      expect(enterWith).toHaveBeenCalledTimes(1)
+      expect(workerCopy.getActiveCloudflareEnv()).toBe(env)
+      expect(workerCopy.getActiveCloudflareBinding("KV")).toBe("worker-kv")
+      workerCopy.clearActiveCloudflareEnv()
+      expect(enterWith).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      enterWith.mockRestore()
+    }
   })
 })

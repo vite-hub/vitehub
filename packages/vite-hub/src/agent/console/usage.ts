@@ -1,4 +1,4 @@
-import type { AgentInvocations } from "@vite-hub/agent";
+import type { AgentInvocationRecord, AgentInvocationSummary, AgentInvocations } from "@vite-hub/agent";
 import {
   agentUsagePeriod,
   agentUsageRow,
@@ -32,6 +32,20 @@ export function usageQueryWindow(options: AgentUsageQuery): AgentUsagePeriod {
   throw consoleHttpError(400, viteHubErrorDiagnostics.VITE_HUB_R0072({ message }));
 }
 
+function legacyUsageObservationNames(summaries: readonly AgentInvocationSummary[]): string[] {
+  const names = new Set<string>(["agent.invocation.finish", "agent.usage.recorded", "otlp.usage"]);
+  for (const summary of summaries) {
+    if (summary.origin === "otlp") {
+      names.add("agent.model.call.finish");
+      names.add("agent.model.call.error");
+      names.add("agent.invocation.error");
+    }
+    if (summary.status === "cancelled") names.add("agent.invocation.cancelled");
+    if (summary.status === "failed") names.add("agent.invocation.error");
+  }
+  return [...names];
+}
+
 export async function createUsageSummary(
   invocations: AgentInvocations,
   options: AgentUsageQuery = {},
@@ -48,10 +62,23 @@ export async function createUsageSummary(
     const selected = page.invocations.filter((summary) =>
       matchesAgentUsageQuery(agentUsageRow(summary), options, period),
     );
-    const records = await Promise.all(selected.map((summary) => invocations.get(summary.id)));
-    for (const [index, record] of records.entries()) {
-      const summary = selected[index];
-      if (summary) rows.push(agentUsageRow(record ?? summary));
+    const legacy = selected.filter((summary) => summary.usageIncomplete === undefined);
+    let byId: Map<string, AgentInvocationRecord> | undefined;
+    if (legacy.length > 0) {
+      const legacyIds = legacy.map((summary) => summary.id);
+      const records = typeof invocations.getMany === "function"
+        ? await invocations.getMany(legacyIds, { observationNames: legacyUsageObservationNames(legacy) })
+        : (await Promise.all(legacyIds.map((id) => invocations.get(id)))).filter(
+            (record): record is AgentInvocationRecord => record !== undefined,
+          );
+      byId = new Map(records.map((record) => [record.id, record]));
+    }
+    for (const summary of selected) {
+      rows.push(
+        summary.usageIncomplete !== undefined
+          ? agentUsageRow(summary)
+          : agentUsageRow(byId?.get(summary.id) ?? summary),
+      );
     }
     cursor = page.cursor;
   } while (cursor !== undefined);

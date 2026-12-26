@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { PullRequestInbox, type Snapshot } from '../src/babysitter/inbox/store.ts'
+import { babysitterQueueHealth } from '../src/babysitter/queue-health.ts'
+import { budgetParks, PullRequestInbox, type Snapshot } from '../src/babysitter/inbox/store.ts'
 import { tempDir } from './support/git.ts'
 import { createTestBabysitterRuntime, openLibsqlState, openSqlite, samplePullRequest as pr } from './support/inbox.ts'
 
@@ -63,6 +64,29 @@ it('reads open pull requests the same as a filter over every stored snapshot', a
   await inbox.seed(first, pr(1, { updated_at: '2026-09-13T13:00:00Z' }))
   expect((await inbox.openStatuses()).get(first)?.get(1)).toBe('ready')
   expect((await inbox.claim(1)).map(claim => id(claim.snapshot))).toEqual([`${first}#3`])
+}, 30_000)
+
+it('keeps queue counters, stacks and ordered budget parks while skipping closed history', async () => {
+  const now = 1_000_000
+  const { inbox, execute, statements } = await recorded(() => now)
+  await mixed(inbox)
+  const table = 'vitehub_agent_state_babysitter_pull_requests'
+  await execute(`UPDATE ${table} SET state=NULL WHERE number=6`)
+  await execute(`UPDATE ${table} SET head_repo=repository WHERE number=3`)
+  await execute(`UPDATE ${table} SET base_ref='fix-3' WHERE number=4`)
+  await execute(`UPDATE ${table} SET summary=json_set(summary, '$.wait.reason', 'daily-pass-budget') WHERE number=2`)
+  await execute(`UPDATE ${table} SET status='terminal', summary=json_set(summary, '$.status', 'terminal') WHERE number=5`)
+  const all = await inbox.summary()
+  const queue = await inbox.summary('queue')
+  expect(all).toHaveLength(12)
+  expect(queue).toEqual(all.filter(item => item.status !== 'terminal' || item.state === 'open'))
+  expect(babysitterQueueHealth(queue, now)).toEqual(babysitterQueueHealth(all, now))
+  expect(babysitterQueueHealth(queue, now)).toMatchObject({ suppressed: 2, stackBlocked: 1 })
+  expect(budgetParks(queue).map(item => item.repository)).toEqual([first, second])
+  const [query, args] = statements.find(([sql]) => sql.includes('stack_parent') && sql.includes('UNION ALL'))!
+  const plan = (await execute(`EXPLAIN QUERY PLAN ${query}`, args)).map(row => row.detail)
+  expect(plan).toContain(`SEARCH ${table} USING INDEX ${table}_queue (scope=? AND status=?)`)
+  expect(plan).toContain(`SEARCH ${table} USING INDEX ${table}_head (scope=? AND repository=? AND state=?)`)
 }, 30_000)
 
 it('reads open pull requests through the queue and lease indexes, whatever the closed history holds', async () => {
@@ -160,4 +184,22 @@ it('reads only the due wait across status recovery and wait evaluation on a norm
   await runtime.reconcile('test', { track: async work => await work })
   expect(reads).toEqual([0, 1])
   expect((await inbox.get(first, 1))?.status).toBe('ready')
+})
+
+it('bounds status claims and metadata updates by scope and key', async () => {
+  const { inbox, statements, execute } = await recorded(() => 1_000_000)
+  const keys = ['item%_', 'item%_😀', 'item%`', 'itemXX', '末\uffff:1']
+  for (const key of keys) await inbox.setMeta(key, true)
+  const matching = (prefix: string) => inbox.updateMetaEntries(prefix, entries => ({ result: entries.map(([key]) => key) }))
+  statements.length = 0
+  expect(await inbox.claimStatusDeliveries()).toEqual([])
+  expect(await matching('item%_')).toEqual(keys.slice(0, 2))
+  const reads = statements.filter(([sql]) => /^SELECT .* FROM \w+_meta /.test(sql))
+  expect(reads).toHaveLength(2)
+  for (const [sql, args] of reads) {
+    const plan = await execute(`EXPLAIN QUERY PLAN ${sql}`, args)
+    expect(plan[0]?.detail).toContain('(scope=? AND key>? AND key<?)')
+  }
+  expect(await matching('')).toEqual(keys)
+  expect(await matching('末\uffff')).toEqual(keys.slice(-1))
 })

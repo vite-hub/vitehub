@@ -448,7 +448,7 @@ function parseResourceContents(value: unknown, schemas: McpSchemas): McpResource
   return contents as McpResourceContent[]
 }
 
-async function listAllResources(client: McpResourcesClient, request: McpResourcesRequestOptions | undefined) {
+async function listAllResources(client: McpResourcesClient, firstRequest: McpResourcesRequestOptions, request: McpResourcesRequestOptions) {
   const resources: McpResourceDescriptor[] = []
   const seenCursors = new Set<string>()
   let cursor: string | undefined
@@ -459,7 +459,8 @@ async function listAllResources(client: McpResourcesClient, request: McpResource
       }
       seenCursors.add(cursor)
     }
-    const response = await client.listResources(cursor === undefined ? undefined : { cursor }, request)
+    const pageRequest = cursor === undefined ? firstRequest : request
+    const response = await client.listResources(cursor === undefined ? undefined : { cursor }, pageRequest)
     const page = parseResourceListPage(response, await loadMcpSchemas())
     for (const resource of page.resources) resources.push(resource)
     cursor = page.nextCursor
@@ -559,8 +560,11 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
   }
 
   function withEntries<T>(ctx: SourceContext, run: (entries: ResourceEntry<TKey>[], client: McpResourcesClient, request: McpResourcesRequestOptions) => Promise<T> | T) {
-    return withMcpClient(options.server, ctx, options.request, async (client, request) => {
-      const entries = await createEntries(await listAllResources(client, request), { ...options, request }, client)
+    return withMcpClient(options.server, ctx, options.request, async (client, firstRequest) => {
+      const request = { ...firstRequest }
+      delete request.resumptionToken
+      delete request.onresumptiontoken
+      const entries = await createEntries(await listAllResources(client, firstRequest, request), { ...options, request }, client)
       return await run(entries, client, request)
     })
   }

@@ -86,7 +86,7 @@ it("deletes at most one batch on each wake", async () => {
   expect(await ids()).toHaveLength(51)
 })
 
-it("finds old sent and dead deliveries by due time, so a wake does not read every finished delivery", async () => {
+it("finds old sent, cancelled and dead deliveries by updated time, so a wake does not read every finished delivery", async () => {
   const store = install()
   const execute = vi.spyOn(client, "execute")
   await store.prune({ sentBefore: now - 7 * day, deadBefore: now - 30 * day, limit: 100 })
@@ -99,9 +99,70 @@ it("finds old sent and dead deliveries by due time, so a wake does not read ever
     const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${statement.sql}`, args: statement.args })
     plans.push(...plan.rows.map(row => String(row.detail)).filter(detail => detail.includes("vitehub_webhook_deliveries_state")))
   }
-  const byState = "SEARCH vitehub_webhook_deliveries USING INDEX vitehub_webhook_deliveries_state (state=?)"
-  const byDueTime = "SEARCH vitehub_webhook_deliveries USING INDEX vitehub_webhook_deliveries_state (state=? AND due_at<?)"
-  expect(plans).toEqual([byDueTime, byDueTime, byState, byDueTime])
+  const byUpdatedTime = "SEARCH vitehub_webhook_deliveries USING INDEX vitehub_webhook_deliveries_state_updated (state=? AND updated_at<?)"
+  expect(plans).toEqual([byUpdatedTime, byUpdatedTime, byUpdatedTime, byUpdatedTime])
+})
+
+it("drains full batches on the next wake and throttles partial batches for one minute", async () => {
+  const store = install()
+  const prune = vi.spyOn(store, "prune")
+  for (let index = 0; index < 150; index++) await insert(`whd_old_${String(index).padStart(3, "0")}`, "sent", 8)
+
+  const first = await store.record({ id: "whd_a", webhook: "orders", key: null, event: "order.paid", body: "{}", dueAt: now, now })
+  const second = await store.record({ id: "whd_b", webhook: "orders", key: null, event: "order.paid", body: "{}", dueAt: now, now })
+  await Promise.all([deliverWebhookWake(first), deliverWebhookWake(second)])
+  expect(prune).toHaveBeenCalledTimes(1)
+  expect(await ids()).toHaveLength(52)
+
+  vi.spyOn(Date, "now").mockReturnValue(now + 59_999)
+  const third = await store.record({ id: "whd_c", webhook: "orders", key: null, event: "order.paid", body: "{}", dueAt: now, now: now + 59_999 })
+  await deliverWebhookWake(third)
+  expect(prune).toHaveBeenCalledTimes(2)
+  expect(await ids()).toHaveLength(3)
+
+  vi.spyOn(Date, "now").mockReturnValue(now + 119_998)
+  await deliverWebhookWake(third)
+  expect(prune).toHaveBeenCalledTimes(2)
+
+  vi.spyOn(Date, "now").mockReturnValue(now + 119_999)
+  const fourth = await store.record({ id: "whd_d", webhook: "orders", key: null, event: "order.paid", body: "{}", dueAt: now, now: now + 119_999 })
+  await deliverWebhookWake(fourth)
+  expect(prune).toHaveBeenCalledTimes(3)
+  expect(await ids()).toEqual(["whd_a", "whd_b", "whd_c", "whd_d"])
+})
+
+it("claims pending before expired and skips pruning on the second wake", async () => {
+  const db = drizzle({ client })
+  const store = createDrizzleWebhookStore(db)
+  const wake = vi.fn().mockResolvedValue([undefined, undefined])
+  installWebhooks({
+    webhooks: { orders: defineWebhook({ url: "WEBHOOK_ORDERS_URL", secret: "WEBHOOK_ORDERS_SECRET" }) },
+    store,
+    wake,
+  })
+  await insert("whd_sent_old", "sent", 8)
+  const first = await store.record({ id: "whd_first", webhook: "orders", key: null, event: "order.paid", body: "{}", dueAt: now, now })
+  const second = await store.record({ id: "whd_second", webhook: "orders", key: null, event: "order.paid", body: "{}", dueAt: now, now })
+
+  const claimExpired = vi.spyOn(store, "claimExpired")
+  const execute = vi.spyOn(client, "execute")
+  await deliverWebhookWake(first)
+  expect(execute.mock.calls).toHaveLength(4)
+  expect(claimExpired).not.toHaveBeenCalled()
+
+  execute.mockClear()
+  await deliverWebhookWake(second)
+  expect(execute.mock.calls).toHaveLength(2)
+  expect(claimExpired).not.toHaveBeenCalled()
+
+  await client.execute({
+    sql: "INSERT INTO vitehub_webhook_deliveries (id, webhook, event, body, revision, count, state, attempts, due_at, created_at, updated_at) VALUES ('whd_stuck', 'orders', 'order.paid', '{}', 1, 1, 'sending', 1, ?, ?, ?)",
+    args: [now - 71_000, now - 71_000, now - 71_000],
+  })
+  await deliverWebhookWake({ id: "whd_stuck", revision: 1 })
+  expect(claimExpired).toHaveBeenCalledTimes(1)
+  expect(wake).toHaveBeenCalledTimes(1)
+  expect(await store.get("whd_stuck")).toMatchObject({ state: "sent", attempts: 2 })
 })
 
 it("keeps a kind of delivery that retention sets to false", async () => {
@@ -143,4 +204,18 @@ it("keeps a member send's key without retaining the payload or exposing it in hi
   expect(await store.list()).toEqual([])
   expect((await getWebhookDelivery(sent!.id))[0]?.code).toBe("WEBHOOKS_DELIVERY_NOT_FOUND")
   expect((await client.execute("SELECT length(body) AS size FROM vitehub_webhook_deliveries")).rows.map(row => row.size)).toEqual([0])
+})
+
+it("redacts old keyed payloads after member endpoints are disabled", async () => {
+  install()
+  await createMemberEndpoint({ owner: "user_mei", name: "Claude Code", agent: "claude-code", kind: "inbox" })
+  const [, sent] = await sendToMemberEndpoint("user_mei", { threads: ["thr_1"] }, { event: "comments.send", key: "inbox" })
+  vi.spyOn(Date, "now").mockReturnValue(now + 8 * day)
+  const store = createDrizzleWebhookStore(drizzle({ client }))
+  installWebhooks({ store, webhooks: { orders: defineWebhook({ url: "WEBHOOK_ORDERS_URL", secret: "WEBHOOK_ORDERS_SECRET" }) } })
+  await wakeOne(store)
+
+  expect((await getWebhookDelivery(sent!.id))[0]?.code).toBe("WEBHOOKS_DELIVERY_NOT_FOUND")
+  const result = await client.execute({ sql: "SELECT body, key, state FROM vitehub_webhook_deliveries WHERE id = ?", args: [sent!.id] })
+  expect(result.rows[0]).toMatchObject({ body: "", key: "inbox", state: "sent" })
 })
