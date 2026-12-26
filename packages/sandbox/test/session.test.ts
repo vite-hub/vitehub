@@ -130,6 +130,12 @@ describe("SandboxSession", () => {
     await expect(session.spawn!("true")).rejects.toThrow("Sandbox session is closed");
   });
 
+  it("copies Workspace files eight at a time by default", async () => {
+    const session = await openTrustedHost();
+    expect(session.materializationConcurrency).toBe(8);
+    await session.close();
+  });
+
   it("streams stdin to spawned processes", async () => {
     const session = await openTrustedHost();
     const child = await session.spawn!(process.execPath, [
