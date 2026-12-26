@@ -179,6 +179,105 @@ describe("Cloudflare KV binding", () => {
     await inKV(namespace, () => storage.clear())
     expect(namespace.values.size).toBe(0)
   })
+
+  it("checks expiryItem in a single limit:1 list RPC even with thousands of prefix-colliding keys", async () => {
+    const storage = cfStorage()
+    const namespace = createCloudflareNamespace()
+    const keys = Array.from({ length: 5_000 }, (_, index) => `user:${String(index).padStart(4, "0")}`)
+    const calls: Array<{ cursor?: string, limit?: number, prefix?: string }> = []
+    namespace.list = async (options) => {
+      calls.push(options)
+      const filtered = keys.filter(key => key.startsWith(options.prefix ?? "")).sort()
+      const start = options.cursor ? Number(options.cursor) : 0
+      const page = filtered.slice(start, start + (options.limit ?? 1000))
+      const next = start + page.length
+      return next < filtered.length
+        ? { cursor: String(next), keys: page.map(name => ({ name, expiration: 1_900_000_000 })), list_complete: false }
+        : { keys: page.map(name => ({ name, expiration: 1_900_000_000 })), list_complete: true }
+    }
+
+    await expect(inKV(namespace, () => storage.expiryItem!("user"))).resolves.toBeUndefined()
+    expect(calls).toEqual([{ limit: 1, prefix: "user" }])
+  })
+
+  it("distinguishes expiryItem hits and misses across prefix collisions and empty intermediate pages", async () => {
+    const storage = cfStorage()
+    const namespace = createCloudflareNamespace()
+    const entries = new Map<string, number | undefined>([
+      ["a", 1_900_000_100],
+      ["a:1", 1_900_000_200],
+      ["aa", undefined],
+    ])
+    let emptyFirstPage = false
+    namespace.list = async ({ cursor, limit = 1000, prefix = "" }) => {
+      if (emptyFirstPage && !cursor) return { cursor: "after-empty", keys: [], list_complete: false }
+      const matched = [...entries.keys()].filter(key => key.startsWith(prefix)).sort().slice(0, limit)
+      return { keys: matched.map(name => ({ name, ...(entries.get(name) === undefined ? {} : { expiration: entries.get(name) }) })), list_complete: true }
+    }
+
+    await expect(inKV(namespace, () => storage.expiryItem!("a"))).resolves.toBe(1_900_000_100_000)
+    await expect(inKV(namespace, () => storage.expiryItem!("a:1"))).resolves.toBe(1_900_000_200_000)
+    await expect(inKV(namespace, () => storage.expiryItem!("aa"))).resolves.toBeNull()
+    emptyFirstPage = true
+    await expect(inKV(namespace, () => storage.expiryItem!("a"))).resolves.toBe(1_900_000_100_000)
+    entries.delete("a")
+    await expect(inKV(namespace, () => storage.expiryItem!("a"))).resolves.toBeUndefined()
+  })
+
+  it("runs multi-batch getItems concurrently with bounded concurrency", async () => {
+    const storage = cfStorage()
+    const namespace = createCloudflareNamespace()
+    let inFlight = 0
+    let maxInFlight = 0
+    namespace.get = (async (keys: string | string[]) => {
+      if (!Array.isArray(keys)) return null
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await new Promise(resolve => setTimeout(resolve, 15))
+      inFlight--
+      return new Map(keys.map(key => [key, JSON.stringify(key)]))
+    }) as typeof namespace.get
+    const keys = Array.from({ length: 600 }, (_, index) => `item:${index}`)
+
+    const values = await inKV(namespace, () => storage.getMany(keys))
+
+    expect(values).toEqual(keys)
+    expect(maxInFlight).toBe(5)
+  })
+
+  it("streams clear() page-by-page instead of buffering every key before deleting", async () => {
+    const storage = cfStorage()
+    const namespace = createCloudflareNamespace()
+    for (let index = 0; index < 2_500; index++) namespace.values.set(`s:${String(index).padStart(4, "0")}`, "v")
+    namespace.values.set("keep:1", "v")
+    let listCalls = 0
+    let deleteCalls = 0
+    let deletesBeforeSecondList = 0
+    const rawDelete = namespace.delete
+    namespace.delete = async (key) => {
+      deleteCalls++
+      await rawDelete(key)
+    }
+    namespace.list = async ({ cursor, limit = 1000, prefix = "" }) => {
+      listCalls++
+      if (listCalls === 2) deletesBeforeSecondList = deleteCalls
+      const keys = [...namespace.values.keys()].filter(key => key.startsWith(prefix)).sort()
+      const start = cursor ? keys.findIndex(key => key > cursor) : 0
+      if (start === -1) return { keys: [], list_complete: true }
+      const page = keys.slice(start, start + limit)
+      const last = page.at(-1)
+      return start + page.length < keys.length && last !== undefined
+        ? { cursor: last, keys: page.map(name => ({ name })), list_complete: false }
+        : { keys: page.map(name => ({ name })), list_complete: true }
+    }
+
+    await inKV(namespace, () => storage.clear("s:"))
+
+    expect(listCalls).toBe(3)
+    expect(deleteCalls).toBe(2_500)
+    expect(deletesBeforeSecondList).toBe(1_000)
+    expect([...namespace.values.keys()]).toEqual(["keep:1"])
+  })
 })
 
 describe("Cloudflare KV cursors across isolates", () => {

@@ -35,7 +35,7 @@ export function kvKeyError(keys: unknown): ResultError<"KV_INVALID_KEY" | "KV_KE
     if (typeof key !== "string") continue
     if (key.includes("\u0000") || key.includes("?")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
     const normalized = normalizeKey(key)
-    if (!normalized || /\p{Surrogate}/u.test(normalized) || normalized.split(":").some(segment => segment === "." || segment === "..")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
+    if (!normalized || /\p{Surrogate}/u.test(normalized) || (normalized.includes(".") && normalized.split(":").some(segment => segment === "." || segment === ".."))) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
     const bytes = kvBytesAbove(normalized, kvMaxKeyBytes)
     if (bytes !== undefined) return kvErrorDiagnostics.KV_KEY_TOO_LONG({ bytes, limit: kvMaxKeyBytes })
   }
@@ -57,6 +57,16 @@ export function kvBytesAbove(value: string, limit: number): number | undefined {
   if (value.length * 3 <= limit) return
   const bytes = keyEncoder.encode(value).byteLength
   return bytes > limit ? bytes : undefined
+}
+
+const keyLengthCheckedDrivers = new WeakSet<object>()
+
+export function markDriverKeyLengthChecked(driver: object): void {
+  keyLengthCheckedDrivers.add(driver)
+}
+
+export function isDriverKeyLengthChecked(driver: object): boolean {
+  return keyLengthCheckedDrivers.has(driver)
 }
 
 /** Throws `KV_KEY_TOO_LONG` when a normalized key exceeds 512 UTF-8 bytes. */

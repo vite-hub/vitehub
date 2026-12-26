@@ -66,6 +66,18 @@ describe("labeller preset", () => {
     expect(await intercept({ context: { get: () => message } })).toEqual({ label: "Receipts", rule: "receipts" })
   })
 
+  it("checks cheap header and label fields before body and reuses lowercased body across rules", async () => {
+    const agent = configured({ rules: {
+      wrongLabel: { hasLabel: "STARRED", body: "invoice", label: "Work" },
+      wrongList: { listId: "other.example.test", body: "invoice", label: "Work" },
+      wrongHeader: { header: { "x-custom": "match" }, body: "invoice", label: "Work" },
+      firstBody: { body: "missing-phrase", label: "Work" },
+      secondBody: { body: "YOUR INVOICE", not: { body: "exclude-me" }, label: "Receipts" },
+    } })
+    const intercept = (agent as unknown as { intercept: (context: { context: { get: (key: string) => unknown } }) => unknown }).intercept
+    expect(await intercept({ context: { get: () => message } })).toEqual({ label: "Receipts", rule: "secondBody" })
+  })
+
   it("rejects unsafe configuration and keeps destructive defaults off", async () => {
     expect(configured().options.dryRun).toBe(true)
     expect(configured().options.minConfidence).toBe(0.6)
@@ -92,14 +104,11 @@ describe("labeller preset", () => {
   })
 
   it("keeps explicit false action flags disabled for matching rules", async () => {
-    const calls: string[] = []
+    const calls: unknown[] = []
     const message = {
       channel: "gmail",
-      label: async (name: string) => { calls.push(`label:${name}`) },
-      archive: async () => { calls.push("archive") },
-      markRead: async () => { calls.push("read") },
-      star: async () => { calls.push("star") },
-      trash: async () => { calls.push("trash") },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
+      trash: async () => { calls.push(["trash"]) },
     }
     const flags = { archive: false, read: false, star: false, trash: false }
     const agent = configured({
@@ -109,19 +118,19 @@ describe("labeller preset", () => {
     })
     const finish = agent.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
     await finish({ message, result: { label: "Receipts", rule: "receipt" } })
-    expect(calls).toEqual(["label:Receipts"])
+    expect(calls).toEqual([["modify", { addLabels: ["Receipts"], removeLabels: [] }]])
   })
 
   it("still labels when an extension adds its own finish hook", async () => {
-    const calls: string[] = []
-    const message = { channel: "gmail", label: async (name: string) => { calls.push(`label:${name}`) } }
+    const calls: unknown[] = []
+    const message = { channel: "gmail", modify: async (input: unknown) => { calls.push(["modify", input]) } }
     const extension = defineAgent({
       extends: configured({ rules: { receipt: { subject: "invoice", label: "Receipts" } } }),
       hooks: { "agent:finish": () => { calls.push("extension") } },
     })
     const finish = extension.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
     await finish({ message, result: { label: "Receipts", rule: "receipt" } })
-    expect(calls).toEqual(["label:Receipts", "extension"])
+    expect(calls).toEqual([["modify", { addLabels: ["Receipts"], removeLabels: [] }], "extension"])
   })
 
   it("rejects label colors outside Gmail's palette when the Agent is defined", () => {
@@ -132,14 +141,11 @@ describe("labeller preset", () => {
   })
 
   it("only writes for allowlisted labels with finite confidence", async () => {
-    const calls: string[] = []
+    const calls: unknown[] = []
     const message = {
       channel: "gmail",
-      label: async (name: string) => { calls.push(`label:${name}`) },
-      archive: async () => { calls.push("archive") },
-      markRead: async () => { calls.push("read") },
-      star: async () => { calls.push("star") },
-      trash: async () => { calls.push("trash") },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
+      trash: async () => { calls.push(["trash"]) },
     }
     const agent = configured({ actions: { Work: { archive: true, trash: true } }, trashEnabled: false })
     const finish = agent.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
@@ -148,41 +154,48 @@ describe("labeller preset", () => {
     }
     await finish({ message, result: { label: { choice: "Unknown", confidence: 1, probabilities: { Unknown: 1 } } } })
     await finish({ message, result: { label: { choice: "Work", confidence: 0.8, probabilities: { Work: 0.9 } } } })
-    expect(calls).toEqual(["label:Work", "archive"])
+    expect(calls).toEqual([["modify", { addLabels: ["Work"], removeLabels: ["INBOX"] }]])
   })
 
   it("gates Jev writes on answer confidence instead of label probability", async () => {
-    const calls: string[] = []
+    const calls: unknown[] = []
     const message = {
       channel: "gmail",
-      label: async (name: string) => { calls.push(`label:${name}`) },
-      archive: async () => { calls.push("archive") },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
     }
     const agent = configured({ actions: { Work: { archive: true } } })
     const finish = agent.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
     await finish({ message, result: { label: { choice: "Work", confidence: 0.4, probabilities: { Work: 0.99 } } } })
     expect(calls).toEqual([])
     await finish({ message, result: { label: { choice: "Work", confidence: 0.6, probabilities: { Work: 0.5 } } } })
-    expect(calls).toEqual(["label:Work", "archive"])
+    expect(calls).toEqual([["modify", { addLabels: ["Work"], removeLabels: ["INBOX"] }]])
   })
 
-  it("applies label actions to rule-selected labels", async () => {
-    const calls: string[] = []
-    const message = {
-      channel: "gmail",
-      label: async (name: string) => { calls.push(`label:${name}`) },
-      archive: async () => { calls.push("archive") },
-      markRead: async () => { calls.push("read") },
-      star: async () => { calls.push("star") },
-      trash: async () => { calls.push("trash") },
-    }
+  it("combines label, archive, read, and star into one modify call with the current Gmail IDs", async () => {
+    const calls: unknown[] = []
     const agent = configured({
-      actions: { Receipts: { archive: true, star: true } },
+      actions: { Receipts: { archive: true, read: true, star: true } },
       rules: { receipts: { subject: "invoice", label: "Receipts" } },
     })
     const finish = agent.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
-    await finish({ message, result: { label: "Receipts", rule: "receipts" } })
-    expect(calls).toEqual(["label:Receipts", "archive", "star"])
+    const inboxMessage = {
+      channel: "gmail",
+      data: { labelIds: ["INBOX", "UNREAD"] },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
+      trash: async () => { calls.push(["trash"]) },
+    }
+    await finish({ message: inboxMessage, result: { label: "Receipts", rule: "receipts" } })
+    expect(calls).toEqual([["modify", { addLabels: ["Receipts", "STARRED"], currentLabelIds: ["INBOX", "UNREAD"], removeLabels: ["INBOX", "UNREAD"] }]])
+
+    calls.length = 0
+    const alreadyDone = {
+      channel: "gmail",
+      data: { labelIds: ["Label_42", "STARRED"] },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
+      trash: async () => { calls.push(["trash"]) },
+    }
+    await finish({ message: alreadyDone, result: { label: "Receipts", rule: "receipts" } })
+    expect(calls).toEqual([["modify", { addLabels: ["Receipts"], currentLabelIds: ["Label_42", "STARRED"], removeLabels: [] }]])
   })
 
   it("offers Jev only the labels with a description", () => {
@@ -207,9 +220,7 @@ describe("labeller preset", () => {
     const calls: unknown[] = []
     const message = {
       channel: "gmail",
-      label: async (name: string) => { calls.push(["label", name]) },
       modify: async (input: unknown) => { calls.push(["modify", input]) },
-      archive: async () => { calls.push(["archive"]) },
     }
     const relabel = configured({ relabel: true, actions: { Work: { archive: true } } })
     const finish = relabel.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
@@ -217,7 +228,7 @@ describe("labeller preset", () => {
     await finish({ message, result: { label: { choice: "Work", confidence: 0.2 } } })
     await finish({ message, result: { label: "none" } })
     expect(calls).toEqual([
-      ["modify", { addLabels: ["Work"], removeLabels: ["Receipts"] }], ["archive"],
+      ["modify", { addLabels: ["Work"], removeLabels: ["Receipts", "INBOX"] }],
       ["modify", { addLabels: [], removeLabels: ["Receipts", "Work"] }],
       ["modify", { addLabels: [], removeLabels: ["Receipts", "Work"] }],
     ])
@@ -279,7 +290,27 @@ describe("labeller preset", () => {
     }
     const cleanup = { receipts: { label: "Receipts", olderThan: 30 }, work: { label: "Work", olderThan: 7 } }
     await expect(cleanupLabeller(configured({ cleanup, client, dryRun: false, trashEnabled: true }), { apply: true })).rejects.toMatchObject({ status: 429 })
-    expect(requests).toEqual(["GET messages", "POST messages/batchModify"])
+    expect(requests).toEqual(["GET messages", "GET messages", "POST messages/batchModify"])
+  })
+
+  it("queries cleanup rules concurrently with a minimal fields projection", async () => {
+    let active = 0
+    let maxActive = 0
+    const queries: unknown[] = []
+    const client = async (request: { method: string, path: string, query?: Record<string, unknown> }) => {
+      queries.push(request.query)
+      active++
+      maxActive = Math.max(maxActive, active)
+      await new Promise(resolve => setTimeout(resolve, 25))
+      active--
+      const label = /label:"([^"]+)"/.exec(String(request.query?.q))?.[1]
+      return { messages: [{ id: `${label}-1` }] }
+    }
+    const cleanup = { receipts: { label: "Receipts", olderThan: 30 }, work: { label: "Work", olderThan: 7 } }
+    const result = await cleanupLabeller(configured({ cleanup, client, dryRun: true }))
+    expect(maxActive).toBe(2)
+    expect(result.rules.map(rule => rule.rule)).toEqual(["receipts", "work"])
+    expect(queries.every(query => (query as Record<string, unknown>).fields === "messages(id)")).toBe(true)
   })
 
   it("moves one or two matches without a batch", async () => {
@@ -312,7 +343,7 @@ describe("labeller preset", () => {
       applied: true,
       rules: [{ messageIds: ["m1", "gone", "spam"], query, rule: "promotions" }],
     })
-    expect(queries).toEqual([{ includeSpamTrash: true, maxResults: 500, q: query }])
+    expect(queries).toEqual([{ fields: "messages(id)", includeSpamTrash: true, maxResults: 500, q: query }])
     expect(requests).toEqual(["GET messages", "POST messages/batchModify", "POST messages/m1/trash", "POST messages/gone/trash", "POST messages/spam/trash"])
   })
 

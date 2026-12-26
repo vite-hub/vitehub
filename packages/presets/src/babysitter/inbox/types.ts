@@ -1,3 +1,6 @@
+import type { HostHead } from '../approval.ts'
+import type { DailyPassBudget, ProgressBudget, ReviewPushBudget } from './budgets.ts'
+import type { PullRequestWait } from './wait-state.ts'
 import * as v from 'valibot'
 
 const actor = v.nullish(v.object({ login: v.optional(v.string()), type: v.optional(v.string()), __typename: v.optional(v.string()) }))
@@ -125,3 +128,39 @@ export interface GitHubDelivery extends GitHubEvidence {
   check_run?: GitHubEvidence; check_suite?: GitHubEvidence; workflow_run?: GitHubEvidence; ref?: string; after?: string
 }
 export const parseDelivery = (value: unknown): GitHubDelivery => v.parse(deliverySchema, value)
+
+export type Snapshot = {
+  repository: string; number: number; pr: GitHubPullRequestRecord | null
+  generation: number; handled: number; dirtyAt: number; nextAt: number; revision?: number
+  status: 'ready' | 'working' | 'waiting' | 'terminal'
+  wait?: PullRequestWait
+  lastRepair?: { head: string; summary: string; session?: string }
+  mergedHead?: string
+  lease: string | null; leaseUntil: number; attempts: number
+  progressBudget?: ProgressBudget
+  /** Review-driven pushes on this PR. Set when `budgets.reviewPushes` is configured. */
+  reviewPushBudget?: ReviewPushBudget
+  /** Model passes in the last 24 hours. Set when `budgets.dailyPasses` is configured. */
+  dailyPassBudget?: DailyPassBudget
+  /** Generation of the last human comment or review. A wait rejected before it stays free. */
+  humanFeedbackGeneration?: number
+  metadataEdits?: Partial<Record<'title' | 'body', { generation: number; externalGeneration: number }>>
+  recoveryHead?: string
+  sourcePushHead?: string
+  sourcePushHeads?: string[]
+  sourcePushOverflow?: boolean
+  prospectivePush?: { token: string; heads: string[] }
+  /** Heads the host pushed whose new commits are all its own, oldest first. An approval carries over along them. */
+  hostHeads?: HostHead[]
+  /** Heads the host asked GitHub to update with the base. The host's own `synchronize` from one adds a `hostHeads` entry. */
+  hostUpdates?: string[]
+  threadReopens?: Record<string, number>
+  /** Authenticated outcome replies, including IDs used by thread-only reads. */
+  ownedReviewCommentIds?: string[]
+  hydrated: boolean; refresh: boolean; feedbackRefresh: boolean
+  comments: Record<string, GitHubEvidence>; reviews: Record<string, GitHubEvidence>
+  reviewComments: Record<string, GitHubEvidence>; checks: Record<string, GitHubEvidence>; statuses: Record<string, GitHubEvidence>
+  ciEvidence?: Record<string, unknown>[]
+  threads: GitHubReviewThread[]; threadsHydrated?: boolean; reasons: string[]; lastResult?: string
+}
+export type SnapshotPatch = Partial<Pick<Snapshot, 'pr' | 'comments' | 'reviews' | 'reviewComments' | 'checks' | 'statuses' | 'threads' | 'hydrated' | 'refresh' | 'feedbackRefresh' | 'threadsHydrated' | 'ciEvidence'>>
