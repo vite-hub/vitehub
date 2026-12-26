@@ -287,8 +287,18 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       return { id, statement: afterBatchCommit(statement, () => onCommit(id)) }
     },
     async pruneGroups(markerTopic, deliveryNamespace) {
-      await query(sql`DELETE FROM ${table} AS marker WHERE marker.topic = ${markerTopic} AND NOT EXISTS (
-        SELECT 1 FROM ${table} AS delivery WHERE ${inNamespace(deliveryNamespace, sql.raw("delivery.topic"))}
+      const postgres = isPostgres(db)
+      const deliveries = inNamespace(deliveryNamespace, sql.raw("delivery.topic"))
+      const colons = postgres ? sql`position(':' IN marker.id)` : sql`instr(marker.id, ':')`
+      const group = postgres
+        ? sql`split_part(delivery.idempotency_key, ':', 1)`
+        : sql`CASE WHEN instr(delivery.idempotency_key, ':') > 0 THEN substr(delivery.idempotency_key, 1, instr(delivery.idempotency_key, ':') - 1) ELSE delivery.idempotency_key END`
+      const unused = postgres
+        ? sql`NOT EXISTS (SELECT 1 FROM ${table} AS delivery WHERE ${deliveries} AND ${group} = marker.id)`
+        : sql`marker.id NOT IN (SELECT ${group} FROM ${table} AS delivery WHERE ${deliveries})`
+      await query(sql`DELETE FROM ${table} AS marker WHERE marker.topic = ${markerTopic} AND ${colons} = 0 AND ${unused} RETURNING id`)
+      await query(sql`DELETE FROM ${table} AS marker WHERE marker.topic = ${markerTopic} AND ${colons} > 0 AND NOT EXISTS (
+        SELECT 1 FROM ${table} AS delivery WHERE ${deliveries}
           AND (delivery.idempotency_key = marker.id OR substr(delivery.idempotency_key, 1, length(marker.id) + 1) = marker.id || ':')
       ) RETURNING id`)
     },

@@ -181,6 +181,44 @@ describe.each(databases)("outbox on %s", (_, open) => {
     expect(await outbox.list({ namespace: "events-extra" })).toHaveLength(1)
   })
 
+  it("prunes a group marker only when no delivery of its namespace has its ID, with or without a suffix", async () => {
+    const { db, outbox } = await openOutbox(open)
+    const put = async (topic: string, idempotencyKey: string, id?: string) => {
+      await db.transaction(tx => outbox.stage(tx, { idempotencyKey, payload: null, topic }, () => {}, id === undefined ? {} : { id }))
+    }
+    const groups = ["evt_a", "evt_b", "evt_c", "evt_d", "evt_e", "x:y", "x:z", "x:w"]
+    for (const id of groups) await put("keys:key", `hash-${id}`, id)
+    await put("events:one", "evt_a")
+    await put("events:two", "evt_b:replay:7f")
+    await put("events:one", "evt_cc")
+    await put("events-extra:one", "evt_d")
+    await put("events:one", ":evt_e")
+    await put("events:one", "x:y:replay:1")
+    await put("events:two", "x:w")
+
+    await outbox.pruneGroups("keys:key", "events")
+
+    expect((await outbox.list({ namespace: "keys" })).map(entry => entry.id).sort()).toEqual(["evt_a", "evt_b", "x:w", "x:y"])
+    expect(await outbox.list({ namespace: "events" })).toHaveLength(6)
+    expect(await outbox.list({ namespace: "events-extra" })).toHaveLength(1)
+  })
+
+  it.runIf(_ === "libSQL")("reads the deliveries once to prune group markers", async () => {
+    const { db, outbox: seeded } = await openOutbox(open)
+    await db.transaction(tx => seeded.stage(tx, { payload: null, topic: "events:one" }, () => {}))
+    const statements: unknown[] = []
+    const all = db.all!.bind(db)
+    const outbox = createOutbox(new Proxy(db, { get: (target, key) => key === "all" ? (statement: unknown) => (statements.push(statement), all(statement as never)) : Reflect.get(target, key) }) as never)
+    await outbox.pruneGroups("keys:key", "events")
+    const { dialect } = db as unknown as { dialect: { sqlToQuery: (query: unknown) => { sql: string, params: string[] } } }
+    const plans = await Promise.all(statements.map(async (statement) => {
+      const { sql: text, params } = dialect.sqlToQuery(statement)
+      return await all(sql.raw(`EXPLAIN QUERY PLAN ${text.replace(/\?/g, () => `'${params.shift()}'`)}`))
+    }))
+    expect(plans).toHaveLength(2)
+    expect(JSON.stringify(plans[0])).not.toContain("CORRELATED")
+  })
+
   it("keeps a staged message only when the transaction commits", async () => {
     const { db, outbox, stage } = await openOutbox(open)
     const committed: string[] = []
