@@ -434,112 +434,148 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
         }
       }
       if (cursor === undefined) yield { cursor: atCursor }
+      if (signal.aborted) return
       const url = new URL(options.jetstream ?? defaultJetstream)
       for (const collection of collections) url.searchParams.append("wantedCollections", collection)
       url.searchParams.set("cursor", String(at))
-      const unread = (data: unknown) => {
-        const event = readJetstreamCommit(data)
+      const collectionFilter = createCollectionFilter(collections)
+      const socket = new WebSocket(url)
+      let queue: Array<BlueskyJetstreamCommit | undefined> = []
+      let head = 0
+      let ended = false
+      let wake: (() => void) | undefined
+      const notify = () => {
+        wake?.()
+        wake = undefined
+      }
+      const onMessage = (message: MessageEvent) => {
+        if (ended) return
+        const event = readJetstreamCommit(message.data, collectionFilter)
         if (!event || event.time_us < at) return
         if (event.time_us === at && (firstId !== undefined || seen !== undefined)) {
           const id = `${event.did}/${event.commit.collection}/${event.commit.rkey}`
           if (firstId === id || seen?.has(id)) return
         }
-        return event
+        queue.push(event)
+        if (queue.length - head >= queueLimit) {
+          ended = true
+          socket.close()
+        }
+        notify()
       }
-      for await (const event of socketMessages(url, signal, unread)) {
-        if (event.time_us < at) continue
-        const id = `${event.did}/${event.commit.collection}/${event.commit.rkey}`
-        if (event.time_us > at) {
-          at = event.time_us
-          firstId = id
-          seen = undefined
-          atCursor = `${at} ${id}`
+      const end = () => {
+        ended = true
+        notify()
+      }
+      socket.addEventListener("message", onMessage)
+      socket.addEventListener("close", end)
+      socket.addEventListener("error", end)
+      signal.addEventListener("abort", end, { once: true })
+      try {
+        while (!signal.aborted) {
+          if (head < queue.length) {
+            const event = queue[head]
+            queue[head++] = undefined
+            if (head === queue.length) {
+              if (queue.length > queueCompactThreshold) queue = []
+              else queue.length = 0
+              head = 0
+            }
+            else if (head >= queueCompactThreshold && head * 2 >= queue.length) {
+              queue = queue.slice(head)
+              head = 0
+            }
+            if (event === undefined || event.time_us < at) continue
+            const id = `${event.did}/${event.commit.collection}/${event.commit.rkey}`
+            if (event.time_us > at) {
+              at = event.time_us
+              firstId = id
+              seen = undefined
+              atCursor = `${at} ${id}`
+            }
+            else if (seen !== undefined) {
+              if (seen.has(id)) continue
+              seen.add(id)
+              atCursor = `${atCursor} ${id}`
+            }
+            else if (firstId === undefined) {
+              firstId = id
+              atCursor = `${at} ${id}`
+            }
+            else {
+              if (firstId === id) continue
+              seen = new Set([firstId, id])
+              atCursor = `${atCursor} ${id}`
+            }
+            yield { cursor: atCursor, event }
+          }
+          else if (ended) return
+          else await new Promise<void>(resolve => wake = resolve)
         }
-        else if (seen !== undefined) {
-          if (seen.has(id)) continue
-          seen.add(id)
-          atCursor = `${atCursor} ${id}`
-        }
-        else if (firstId === undefined) {
-          firstId = id
-          atCursor = `${at} ${id}`
-        }
-        else {
-          if (firstId === id) continue
-          seen = new Set([firstId, id])
-          atCursor = `${atCursor} ${id}`
-        }
-        yield { cursor: atCursor, event }
+      }
+      finally {
+        ended = true
+        queue = []
+        head = 0
+        socket.removeEventListener("message", onMessage)
+        socket.removeEventListener("close", end)
+        socket.removeEventListener("error", end)
+        signal.removeEventListener("abort", end)
+        socket.close()
       }
     },
   }
 }
 
-async function* socketMessages(url: URL, signal: AbortSignal, unread: (data: unknown) => BlueskyJetstreamCommit | undefined): AsyncGenerator<BlueskyJetstreamCommit> {
-  if (signal.aborted) return
-  const socket = new WebSocket(url)
-  let queue: Array<BlueskyJetstreamCommit | undefined> = []
-  let head = 0
-  let ended = false
-  let wake: (() => void) | undefined
-  const notify = () => {
-    wake?.()
-    wake = undefined
-  }
-  const onMessage = (event: MessageEvent) => {
-    if (ended) return
-    const commit = unread(event.data)
-    if (!commit) return
-    queue.push(commit)
-    if (queue.length - head >= queueLimit) {
-      ended = true
-      socket.close()
+interface CollectionFilter {
+  matchRaw: (data: string) => boolean
+  matchCollection: (collection: string) => boolean
+}
+
+function createCollectionFilter(collections: readonly string[]): CollectionFilter | undefined {
+  if (collections.length === 0) return undefined
+  const exact = new Set<string>()
+  const prefixes: string[] = []
+  const rawTokens: string[] = []
+  for (const collection of collections) {
+    const star = collection.indexOf("*")
+    if (star !== -1) {
+      if (star === 0 || star !== collection.length - 1) return undefined
+      const prefix = collection.slice(0, -1)
+      prefixes.push(prefix)
+      rawTokens.push(JSON.stringify(prefix).slice(0, -1))
     }
-    notify()
-  }
-  const end = () => {
-    ended = true
-    notify()
-  }
-  socket.addEventListener("message", onMessage)
-  socket.addEventListener("close", end)
-  socket.addEventListener("error", end)
-  signal.addEventListener("abort", end, { once: true })
-  try {
-    while (!signal.aborted) {
-      if (head < queue.length) {
-        const data = queue[head]
-        queue[head++] = undefined
-        if (head === queue.length) {
-          if (queue.length > queueCompactThreshold) queue = []
-          else queue.length = 0
-          head = 0
-        }
-        else if (head >= queueCompactThreshold && head * 2 >= queue.length) {
-          queue = queue.slice(head)
-          head = 0
-        }
-        if (data !== undefined) yield data
-      }
-      else if (ended) return
-      else await new Promise<void>(resolve => wake = resolve)
+    else {
+      exact.add(collection)
+      rawTokens.push(JSON.stringify(collection))
     }
   }
-  finally {
-    ended = true
-    queue = []
-    head = 0
-    socket.removeEventListener("message", onMessage)
-    socket.removeEventListener("close", end)
-    socket.removeEventListener("error", end)
-    signal.removeEventListener("abort", end)
-    socket.close()
+  const singleRaw = rawTokens.length === 1 ? rawTokens[0] : undefined
+  const singleExact = prefixes.length === 0 && exact.size === 1 ? collections[0] : undefined
+  return {
+    matchRaw: singleRaw !== undefined
+      ? data => data.includes(singleRaw)
+      : (data) => {
+          for (let i = 0; i < rawTokens.length; i++) {
+            if (data.includes(rawTokens[i]!)) return true
+          }
+          return false
+        },
+    matchCollection: singleExact !== undefined
+      ? collection => collection === singleExact
+      : (collection) => {
+          if (exact.has(collection)) return true
+          for (let i = 0; i < prefixes.length; i++) {
+            if (collection.startsWith(prefixes[i]!)) return true
+          }
+          return false
+        },
   }
 }
 
-function readJetstreamCommit(data: unknown): BlueskyJetstreamCommit | undefined {
+function readJetstreamCommit(data: unknown, filter?: CollectionFilter): BlueskyJetstreamCommit | undefined {
   if (typeof data !== "string") return
-  if (!data.includes('"commit"') && !data.includes("\\u")) return
+  if ((!data.includes('"commit"') || (filter !== undefined && !filter.matchRaw(data))) && !data.includes("\\u")) return
   let value: unknown
   try {
     value = JSON.parse(data)
@@ -550,6 +586,7 @@ function readJetstreamCommit(data: unknown): BlueskyJetstreamCommit | undefined 
   if (!isRecord(value) || value.kind !== "commit" || typeof value.did !== "string" || typeof value.time_us !== "number" || !Number.isSafeInteger(value.time_us)) return
   const { commit } = value
   if (!isRecord(commit) || typeof commit.rev !== "string" || typeof commit.collection !== "string" || typeof commit.rkey !== "string") return
+  if (filter !== undefined && !filter.matchCollection(commit.collection)) return
   const { operation } = commit
   if (operation !== "create" && operation !== "update" && operation !== "delete") return
   const parsed: BlueskyJetstreamCommit["commit"] = {
