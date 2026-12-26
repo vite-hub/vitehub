@@ -115,7 +115,32 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
     await deleteObjects([hashPath(hash)])
   }
 
-  async function findByHash(hash: string): Promise<MediaRecord | undefined> {
+  let initialized = false
+  async function initializeHashes(pathname: string): Promise<void> {
+    if (initialized) return
+    const marker = hashPath("initialized")
+    if (!await readJson(marker, { fresh: true })) {
+      const groups = new Map<string, string[]>()
+      await scanMatchingRecords((record) => {
+        if (record.hash && /^[a-f0-9]{64}$/.test(record.hash)) {
+          const owners = groups.get(record.hash) ?? []
+          owners.push(record.pathname)
+          groups.set(record.hash, owners)
+        }
+        return false
+      }, pathname)
+      await mapWithLimit([...groups], legacyScanConcurrency, async ([hash, owners]) => {
+        const path = hashPath(hash)
+        if (!await readJson(path, { fresh: true })) {
+          await writeJson(path, { pathname: owners[0], pathnames: owners })
+        }
+      })
+      await writeJson(marker, { initialized: true })
+    }
+    initialized = true
+  }
+
+  async function findByHash(hash: string, retryLegacy = true): Promise<MediaRecord | undefined> {
     const options = { fresh: true }
     const entry = parseHashIndex(await readJson(hashPath(hash), options))
     if (!entry) return undefined
@@ -132,14 +157,16 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
       }
       dead.add(canonical(pathname))
     }
+    if (entry.legacy && retryLegacy) {
+      const latest = parseHashIndex(await readJson(hashPath(hash), options))
+      if (latest?.legacy && latest.pathname === entry.pathname) await repairHashIndex(hash, entry.pathname)
+      if (latest) return findByHash(hash, false)
+    }
     return undefined
   }
 
-  async function addHashReference(hash: string, pathname: string, replaceStale = false): Promise<void> {
-    if (replaceStale) {
-      await writeJson(hashPath(hash), { pathname, pathnames: [pathname] })
-      return
-    }
+  async function addHashReference(hash: string, pathname: string): Promise<void> {
+    await initializeHashes(pathname)
     const entry = parseHashIndex(await readJson(hashPath(hash), { fresh: true }))
     if (!entry) {
       await writeJson(hashPath(hash), { pathname, pathnames: [pathname] })
@@ -151,6 +178,7 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
   }
 
   async function replaceHashReference(hash: string, from: string, to: string): Promise<void> {
+    await initializeHashes(to)
     const entry = parseHashIndex(await readJson(hashPath(hash), { fresh: true }))
     if (!entry) {
       await writeJson(hashPath(hash), { pathname: to, pathnames: [to] })

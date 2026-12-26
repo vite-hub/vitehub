@@ -653,7 +653,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     if (appliedCrops) record.crops = appliedCrops.crops
     if (previous) await context.clearDerived(object.pathname)
     await writeRecord(record)
-    await addHashReference(analysis.hash, record.pathname, Boolean(dedupe))
+    await addHashReference(analysis.hash, record.pathname)
     for (const replacement of uniqueReplacements(appliedCrops?.removed ?? [])) {
       if (!hasReplacement(record, replacement.pathname)) await removeReplacement(replacement, record.pathname)
     }

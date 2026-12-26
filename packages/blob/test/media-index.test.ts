@@ -52,6 +52,26 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     expect(ok(await storage.media.put("probe.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
   })
 
+  it("follows a repaired legacy pointer after a raw overwrite", async () => {
+    const { putIf: _putIf, ...driver } = createTestStore().driver
+    const storage = createBlobStorage(driver, "default", { images: false })
+    const first = ok(await storage.media.put("first.txt", "same"))
+    ok(await storage.media.put("other.txt", "same"))
+    await driver.put(`${mediaHashesPrefix}${first.hash}.json`, JSON.stringify({ pathname: first.pathname }), {})
+    ok(await storage.put("first.txt", "changed"))
+    expect(ok(await storage.media.put("probe.txt", "same", { dedupe: true })).pathname).toBe("other.txt")
+  })
+
+  it("backfills legacy analysis without a hash pointer", async () => {
+    const { driver, storage } = createTestStore()
+    ok(await storage.put("legacy.txt", "same"))
+    const legacy = { ...ok(await storage.head("legacy.txt")), hash: await sha256Hex("same"), contentType: "text/plain", updatedAt: new Date().toISOString() }
+    await driver.put(`${mediaRecordsPrefix}legacy.txt.json`, JSON.stringify(legacy), {})
+    ok(await storage.media.put("new.txt", "same"))
+    ok(await storage.media.remove("new.txt"))
+    expect(ok(await storage.media.put("probe.txt", "same", { dedupe: true })).pathname).toBe("legacy.txt")
+  })
+
   it("removes a unique media object in O(1) without scanning bucket records", async () => {
     const { driver, storage } = createTestStore()
     for (let i = 0; i < 20; i++) {

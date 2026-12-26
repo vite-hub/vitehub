@@ -212,7 +212,7 @@ describe("media records on the fs driver", () => {
     ok(await storage.media.replaceCrop("gone.jpg", "wide", await photo(160, 90)))
     await (await storage.serve(request(), "gone.jpg", { variant: { crop: "wide", width: 64 } })).body?.cancel()
     ok(await storage.media.remove("gone.jpg"))
-    expect(ok(await storage.list({ prefix: "_vitehub/" })).items).toEqual([])
+    expect(ok(await storage.list({ prefix: "_vitehub/" })).items.map(item => item.pathname)).toEqual(["_vitehub/media/hashes/initialized.json"])
     expect(ok(await storage.media.put("again.jpg", await photo(100, 100), { dedupe: true })).pathname).toBe("again.jpg")
     expect(record.hash).toBeDefined()
   })
