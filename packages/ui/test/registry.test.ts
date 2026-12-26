@@ -227,7 +227,7 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
   });
 
   it("adds the peers of comark-ui, so an app that does not install peers can build the item", () => {
-    for (const name of ["markdown", "message-parts"]) expect(built(name).dependencies, name).toEqual(expect.arrayContaining(["comark-ui", "markshape"]));
+    for (const name of ["markdown", "message-parts"]) expect(built(name).dependencies, name).toEqual(expect.arrayContaining(["comark-ui", "comark", "markshape"]));
   });
 
   it("has the example of each ported item that has one in Vue, so the parity check covers the item", () => {

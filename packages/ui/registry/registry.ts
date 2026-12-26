@@ -94,7 +94,7 @@ const installedImports: Record<string, string> = {
   "src/motion/spring.ts": "./frame.ts",
 };
 
-const requiredPeers = new Map([["comark-blocks", ["markshape"]], ["comark-ui", ["markshape"]]]);
+const requiredPeers = new Map([["comark-blocks", ["comark", "markshape"]], ["comark-ui", ["comark", "markshape"]]]);
 
 const themeTokens = new Set(["font-sans", "font-mono"]);
 
