@@ -1,6 +1,32 @@
+<script lang="ts">
+type RollNumberFn = typeof import("@vite-hub/ui/motion").rollNumber;
+
+let loadedRollNumber: RollNumberFn | undefined;
+let pendingRollNumber: Promise<RollNumberFn> | undefined;
+
+function loadRollNumber(): Promise<RollNumberFn> {
+  return (pendingRollNumber ??= import("@vite-hub/ui/motion").then(
+    (motion) => (loadedRollNumber = motion.rollNumber),
+    (error) => {
+      pendingRollNumber = undefined;
+      throw error;
+    },
+  ));
+}
+
+function isMotionOff(element: Element): boolean {
+  let node: Element | null = element;
+  while (node) {
+    if (node.closest('[data-motion="none"]')) return true;
+    const root = node.getRootNode();
+    node = root instanceof ShadowRoot ? root.host : null;
+  }
+  return false;
+}
+</script>
+
 <script setup lang="ts">
-import { rollNumber } from "@vite-hub/ui/motion";
-import { type ComponentPublicInstance, createTextVNode, shallowRef, type VNode, watch } from "vue";
+import { type ComponentPublicInstance, createTextVNode, onBeforeUnmount, shallowRef, type VNode, watch } from "vue";
 import { elementOf } from "./element.ts";
 import type { RollNumberProps, RollNumberSlots } from "./types.ts";
 
@@ -11,14 +37,60 @@ defineSlots<RollNumberSlots<VNode>>();
 const format = (value: number) => props.text ?? (props.format ?? String)(value);
 const seed = format(props.value);
 const element = shallowRef<HTMLElement>();
+let shownValue = props.value;
+let shownText = seed;
+let seededRoot: HTMLElement | undefined;
+let runId = 0;
+let active = true;
+
+onBeforeUnmount(() => {
+  active = false;
+});
+
 function setElement(value: Element | ComponentPublicInstance | null) {
   const next = elementOf(value);
   if (!next) return;
-  if (element.value && next !== element.value) next.textContent = format(props.value);
+  if (element.value && next !== element.value) {
+    const currentText = format(props.value);
+    next.textContent = currentText;
+    shownValue = props.value;
+    shownText = currentText;
+    seededRoot = undefined;
+  }
   element.value = next;
 }
+
+function applyRoll(roll: RollNumberFn, root: HTMLElement, value: number, prevValue: number, prevText: string) {
+  if (seededRoot !== root) {
+    roll(root, prevValue, () => prevText);
+    seededRoot = root;
+  }
+  roll(root, value, format);
+  shownValue = value;
+  shownText = format(value);
+}
+
 watch(() => [element.value, props.value, props.text, props.format] as const, ([root, value]) => {
-  if (root) rollNumber(root, value, format);
+  if (!root) return;
+  const generation = ++runId;
+  const nextText = format(value);
+  if (nextText === shownText && value === shownValue) return;
+  const prevValue = shownValue;
+  const prevText = shownText;
+  if (loadedRollNumber) {
+    applyRoll(loadedRollNumber, root, value, prevValue, prevText);
+    return;
+  }
+  if (!root.isConnected || typeof requestAnimationFrame !== "function" || isMotionOff(root)) {
+    if (root.textContent !== nextText) root.textContent = nextText;
+    shownValue = value;
+    shownText = nextText;
+    return;
+  }
+  void loadRollNumber().then((roll) => {
+    if (!active || generation !== runId || element.value !== root) return;
+    applyRoll(roll, root, value, prevValue, prevText);
+  });
 }, { flush: "post" });
 </script>
 

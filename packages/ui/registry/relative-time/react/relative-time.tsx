@@ -24,7 +24,7 @@ export function RelativeTime({ at, threshold = "3w", format = "long", locale = "
     setMounted(true);
     if (!clocked) return watchSharedNow(setShared);
   }, [clocked]);
-  const { time, tip } = relativeTimeView({ at, threshold, format, locale }, provided ?? shared, mounted);
+  const { time, tip } = relativeTimeView({ at, threshold, format, locale, includeTip: !plain }, provided ?? shared, mounted);
 
   if (!time) return <time data-slot="relative-time" {...rest} ref={ref}>{String(at)}</time>;
   if (plain) return <time data-slot="relative-time" {...rest} ref={ref} data-mode={time.mode} dateTime={time.datetime}>{time.label}</time>;

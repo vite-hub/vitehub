@@ -19,7 +19,7 @@
     mounted = true;
     if (!provided) return watchSharedNow((now) => (shared = now));
   });
-  const view = $derived(relativeTimeView({ at, threshold, format, locale }, provided?.() ?? shared, mounted));
+  const view = $derived(relativeTimeView({ at, threshold, format, locale, includeTip: !plain }, provided?.() ?? shared, mounted));
   const time = $derived(view.time);
   const trigger = (part: Record<string, unknown>) => {
     if (!view.tip) return rest;
