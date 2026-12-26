@@ -1,4 +1,4 @@
-import { describeTime, type TimeDescription } from "./describe-time.ts";
+import { describeTime, getCachedDateTimeFormat, type TimeDescription } from "./describe-time.ts";
 
 /** A moment: milliseconds, a `Date`, or an ISO string. A date alone, such as `2026-10-12`, is a calendar day. */
 export type RelativeTimeValue = number | string | Date;
@@ -39,8 +39,7 @@ function describeFrom(options: RelativeTimeOptions, now: number | undefined, tim
 function describeDate({ at, locale }: RelativeTimeOptions): TimeDescription | undefined {
   const time = describeTime(at, { locale, now: 0, threshold: "none", timeZone: "UTC" });
   if (!time) return undefined;
-  const label = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" })
-    .format(Date.parse(time.datetime));
+  const label = getCachedDateTimeFormat("shortYear", locale, "UTC").format(Date.parse(time.datetime));
   return { ...time, label, mode: "absolute" };
 }
 
@@ -49,9 +48,10 @@ function describeDate({ at, locale }: RelativeTimeOptions): TimeDescription | un
  * server and the first render in the browser agree. Without `now`, it is the date alone.
  */
 export function relativeTimeView(options: RelativeTimeOptions, now: number | undefined, mounted: boolean): RelativeTimeView {
+  const described = describeFrom(options, now, mounted ? undefined : "UTC");
   return {
-    time: describeFrom(options, now, mounted ? undefined : "UTC") ?? describeDate(options),
-    tip: mounted ? describeFrom(options, now)?.tip : undefined,
+    time: described ?? describeDate(options),
+    tip: mounted ? described?.tip : undefined,
   };
 }
 
