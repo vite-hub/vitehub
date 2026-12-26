@@ -100,6 +100,10 @@ class RequestStandardProps implements ViteHubStandardProps {
         }
         return clientAddress
       },
+      set(value: string | undefined) {
+        clientAddressResolved = true
+        clientAddress = value
+      },
     })
     return this.#runtime = runtime
   }

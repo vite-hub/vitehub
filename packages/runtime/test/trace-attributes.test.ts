@@ -123,4 +123,18 @@ describe("trace attribute projection", () => {
     expect(normalizeTraceEvent({ name: "proxy", payload: { value: new Proxy({}, {}), visibility: "public" }, type: "run" }).payload).toEqual({ visibility: "private" })
     expect(normalizeTraceEvent({ name: "sab", payload: { value: { bytes: new SharedArrayBuffer(4) }, visibility: "public" }, type: "run" }).payload).toEqual({ visibility: "private" })
   })
+
+  it.each(["metadata", "content"] as const)("preserves own __proto__ keys without mutating prototypes in %s mode", (content) => {
+    const attributes = JSON.parse('{"__proto__":{"id":1},"nested":{"__proto__":{"id":2},"ok":true}}') as Record<string, unknown>
+    const entry = normalizeTraceEvent({ attributes, name: "json.event", type: "run" }, 1, content)
+    const result = entry.attributes!
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype)
+    expect(Object.hasOwn(result, "__proto__")).toBe(true)
+    expect(Object.getOwnPropertyDescriptor(result, "__proto__")?.value).toEqual({ id: 1 })
+    const nested = result.nested as Record<string, unknown>
+    expect(Object.getPrototypeOf(nested)).toBe(Object.prototype)
+    expect(Object.hasOwn(nested, "__proto__")).toBe(true)
+    expect(Object.getOwnPropertyDescriptor(nested, "__proto__")?.value).toEqual({ id: 2 })
+    expect("id" in nested).toBe(false)
+  })
 })

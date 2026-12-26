@@ -76,6 +76,14 @@ function metadataAttributeValue(key: string, value: unknown, seen: WeakSet<objec
   return value.slice(0, frame < 0 ? errorMessageLimit : Math.min(frame, errorMessageLimit))
 }
 
+function setOwnProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+  if (key === "__proto__") {
+    Object.defineProperty(target, key, { configurable: true, enumerable: true, value, writable: true })
+    return
+  }
+  target[key] = value
+}
+
 function projectProperties(
   properties: Array<[string, PropertyDescriptor]>,
   content: TraceEventContentPolicy,
@@ -89,7 +97,7 @@ function projectProperties(
       continue
     }
     if (!("value" in descriptor)) continue
-    next[key] = content === "metadata" ? metadataAttributeValue(key, descriptor.value, seen) : descriptor.value
+    setOwnProperty(next, key, content === "metadata" ? metadataAttributeValue(key, descriptor.value, seen) : descriptor.value)
   }
   if (omitted.length) next["content.omitted"] = omitted
   return next
@@ -144,7 +152,7 @@ export function normalizeTraceAttributes(
           continue
         }
       }
-      next[key] = descriptor.value
+      setOwnProperty(next, key, descriptor.value)
       hasKeys = true
     }
     return hasKeys ? next : undefined
@@ -179,9 +187,13 @@ export function normalizeTraceAttributes(
       }
     }
     const rawValue = descriptor.value
-    next[key] = (rawValue && typeof rawValue === "object") || (errorMessageKeys.has(key) && typeof rawValue === "string")
-      ? metadataAttributeValue(key, rawValue, seen ??= new WeakSet())
-      : rawValue
+    setOwnProperty(
+      next,
+      key,
+      (rawValue && typeof rawValue === "object") || (errorMessageKeys.has(key) && typeof rawValue === "string")
+        ? metadataAttributeValue(key, rawValue, seen ??= new WeakSet())
+        : rawValue,
+    )
     hasKeys = true
   }
   if (omitted.length) {

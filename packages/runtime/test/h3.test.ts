@@ -144,5 +144,14 @@ describe("@vite-hub/runtime/internal/h3", () => {
     expect(runtime?.clientAddress).toBe("203.0.113.42")
     expect(runtime?.clientAddress).toBe("203.0.113.42")
     expect(ipReads).toHaveBeenCalledTimes(1)
+
+    const overrideIpReads = vi.fn(() => "203.0.113.43")
+    const overrideReq = new Request("https://example.test/")
+    Object.defineProperty(overrideReq, "ip", { configurable: true, get: overrideIpReads })
+    const overrideEvent = { req: overrideReq, res: { headers: new Headers() } }
+    installStandardContext(overrideEvent)
+    overrideEvent["~standard"].runtime!.clientAddress = "198.51.100.99"
+    expect(overrideEvent["~standard"].runtime?.clientAddress).toBe("198.51.100.99")
+    expect(overrideIpReads).not.toHaveBeenCalled()
   })
 })
