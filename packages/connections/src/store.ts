@@ -165,12 +165,16 @@ function toApproval(row: unknown): ConnectionApproval {
   }
 }
 
+const activityAgePruneIntervalMs = 60_000
+const activityPruneBatchLimit = 500
+
 /**
  * Store Connections in a ViteHub Database, SQLite or Postgres. Tokens are encrypted with
  * AES-GCM through the Env Bridge store in the `connections` namespace.
  * Activity, one event per provider request, is pruned by `activityRetention`:
  * 14 days and 10,000 events by default, `false` keeps all activity.
- * Each event applies `maxAge`. Finding the `maxRecords` cutoff reads about `maxRecords` rows, so
+ * `maxAge` runs at most once per minute (or `maxAge` when shorter), and each prune deletes
+ * at most 500 rows. Finding the `maxRecords` cutoff reads about `maxRecords` rows, so
  * about 1 in `ceil(maxRecords / 100)` events applies it and the count exceeds it by about 1% on average.
  */
 export function createDatabaseConnectionStore(options: { activityRetention?: ConnectionActivityRetention | false, db: EnvStoreDatabase, encryptionKeys: readonly Uint8Array[] }): ConnectionStore {
@@ -178,23 +182,39 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   const envStore = createDatabaseEnvStore({ db: options.db, encryptionKeys: options.encryptionKeys, namespace: "connections" })
   const retention = resolveActivityRetention(options.activityRetention)
   let activityIndexes: Promise<void> | undefined
+  let lastPrunedAt: number | undefined
   const createActivityIndexes = () => db.define(
     sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_sequence ON vitehub_env_activity (namespace, sequence) WHERE namespace = 'connections'`,
-    ...db.postgres ? [] : [sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_time ON vitehub_env_activity (namespace, json_extract(payload, '$.timestamp')) WHERE namespace = 'connections' AND json_valid(payload)`],
+    db.postgres
+      ? sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_time ON vitehub_env_activity ((CASE WHEN namespace = 'connections' THEN (payload::jsonb ->> 'timestamp') END)) WHERE namespace = 'connections'`
+      : sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_time ON vitehub_env_activity (namespace, json_extract(payload, '$.timestamp')) WHERE namespace = 'connections' AND json_valid(payload)`,
   )
   async function pruneActivity(limits: ResolvedActivityRetention): Promise<void> {
+    const now = Date.now()
+    const checkMaxRecords = Math.random() * Math.ceil(limits.maxRecords / 100) < 1
+    const agePruneIntervalMs = Math.min(activityAgePruneIntervalMs, limits.maxAgeMs)
+    const agePruneDue = lastPrunedAt === undefined || now < lastPrunedAt || now - lastPrunedAt >= agePruneIntervalMs
+    if (!checkMaxRecords && !agePruneDue) return
     await (activityIndexes ??= createActivityIndexes().catch((error: unknown) => {
       activityIndexes = undefined
       throw error
     }))
-    const cutoff = new Date(Math.max(0, Date.now() - limits.maxAgeMs)).toISOString()
-    const olderThanCutoff = db.postgres
-      ? sql`(namespace = 'connections' AND CASE WHEN namespace = 'connections' THEN (payload::jsonb ->> 'timestamp') END < ${cutoff})`
-      : sql`(namespace = 'connections' AND json_valid(payload) AND json_extract(payload, '$.timestamp') < ${cutoff})`
-    const pastMaxRecords = Math.random() * Math.ceil(limits.maxRecords / 100) < 1
-      ? sql`(namespace = 'connections' AND sequence <= (SELECT sequence FROM vitehub_env_activity WHERE namespace = 'connections' ORDER BY sequence DESC LIMIT 1 OFFSET ${limits.maxRecords})) OR `
-      : sql``
-    await db.run(sql`DELETE FROM vitehub_env_activity WHERE ${pastMaxRecords}${olderThanCutoff}`)
+    const cutoff = new Date(Math.max(0, now - limits.maxAgeMs)).toISOString()
+    if (db.postgres) {
+      const olderThanCutoff = sql`namespace = 'connections' AND CASE WHEN namespace = 'connections' THEN (payload::jsonb ->> 'timestamp') END < ${cutoff}`
+      const candidates = checkMaxRecords
+        ? sql`SELECT ctid FROM ((SELECT ctid FROM vitehub_env_activity WHERE namespace = 'connections' AND sequence <= (SELECT sequence FROM vitehub_env_activity WHERE namespace = 'connections' ORDER BY sequence DESC LIMIT 1 OFFSET ${limits.maxRecords}) LIMIT ${activityPruneBatchLimit}) UNION (SELECT ctid FROM vitehub_env_activity WHERE ${olderThanCutoff} LIMIT ${activityPruneBatchLimit})) AS expired LIMIT ${activityPruneBatchLimit}`
+        : sql`SELECT ctid FROM vitehub_env_activity WHERE ${olderThanCutoff} LIMIT ${activityPruneBatchLimit}`
+      await db.run(sql`DELETE FROM vitehub_env_activity WHERE ctid IN (${candidates})`)
+    }
+    else {
+      const olderThanCutoff = sql`(namespace = 'connections' AND json_valid(payload) AND json_extract(payload, '$.timestamp') < ${cutoff})`
+      const pastMaxRecords = checkMaxRecords
+        ? sql`(namespace = 'connections' AND sequence <= (SELECT sequence FROM vitehub_env_activity WHERE namespace = 'connections' ORDER BY sequence DESC LIMIT 1 OFFSET ${limits.maxRecords})) OR `
+        : sql``
+      await db.run(sql`DELETE FROM vitehub_env_activity WHERE sequence IN (SELECT sequence FROM vitehub_env_activity WHERE ${pastMaxRecords}${olderThanCutoff} LIMIT ${activityPruneBatchLimit})`)
+    }
+    lastPrunedAt = now
   }
   const access: EnvAccessStore = retention === false
     ? envStore.access

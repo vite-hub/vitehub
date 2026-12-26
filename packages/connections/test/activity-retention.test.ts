@@ -186,4 +186,64 @@ describe("Connection activity retention", () => {
     await store.access.append(activityEvent())
     expect(await ids(db, "default")).toEqual(otherEvents.map(item => item.id))
   })
+
+  it("throttles maxAge pruning to once per minute while still retrying after a failed prune", async () => {
+    const { db } = setup(false)
+    let now = Date.now()
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    let failNextDelete = true
+    const dialect = new SQLiteDialect()
+    const prunes: string[] = []
+    const recording: EnvDatabase = {
+      all: query => db.all(query),
+      run(query) {
+        const built = dialect.sqlToQuery(query)
+        if (built.sql.startsWith("DELETE FROM vitehub_env_activity")) {
+          prunes.push(built.sql)
+          if (failNextDelete) {
+            failNextDelete = false
+            return Promise.reject(new Error("transient lock"))
+          }
+        }
+        return db.run(query)
+      },
+    }
+    vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const store = createDatabaseConnectionStore({ db: recording, encryptionKeys })
+    await store.access.append(activityEvent())
+    expect(prunes).toHaveLength(1)
+    await store.access.append(activityEvent())
+    expect(prunes).toHaveLength(2)
+    for (let index = 0; index < 10; index += 1) {
+      now += 1_000
+      await store.access.append(activityEvent())
+    }
+    expect(prunes).toHaveLength(2)
+    now += 60_000
+    await store.access.append(activityEvent())
+    expect(prunes).toHaveLength(3)
+  })
+
+  it("bounds each prune DELETE to 500 rows", async () => {
+    const { db, store } = setup({ maxAge: "14d", maxRecords: 10_000 })
+    let now = Date.now()
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    vi.spyOn(Math, "random").mockReturnValue(0.5)
+    await store.access.append(activityEvent({ id: "bootstrap" }))
+    await db.run(sql`DELETE FROM vitehub_env_activity`)
+    const expiredTs = new Date(now - 20 * day).toISOString()
+    await db.run(sql`WITH RECURSIVE seed(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM seed WHERE i < 1200)
+      INSERT INTO vitehub_env_activity (namespace, key, id, payload)
+      SELECT 'connections', 'connection/mail', 'expired-' || i, json_object('timestamp', ${expiredTs}) FROM seed`)
+    now += 60_000
+    await store.access.append(activityEvent({ id: "fresh-1", timestamp: new Date(now).toISOString() }))
+    expect(await ids(db)).toHaveLength(701)
+    now += 60_000
+    await store.access.append(activityEvent({ id: "fresh-2", timestamp: new Date(now).toISOString() }))
+    expect(await ids(db)).toHaveLength(202)
+    now += 60_000
+    await store.access.append(activityEvent({ id: "fresh-3", timestamp: new Date(now).toISOString() }))
+    expect(await ids(db)).toEqual(["fresh-1", "fresh-2", "fresh-3"])
+  })
 })
