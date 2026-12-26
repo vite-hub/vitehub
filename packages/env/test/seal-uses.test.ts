@@ -127,6 +127,33 @@ describe("seal with uses", () => {
     expect(await unseal("app:share", sealed, { db })).toEqual([undefined, "hello"])
     expect(await unseal("app:share", sealed)).toEqual([undefined, "hello"])
   })
+
+  it("skips the cleanup DELETE while uses remain and deletes on the last use", async () => {
+    const { client, db } = (await sharedDatabase())()
+    const queries: string[] = []
+    const recordingDb = {
+      all: async (query: string) => {
+        queries.push(query)
+        return await db.all(query)
+      },
+    }
+    const link = await seal("app:share", "hello", { uses: 3, db: recordingDb })
+    queries.length = 0
+
+    expect(await unseal("app:share", link, { db: recordingDb })).toEqual([undefined, "hello"])
+    expect(queries).toHaveLength(1)
+    expect(queries[0]).toMatch(/^UPDATE vitehub_env_seal_uses/)
+
+    queries.length = 0
+    expect(await unseal("app:share", link, { db: recordingDb })).toEqual([undefined, "hello"])
+    expect(queries).toHaveLength(1)
+
+    queries.length = 0
+    expect(await unseal("app:share", link, { db: recordingDb })).toEqual([undefined, "hello"])
+    expect(queries).toHaveLength(2)
+    expect(queries[1]).toMatch(/^DELETE FROM vitehub_env_seal_uses/)
+    expect((await client.execute("SELECT * FROM vitehub_env_seal_uses")).rows).toEqual([])
+  })
 })
 
 describe("seal with uses on D1", () => {

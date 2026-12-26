@@ -640,6 +640,20 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
       await state.disconnect()
     })
 
+    it("runs one bounded expiry sweep for concurrent reads and still honors explicit cleanup", async () => {
+      const { sql, state } = await store.create()
+      fakeClock()
+      await state.connect()
+      const rows = Array.from({ length: 1001 }, (_, i) => `('expired-${i}', '1', 1)`)
+      await sql(`INSERT INTO test_agent_state_cache (key, value, expires_at) VALUES ${rows.join(",")}`)
+      vi.setSystemTime(Date.now() + 6 * 60_000)
+      await Promise.all([state.get("first"), state.get("second"), state.get("third")])
+      expect(await sql("SELECT key FROM test_agent_state_cache")).toHaveLength(1)
+      await state.cleanupExpiredState()
+      expect(await sql("SELECT key FROM test_agent_state_cache")).toHaveLength(0)
+      await state.disconnect()
+    })
+
     it("periodically removes expired durable rows", async () => {
       const tablePrefix = "cleanup_agent_state_"
       const { sql, state } = await store.create(tablePrefix)
