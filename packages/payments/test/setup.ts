@@ -51,7 +51,7 @@ afterAll(async () => {
 })
 
 export const dialects = {
-  sqlite: async (migrate = true): Promise<PaymentsDatabase> => {
+  sqlite: async (migrate = true) => {
     const client = createClient({ url: ":memory:" })
     if (migrate) for (const statement of await (sqliteMigration ??= generateSqliteMigration())) await client.execute(statement)
     return drizzle({ client })
@@ -63,7 +63,7 @@ export const dialects = {
     await database.batch(statements.map(statement => database.prepare(statement)))
     return drizzleD1(database)
   },
-  postgres: async (migrate = true): Promise<PaymentsDatabase> => {
+  postgres: async (migrate = true) => {
     const client = await (sharedPglite ??= PGlite.create())
     await client.exec("DROP TABLE IF EXISTS vitehub_payments; DROP TABLE IF EXISTS vitehub_payment_sessions")
     if (migrate) for (const statement of await (postgresMigration ??= generatePostgresMigration())) await client.exec(statement)
