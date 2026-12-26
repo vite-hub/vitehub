@@ -569,7 +569,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     try {
       if (retryLater) {
         await run(sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retryLater.delaySeconds}), locked_by = null,
-          locked_until = null, updated_at = now() ${claimFence(row)}`)
+          locked_until = null, updated_at = now() ${claimFence(row)} returning pg_notify(${channel}, queue)`)
         return
       }
       if (!failure) {
@@ -584,7 +584,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       }
       await run(sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retries.delayMs(row.attempts) / 1000}),
         last_error = ${JSON.stringify(report)}::text::jsonb, locked_by = null, locked_until = null, updated_at = now()
-        ${claimFence(row)}`)
+        ${claimFence(row)} returning pg_notify(${channel}, queue)`)
     }
     catch (storeError) {
       console.error(`[vitehub:queue] The postgres provider cannot update a job in ${base}. The job runs again when its claim ends.`, storeError)

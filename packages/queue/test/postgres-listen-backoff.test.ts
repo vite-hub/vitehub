@@ -269,6 +269,42 @@ describe("postgres queue LISTEN idle backoff", () => {
     expect(deferTimes[1]! - deferTimes[0]!).toBeLessThan(1500)
   })
 
+  it.each(["failure", "job.retry"])("wakes another worker for a retry during shutdown after %s", async (mode) => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const started = deferred()
+    const release = deferred()
+    const { engine, table } = createEngine({
+      jobs: {
+        retries: { limit: 2 },
+        run: async (job) => {
+          started.resolve()
+          await release.promise
+          if (mode === "failure") throw new Error("transient")
+          return job.retry({ delay: "1s" })
+        },
+      },
+    }, new TrackedPool({ pglite }), { retryDelayMs: () => 200, workerId: "owner" })
+    const peerPool = new TrackedPool({ pglite })
+    const attempts: number[] = []
+    const { engine: peer } = createEngine({
+      jobs: { retries: { limit: 2 }, run: async (job) => { attempts.push(job.attempts) } },
+    }, peerPool, { table, workerId: "peer" })
+
+    try {
+      await engine.enqueue("jobs", [{ id: "handoff", payload: {} }])
+      await engine.start()
+      await started.promise
+      await peer.start()
+      await vi.waitFor(() => expect(peerPool.pollReads).toBeGreaterThan(0))
+    }
+    finally {
+      const closing = engine.close()
+      release.resolve()
+      await closing
+    }
+    await vi.waitFor(() => expect(attempts).toEqual([2]), { timeout: 2000 })
+  })
+
   it("reclaims an expired lock on time while sleeping in idle backoff", async () => {
     const pool = new TrackedPool({ pglite })
     const reclaimed = deferred<{ attempts: number, at: number }>()
