@@ -31,5 +31,19 @@ The first account must claim the app before it can chat. Create an account on `/
 **Run locally** gives you a `vitehub init --from` command to copy the app and your edits to a new folder. For a clean copy, run this command.
 
 ```sh
-pnpm dlx vite-hub init my-agent --template agent
+pnpm create vitehub@latest my-agent --template agent
+```
+
+With npm, run `npm create vitehub@latest -- my-agent --template agent`. With bun, run `bun create vitehub@latest my-agent --template agent`. Then open `server/agents/assistant.ts` first.
+
+::copy-prompt
+Create a ViteHub app from the Agent template. Run `pnpm create vitehub@latest my-agent --template agent --yes`. Open `server/agents/assistant.ts` first, and read `README.md` for the setup. To deploy, run `pnpm exec vitehub deploy --host cloudflare`. https://vitehub.dev/raw/templates/agent.md has the details.
+::
+
+## Next step
+
+Deploy the app. The [README](https://github.com/vite-hub/vitehub/blob/main/templates/nuxt/agent/README.md#deploy) gives the variables that each host needs.
+
+```sh
+pnpm exec vitehub deploy --host cloudflare
 ```

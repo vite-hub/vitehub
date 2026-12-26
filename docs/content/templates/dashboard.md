@@ -31,5 +31,19 @@ Only the team can open the inbox. Create an account on `/login`, then enter setu
 **Run locally** gives you a `vitehub init --from` command to copy the app and your edits to a new folder. For a clean copy, run this command.
 
 ```sh
-pnpm dlx vite-hub init my-dashboard --template dashboard
+pnpm create vitehub@latest my-dashboard --template dashboard
+```
+
+With npm, run `npm create vitehub@latest -- my-dashboard --template dashboard`. With bun, run `bun create vitehub@latest my-dashboard --template dashboard`. Then open `server/auth.ts` first.
+
+::copy-prompt
+Create a ViteHub app from the Dashboard template. Run `pnpm create vitehub@latest my-dashboard --template dashboard --yes`. Open `server/auth.ts` first, and read `README.md` for the setup. To deploy, run `pnpm exec vitehub deploy --host cloudflare`. https://vitehub.dev/raw/templates/dashboard.md has the details.
+::
+
+## Next step
+
+Deploy the app. The [README](https://github.com/vite-hub/vitehub/blob/main/templates/nuxt/dashboard/README.md#deploy) gives the variables that each host needs.
+
+```sh
+pnpm exec vitehub deploy --host cloudflare
 ```
