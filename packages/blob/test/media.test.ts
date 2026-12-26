@@ -546,6 +546,14 @@ describe("image variants on the fs driver", () => {
     })
   })
 
+  it("keeps the new upload metadata when the parallel record read sees the previous image", async () => {
+    const previous = await driver.get("_vitehub/media/records/photo.jpg.json")
+    ok(await storage.media.put("photo.jpg", await photo(1000, 2000), { alt: "Portrait" }))
+    vi.spyOn(driver, "get").mockResolvedValueOnce(previous)
+    expect(ok(await storage.media.get("photo.jpg"))).toMatchObject({ alt: "Portrait", height: 2000 })
+    expect(ok(await storage.media.get("photo.jpg"))).toMatchObject({ alt: "Portrait", height: 2000 })
+  })
+
   it.each([true, false])("replans a changed image with driver ETags enabled: %s", async (etag) => {
     const replacement = await photo(1000, 2000, { b: 200, g: 20, r: 20 })
     const { get, head } = driver

@@ -361,7 +361,8 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!type || !transformableTypes.has(type)) return null
     }
     if (record.status === "rejected") throw record.reason
-    return { object, stored: record.value }
+    const stored = record.value && isFresh(record.value, object) ? record.value : await readRecord(pathname, { ...options, fresh: true })
+    return { object, stored }
   }
 
   /** Returns the record for an object, reading the object again when the stored record is missing or stale. */
