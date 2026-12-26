@@ -37,6 +37,7 @@ export const webhookDeliveries = sqliteTable("vitehub_webhook_deliveries", {
   uniqueIndex("vitehub_webhook_deliveries_pending").on(table.webhook, table.key).where(sql`state = 'pending'`),
   index("vitehub_webhook_deliveries_webhook").on(table.webhook, table.createdAt),
   index("vitehub_webhook_deliveries_state").on(table.state, table.dueAt),
+  index("vitehub_webhook_deliveries_state_updated").on(table.state, table.updatedAt),
   index("vitehub_webhook_deliveries_owner").on(table.owner, table.createdAt, table.id).where(sql`owner IS NOT NULL`),
 ])
 
@@ -106,6 +107,7 @@ export const webhooksTables: readonly string[] = [
   "CREATE UNIQUE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_pending` ON `vitehub_webhook_deliveries` (`webhook`,`key`) WHERE state = 'pending'",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_webhook` ON `vitehub_webhook_deliveries` (`webhook`,`created_at`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state` ON `vitehub_webhook_deliveries` (`state`,`due_at`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_state_updated` ON `vitehub_webhook_deliveries` (`state`,`updated_at`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_webhook_deliveries_owner` ON `vitehub_webhook_deliveries` (`owner`,`created_at`,`id`) WHERE owner IS NOT NULL",
   "CREATE TABLE IF NOT EXISTS `vitehub_webhook_endpoints` (`id` text PRIMARY KEY NOT NULL, `owner` text NOT NULL, `owner_name` text, `owner_email` text, `name` text NOT NULL, `address` text DEFAULT '' NOT NULL, `kind` text NOT NULL, `agent` text, `host` text, `sealed` text, `disabled_at` integer, `disabled_by` text, `created_at` integer NOT NULL, `updated_at` integer NOT NULL)",
   "CREATE UNIQUE INDEX IF NOT EXISTS `vitehub_webhook_endpoints_owner` ON `vitehub_webhook_endpoints` (`owner`,`address`)",
@@ -236,7 +238,7 @@ export interface WebhookDeliveryStore {
    * the delivery from history. Sent and cancelled deliveries expire at `sentBefore`, dead ones at `deadBefore`, and
    * `null` keeps that kind. Returns how many deliveries it pruned.
    */
-  prune: (options: { sentBefore: number | null, deadBefore: number | null, limit: number }) => Promise<number>
+  prune: (options: { sentBefore: number | null, deadBefore: number | null, limit: number, memberEndpoints?: boolean }) => Promise<number>
   /** The newest delivery of each member endpoint, by its `webhook` value `@<endpoint id>`. */
   memberResults: (webhooks: readonly string[]) => Promise<Map<string, MemberLastDelivery>>
 }
@@ -406,7 +408,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     }),
     due: (id, now) => updatePending(id, "flush a delivery", { dueAt: now, updatedAt: now }),
     cancel: (id, now) => updatePending(id, "cancel a delivery", { state: "cancelled", updatedAt: now }),
-    prune: ({ sentBefore, deadBefore, limit }) => guarded("prune old deliveries", async () => {
+    prune: ({ sentBefore, deadBefore, limit, memberEndpoints = true }) => guarded("prune old deliveries", async () => {
       const claimedBefore = (state: "sent" | "dead", before: number | null) => before === null ? undefined : and(eq(t.state, state), lt(t.dueAt, before), lt(t.updatedAt, before))
       const sent = claimedBefore("sent", sentBefore)
       const dead = claimedBefore("dead", deadBefore)
@@ -414,9 +416,11 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
       const connection = db()
       const keepResult = sql`${t.key} IS NOT NULL AND ${t.webhook} LIKE '@%'`
       const live = ne(t.body, expiredBody)
-      const retained = sentBefore === null ? [] : await connection.update(t).set({ body: expiredBody }).where(inArray(t.id,
-        connection.select({ id: t.id }).from(t).where(and(sent, live, keepResult)).limit(limit),
-      )).returning({ id: t.id })
+      const retained = !memberEndpoints || sentBefore === null
+        ? []
+        : await connection.update(t).set({ body: expiredBody }).where(inArray(t.id,
+            connection.select({ id: t.id }).from(t).where(and(sent, live, keepResult)).limit(limit),
+          )).returning({ id: t.id })
       if (retained.length === limit) return limit
       const finished = or(
         sent && and(sent, not(keepResult)),
