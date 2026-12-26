@@ -129,11 +129,7 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
           await writeJson(hashPath(hash), { pathname: primary, pathnames })
           return
         }
-        if (isRecord(entry) && isString(entry.pathname)) {
-          const pathnames = canonical(entry.pathname) === target ? [pathname] : [entry.pathname, pathname]
-          await writeJson(hashPath(hash), { pathname: pathnames[0]!, pathnames })
-          return
-        }
+        if (isRecord(entry) && isString(entry.pathname)) return
         await writeJson(hashPath(hash), { pathname, pathnames: [pathname] })
       })
     },
@@ -142,9 +138,11 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
         const entry = await readJson(hashPath(hash))
         const fromKey = canonical(from)
         const toKey = canonical(to)
-        const existing = hasPathnamesList(entry)
-          ? entry.pathnames.filter(isString)
-          : isRecord(entry) && isString(entry.pathname) ? [entry.pathname] : []
+        if (!hasPathnamesList(entry)) {
+          await writeJson(hashPath(hash), { pathname: to })
+          return
+        }
+        const existing = entry.pathnames.filter(isString)
         const remaining = existing.filter(item => canonical(item) !== fromKey && canonical(item) !== toKey)
         await writeJson(hashPath(hash), { pathname: to, pathnames: [to, ...remaining] })
       })

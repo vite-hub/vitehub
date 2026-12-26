@@ -242,6 +242,21 @@ describe("media records on the fs driver", () => {
     expect(pages()).toBe(0)
   })
 
+  it.each(["move", "add"])("keeps legacy duplicates discoverable after %s and removal", async (operation) => {
+    const original = ok(await storage.media.put("a.txt", "same"))
+    ok(await storage.media.put("b.txt", "same"))
+    await driver.put(`_vitehub/media/hashes/${original.hash}.json`, JSON.stringify({ pathname: "a.txt" }), { contentType: "application/json" })
+
+    if (operation === "move") ok(await storage.media.move("a.txt", "c.txt"))
+    else {
+      ok(await storage.media.put("c.txt", "same"))
+      ok(await storage.media.remove("a.txt"))
+    }
+    ok(await storage.media.remove("c.txt"))
+
+    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
+  })
+
   it("falls back to scanning records and stops at the first matching page for legacy hash entries", async () => {
     const original = ok(await storage.media.put("original.txt", "same"))
     ok(await storage.media.put("a.txt", "other"))
