@@ -249,9 +249,8 @@ export function gmailErrorStatus(error: unknown): number | undefined {
   return isRecord(error) && typeof error.status === "number" ? error.status : undefined
 }
 
-function withTimeout(signal?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(requestTimeoutMs)
-  return signal ? AbortSignal.any([signal, timeout]) : timeout
+function withTimeout(): AbortSignal {
+  return AbortSignal.timeout(requestTimeoutMs)
 }
 
 async function responseJson(response: Response): Promise<unknown> {
