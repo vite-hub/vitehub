@@ -20,7 +20,7 @@ export const webhooksErrors = /*#__PURE__*/ defineErrors({
     },
     WEBHOOKS_DEFINITION_INVALID: {
       why: ({ message }: { message: string }) => message,
-      fix: "Default-export `defineWebhook({ url: \"T3_WEBHOOK_URL\", secret: \"T3_WEBHOOK_SECRET\" })` from each file of `server/webhooks/`. `url` and `secret` are names of server variables, `signature` is `\"github\"` or `\"stripe\"`, `debounce` is a duration such as `\"30m\"`, and `events` lists `\"invocation.failed\"`, `\"workflow.failed\"`, or `\"schedule.failed\"`.",
+      fix: "Default-export `defineWebhook({ url: \"T3_WEBHOOK_URL\", secret: \"T3_WEBHOOK_SECRET\" })` from each file of `server/webhooks/`. `url` and `secret` are names of server variables, `signature` is `\"github\"` or `\"stripe\"`, `debounce` is a duration such as `\"30m\"`, and `events` lists `\"invocation.failed\"`, `\"workflow.failed\"`, `\"schedule.failed\"`, `\"@queue.failed\"`, or `\"@payment.failed\"`.",
     },
     WEBHOOKS_ENDPOINTS_OFF: {
       why: "Member endpoints are not on in this server. No feature of the app uses them, or the code runs outside the ViteHub server.",

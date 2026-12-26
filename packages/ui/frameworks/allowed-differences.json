@@ -40,7 +40,8 @@
     "example": [
       "relative-time",
       "activity-timeline",
-      "comments-thread"
+      "comments-thread",
+      "comments-list"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
@@ -51,7 +52,8 @@
     "example": [
       "relative-time",
       "activity-timeline",
-      "comments-thread"
+      "comments-thread",
+      "comments-list"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
@@ -62,7 +64,8 @@
     "example": [
       "relative-time",
       "activity-timeline",
-      "comments-thread"
+      "comments-thread",
+      "comments-list"
     ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
@@ -222,14 +225,37 @@
     "reason": "The Svelte MotionList watches its children with a ResizeObserver to find their size changes, because Svelte has no child list to compare. The Vue MotionList does not use one. The observer is removed when the list unmounts."
   },
   {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 8",
+    "example": "comments-list",
+    "reason": "The Svelte MotionList watches its children with a ResizeObserver. This example has three comment lists (the plain one and the ones with a custom preview and a custom row) and two picture stacks (the box and the reply), and the lists and stacks that use it keep one each. Vue's MotionList has none. Each is removed when its list or stack unmounts."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 6",
+    "example": "comments-thread",
+    "reason": "The Svelte MotionList watches the thread messages with a ResizeObserver, one for each open thread. Vue's MotionList has none. The comment boxes and their picture stacks hold the same observers in both frameworks. The observer is removed when the thread unmounts."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 3",
+    "example": "comments-thread",
+    "reason": "The Svelte MotionList watches the thread messages with a ResizeObserver, one for each open thread. Vue's MotionList has none. The comment boxes and their picture stacks hold the same observers in both frameworks. The observer is removed when the thread unmounts."
+  },
+  {
     "framework": "vue",
     "field": "unmount",
     "match": "media query listeners: 2",
     "example": [
       "markdown-states",
-      "comments-thread"
+      "markdown-editor-states",
+      "comments-thread",
+      "comments-list"
     ],
-    "reason": "markdown-states and comments-thread hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, markdown-editor-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",
@@ -237,9 +263,11 @@
     "match": "media query listeners: 2",
     "example": [
       "markdown-states",
-      "comments-thread"
+      "markdown-editor-states",
+      "comments-thread",
+      "comments-list"
     ],
-    "reason": "markdown-states and comments-thread hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, markdown-editor-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "svelte",
@@ -247,9 +275,11 @@
     "match": "media query listeners: 2",
     "example": [
       "markdown-states",
-      "comments-thread"
+      "markdown-editor-states",
+      "comments-thread",
+      "comments-list"
     ],
-    "reason": "markdown-states and comments-thread hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, markdown-editor-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",
@@ -289,18 +319,25 @@
     "reason": "The fixture breaks its people lookup on purpose to show Couldn’t load people. The comment box reports the failed lookup to the console as a warning."
   },
   {
-    "framework": "react",
-    "field": "resources",
-    "match": "resize observers: 2",
-    "example": "comments-thread",
-    "reason": "The Vue comment box puts a ResizeObserver on its picture stack, one for each box, and keeps it while the box is mounted. The React port shows pictures as file chips for now, so it has no stack to observe and holds one observer for each box."
+    "framework": "vue",
+    "field": "logs",
+    "match": "The content renders inside a form",
+    "example": "comments-list",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a dialog's content renders inside a form. The picture stack of a comment box sits in the form of the box and opens its pictures in a dialog from there, so the dialog content belongs to that form. The Vue item logs the same warning, and a production build has no warning."
   },
   {
     "framework": "react",
-    "field": "resources",
-    "match": "resize observers: 1",
-    "example": "comments-thread",
-    "reason": "The Vue comment box puts a ResizeObserver on its picture stack, one for each box, and keeps it while the box is mounted. The React port shows pictures as file chips for now, so it has no stack to observe and holds one observer for each box."
+    "field": "logs",
+    "match": "The content renders inside a form",
+    "example": "comments-list",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a dialog's content renders inside a form. The picture stack of a comment box sits in the form of the box and opens its pictures in a dialog from there, so the dialog content belongs to that form. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "framework": "svelte",
+    "field": "logs",
+    "match": "The content renders inside a form",
+    "example": "comments-list",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a dialog's content renders inside a form. The picture stack of a comment box sits in the form of the box and opens its pictures in a dialog from there, so the dialog content belongs to that form. The Vue item logs the same warning, and a production build has no warning."
   },
   {
     "framework": "react",

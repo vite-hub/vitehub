@@ -142,6 +142,8 @@ export interface BabysitterRuntimeOptions {
   hostCapacity?: (context: { active: number; signal: AbortSignal }) => Promise<{ concurrency: number; reason?: string }>;
   /** One kept workspace per open PR. Without it, each pass clones and installs into temporary directories. */
   workspaces?: PullRequestWorkspaces;
+  /** A shared directory outside the workspaces for pnpm packages and pinned pnpm versions. */
+  installStore?: string;
   /**
    * How long one reconcile may wait before the runtime reports `babysitter.reconcile.stalled` and stops
    * it, so the next reconcile can claim work. Defaults to 15 minutes.
@@ -1492,7 +1494,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       schedulerEvent("babysitter.install.finished", { ...owner, ...timing });
       if (!record.ok) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_INSTALL_COMMAND_FAILED({ output });
       return { ...timing, scripts: isRuntimeRecord(installOption) && installOption.command ? "custom" : false };
-    }, { slots });
+    }, { slots, store: options.installStore });
   }
 
   /** A ready event may wake a direct merge, but must not start a model pass when

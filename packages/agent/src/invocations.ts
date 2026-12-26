@@ -5,7 +5,9 @@ import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
 import { registerAgentInvocationsStore } from "./internal/invocation-store.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
-import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
+import { arrayBufferByteLength, isAggregateErrorValue, isArray, isArrayBufferView, isDateValue, isInstance, isRegExpValue, reflectedMapEntries, reflectedSetValues } from "./internal/intrinsic-values.ts"
+import { appendObservationBatch } from "./invocations/observation-batch.ts"
 import { searchableAgentInvocationText } from "./invocations/search.ts"
 import { createTraceEventLog, isRuntimeDiagnostic, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
@@ -119,6 +121,11 @@ export interface AgentInvocationRecord {
   executionMode?: "inline" | "workflow"
   agentName?: string
   annotations?: Record<string, AgentInvocationAnnotationValue>
+  /**
+   * The Auth user that the Invoker stands for: `invoker.meta.authUserId`, or the `id` of an `authUser` Invoker.
+   * Auth `deleteAccount` deletes the records of this user with `deleteUser()`.
+   */
+  authUserId?: string
   /** Capability IDs observed during this Invocation, including uses omitted from a truncated trace. */
   capabilityIds?: readonly string[]
   cancelledAt?: string
@@ -217,7 +224,10 @@ export interface AgentInvocationStoreUpdateInput {
   workflow?: AgentInvocationWorkflowBinding
   /** Append with a stable observation identity and a sequence assigned atomically by the store. */
   appendObservation?: Omit<TraceEventLogEntry, "sequence">
+  /** Appends these in order in one write. The first that does not fit ends the write without an error, and is missing from the returned record. */
+  appendObservations?: readonly Omit<TraceEventLogEntry, "sequence">[]
   annotations?: AgentInvocationRecord["annotations"]
+  authUserId?: string
   /** Current Driver that cannot enforce cancellation. `null` clears a previous Driver's marker. */
   cancelNotEnforcedBy?: string | null
   /** Whether custom Driver dispatch is unverified. `false` clears the pending state. */
@@ -276,6 +286,11 @@ export interface AgentInvocationStore {
   release(id: string, claimId: string): MaybePromise<void>
   /** Deletes one terminal record and the claim the store keeps for it. Pending and running records remain. */
   delete?(id: string): MaybePromise<AgentInvocationDeleteOutcome>
+  /**
+   * Deletes every record of one Auth user (`authUserId`), also pending and running records, with their claims and
+   * steps. Returns the deleted record IDs. A user without records is not an error.
+   */
+  deleteUser?(userId: string): MaybePromise<readonly string[]>
   /** Deletes terminal records selected by `updatedBefore`, or by the store's configured retention when it is omitted. */
   prune?(options: AgentInvocationStorePruneOptions): MaybePromise<AgentInvocationPruneResult>
   /**
@@ -411,6 +426,11 @@ export interface AgentInvocations {
   readonly supportsDelete: boolean
   /** Deletes a terminal record. Rejects when the store does not implement deletion. */
   delete(id: string): Promise<AgentInvocationDeleteOutcome>
+  /**
+   * Deletes all records of one Auth user and requests cancellation locally or at the next claim renewal in another
+   * process. Custom run Drivers must honor the abort signal to stop. Rejects when the store does not implement `deleteUser()`.
+   */
+  deleteUser(userId: string): Promise<readonly string[]>
   get(id: string, options?: AgentInvocationGetOptions): Promise<AgentInvocationRecord | undefined>
   getByRunId(runId: string, agentName?: string): Promise<AgentInvocationRecord | undefined>
   /** Reads invocation metadata without observation payloads. */
@@ -524,6 +544,8 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   /** Records the Driver dispatch boundary without delaying execution. */
   driverStarted(): boolean
   setAnnotations(annotations: AgentRunMetadata["annotations"]): Promise<void>
+  /** Records the Auth user of the resolved Invoker, so that `deleteUser()` finds the record. */
+  setAuthUserId(userId: string): Promise<void>
   /** Persist resolved run metadata while this journal owns the execution claim. */
   setRunMetadata(run: AgentRunMetadata): Promise<boolean>
   /** Registers this run and checks durable cancellation before setup or dispatch consumes {@link abortSignal}. */
@@ -689,83 +711,6 @@ function boundedString(value: string | undefined): string | undefined {
   return value === undefined ? undefined : value.slice(0, MAX_METADATA_STRING_LENGTH)
 }
 
-function isDateValue(value: unknown): value is Date {
-  if (isUnbrandedValue(value)) return false
-  try {
-    Date.prototype.getTime.call(value)
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
-
-function arrayBufferByteLength(value: unknown): number | undefined {
-  if (isUnbrandedValue(value)) return undefined
-  try {
-    const length = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!.call(value)
-    // SAFETY: The intrinsic byteLength getter returns a number for a branded ArrayBuffer.
-    return length as number
-  }
-  catch {
-    const SharedArrayBufferConstructor = globalThis.SharedArrayBuffer
-    if (typeof SharedArrayBufferConstructor === "function") {
-      try {
-        const length = Object.getOwnPropertyDescriptor(SharedArrayBufferConstructor.prototype, "byteLength")!.get!.call(value)
-        // SAFETY: The intrinsic byteLength getter returns a number for a branded SharedArrayBuffer.
-        return length as number
-      }
-      catch {
-        // Not an ArrayBuffer or SharedArrayBuffer.
-      }
-    }
-    return undefined
-  }
-}
-
-function isInstance<T>(value: unknown, constructor: Function & { prototype: T }): value is T {
-  try {
-    return value instanceof constructor
-  }
-  catch {
-    return false
-  }
-}
-
-function isArray(value: unknown): value is unknown[] {
-  try {
-    return Array.isArray(value)
-  }
-  catch {
-    return false
-  }
-}
-
-function isArrayBufferView(value: unknown): value is ArrayBufferView {
-  try {
-    return ArrayBuffer.isView(value)
-  }
-  catch {
-    return false
-  }
-}
-
-function isAggregateErrorValue(value: Error): value is AggregateError {
-  return isInstance(value, AggregateError) || isArray((value as Partial<AggregateError>).errors)
-}
-
-function isRegExpValue(value: unknown): value is RegExp {
-  if (isUnbrandedValue(value)) return false
-  try {
-    Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!.call(value)
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
 function normalizedTimestamp(value: Date | string): string {
   const timestamp = isDateValue(value)
     ? new Date(Date.prototype.getTime.call(value))
@@ -785,26 +730,6 @@ interface ObservationBudget {
 interface BoundedObservationBuiltIn {
   truncated: boolean
   value: unknown
-}
-
-function reflectedSetValues(value: unknown): Iterator<unknown> | undefined {
-  if (isUnbrandedValue(value)) return
-  try {
-    return Set.prototype.values.call(value)
-  }
-  catch {
-    return
-  }
-}
-
-function reflectedMapEntries(value: unknown): IterableIterator<[unknown, unknown]> | undefined {
-  if (!value || typeof value !== "object" || isUnbrandedValue(value)) return
-  try {
-    return Map.prototype.entries.call(value)
-  }
-  catch {
-    return
-  }
 }
 
 async function collectBoundedObservationBuiltIns(
@@ -1675,6 +1600,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   input: AgentInvocationStoreUpdateInput,
   budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
+  if (input.appendObservations) return appendObservationBatch(record, input, budgetState, applyAgentInvocationStoreUpdateWithBudget)
   const { appendObservation: appended, otlpAgentName } = input
   const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
   const isAppend = input.appendObservation !== undefined
@@ -1836,10 +1762,10 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   }
   if (input.retryPending && status === "failed") updated.retryPending = true
   else if (input.status || Object.hasOwn(input, "retryPending")) delete updated.retryPending
-  for (const field of ["channelId", "origin", "threadId"] as const) {
+  for (const field of ["authUserId", "channelId", "origin", "threadId"] as const) {
     if (!Object.hasOwn(input, field)) continue
     const value = input[field]
-    if (value) updated[field] = boundedString(value)
+    if (value) updated[field] = field === "authUserId" ? value : boundedString(value)
     else delete updated[field]
   }
   if (Object.hasOwn(input, "annotations")) {
@@ -1879,7 +1805,7 @@ export async function agentInvocationsAreInstanceLocal(invocations: AgentInvocat
   return await Reflect.get(invocations, instanceLocalSymbol) === true
 }
 
-export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete" | "getSteps" | "putStep">> {
+export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete" | "deleteUser" | "getSteps" | "prune" | "putStep">> {
   const claims = new Map<string, { claimId: string, expiresAt: number, token: string }>()
   const supersededClaims = new Map<string, Set<string>>()
   const records = new Map<string, AgentInvocationRecord>()
@@ -1996,6 +1922,11 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       if (!terminalStatus(record.status)) return "not-terminal"
       remove(id)
       return "deleted"
+    },
+    deleteUser(userId) {
+      const ids = [...records.values()].flatMap(record => record.authUserId === userId ? [record.id] : [])
+      for (const id of ids) remove(id)
+      return ids
     },
     prune(options) {
       const ids = options.updatedBefore === undefined
@@ -2600,11 +2531,12 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             type: "lifecycle",
           }), (key, value) => recordStep({ key, value }))
         : undefined
+      const owner: { authUserId?: string } = {}
       const update = async (input: AgentInvocationStoreUpdateInput, force = false): Promise<boolean> => {
         let updated = false
         await write(async () => {
           if (!await renew(force)) return
-          const operation = Promise.resolve().then(() => store.update(recordId, input, claimId)).then(result => {
+          const operation = Promise.resolve().then(() => store.update(recordId, { ...input, ...owner }, claimId)).then(result => {
             if (result && input.status && terminalStatus(input.status) && result.status === input.status) terminalWriteCommitted = true
             return result
           })
@@ -2650,6 +2582,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             }, limits)
             const previousObservationCount = observationCount
             const persistence = Promise.resolve().then(() => store.update(recordId, {
+              ...owner,
               observation: persistedObservation,
               timestamp,
             }, claimId)).then((updated) => {
@@ -2737,6 +2670,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
               const persistedObservation = { ...observation, timestamp }
               if (observation.trace) persistedObservation.trace = { ...observation.trace, id: traceId }
               const update = Promise.resolve().then(() => store.update(recordId, {
+                ...owner,
                 observation: boundedObservation(persistedObservation, undefined, limits),
                 timestamp,
               }, recoveryClaimId))
@@ -3099,6 +3033,11 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           if (finished || finishing) return
           await update({ annotations: normalizeAnnotations(annotations), timestamp: new Date().toISOString() })
         },
+        async setAuthUserId(userId) {
+          if (finished || finishing) return
+          owner.authUserId = userId
+          await update({ timestamp: new Date().toISOString() })
+        },
         async setRunMetadata(run) {
           if (finished || finishing) return false
           return await update({
@@ -3158,6 +3097,14 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         throw agentDiagnostics.AGENT_R0932({ message: "[vitehub] This Agent Invocation store does not support deletion. Implement store.delete() or use a ViteHub store." })
       }
       return await publicStore(() => store.delete!(id))
+    },
+    async deleteUser(userId) {
+      if (!store.deleteUser) {
+        throw agentDiagnostics.AGENT_R0932({ message: "[vitehub] This Agent Invocation store cannot delete the records of a user. Implement store.deleteUser() or use a ViteHub store." })
+      }
+      const ids = await publicStore(() => store.deleteUser!(userId))
+      for (const id of ids) abortLocalAgentInvocation(store, id, createAgentInvocationCancellationError(id))
+      return ids
     },
     async prune(pruneOptions = {}) {
       if (!store.prune) {

@@ -66,6 +66,7 @@ import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocatio
 import type { Message, StreamEvent } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
+  agentInvokerAuthUserId,
   agentInvokerInputReplayProvenance,
   hasResolvedAgentInvokerInput,
   resolveAgentInvoker,
@@ -92,7 +93,8 @@ import type { CapabilityCleanupOutcome } from "./capability-runtime.ts"
 import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { readProviderStatusError } from "./internal/provider-status-error.ts"
 import { isResponse } from "./internal/response.ts"
-import { cancellableAsyncIterableSource, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
+import { isNonAssistantText } from "./internal/output-content.ts"
+import { asUIMessageStreamMethod, cancellableAsyncIterableSource, isReadableStreamWithReader, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
 import { prepareAgentTools } from "./tool-runtime.ts"
 import { inspectAgentTools } from "./tool-inspection.ts"
 import { withAgentToolJsonSchema } from "./tool-schema.ts"
@@ -272,6 +274,7 @@ import {
   type InvocationRunContext,
 } from "./invocation/context.ts"
 import { invocationFailureWasCancelled } from "./invocation/failure-cancellation.ts"
+import { drainAgentRunOutput, renderedAgentRunResult, toPublicAgentRunResult } from "./invocation/run-result.ts"
 import { linkAgentInvocationParent, agentInvocationScope } from "./invocation/parent-scope.ts"
 import { traceUiMessageStream, maybeTraceAgentStream, maybeTraceUiMessageStreamOutput } from "./invocation/stream-tracing.ts"
 import { withEagerStreamUsageExtensions, withEagerUiMessageStreamUsageExtensions } from "./invocation/stream-usage.ts"
@@ -739,11 +742,6 @@ function asObservedHooks(hooks: unknown): AgentHookObserverHooks | undefined {
   return hooks as AgentHookObserverHooks | undefined
 }
 
-function asUIMessageStreamMethod(result: { toUIMessageStream: () => ReadableStream<unknown> }): (...args: unknown[]) => ReadableStream<unknown> {
-  // SAFETY: isUIMessageStreamResult guarantees toUIMessageStream accepts forwarded stream options.
-  return result.toUIMessageStream as (...args: unknown[]) => ReadableStream<unknown>
-}
-
 function maybeTraceUnknownStream<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS>(
   stream: AsyncIterable<unknown>,
   invocation: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>,
@@ -755,10 +753,6 @@ function maybeTraceUnknownStream<TRuntimeConfig extends AgentRuntimeConfig, CALL
 function isExclusiveAgentRuntimeContext(context: AgentRuntimeContext): boolean {
   // SAFETY: Replay sets this private boolean marker on its runtime; other runtimes may omit it.
   return (context as AgentRuntimeContext & { [exclusiveAgentInvocation]?: boolean })[exclusiveAgentInvocation] === true
-}
-
-function isReadableStreamWithReader(value: unknown): boolean {
-  return typeof value === "object" && value !== null && "getReader" in value && typeof value.getReader === "function"
 }
 
 async function getAgentWorkflowClient<
@@ -1961,6 +1955,8 @@ async function createAgentInvocationContext<
       input,
       context.run,
     )
+    const authUserId = agentInvokerAuthUserId(invoker)
+    if (authUserId) await invocationJournal?.setAuthUserId(authUserId)
     if (context.run && invocationContext.get("agent.trigger")?.id === "chat.message") {
       const run = resolveChatMessageRunMetadata(context.run, invoker, input.messages || [])
       await invocationJournal?.setAnnotations(run.annotations)
@@ -2869,6 +2865,7 @@ async function executeAgentInvocationWithCapacityLease<
           && !textStreamDescriptor) {
           const toUIMessageStream = asUIMessageStreamMethod(rendered)
           let finishTask: Promise<void> | undefined
+          let filteredText = false
           let streamedText = ""
           let streamedUsageRecord: Extract<StreamEvent, { type: "usage" }>["usageRecord"] | undefined
           const collectToolResult = agentToolResultStreamCollector(invocation.toolResults)
@@ -2882,7 +2879,7 @@ async function executeAgentInvocationWithCapacityLease<
               const resolvedDriverUsageRecord = typeof driverUsageFallback === "function"
                 ? await driverUsageFallback(resolveUsage)
                 : driverUsageFallback
-              const finishResult = await resultWithStreamedTextAndUsage(preserved, streamedText, streamedUsageRecord, resolvedDriverUsageRecord, resolveUsage)
+              const finishResult = await resultWithStreamedTextAndUsage(preserved, streamedText, streamedUsageRecord, resolvedDriverUsageRecord, resolveUsage, filteredText)
               const finishUsageRecord = finishResult && typeof finishResult === "object"
                 // SAFETY: Stream finish results attach normalized usage metadata under usageRecord.
                 ? (finishResult as { usageRecord?: AgentUsageRecord }).usageRecord
@@ -2924,7 +2921,9 @@ async function executeAgentInvocationWithCapacityLease<
                 let source: ReturnType<typeof nonBlockingPendingAsyncIterableSource>
                 try {
                   source = nonBlockingPendingAsyncIterableSource(toUIMessageStream.apply(rendered, args))
-                  const normalizedStream = normalizeUiMessageStream(toReadableAsyncIterableStream(source.stream))
+                  const normalizedStream = normalizeUiMessageStream(toReadableAsyncIterableStream(source.stream), {
+                    onChunk(chunk) { if (isNonAssistantText(chunk)) filteredText = true },
+                  })
                   const enrichedStream = withEagerStreamUsageExtensions(
                     toReadableAsyncIterableStream(normalizedStream),
                     invocation,
@@ -3374,7 +3373,7 @@ async function executeAgentInvocationWithCapacityLease<
           }
         : {}),
     })
-    if (!customRun && !invocation.output && isRuntimeRecord(finalized)) renderedAgentRunResults.add(finalized)
+    if (!customRun && !invocation.output && isRuntimeRecord(finalized)) renderedAgentRunResult(finalized)
     return finalized
   }
 
@@ -3462,6 +3461,7 @@ async function executeAgentInvocationWithCapacityLease<
           : capacityRendered
       const shouldWrapOutput = shouldHoldInvocationOutput()
       const collectToolResult = shouldWrapOutput ? agentToolResultStreamCollector(invocation.toolResults) : undefined
+      let filteredText = false
       const finishUiMessageStream = async (outcome: CapabilityCleanupOutcome, streamedText?: string, streamedUsageRecord?: AgentUsageRecord) => {
         const reason = outcome.failed ? outcome.error : undefined
         const uiSources = [...uiMessageSources.values()]
@@ -3477,7 +3477,7 @@ async function executeAgentInvocationWithCapacityLease<
         const resolvedDriverUsageRecord = typeof driverUsageFallback === "function"
           ? await driverUsageFallback(resolveUsage)
           : driverUsageFallback
-        const finishResult = await resultWithStreamedTextAndUsage(rendered, streamedText || "", streamedUsageRecord, resolvedDriverUsageRecord, resolveUsage)
+        const finishResult = await resultWithStreamedTextAndUsage(rendered, streamedText || "", streamedUsageRecord, resolvedDriverUsageRecord, resolveUsage, filteredText)
         if (!outcome.failed && !outcome.completed) {
           const usage = finishResult && typeof finishResult === "object"
             ? toAgentRunResult(finishResult).usageRecord
@@ -3514,7 +3514,10 @@ async function executeAgentInvocationWithCapacityLease<
           : undefined,
         projection,
       }
-      if (collectToolResult) finalizationOptions.onNormalizedChunk = collectToolResult
+      finalizationOptions.onNormalizedChunk = (chunk) => {
+        if (isNonAssistantText(chunk)) filteredText = true
+        collectToolResult?.(chunk)
+      }
       return finalizeUiMessageStreamOutput(maybeTraceUiMessageStreamOutput(enrichedRendered, invocation), shouldWrapOutput, async (outcome, streamedText, streamedUsageRecord) => {
         const finishTask = finishUiMessageStream(outcome, streamedText, streamedUsageRecord)
         if (!outcome.failed && !outcome.completed && options.holdCapacity !== true) {
@@ -4259,18 +4262,6 @@ export async function streamAgent<
   }
 }
 
-async function toPublicAgentRunResult<TOutput>(value: unknown): Promise<AgentRunResult<TOutput>> {
-  if (isDrainableAgentOutput(value)) {
-    // SAFETY: Draining collects the run result while preserving the Driver's output value.
-    const result = await drainAgentRunOutput(value) as AgentRunResult<TOutput>
-    if (isRuntimeRecord(value) && renderedAgentRunResults.has(value)) return result
-    return { ...result, output: value as TOutput }
-  }
-  if (isRuntimeRecord(value) && renderedAgentRunResults.has(value)) return value
-  // SAFETY: A rendered inline Invocation that is not a stream or a Response returns the Agent's TOutput value.
-  return { ...toAgentRunResult(value), output: value as TOutput }
-}
-
 async function runAgentWithContext<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
@@ -4319,35 +4310,6 @@ async function runAgentWithContext<
   const result = await runAgentInlineWithContext(agent, invocationContext, input, { tools: runsInline ? options.tools : undefined, capabilities: options.capabilities })
   // SAFETY: The caller requested the rendered output contract, including a collected stream result.
   return options.output === "drained" ? await drainAgentRunOutput(result) as TOutput : result
-}
-
-const renderedAgentRunResults = new WeakSet<AgentRunResult>()
-
-function renderedAgentRunResult(result: AgentRunResult): AgentRunResult {
-  renderedAgentRunResults.add(result)
-  return result
-}
-
-function isDrainableAgentOutput(result: unknown): boolean {
-  return isResponse(result) || isAsyncIterable(result) || hasTraceableStreamResult(result) || isUIMessageStreamResult(result)
-}
-
-async function drainAgentRunOutput(result: unknown): Promise<unknown> {
-  if (isResponse(result)) {
-    return { raw: result, text: await result.text() }
-  }
-  if (isAsyncIterable(result) || hasTraceableStreamResult(result) || isUIMessageStreamResult(result)) {
-    const stream = isAsyncIterable(result)
-      ? result
-      : !hasTraceableStreamResult(result) && isUIMessageStreamResult(result)
-          ? result.toUIMessageStream()
-          : streamAgentOutputToEvents(result)
-    const collected = withStreamedResult(stream, result)
-    for await (const _event of collected.stream) {  }
-    return await collected.finishResult()
-  }
-  return result
-
 }
 
 async function streamAgentInlineWithContext<

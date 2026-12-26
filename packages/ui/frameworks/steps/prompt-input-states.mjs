@@ -73,4 +73,20 @@ export default [
       await log(page, "Sent: Draft")
     },
   },
+  {
+    name: "editing a prefilled prompt sends the visible draft",
+    run: async (page) => {
+      const field = page.locator(textarea)
+      await field.press("End")
+      await field.press("x")
+      assert.equal(await field.inputValue(), "Draftx")
+      if (new URL(page.url()).searchParams.get("framework") === "react") {
+        assert.equal(await field.evaluate(element => element.childNodes.length), 0)
+        await field.evaluate(element => element.form.reset())
+        await page.waitForFunction(selector => document.querySelector(selector).value === "Draftx", textarea)
+      }
+      await field.press("Enter")
+      await log(page, "Sent: Draftx")
+    },
+  },
 ]

@@ -37,6 +37,7 @@ the same behavior.
 | `vite-hub/logs/host` | Install and resolve a project's LogSource in the process-wide registry, without Evlog. |
 | `vite-hub/logs/client` | `reportBrowserError()`: send an error that the page caught, or a warning, to the server logs. Needs `observability.browserErrors`. |
 | `vite-hub/agent/cloudflare` | Cloudflare Agent state helpers. |
+| `vite-hub/agent/cloudflare/tracing` | [`cloudflareTracing()`](/docs/agents/observability): sends Agent spans to the Cloudflare `otlp` binding. |
 | `vite-hub/agent/vue` | Vue Agent client handle and AI SDK chat composable. `useChat(agent, { page })` connects the page's ui-sdk bridge. |
 | `vite-hub/agent/react` | The same Agent client as hooks for React: `useAgent()`, `useChat()`, `useAgentInvocation()`, and `useAgentInvocations()`. Needs `react` and `@ai-sdk/react`. |
 | `vite-hub/agent/svelte` | The same Agent client for Svelte 5. Each function returns an object whose properties read `$state`. Needs `svelte` and `@ai-sdk/svelte`. |
@@ -182,8 +183,8 @@ the same behavior.
 | `vite-hub/mcp/agent` | `appMcp()` to give an Agent the tools of the app's MCP server in process, as the Invoker. Requires `@vite-hub/mcp`. See [MCP Capability](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
 | `vite-hub/mcp/eval` | `runMcpEval()` to score a model's tool use against a remote MCP server. Requires `@vite-hub/mcp`, `@ai-sdk/mcp`, and `ai`. See [MCP tool-use evals](/docs/mcp/evals). |
 | `vite-hub/operations` | `defineOperation()` and its types. See [Operations](/docs/console/operations). |
-| `vite-hub/payments` | [Payments](/docs/payments): `payments.checkout()` and `payments.get()` for one-time Stripe Checkout orders, and `definePayments()` and `stripe()` for `server/payments.ts`. Requires `@vite-hub/payments`. |
-| `vite-hub/payments/database` | The `vitehub_payments` table and `createPaymentsStore()`. Re-exports `@vite-hub/payments/database`. |
+| `vite-hub/payments` | [Payments](/docs/payments): `payments.checkout()` and `payments.get()` for one-time orders, and `definePayments()`, `stripe()`, and the type `PaymentProvider` for `server/payments.ts`. Requires `@vite-hub/payments`. |
+| `vite-hub/payments/database` | The `vitehub_payments` and `vitehub_payment_sessions` tables and `createPaymentsStore()`. Re-exports `@vite-hub/payments/database`. |
 | `vite-hub/payments/operations` | The `payments.list`, `payments.get`, and `payments.retry` operations of the Console, `vitehub payments`, and MCP. Re-exports `@vite-hub/payments/operations`. |
 | `vite-hub/payments/runtime` | `installedPayments()`: the Payments runtime of the running app, for server code. Re-exports `@vite-hub/payments/runtime`. |
 | `vite-hub/web-push` | [`webPush`](/docs/web-push/server-api) sends notifications from the server, and `createWebPush()` does so in a script or a test. Re-exports `@vite-hub/web-push`. |

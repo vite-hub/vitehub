@@ -77,6 +77,7 @@ export function createQueueCloudflareWorker(options: QueueCloudflareWorkerOption
 
         await createCloudflareQueueBatchHandler({
           concurrency: definition.concurrency,
+          deadLetter: definition.deadLetter,
           onError: definition.onError,
           retries: definition.retries,
           onMessage: (message, currentBatch) => runWithQueueRuntimeEvent(runtimeEvent, () => runQueueJob(definition, createQueueJob(message, currentBatch), definitionName)),

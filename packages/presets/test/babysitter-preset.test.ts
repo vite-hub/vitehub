@@ -218,7 +218,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
           authorAssociation: preset.authorAssociation ?? "MEMBER", totalCommentsCount: 0, author: current.user, headRepository: { nameWithOwner: "acme/app" },
           labels: { nodes: current.labels }, commits: { nodes: [] }, latestReviews: { nodes: [] }, reviewThreads: { nodes: [] },
         }));
-        return { stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: openPullRequests ? nodes : [], pageInfo } } } }), stderr: "" };
+        return { stdout: JSON.stringify({ data: { r0: { pullRequests: { nodes: openPullRequests ? nodes : [], pageInfo } } } }), stderr: "" };
       }
       const data = text.includes("reviewThreads")
         ? { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo } } } }
@@ -1115,8 +1115,8 @@ describe("Babysitter preset runtime", () => {
       const command = f.command.getMockImplementation()!;
       f.command.mockImplementation((args, request) => args.includes(`repos/${target}/pulls/100`)
         ? Promise.resolve({ stdout: JSON.stringify({ ...source, number: 100, state }), stderr: "" })
-        : args.includes("name=library") && args.some(arg => arg.includes("BabysitterOpenPullRequests"))
-        ? Promise.resolve({ stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } }), stderr: "" })
+        : args.includes("n0=library") && args.some(arg => arg.includes("BabysitterOpenPullRequests"))
+        ? Promise.resolve({ stdout: JSON.stringify({ data: { r0: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } }), stderr: "" })
         : args.some(arg => arg.startsWith(`repos/${target}/pulls?`))
         ? Promise.resolve({ stdout: "", stderr: "" })
         : command(args, request));

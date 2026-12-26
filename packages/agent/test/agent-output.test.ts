@@ -1073,6 +1073,55 @@ describe("agent output helpers", () => {
     ])
   })
 
+  it("keeps assistant text independent of user phases with the same id", async () => {
+    const { collectAgentOutput } = await import("../src/server/chat-delivery.ts")
+    const stream = (async function* () {
+      yield { type: "text-delta", id: "shared", role: "user", phase: "commentary", text: "question" }
+      yield { type: "text-delta", id: "shared", role: "assistant", text: "answer" }
+    })()
+    expect(await collectAgentOutput(stream)).toBe("answer")
+  })
+
+  it("uses only assistant commentary for chat progress", async () => {
+    const { createManualDeliveryProgressUpdater } = await import("../src/server/chat-delivery.ts")
+    const edits: unknown[] = []
+    const placeholder = { edit: async (message: unknown) => edits.push(message) }
+    const progress = createManualDeliveryProgressUpdater({ placeholder }, () => {}, undefined, { updates: "commentary" })
+    progress.update({ type: "text-delta", role: "user", phase: "commentary", text: "question" })
+    progress.update({ type: "text-delta", role: "assistant", phase: "commentary", text: "working" })
+    await progress.finish()
+    expect(edits).toEqual([{ markdown: "working" }])
+  })
+
+  it.each([undefined, "final"])("keeps the assistant fallback after user text with phase %s", async (phase) => {
+    const output = () => ({
+      fullStream: (async function* () {
+        yield { phase, role: "user", text: "question", type: "text-delta" }
+      })(),
+      textStream: (async function* () {
+        yield "answer"
+      })(),
+    })
+    const events = []
+    for await (const event of streamAgentOutputToEvents(output())) events.push(event)
+    expect(events).toContainEqual({ text: "answer", type: "text-delta" })
+    const { collectAgentOutput, streamAgentOutputToChatText, streamAgentOutputToChatReplies } = await import("../src/server/chat-delivery.ts")
+    async function readReply(stream: AsyncIterable<string>) {
+      const chunks = []
+      for await (const chunk of stream) chunks.push(chunk)
+      return chunks
+    }
+    expect.soft(await collectAgentOutput(output())).toBe("answer")
+    expect.soft(await readReply(streamAgentOutputToChatText(Promise.resolve(output())))).toEqual(["answer"])
+    const replies: Promise<string[]>[] = []
+    await streamAgentOutputToChatReplies(Promise.resolve(output()), {
+      commentary: "hidden",
+      onCommentary: () => {},
+      onFinal: stream => replies.push(readReply(stream)),
+    }).completion
+    expect(await Promise.all(replies)).toEqual([["answer"]])
+  })
+
   it("does not fall back to textStream after explicitly hidden phased text", async () => {
     const output = {
       fullStream: (async function* () {

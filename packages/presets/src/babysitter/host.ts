@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, rm } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { channelEnv } from "@vite-hub/channels/server";
@@ -24,6 +24,7 @@ import { createWebhookIntake, createWebhookMonitor } from "./webhooks.ts";
 import { createWebhookRedelivery } from "./webhook-redelivery.ts";
 import { createBabysitterAdmission, resolveBabysitterAdmissionLimits, type BabysitterAdmissionOptions } from "./admission.ts";
 import { createPullRequestWorkspaces, type BabysitterWarmWorkspaces, type PullRequestWorkspaceStatus } from "./pr-workspaces.ts";
+import { removeTree } from "./remove-tree.ts";
 
 declare const __VITEHUB_PRESETS_BUILD_REVISION__: string;
 
@@ -91,7 +92,7 @@ export async function sweepBabysitterWorkspaces(root = tmpdir(), startedAt = per
     const path = join(root, entry.name);
     const info = await lstat(path).catch(() => undefined);
     if (!info || info.mtimeMs >= startedAt) continue;
-    await rm(path, { force: true, recursive: true, maxRetries: 3 }).then(() => removed++, () => {});
+    await removeTree(path).then(() => removed++, () => {});
   }
   return removed;
 }
@@ -136,9 +137,11 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     check: async () => (await preflight()).pause ?? await agent.options.admission?.check?.(),
   });
   const warmWorkspaces = agent.options.warmWorkspaces;
+  const installStore = warmWorkspaces ? join(context.dataDir, "pnpm-store") : undefined;
   const resumeThreads = typeof warmWorkspaces === "object" && warmWorkspaces.resumeThreads === true;
   const workspaces = warmWorkspaces ? createPullRequestWorkspaces({
     root: join(context.dataDir, "pr-workspaces"),
+    store: installStore,
     ...(warmWorkspaces === true ? {} : warmWorkspaces),
     ...(resumeThreads ? { deleteSession: (repository: string, number: number, session: string) => host.deleteProviderSession(`${pullRequestThreadId(repository, number)}:${session}`) } : {}),
   }) : undefined;
@@ -150,6 +153,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
   const inboxStorage = context.state.extension("babysitter");
   runtime = createBabysitterRuntime({
     workspaces,
+    installStore,
     agent: worker,
     agentName: context.agentName,
     github,
@@ -195,7 +199,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     return !claim ? "unknown" : claim.status === "terminal" ? "terminal" : "open";
   };
   const sweepWorkspaces = (reason: string) => workspaces?.sweep(workspaceStatus).then(
-    result => host.event("babysitter.workspaces.pruned", { reason, removed: result.removed.length, reasons: result.removed.map(entry => entry.reason), keptBytes: result.keptBytes, kept: result.kept }),
+    result => host.event("babysitter.workspaces.pruned", { reason, removed: result.removed.length, reasons: result.removed.map(entry => entry.reason), keptBytes: result.keptBytes, kept: result.kept, ...(result.store ? { storeBytes: result.store.bytes, storeMeasured: result.store.measured, storeRemoved: result.store.removed } : {}) }),
     error => host.error("babysitter.workspaces.prune_failed", error, { reason }),
   );
   let workspaceSweep: ReturnType<typeof setInterval> | undefined;

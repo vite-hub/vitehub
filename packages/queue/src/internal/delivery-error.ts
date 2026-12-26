@@ -1,4 +1,5 @@
 import { getViteHubErrorShape, isRuntimeDiagnostic } from "@vite-hub/runtime"
+import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
 import type { ResultError } from "@vite-hub/runtime"
 import type { Diagnostic, InferDiagnosticCodes } from "nostics"
 
@@ -74,4 +75,15 @@ export function createQueueDeliveryErrorReport(error: unknown, context: QueueDel
 
 export function reportQueueDeliveryError(error: unknown, context: QueueDeliveryErrorContext): void {
   console.error("[vitehub:queue] Queue Delivery failed.", createQueueDeliveryErrorReport(error, context))
+}
+
+/** The error that a provider stores for a job whose process stopped during its last attempt. */
+export const lastAttemptStoppedError: QueueDeliveryErrorDetails = { message: "[vitehub] The process stopped during the last attempt of this job.", name: "Error" }
+
+/**
+ * Sends `queue.failed` to the listeners, such as Webhooks. A provider calls it once per job, when the job has no attempt
+ * left. `error` is the stored report, so production sends the same safe message as the job store. It never throws.
+ */
+export async function emitQueueFailed(queue: string, jobId: string, error: QueueDeliveryErrorDetails, failedAt = Date.now()): Promise<void> {
+  await emitRunFailed({ event: "queue.failed", queue, jobId, error: toRunFailedError(error), failedAt: new Date(failedAt).toISOString() })
 }

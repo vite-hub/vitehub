@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createBoxAnchor, createCommentTargets, createCommentText } from "../src/anchor.ts"
-import { createAnchor, resolveAnchor, type ResolvedAnchor } from "../src/client.ts"
+import { createAnchor, resolveAnchor, resolveAnchors, type ResolvedAnchor } from "../src/client.ts"
 
 interface Box { left: number, top: number, width: number, height: number }
 
@@ -295,6 +295,27 @@ describe("ambiguous and clipped anchors", () => {
     for (const element of document.querySelectorAll("p")) place(element, { left: 5, top: 5, width: 100, height: 10 })
     const position = resolveAnchor({ kind: "text", selector: "p", exact: "quick fox", prefix: "the ", suffix: "" })
     expect(resolved(position).element).toBe(document.querySelectorAll("p")[1])
+  })
+
+  it("resolves many anchors in one pass as it does one at a time", () => {
+    page(`<main><p>Nothing here</p><p>Look: the quick fox</p><p>Go now.</p><p>Go now.</p></main>`)
+    for (const element of document.querySelectorAll("p")) place(element, { left: 5, top: 5, width: 100, height: 10 })
+    const anchors = [
+      { kind: "text", selector: "body", exact: "quick fox", prefix: "the ", suffix: "" },
+      { kind: "text", selector: "p", exact: "quick fox", prefix: "the ", suffix: "" },
+      { kind: "text", selector: "body", exact: "Go", prefix: "", suffix: " now." },
+      { kind: "text", selector: "body", exact: "missing", prefix: "", suffix: "" },
+      { kind: "element", selector: "main", x: 500, y: 500 },
+      { kind: "page" },
+    ] as const
+    const entries = anchors.map((anchor, index) => [`a${index}`, anchor] as const)
+    for (const element of [document.body, document.querySelector("main")!]) place(element, { left: 0, top: 0, width: 200, height: 100 })
+    const positions = resolveAnchors(entries)
+    expect([...positions.keys()]).toEqual(entries.map(([key]) => key))
+    for (const [key, anchor] of entries) expect(positions.get(key)).toEqual(resolveAnchor(anchor))
+    expect(positions.get("a0")).toMatchObject({ detached: false, kind: "text" })
+    expect(positions.get("a2")).toEqual({ detached: true })
+    expect(positions.get("a3")).toEqual({ detached: true })
   })
 
   it.each([

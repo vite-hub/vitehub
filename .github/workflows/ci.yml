@@ -1051,7 +1051,7 @@ jobs:
         run: vp run --cache -t vite-hub#build
       - name: Compare dev-start medians with the budget
         if: ${{ steps.changed.outputs.run == 'true' }}
-        run: vp run bench dev-start --sizes 10,100 --runs 9 --warmup 1 --budget scripts/bench/dev-start.budget.json 2>&1
+        run: vp run bench dev-start --sizes 10,100 --runs 10 --warmup 1 --budget scripts/bench/dev-start.budget.json 2>&1
 
   # The workspace and every package except @vite-hub/codemods require Node.js
   # 24.15. Other jobs run the newest Node.js 24. This job runs the tests for built-ins that change between

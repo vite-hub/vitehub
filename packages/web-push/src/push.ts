@@ -10,11 +10,12 @@
  * - The subscription keys sit next to the VAPID key in the Database. Sealing the VAPID key keeps a copy of the Database
  *   from being enough to send. A private key that an app's own migration copied in plain text is sealed on first use.
  */
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { parseDuration, toResultError } from "@vite-hub/runtime"
 
 import { webPushErrors } from "./errors.ts"
 import { createWebPushStore, isMissingWebPushTable } from "./store.ts"
-import { generateVapidKeys, isPushSubscription, maxPayloadBytes, sendWebPush } from "./web-push.ts"
+import { createVapidSigner, generateVapidKeys, isPushSubscription, maxPayloadBytes, sendWebPush } from "./web-push.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { WebPushDatabase, StoredKeys, StoredSubscription } from "./store.ts"
@@ -23,6 +24,7 @@ import type { WebPush, WebPushErrorCode, WebPushMessage, WebPushOwner, WebPushSe
 const sealPurpose = "web-push:vapid"
 const plainPrivateKey = /^[\w-]{43}$/
 const settlingMs = 60_000
+const maxParallelSends = 50
 
 export interface CreateWebPushOptions {
   database: () => WebPushDatabase
@@ -46,7 +48,13 @@ const isGone = (response?: Response) => response?.status === 404 || response?.st
 function encodeMessage({ to: _to, ttl = "1d", data, ...notification }: WebPushMessage) {
   const invalid = (issue: string, cause?: unknown) => webPushErrors.WEB_PUSH_MESSAGE_INVALID({ issue, cause })
   if (!notification.title && !data) throw invalid("it has no `title` and no `data`.")
-  const payload = new TextEncoder().encode(JSON.stringify({ ...data, ...notification }))
+  let payload: Uint8Array<ArrayBuffer>
+  try {
+    payload = new TextEncoder().encode(JSON.stringify({ ...data, ...notification }))
+  }
+  catch (cause) {
+    throw invalid("its `data` is not JSON.", cause)
+  }
   if (payload.length > maxPayloadBytes) throw invalid(`it has ${payload.length} bytes, and a push service takes ${maxPayloadBytes}.`)
   try {
     return { payload, ttlSeconds: Math.round(parseDuration(ttl, "ttl") / 1000) }
@@ -89,12 +97,11 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
     return { publicKey, privateKey: opened }
   }
 
-  const live = async (rows: StoredSubscription[], event: unknown): Promise<StoredSubscription[]> => {
-    if (!sessions) return rows
-    const users = [...new Set(rows.filter(row => row.session).map(row => row.user))]
-    const open = new Set((await Promise.all(users.map(user => sessions(user, event)))).flat())
-    const ended = rows.filter(row => row.session && !open.has(row.session))
-    await Promise.all(ended.map(row => store.removeEndpoint(row.endpoint, row.user)))
+  const live = async (rows: StoredSubscription[], user: string, event: unknown): Promise<StoredSubscription[]> => {
+    if (!sessions || !rows.some(row => row.session)) return rows
+    const open = await sessions(user, event)
+    const ended = rows.filter(row => row.session && !open.includes(row.session))
+    await Promise.all(ended.map(row => store.removeUnchanged(row).catch(() => console.error("[vitehub] Web Push could not remove the subscription of an ended session"))))
     return rows.filter(row => !ended.includes(row))
   }
 
@@ -102,7 +109,7 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
     publicKey: () => run("read its public key", async () => (await storedKeys()).publicKey),
     save: ({ endpoint, keys }: WebPushSubscriptionInput, { device, session, user }: WebPushOwner) => run("save the subscription", async () => {
       const subscription = { endpoint, p256dh: keys.p256dh, auth: keys.auth }
-      if (!isPushSubscription(subscription)) throw webPushErrors.WEB_PUSH_SUBSCRIPTION_INVALID()
+      if (!await isPushSubscription(subscription)) throw webPushErrors.WEB_PUSH_SUBSCRIPTION_INVALID()
       await store.save({ ...subscription, user, session: session ?? null, device: device ?? null, createdAt: Date.now() })
     }),
     remove: target => run("remove the subscriptions", () => store.remove(target)),
@@ -111,33 +118,41 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
     send: (message, { event }: WebPushSendOptions = {}) => run("send the message", async () => {
       const { payload, ttlSeconds } = encodeMessage(message)
       const report = { sent: 0, gone: 0, failed: 0 }
-      const rows = await live(await store.find(message.to), event)
+      const rows = await live(await store.find(message.to), message.to.user, event)
       if (!rows.length) return report
-      const vapid = { ...await vapidKeys(), subject: subject() }
-      await Promise.all(rows.map(async (row) => {
-        const post = () => sendWebPush(row, payload, vapid, ttlSeconds)
+      const authorize = await createVapidSigner({ ...await vapidKeys(), subject: subject() })
+      await mapWithLimit(rows, maxParallelSends, async (row, index) => {
+        const current = async (delayed: boolean) => {
+          if (delayed && row.session && !(await live([row], row.user, event)).length) return false
+          return store.unchanged(row)
+        }
+        const post = () => sendWebPush(row, payload, authorize, ttlSeconds)
         try {
+          if (!await current(index >= maxParallelSends)) return
           let response = await post()
           if (isGone(response) && Date.now() - row.createdAt < settlingMs) {
             await new Promise(resolve => setTimeout(resolve, 1000))
+            if (!await current(true)) {
+              report.gone++
+              return
+            }
             response = await post()
           }
           if (response.ok) report.sent++
           else if (isGone(response)) {
-            await store.removeEndpoint(row.endpoint, row.user)
+            await store.removeUnchanged(row)
             report.gone++
           }
           else {
-            const answer = (await response.text()).slice(0, 200)
             report.failed++
-            console.error(`[vitehub] Web Push could not reach a device: ${new URL(row.endpoint).host} answered ${response.status}: ${answer}`)
+            console.error(`[vitehub] Web Push could not reach a device: ${new URL(row.endpoint).host} answered ${response.status}`)
           }
         }
-        catch (error) {
+        catch {
           report.failed++
-          console.error("[vitehub] Web Push could not reach a device", error)
+          console.error("[vitehub] Web Push could not reach a device")
         }
-      }))
+      })
       return report
     }),
   }
