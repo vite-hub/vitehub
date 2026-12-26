@@ -115,10 +115,14 @@ const targets: Record<string, () => Promise<Target>> = {
     const remove = binding.delete
     binding.delete = async (key) => { deletes++; await remove(key) }
     binding.list = async ({ prefix = "", cursor }) => {
-      const keys = [...binding.values.keys()].filter(key => key.startsWith(prefix))
-      const offset = Number(cursor ?? 0)
-      const next = offset + 1000
-      return { keys: keys.slice(offset, next).map(name => ({ name })), list_complete: next >= keys.length, cursor: String(next) }
+      const keys = [...binding.values.keys()].filter(key => key.startsWith(prefix)).sort()
+      const start = cursor ? keys.findIndex(key => key > cursor) : 0
+      if (start === -1) return { keys: [], list_complete: true }
+      const page = keys.slice(start, start + 1000)
+      const last = page.at(-1)
+      return start + page.length < keys.length && last !== undefined
+        ? { keys: page.map(name => ({ name })), list_complete: false, cursor: last }
+        : { keys: page.map(name => ({ name })), list_complete: true }
     }
     const storage = createCloudflareKVStorage({ binding }) as RuntimeStorage
     onTestFinished(() => storage.dispose())

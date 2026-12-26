@@ -369,7 +369,7 @@ export async function finishAgentInvocation<
         ...(result !== undefined ? { result } : {}),
         runtime: context.runtimeContext,
         ...(text !== undefined ? { text: hasChatMessageHeaders(context.input.messages) ? stripEchoedChatMessageMetadata(text) : text } : {}),
-        toolResults: [...context.toolResults],
+        toolResults: context.toolResults.snapshot(),
       } satisfies Omit<AgentFinishEvent<TRuntimeConfig, CALL_OPTIONS>, "extensions">
       const provisionalEvent = provisionalFinishEvent(context, eventBase)
       const provisionallyActiveDeliveryProviders = await runFinishActivity(

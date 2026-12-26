@@ -3,6 +3,7 @@ import { defineRelations } from "drizzle-orm"
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 import { createRuntimeEnvConfigValue } from "../src/config-value.ts"
+import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { createCloudflareD1HttpResolver } from "../src/runtime/d1-http.ts"
 
 const schema = { notes: sqliteTable("notes", { id: integer("id"), title: text("title") }) }
@@ -24,6 +25,30 @@ function configuration() {
 afterEach(() => vi.unstubAllEnvs())
 
 describe("Cloudflare D1 HTTP resolver", () => {
+  it("keeps a deferred query on the connection that prepared it", async () => {
+    vi.stubEnv("DESIGN_D1_TOKEN", "first-token")
+    vi.stubEnv("DESIGN_D1_URL", "https://d1.example.com/first")
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
+      success: true,
+      result: [{ success: true, results: { rows: [] } }],
+    }))
+    try {
+      const db = createDrizzleSqliteAdapter(configuration(), relations, { missingConnection: "a URL", requireRemoteUrl: true })
+      const batch = db.batch
+      const write = db.insert(schema.notes).values({ id: 1 })
+      const first = db.select().from(schema.notes)
+      vi.stubEnv("DESIGN_D1_URL", "https://d1.example.com/second")
+      const second = db.select().from(schema.notes)
+      await batch([write])
+      await first
+      await second
+      expect(request.mock.calls.map(([url]) => String(url))).toEqual(["https://d1.example.com/first", "https://d1.example.com/first", "https://d1.example.com/second"])
+    }
+    finally {
+      request.mockRestore()
+    }
+  })
+
   it("shares matching connections and uses current credentials through the injected transport", async () => {
     vi.stubEnv("DESIGN_D1_TOKEN", "first-token")
     vi.stubEnv("DESIGN_D1_URL", "https://d1.example.com/first")

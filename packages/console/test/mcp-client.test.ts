@@ -83,7 +83,7 @@ async function handleSession(request: IncomingMessage, response: ServerResponse)
   let transport = typeof id === "string" ? sessions.get(id) : undefined
   if (!transport) {
     if (typeof id === "string") return json(response, 404, { error: "unknown_session" })
-    initializeRequests++
+    if (request.headers["mcp-method"] !== "server/discover") initializeRequests++
     const created = new StreamableHTTPServerTransport({ onsessionclosed: (sessionId) => { sessions.delete(sessionId) }, onsessioninitialized: (sessionId) => { sessions.set(sessionId, created) }, sessionIdGenerator: () => crypto.randomUUID() })
     await fixtureServer("anyone").connect(created)
     transport = created
@@ -594,6 +594,32 @@ describe("Console MCP client", () => {
     expect(await call(scope, "mcp-client.items", { id: connection.id, kind: "tools" })).toEqual({ error: expect.objectContaining({ code: "CONSOLE_MCP_LIST_TOO_LONG", status: 502 }) })
     expect(sessions.size).toBe(0)
     expect(await call(scope, "mcp-client.items", { cursor: "next", id: connection.id, kind: "tools" })).toEqual({ error: expect.objectContaining({ code: "WHOCALLS_INVALID_INPUT", status: 400 }) })
+  })
+
+  it("discovers stateless servers and calls a tool with the saved token", async () => {
+    const methods: string[] = []
+    const { scope } = await database({ fetch: async (input, init) => {
+      const request = new Request(input, init)
+      const { id, method } = Object(await request.json())
+      methods.push(method)
+      expect(request.headers.get("authorization")).toBe("Bearer pasted-token")
+      expect(request.headers.get("mcp-method")).toBe(method)
+      if (method === "prompts/list") return Response.json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }, { headers: { "content-type": "Application/JSON; charset=utf-8" }, status: 404 })
+      if (method === "resources/list") return Response.json({ error: "not_found" }, { status: 404 })
+      if (method === "tools/call") expect(request.headers.get("mcp-name")).toBe("echo")
+      const result = method === "server/discover"
+        ? { capabilities: { tools: {} }, supportedVersions: ["2026-07-28"], _meta: { "io.modelcontextprotocol/serverInfo": { name: "fixture", version: "1" } } }
+        : { content: [{ type: "text", text: "hello" }] }
+      return Response.json({ jsonrpc: "2.0", id, result })
+    } })
+    const connection = Object(valueOf(await call(scope, "mcp-client.connect", { server: `${origin}/mcp`, token: "pasted-token" })).connection)
+    expect(connection.server).toMatchObject({ name: "fixture", protocolVersion: "2026-07-28" })
+    valueOf(await call(scope, "mcp-client.call", { arguments: { text: "hello" }, id: connection.id, tool: "echo" }))
+    expect(methods).toEqual(["server/discover", "server/discover", "tools/call"])
+    const resources = await call(scope, "mcp-client.items", { id: connection.id, kind: "resources" })
+    expect(resources.error).toMatchObject({ code: "CONSOLE_MCP_UNREACHABLE" })
+    const prompts = await call(scope, "mcp-client.items", { id: connection.id, kind: "prompts" })
+    expect(valueOf(prompts)).toMatchObject({ connection: { status: "connected" }, items: [] })
   })
 
   it("opens a new MCP session for each operation, so request ids never repeat in a session", async () => {

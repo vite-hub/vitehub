@@ -1,3 +1,4 @@
+import { mcpDiscoveryFetch } from "@vite-hub/internal/mcp-discovery"
 import { auth, discoverOAuthServerInfo, extractWWWAuthenticateParams, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -339,11 +340,12 @@ async function runClient<T>(scope: ConsoleMcpScope, connection: StoredConnection
   let challenge: ConsoleMcpChallenge | undefined
   const fetchWithTimeout = withTimeout(options.timeoutMs ?? requestTimeoutMs, scope)
   const headers = connection.bearer ? { authorization: `Bearer ${connection.bearer}` } : {}
+  const discovery = mcpDiscoveryFetch(fetchWithTimeout)
   const transport = new StreamableHTTPClientTransport(new URL(connection.url), {
     ...(connection.auth === "oauth" ? { authProvider: oauthProvider(scope, connection, { onAuthorize: () => { authorizing = true } }) } : {}),
     ...(Object.keys(headers).length ? { requestInit: { headers } } : {}),
     fetch: async (input, init) => {
-      const response = await fetchWithTimeout(input, init)
+      const response = await discovery.fetch(input, init)
       if (response.status === 401) challenge = extractWWWAuthenticateParams(response)
       return response
     },
@@ -351,8 +353,8 @@ async function runClient<T>(scope: ConsoleMcpScope, connection: StoredConnection
   const client = new Client(clientInfo, { capabilities: {}, jsonSchemaValidator: { getValidator: () => input => ({ data: input as never, errorMessage: undefined, valid: true }) } })
   try {
     await client.connect(transport, { timeout: requestTimeoutMs })
-    connection.protocolVersion = transport.protocolVersion
-    connection.server = serverInfo(client, transport.protocolVersion) ?? connection.server
+    connection.protocolVersion = discovery.protocolVersion ?? transport.protocolVersion
+    connection.server = serverInfo(client, connection.protocolVersion) ?? connection.server
     const value = await run(client)
     connection.status = "connected"
     delete connection.error
@@ -757,8 +759,8 @@ const listMethods: Readonly<Record<ConsoleMcpListKind, { field: string, method: 
 export async function listConsoleMcpItems(scope: ConsoleMcpScope, input: { id: string, kind: ConsoleMcpListKind }): Promise<ConsoleMcpPage & { connection: ConsoleMcpConnection }> {
   return withConnection(scope, input.id, async (connection) => {
     const { field, method } = listMethods[input.kind]
-    try {
-      const { cursor, items } = await withClient(scope, connection, async (client) => {
+    const { cursor, items } = await withClient(scope, connection, async (client) => {
+      try {
         const items: Record<string, unknown>[] = []
         let cursor: string | undefined
         for (let page = 0; page < maximumPages; page++) {
@@ -769,14 +771,14 @@ export async function listConsoleMcpItems(scope: ConsoleMcpScope, input: { id: s
           if (!cursor) break
         }
         return { cursor, items }
-      })
-      if (cursor) throw consoleErrorDiagnostics.CONSOLE_MCP_LIST_TOO_LONG({ kind: input.kind })
-      return { connection: describe(connection), items }
-    }
-    catch (error) {
-      if (error instanceof McpError && error.code === -32601) return { connection: describe(connection), items: [] }
-      throw error
-    }
+      }
+      catch (error) {
+        if (error instanceof McpError && error.code === -32601) return { cursor: undefined, items: [] }
+        throw error
+      }
+    })
+    if (cursor) throw consoleErrorDiagnostics.CONSOLE_MCP_LIST_TOO_LONG({ kind: input.kind })
+    return { connection: describe(connection), items }
   })
 }
 

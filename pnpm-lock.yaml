@@ -673,6 +673,9 @@ catalogs:
     h3:
       specifier: ^2.0.8
       version: 2.0.8
+    h3-mcp-tools:
+      specifier: 0.4.0
+      version: 0.4.0
     jiti:
       specifier: ^2.7.0
       version: 2.7.0
@@ -3621,8 +3624,11 @@ importers:
         specifier: catalog:vercel
         version: 1.11.22(rollup@4.70.2)(supports-color@10.2.2)
       h3:
+        specifier: 2.1.2
+        version: 2.1.2(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
+      h3-mcp-tools:
         specifier: catalog:unjs
-        version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
+        version: 0.4.0(d9d1d3cdd04b65ccbb386c3996fa102d)
       magic-string:
         specifier: ^1.4.5
         version: 1.4.5
@@ -17595,6 +17601,9 @@ packages:
   fast-uri@4.2.1:
     resolution: {integrity: sha512-TmHQgewjHtMq1E5QKA0tOE0yeYGQs25KZC/ziJpubRtWI15W92e6vPFydWOeZBVROSHBYw/QhD9d5OefdD6LDg==}
 
+  fast-uri@4.2.4:
+    resolution: {integrity: sha512-ARrctoImibWG27hlPe0Gc93d6HwZBYipqd9QhnXyYzS101vKmqx2J/1R8kzhnnYTph0umtJqu9rqIuYtVDaAOg==}
+
   fast-wrap-ansi@0.2.2:
     resolution: {integrity: sha512-7F2Fl+TjRSenLqlU3UjSH0iyqopqoZIu7eZVpEirP2g1GtWa2G/ecEmBdgz31+Mxr+ELclgg6sokpSFIQiZ02Q==}
 
@@ -18137,11 +18146,70 @@ packages:
     resolution: {integrity: sha512-O1Ld7Dr+nqPnmGpdhzLmMTQ4vAsD+rHwMm1NLUmoUFFymBOMKxCCrtDxqdBRYXdeEPEi3SyoR4TizJLQrnKBNA==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
 
+  h3-mcp-tools@0.4.0:
+    resolution: {integrity: sha512-mHbeifsTaYL7GYBl7BKaEyCccUh8g9Qp/8jF3CCtYDJ9hs/G/aOSReTgZluoFisXtfU6qoQFTgm4nT8j3WF4lw==}
+    peerDependencies:
+      '@nuxt/kit': '>=4.7.0 || ^5.0.0-alpha.0'
+      h3: ^2.1.2
+    peerDependenciesMeta:
+      '@nuxt/kit':
+        optional: true
+
+  h3-route-tools@0.4.1:
+    resolution: {integrity: sha512-psFPfsF/9J1H8NtsX8nuRq6tRmYgCx8KuZUx4zk9Z4xegerGS+LGK9giDcn7cuYksv+9mFMoX2s4Y1OO1RO3Aw==}
+    hasBin: true
+    peerDependencies:
+      '@nuxt/kit': '>=4.7.0 || ^5.0.0-alpha.0'
+      clickable-path: ^0.1.1
+      fetchdts: ^0.2.0
+      h3: ^2.1.2
+      impound: ^1.2.1
+      magic-string: ^1.4.5
+      nitro: ^3.0.261211-rc || >=3.0.1-20261211-140059 <3.0.2-0
+      ofetch: ^1.5.1
+      oxc-walker: ^1.1.1
+      rolldown: ^1.1.5
+      unplugin: ^3.7.0
+    peerDependenciesMeta:
+      '@nuxt/kit':
+        optional: true
+      clickable-path:
+        optional: true
+      fetchdts:
+        optional: true
+      impound:
+        optional: true
+      magic-string:
+        optional: true
+      nitro:
+        optional: true
+      ofetch:
+        optional: true
+      oxc-walker:
+        optional: true
+      rolldown:
+        optional: true
+      unplugin:
+        optional: true
+
   h3@1.15.11:
     resolution: {integrity: sha512-L3THSe2MPeBwgIZVSH5zLdBBU90TOxarvhK9d04IDY2AmVS8j2Jz2LIWtwsGOU3lu2I5jCN7FNvVfY2+XyF+mg==}
 
   h3@2.0.8:
     resolution: {integrity: sha512-ENuKlF9kC6E6PrvY1PUyE0qkrnnPTIt2/v48uyEEfTVfgoiqBCE0uwwf++2XrWwT1gxjQBDLQ8PAsmZVniKvTw==}
+    engines: {node: '>=20.19.0'}
+    hasBin: true
+    peerDependencies:
+      crossws: ^0.4.12
+      ocache: '>=0.3.0'
+    peerDependenciesMeta:
+      crossws:
+        optional: true
+      ocache:
+        optional: true
+
+  h3@2.1.2:
+    resolution: {integrity: sha512-dg3f8qE/v9U5KORmzTo8uTpp9HdjnQkEfRrEow0V5t4gxzrLJEA1jR2A+XP4CwaVrVsYN36d02JaS/gezHttTA==}
     engines: {node: '>=20.19.0'}
     hasBin: true
     peerDependencies:
@@ -20972,6 +21040,11 @@ packages:
 
   srvx@0.12.8:
     resolution: {integrity: sha512-7k9HoDhluTlD7UJ+F+OopZoPZXB2J8f/5nW2VMLaB8KsSlZlRQxyyoX0hWEQCxB+F+3ZvB5QX3LqB6xSBRfxQQ==}
+    engines: {node: '>=20.16.0'}
+    hasBin: true
+
+  srvx@1.0.11:
+    resolution: {integrity: sha512-EiQ9BorpHby+cp3qjYhQ/zIV4TYW7MrFqj20c64nkpScOpSC5Vx66kvmonm61q4oWm3dlk94KpWFntbo9sLVmg==}
     engines: {node: '>=20.16.0'}
     hasBin: true
 
@@ -41070,6 +41143,8 @@ snapshots:
 
   fast-uri@4.2.1: {}
 
+  fast-uri@4.2.4: {}
+
   fast-wrap-ansi@0.2.2:
     dependencies:
       fast-string-width: 3.0.2
@@ -41746,6 +41821,46 @@ snapshots:
     dependencies:
       duplexer: 0.1.2
 
+  h3-mcp-tools@0.4.0(d9d1d3cdd04b65ccbb386c3996fa102d):
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+      fast-uri: 4.2.4
+      h3: 2.1.2(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
+      h3-route-tools: 0.4.1(d9d1d3cdd04b65ccbb386c3996fa102d)
+      pathe: 2.0.3
+      tinyglobby: 0.2.17
+    optionalDependencies:
+      '@nuxt/kit': 4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))
+    transitivePeerDependencies:
+      - clickable-path
+      - fetchdts
+      - impound
+      - magic-string
+      - nitro
+      - ofetch
+      - oxc-walker
+      - rolldown
+      - unplugin
+
+  h3-route-tools@0.4.1(d9d1d3cdd04b65ccbb386c3996fa102d):
+    dependencies:
+      '@standard-schema/spec': 1.1.0
+      exsolve: 1.2.0
+      h3: 2.1.2(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
+      pathe: 2.0.3
+      rou3: 1.0.0
+    optionalDependencies:
+      '@nuxt/kit': 4.7.0(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.162.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))
+      clickable-path: 0.1.1
+      fetchdts: 0.2.0
+      impound: 1.2.1(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)
+      magic-string: 1.4.5
+      nitro: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)
+      ofetch: 1.5.1
+      oxc-walker: 1.1.1(@oxc-project/types@0.162.0)(oxc-parser@0.162.0)(rolldown@1.2.19)
+      rolldown: 1.2.19
+      unplugin: 3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(patch_hash=6a1f863ffdc4a7100779c3b5ef4505a3e2edd6b03b31959fcaf487ebd95b7a1e)(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)
+
   h3@1.15.11:
     dependencies:
       cookie-es: 1.2.3
@@ -41762,6 +41877,14 @@ snapshots:
     dependencies:
       rou3: 1.0.0
       srvx: 1.0.8
+    optionalDependencies:
+      crossws: 0.4.17(srvx@1.0.8)
+      ocache: 0.3.2
+
+  h3@2.1.2(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2):
+    dependencies:
+      rou3: 1.0.0
+      srvx: 1.0.11
     optionalDependencies:
       crossws: 0.4.17(srvx@1.0.8)
       ocache: 0.3.2
@@ -50102,6 +50225,8 @@ snapshots:
   sql.js@1.14.2: {}
 
   srvx@0.12.8: {}
+
+  srvx@1.0.11: {}
 
   srvx@1.0.8: {}
 

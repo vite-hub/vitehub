@@ -95,7 +95,7 @@ function methodProxy(client: Pick<ConnectionRuntimeClient, "call">, path: string
 
 async function connectionStatus(name: string): Promise<ConnectionStatus> {
   try {
-    return await getConnectionsRuntime().status(name)
+    return (await getConnectionsRuntime().status(name)).status
   }
   catch (error) {
     if (isConnectionError(error, ["CONNECTIONS_NOT_CONFIGURED", "CONNECTIONS_NOT_FOUND"])) return "disconnected"

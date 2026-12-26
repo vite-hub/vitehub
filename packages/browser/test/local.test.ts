@@ -39,6 +39,47 @@ describe("localBrowser", () => {
     await expect(provider.open({ idleTimeout: "2m" })).rejects.toThrow("configure an idle timeout for a local Chromium")
   })
 
+  it("resolves the debugging endpoint from Chromium stderr even when split across chunks", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
+    tempDirectories.push(root)
+    const executablePath = join(root, "chromium-stderr")
+    const path = `/devtools/browser/${crypto.randomUUID()}`
+    const line = `DevTools listening on ws://127.0.0.1:43211${path}\n`
+    const splitAt = Math.floor(line.length / 2)
+    await writeFile(executablePath, [
+      "#!/usr/bin/env node",
+      `process.stderr.write(${JSON.stringify(line.slice(0, splitAt))})`,
+      `setTimeout(() => process.stderr.write(${JSON.stringify(line.slice(splitAt))}), 5)`,
+      "setInterval(() => {}, 1000)",
+      "",
+    ].join("\n"))
+    await chmod(executablePath, 0o755)
+    const session = await localBrowser({ executablePath }).open()
+    try {
+      expect(session.connection.endpoint).toBe(`ws://127.0.0.1:43211${path}`)
+    }
+    finally {
+      await session.close()
+    }
+  })
+
+  it("passes unthrottled headless flags when starting Chromium", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
+    tempDirectories.push(root)
+    const executablePath = join(root, "chromium-flags")
+    const argsFile = join(root, "args.json")
+    await writeFile(executablePath, `#!/usr/bin/env node\nimport { writeFileSync } from "node:fs"\nwriteFileSync(${JSON.stringify(argsFile)}, JSON.stringify(process.argv.slice(2)))\n`)
+    await chmod(executablePath, 0o755)
+
+    await expect(localBrowser({ executablePath, startupTimeout: "2s" }).open()).rejects.toMatchObject({ code: "BROWSER_PROVIDER_ERROR" })
+    const args = JSON.parse(await readFile(argsFile, "utf8")) as string[]
+    expect(args).toEqual(expect.arrayContaining([
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding",
+    ]))
+  })
+
   it("uses the debugging port Chromium binds for this profile", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
     tempDirectories.push(root)
@@ -214,6 +255,21 @@ describe("findChromiumExecutable", () => {
 
     expect(findChromiumExecutable({ PLAYWRIGHT_BROWSERS_PATH: cache })).toBe(join(cache, "chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell"))
     expect(findChromiumExecutable({ PLAYWRIGHT_BROWSERS_PATH: cache }, { extensions: true })).toBe(join(cache, "chromium-1200/chrome-linux64/chrome"))
+    expect(findChromiumExecutable({ PLAYWRIGHT_BROWSERS_PATH: cache })).toBe(join(cache, "chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell"))
+    expect(findChromiumExecutable({ PLAYWRIGHT_BROWSERS_PATH: cache }, { extensions: true })).toBe(join(cache, "chromium-1200/chrome-linux64/chrome"))
+  })
+
+  it.runIf(process.platform === "linux")("memoizes repeated Playwright lookups for the same cache and options", async () => {
+    const cache = await mkdtemp(join(tmpdir(), "vitehub-playwright-memo-"))
+    tempDirectories.push(cache)
+    const executable = join(cache, "chromium-1255", "chrome-linux64/chrome")
+    await mkdir(dirname(executable), { recursive: true })
+    await writeFile(executable, "")
+    await writeFile(join(cache, "chromium-1255", "INSTALLATION_COMPLETE"), "")
+
+    expect(findChromiumExecutable({ PLAYWRIGHT_BROWSERS_PATH: cache })).toBe(executable)
+    await rm(join(cache, "chromium-1255", "INSTALLATION_COMPLETE"))
+    expect(findChromiumExecutable({ PLAYWRIGHT_BROWSERS_PATH: cache })).toBe(executable)
   })
 
   it("names BROWSER_EXECUTABLE_PATH when the configured Chromium does not exist", async () => {

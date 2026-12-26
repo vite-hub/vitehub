@@ -5,6 +5,7 @@ import { NodeRequest } from "srvx/node"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { viteHubPageToolsIndexHtml } from "../src/build/page-tools.ts"
+import { pageToolsHtmlTransform } from "../src/runtime/page-tools-html.ts"
 import { hasViteHubPageToolsHint, injectPageToolsLoader, installViteHubPageTools, registerViteHubPageAccount, registerViteHubPageTool, respondViteHubPageSession, scriptNonce, viteHubPageSessionHandler, viteHubPageToolAllows } from "../src/runtime/page-tools.ts"
 import { readViteHubPageSession, viteHubPageSessionHandoffKey, viteHubPageSessionHandoffScript, viteHubPageToolsInlineScript, viteHubPageToolsLoader } from "../src/runtime/page-tools-shared.ts"
 
@@ -967,6 +968,77 @@ describe("page tools on the public origin only", () => {
     const app = nitro3App()
     registerViteHubPageTool(app, comments)
     installViteHubPageTools(app, { origins: [] })
-    expect(await (await app.fetch(new Request("https://content.example.com/?vitehub"))).text()).toContain(loaderTag)
+    expect(await (await app.fetch(new Request("https://content.example.com/?vitehub"))).text()).toBe(`<html><body>Page${loaderTag}</body></html>`)
+  })
+})
+
+describe("pageToolsHtmlTransform streaming batching and chunk-boundary parity", () => {
+  async function transformBytes(bytes: Uint8Array, chunkSize: number, loader = loaderTag, late?: (nonce: string | undefined) => string) {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+          controller.enqueue(bytes.subarray(offset, Math.min(bytes.length, offset + chunkSize)))
+        }
+        controller.close()
+      },
+    })
+    const reader = stream.pipeThrough(pageToolsHtmlTransform(loader, late)).getReader()
+    const chunks: Uint8Array[] = []
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+    }
+    const total = chunks.reduce((sum, item) => sum + item.length, 0)
+    const output = new Uint8Array(total)
+    let offset = 0
+    for (const item of chunks) {
+      output.set(item, offset)
+      offset += item.length
+    }
+    return { chunks: chunks.length, output }
+  }
+
+  it("emits at most one output chunk per input chunk on multi-tag HTML instead of per tag", async () => {
+    const body = Array.from({ length: 120 }, (_, index) => `<article class="card" data-id="${index}"><h2>Item ${index}</h2><p>Copy <strong>bold</strong> and <a href="/p/${index}">link</a></p></article>`).join("")
+    const html = `<!doctype html><html><head><title>Catalog</title></head><body><main>${body}</main></body></html>`
+    const bytes = new TextEncoder().encode(html)
+    const inputChunks = Math.ceil(bytes.length / 4096)
+    const result = await transformBytes(bytes, 4096)
+    expect(result.chunks).toBeLessThanOrEqual(inputChunks)
+    expect(new TextDecoder().decode(result.output)).toBe(`<!doctype html><html><head><title>Catalog</title></head><body><main>${body}</main>${loaderTag}</body></html>`)
+  })
+
+  it("produces byte-for-byte identical output across 1-byte, 7-byte, 64-byte, and full chunks", async () => {
+    const fixtures = [
+      {
+        html: `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-n123' 'strict-dynamic'"><title>Café 🐸</title><style>.a{content:"</style>"}</style></head><body><!-- comment 🐸 --!><svg><![CDATA[</body>]]></svg><div title="a > b" data-x='c > d'>a < b</div><script>const s = "</body>";</script><textarea></body></textarea><template></body></template><p>日本語😀café</p></body></html>`,
+        late: (nonce: string | undefined) => `<script nonce="${nonce ?? ""}">1</script>`,
+        loader: loaderTag,
+      },
+      {
+        html: `<html><head><meta http-equiv="Content-Security-Policy" content="script-src 'nonce-abc'"></head><body><p>Before 😀</p>${viteHubPageToolsInlineScript("/app", "abc")}<p>After</p></body></html>`,
+        late: undefined,
+        loader: loaderTag.replace('src="/_vitehub', 'src="/app/_vitehub'),
+      },
+      {
+        html: `<html><body><script data-note=" data-vitehub-page-tools ">1</script><p>quoted attr is not marker</p></body></html>`,
+        late: undefined,
+        loader: loaderTag,
+      },
+      {
+        html: `<section><p>No body tag 😀</p></section>`,
+        late: () => "<!--late-->",
+        loader: loaderTag,
+      },
+    ]
+    for (const fixture of fixtures) {
+      const bytes = new TextEncoder().encode(fixture.html)
+      const full = await transformBytes(bytes, bytes.length, fixture.loader, fixture.late)
+      for (const chunkSize of [64, 7, 1]) {
+        const chunked = await transformBytes(bytes, chunkSize, fixture.loader, fixture.late)
+        expect(chunked.output).toEqual(full.output)
+      }
+    }
   })
 })

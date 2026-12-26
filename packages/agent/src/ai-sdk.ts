@@ -509,6 +509,10 @@ function getFallbackOptions(fallback: AiSdkModelExecutionOptions["workspaceFallb
   }
 }
 
+function workspaceEvidenceText(output: unknown): string {
+  return JSON.stringify(typeof output === "string" ? output.slice(0, 4000) : output).slice(0, 4000)
+}
+
 function collectToolResults(
   result: { steps?: Array<{ content?: Array<{ type: string, output?: unknown }> }> },
   maxToolResults: number,
@@ -517,7 +521,7 @@ function collectToolResults(
 
   for (const step of result.steps || []) {
     for (const output of collectToolResultOutputs(step)) {
-      parts.push(JSON.stringify(output).slice(0, 4000))
+      parts.push(workspaceEvidenceText(output))
       if (parts.length >= maxToolResults) return parts
     }
   }
@@ -592,7 +596,7 @@ function createWorkspaceFallbackEvidenceCapture(maxToolResults: number) {
     collect(event: unknown) {
       for (const output of collectToolResultOutputs(event)) {
         if (evidence.length >= maxToolResults) break
-        const text = JSON.stringify(output).slice(0, 4000)
+        const text = workspaceEvidenceText(output)
         if (seen.has(text)) continue
         seen.add(text)
         evidence.push(text)
@@ -722,7 +726,7 @@ function withWorkspaceFallbackFullStream(
       const outputs = streamToolResultOutputs(event)
       for (const output of outputs) {
         if (evidence.length >= maxToolResults) break
-        evidence.push(JSON.stringify(output).slice(0, 4000))
+        evidence.push(workspaceEvidenceText(output))
         textAfterLastToolResult = ""
       }
       const type = streamEventType(event)

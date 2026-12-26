@@ -63,12 +63,19 @@ export function mcpDiscoveryFetch(send: Send = fetch) {
       "io.modelcontextprotocol/clientCapabilities": {},
     }
     const response = await send(url, { ...init, headers, body: JSON.stringify({ ...message, method, params }) })
+    const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
+    if (!discover && response.status === 404 && contentType === "application/json") {
+      const reply: unknown = await response.clone().json().catch(() => undefined)
+      if (isRecord(reply) && reply.jsonrpc === "2.0" && message.id != null && reply.id === message.id && !("result" in reply)
+        && isRecord(reply.error) && reply.error.code === -32601 && typeof reply.error.message === "string") {
+        return new Response(response.body, { headers: response.headers })
+      }
+    }
     if (!discover || response.status === 401 || response.status === 403) return response
     if ([400, 404, 405].includes(response.status)) {
       await response.body?.cancel()
       return send(url, init)
     }
-    const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
     const streamed = contentType === "text/event-stream"
     if (!response.ok || (!streamed && contentType !== "application/json")) return response
     const reply: unknown = streamed ? await streamedReply(response, message.id) : await response.json()

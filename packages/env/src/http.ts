@@ -1,5 +1,6 @@
 import { envBridgeError, envBridgeErrorBody, sanitizeEnvBridgeError } from "./bridge-error.ts";
 import type { EnvAccessContext, EnvActor, EnvBridge, EnvPermission } from "./bridge.ts";
+import { lookupInspectWithPermissions } from "./internal/bridge-fast-path.ts";
 
 export interface EnvManagement {
   bridge: EnvBridge;
@@ -93,12 +94,22 @@ export function createEnvBridgeHandler(
       const key = target.key;
       switch (input.action) {
         case "permissions": return response({ permissions: await bridge.permissions(context, key), admin: Boolean(context.admin && !context.scope) });
-        case "inspect":
+        case "inspect": {
+          const fastInspect = lookupInspectWithPermissions(bridge);
+          if (fastInspect) {
+            const { metadata, permissions: granted } = await fastInspect(context, key);
+            return response({
+              metadata: metadata ?? null,
+              permissions: granted,
+              admin: Boolean(context.admin && !context.scope),
+            });
+          }
           return response({
             metadata: (await bridge.inspect(context, key)) ?? null,
             permissions: await bridge.permissions(context, key),
             admin: Boolean(context.admin && !context.scope),
           });
+        }
         case "preview": {
           const metadata = await bridge.preview(context, key);
           return response({ metadata: metadata ? { preview: metadata.preview } : null });
