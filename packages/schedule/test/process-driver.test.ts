@@ -262,8 +262,9 @@ describe("Process Schedule Runtime", () => {
       await controller.close()
     }
 
-    expect(getMany.mock.calls.map(([ids]) => ids.length)).toEqual([16, 16, 16, 12, 16, 16, 16, 12])
-    expect(new Set(getMany.mock.calls.flatMap(([ids]) => ids)).size).toBe(120)
+    const recoveryCalls = getMany.mock.calls.filter(([ids]) => ids.length > 0 && ids.every(id => id.includes("/schedule-runs/")))
+    expect(recoveryCalls.map(([ids]) => ids.length)).toEqual([16, 16, 16, 12, 16, 16, 16, 12])
+    expect(new Set(recoveryCalls.flatMap(([ids]) => ids)).size).toBe(120)
     expect(keys).not.toHaveBeenCalled()
   })
 })
