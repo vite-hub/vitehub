@@ -53,6 +53,8 @@ import type {
   AgentRuntimeConfig,
   AgentRuntimeContext,
 } from "../types.ts"
+import { agentInvocationId, pendingAgentInvocationAnnotation } from "../invocations.ts"
+import { readAgentChannelInvocations } from "../trigger-runtime.ts"
 import { channelAdapter, defineChannelTrigger } from "./channel-adapter.ts"
 
 type GmailMessageContext<TRuntimeConfig extends AgentRuntimeConfig> = AgentChannelMessageContext<TRuntimeConfig, GmailMessage>
@@ -172,6 +174,22 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
       messages.map(message => ({ input: message, key: message.id })),
       { trigger: "received", ...(options.dryRun ? { dryRun: true } : {}) },
     )
+  const isMessageHandled = (context: AgentChannelTriggerContext<AgentRuntimeConfig>) => {
+    const bound = readAgentChannelInvocations(context)
+    if (!bound) return undefined
+    const channelId = context.trigger.channelId
+    return async (id: string): Promise<boolean> => {
+      try {
+        const stableId = channelMessageRunId(channelId, id, options.dryRun ? { dryRun: true } : undefined)
+        const existing = await bound.invocations.getSummary(await agentInvocationId(stableId, bound.agentName))
+        if (!existing || existing.status === "failed") return false
+        return !((existing.status === "pending" || existing.status === "running") && existing.annotations?.[pendingAgentInvocationAnnotation] === true)
+      }
+      catch {
+        return false
+      }
+    }
+  }
   const history = gmailHistoryCollection(() => resolveClient(), bodyLimit)
   if (connection) gmailConnectionHistory.set(history, context => gmailHistoryCollection(() => gmailConnectionClient(connection, resolveClient, context), bodyLimit))
   const channel = channelAdapter("gmail", {
@@ -246,6 +264,7 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
               cursors,
               deadlineMs: gmailPushSyncBudgetMs,
               dispatch: dispatchReceived(context),
+              isHandled: isMessageHandled(context),
               mailbox,
               ...(options.maxAttempts ? { maxAttempts: options.maxAttempts } : {}),
               notificationHistoryId: push.historyId,
@@ -279,6 +298,7 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
             client,
             cursors,
             dispatch: dispatchReceived(context),
+            isHandled: isMessageHandled(context),
             mailbox: profile.address.trim().toLowerCase(),
             ...(options.maxAttempts ? { maxAttempts: options.maxAttempts } : {}),
             notificationHistoryId: async () => profile.historyId ?? await gmailMailboxHistoryId(client),
