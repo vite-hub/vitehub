@@ -1898,6 +1898,7 @@ async function generateAgentDeploymentCatalog(
   }))
   const hostedWorkspaceRuntime = generatedHostedWorkspaceRuntimeSetup(definitions, typescript)
   const workspaceEntries = entries.flatMap(entry => entry.workspaceEntry ? [entry.workspaceEntry] : []).join(",\n  ")
+  const resetWorkspaces = options.workspaceRegistry !== false && !workspaceEntries
   const agentEntries = entries.map(entry => entry.agentEntry).join(",\n  ")
   const registeredAgentWorkspaceEntries = definitions.flatMap(definition => options.workspaceRegistry !== false && definition.workspace
     ? [`markDiscoveredWorkspaceAgentDefinitionRegistered(agents[${JSON.stringify(definition.name)}], ${JSON.stringify({ name: definition.name, workspace: definition.workspace })})`]
@@ -1908,6 +1909,7 @@ async function generateAgentDeploymentCatalog(
     "inheritAgentLayerOptions",
     "markDiscoveredAgentName",
     "resetPublicUrlAgentNames",
+    resetWorkspaces ? "clearAgentWorkspaceDefinitions" : undefined,
     "workspaceAgentOwnsWorkspaceDefinition",
     "workspaceDefinitionFromOptions",
     options.inspection ? "resolveAgentInspectionMetadata" : undefined,
@@ -1964,6 +1966,7 @@ async function generateAgentDeploymentCatalog(
         ? [`withDeclaredAgentWorkspace(resolveAgentModule(agent${index}), ${JSON.stringify(definition.name)})`]
         : []),
       ...hostedWorkspaceRuntime.setup,
+      ...(resetWorkspaces ? ["clearAgentWorkspaceDefinitions()"] : []),
       ...(options.workspaceRegistry !== false && workspaceEntries
         ? [
             `setAgentWorkspaceDefinitions(Object.fromEntries([\n  ${workspaceEntries}\n].flatMap(entry => entry ? [entry] : [])))`,
