@@ -3,11 +3,13 @@ import * as v from "valibot";
 import type { SQL } from "drizzle-orm";
 import { envBridgeError } from "./bridge-error.ts";
 import type { EnvAccessStore, EnvSecretMetadata, EnvSecretStore } from "./bridge.ts";
+import { registerBatchedAuditRead } from "./internal/bridge-fast-path.ts";
 import { ViteHubError } from "@vite-hub/runtime";
 import { importSealKey, sealedPayloadPattern, sealKeyId, sealWithKey, unsealWithKey } from "./seal.ts";
 import type { SealKey } from "./seal.ts";
 
 const sql = drizzle.sql;
+const encoder = new TextEncoder();
 
 /** A Drizzle SQLite database: libSQL or D1. */
 export interface EnvDatabase {
@@ -23,6 +25,10 @@ export type EnvStoreDatabase = EnvDatabase | EnvPostgresDatabase;
 function isPostgresDatabase(db: EnvStoreDatabase): db is EnvPostgresDatabase {
   return typeof Reflect.get(db, "execute") === "function";
 }
+/** A statement in `EnvSqlRunner.batch()`. */
+export type EnvSqlBatchStatement =
+  | { readonly kind: "run"; readonly query: SQL }
+  | { readonly kind: "all"; readonly query: SQL };
 /** One way to run SQL on either dialect. */
 export interface EnvSqlRunner {
   /** `true` for a Postgres database. */
@@ -30,6 +36,11 @@ export interface EnvSqlRunner {
   /** Run a statement and return its rows, such as from `RETURNING`. */
   all(query: SQL): Promise<unknown[]>;
   run(query: SQL): Promise<void>;
+  /**
+   * Run statements in order, using a single atomic database batch on drivers that support lazy batching (such as D1
+   * and libSQL) and falling back sequentially on Postgres, sync SQLite, and custom stores.
+   */
+  batch(statements: readonly EnvSqlBatchStatement[]): Promise<unknown[][]>;
   /**
    * Run `CREATE ... IF NOT EXISTS` statements in order. D1 and libSQL get several statements in one batch: one round
    * trip and one transaction. A sync SQLite driver runs them one by one, so earlier statements stay when a later one
@@ -39,7 +50,13 @@ export interface EnvSqlRunner {
   define(...queries: SQL[]): Promise<void>;
 }
 function isLazyQuery(statement: unknown): boolean {
-  return typeof statement === "object" && statement !== null && "then" in statement;
+  return (
+    typeof statement === "object" &&
+    statement !== null &&
+    "then" in statement &&
+    (typeof Reflect.get(statement, "_prepare") === "function" ||
+      typeof Reflect.get(statement, "getSQL") === "function")
+  );
 }
 /** Wraps a Drizzle SQLite or Postgres database in one `run` and `all` pair. */
 export function envSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
@@ -49,6 +66,7 @@ export function envSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
     get postgres() { return resolve().postgres; },
     all: async (query) => resolve().all(query),
     run: async (query) => resolve().run(query),
+    batch: async (statements) => resolve().batch(statements),
     define: async (...queries) => resolve().define(...queries),
   };
 }
@@ -65,6 +83,17 @@ function resolveSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
       postgres: true,
       all,
       run,
+      async batch(statements) {
+        const results: unknown[][] = [];
+        for (const step of statements) {
+          if (step.kind === "all") results.push(await all(step.query));
+          else {
+            await run(step.query);
+            results.push([]);
+          }
+        }
+        return results;
+      },
       async define(...queries) {
         for (const query of queries) await run(query).catch(() => run(query));
       },
@@ -74,6 +103,56 @@ function resolveSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
     postgres: false,
     all: async (query) => await db.all(query),
     run: async (query) => void (await db.run(query)),
+    async batch(statements) {
+      if (!statements.length) return [];
+      const batchFn: unknown = Reflect.get(db, "batch");
+      if (typeof batchFn !== "function" || statements.length === 1) {
+        const results: unknown[][] = [];
+        for (const step of statements) {
+          if (step.kind === "all") {
+            const rows = await db.all(step.query);
+            results.push(Array.isArray(rows) ? rows : []);
+          } else {
+            await db.run(step.query);
+            results.push([]);
+          }
+        }
+        return results;
+      }
+      const prepared: unknown[] = [];
+      for (let index = 0; index < statements.length; index++) {
+        const step = statements[index]!;
+        const statement = step.kind === "all" ? db.all(step.query) : db.run(step.query);
+        if (!isLazyQuery(statement)) {
+          const results: unknown[][] = [];
+          for (let previous = 0; previous < index; previous++) {
+            const prevResult: unknown = await prepared[previous];
+            results.push(statements[previous]!.kind === "all" && Array.isArray(prevResult) ? prevResult : []);
+          }
+          const current: unknown = await statement;
+          results.push(step.kind === "all" && Array.isArray(current) ? current : []);
+          for (let remaining = index + 1; remaining < statements.length; remaining++) {
+            const next = statements[remaining]!;
+            if (next.kind === "all") {
+              const rows = await db.all(next.query);
+              results.push(Array.isArray(rows) ? rows : []);
+            } else {
+              await db.run(next.query);
+              results.push([]);
+            }
+          }
+          return results;
+        }
+        prepared.push(statement);
+      }
+      const raw: unknown = await Reflect.apply(batchFn, db, [prepared]);
+      const items = Array.isArray(raw) ? raw : [];
+      return statements.map((step, index) => {
+        if (step.kind !== "all") return [];
+        const rows: unknown = items[index];
+        return Array.isArray(rows) ? rows : [];
+      });
+    },
     async define(...queries) {
       const batch: unknown = Reflect.get(db, "batch");
       if (typeof batch !== "function" || queries.length === 1) {
@@ -165,6 +244,36 @@ async function createEnvTables(db: EnvSqlRunner): Promise<void> {
   );
 }
 
+function prefixUpperBound(
+  prefix: string,
+): { kind: "all" } | { kind: "fallback" } | { kind: "ge" } | { kind: "range"; upper: string } {
+  if (!prefix) return { kind: "all" };
+  const points: number[] = [];
+  for (let index = 0; index < prefix.length; ) {
+    const code = prefix.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const low = prefix.charCodeAt(index + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        points.push(((code - 0xd800) << 10) + (low - 0xdc00) + 0x10000);
+        index += 2;
+        continue;
+      }
+      return { kind: "fallback" };
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) return { kind: "fallback" };
+    points.push(code);
+    index += 1;
+  }
+  for (let index = points.length - 1; index >= 0; index--) {
+    const point = points[index]!;
+    if (point < 0x10ffff) {
+      const next = point === 0xd7ff ? 0xe000 : point + 1;
+      return { kind: "range", upper: String.fromCodePoint(...points.slice(0, index), next) };
+    }
+  }
+  return { kind: "ge" };
+}
+
 /**
  * The namespaces that start with `prefix` and hold at least one key, in text order. A Console that keeps one namespace
  * for each project and stage, such as `<project>:production`, finds the stages of a project with it.
@@ -172,9 +281,21 @@ async function createEnvTables(db: EnvSqlRunner): Promise<void> {
 export async function listDatabaseEnvNamespaces(database: EnvStoreDatabase, prefix: string): Promise<string[]> {
   const db = envSqlRunner(database);
   await createEnvTables(db);
-  const rows = await db.all(
-    sql`SELECT DISTINCT namespace FROM vitehub_env_secrets WHERE substr(namespace, 1, ${prefix.length}) = ${prefix} ORDER BY namespace`,
-  );
+  const bound = db.postgres ? { kind: "fallback" as const } : prefixUpperBound(prefix);
+  const rows =
+    bound.kind === "all"
+      ? await db.all(sql`SELECT DISTINCT namespace FROM vitehub_env_secrets ORDER BY namespace`)
+      : bound.kind === "range"
+        ? await db.all(
+            sql`SELECT DISTINCT namespace FROM vitehub_env_secrets WHERE namespace >= ${prefix} AND namespace < ${bound.upper} ORDER BY namespace`,
+          )
+        : bound.kind === "ge"
+          ? await db.all(
+              sql`SELECT DISTINCT namespace FROM vitehub_env_secrets WHERE namespace >= ${prefix} ORDER BY namespace`,
+            )
+          : await db.all(
+              sql`SELECT DISTINCT namespace FROM vitehub_env_secrets WHERE substr(namespace, 1, ${prefix.length}) = ${prefix} ORDER BY namespace`,
+            );
   return rows.map((row) => v.parse(namespaceRow, row).namespace);
 }
 
@@ -194,6 +315,22 @@ function parseStoredJson(payload: string): unknown {
   } catch {
     throw envBridgeError("invalid");
   }
+}
+
+function isIdentifierString(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 512) return false;
+  for (let index = 0; index < value.length; index++) {
+    if (value.charCodeAt(index) <= 0x1f) return false;
+  }
+  return true;
+}
+
+function isLowerHexRange(value: string, start: number, end: number): boolean {
+  for (let index = start; index < end; index++) {
+    const code = value.charCodeAt(index);
+    if (!((code >= 48 && code <= 57) || (code >= 97 && code <= 102))) return false;
+  }
+  return true;
 }
 
 /**
@@ -222,6 +359,9 @@ export function createDatabaseEnvStore(options: {
   async function unseal(key: string, revision: string, payload: string): Promise<string> {
     const additionalData = aad(key, revision);
     if (payload.startsWith("v2:")) {
+      if (payload.length < 77 || payload.charCodeAt(19) !== 58 || !isLowerHexRange(payload, 3, 19)) {
+        throw new ViteHubError("SEAL_INVALID", "Invalid sealed value or key.");
+      }
       const id = payload.slice(3, 19);
       const match = (await keys()).find((candidate) => candidate.id === id);
       if (!match)
@@ -256,8 +396,134 @@ export function createDatabaseEnvStore(options: {
     )[0];
     return stored === undefined ? undefined : v.parse(secretRow, stored);
   }
+  async function readSecretFromRow(
+    key: string,
+    stored: unknown,
+  ): Promise<{ value: string; revision: string } | undefined> {
+    if (stored === undefined) return undefined;
+    if (typeof stored !== "object" || stored === null) throw envBridgeError("invalid");
+    const payload: unknown = Reflect.get(stored, "payload");
+    const revision: unknown = Reflect.get(stored, "revision");
+    if (typeof payload !== "string" || !isIdentifierString(revision)) throw envBridgeError("invalid");
+    const value = await unseal(key, revision, payload);
+    return { value, revision };
+  }
   function aad(key: string, revision: string): Uint8Array<ArrayBuffer> {
-    return new TextEncoder().encode(JSON.stringify([namespace, key, revision]));
+    return encoder.encode(JSON.stringify([namespace, key, revision]));
+  }
+  const secrets: EnvSecretStore = {
+    async inspect(key) {
+      const stored = await row(key);
+      return stored
+        ? {
+            revision: stored.revision,
+            updatedAt: stored.updated_at,
+            ...(stored.preview ? { preview: stored.preview } : {}),
+          }
+        : undefined;
+    },
+    async read(key) {
+      await initialize();
+      const stored = (
+        await db.all(
+          sql`SELECT payload, revision FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key}`,
+        )
+      )[0];
+      return await readSecretFromRow(key, stored);
+    },
+    async replace({ key, value, expectedRevision }) {
+      await initialize();
+      const revision = crypto.randomUUID();
+      const updatedAt = new Date().toISOString();
+      const payload = await seal(key, revision, value);
+      const preview =
+        options.previews && value.length > 12 && /^[A-Za-z0-9_.-]+$/.test(value)
+          ? `${value.slice(0, 4)}••••${value.slice(-4)}`
+          : null;
+      const written =
+        expectedRevision === null
+          ? await db.all(
+              sql`INSERT INTO vitehub_env_secrets (namespace, key, payload, revision, updated_at, preview) VALUES (${namespace}, ${key}, ${payload}, ${revision}, ${updatedAt}, ${preview}) ON CONFLICT (namespace, key) DO NOTHING RETURNING revision`,
+            )
+          : await db.all(
+              sql`UPDATE vitehub_env_secrets SET payload = ${payload}, revision = ${revision}, updated_at = ${updatedAt}, preview = ${preview} WHERE namespace = ${namespace} AND key = ${key} AND revision = ${expectedRevision} RETURNING revision`,
+            );
+      if (!written.length) throw envBridgeError("conflict");
+      if (written.length !== 1 || v.parse(revisionRow, written[0]).revision !== revision)
+        throw envBridgeError("invalid");
+      return {
+        revision,
+        updatedAt,
+        activation: "next-resolution",
+        ...(preview ? { preview } : {}),
+      };
+    },
+  };
+  const access: EnvAccessStore = {
+    async append(event) {
+      await initialize();
+      await db.run(
+        sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES (${namespace}, ${event.key}, ${event.id}, ${JSON.stringify(event)})`,
+      );
+    },
+    async activity({ key, before, limit }) {
+      await initialize();
+      const rows = await db.all(
+        sql`SELECT payload, id FROM vitehub_env_activity WHERE namespace = ${namespace} AND key = ${key} ${before ? sql`AND sequence < (SELECT sequence FROM vitehub_env_activity WHERE id = ${before} AND namespace = ${namespace} AND key = ${key})` : sql``} ORDER BY sequence DESC LIMIT ${Math.min(Math.max(limit, 1), 100)}`,
+      );
+      return rows.map((row) => {
+        const stored = v.parse(activityRow, row);
+        const event = v.parse(activity, parseStoredJson(stored.payload));
+        if (event.key !== key || event.id !== stored.id) throw envBridgeError("invalid");
+        return event;
+      });
+    },
+    async grants(key) {
+      await initialize();
+      const rows = await db.all(
+        sql`SELECT payload, actor_kind, actor_id FROM vitehub_env_grants WHERE namespace = ${namespace} AND key = ${key} ORDER BY actor_kind, actor_id`,
+      );
+      return rows.map((row) => {
+        const stored = v.parse(grantRow, row);
+        const access = v.parse(grant, parseStoredJson(stored.payload));
+        if (
+          access.key !== key ||
+          access.actor.kind !== stored.actor_kind ||
+          access.actor.id !== stored.actor_id
+        )
+          throw envBridgeError("invalid");
+        return access;
+      });
+    },
+    async setGrant(grant) {
+      await initialize();
+      await db.run(
+        sql`INSERT INTO vitehub_env_grants (namespace, key, actor_kind, actor_id, payload) VALUES (${namespace}, ${grant.key}, ${grant.actor.kind}, ${grant.actor.id}, ${JSON.stringify(grant)}) ON CONFLICT (namespace, key, actor_kind, actor_id) DO UPDATE SET payload = excluded.payload`,
+      );
+    },
+    async revokeGrant(actor, key) {
+      await initialize();
+      await db.run(
+        sql`DELETE FROM vitehub_env_grants WHERE namespace = ${namespace} AND key = ${key} AND actor_kind = ${actor.kind} AND actor_id = ${actor.id}`,
+      );
+    },
+  };
+  if (!db.postgres && typeof Reflect.get(options.db, "batch") === "function") {
+    registerBatchedAuditRead(secrets.read, access.append, async (event, key) => {
+      await initialize();
+      const [, rows] = await db.batch([
+        {
+          kind: "run",
+          query: sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES (${namespace}, ${event.key}, ${event.id}, ${JSON.stringify(event)})`,
+        },
+        {
+          kind: "all",
+          query: sql`SELECT payload, revision FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key}`,
+        },
+      ]);
+      const stored = rows?.[0];
+      return () => readSecretFromRow(key, stored);
+    });
   }
   return {
     async rotate() {
@@ -312,99 +578,7 @@ export function createDatabaseEnvStore(options: {
       );
       return removed.length > 0;
     },
-    secrets: {
-      async inspect(key) {
-        const stored = await row(key);
-        return stored
-          ? {
-              revision: stored.revision,
-              updatedAt: stored.updated_at,
-              ...(stored.preview ? { preview: stored.preview } : {}),
-            }
-          : undefined;
-      },
-      async read(key) {
-        const stored = await row(key);
-        if (!stored) return;
-        const value = await unseal(key, stored.revision, stored.payload);
-        return { value, revision: stored.revision };
-      },
-      async replace({ key, value, expectedRevision }) {
-        await initialize();
-        const revision = crypto.randomUUID();
-        const updatedAt = new Date().toISOString();
-        const payload = await seal(key, revision, value);
-        const preview =
-          options.previews && value.length > 12 && /^[A-Za-z0-9_.-]+$/.test(value)
-            ? `${value.slice(0, 4)}••••${value.slice(-4)}`
-            : null;
-        const written =
-          expectedRevision === null
-            ? await db.all(
-                sql`INSERT INTO vitehub_env_secrets (namespace, key, payload, revision, updated_at, preview) VALUES (${namespace}, ${key}, ${payload}, ${revision}, ${updatedAt}, ${preview}) ON CONFLICT (namespace, key) DO NOTHING RETURNING revision`,
-              )
-            : await db.all(
-                sql`UPDATE vitehub_env_secrets SET payload = ${payload}, revision = ${revision}, updated_at = ${updatedAt}, preview = ${preview} WHERE namespace = ${namespace} AND key = ${key} AND revision = ${expectedRevision} RETURNING revision`,
-              );
-        if (!written.length) throw envBridgeError("conflict");
-        if (written.length !== 1 || v.parse(revisionRow, written[0]).revision !== revision)
-          throw envBridgeError("invalid");
-        return {
-          revision,
-          updatedAt,
-          activation: "next-resolution",
-          ...(preview ? { preview } : {}),
-        };
-      },
-    },
-    access: {
-      async append(event) {
-        await initialize();
-        await db.run(
-          sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES (${namespace}, ${event.key}, ${event.id}, ${JSON.stringify(event)})`,
-        );
-      },
-      async activity({ key, before, limit }) {
-        await initialize();
-        const rows = await db.all(
-          sql`SELECT payload, id FROM vitehub_env_activity WHERE namespace = ${namespace} AND key = ${key} ${before ? sql`AND sequence < (SELECT sequence FROM vitehub_env_activity WHERE id = ${before} AND namespace = ${namespace} AND key = ${key})` : sql``} ORDER BY sequence DESC LIMIT ${Math.min(Math.max(limit, 1), 100)}`,
-        );
-        return rows.map((row) => {
-          const stored = v.parse(activityRow, row);
-          const event = v.parse(activity, parseStoredJson(stored.payload));
-          if (event.key !== key || event.id !== stored.id) throw envBridgeError("invalid");
-          return event;
-        });
-      },
-      async grants(key) {
-        await initialize();
-        const rows = await db.all(
-          sql`SELECT payload, actor_kind, actor_id FROM vitehub_env_grants WHERE namespace = ${namespace} AND key = ${key} ORDER BY actor_kind, actor_id`,
-        );
-        return rows.map((row) => {
-          const stored = v.parse(grantRow, row);
-          const access = v.parse(grant, parseStoredJson(stored.payload));
-          if (
-            access.key !== key ||
-            access.actor.kind !== stored.actor_kind ||
-            access.actor.id !== stored.actor_id
-          )
-            throw envBridgeError("invalid");
-          return access;
-        });
-      },
-      async setGrant(grant) {
-        await initialize();
-        await db.run(
-          sql`INSERT INTO vitehub_env_grants (namespace, key, actor_kind, actor_id, payload) VALUES (${namespace}, ${grant.key}, ${grant.actor.kind}, ${grant.actor.id}, ${JSON.stringify(grant)}) ON CONFLICT (namespace, key, actor_kind, actor_id) DO UPDATE SET payload = excluded.payload`,
-        );
-      },
-      async revokeGrant(actor, key) {
-        await initialize();
-        await db.run(
-          sql`DELETE FROM vitehub_env_grants WHERE namespace = ${namespace} AND key = ${key} AND actor_kind = ${actor.kind} AND actor_id = ${actor.id}`,
-        );
-      },
-    },
+    secrets,
+    access,
   };
 }

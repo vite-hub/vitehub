@@ -1,7 +1,7 @@
 export type { EnvAccessContext } from "./bridge.ts"
 export type { ViteHubContext } from "@vite-hub/runtime"
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { deriveViteHubSecret, readViteHubSecret, viteHubSecretMinimumLength } from "@vite-hub/internal/secret"
+import { deriveViteHubSecret, viteHubSecretMinimumLength } from "@vite-hub/internal/secret"
 import { isViteHubError } from "@vite-hub/runtime"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 import { standardResultIssues } from "@vite-hub/internal/standard-schema"
@@ -16,7 +16,7 @@ import {
 } from "./core/errors.ts"
 import { SecretEnv } from "./secret.ts"
 import { formatStandardIssues, hasResultValue, readStandardValidate } from "./schema.ts"
-import { cloudflareEnv, processEnv, runtimeEnv, type RuntimeEnv } from "./internal/runtime-env.ts"
+import { cloudflareEnv, processEnv, readRuntimeEnvValue, runtimeEnv, type RuntimeEnv } from "./internal/runtime-env.ts"
 import { isRecord, isRuntimeEnvEntry, isRuntimeLiteralEntry, isRuntimeProviderEntry, runtimeRegistryEntries } from "./core/registry.ts"
 import type { RuntimeEnvEntry, RuntimeLiteralEntry, RuntimeProviderEntry } from "./core/registry.ts"
 import { envValueTypeName, parseEnvValue, readJsonInput, stringValueSchema } from "./core/values.ts"
@@ -74,13 +74,16 @@ interface DevelopmentSecret {
  * Only the generated `#vitehub/env/server` module passes `development`, with the project's development secret.
  */
 export async function deriveSecret(purpose: string, options: DeriveSecretOptions = {}, development: DevelopmentSecret = {}): Promise<string> {
-  const env = runtimeEnv(options.event)
-  const root = options.root ?? readViteHubSecret(env) ?? (development.envKey ? env[development.envKey] as string | undefined : undefined)
+  const envRoot = options.root === undefined ? readRuntimeEnvValue("VITEHUB_SECRET", options.event) : undefined
+  const devRoot = options.root === undefined && !(typeof envRoot === "string" && envRoot) && development.envKey
+    ? readRuntimeEnvValue(development.envKey, options.event)
+    : undefined
+  const root = options.root ?? (typeof envRoot === "string" && envRoot ? envRoot : undefined) ?? (typeof devRoot === "string" ? devRoot : undefined)
   if (!root) throw missingRequiredEnv("env", "deriveSecret() requires VITEHUB_SECRET. Generate one with `openssl rand -base64 32`.", undefined, ["VITEHUB_SECRET"])
   if (root.length < viteHubSecretMinimumLength) {
     throw invalidRuntimeEnvValue("env", `VITEHUB_SECRET must be at least ${viteHubSecretMinimumLength} characters. Generate one with \`openssl rand -base64 32\`.`, "VITEHUB_SECRET")
   }
-  if ((development.generated || env.VITEHUB_SECRET_GENERATED === "1") && !warnedGeneratedSecret) {
+  if (!warnedGeneratedSecret && (development.generated || readRuntimeEnvValue("VITEHUB_SECRET_GENERATED", options.event) === "1")) {
     warnedGeneratedSecret = true
     console.warn("[vitehub] A generated development VITEHUB_SECRET is in use. Set VITEHUB_SECRET for deployments: builds never generate one.")
   }
@@ -214,10 +217,44 @@ function resolveRegistryValue(value: unknown, env: RuntimeEnv, path: string): un
   return output
 }
 
-function copyNamespaces(value: object): object {
+function cloneStructuredValue(value: unknown): unknown {
+  if (value instanceof SecretEnv) {
+    const inner = value.unseal()
+    return typeof inner === "object" && inner !== null ? new SecretEnv(cloneStructuredValue(inner)) : value
+  }
+  if (Array.isArray(value)) return value.map(cloneStructuredValue)
+  if (typeof value === "object" && value !== null) {
+    const prototype: unknown = Object.getPrototypeOf(value)
+    if (prototype !== null && Object.getPrototypeOf(prototype) === null) {
+      const copy: Record<string, unknown> = {}
+      for (const key of Object.keys(value)) {
+        copy[key] = cloneStructuredValue(Reflect.get(value, key))
+      }
+      return copy
+    }
+  }
+  return value
+}
+
+function copyPlainNamespaces(value: object, cloneValues: boolean): object {
+  const output: Record<string, unknown> = Object.create(null)
+  for (const key of Object.keys(value)) {
+    const item: unknown = Reflect.get(value, key)
+    output[key] = isNamespace(item)
+      ? copyPlainNamespaces(item, cloneValues)
+      : cloneValues
+        ? cloneStructuredValue(item)
+        : item
+  }
+  return output
+}
+
+function copyNamespaces(value: object, cloneValues: boolean): object {
   const descriptors = Object.getOwnPropertyDescriptors(value)
   for (const descriptor of Object.values(descriptors)) {
-    if (isNamespace(descriptor.value)) descriptor.value = copyNamespaces(descriptor.value)
+    if (!("value" in descriptor)) continue
+    if (isNamespace(descriptor.value)) descriptor.value = copyNamespaces(descriptor.value, cloneValues)
+    else if (cloneValues) descriptor.value = cloneStructuredValue(descriptor.value)
   }
   return Object.create(null, descriptors)
 }
@@ -484,39 +521,99 @@ async function inspectRegistryEntry(
   }
 }
 
-const registryEnvNames = new WeakMap<object, readonly string[] | null>()
-const resolvedServerEnvs = new WeakMap<object, { key: string, value: unknown }>()
-
-function reusableEnvNames(registry: object): readonly string[] | null {
-  const known = registryEnvNames.get(registry)
-  if (known !== undefined) return known
-  let names: string[] | null = []
-  for (const { entry } of runtimeRegistryEntries(registry)) {
-    if (!isRuntimeEnvEntry(entry)) continue
-    if (entry.schemaModule || entry.schema?.kind === "array" || entry.schema?.kind === "json" || entry.schema?.kind === "list" || entry.schema?.kind === "object") {
-      names = null
-      break
-    }
-    names.push(...entry.source.names || [entry.source.name])
-  }
-  registryEnvNames.set(registry, names)
-  return names
+interface ServerEnvCacheMeta {
+  readonly names: readonly string[]
+  readonly hasProviders: boolean
+  readonly hasStructured: boolean
 }
 
-function serverEnvKey(registry: object, event: ViteHubContext | undefined): string | undefined {
-  const names = reusableEnvNames(registry)
-  if (!names || getViteHubTestMode()) return undefined
-  const host = processEnv()
-  const cloudflare = cloudflareEnv(event) ?? {}
-  let key = ""
-  for (const name of names) {
-    const value = Object.hasOwn(cloudflare, name) ? cloudflare[name] : Object.hasOwn(host, name) ? host[name] : undefined
-    if (value === undefined) key += `${name}\0`
-    else if (typeof value === "string") key += `${name}=s${value.length}:${value}\0`
-    else if (typeof value === "number" || typeof value === "boolean") key += `${name}=${typeof value === "number" ? "n" : "b"}${String(value)}\0`
-    else return undefined
+const registryCacheMetas = new WeakMap<EnvRuntimeRegistry<never>, ServerEnvCacheMeta | null>()
+const resolvedServerEnvs = new WeakMap<EnvRuntimeRegistry<never>, { values: readonly unknown[], value: unknown }>()
+
+function registryCacheMeta(registry: EnvRuntimeRegistry<never>): ServerEnvCacheMeta | null {
+  const known = registryCacheMetas.get(registry)
+  if (known !== undefined) return known
+  const seen = new Set<string>()
+  const names: string[] = []
+  let hasProviders = false
+  let hasStructured = false
+  for (const { entry } of runtimeRegistryEntries(registry)) {
+    if (isRuntimeProviderEntry(entry)) {
+      hasProviders = true
+      continue
+    }
+    if (!isRuntimeEnvEntry(entry)) continue
+    if (entry.schemaModule) {
+      registryCacheMetas.set(registry, null)
+      return null
+    }
+    const kind = entry.schema?.kind
+    if (kind === "array" || kind === "json" || kind === "list" || kind === "object") {
+      hasStructured = true
+    }
+    for (const name of entry.source.names || [entry.source.name]) {
+      if (seen.has(name)) continue
+      seen.add(name)
+      names.push(name)
+    }
   }
-  return key
+  const meta: ServerEnvCacheMeta = { names, hasProviders, hasStructured }
+  registryCacheMetas.set(registry, meta)
+  return meta
+}
+
+function isCacheableEnvValue(value: unknown): boolean {
+  return value === undefined || typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+}
+
+function resolveServerEnvValue(
+  registry: EnvRuntimeRegistry<never>,
+  event: ViteHubContext | undefined,
+): unknown {
+  const meta = registryCacheMeta(registry)
+  if (!meta || getViteHubTestMode()) return resolveRegistryValue(registry, runtimeEnv(event), "env.server")
+  const host = processEnv()
+  const cloudflare = cloudflareEnv(event)
+  const { names, hasProviders, hasStructured } = meta
+  let cached = resolvedServerEnvs.get(registry)
+  let hit = cached !== undefined
+  if (hit && cached) {
+    for (let index = 0; index < names.length; index++) {
+      const name = names[index]!
+      const current = cloudflare && Object.hasOwn(cloudflare, name)
+        ? cloudflare[name]
+        : Object.hasOwn(host, name)
+          ? host[name]
+          : undefined
+      if (!Object.is(current, cached.values[index])) {
+        hit = false
+        break
+      }
+    }
+  }
+  if (!hit || !cached) {
+    const values: unknown[] = []
+    let cacheable = true
+    for (let index = 0; index < names.length; index++) {
+      const name = names[index]!
+      const current = cloudflare && Object.hasOwn(cloudflare, name)
+        ? cloudflare[name]
+        : Object.hasOwn(host, name)
+          ? host[name]
+          : undefined
+      if (!isCacheableEnvValue(current)) {
+        cacheable = false
+        break
+      }
+      values.push(current)
+    }
+    if (!cacheable) return resolveRegistryValue(registry, runtimeEnv(event), "env.server")
+    cached = { values, value: resolveRegistryValue(registry, runtimeEnv(event), "env.server") }
+    resolvedServerEnvs.set(registry, cached)
+  }
+  const value = cached.value
+  if (!isNamespace(value)) return hasStructured ? cloneStructuredValue(value) : value
+  return hasProviders ? copyNamespaces(value, hasStructured) : copyPlainNamespaces(value, hasStructured)
 }
 
 /**
@@ -528,14 +625,8 @@ export function resolveServerEnv<TServerEnv extends Record<string, unknown> = Re
   registry: EnvRuntimeRegistry<TServerEnv>,
   event?: ViteHubContext,
 ): TServerEnv {
-  const key = serverEnvKey(registry, event)
-  if (key === undefined) return resolveRegistryValue(registry, runtimeEnv(event), "env.server") as TServerEnv
-  let cached = resolvedServerEnvs.get(registry)
-  if (cached?.key !== key) {
-    cached = { key, value: resolveRegistryValue(registry, runtimeEnv(event), "env.server") }
-    resolvedServerEnvs.set(registry, cached)
-  }
-  return (isNamespace(cached.value) ? copyNamespaces(cached.value) : cached.value) as TServerEnv
+  // SAFETY: resolveRegistryValue builds the record matching the declarations in `registry`.
+  return resolveServerEnvValue(registry, event) as TServerEnv
 }
 
 export async function loadServerEnv<TServerEnv extends Record<string, unknown> = Record<string, unknown>>(

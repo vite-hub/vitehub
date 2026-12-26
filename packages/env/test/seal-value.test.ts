@@ -272,4 +272,20 @@ describe("seal and unseal", () => {
       docs: "https://vitehub.dev/docs/env/diagnostics/env_seal_argument_invalid",
     })
   })
+
+  it("caches derived AES-GCM keys across repeated seal and unseal calls", async () => {
+    const { createSealing } = await import("../src/seal-value.ts")
+    const derive = vi.fn(async () => "a".repeat(64))
+    const custom = createSealing(derive)
+    const first = await custom.seal("app:cache", { ok: true })
+    expect(await custom.unseal("app:cache", first)).toEqual([undefined, { ok: true }])
+    const second = await custom.seal("app:cache", { ok: false })
+    expect(await custom.unseal("app:cache", second)).toEqual([undefined, { ok: false }])
+    expect(derive).toHaveBeenCalledTimes(1)
+
+    vi.stubEnv("VITEHUB_SECRET", otherRoot)
+    const third = await custom.seal("app:cache", { rotated: true })
+    expect(await custom.unseal("app:cache", third)).toEqual([undefined, { rotated: true }])
+    expect(derive).toHaveBeenCalledTimes(2)
+  })
 })

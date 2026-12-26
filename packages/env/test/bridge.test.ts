@@ -344,4 +344,69 @@ describe("Env access grants", () => {
       expect.objectContaining({ action: "use", actor, outcome: "succeeded", traceId: "trace-1" }),
     );
   });
+
+  it("batches audit started + secret read in bridge.use() and rolls back on audit failure", async () => {
+    const { db } = setup();
+    let batchCalls = 0;
+    let failNextBatch = false;
+    const rawBatch = (db as unknown as { batch: (items: unknown[]) => Promise<unknown[]> }).batch.bind(db);
+    const wrappedDb = {
+      all: (query: Parameters<typeof db.all>[0]) => db.all(query),
+      run: (query: Parameters<typeof db.run>[0]) => db.run(query),
+      batch: async (statements: unknown[]) => {
+        batchCalls++;
+        if (failNextBatch) {
+          failNextBatch = false;
+          throw new Error("simulated D1 batch failure");
+        }
+        return await rawBatch(statements);
+      },
+    };
+    const { createDatabaseEnvStore } = await import("../src/database.ts");
+    const store = createDatabaseEnvStore({ db: wrappedDb, encryptionKeys: [new Uint8Array(32).fill(7)] });
+    const emit = vi.fn();
+    const bridge = createEnvBridge({ ...store, emit, runtimeActor: agent.actor });
+    await bridge.replace(admin, { key: "gmail", value: "oauth-token", expectedRevision: null });
+    batchCalls = 0;
+    emit.mockClear();
+
+    const value = await bridge.use(admin, "gmail", "gmail.fetch", (secret) => secret.unseal());
+    expect(value).toBe("oauth-token");
+    expect(batchCalls).toBe(1);
+    expect(emit).toHaveBeenCalledTimes(2);
+
+    const run = vi.fn();
+    emit.mockClear();
+    failNextBatch = true;
+    await expect(bridge.use(admin, "gmail", "gmail.fetch", run)).rejects.toMatchObject({
+      code: "ENV_BRIDGE_AUDIT_FAILED",
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+
+    await db.run(sql`UPDATE vitehub_env_secrets SET payload = 'corrupted' WHERE key = 'gmail'`);
+    await expect(bridge.use(admin, "gmail", "gmail.fetch", run)).rejects.toMatchObject({
+      code: "ENV_BRIDGE_OPERATION_FAILED",
+    });
+    expect(run).not.toHaveBeenCalled();
+    const events = await bridge.activity(admin, "gmail");
+    expect(events[0]).toMatchObject({ action: "use", outcome: "failed" });
+    expect(events[1]).toMatchObject({ action: "use", outcome: "started" });
+  });
+
+  it("queries access.grants() only once per bridge.permissions() call", async () => {
+    const { store } = setup();
+    const grants = vi.fn((key: string) => store.access.grants(key));
+    const bridge = createEnvBridge({
+      secrets: store.secrets,
+      access: { ...store.access, grants },
+      runtimeActor: agent.actor,
+    });
+    await bridge.replace(admin, { key: "github", value: "secret", expectedRevision: null });
+    await bridge.grant(admin, { key: "github", actor: agent.actor, permissions: ["inspect", "use"] });
+    grants.mockClear();
+
+    expect(await bridge.permissions(agent, "github")).toEqual(["inspect", "use"]);
+    expect(grants).toHaveBeenCalledTimes(1);
+  });
 });
