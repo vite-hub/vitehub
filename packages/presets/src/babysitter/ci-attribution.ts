@@ -79,8 +79,7 @@ export interface JobFailureFacts {
   gate: boolean;
 }
 
-export function jobFailureFacts(log: string): JobFailureFacts {
-  const output = parseFailedActionOutput(log);
+function jobFailureFacts(log: string, output: FailedActionOutput | undefined): JobFailureFacts {
   let infrastructure: string | undefined;
   for (const raw of log.split("\n")) {
     const line = strip(raw).trim();
@@ -93,6 +92,21 @@ export function jobFailureFacts(log: string): JobFailureFacts {
     ...infrastructure ? { infrastructure } : {},
     gate: Boolean(output?.lines.size) && [...output!.lines].every(line => /^[\w.-]+: (?:failure|cancelled|timed_out|skipped)$/.test(line)),
   };
+}
+
+export function parseJobFailure(log: string) {
+  const output = parseFailedActionOutput(log);
+  const facts = jobFailureFacts(log, output);
+  const result = { facts, output };
+  const copyLimit = Math.min(log.length / 2, 256 * 1024);
+  let characters = (output?.step.length ?? 0) + (facts.infrastructure?.length ?? 0);
+  if (output) {
+    for (const line of output.lines) {
+      characters += line.length;
+      if (characters >= copyLimit) return result;
+    }
+  }
+  return characters < copyLimit ? structuredClone(result) : result;
 }
 
 /**
