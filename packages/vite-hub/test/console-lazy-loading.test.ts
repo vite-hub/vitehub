@@ -16,7 +16,7 @@ import { getConsoleAgentDefinition, getConsoleAgents, installConsoleAgentDefinit
 import { getConsoleDefinitions, installConsoleDefinitions } from "../src/console/runtime/server/definitions.ts"
 import { installConsoleDocuments, loadConsoleDocumentActions } from "../src/console/runtime/server/documents.ts"
 import { installConsoleEnv } from "../src/console/runtime/server/env.ts"
-import { getConsoleInvocations } from "../src/console/runtime/server/invocations.ts"
+import { getConsoleInvocations, installConsoleInvocations } from "../src/console/runtime/server/invocations.ts"
 import * as operationContributions from "../src/console/runtime/server/operation-contributions.ts"
 import { defineConsoleOperation } from "../src/console/runtime/server/operations.ts"
 import { handleConsoleRpcRequest } from "../src/console/runtime/server/rpc.ts"
@@ -271,6 +271,31 @@ describe("Console per-namespace and per-agent lazy loading", () => {
     expect(registered).toBeDefined()
   })
 
+  it("loads schedules after the catalog registers an unindexed schedule operation", async () => {
+    const install = vi.fn(() => {})
+    const operation = defineOperation({
+      description: "List schedules.",
+      input: v.strictObject({}),
+      kind: "read",
+      mcp: { catalog: true },
+      name: "schedule.list",
+      run: () => [],
+      section: "schedules",
+    })
+    installConsoleRuntime({
+      operations: {
+        entries: [{ load: async () => ({ operations: [operation] }), parts: ["schedules"] }],
+        loadInstaller: async () => operationContributions,
+      },
+      parts: { schedules: async () => install },
+    })
+
+    await loadConsoleOperation("project.get")
+    expect(install).not.toHaveBeenCalled()
+    await loadConsoleOperation("schedule.list")
+    expect(install).toHaveBeenCalledOnce()
+  })
+
   it("loads lazy Agent Definitions on demand, deduplicates concurrent loads, and triggers VITE_HUB_R0047", async () => {
     installAgentInvocations({ default: "memory" })
     const sharedAgent = defineAgent({ driver: codexDriver(), name: "shared", runtime: false })
@@ -363,6 +388,7 @@ describe("Console per-namespace and per-agent lazy loading", () => {
     const loadAgent = vi.fn(async () => ({ default: defineAgent({ driver: codexDriver(), name: "plain", runtime: false }) }))
     const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
     const agentsPart = vi.fn(async () => async () => {
+      installConsoleInvocations("/app", invocations)
       installConsoleAgentDefinitions([{ fallbackName: "plain", load: loadAgent }], { invocations })
       await loadConsoleAgents()
     })
@@ -401,6 +427,7 @@ describe("Console per-namespace and per-agent lazy loading", () => {
     await expect(operationRpcResponseResult(withChannels)).resolves.toMatchObject({ ok: true, value: { sections: ["agents"] } })
     expect(agentsPart).toHaveBeenCalledOnce()
     expect(loadAgent).toHaveBeenCalledOnce()
+    expect(getConsoleAgents()).toEqual(["plain"])
   })
 
   it("defers document editor factory and module imports until first document action and retries failures", async () => {

@@ -258,6 +258,7 @@ export async function loadConsoleOperation(name: string): Promise<void> {
       const entry = entries[index]!
       if (entry.namespaces === undefined) {
         unindexedIndices.push(index)
+        if ((namespace === "schedule" || namespace === "schedules") && entry.parts?.includes("schedules")) matchingParts.add("schedules")
       }
       else if (entry.namespaces.includes(namespace)) {
         matchingIndices.push(index)
