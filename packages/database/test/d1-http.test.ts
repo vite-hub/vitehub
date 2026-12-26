@@ -34,12 +34,15 @@ describe("Cloudflare D1 HTTP resolver", () => {
     }))
     try {
       const db = createDrizzleSqliteAdapter(configuration(), relations, { missingConnection: "a URL", requireRemoteUrl: true })
+      const batch = db.batch
+      const write = db.insert(schema.notes).values({ id: 1 })
       const first = db.select().from(schema.notes)
       vi.stubEnv("DESIGN_D1_URL", "https://d1.example.com/second")
       const second = db.select().from(schema.notes)
+      await batch([write])
       await first
       await second
-      expect(request.mock.calls.map(([url]) => String(url))).toEqual(["https://d1.example.com/first", "https://d1.example.com/second"])
+      expect(request.mock.calls.map(([url]) => String(url))).toEqual(["https://d1.example.com/first", "https://d1.example.com/first", "https://d1.example.com/second"])
     }
     finally {
       request.mockRestore()

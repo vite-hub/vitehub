@@ -177,7 +177,7 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
   type HttpResolver = (snapshot?: ResolvedD1HttpConnection) => HttpDatabase
   let d1HttpResolver: HttpResolver | undefined
   let d1HttpLoading: Promise<HttpResolver> | undefined
-  let deferred: { database: HttpDatabase, token: string, url: string } | undefined
+  let deferred: { database: HttpDatabase, snapshot: ResolvedD1HttpConnection } | undefined
   let libsqlInstance: RuntimeDrizzleDatabase<TSchema, TRelations> | undefined
   let libsqlInstanceToken: string | undefined
   let libsqlInstanceUrl: string | undefined
@@ -188,6 +188,10 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
     if (d1HttpResolver) return Promise.resolve(d1HttpResolver)
     return d1HttpLoading ??= import("./d1-http.ts").then(({ createCloudflareD1HttpResolver }) => {
       d1HttpResolver = createCloudflareD1HttpResolver<TSchema, TRelations>(config, relations)
+      if (deferred) {
+        Object.defineProperty(d1HttpResolver(deferred.snapshot), schemaDatabaseKey, { value: deferred.database })
+        deferred = undefined
+      }
       return d1HttpResolver
     }).catch((error: unknown) => {
       d1HttpLoading = undefined
@@ -199,9 +203,9 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
     if (d1HttpResolver) return d1HttpResolver()
     const snapshot = resolveCloudflareD1HttpConnection(config)
     const { target, token, url } = snapshot
-    if (deferred?.url === url && deferred.token === token) return deferred.database
+    if (deferred?.snapshot.url === url && deferred.snapshot.token === token) return deferred.database
     const database = createDeferredD1HttpDatabase<TSchema, TRelations>(config, relations, target, () => loadD1HttpResolver().then(resolve => resolve(snapshot)))
-    deferred = { database, token, url }
+    deferred = { database, snapshot }
     return database
   }
 
@@ -283,9 +287,8 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
     return url && isRemoteSqliteUrl(url) ? libsqlDatabaseCapabilities : sqliteDatabaseCapabilities
   }
 
-  const batch = (statements: readonly unknown[]) => {
-    const instance = getDb()
-    return runBatchWithCommitHooks(statements, () => Reflect.apply(Reflect.get(instance, "batch"), instance, [statements]))
+  function batch(this: HttpDatabase, statements: readonly unknown[]) {
+    return runBatchWithCommitHooks(statements, () => Reflect.apply(Reflect.get(this, "batch"), this, [statements]))
   }
 
   // SAFETY: the get trap reads each property from the active Drizzle database, so the proxy has its full shape.
@@ -297,8 +300,8 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
         const active = capabilities()
         if (!active.transaction) return async () => { throw unsupportedDatabaseOperation(active, "transaction") }
       }
-      if (prop === "batch") return batch
       const instance = getDb()
+      if (prop === "batch") return getBoundMethod(instance, prop, batch)
       if (prop === transactionDatabaseKey) return instance
       const value = instance[prop as keyof RuntimeDrizzleDatabase<TSchema, TRelations>]
       return typeof value === "function" ? getBoundMethod(instance, prop, value) : value

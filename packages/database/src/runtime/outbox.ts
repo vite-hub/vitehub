@@ -172,26 +172,22 @@ function createStatements(db: IdempotencyDatabase): SQL[] {
 }
 
 async function createTable(db: IdempotencyDatabase): Promise<void> {
-  if (ready.has(schemaDatabase(db))) return
+  const identity = schemaDatabase(db)
+  if (ready.has(identity)) return
   const statements = createStatements(db)
   if (!isPostgres(db)) {
     const batch: unknown = Reflect.get(db, "batch")
     const run: unknown = Reflect.get(db, "run")
     if (typeof batch === "function" && typeof run === "function") {
       await Reflect.apply(batch, db, [statements.map(statement => Reflect.apply(run, db, [statement]))])
-      ready.add(schemaDatabase(db))
+      ready.add(identity)
       return
     }
   }
-  for (const statement of statements) {
-    if (db.execute) await db.execute(statement)
-    else {
-      const run: unknown = Reflect.get(db, "run")
-      if (typeof run === "function") await Reflect.apply(run, db, [statement])
-      else await db.all(statement)
-    }
-  }
-  ready.add(schemaDatabase(db))
+  const run: unknown = Reflect.get(db, "run")
+  const execute = isPostgres(db) ? db.execute : typeof run === "function" ? run : db.all
+  for (const statement of statements) await Reflect.apply(execute, db, [statement])
+  ready.add(identity)
 }
 
 async function createTableInTransaction(tx: IdempotencyDatabase, root: object): Promise<void> {
