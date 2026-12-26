@@ -474,7 +474,7 @@ export async function handleChatSdkMessage(
   let invocationStarted = false
   let invocationFailed = false
   let invocationError: unknown
-  let durableHandoff = false
+  const handoff = { accepted: false }
   let chatFinish: AgentChatQueuedFinishExtension | undefined
   let inlineTurn: InlineChatTurn | undefined
   let wrapUpTimer: ChatWrapUpTimer | undefined
@@ -700,7 +700,8 @@ export async function handleChatSdkMessage(
     // SAFETY: Resolved chat trigger invocations provide normalized AgentRunInput payloads.
     const resolvedInvocationInput = invocation.input as AgentRunInput
     if (durableDelivery) {
-      const outcome = await runDurableChatDelivery({
+      await runDurableChatDelivery({
+        handoff,
         agent,
         batchDeliveryIds,
         context,
@@ -724,7 +725,6 @@ export async function handleChatSdkMessage(
           return handle
         },
       })
-      durableHandoff = outcome.durableHandoff
       return
     }
     const awaitCommentaryDelivery = maximumInvocationDeadline !== undefined
@@ -926,7 +926,7 @@ export async function handleChatSdkMessage(
     }
   } catch (error) {
     await skipChatFinishExtensionMessages(chatFinish, error)
-    if (durableHandoff) throw error
+    if (handoff.accepted) throw error
     invocationFailed = true
     invocationError = error
     if (invocationStarted)
@@ -970,7 +970,7 @@ export async function handleChatSdkMessage(
       }
     }
     typing?.stop()
-    if (invocationStarted && !invocationFailed && !durableHandoff) {
+    if (invocationStarted && !invocationFailed && !handoff.accepted) {
       await settleChannelDeliveryInvocation(delivery, "completed", "completed", {
         runId: run?.runId,
       })

@@ -13909,7 +13909,7 @@ describe("server helpers", () => {
     10_000,
   )
 
-  it("keeps failed-start steer ownership until pending acknowledgement recovers", async () => {
+  it.each([false, true])("keeps failed-start steer ownership until pending acknowledgement recovers (retry unavailable: %s)", async (retryUnavailable) => {
     const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const replaceQueueHead = state.queueReplaceHead.bind(state)
     let remainingPendingAcknowledgementFailures = 2
@@ -13925,7 +13925,7 @@ describe("server helpers", () => {
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
     const createBatch = vi.fn(async ([{ id, params }]: Array<{ id: string; params: { input?: AgentRunInput } }>) => {
       workflowPayloads.push(params)
-      if ([1, 2, 4, 5].includes(createBatch.mock.calls.length)) {
+      if (retryUnavailable || [1, 2, 4, 5].includes(createBatch.mock.calls.length)) {
         throw Object.assign(new Error("Workflow provider unavailable"), { status: 503 })
       }
       return [{ id, status: async () => ({ status: "queued" }) }]
@@ -13943,6 +13943,12 @@ describe("server helpers", () => {
     })
     await state.connect()
     const runtime = caloriesRuntime(env)
+    if (retryUnavailable) {
+      await expect(handler(chatWebhookRequest(91_164), "telegram", runtime)).rejects.toThrow("settlement retry could not start")
+      expect(errorFallbackText).not.toHaveBeenCalled()
+      expect(adapter.postMessage).not.toHaveBeenCalled()
+      return
+    }
     await expect(handler(chatWebhookRequest(91_164), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
     expect(remainingPendingAcknowledgementFailures).toBe(1)
     expect(createBatch).toHaveBeenCalledTimes(3)

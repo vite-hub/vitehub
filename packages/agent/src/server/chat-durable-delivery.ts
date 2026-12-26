@@ -7,7 +7,7 @@
  *
  * Callers rely on these invariants:
  * - Requires reconstructable State (`workflowCustodySupported !== false`) before starting Workflow custody.
- * - Returns `{ durableHandoff: true }` whenever Workflow custody or the durable steer queue accepted the delivery.
+ * - Sets handoff.accepted when the Workflow or steer queue takes custody, even if a later step throws.
  * - Releases steer locks and restores reclaimed queue entries if Workflow startup fails before handoff.
  *
  * This module does not admit inbound chat messages, run inline chat turns, or construct Chat SDK instances.
@@ -86,10 +86,11 @@ export interface RunDurableChatDeliveryParams {
   runContext: ViteAgentRouteRuntimeContext
   state: { keyPrefix: string; state: StateAdapter; workflowCustodySupported?: boolean; reconciliationWaitUntil?: AgentWaitUntil }
   thread: Thread
+  handoff: { accepted: boolean }
   takeTyping: () => ChatTypingRefresh | undefined
 }
 
-export async function runDurableChatDelivery(params: RunDurableChatDeliveryParams): Promise<{ durableHandoff: boolean }> {
+export async function runDurableChatDelivery(params: RunDurableChatDeliveryParams): Promise<void> {
   const {
     agent,
     batchDeliveryIds,
@@ -97,6 +98,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
     createChat,
     delivery,
     durableSteerScope,
+    handoff,
     invoker,
     manualDelivery,
     maximumInvocationDeadline,
@@ -109,7 +111,6 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
     state,
     thread,
   } = params
-  let durableHandoff = false
   if (state.workflowCustodySupported === false) {
     throw agentDiagnostics.AGENT_R0821({ message: "[vitehub] Durable Channel delivery requires reconstructable State across Agent Workflow custody. Configure Channel state or a generated host State provider." })
   }
@@ -218,11 +219,11 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
       } else {
         await enqueueDurableSteerEntry(state.state, steerQueue, queued)
       }
-      durableHandoff = true
+      handoff.accepted = true
       detachAgentChannelDelivery(delivery)
       await recordChannelDeliveryEvidence(delivery, { type: "queued", runId: run?.runId })
       if (steerHandoffLock) await state.state.releaseLock(steerHandoffLock).catch(() => undefined)
-      return { durableHandoff }
+      return
     }
     if (steerLock && steerQueue) {
       const pendingQueue = durableSteerPendingQueue(steerQueue)
@@ -356,7 +357,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
       ? restoreParsedAgentMessageMeta(agent, workflowInput, workflowRun, workflowInputHasParsedMessageMeta)
       : workflowInput
     await runRouteAgentWithContext(agent, workflowRunContext, workflowStartInput)
-    durableHandoff = true
+    handoff.accepted = true
     if (steerStartOwnershipLost && steerLock && !(await state.state.extendLock(steerLock, steerTtlMs))) {
       throw agentDiagnostics.AGENT_R0827({ message: "[vitehub] Durable steered Channel delivery lost ownership while its Agent Workflow was starting." })
     }
@@ -368,7 +369,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
         try {
           recoveredScopeOwnership = await state.state.extendLock(steerLock, steerTtlMs)
         } catch {
-          durableHandoff = true
+          handoff.accepted = true
           const pendingQueue = durableSteerPendingQueue(steerQueue)
           const persistedPending = steerPending
           const persistedMessage = persistedPending.message
@@ -485,7 +486,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
           )
           await recordChannelDeliveryEvidence(delivery, { type: "queued", runId: run?.runId })
           detachAgentChannelDelivery(delivery)
-          return { durableHandoff }
+          return
         }
       }
       if (recoveredScopeOwnership) {
@@ -495,30 +496,30 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
             ? restoreParsedAgentMessageMeta(agent, workflowInput, workflowRun, workflowInputHasParsedMessageMeta)
             : workflowInput
           await runRouteAgentWithContext(agent, workflowRunContext, recoveredWorkflowInput)
-          durableHandoff = true
+          handoff.accepted = true
         } catch (retryError) {
           if (isAmbiguousAgentWorkflowStartFailure(retryError)) {
-            durableHandoff = true
+            handoff.accepted = true
           }
         }
-        if (durableHandoff) {
+        if (handoff.accepted) {
           await recordChannelDeliveryEvidence(delivery, { type: "queued", runId: run?.runId })
           detachAgentChannelDelivery(delivery)
-          return { durableHandoff }
+          return
         }
       }
     }
     if (steerLock && steerQueue && steerPending && steerPendingPersisted && steerStartOwnershipLost) {
-      durableHandoff = true
+      handoff.accepted = true
       await recordChannelDeliveryEvidence(delivery, { type: "queued", runId: run?.runId })
       detachAgentChannelDelivery(delivery)
-      return { durableHandoff }
+      return
     }
     if (steerLock && steerQueue && steerPending && isAmbiguousAgentWorkflowStartFailure(error)) {
-      durableHandoff = true
+      handoff.accepted = true
       await recordChannelDeliveryEvidence(delivery, { type: "queued", runId: run?.runId })
       detachAgentChannelDelivery(delivery)
-      return { durableHandoff }
+      return
     }
     clearTimeout(durableTypingTimeout)
     durableTyping.stop()
@@ -529,7 +530,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
           const failedPending = await recordDurableSteerTerminalFailure(state.state, pendingQueue, steerPending, error)
           if (!failedPending?.message?.input) {
             retainSteerStartOwnership = true
-            durableHandoff = true
+            handoff.accepted = true
             detachAgentChannelDelivery(delivery)
             throw agentDiagnostics.AGENT_R0833({ message: "[vitehub] Durable steered Channel delivery failure could not be persisted for settlement retry.", cause: error })
           }
@@ -560,7 +561,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
             )
           } catch (settlementError) {
             retainSteerStartOwnership = true
-            durableHandoff = true
+            handoff.accepted = true
             try {
               const settlementRetryInput = workflowInputHasParsedMessageMeta
                 ? restoreParsedAgentMessageMeta(agent, workflowInput, workflowRun, workflowInputHasParsedMessageMeta)
@@ -577,13 +578,13 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
             }
             await recordChannelDeliveryEvidence(delivery, { type: "queued", runId: run?.runId })
             detachAgentChannelDelivery(delivery)
-            return { durableHandoff }
+            return
           }
         } else {
           if (!(await acknowledgeDurableSteerPending(state.state, pendingQueue, steerPending))) {
             const failedPending = await recordDurableSteerTerminalFailure(state.state, pendingQueue, steerPending, error)
             retainSteerStartOwnership = true
-            durableHandoff = true
+            handoff.accepted = true
             if (!failedPending?.message?.input) {
               detachAgentChannelDelivery(delivery)
               throw agentDiagnostics.AGENT_R0835({ message: "[vitehub] Durable steered Channel delivery failure could not be persisted for settlement retry.", cause: error })
@@ -605,7 +606,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
             }
             await recordChannelDeliveryEvidence(delivery, { type: "queued", runId: run?.runId })
             detachAgentChannelDelivery(delivery)
-            return { durableHandoff }
+            return
           }
           if (reclaimedMessage?.input) {
             await restoreDurableSteerQueue(state.state, steerQueue, reclaimedMessage)
@@ -618,9 +619,9 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
       if (steerLock && !retainSteerStartOwnership) await state.state.releaseLock(steerLock).catch(() => undefined)
     }
     if (reclaimingDeliveryQueued) {
-      durableHandoff = true
+      handoff.accepted = true
       detachAgentChannelDelivery(delivery)
-      return { durableHandoff }
+      return
     }
     throw error
   } finally {
@@ -629,5 +630,4 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
   }
   await recordChannelDeliveryEvidence(delivery, { type: "queued", runId: run?.runId })
   detachAgentChannelDelivery(delivery)
-  return { durableHandoff }
 }
