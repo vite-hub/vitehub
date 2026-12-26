@@ -461,14 +461,16 @@ export class PullRequestInbox {
     s.refresh = true
     s.feedbackRefresh = true
   }
-  private async put(tx: PullRequestInboxExecutor, s: Snapshot): Promise<void> {
+  private async put(tx: PullRequestInboxExecutor, s: Snapshot, prior?: PullRequestInboxRow | null): Promise<void> {
     this.cleanSnapshot(s)
     let reopened = false
     let resumed = false
     let wasWorking = false
     let readySuperseded = false
     if (this.activityAuthors.size && (s.status === 'ready' || s.status === 'terminal')) {
-      const [previous] = await tx.execute(`SELECT status, generation FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, s.repository, s.number])
+      const previous = prior === undefined
+        ? (await tx.execute(`SELECT status, generation FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, s.repository, s.number]))[0]
+        : prior
       reopened = s.status === 'ready' && previous?.status === 'terminal'
       resumed = s.status === 'ready' && previous?.status === 'waiting'
       wasWorking = previous?.status === 'working'
@@ -1048,15 +1050,48 @@ export class PullRequestInbox {
     const pr = normalizePullRequest(value)
     return await this.transaction(async tx => {
       const s = await this.getIn(tx, repository, pr.number) ?? this.empty(repository, pr.number)
-      if (this.updatePr(s, pr)) this.dirty(s, 'bootstrap')
-      if (!this.eligible(repository, s.pr, s)) { delete s.wait; s.status = 'terminal'; s.handled = s.generation }
-      else if (s.status === 'terminal') {
-        delete s.wait
-        s.status = 'ready'
-        if (s.generation <= s.handled) this.dirty(s, 'bootstrap-recovery')
-      }
-      await this.put(tx, s); return s
+      await this.seedIn(tx, s, pr)
+      return s
     }, signal)
+  }
+  private async seedIn(tx: PullRequestInboxExecutor, s: Snapshot, pr: GitHubPullRequestRecord, prior?: PullRequestInboxRow | null) {
+    if (this.updatePr(s, pr)) this.dirty(s, 'bootstrap')
+    if (!this.eligible(s.repository, s.pr, s)) { delete s.wait; s.status = 'terminal'; s.handled = s.generation }
+    else if (s.status === 'terminal') {
+      delete s.wait
+      s.status = 'ready'
+      if (s.generation <= s.handled) this.dirty(s, 'bootstrap-recovery')
+    }
+    await this.put(tx, s, prior)
+  }
+  async seedMany(repository: string, values: readonly unknown[], signal?: AbortSignal): Promise<void> {
+    repository = repository.toLowerCase()
+    const batchSize = 32
+    for (let i = 0; i < values.length; i += batchSize) {
+      signal?.throwIfAborted()
+      invariant(this.repositories.includes(repository), 'the runtime seeds only repositories that its repository source lists')
+      const batch = values.slice(i, i + batchSize)
+      try {
+        const prs = batch.map(normalizePullRequest)
+        const numbers = prs.map(pr => pr.number)
+        if (new Set(numbers).size === numbers.length) {
+          await this.transaction(async tx => {
+            const rows = await tx.execute(`SELECT number, value, summary, status, generation FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number IN (${numbers.map(() => '?').join(',')})`, [this.scope, repository, ...numbers])
+            const byNumber = new Map(rows.map(row => [Number(row.number), row]))
+            for (const pr of prs) {
+              signal?.throwIfAborted()
+              const row = byNumber.get(pr.number)
+              const s = row ? this.decodeSnapshot(row) : this.empty(repository, pr.number)
+              await this.seedIn(tx, s, pr, row ?? null)
+            }
+          }, signal)
+          continue
+        }
+      } catch {
+        signal?.throwIfAborted()
+      }
+      for (const value of batch) await this.seed(repository, value, signal)
+    }
   }
   async ingest(id: string, event: string, value: unknown, signal?: AbortSignal, marks?: IngestMarks): Promise<GitHubInboxDeliveryResult> {
     signal?.throwIfAborted()
