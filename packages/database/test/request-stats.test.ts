@@ -145,18 +145,19 @@ describe("database request stats", () => {
     const d1 = trackD1Database(binding)
 
     const idleStatement = d1.prepare("select 1")
-    expect(idleStatement).toBe(rawStatements[0])
+    expect(Object.hasOwn(rawStatements[0]!, "bind")).toBe(false)
     expect(Object.hasOwn(idleStatement, "all")).toBe(false)
     expect(Object.hasOwn(idleStatement, "bind")).toBe(false)
-    await idleStatement.bind(1).all()
+    const bound = idleStatement.bind(1)
+    await bound.all()
 
     const first = requestWithLogger()
     const second = requestWithLogger()
     await Promise.all([
       runWithDatabaseRequestStats(first.event, async () => {
-        await d1.prepare("select ?").bind(1).all()
+        await idleStatement.bind(1).all()
         await wait(5)
-        await d1.prepare("select ?").bind(2).all()
+        await bound.all()
       }),
       runWithDatabaseRequestStats(second.event, async () => {
         await d1.batch([d1.prepare("insert ?").bind(1)])

@@ -81,9 +81,11 @@ export function keepOwnClient<TDatabase extends object>(db: TDatabase, client: u
 
 interface D1StatementLike {
   bind: (...params: unknown[]) => D1StatementLike
+  all: () => Promise<unknown>
+  first: (...args: unknown[]) => Promise<unknown>
+  raw: (...args: unknown[]) => Promise<unknown>
+  run: () => Promise<unknown>
 }
-
-const trackedD1 = new WeakSet<object>()
 
 function trackedMethod<TTarget extends object>(target: TTarget, value: Function): (...args: unknown[]) => Promise<unknown> {
   return (...args: unknown[]) => trackDatabaseCall<unknown>(() => Reflect.apply(value, target, args))
@@ -113,16 +115,32 @@ function wrapTransactionCallback<TTarget extends object, TTransaction extends ob
     : arg))
 }
 
-function trackD1Statement<TStatement extends D1StatementLike>(statement: TStatement): TStatement {
-  if (trackedD1.has(statement)) return statement
-  trackedD1.add(statement)
-  for (const name of ["all", "raw", "run", "first"]) {
-    const original: unknown = Reflect.get(statement, name)
-    if (typeof original === "function") Reflect.set(statement, name, trackedMethod(statement, original))
+class TrackedD1Statement {
+  readonly inner: D1StatementLike
+
+  constructor(inner: D1StatementLike) {
+    this.inner = inner
   }
-  const bind = statement.bind
-  Reflect.set(statement, "bind", (...params: unknown[]) => trackD1Statement(Reflect.apply(bind, statement, params)))
-  return statement
+
+  bind(...params: unknown[]): TrackedD1Statement {
+    return new TrackedD1Statement(this.inner.bind(...params))
+  }
+
+  all() {
+    return activeCounter.count ? trackDatabaseCall(() => this.inner.all()) : this.inner.all()
+  }
+
+  first(...args: unknown[]) {
+    return activeCounter.count ? trackDatabaseCall(() => this.inner.first(...args)) : this.inner.first(...args)
+  }
+
+  raw(...args: unknown[]) {
+    return activeCounter.count ? trackDatabaseCall(() => this.inner.raw(...args)) : this.inner.raw(...args)
+  }
+
+  run() {
+    return activeCounter.count ? trackDatabaseCall(() => this.inner.run()) : this.inner.run()
+  }
 }
 
 /** A Cloudflare D1 binding that counts every statement run and every batch for the active request. */
@@ -134,17 +152,17 @@ export function trackD1Database<TDatabase extends object>(database: TDatabase): 
     const prepare = rawPrepare.bind(database) as (query: string) => D1StatementLike
     Reflect.set(wrapper, "prepare", (query: string) => {
       const statement = prepare(query)
-      return activeCounter.count === 0 ? statement : trackD1Statement(statement)
+      return typeof statement.bind === "function" ? new TrackedD1Statement(statement) : statement
     })
   }
   const rawBatch: unknown = Reflect.get(database, "batch", database)
   if (typeof rawBatch === "function") {
     // SAFETY: `batch` on a D1 binding accepts a list of statements and returns a promise of results.
     const batch = rawBatch.bind(database) as (statements: readonly unknown[]) => Promise<unknown>
-    Reflect.set(wrapper, "batch", (statements: readonly unknown[]) =>
-      activeCounter.count === 0
-        ? batch(statements)
-        : trackDatabaseCall(() => batch(statements)))
+    Reflect.set(wrapper, "batch", (statements: readonly unknown[]) => {
+      const native = statements.map(statement => statement instanceof TrackedD1Statement ? statement.inner : statement)
+      return activeCounter.count ? trackDatabaseCall(() => batch(native)) : batch(native)
+    })
   }
   const rawExec: unknown = Reflect.get(database, "exec", database)
   if (typeof rawExec === "function") {

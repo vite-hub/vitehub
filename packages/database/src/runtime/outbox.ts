@@ -145,7 +145,7 @@ export interface Outbox {
 
 export const outboxTable = "vitehub_outbox"
 const table = sql.raw(outboxTable)
-const claimLeaseMs = 300_000
+export const claimLeaseMs = 300_000
 const retryBaseMs = 30_000
 const retryMaxMs = 3_600_000
 export const defaultOutboxMaxAttempts = 10

@@ -501,7 +501,15 @@ it("batches claims and settles in sweep() with ordering and partial-failure isol
   })
 
   roundTrips = 0
+  const claim = outbox.claim
+  const sizes: number[] = []
+  outbox.claim = async (options) => {
+    const entries = await claim(options)
+    sizes.push(entries.length)
+    return entries
+  }
   const result = await events.sweep({ limit: 50, now: now + 1000 })
+  expect(sizes).toEqual([9, 3])
   expect(result).toEqual({ failed: 0, pending: 1, pruned: 0, sent: 11 })
   expect(seen).toEqual(Array.from({ length: 12 }, (_, index) => `n${index}`))
   expect(roundTrips).toBeLessThanOrEqual(8)

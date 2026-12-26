@@ -17,6 +17,7 @@ import { hubEventListener, hubEventListenerNames, installHubEventEmitter } from 
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
+import { claimLeaseMs } from "./outbox.ts"
 import { createEventRelay } from "./event-sources.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -274,8 +275,11 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
     const started = Date.now()
     const clock = () => now + (Date.now() - started)
     await relay?.sweep(limit, now, now - sentRetentionMs)
-    if (limit > 0) {
-      const entries = await outbox.claim({ dueBy: now, limit, namespace: eventsNamespace, now: clock() })
+    const batchSize = Math.max(1, Math.floor((claimLeaseMs - 30_000) / Math.max(1, listenerTimeoutMs)))
+    let remaining = limit
+    while (remaining > 0) {
+      const size = Math.min(batchSize, remaining)
+      const entries = await outbox.claim({ dueBy: now, limit: size, namespace: eventsNamespace, now: clock() })
       if (entries.length === 1) {
         const settled = await run(entries[0]!, clock)
         if (settled) result[settled]++
@@ -293,6 +297,8 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
           if (settled) result[settled]++
         }
       }
+      if (entries.length < size) break
+      remaining -= entries.length
     }
     result.pruned = await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace })
     result.pruned += await outbox.prune(now - failedRetentionMs, { namespace: eventsNamespace, state: "failed" })
