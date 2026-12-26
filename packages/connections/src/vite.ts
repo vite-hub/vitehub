@@ -198,10 +198,10 @@ function connectionMountBase(base: unknown): string {
 function addManagementHandlers(kit: NitroServerKit, handler: string, route: string, callbackOnly: boolean): void {
   const meta = { ...ownAccessRouteMeta };
   if (!callbackOnly) {
-    kit.addHandler({ handler, meta, method: "post", route });
-    kit.addHandler({ handler, meta, method: "get", route: `${route}/connect/**` });
+    kit.addHandler({ handler, lazy: true, meta, method: "post", route });
+    kit.addHandler({ handler, lazy: true, meta, method: "get", route: `${route}/connect/**` });
   }
-  kit.addHandler({ handler, meta, method: "get", route: `${route}/callback` });
+  kit.addHandler({ handler, lazy: true, meta, method: "get", route: `${route}/callback` });
 }
 
 function connectionManagementRoute(config: object): string {

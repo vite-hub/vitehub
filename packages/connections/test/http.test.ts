@@ -24,17 +24,6 @@ function streamedPost(body: ReadableStream<Uint8Array>): Request {
   return new Request(`${origin}/_vitehub/connections`, init)
 }
 
-function invalidPaginationError(message: string) {
-  return {
-    error: {
-      code: "CONNECTIONS_INVALID_STORED_DATA",
-      docs: "https://vitehub.dev/docs/connections/diagnostics/connections_invalid_stored_data",
-      fix: expect.any(String),
-      message,
-    },
-  }
-}
-
 describe("createConnectionsHandler", () => {
   it("accepts a host's Web Request without consuming its body", async () => {
     const request = new WorkerRequest(`${origin}/_vitehub/connections`, {
@@ -243,66 +232,27 @@ describe("createConnectionsHandler", () => {
     expect(await counts.json()).toEqual({ counts: Object.fromEntries([["__proto__", 1]]) })
   })
 
-  it("rejects approval counts when a store repeats a pagination cursor", async () => {
-    const { handler, test } = createTestHandler()
-    const approvals = vi.spyOn(test.runtime, "approvals").mockResolvedValue({
-      approvals: [pendingApproval({ createdAt: new Date(), id: "same-approval" })],
-      nextCursor: "same-cursor",
-    })
-
-    const response = await handler.fetch(post({ action: "approval-counts" }))
-
-    expect(response.status).toBe(400)
-    expect(await response.json()).toEqual(invalidPaginationError("Connections approval pagination did not advance."))
-    expect(approvals).toHaveBeenCalledTimes(2)
-  })
-
-  it("rejects approval counts when a store never terminates pagination", async () => {
-    const { handler, test } = createTestHandler()
-    const approvals = vi.spyOn(test.runtime, "approvals").mockImplementation(async ({ before }: Parameters<typeof test.runtime.approvals>[0] = {}) => ({
-      approvals: [],
-      nextCursor: `${before ?? "cursor"}-next`,
-    }))
-
-    const response = await handler.fetch(post({ action: "approval-counts" }))
-
-    expect(response.status).toBe(400)
-    expect(await response.json()).toEqual(invalidPaginationError("Connections approval pagination did not advance."))
-    expect(approvals).toHaveBeenCalledTimes(1)
-  })
-
-  it("rejects approval counts when a store returns endlessly distinct pages", async () => {
-    const { handler, test } = createTestHandler()
-    const approvals = vi.spyOn(test.runtime, "approvals").mockImplementation(async ({ before }: Parameters<typeof test.runtime.approvals>[0] = {}) => {
-      const index = before ? Number(before) + 1 : 0
-      return {
-        approvals: [pendingApproval({ createdAt: new Date(), id: `approval-${index}` })],
-        nextCursor: String(index),
-      }
-    })
-
-    const response = await handler.fetch(post({ action: "approval-counts" }))
-
-    expect(response.status).toBe(400)
-    expect(await response.json()).toEqual(invalidPaginationError("Connections approval pagination did not terminate."))
-    expect(approvals).toHaveBeenCalledTimes(10_000)
-  })
-
-  it("counts approval pages beyond the old pagination limit", async () => {
-    const { handler, test } = createTestHandler()
-    const approvals = vi.spyOn(test.runtime, "approvals").mockImplementation(async ({ before }: Parameters<typeof test.runtime.approvals>[0] = {}) => {
-      const index = before ? Number(before) + 1 : 0
-      return {
-        approvals: [pendingApproval({ createdAt: new Date(), id: String(index) })],
-        ...(index < 1_000 ? { nextCursor: String(index) } : {}),
-      }
-    })
+  it("counts pending approvals across multiple connections in one store query without listing or paginating", async () => {
+    const test = createTestRuntime()
+    const runtime = runtimeWith(test, { definitions: { calendar: mailConnection(), empty: mailConnection(), mail: mailConnection() } })
+    for (let index = 0; index < 105; index++) {
+      await test.store.approvals.create(pendingApproval({ createdAt: new Date(), id: `mail-${index}`, name: "mail" }))
+    }
+    await test.store.approvals.create(pendingApproval({ createdAt: new Date(), id: "cal-1", name: "calendar" }))
+    await test.store.approvals.create(pendingApproval({ createdAt: new Date(), id: "mail-done", name: "mail", status: "executed" }))
+    await test.store.approvals.create(pendingApproval({ createdAt: new Date(), id: "unconfigured-1", name: "other" }))
+    const listSpy = vi.spyOn(runtime, "list")
+    const approvalsSpy = vi.spyOn(runtime, "approvals")
+    const pendingCountsSpy = vi.spyOn(test.store.approvals, "pendingCounts")
+    const { handler } = createTestHandler({ runtime: () => runtime })
 
     const response = await handler.fetch(post({ action: "approval-counts" }))
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ counts: { mail: 1_001 } })
-    expect(approvals).toHaveBeenCalledTimes(1_001)
+    expect(await response.json()).toEqual({ counts: { calendar: 1, empty: 0, mail: 105 } })
+    expect(listSpy).not.toHaveBeenCalled()
+    expect(approvalsSpy).not.toHaveBeenCalled()
+    expect(pendingCountsSpy).toHaveBeenCalledTimes(1)
   })
 
   it("rejects cross-origin, non-JSON, and invalid requests", async () => {

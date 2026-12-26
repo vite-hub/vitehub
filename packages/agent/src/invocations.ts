@@ -44,7 +44,7 @@ import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-
 import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.ts"
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
-import { abortLocalAgentInvocation, createAgentInvocationCancellationError, registerAgentInvocationCancellation } from "./internal/invocation-cancellation.ts"
+import { abortDeletedAgentInvocations, abortLocalAgentInvocation, createAgentInvocationCancellationError, registerAgentInvocationCancellation } from "./internal/invocation-cancellation.ts"
 import { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE, createInvocationObservationStream } from "./internal/invocation-observation-stream.ts"
 import { namedTruncationAttributes, serializedObservationsByteLength, utf8ByteLength } from "./internal/invocation-observation-bytes.ts"
 import { agentInvocationJournalContentTraceLogSymbol, agentInvocationJournalTraceLogSymbol } from "./trace.ts"
@@ -1753,11 +1753,15 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
     return low - 1
   }
   const remove = (id: string): void => {
-    order.splice(indexBefore(Number(records.get(id)!.cursor)) + 1, 1)
     records.delete(id)
     claims.delete(id)
     supersededClaims.delete(id)
     steps.delete(id)
+  }
+  const removeMany = (ids: string[]): void => {
+    if (!ids.length) return
+    for (const id of ids) remove(id)
+    order = [...records.keys()]
   }
   return markAtomicTerminalReleaseStore(markBatchObservationUpdatesStore(markInstanceLocalAgentInvocationStore({
     claim(id, claimId, leaseMs, options) {
@@ -1864,12 +1868,13 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       const record = records.get(id)
       if (!record) return "not-found"
       if (!terminalStatus(record.status)) return "not-terminal"
+      order.splice(indexBefore(Number(record.cursor)) + 1, 1)
       remove(id)
       return "deleted"
     },
     deleteUser(userId) {
       const ids = [...records.values()].flatMap(record => record.authUserId === userId ? [record.id] : [])
-      for (const id of ids) remove(id)
+      removeMany(ids)
       return ids
     },
     prune(options) {
@@ -1878,15 +1883,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
         : [...records.values()]
             .filter(record => terminalStatus(record.status) && record.updatedAt < options.updatedBefore!)
             .map(record => record.id)
-      if (!options.dryRun) {
-        for (const id of ids) {
-          records.delete(id)
-          claims.delete(id)
-          supersededClaims.delete(id)
-          steps.delete(id)
-        }
-        if (ids.length) order = order.filter(id => records.has(id))
-      }
+      if (!options.dryRun) removeMany(ids)
       return { dryRun: options.dryRun === true, ids }
     },
     update(id, input, claimId) {
@@ -3148,7 +3145,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         throw agentDiagnostics.AGENT_R0932({ message: "[vitehub] This Agent Invocation store cannot delete the records of a user. Implement store.deleteUser() or use a ViteHub store." })
       }
       const ids = await publicStore(() => store.deleteUser!(userId))
-      for (const id of ids) abortLocalAgentInvocation(store, id, createAgentInvocationCancellationError(id))
+      abortDeletedAgentInvocations(store, ids)
       return ids
     },
     async prune(pruneOptions = {}) {
