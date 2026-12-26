@@ -143,10 +143,19 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
       for (let start = 0; start < rows.length; start += maxParallelSends) {
         const wave = rows.slice(start, start + maxParallelSends)
         let liveWave = wave
+        if (start > 0) {
+          try {
+            liveWave = await live(wave, message.to.user, event)
+          }
+          catch {
+            liveWave = wave.filter(row => !row.session)
+            report.failed += wave.length - liveWave.length
+            console.error("[vitehub] Web Push could not verify the sessions")
+          }
+        }
+        if (!liveWave.length) continue
         let ready: StoredSubscription[]
         try {
-          if (start > 0) liveWave = await live(wave, message.to.user, event)
-          if (!liveWave.length) continue
           const stillUnchanged = await store.unchangedBatch(liveWave)
           ready = liveWave.filter(row => stillUnchanged.has(row.endpoint))
         }

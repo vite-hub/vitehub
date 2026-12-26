@@ -222,17 +222,17 @@ it("batches unchanged and session checks per wave across 120 devices", async () 
   client.close()
 })
 
-it("keeps earlier deliveries and skips only the wave whose session check failed", async () => {
+it("keeps earlier deliveries and still sends to sessionless devices when a later session check fails", async () => {
   let checks = 0
   const { webPush } = await start(async () => {
     if (++checks === 2) throw new Error("Session lookup failed")
     return ["s1"]
   })
-  for (let i = 0; i < 101; i++) await webPush.save(subscription(`d${i}`), { user: "ada", session: "s1" })
+  for (let i = 0; i < 101; i++) await webPush.save(subscription(`d${i}`), i === 99 ? { user: "ada" } : { user: "ada", session: "s1" })
   const post = vi.fn(answer)
   vi.stubGlobal("fetch", post)
-  expect(await webPush.send(hi)).toEqual([undefined, { sent: 51, gone: 0, failed: 50 }])
-  expect(post).toHaveBeenCalledTimes(51)
+  expect(await webPush.send(hi)).toEqual([undefined, { sent: 52, gone: 0, failed: 49 }])
+  expect(post).toHaveBeenCalledTimes(52)
 })
 
 it("skips a device deleted mid-wave and revokes sessions that end between wave 1 and wave 2", async () => {
