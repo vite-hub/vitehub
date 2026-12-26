@@ -1,7 +1,7 @@
 import { generateText, streamText } from "ai"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { anthropic, chatgpt, cloudflare, cloudflareAccess, deepseek, defineAiGateway, ollama, openai, openrouter, typesafe, vercel, zai } from "../src/index.ts"
+import { anthropic, chatgpt, cloudflare, cloudflareAccess, deepseek, defineAiGateway, ollama, openai, openrouter, trustedrouter, typesafe, vercel, zai } from "../src/index.ts"
 import { languageModel } from "../src/ai-sdk.ts"
 
 import type { AiGatewayContext } from "../src/types.ts"
@@ -57,6 +57,20 @@ describe("languageModel()", () => {
     expect(request.url).toBe("https://openrouter.ai/api/v1/chat/completions")
     expect(request.headers.get("authorization")).toBe("Bearer or-key")
     expect(request.body).toMatchObject({ model: "google/gemini-3-flash" })
+  })
+
+  it("sends each model API of TrustedRouter to its endpoint with the app title", async () => {
+    const responses = { chat: chatCompletion, messages: anthropicMessage, responses: openaiResponse }
+    const urls = { chat: "https://api.trustedrouter.com/v1/chat/completions", messages: "https://api.trustedrouter.com/v1/messages", responses: "https://api.trustedrouter.com/v1/responses" }
+    for (const api of ["chat", "messages", "responses"] as const) {
+      const fetch = vi.fn<typeof globalThis.fetch>(async () => responses[api]())
+      await generateText({ model: languageModel(trustedrouter({ apiKey: "tr-key" }), "anthropic/claude-sonnet-5.5", { api, fetch }), prompt: "Hello" })
+      const request = sent(fetch)
+      expect(request.url).toBe(urls[api])
+      expect(request.headers.get("authorization")).toBe("Bearer tr-key")
+      expect(request.headers.get("x-title")).toBe("ViteHub")
+      expect(request.body).toMatchObject({ model: "anthropic/claude-sonnet-5.5" })
+    }
   })
 
   it("asks for token counts in streamed chat responses", async () => {

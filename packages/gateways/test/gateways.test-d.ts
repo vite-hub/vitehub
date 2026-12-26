@@ -1,6 +1,6 @@
 import { describe, expectTypeOf, it } from "vitest"
 
-import { alibaba, anthropic, ask, chatgpt, cliproxy, cloudflare, deepseek, defineAiGateway, google, litellm, minimax, moonshot, ollama, openai, openrouter, typesafe, vercel, zai } from "../src/index.ts"
+import { alibaba, anthropic, ask, chatgpt, cliproxy, cloudflare, deepseek, defineAiGateway, google, litellm, minimax, moonshot, ollama, openai, openrouter, trustedrouter, typesafe, vercel, zai } from "../src/index.ts"
 
 import { languageModel } from "../src/ai-sdk.ts"
 
@@ -20,7 +20,7 @@ describe("AI gateway capabilities", () => {
     expectTypeOf(typesafe().ask).toEqualTypeOf<AiGatewayAsk>()
     expectTypeOf(vercel().ask).toEqualTypeOf<AiGatewayAsk>()
     expectTypeOf(cloudflare().ask).toEqualTypeOf<AiGatewayAsk>()
-    for (const gateway of [cliproxy(), litellm(), ollama(), openrouter(), openai(), anthropic(), defineAiGateway({ apiKey: "k", baseURL: { codex: "https://proxy.example/v1" }, name: "internal" })]) {
+    for (const gateway of [cliproxy(), litellm(), ollama(), openrouter(), trustedrouter(), openai(), anthropic(), defineAiGateway({ apiKey: "k", baseURL: { codex: "https://proxy.example/v1" }, name: "internal" })]) {
       // @ts-expect-error A model-only gateway has no ask().
       void gateway.ask("state", { spam: ask.if("Is it spam?") })
     }
