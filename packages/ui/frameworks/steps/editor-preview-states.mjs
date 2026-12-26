@@ -138,10 +138,15 @@ export default quiet([
   {
     name: "switching windowUrl keeps the panes linked both ways",
     run: async (page) => {
+      const frame = `${preview("switch")} [data-slot="browser-frame"]`
+      await page.click(`${frame} [aria-label="Rulers"]`)
+      await page.click(`${frame} [aria-label="Mobile"]`)
       for (const windowed of [true, false]) {
         await page.click(`${part("switch")} [data-slot="example-switch-window"]`)
         await until(page, windowed => document.querySelector('[data-slot="example-switch"] [data-slot="editor-preview"]')?.hasAttribute("data-window") === windowed, windowed)
         await until(page, () => document.querySelectorAll('[data-slot="example-switch"] .ProseMirror > *').length === 2)
+        assert.equal(await page.getAttribute(frame, "data-viewport"), "mobile")
+        await has(page, frame, "data-rulers")
         await over(page, shown("switch", 1))
         await has(page, block("switch", 1), "data-source-hovered")
         await away(page)

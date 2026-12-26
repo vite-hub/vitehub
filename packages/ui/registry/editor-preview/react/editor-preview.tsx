@@ -36,43 +36,48 @@ function Frame({ windowUrl, children }: { windowUrl: string | undefined; childre
     : <div data-slot="editor-preview-body">{children}</div>;
 }
 
-export function EditorPreview({
-  value: boundValue,
-  defaultValue,
-  hoveredPath: boundHoveredPath,
-  defaultHoveredPath,
-  activePath: boundActivePath,
-  defaultActivePath,
-  url,
-  viewport,
-  defaultViewport,
-  rulers,
-  defaultRulers,
-  windowUrl,
-  editorLabel = "Editor",
-  previewLabel = "Preview",
-  editLabel = "Edit",
-  revealLabel = "Show in preview",
-  accept,
-  components,
-  extensions,
-  field,
-  upload,
-  onValueChange,
-  onHoveredPathChange,
-  onActivePathChange,
-  onViewportChange,
-  onRulersChange,
-  onError,
-  editor: editorSlot,
-  status,
-  preview: previewSlot,
-  children,
-  ref,
-}: EditorPreviewProps) {
+export function EditorPreview(props: EditorPreviewProps) {
+  const {
+    value: boundValue,
+    defaultValue,
+    hoveredPath: boundHoveredPath,
+    defaultHoveredPath,
+    activePath: boundActivePath,
+    defaultActivePath,
+    url,
+    viewport: boundViewport,
+    defaultViewport,
+    rulers: boundRulers,
+    defaultRulers,
+    windowUrl,
+    editorLabel = "Editor",
+    previewLabel = "Preview",
+    editLabel = "Edit",
+    revealLabel = "Show in preview",
+    accept,
+    components,
+    extensions,
+    field,
+    upload,
+    onValueChange,
+    onHoveredPathChange,
+    onActivePathChange,
+    onViewportChange,
+    onRulersChange,
+    onError,
+    editor: editorSlot,
+    status,
+    preview: previewSlot,
+    children,
+    ref,
+  } = props;
   const [value, setValue] = useModel(boundValue, defaultValue ?? "", onValueChange);
-  const [hoveredPath, setHoveredPath] = useModel(boundHoveredPath, defaultHoveredPath, onHoveredPathChange);
-  const [activePath, setActivePath] = useModel(boundActivePath, defaultActivePath, onActivePathChange);
+  const [localHoveredPath, setHoveredPath] = useModel(boundHoveredPath, defaultHoveredPath, onHoveredPathChange);
+  const [localActivePath, setActivePath] = useModel(boundActivePath, defaultActivePath, onActivePathChange);
+  const hoveredPath = "hoveredPath" in props ? boundHoveredPath : localHoveredPath;
+  const activePath = "activePath" in props ? boundActivePath : localActivePath;
+  const [viewport, setViewport] = useModel(boundViewport, defaultViewport ?? "desktop", onViewportChange);
+  const [rulers, setRulers] = useModel(boundRulers, defaultRulers ?? false, onRulersChange);
   const [editor, setEditor] = useState<Editor>();
   const [edit, setEdit] = useState<EditorPreviewEdit>();
   const [revealAt, setReveal] = useState<EditorPreviewPlace>();
@@ -132,7 +137,7 @@ export function EditorPreview({
           <section ref={setPreviewPane} aria-label={previewLabel} data-slot="editor-preview-preview">
             {previewSlot === undefined
               ? (
-                  <BrowserFrame rulers={rulers} viewport={viewport} defaultRulers={defaultRulers} defaultViewport={defaultViewport} url={url} onRulersChange={onRulersChange} onViewportChange={onViewportChange}>
+                  <BrowserFrame rulers={rulers} viewport={viewport} url={url} onRulersChange={setRulers} onViewportChange={setViewport}>
                     {renderSlot(children, render)}
                   </BrowserFrame>
                 )

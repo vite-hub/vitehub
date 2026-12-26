@@ -283,7 +283,10 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       const style = Object.assign(root.ownerDocument.createElement("style"), { textContent: sourceLinkCss });
       root.append(style);
       const remove = instrument(root);
+      const observer = new MutationObserver(refresh);
+      observer.observe(root, { childList: true, subtree: true });
       instrumented.set(root, () => {
+        observer.disconnect();
         remove();
         style.remove();
       });
@@ -292,6 +295,13 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
 
   function refresh() {
     instrumentFrames();
+    if (editTarget && !roots().some(root => root.contains(editTarget ?? null))) {
+      clearTimeout(leaving);
+      if (origin === "preview" && host.hoveredPath() === editPath) hover(undefined, "preview");
+      editTarget = undefined;
+      editPath = undefined;
+      placeEdit();
+    }
     applyMarks();
   }
 

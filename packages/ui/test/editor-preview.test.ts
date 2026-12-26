@@ -142,6 +142,16 @@ describe("EditorPreview", () => {
     expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("2.0");
   });
 
+  it("clears Edit when the hovered block disappears", async () => {
+    await mounted();
+    const target = preview("blockquote");
+    await target.trigger("pointerover");
+    expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(true);
+    target.element.remove();
+    await vi.waitFor(() => expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(false));
+    expect(emitted("update:hoveredPath")).toBeUndefined();
+  });
+
   it("links an element with no path by its text", async () => {
     await mounted();
     await preview("[data-source-text]").trigger("pointerover");
