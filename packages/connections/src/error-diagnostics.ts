@@ -54,6 +54,10 @@ const codes = {
       : "Connection fetch accepts only a string body.",
     fix: "Pass the required parameters, and send a `fetch()` body as a string, for example `JSON.stringify(body)`.",
   },
+  CONNECTIONS_INVALID_URL_CREDENTIALS: {
+    why: "Connection URLs cannot contain credentials.",
+    fix: "Remove the username and password from the URL. Configure authentication on the Connection provider.",
+  },
   CONNECTIONS_NEEDS_RECONNECT: {
     why: ({ apiKey, connection, message, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
       if (apiKey) return `The key of Connection "${connection}" must be set again.`

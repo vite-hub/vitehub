@@ -23,7 +23,10 @@ it.each(["oauth2", "api-key"] as const)("confines %s catalog requests to credent
   const before = test.provider.calls.length
   const client = test.runtime.client("mail", { access: agentEnvAccess({ name: "worker" }) })
   for (const credentials of ["user", ":password"]) {
-    await expect(client.fetch(`https://${credentials}@mail.example.com/items`, { method: "POST" })).rejects.toThrow(TypeError)
+    const request = client.fetch(`https://${credentials}@mail.example.com/items`, { method: "POST" })
+    await expect(request).rejects.toThrow(TypeError)
+    await expect(request).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_URL_CREDENTIALS" })
+    await expect(request).rejects.not.toThrow(`${credentials}@`)
   }
   for (const resource of ["https://foreign.example.com/items", "//foreign.example.com/items"]) {
     for (const action of ["resources.get", "resources.update"]) {

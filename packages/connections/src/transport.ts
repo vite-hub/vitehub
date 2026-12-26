@@ -51,7 +51,10 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
 
   function prepare(url: string | URL, input?: RequestInit["headers"]): Record<string, string> {
     const { origin, username, password } = url instanceof URL ? url : new URL(url)
-    if (username || password) throw new TypeError("Connection URLs cannot contain credentials")
+    if (username || password) {
+      const cause = connectionsErrorDiagnostics.CONNECTIONS_INVALID_URL_CREDENTIALS()
+      throw Object.assign(new TypeError(cause.message, { cause }), { code: cause.code })
+    }
     if (!allowedOrigins.has(origin)) {
       throw connectionsErrorDiagnostics.CONNECTIONS_ORIGIN_NOT_ALLOWED({ connection: name, origin })
     }
