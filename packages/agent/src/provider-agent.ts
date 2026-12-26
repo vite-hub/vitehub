@@ -2659,12 +2659,14 @@ async function* runProvider<
     let turn = await startTurn({ attachments, text: [turnInstructions, prompt, ...promptContext].filter(Boolean).join("\n\n") })
     plugins?.confirmStartup?.()
     let rejectAbort: ((reason: unknown) => void) | undefined
-    const aborted = new Promise<never>((_resolve, reject) => {
+    const abortReason = () => effectiveSignal?.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError")
+    const waitForAbort = () => new Promise<never>((_resolve, reject) => {
       rejectAbort = reject
+      if (effectiveSignal?.aborted) reject(abortReason())
     })
     abort = () => {
       void turn.interrupt().catch(() => undefined)
-      rejectAbort?.(effectiveSignal?.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError"))
+      rejectAbort?.(abortReason())
     }
     const toolTitles = new Map<string, string>()
     const pendingAnswer: StreamEvent[] = []
@@ -2692,7 +2694,7 @@ async function* runProvider<
       invoker: context.invoker,
       run: context.runtime.run,
       runtime: context.runtime,
-    }, attachmentReport), aborted])
+    }, attachmentReport), waitForAbort()])
     let events = turn.events[Symbol.asyncIterator]()
     let nextEvent = events.next()
     for (;;) {
@@ -2703,7 +2705,7 @@ async function* runProvider<
       const raced = await Promise.race([
         nextEvent.then(result => ({ provider: result })),
         waitForToolEvent().then(() => ({ tool: true as const })),
-        aborted,
+        waitForAbort(),
       ])
       if ("tool" in raced) {
         yield pendingToolEvents.shift()!
@@ -2795,7 +2797,7 @@ async function* runProvider<
           const drainResult = await Promise.race([
             Promise.all(pendingSteering).then(() => "drained" as const),
             new Promise<"timeout">(resolve => timeout = setTimeout(() => resolve("timeout"), providerCleanupTimeoutMs)),
-            aborted,
+            waitForAbort(),
           ])
           if (drainResult === "timeout") {
             state.caught = agentDiagnostics.AGENT_R0723({ message: "[vitehub] Provider Agent steering did not settle before cleanup timed out." })

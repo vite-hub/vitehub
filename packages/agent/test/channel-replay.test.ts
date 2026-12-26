@@ -152,7 +152,7 @@ describe("replayChannel()", () => {
     expect(first).toMatchObject({ failed: 0, nextCursor: null, processed: 4, skipped: 0 })
     expect(first.items.map(item => [item.key, item.status])).toEqual([["m1", "completed"], ["m2", "completed"], ["m4", "completed"], ["m5", "completed"]])
     expect(first.items[0]?.id).toBe(channelMessageRunId("mailbox", "m1"))
-    expect(label.mock.calls).toEqual([["m1", "label:Invoice"], ["m2", "label:Receipt"], ["m4", "label:Ticket"], ["m5", "label:Offer"]])
+    expect([...label.mock.calls].toSorted(([a], [b]) => String(a).localeCompare(String(b)))).toEqual([["m1", "label:Invoice"], ["m2", "label:Receipt"], ["m4", "label:Ticket"], ["m5", "label:Offer"]])
     expect(load).toHaveBeenCalledTimes(2)
     await expect(invocations.getByRunId(channelMessageRunId("mailbox", "m1"))).resolves.toMatchObject({
       status: "completed",
@@ -452,6 +452,56 @@ describe("replayChannel()", () => {
       query: { properties: { folder: { enum: ["archive", "inbox"] } }, type: "object" },
       trigger: "received",
     })
+  })
+
+  it("replays items with bounded concurrency of 5 and preserves original page order", async () => {
+    const invocations = memoryInvocations()
+    const batchEmails: Email[] = Array.from({ length: 12 }, (_, index) => ({
+      folder: "inbox",
+      id: `m${index + 1}`,
+      subject: `Subject ${index + 1}`,
+    }))
+    const history = defineCollection(async () => batchEmails, {
+      route: false,
+      cursor: (email: Email) => email.id,
+      cursorSchema: v.string(),
+      defaultLimit: 12,
+      maxLimit: 12,
+      querySchema: v.object({}),
+    })
+    const channel = channelAdapter("mailbox", {
+      history: { collection: history, key: email => email.id },
+      triggers: {
+        received: defineChannelTrigger({
+          input: v.object({ folder: v.string(), id: v.string(), subject: v.string() }),
+          invoke: (_context, email) => ({ input: { prompt: email.id }, message: { id: email.id } }),
+        }),
+      },
+    })
+    let inFlight = 0
+    let maxInFlight = 0
+    const agent = defineAgent({
+      channels: { mailbox: channel },
+      driver: {
+        run: async ({ input }) => {
+          inFlight += 1
+          if (inFlight > maxInFlight) maxInFlight = inFlight
+          const id = String(input.prompt)
+          const index = Number(id.slice(1))
+          await new Promise(resolve => setTimeout(resolve, (13 - index) * 4))
+          inFlight -= 1
+          return `done:${id}`
+        },
+      },
+      invocations,
+      runtime: false,
+    })
+
+    const result = await replayChannel(agent, "mailbox", { limit: 12 })
+    expect(maxInFlight).toBe(5)
+    expect(result.processed).toBe(12)
+    expect(result.failed).toBe(0)
+    expect(result.items.map(item => [item.key, item.output])).toEqual(batchEmails.map(email => [email.id, `done:${email.id}`]))
   })
 })
 
