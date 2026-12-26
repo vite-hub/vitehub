@@ -1,5 +1,5 @@
 import { invariant } from "@vite-hub/internal/invariant"
-import { acquireLockWithSeparateCalls, releaseLockWithSeparateCalls, type AgentStateCacheMutation, type AtomicAgentStateLockAdapter } from "../../internal/state-lock.ts"
+import { acquireLockWithSeparateCalls, releaseLockWithSeparateCalls, type AcquireLockWithResult, type AgentStateCacheMutation, type AtomicAgentStateLockAdapter } from "../../internal/state-lock.ts"
 import type { Lock, QueueEntry, StateAdapter } from "chat"
 
 import { parseAgentStateQueueEntry } from "../../internal/state-queue.ts"
@@ -7,7 +7,13 @@ import { stateDiagnostics } from "../../state-diagnostics.ts"
 
 export interface ViteHubAgentStateDurableObjectStub {
   acquireLock(threadId: string, ttlMs: number): Promise<Lock | null> | Lock | null
-  acquireLockWith?(threadId: string, ttlMs: number, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]): Promise<{ lock: Lock | null, values: Array<string | null> }> | { lock: Lock | null, values: Array<string | null> }
+  acquireLockWith?(
+    threadId: string,
+    ttlMs: number,
+    mutations: readonly AgentStateCacheMutation[],
+    keys: readonly string[],
+    onContentionMutations?: readonly AgentStateCacheMutation[],
+  ): Promise<{ contentionApplied?: boolean, lock: Lock | null, values: Array<string | null> }> | { contentionApplied?: boolean, lock: Lock | null, values: Array<string | null> }
   cacheMutateWithLock(threadId: string, token: string, mutations: readonly AgentStateCacheMutation[]): Promise<boolean> | boolean
   cacheDelete(key: string): Promise<void> | void
   cacheGet(key: string): Promise<string | null> | string | null
@@ -76,10 +82,25 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
     return await this.stub(threadId).acquireLock(threadId, ttlMs)
   }
 
-  async acquireLockWith(threadId: string, ttlMs: number, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]): Promise<{ lock: Lock | null, values: unknown[] }> {
+  async acquireLockWith(
+    threadId: string,
+    ttlMs: number,
+    mutations: readonly AgentStateCacheMutation[],
+    keys: readonly string[],
+    onContentionMutations?: readonly AgentStateCacheMutation[],
+  ): Promise<AcquireLockWithResult> {
     this.assertCacheLockShard(threadId)
-    const result = await optionalBatchRpc("acquireLockWith", () => this.stub().acquireLockWith?.(threadId, ttlMs, mutations, keys))
-    if (result) return { lock: result.lock, values: result.values.map(parseCacheValue) }
+    const result = await optionalBatchRpc("acquireLockWith", () =>
+      onContentionMutations?.length
+        ? this.stub().acquireLockWith?.(threadId, ttlMs, mutations, keys, onContentionMutations)
+        : this.stub().acquireLockWith?.(threadId, ttlMs, mutations, keys))
+    if (result) {
+      return {
+        ...(result.contentionApplied ? { contentionApplied: true } : {}),
+        lock: result.lock,
+        values: result.values.map(parseCacheValue),
+      }
+    }
     return await acquireLockWithSeparateCalls(this, threadId, ttlMs, mutations, keys)
   }
 
