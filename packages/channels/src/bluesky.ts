@@ -437,9 +437,17 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
       const url = new URL(options.jetstream ?? defaultJetstream)
       for (const collection of collections) url.searchParams.append("wantedCollections", collection)
       url.searchParams.set("cursor", String(at))
-      for await (const data of socketMessages(url, signal)) {
+      const unread = (data: unknown) => {
         const event = readJetstreamCommit(data)
-        if (!event || event.time_us < at) continue
+        if (!event || event.time_us < at) return
+        if (event.time_us === at && (firstId !== undefined || seen !== undefined)) {
+          const id = `${event.did}/${event.commit.collection}/${event.commit.rkey}`
+          if (firstId === id || seen?.has(id)) return
+        }
+        return event
+      }
+      for await (const event of socketMessages(url, signal, unread)) {
+        if (event.time_us < at) continue
         const id = `${event.did}/${event.commit.collection}/${event.commit.rkey}`
         if (event.time_us > at) {
           at = event.time_us
@@ -467,10 +475,10 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
   }
 }
 
-async function* socketMessages(url: URL, signal: AbortSignal): AsyncGenerator<unknown> {
+async function* socketMessages(url: URL, signal: AbortSignal, unread: (data: unknown) => BlueskyJetstreamCommit | undefined): AsyncGenerator<BlueskyJetstreamCommit> {
   if (signal.aborted) return
   const socket = new WebSocket(url)
-  let queue: unknown[] = []
+  let queue: Array<BlueskyJetstreamCommit | undefined> = []
   let head = 0
   let ended = false
   let wake: (() => void) | undefined
@@ -480,7 +488,9 @@ async function* socketMessages(url: URL, signal: AbortSignal): AsyncGenerator<un
   }
   const onMessage = (event: MessageEvent) => {
     if (ended) return
-    queue.push(event.data)
+    const commit = unread(event.data)
+    if (!commit) return
+    queue.push(commit)
     if (queue.length - head >= queueLimit) {
       ended = true
       socket.close()
@@ -509,7 +519,7 @@ async function* socketMessages(url: URL, signal: AbortSignal): AsyncGenerator<un
           queue = queue.slice(head)
           head = 0
         }
-        yield data
+        if (data !== undefined) yield data
       }
       else if (ended) return
       else await new Promise<void>(resolve => wake = resolve)

@@ -556,7 +556,8 @@ describe("bluesky().firehose()", () => {
     await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(2))
     const second = FakeSocket.opened[1]!
     expect(new URL(second.url).searchParams.get("cursor")).toBe(String(startAt + 3))
-    second.emit(post(startAt + 3, "c"))
+    for (let i = 0; i < 4096; i++) second.emit(post(startAt + 3, "c"))
+    expect(second.closed).toBe(false)
     second.emit(post(startAt + 3, "d"))
     second.emit(post(startAt + 4, "e"))
 
