@@ -365,6 +365,25 @@ describe("Auth request instances", () => {
     expect(authForRequest(request("https://app.example/three"), undefined, definition)).toBe(first)
   })
 
+  it("keeps the options of a provider that finishes after its options leave the cache", async () => {
+    const resolver = vi.fn(() => ({ appName: "ViteHub", plugins: [admin()] }))
+    const definition = defineAuth(resolver, { cacheByInput: true })
+    let start = (): void => undefined
+    provider.betterAuth.mockImplementationOnce(() => ({
+      $context: new Promise<object>((resolve) => { start = () => resolve({}) }),
+      api: { getSession: returnHeaders(provider.getSession) },
+      handler: provider.handler,
+    }))
+    const first = authForRequest(request("https://app.example/one"), undefined, definition)
+    for (let index = 0; index < 16; index++) {
+      await authForRequest(request(`https://tenant${index}.example/`), undefined, definition).$context
+    }
+    start()
+    await first.$context
+    expect(authForRequest(request("https://app.example/two"), undefined, definition)).toBe(first)
+    expect(resolver).toHaveBeenCalledTimes(17)
+  })
+
   it("shares static providers across requests only after startup", async () => {
     const definition = defineAuth({ appName: "ViteHub" })
     const one = request("https://app.example/one")

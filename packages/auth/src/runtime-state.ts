@@ -8,7 +8,7 @@ export type AuthAccessIdentityResolver = (request: Request, event: AuthRequestIn
 
 interface AuthRequestProviders {
   options: Map<string, AuthRuntimeOptions & Record<string, unknown>>
-  ready: Map<string, ViteHubAuth>
+  ready: Map<string, { auth: ViteHubAuth, options?: AuthRuntimeOptions & Record<string, unknown> }>
   pending: WeakMap<object, Map<string, ViteHubAuth>>
 }
 

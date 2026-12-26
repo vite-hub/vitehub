@@ -93,7 +93,7 @@ function requestProviders(definition: AuthDefinition) {
  */
 export function requestProvider(
   definition: AuthDefinition,
-  resolved: { readonly providerKey: string | undefined, readonly providerOptions: AuthBetterAuthRuntimeOptions },
+  resolved: RequestAuthOptions | Pick<RequestAuthOptions, "providerKey" | "providerOptions">,
   request: Pick<Request, "url">,
 ): ViteHubAuth {
   const key = resolved.providerKey
@@ -103,7 +103,7 @@ export function requestProvider(
   if (cached) {
     ready.delete(key)
     ready.set(key, cached)
-    return cached
+    return cached.auth
   }
   let starting = pending.get(request)
   if (!starting) pending.set(request, starting = new Map())
@@ -112,11 +112,12 @@ export function requestProvider(
 
   const auth = createAuthenticationProvider<ViteHubAuth>(resolved.providerOptions)
   starting.set(key, auth)
+  const options = definition.cacheByInput && "options" in resolved ? resolved.options : undefined
   const owner = starting
   void Promise.resolve(auth.$context).then(() => {
     owner.delete(key)
     if (ready.has(key)) return
-    ready.set(key, auth)
+    ready.set(key, { auth, options })
     if (ready.size > maxRequestProviders) ready.delete(ready.keys().next().value!)
   }, () => {
     owner.delete(key)
@@ -166,8 +167,8 @@ export function resolveRequestAuthOptions(
   const resolve = () => resolveAuthOptions(definition, { request, event, env: () => env })
   const providerKey = authRequestInputKey({ env, event, request })
   if (providerKey === undefined) return resolve()
-  const { options } = requestProviders(definition)
-  const cached = options.get(providerKey) ?? resolve().options
+  const { options, ready } = requestProviders(definition)
+  const cached = ready.get(providerKey)?.options ?? options.get(providerKey) ?? resolve().options
   options.delete(providerKey)
   options.set(providerKey, cached)
   if (options.size > maxRequestProviders) options.delete(options.keys().next().value!)
