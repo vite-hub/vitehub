@@ -80,9 +80,38 @@ describe("run creation across processes", () => {
     }
     await expect(execute(next)).rejects.toThrow("Cannot write attempt")
     expect(await kv.get(checkpoint)).toEqual(previous)
+    const snapshot = async () => Promise.all((await kv.keys()).sort().map(async key => [key, await kv.get(key)]))
+    const before = await snapshot()
+    kv.set = (key, value, options) => {
+      if (key === checkpoint) throw new Error("Cannot publish checkpoint")
+      return set(key, value, options)
+    }
+    await expect(execute(next)).rejects.toThrow("Cannot publish checkpoint")
+    expect(await snapshot()).toEqual(before)
     kv.set = set
     await execute(next)
     expect(run).toHaveBeenCalledTimes(2)
+  })
+
+  it("retires a run that finishes in another process during checkpoint publication", async () => {
+    const kv = sharedKV(true)
+    const first = await otherProcessStore(kv)
+    const second = await otherProcessStore(kv)
+    const now = new Date()
+    const run = await first.createRun({
+      attemptCount: 0, createdAt: now, id: "srun_static_first", scheduleId: "report",
+      scheduledAt: now, status: "running", target: "report", updatedAt: now,
+    })
+    const set = kv.set
+    kv.set = async (key, value, options) => {
+      if (key.includes("newest-run")) {
+        await first.updateRun(run.id, { status: "completed", completedAt: now, updatedAt: now })
+      }
+      await set(key, value, options)
+    }
+    await second.createRun({ ...run, id: "srun_static_second", scheduledAt: new Date(now.getTime() + 1000) })
+    const key = (await kv.keys()).find(key => key.endsWith(run.id))!
+    expect(await kv.get(key)).toMatchObject({ expiresAt: expect.any(Number), status: "completed" })
   })
 
   it("uses the atomic write of the storage that the KV package offers", async () => {

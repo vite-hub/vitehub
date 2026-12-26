@@ -1,3 +1,4 @@
+import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import { parseDuration } from "@vite-hub/runtime"
 
 import type { Duration } from "@vite-hub/runtime"
@@ -389,10 +390,46 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
     await withExpiringRunWrites(run, expiresAt, {}, writes => writeMany(writes))
   }
 
-  async function withRetireRunWrites<T>(id: string, onWrites: (writes: KVWrite[]) => Promise<T>): Promise<T> {
+  async function publishRun(writes: KVWrite[], retirement: KVWrite[], checkpoint?: KVWrite) {
+    const entries = [...writes, ...retirement]
+    if (checkpoint) entries.push(checkpoint)
+    try {
+      await writeMany(entries)
+    }
+    catch (error) {
+      const restored = await Promise.allSettled(retirement.map(async ([key, value]) => {
+        if (value && typeof value === "object" && "expiresAt" in value) {
+          const { expiresAt: _expiresAt, ...original } = value
+          await store.set(key, original)
+        }
+        else {
+          await store.set(key, value)
+        }
+      }))
+      const failed = restored.find(result => result.status === "rejected")
+      if (failed) throw new AggregateError([error, failed.reason], "Could not restore the previous schedule run")
+      throw error
+    }
+  }
+
+  async function withRetireRunWrites<T extends { created: boolean } | void>(id: string, onWrites: (writes: KVWrite[]) => Promise<T>): Promise<T> {
     return await withKVKeyLock(runKey(id), async () => {
       const [stored, ids] = await readPair(["run", runKey(id)], ["attemptIds", runAttemptsKey(id)])
-      if (!stored || !isFinished(stored) || stored.expiresAt !== undefined) return await onWrites([])
+      if (!stored || stored.expiresAt !== undefined) return await onWrites([])
+      if (!isFinished(stored)) {
+        const result = await onWrites([])
+        if (result && !result.created) return result
+        try {
+          const latest = await get<StoredScheduleRunRecord>(runKey(id))
+          if (latest && isFinished(latest) && latest.expiresAt === undefined) {
+            await writeExpiringRun(latest, Date.now() + retentionMs)
+          }
+        }
+        catch (error) {
+          logFailure({ field: "schedule", fields: { op: "retire", id }, message: "Could not retire the previous schedule run", error }, () => console.error("[vitehub:schedule]", error))
+        }
+        return result
+      }
       return await withExpiringRunWrites(stored, Date.now() + retentionMs, { attemptIds: ids ?? [] }, onWrites)
     })
   }
@@ -511,9 +548,9 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
             }
           }
           try {
-            const entries = [...writes, ...extraWrites]
-            if (isNewest) entries.push([newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun])
-            await writeMany(entries)
+            await publishRun(writes, extraWrites, isNewest
+              ? [newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun]
+              : undefined)
           }
           catch (error) {
             await Promise.allSettled([store.delete(indexKey), store.delete(key), store.delete(attKey), store.delete(attemptsIdxKey)])
@@ -635,9 +672,9 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
             }
           }
           try {
-            const entries = [...writes, ...extraWrites]
-            if (isNewest) entries.push([newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun])
-            await writeMany(entries)
+            await publishRun(writes, extraWrites, isNewest
+              ? [newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun]
+              : undefined)
           }
           catch (error) {
             await Promise.allSettled([store.delete(indexKey), store.delete(key)])
