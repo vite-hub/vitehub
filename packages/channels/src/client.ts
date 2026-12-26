@@ -409,7 +409,7 @@ export function createChannel(
       const persistCursor = async (force = false): Promise<ChannelFirehoseOutcome | undefined> => {
         if (cursor === undefined || cursor === persistedCursor) return
         const now = Date.now()
-        if (!force && now - lastPersistedAt < cursorPersistInterval) return
+        if (!force && persistedCursor !== undefined && now - lastPersistedAt < cursorPersistInterval) return
         try {
           await cursors.set(firehoseKey, cursor)
         }
@@ -437,6 +437,7 @@ export function createChannel(
       while (!signal.aborted) {
         const connection = new AbortController()
         let batchTimer: ReturnType<typeof setTimeout> | undefined
+        let checkpointTimer: ReturnType<typeof setTimeout> | undefined
         let batchDue = false
         let nextResult: FirehoseReadResult | undefined
         let nextWake: ((result: FirehoseReadResult | undefined) => void) | undefined
@@ -510,6 +511,24 @@ export function createChannel(
         try {
           startRead()
           while (!signal.aborted) {
+            // Wake the pending read without flushing a partial batch or racing store writes.
+            if (cursor !== persistedCursor && checkpointTimer === undefined && !batchDue) {
+              const deadline = lastPersistedAt + cursorPersistInterval
+              const remaining = deadline - Date.now()
+              if (remaining <= 0) {
+                const failed = await persistCursor(true)
+                if (failed) return failed
+                continue
+              }
+              if (nextResult === undefined) {
+                checkpointTimer = setTimeout(() => {
+                  checkpointTimer = undefined
+                  const wake = nextWake
+                  nextWake = undefined
+                  wake?.(undefined)
+                }, remaining)
+              }
+            }
             let result: FirehoseReadResult | undefined
             if (!batchDue) {
               if (nextResult !== undefined) {
@@ -524,6 +543,7 @@ export function createChannel(
             }
             if (signal.aborted) break
             if (result === undefined) {
+              if (!batchDue) continue
               batchDue = false
               const failed = await flush()
               if (failed) return failed
@@ -539,9 +559,8 @@ export function createChannel(
             const item = step.value
             if (!("event" in item)) {
               if (batch.length > 0 || item.cursor === cursor) continue
-              const initial = persistedCursor === undefined
               cursor = item.cursor
-              const failed = await persistCursor(initial)
+              const failed = await persistCursor()
               if (failed) return failed
               continue
             }
@@ -567,6 +586,7 @@ export function createChannel(
         }
         finally {
           clearBatchTimer()
+          clearTimeout(checkpointTimer)
           nextWake = undefined
           signal.removeEventListener("abort", close)
           connection.abort()

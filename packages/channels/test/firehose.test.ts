@@ -314,6 +314,37 @@ describe("firehose()", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it("keeps the first event cursor immediately and checkpoints the next during silence", async () => {
+    useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const store = cursorStore()
+    const setSpy = vi.spyOn(store.cursors!, "set")
+    const adapter = {
+      kind: "ticker",
+      async* firehose({ signal }: ChannelFirehoseConnectOptions): AsyncIterable<ChannelFirehoseItem<Tick>> {
+        yield { cursor: "1", event: { n: 1 } }
+        yield { cursor: "2", event: { n: 2 } }
+        await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }))
+      },
+    }
+    const controller = new AbortController()
+    const done = createChannel("ticks", defineChannel({ adapter }), { store }).firehose({
+      collections: ["ticks"],
+      batchSize: 1,
+      signal: controller.signal,
+      onEvents: () => {},
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["1"])
+    await vi.advanceTimersByTimeAsync(29_999)
+    expect(setSpy).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["1", "2"])
+    controller.abort()
+    expect((await done)[0]).toBeUndefined()
+    expect(setSpy).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it("coalesces rapid replay cursor writes and flushes periodically and on abort", async () => {
     useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
     const store = cursorStore(new Map([['channel-firehose:["ticks"]', "0"]]))
@@ -376,7 +407,7 @@ describe("firehose()", () => {
       signal: steadyController.signal,
       onEvents: () => { steadyBatches++ },
     })
-    await vi.waitFor(() => expect(pushEvent).toBeTypeOf("function"))
+    await vi.advanceTimersByTimeAsync(100)
 
     for (let sec = 1; sec <= 60; sec++) {
       pushEvent(500 + sec)
@@ -384,13 +415,13 @@ describe("firehose()", () => {
     }
     expect(steadyBatches).toBe(60)
     expect(setSpy).toHaveBeenCalledTimes(2)
-    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["530", "560"])
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["529", "559"])
 
     steadyController.abort()
     const [steadyError, steadyResult] = await steadyDone
     expect(steadyError).toBeUndefined()
     expect(steadyResult).toEqual({ channel: "ticks", cursor: "560" })
-    expect(setSpy).toHaveBeenCalledTimes(2)
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["529", "559", "560"])
   })
 
   it("flushes unpersisted cursor on connection drop, handler failure, and store errors on abort", async () => {
