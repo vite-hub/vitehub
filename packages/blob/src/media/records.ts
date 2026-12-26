@@ -337,6 +337,12 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
 
   async function saveAnalysis(record: MediaRecord, mode: "create" | "color" | MediaRecord): Promise<MediaRecord | null> {
     const path = recordPath(record.pathname)
+    async function indexSavedRecord() {
+      if (mode === "color") return record
+      if (record.hash) await hashIndex.add(record.hash, record.pathname)
+      if (mode !== "create" && mode.hash && mode.hash !== record.hash) await hashIndex.remove(mode.hash, record.pathname)
+      return record
+    }
     try {
       let condition: BlobDriverPutCondition
       if (mode === "create" && driver.putIf && driver.capabilities?.createOnly !== false) {
@@ -355,8 +361,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
           return latest.etag === record.etag && latest.hash === record.hash ? latest : withEditorialFields(record, latest)
         }
         if (!driver.putIf || !head?.etag) {
-          if (mode !== "color") await writeRecord(record)
-          return record
+          if (mode === "color") return record
+          await writeRecord(record)
+          return await indexSavedRecord()
         }
         condition = { type: "replace", etag: head.etag }
       }
@@ -366,7 +373,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
           return latest.etag === record.etag && latest.hash === record.hash ? latest : withEditorialFields(record, latest)
         }
         await writeRecord(record)
-        return record
+        return await indexSavedRecord()
       }
       const { url: _url, ...stored } = record
       const saved = await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, condition)
@@ -378,10 +385,11 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         if (winner && winner.etag === record.etag && winner.hash === record.hash) return { ...winner, color: winner.color ?? record.color }
         if (mode === "color") return null
         if (winner) return withEditorialFields(record, winner)
-        if (existing?.etag) {
-          await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, { type: "replace", etag: existing.etag })
-        }
+        if (!existing?.etag) return record
+        const repaired = await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, { type: "replace", etag: existing.etag })
+        if (!repaired) return record
       }
+      return await indexSavedRecord()
     }
     catch (error) {
       logFailure({ field: "blob", fields: { op: "media-record-write", store, driver: driver.name }, message: "Blob media record write failed", error }, () => console.error("[vitehub/blob] Media record write failed", error))
@@ -544,7 +552,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (crop.replacement) await removeReplacement(crop.replacement, pathname)
     }
     await driver.delete([recordPath(pathname)])
-    if (record?.hash) await hashIndex.remove(record.hash, pathname, true)
+    if (record?.hash) await hashIndex.remove(record.hash, pathname)
   }
 
   async function moveMedia(from: string, to: string, overwrite: boolean): Promise<MediaRecord> {
@@ -579,7 +587,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     await context.clearDerived(moved.pathname)
     await writeRecord(next)
     if (next.hash) await hashIndex.move(next.hash, from, next.pathname)
-    if (destination?.hash && destination.hash !== next.hash) await hashIndex.remove(destination.hash, to, false)
+    if (destination?.hash && destination.hash !== next.hash) await hashIndex.remove(destination.hash, to)
     for (const crop of Object.values(destination?.crops ?? {})) {
       if (crop.replacement) await removeReplacement(crop.replacement)
     }
@@ -656,7 +664,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     await writeRecord(record)
     await hashIndex.add(analysis.hash, record.pathname, Boolean(dedupe))
     for (const replacement of appliedCrops?.removed ?? []) await removeReplacement(replacement)
-    if (previous?.hash && previous.hash !== analysis.hash) await hashIndex.remove(previous.hash, record.pathname, false)
+    if (previous?.hash && previous.hash !== analysis.hash) await hashIndex.remove(previous.hash, record.pathname)
     await prepareScreens(record)
     return record
   }

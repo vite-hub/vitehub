@@ -110,12 +110,8 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
     async candidates(hash: string, options?: BlobDriverReadOptions): Promise<string[] | undefined> {
       return hashEntryPathnames(await readJson(hashPath(hash), options))
     },
-    async add(hash: string, pathname: string, replace = false): Promise<void> {
+    async add(hash: string, pathname: string, refreshLegacy = false): Promise<void> {
       await withHashLock(hash, async () => {
-        if (replace) {
-          await writeJson(hashPath(hash), { pathname, pathnames: [pathname] })
-          return
-        }
         const entry = await readJson(hashPath(hash))
         const target = canonical(pathname)
         if (hasPathnamesList(entry)) {
@@ -129,7 +125,10 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
           await writeJson(hashPath(hash), { pathname: primary, pathnames })
           return
         }
-        if (isRecord(entry) && isString(entry.pathname)) return
+        if (isRecord(entry) && isString(entry.pathname)) {
+          if (refreshLegacy) await writeJson(hashPath(hash), { pathname })
+          return
+        }
         await writeJson(hashPath(hash), { pathname, pathnames: [pathname] })
       })
     },
@@ -147,7 +146,7 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
         await writeJson(hashPath(hash), { pathname: to, pathnames: [to, ...remaining] })
       })
     },
-    async remove(hash: string, pathname: string, repairLegacy: boolean): Promise<void> {
+    async remove(hash: string, pathname: string): Promise<void> {
       await withHashLock(hash, async () => {
         const entry = await readJson(hashPath(hash))
         if (!isRecord(entry)) return
@@ -167,8 +166,7 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
           return
         }
         if (isString(entry.pathname) && canonical(entry.pathname) === target) {
-          if (repairLegacy) await repair(hash, pathname)
-          else await driver.delete([hashPath(hash)])
+          await repair(hash, pathname)
         }
       })
     },

@@ -242,17 +242,30 @@ describe("media records on the fs driver", () => {
     expect(pages()).toBe(0)
   })
 
-  it.each(["move", "add"])("keeps legacy duplicates discoverable after %s and removal", async (operation) => {
+  it("indexes a plain upload when media analysis saves its record", async () => {
+    ok(await storage.media.put("a.txt", "same"))
+    ok(await storage.put("b.txt", "same"))
+    ok(await storage.media.get("b.txt"))
+    ok(await storage.media.remove("a.txt"))
+    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
+  })
+
+  it.each(["move", "add", "overwrite", "replace"])("keeps legacy duplicates discoverable after %s and removal", async (operation) => {
     const original = ok(await storage.media.put("a.txt", "same"))
     ok(await storage.media.put("b.txt", "same"))
     await driver.put(`_vitehub/media/hashes/${original.hash}.json`, JSON.stringify({ pathname: "a.txt" }), { contentType: "application/json" })
 
     if (operation === "move") ok(await storage.media.move("a.txt", "c.txt"))
+    else if (operation === "overwrite") {
+      ok(await storage.media.put("other.txt", "other"))
+      ok(await storage.media.move("other.txt", "a.txt", { overwrite: true }))
+    }
+    else if (operation === "replace") ok(await storage.media.put("a.txt", "other"))
     else {
       ok(await storage.media.put("c.txt", "same"))
       ok(await storage.media.remove("a.txt"))
     }
-    ok(await storage.media.remove("c.txt"))
+    if (operation === "move" || operation === "add") ok(await storage.media.remove("c.txt"))
 
     expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
   })
