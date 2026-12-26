@@ -35,7 +35,6 @@ export function mcpDiscoveryFetch(send: Send = fetch) {
     }
     const response = await send(url, { ...init, headers, body: JSON.stringify({ ...message, method, params }) })
     const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
-    // SDK 1.x rejects HTTP errors before it can dispatch a JSON-RPC method error.
     if (!discover && response.status === 404 && mediaType === "application/json") {
       const reply: unknown = await response.clone().json().catch(() => undefined)
       if (isRecord(reply) && reply.jsonrpc === "2.0" && message.id != null && reply.id === message.id && !("result" in reply)
