@@ -491,9 +491,10 @@ export function streamAgentOutputToChatReplies(
   return { completion }
 }
 
-async function postChatStreamPostable(thread: Thread, response: ChatTextStream): Promise<unknown> {
+async function postChatStreamPostable(thread: Thread, response: ChatTextStream, abortSignal?: AbortSignal): Promise<unknown> {
   if (!thread.adapter.stream) return await thread.post(response)
   const { StreamingPlan } = await loadChatSdk()
+  abortSignal?.throwIfAborted()
   return await thread.post(new StreamingPlan(response, { updateIntervalMs: chatNativeStreamUpdateIntervalMs }))
 }
 
@@ -568,6 +569,7 @@ async function renderDiscordPostable(adapter: Adapter, postable: AdapterPostable
 export async function postDiscordSplitContent(thread: Thread, postable: AdapterPostableMessage, abortSignal?: AbortSignal): Promise<boolean> {
   if (discordLongContentMode(thread.adapter) !== "split") return false
   const rendered = await renderDiscordPostable(thread.adapter, postable)
+  abortSignal?.throwIfAborted()
   if (!rendered || rendered.length <= discordMaxContentLength) return false
   const sentMessages: unknown[] = []
   for (const part of discordContentParts(rendered)) {
@@ -584,6 +586,7 @@ export async function postDiscordSplitContent(thread: Thread, postable: AdapterP
 async function finishDiscordSplitStream(thread: Thread, sent: unknown, markdown: string, abortSignal?: AbortSignal): Promise<void> {
   if (!markdown || discordLongContentMode(thread.adapter) !== "split") return
   const rendered = await renderDiscordPostable(thread.adapter, { markdown })
+  if (abortSignal?.aborted) return removeAbortedChatDelivery(sent, abortSignal)
   if (!rendered || rendered.length <= discordMaxContentLength) return
   const [first, ...rest] = discordContentParts(rendered)
   const sentMessages = sent ? [sent] : []
@@ -659,7 +662,7 @@ export async function postChatStream(
   abortSignal?.throwIfAborted()
   let sent: unknown
   if (fallback === undefined) {
-    sent = await postChatStreamPostable(thread, response)
+    sent = await postChatStreamPostable(thread, response, abortSignal)
     await removeAbortedChatDelivery(sent, abortSignal)
     await finishDiscordSplitStream(thread, sent, response.getText() || sentMessageText(sent), abortSignal)
     await removeAbortedChatDelivery(sent, abortSignal)
@@ -734,7 +737,7 @@ export async function postChatStream(
     })
     chatThread._fallbackStreamingPlaceholderText = fallback
     try {
-      sent = await postChatStreamPostable(thread, nativeResponse)
+      sent = await postChatStreamPostable(thread, nativeResponse, abortSignal)
       await removeAbortedChatDelivery(sent, abortSignal)
       await finishDiscordSplitStream(thread, sent, response.getText() || sentMessageText(sent), abortSignal)
       await removeAbortedChatDelivery(sent, abortSignal)
@@ -780,7 +783,7 @@ export async function postChatStream(
   })
   chatThread._fallbackStreamingPlaceholderText = fallback
   try {
-    sent = await postChatStreamPostable(thread, response)
+    sent = await postChatStreamPostable(thread, response, abortSignal)
     await removeAbortedChatDelivery(sent, abortSignal)
     await finishDiscordSplitStream(thread, sent, response.getText() || sentMessageText(sent), abortSignal)
     await removeAbortedChatDelivery(sent, abortSignal)
@@ -875,7 +878,9 @@ export async function postChatMessage(thread: Thread, message: AgentChatMessage,
         yield chunk
       }
     })()
-    const sent = await thread.post(thread.adapter.stream ? new (await loadChatSdk()).StreamingPlan(stream) : stream)
+    const postable = thread.adapter.stream ? new (await loadChatSdk()).StreamingPlan(stream) : stream
+    abortSignal?.throwIfAborted()
+    const sent = await thread.post(postable)
     await removeAbortedChatDelivery(sent, abortSignal)
     await finishDiscordSplitStream(thread, sent, markdown || sentMessageText(sent), abortSignal)
     await removeAbortedChatDelivery(sent, abortSignal)
