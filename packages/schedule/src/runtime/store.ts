@@ -501,7 +501,6 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         const storedAttempt = serializeScheduleRunAttempt(attempt)
         const writes: KVWrite[] = [[indexKey, { id: run.id }]]
         if (!store.setIfAbsent) writes.push([key, storedRun])
-        if (isNewest) writes.push([newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun])
         writes.push([attKey, storedAttempt], [attemptsIdxKey, [attempt.id]])
         const commit = async (extraWrites: KVWrite[]): ReturnType<ScheduleRunStoreBatch["startRun"]> => {
           if (store.setIfAbsent) {
@@ -512,7 +511,9 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
             }
           }
           try {
-            await writeMany(extraWrites.length ? [...writes, ...extraWrites] : writes)
+            const entries = [...writes, ...extraWrites]
+            if (isNewest) entries.push([newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun])
+            await writeMany(entries)
           }
           catch (error) {
             await Promise.allSettled([store.delete(indexKey), store.delete(key), store.delete(attKey), store.delete(attemptsIdxKey)])
@@ -627,7 +628,6 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         const stored = { ...serializeScheduleRun(run), ...(oneShot ? { oneShot } : {}), ...(expiresAt === undefined ? {} : { expiresAt }) }
         const writes: KVWrite[] = [[indexKey, { id: run.id }, ttl]]
         if (!store.setIfAbsent) writes.push([key, stored, ttl])
-        if (isNewest) writes.push([newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun])
         const commit = async (extraWrites: KVWrite[]) => {
           if (store.setIfAbsent) {
             if (!await store.setIfAbsent(key, stored, ttl)) {
@@ -635,7 +635,9 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
             }
           }
           try {
-            await writeMany(extraWrites.length ? [...writes, ...extraWrites] : writes)
+            const entries = [...writes, ...extraWrites]
+            if (isNewest) entries.push([newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun])
+            await writeMany(entries)
           }
           catch (error) {
             await Promise.allSettled([store.delete(indexKey), store.delete(key)])

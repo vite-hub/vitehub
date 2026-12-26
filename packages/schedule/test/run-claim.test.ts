@@ -49,7 +49,7 @@ describe("run creation across processes", () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
-  it("allows a retry when reading the previous run's attempts fails", async () => {
+  it("keeps the previous checkpoint and allows a retry after a failed read or write", async () => {
     const kv = sharedKV(true)
     const runStore = await otherProcessStore(kv)
     const { executeSchedule } = await import("../src/runtime/execute.ts")
@@ -71,6 +71,16 @@ describe("run creation across processes", () => {
     }
     await expect(execute(next)).rejects.toThrow("Cannot read attempts")
     kv.get = get
+    const checkpoint = (await kv.keys()).find(key => key.includes("newest-run"))!
+    const previous = await kv.get(checkpoint)
+    const set = kv.set
+    kv.set = (key, value, options) => {
+      if (key.includes("schedule-run-attempts")) throw new Error("Cannot write attempt")
+      return set(key, value, options)
+    }
+    await expect(execute(next)).rejects.toThrow("Cannot write attempt")
+    expect(await kv.get(checkpoint)).toEqual(previous)
+    kv.set = set
     await execute(next)
     expect(run).toHaveBeenCalledTimes(2)
   })
