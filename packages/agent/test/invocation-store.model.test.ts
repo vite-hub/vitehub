@@ -475,6 +475,28 @@ describe("Agent Invocation stores against one model", () => {
     rmSync(dataDir, { force: true, recursive: true })
   })
 
+  it.each(harnesses.map(harness => [harness.name, harness] as const))("%s filters the exact conversation before paging", async (_name, harness) => {
+    const store = await harness.fresh()
+    const conversation = { origin: "helpdesk", threadId: " room:%_雪' " }
+    const options = { agentName: "support", conversation, limit: 1 }
+    for (const [id, fields] of [
+      ["first", conversation],
+      ["other-origin", { ...conversation, origin: "Helpdesk" }],
+      ["other-thread", { ...conversation, threadId: conversation.threadId.trim() }],
+      ["second", conversation],
+      ["other-agent", { ...conversation, agentName: "other" }],
+      ["missing", {}],
+    ] as const) {
+      await store.create({ agentName: "support", ...fields, createdAt: at(0), id, observations: [], status: "completed", traceId: id, updatedAt: at(0) })
+    }
+    const first = await store.list(options)
+    expect(first.invocations.map(row => row.id)).toEqual(["second"])
+    expect(first.cursor).toBeDefined()
+    const second = await store.list({ ...options, cursor: first.cursor })
+    expect(second.invocations.map(row => row.id)).toEqual(["first"])
+    expect(second.cursor).toBeUndefined()
+  })
+
   it.each(harnesses.map(harness => [harness.name, harness] as const))("%s refuses an expected claim rotation that does not list the holder", async (_name, harness) => {
     const store = await harness.fresh()
     await store.create({ createdAt: at(0), id: "a", observations: [], status: "pending", traceId: "a", updatedAt: at(0) })

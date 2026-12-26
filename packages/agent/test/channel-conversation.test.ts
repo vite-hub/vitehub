@@ -615,6 +615,24 @@ describe("Channel conversation operations", () => {
     expect(lines(read.messages)).toEqual(["user: first question", "assistant: reply 1", "user: second question", "assistant: reply 2"])
   })
 
+  it("checks each journal page even when a custom store ignores the conversation filter", async () => {
+    const chat = await fixture({ cache: false, content: true, transcripts: false, window: 0 })
+    await chat.say(1, "question")
+    const store = chat.invocationStore
+    const timestamp = new Date().toISOString()
+    await store.create({
+      id: "other", agentName: "support", origin: "telegram", threadId: "telegram:other",
+      status: "completed", traceId: "other", createdAt: timestamp, updatedAt: timestamp, observations: [],
+    })
+    const list = store.list.bind(store)
+    const calls = vi.spyOn(store, "list").mockImplementation(options => list({ agentName: options?.agentName, cursor: options?.cursor, limit: 1 }))
+    const get = vi.spyOn(store, "get")
+    expect(lines((await conversation()).messages)).toEqual(["user: question", "assistant: reply 1"])
+    expect(calls).toHaveBeenCalledWith(expect.objectContaining({ conversation: { origin: "telegram", threadId: "telegram:456" } }))
+    expect(calls.mock.calls.length).toBeGreaterThan(1)
+    expect(get.mock.calls.map(([id]) => id)).not.toContain("other")
+  })
+
   it("keeps an answer that only an Invocation remembers", async () => {
     const chat = await fixture({ cache: false, content: true, transcripts: false, window: 0 })
     await chat.say(1, "question")
