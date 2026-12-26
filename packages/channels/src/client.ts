@@ -404,6 +404,7 @@ export function createChannel(
         return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
       }
 
+      const startedAt = Date.now()
       let backoff = reconnectMin
       while (!signal.aborted) {
         const connection = new AbortController()
@@ -453,7 +454,7 @@ export function createChannel(
         }
         const read = async () => {
           try {
-            iterator ??= firehose.call(adapter, { collections, ...(cursor === undefined ? {} : { cursor }), signal: connection.signal })[Symbol.asyncIterator]()
+            iterator ??= firehose.call(adapter, { collections, startedAt, ...(cursor === undefined ? {} : { cursor }), signal: connection.signal })[Symbol.asyncIterator]()
             return { step: await iterator.next() }
           }
           catch (error) {

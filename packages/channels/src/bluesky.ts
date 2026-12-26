@@ -407,8 +407,8 @@ export function bluesky(options: BlueskyAdapterOptions): BlueskyChannelAdapter {
       return { events: events.reverse(), cursor: scanCursor(recheck ? "bluesky-recheck" : "bluesky", page) }
     },
 
-    async* firehose({ collections, cursor, signal }: ChannelFirehoseConnectOptions): AsyncGenerator<ChannelFirehoseItem<BlueskyJetstreamCommit>> {
-      const floor = (Date.now() - maxReplayMs) * 1000
+    async* firehose({ collections, cursor, signal, startedAt = Date.now() }: ChannelFirehoseConnectOptions): AsyncGenerator<ChannelFirehoseItem<BlueskyJetstreamCommit>> {
+      const floor = (startedAt - maxReplayMs) * 1000
       const [time = "", ...handled] = cursor?.split(" ") ?? []
       let at = cursor === undefined ? Date.now() * 1000 : Number(time)
       let firstId: string | undefined

@@ -520,11 +520,12 @@ describe("bluesky().firehose()", () => {
       { cursor: `${at} did:plc:alice/app.bsky.feed.post/same did:plc:alice/app.bsky.feed.post/second`, event: post(at, "second") },
     ])
 
-    useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
     FakeSocket.opened = []
     vi.stubGlobal("WebSocket", FakeSocket)
     const adapter = bluesky({ connection: "bluesky", jetstream: "wss://jetstream.test/subscribe" })
     const store = cursorStore()
+    store.values.set('channel-firehose:["posts"]', "1")
     const controller = new AbortController()
     const rkeys: string[] = []
     const done = createChannel("posts", defineChannel({ adapter }), { store }).firehose({
