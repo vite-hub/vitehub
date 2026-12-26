@@ -8,7 +8,6 @@ import { shutdownState } from "@vite-hub/runtime/internal/shutdown"
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 
 import { createLocalSqliteClient } from "../src/runtime/local-client.ts"
-import { withSqliteWriteQueue } from "../src/runtime/sqlite-write-queue.ts"
 
 const roots: string[] = []
 const closers: Array<() => void> = []
@@ -55,45 +54,31 @@ describe("local SQLite journal mode", () => {
     expect(await pragma(plain, "journal_mode")).toBe("wal")
   })
 
-  it("runs every write on a connection with synchronous = NORMAL, also when reads opened more connections", async () => {
+  it("keeps full synchronization when reads open more connections", async () => {
     const client = open({ url: `file:${await tempFile()}` })
     await client.execute("create table visits (id integer primary key)")
     await Promise.all(Array.from({ length: 8 }, () => client.execute("select count(*) from visits")))
 
     const transaction = await client.transaction("write")
-    expect(await pragma(transaction, "synchronous")).toBe(1)
+    expect(await pragma(transaction, "synchronous")).toBe(2)
     await transaction.rollback()
   })
 
-  it("keeps NORMAL when a read overlaps the writer checkout", async () => {
+  it("lets a reader keep its snapshot while another client commits a fully synced write", async () => {
     const url = `file:${await tempFile()}`
-    const sqlite = createClient({ url })
-    closers.push(() => sqlite.close())
-    await sqlite.execute("PRAGMA journal_mode = WAL")
-    const client = withSqliteWriteQueue(sqlite, url, () => sqlite.execute("PRAGMA synchronous = NORMAL"))
-    const [transaction] = await Promise.all([
-      client.transaction("write"),
-      Promise.resolve().then(() => client.execute("select 1")),
-    ])
+    const writer = open({ url, timeout: 100 })
+    await writer.execute("create table visits (id integer primary key)")
+    const reader = await open({ url }).transaction("read")
+    const count = "select count(*) from visits"
     try {
-      expect(await pragma(transaction, "synchronous")).toBe(1)
-      expect((await client.execute("select 1")).rows[0]![0]).toBe(1)
+      expect((await reader.execute(count)).rows[0]![0]).toBe(0)
+      await writer.execute("insert into visits default values")
+      expect((await reader.execute(count)).rows[0]![0]).toBe(0)
     }
     finally {
-      await transaction.rollback()
+      await reader.rollback()
     }
-  })
-
-  it("restores full flushes for writes after leaving WAL mode", async () => {
-    const client = open({ url: `file:${await tempFile()}` })
-    expect(await pragma(client, "journal_mode = DELETE")).toBe("delete")
-    const transaction = await client.transaction("write")
-    try {
-      expect(await pragma(transaction, "synchronous")).toBe(2)
-    }
-    finally {
-      await transaction.rollback()
-    }
+    expect((await writer.execute(count)).rows[0]![0]).toBe(1)
   })
 
   it("keeps the journal mode and the full flush of a file that cannot switch to WAL", async () => {

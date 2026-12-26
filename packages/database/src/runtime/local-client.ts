@@ -54,10 +54,8 @@ async function checkpointOnShutdown(client: Client): Promise<void> {
  * after each committed write. It logs that once, and Database inspection shows it. A `file:` client waits up to
  * `localSqliteBusyTimeoutMs` for the lock of another process, unless `config.timeout` sets another wait. Writes and
  * transactions on a `file:` database of this process take turns in a queue for the file. A `file:` database switches to
- * WAL mode when it opens, and each write sets `synchronous = NORMAL` on the connection it runs on, because libSQL opens
- * several connections and that setting is per connection. A commit then waits for no disk flush: a process crash loses
- * nothing, and a power loss can lose the last commits but cannot corrupt the file. When the file cannot switch to WAL,
- * it keeps its journal mode and its full flush. A server that stops cleanly empties the `-wal` file before it exits.
+ * WAL mode when it opens and keeps libSQL's default full synchronization. A reader can continue during a write.
+ * A server that stops cleanly checkpoints the log before it exits.
  */
 export function createLocalSqliteClient(config: Config): Client {
   const protocol = libsqlProtocol(config.url)
@@ -76,12 +74,8 @@ export function createLocalSqliteClient(config: Config): Client {
     const sqlite = createClient({ ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs })
     const file = resolveLocalSqlitePath(config.url)
     const wal = !config.syncUrl && file !== ":memory:" && await useWriteAheadLog(sqlite, file)
-    if (!wal) return withSqliteWriteQueue(sqlite, config.url)
-    await checkpointOnShutdown(sqlite)
-    return withSqliteWriteQueue(sqlite, config.url, async () => {
-      const { rows } = await sqlite.execute("PRAGMA journal_mode")
-      await sqlite.execute(rows[0]?.[0] === "wal" ? "PRAGMA synchronous = NORMAL" : "PRAGMA synchronous = FULL")
-    })
+    if (wal) await checkpointOnShutdown(sqlite)
+    return withSqliteWriteQueue(sqlite, config.url)
   })
   return client
 }

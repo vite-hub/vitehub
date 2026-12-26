@@ -186,47 +186,12 @@ function fileQueueKey(url: string): string | undefined {
 }
 
 /** Queues local SQLite writes and transactions by file. An open transaction keeps its turn until the driver ends it. */
-export function withSqliteWriteQueue(client: Client, url: string, beforeWrite?: () => Promise<unknown>): Client {
+export function withSqliteWriteQueue(client: Client, url: string): Client {
   const key = fileQueueKey(url)
   const queue = (key === undefined ? undefined : queues.get(key)) ?? { file: key ?? url, locked: false, waiters: new Set<() => void>() }
   if (key !== undefined) queues.set(key, queue)
   const transactions = new Set<Transaction>()
   let generation = 0
-
-  const readsInFlight = new Set<Promise<unknown>>()
-  let preparing: Promise<void> | undefined
-
-  async function read<T>(run: () => Promise<T>): Promise<T> {
-    if (!beforeWrite) return run()
-    while (preparing) await preparing
-    const result = run()
-    readsInFlight.add(result)
-    try {
-      return await result
-    }
-    finally {
-      readsInFlight.delete(result)
-    }
-  }
-
-  async function startWrite<T>(run: () => Promise<T>): Promise<T> {
-    if (!beforeWrite) return run()
-    let ready!: () => void
-    preparing = new Promise<void>((resolve) => { ready = resolve })
-    try {
-      if (readsInFlight.size) await Promise.allSettled(readsInFlight)
-      await beforeWrite()
-      return run()
-    }
-    finally {
-      preparing = undefined
-      ready()
-    }
-  }
-
-  function inWriteQueue<T>(run: () => Promise<T>): Promise<T> {
-    return inQueue(queue, () => startWrite(run))
-  }
 
   function closeTransactions() {
     generation++
@@ -236,7 +201,7 @@ export function withSqliteWriteQueue(client: Client, url: string, beforeWrite?: 
   return {
     batch: (statements: Array<InStatement | [string, InArgs?]>, mode?: TransactionMode) => {
       const reads = mode !== "write" && statements.every(statement => isSqliteRead(Array.isArray(statement) ? statement[0] : statementSql(statement)))
-      return reads ? read(() => client.batch(statements, mode)) : inWriteQueue(() => client.batch(statements, mode))
+      return reads ? client.batch(statements, mode) : inQueue(queue, () => client.batch(statements, mode))
     },
     close() {
       try {
@@ -251,10 +216,10 @@ export function withSqliteWriteQueue(client: Client, url: string, beforeWrite?: 
     },
     execute: (statement: InStatement | string, args?: InArgs) => {
       const run = () => typeof statement === "string" ? client.execute(statement, args) : client.execute(statement)
-      return isSqliteRead(statementSql(statement)) ? read(run) : inWriteQueue(run)
+      return isSqliteRead(statementSql(statement)) ? run() : inQueue(queue, run)
     },
-    executeMultiple: (sql: string) => inWriteQueue(() => client.executeMultiple(sql)),
-    migrate: (statements: InStatement[]) => inWriteQueue(() => client.migrate(statements)),
+    executeMultiple: (sql: string) => inQueue(queue, () => client.executeMultiple(sql)),
+    migrate: (statements: InStatement[]) => inQueue(queue, () => client.migrate(statements)),
     get protocol() {
       return client.protocol
     },
@@ -268,7 +233,7 @@ export function withSqliteWriteQueue(client: Client, url: string, beforeWrite?: 
       const started = generation
       let transaction: Transaction
       try {
-        transaction = await startWrite(() => client.transaction(mode))
+        transaction = await client.transaction(mode)
       }
       catch (error) {
         lease.release()
