@@ -275,6 +275,8 @@ export interface CommentsStore {
   /** Newest first: by `updatedAt`, then `id`. `before` continues after the last thread of an earlier page. */
   list: (query: StoreListQuery) => Promise<CommentThread[]>
   getById: (id: string) => Promise<CommentThread | null>
+  /** The threads with these ids, in no particular order. Missing ids are omitted. */
+  getByIds: (ids: readonly string[]) => Promise<CommentThread[]>
   getByNumber: (scope: string, n: number) => Promise<CommentThread | null>
   /** The thread that a `createThread` with this `requestId` stored in the scope. */
   getByRequestId: (scope: string, requestId: string) => Promise<CommentThread | null>
@@ -393,6 +395,16 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
 
   async function find(id: string): Promise<CommentThread | null> {
     return (await read(eq(threads.id, id), 1))[0] ?? null
+  }
+
+  async function findMany(ids: readonly string[]): Promise<CommentThread[]> {
+    const unique = [...new Set(ids)]
+    if (!unique.length) return []
+    const found: CommentThread[] = []
+    for (const part of chunks(unique)) {
+      found.push(...await read(inArray(threads.id, part), part.length))
+    }
+    return found
   }
 
   async function one(id: string): Promise<CommentThread> {
@@ -568,6 +580,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       return read(where.length ? and(...where) : undefined, limit)
     },
     getById: find,
+    getByIds: findMany,
     async getByNumber(scope, n) {
       return (await read(and(eq(threads.scope, scope), eq(threads.n, n)), 1))[0] ?? null
     },
@@ -583,9 +596,9 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
         .where(and(containsQuotedString(messages.attachments, key), cursor === undefined ? undefined : gt(messages.id, cursor)))
         .orderBy(asc(messages.id)).limit(candidateLimit)
       const ids = [...new Set(rows.filter(row => parseJson<string[]>(row.attachments, stringArraySchema, []).includes(key)).map(row => row.threadId))]
-      const found = await Promise.all(ids.map(id => find(id)))
+      const byId = new Map((await findMany(ids)).map(thread => [thread.id, thread]))
       return {
-        threads: found.filter(thread => thread !== null),
+        threads: ids.map(id => byId.get(id)).filter(thread => thread !== undefined),
         ...(rows.length === candidateLimit ? { cursor: rows.at(-1)!.id } : {}),
       }
     },
