@@ -277,7 +277,7 @@ async function runBounded<T>(items: readonly T[], concurrency: number, worker: (
 
 interface OpenRead { repository: string; owner: string; name: string; open: Map<number, OpenPullRequest>; cursors: Set<string>; after: string | null; failure?: { error: unknown } }
 
-const installationNotFound = (error: unknown) => error instanceof Error && forgeErrorStatus(error.cause) === 404
+const installationNotFound = (error: unknown) => isRuntimeRecord(error) && forgeErrorStatus(error.cause) === 404
 
 async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: string) => ReadGraphql, issues: boolean, signal?: AbortSignal): Promise<void> {
   let pending = reads
