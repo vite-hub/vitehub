@@ -132,6 +132,7 @@ describe("MCP 2026-07-28 requests", () => {
     expect(first.body.result?.tools).toHaveLength(100)
     const cursor = first.body.result?.nextCursor
     expect(cursor).toBeTypeOf("string")
+    expect((await post(server({ tools: {} }), "tools/list", { cursor })).body.error?.code).toBe(-32602)
     const last = await post(handler, "tools/list", { cursor })
     expect(last.body.result?.tools).toHaveLength(1)
     expect(last.body.result?.nextCursor).toBeUndefined()

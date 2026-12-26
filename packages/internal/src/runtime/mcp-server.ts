@@ -928,6 +928,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     case "tools/list": {
       const visible = tools.filter(tool => !missingScopes(server, tool).length)
       if (stateless && visible.length) return dispatch(visible)
+      if (stateless && params.cursor !== undefined) return out.error(-32602, "Invalid cursor.")
       return await out.result({
         tools: visible.map(tool => ({
           name: tool.name,
