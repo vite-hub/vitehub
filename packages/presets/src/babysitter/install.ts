@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import type { BabysitterInstall } from "../babysitter.ts";
-import { removeTree } from "./remove-tree.ts";
+import { removeTree } from "../internal/remove-tree.ts";
 
 const execFileAsync = promisify(execFile);
 const environmentNames = /^(?:PATH|HOME|USER|LOGNAME|LANG|LC_[A-Z]+|TMPDIR|TERM|SHELL|COREPACK_[A-Z_]+|npm_config_[a-z_]+|PNPM_HOME)$/;

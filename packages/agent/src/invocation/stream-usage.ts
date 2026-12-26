@@ -65,7 +65,7 @@ export function withEagerStreamUsageExtensions<
         },
         result,
         runtime: context.runtimeContext,
-        toolResults: [...context.toolResults],
+        toolResults: context.toolResults.snapshot(),
       } satisfies Omit<AgentFinishEvent<TRuntimeConfig, CALL_OPTIONS>, "extensions">
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       await createAgentInvocationExtensions(eventBase as never, providers)

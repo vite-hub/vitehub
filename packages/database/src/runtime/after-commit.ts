@@ -22,6 +22,7 @@ interface TransactionState {
 }
 
 const stateKey: unique symbol = Symbol.for("vitehub.database.after-commit")
+export const schemaDatabaseKey: unique symbol = Symbol.for("vitehub.database.schema-database")
 export const transactionDatabaseKey: unique symbol = Symbol.for("vitehub.database.transaction-database")
 
 export function transactionDatabase<Database extends object>(db: Database): object {
