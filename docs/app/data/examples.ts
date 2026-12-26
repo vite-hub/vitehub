@@ -1,3 +1,5 @@
+import type { InitTemplate } from "../../../packages/cli/src/setup/init-template.ts";
+
 interface ExampleBase {
   slug: string;
   name: string;
@@ -45,30 +47,34 @@ interface PendingTemplate extends ExampleBase {
 interface PublishedTemplate extends ExampleBase {
   kind: "template";
   status: "published";
+  slug: InitTemplate;
   preview: ExamplePreview;
-  action: {
-    kind: "use";
-    label: "Use template";
-    to: string;
-  };
-  startPath: string;
-}
-
-interface BrowserTemplate extends ExampleBase {
-  kind: "template";
-  status: "published";
-  preview: ExamplePreview;
-  action: {
-    kind: "open";
-    label: "Open in browser";
-    to: string;
-  };
   source: string;
-  command: string;
   startPath: string;
+  deploy: string;
+  browser?: true;
 }
 
-export type Example = PendingProject | PublishedProject | PendingTemplate | PublishedTemplate | BrowserTemplate;
+export type Example = PendingProject | PublishedProject | PendingTemplate | PublishedTemplate;
+
+export const packageManagers = ["pnpm", "npm", "bun"] as const;
+export type PackageManager = (typeof packageManagers)[number];
+
+export function templateCommand(slug: InitTemplate, packageManager: PackageManager = "pnpm", yes = false): string {
+  const args = `${slug.startsWith("my-") ? slug : `my-${slug}`} --template ${slug}${yes ? " --yes" : ""}`;
+  return packageManager === "npm" ? `npm create vitehub@latest -- ${args}` : `${packageManager} create vitehub@latest ${args}`;
+}
+
+export function templatePrompt(template: PublishedTemplate): string {
+  return [
+    `Create a ViteHub app from the ${template.name} template. Run \`${templateCommand(template.slug, "pnpm", true)}\`.`,
+    `Open \`${template.startPath}\` first, and read \`README.md\` for the setup.`,
+    `To deploy, run \`${template.deploy}\`.`,
+    `https://vitehub.dev/raw/templates/${template.slug}.md has the details.`,
+  ].join(" ");
+}
+
+export const publishedTemplates = (): PublishedTemplate[] => examples.filter((example): example is PublishedTemplate => example.kind === "template" && example.status === "published");
 
 const fyi = {
   slug: "vitehub-fyi",
@@ -131,14 +137,10 @@ export const examples: readonly Example[] = [
       alt: "Agent template with an empty chat list, a message box with a model picker, and four suggested prompts.",
       source: "https://github.com/vite-hub/vitehub/blob/main/templates/nuxt/agent/screenshot.png",
     },
-    action: {
-      kind: "open",
-      label: "Open in browser",
-      to: "/templates/agent",
-    },
     source: "https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/agent",
-    command: "pnpm dlx vite-hub init my-agent --template agent",
     startPath: "server/agents/assistant.ts",
+    deploy: "pnpm exec vitehub deploy --host cloudflare",
+    browser: true,
   },
   {
     slug: "dashboard",
@@ -155,14 +157,67 @@ export const examples: readonly Example[] = [
       alt: "Dashboard template with an Inbox page that shows four counters and a list of customer feedback with status menus.",
       source: "https://github.com/vite-hub/vitehub/blob/main/templates/nuxt/dashboard/screenshot.png",
     },
-    action: {
-      kind: "open",
-      label: "Open in browser",
-      to: "/templates/dashboard",
-    },
     source: "https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/dashboard",
-    command: "pnpm dlx vite-hub init my-dashboard --template dashboard",
     startPath: "server/auth.ts",
+    deploy: "pnpm exec vitehub deploy --host cloudflare",
+    browser: true,
+  },
+  {
+    slug: "jobs",
+    name: "Jobs",
+    description: "Review your repositories every night. Run their tests in a Sandbox, post a commit status and email a digest.",
+    builtWith: ["Schedule", "Workflow", "Queue", "Sandbox", "Forge", "Realtime", "Email", "Database", "Auth"],
+    kind: "template",
+    status: "published",
+    preview: {
+      kind: "screenshot",
+      src: "/examples/jobs-template.png",
+      width: 1280,
+      height: 720,
+      alt: "Jobs template with two repositories, the result of their last review, and a list of recent runs.",
+      source: "https://github.com/vite-hub/vitehub/blob/main/templates/nuxt/jobs/.github/screenshot.png",
+    },
+    source: "https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/jobs",
+    startPath: "server/workflows/review.ts",
+    deploy: "pnpm exec vitehub deploy --host cloudflare",
+  },
+  {
+    slug: "cms",
+    name: "CMS",
+    description: "Edit the pages of a website in a local Console. Compare a draft with the published page, then publish.",
+    builtWith: ["Content", "CMS", "Comments", "Database", "Blob", "Workspaces"],
+    kind: "template",
+    status: "published",
+    preview: {
+      kind: "screenshot",
+      src: "/examples/cms-template.png",
+      width: 1280,
+      height: 800,
+      alt: "CMS template with the home page of the Northping example site.",
+      source: "https://github.com/vite-hub/vitehub/blob/main/templates/nuxt/cms/screenshot.png",
+    },
+    source: "https://github.com/vite-hub/vitehub/tree/main/templates/nuxt/cms",
+    startPath: "server/content.ts",
+    deploy: "pnpm exec vitehub deploy --host cloudflare",
+  },
+  {
+    slug: "starter",
+    name: "Starter",
+    description: "Count page visits in KV from two API routes. The smallest app, with Vite and Nitro.",
+    builtWith: ["KV"],
+    kind: "template",
+    status: "published",
+    preview: {
+      kind: "screenshot",
+      src: "/examples/starter-template.png",
+      width: 1280,
+      height: 800,
+      alt: "Starter template with the server status, the number of visits in KV, and a button that records a visit.",
+      source: "https://github.com/vite-hub/vitehub/blob/main/templates/vite/starter/screenshot.png",
+    },
+    source: "https://github.com/vite-hub/vitehub/tree/main/templates/vite/starter",
+    startPath: "server/api/visits.post.ts",
+    deploy: "pnpm exec vitehub deploy --host cloudflare",
   },
   {
     slug: "calories",
@@ -176,12 +231,9 @@ export const examples: readonly Example[] = [
       app: "calories",
       alt: "App mockup of the Calories meal journal with sample calorie totals, protein totals, and saved meals.",
     },
-    action: {
-      kind: "use",
-      label: "Use template",
-      to: "https://github.com/vite-hub/calories/generate",
-    },
+    source: "https://github.com/vite-hub/calories",
     startPath: "server/agents/calories/agent.ts",
+    deploy: "pnpm run deploy",
   },
   {
     slug: "email-labeller",
@@ -198,12 +250,9 @@ export const examples: readonly Example[] = [
       alt: "Email labeller banner: labels new Gmail with your rules first and Jev for the rest.",
       source: "https://github.com/vite-hub/email-labeller/blob/main/.github/banner.svg",
     },
-    action: {
-      kind: "use",
-      label: "Use template",
-      to: "https://github.com/vite-hub/email-labeller/generate",
-    },
+    source: "https://github.com/vite-hub/email-labeller",
     startPath: "labeller.config.ts",
+    deploy: "pnpm run deploy",
   },
   {
     slug: "my-pull-requests",
@@ -221,12 +270,9 @@ export const examples: readonly Example[] = [
       alt: "My Pull Requests app showing contribution totals and a list of recent GitHub pull requests.",
       source: "https://github.com/vite-hub/my-pull-requests/blob/main/.github/assets/landing.jpg",
     },
-    action: {
-      kind: "use",
-      label: "Use template",
-      to: "https://github.com/vite-hub/my-pull-requests/generate",
-    },
+    source: "https://github.com/vite-hub/my-pull-requests",
     startPath: "app/pages/index.vue",
+    deploy: "pnpm exec vitehub deploy --host cloudflare",
   },
   {
     slug: "nuxt-agent",

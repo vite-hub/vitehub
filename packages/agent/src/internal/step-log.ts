@@ -22,7 +22,7 @@ import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { readAgentErrorProperty } from "../agent-error.ts"
 import type { LanguageModelMiddleware } from "ai"
 import { loadAiSdk } from "./ai-sdk-runtime.ts"
-import { bytesToBase64 } from "./base64.ts"
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 
 const formatVersion = "1"
 const maxStepLength = 1_048_576

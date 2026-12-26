@@ -6,6 +6,7 @@ import { MarkdownDocument } from "@comark/react";
 import { resolveMarkdownComponents, rejectHtmlPlugin } from "@vite-hub/ui/markdown/core";
 import type { MarkdownNodeTransform, MarkdownOptions, MarkdownPlugin, MarkdownValue } from "@vite-hub/ui/markdown/core";
 import { criticCss, typesetCss } from "comark-ui";
+import { shareTypeset } from "comark-ui/framework";
 import { components as lazyComponents } from "comark-ui/react/lazy";
 import { lazy, Suspense } from "react";
 import type { ComponentType, HTMLAttributes } from "react";
@@ -23,8 +24,10 @@ const CodeBlock = lazy(() => import("./markdown-code-block.tsx"));
 const Image = lazy(() => import("./markdown-image.tsx"));
 const StringRenderer = lazy(() => import("./markdown-string.tsx"));
 
+const styles = { __html: typesetCss + criticCss };
+
 function DocumentStyles() {
-  return <style data-comark-typeset="" dangerouslySetInnerHTML={{ __html: typesetCss + criticCss }} />;
+  return <style data-comark-typeset="" ref={shareTypeset} dangerouslySetInnerHTML={styles} />;
 }
 
 function lazyPart(Part: ComponentType<any>): ComponentType<any> {

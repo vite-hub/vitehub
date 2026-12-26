@@ -340,9 +340,10 @@ function replay(
   reader: ReadableStreamDefaultReader<Chunk>,
   pending?: ReturnType<typeof reader.read>,
 ): ReadableStream<Chunk> {
+  chunks.reverse()
   return new ReadableStream({
     async pull(controller) {
-      const chunk = chunks.shift()
+      const chunk = chunks.pop()
       if (chunk) {
         controller.enqueue(chunk)
         return

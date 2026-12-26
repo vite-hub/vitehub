@@ -255,6 +255,7 @@ export interface CreateChannelOptions {
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<undefined> {
+  if (signal?.aborted) return Promise.resolve(undefined)
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer)
@@ -403,13 +404,31 @@ export function createChannel(
         return [channelErrors.CHANNEL_STORE_FAILED({ cause, channel: name }), undefined]
       }
 
+      const startedAt = Date.now()
       let backoff = reconnectMin
       while (!signal.aborted) {
         const connection = new AbortController()
-        const close = () => connection.abort()
+        let batchTimer: ReturnType<typeof setTimeout> | undefined
+        let batchDue = false
+        let onDue: (() => void) | undefined
+        const clearBatchTimer = () => {
+          if (batchTimer !== undefined) {
+            clearTimeout(batchTimer)
+            batchTimer = undefined
+          }
+          batchDue = false
+          onDue = undefined
+        }
+        const close = () => {
+          const wake = onDue
+          clearBatchTimer()
+          wake?.()
+          connection.abort()
+        }
         signal.addEventListener("abort", close, { once: true })
         let iterator: AsyncIterator<ChannelFirehoseItem> | undefined
-        let batch: Array<{ cursor: string, event: unknown }> = []
+        let batch: unknown[] = []
+        let batchCursor: string | undefined
         const keep = async (next: string): Promise<ChannelFirehoseOutcome | undefined> => {
           try {
             await cursors.set(firehoseKey, next)
@@ -420,21 +439,22 @@ export function createChannel(
           cursor = next
         }
         const flush = async (): Promise<ChannelFirehoseOutcome | undefined> => {
-          const last = batch.at(-1)
-          if (!last) return
-          const events = batch.map(item => item.event)
+          if (batch.length === 0 || batchCursor === undefined) return
+          const events = batch
+          const nextCursor = batchCursor
           batch = []
+          batchCursor = undefined
           try {
             await onEvents(events)
           }
           catch (cause) {
             return [channelErrors.CHANNEL_FIREHOSE_HANDLER_FAILED({ cause, channel: name }), undefined]
           }
-          return await keep(last.cursor)
+          return await keep(nextCursor)
         }
         const read = async () => {
           try {
-            iterator ??= firehose.call(adapter, { collections, ...(cursor === undefined ? {} : { cursor }), signal: connection.signal })[Symbol.asyncIterator]()
+            iterator ??= firehose.call(adapter, { collections, startedAt, ...(cursor === undefined ? {} : { cursor }), signal: connection.signal })[Symbol.asyncIterator]()
             return { step: await iterator.next() }
           }
           catch (error) {
@@ -444,12 +464,23 @@ export function createChannel(
         let dropped: unknown
         try {
           let next = read()
-          let due: Promise<undefined> | undefined
+          const waitNext = (): Promise<Awaited<ReturnType<typeof read>> | undefined> => {
+            if (batchDue) return Promise.resolve(undefined)
+            if (batchTimer === undefined) return next
+            return new Promise((resolve) => {
+              const wakeDue = () => resolve(undefined)
+              onDue = wakeDue
+              void next.then((result) => {
+                if (onDue === wakeDue) onDue = undefined
+                resolve(result)
+              })
+            })
+          }
           while (!signal.aborted) {
-            const result = due ? await Promise.race([next, due]) : await next
+            const result = await waitNext()
             if (signal.aborted) break
             if (result === undefined) {
-              due = undefined
+              batchDue = false
               const failed = await flush()
               if (failed) return failed
               continue
@@ -468,17 +499,28 @@ export function createChannel(
               if (failed) return failed
               continue
             }
-            batch.push({ cursor: item.cursor, event: item.event })
+            batch.push(item.event)
+            batchCursor = item.cursor
             backoff = reconnectMin
-            due ??= sleep(batchWait)
             if (batch.length >= batchSize) {
-              due = undefined
+              clearBatchTimer()
               const failed = await flush()
               if (failed) return failed
+            }
+            else if (batchTimer === undefined) {
+              batchDue = false
+              batchTimer = setTimeout(() => {
+                batchTimer = undefined
+                batchDue = true
+                const wake = onDue
+                onDue = undefined
+                wake?.()
+              }, batchWait)
             }
           }
         }
         finally {
+          clearBatchTimer()
           signal.removeEventListener("abort", close)
           connection.abort()
           try {
@@ -491,6 +533,7 @@ export function createChannel(
         if (signal.aborted) break
         const failed = await flush()
         if (failed) return failed
+        if (signal.aborted) break
         console.warn(`[vitehub] The firehose of Channel "${name}" closed. It reconnects in ${backoff} ms.`, ...(dropped === undefined ? [] : [dropped]))
         await sleep(backoff, signal)
         backoff = Math.min(backoff * 2, reconnectMax)

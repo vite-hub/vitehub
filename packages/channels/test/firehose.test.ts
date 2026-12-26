@@ -52,6 +52,7 @@ function run(channel: ReturnType<typeof createChannel<ReturnType<typeof ticker>[
 }
 
 afterEach(() => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -213,6 +214,105 @@ describe("firehose()", () => {
     const [error] = await channel.firehose({ collections: ["x"], onEvents: () => {} })
     expect(error?.code).toBe("CHANNEL_OPERATION_UNSUPPORTED")
   })
+
+  it("does not schedule a batch timer when batchSize is 1", async () => {
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout")
+    const single = ticker([() => [1, 2, 3, 4]])
+    const singleController = new AbortController()
+    let singleCount = 0
+    const singleDone = createChannel("ticks-single", defineChannel({ adapter: single.adapter }), { store: cursorStore() }).firehose({
+      collections: ["ticks"],
+      batchSize: 1,
+      batchWait: "30s",
+      signal: singleController.signal,
+      onEvents: () => {
+        singleCount++
+        if (singleCount === 4) singleController.abort()
+      },
+    })
+    expect((await singleDone)[0]).toBeUndefined()
+    expect(setTimeoutSpy).not.toHaveBeenCalled()
+  })
+
+  it("clears batch timers on full batches, batchWait flush, and abort", async () => {
+    useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const store = cursorStore()
+    const full = ticker([() => Array.from({ length: 20 }, (_, i) => i + 1)])
+    const fullController = new AbortController()
+    let batches = 0
+    let timersAtLastBatch = -1
+    const fullDone = createChannel("ticks", defineChannel({ adapter: full.adapter }), { store }).firehose({
+      collections: ["ticks"],
+      batchSize: 2,
+      batchWait: "30s",
+      signal: fullController.signal,
+      onEvents: () => {
+        batches++
+        if (batches === 10) {
+          timersAtLastBatch = vi.getTimerCount()
+          fullController.abort()
+        }
+      },
+    })
+    expect((await fullDone)[0]).toBeUndefined()
+    expect(timersAtLastBatch).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+
+    let pushEvent!: (n: number) => void
+    const liveAdapter = {
+      kind: "ticker",
+      async* firehose({ signal }: ChannelFirehoseConnectOptions): AsyncIterable<ChannelFirehoseItem<Tick>> {
+        const queued: number[] = []
+        let wake: (() => void) | undefined
+        pushEvent = (n) => {
+          queued.push(n)
+          wake?.()
+          wake = undefined
+        }
+        const onAbort = () => {
+          wake?.()
+          wake = undefined
+        }
+        signal.addEventListener("abort", onAbort, { once: true })
+        try {
+          while (!signal.aborted) {
+            const next = queued.shift()
+            if (next !== undefined) yield { cursor: String(next), event: { n: next } }
+            else await new Promise<void>(resolve => wake = resolve)
+          }
+        }
+        finally {
+          signal.removeEventListener("abort", onAbort)
+        }
+      },
+    }
+    const partialController = new AbortController()
+    const flushed: number[][] = []
+    const partialDone = createChannel("ticks-partial", defineChannel({ adapter: liveAdapter }), { store: cursorStore() }).firehose({
+      collections: ["ticks"],
+      batchSize: 10,
+      batchWait: "500ms",
+      signal: partialController.signal,
+      onEvents: (events) => {
+        flushed.push(events.map(event => event.n))
+      },
+    })
+    await vi.waitFor(() => expect(pushEvent).toBeTypeOf("function"))
+    pushEvent(1)
+    pushEvent(2)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(1)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(flushed).toEqual([[1, 2]])
+    expect(vi.getTimerCount()).toBe(0)
+
+    pushEvent(3)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(1)
+    partialController.abort()
+    expect((await partialDone)[0]).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })
 
 class FakeSocket extends EventTarget {
@@ -226,6 +326,10 @@ class FakeSocket extends EventTarget {
 
   emit(data: unknown) {
     this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) }))
+  }
+
+  emitRaw(data: string) {
+    this.dispatchEvent(new MessageEvent("message", { data }))
   }
 
   close() {
@@ -323,5 +427,144 @@ describe("bluesky().firehose()", () => {
     expect((await done)[0]?.code).toBe("CHANNEL_FIREHOSE_HANDLER_FAILED")
     expect(socket.closed).toBe(true)
     expect([...store.values.values()]).toEqual([String(at)])
+  })
+
+  it("compacts the socket queue during sustained replay without dropping or reordering events", async () => {
+    FakeSocket.opened = []
+    vi.stubGlobal("WebSocket", FakeSocket)
+    const adapter = bluesky({ connection: "bluesky", jetstream: "wss://jetstream.test/subscribe" })
+    const controller = new AbortController()
+    const total = 2_500
+    const received: string[] = []
+    const at = Date.now() * 1000 - 10
+    const iterator = adapter.firehose({ collections: ["app.bsky.feed.post"], cursor: String(at), signal: controller.signal })[Symbol.asyncIterator]()
+    let pending = iterator.next()
+    await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(1))
+    const socket = FakeSocket.opened[0]!
+
+    let sent = 0
+    const emitChunk = (count: number) => {
+      const end = Math.min(sent + count, total)
+      for (let i = sent; i < end; i++) socket.emit(post(at + i + 1, `k${i}`))
+      sent = end
+    }
+    emitChunk(1_200)
+    while (received.length < total) {
+      const step = await pending
+      if (step.done) break
+      if ("event" in step.value) received.push(step.value.event.commit.rkey)
+      if (received.length % 500 === 0) emitChunk(600)
+      if (received.length < total) pending = iterator.next()
+    }
+    controller.abort()
+    socket.emit(post(at + total + 1, "after-abort"))
+    expect((await iterator.next()).done).toBe(true)
+    expect(received).toHaveLength(total)
+    expect(received[0]).toBe("k0")
+    expect(received[1_024]).toBe("k1024")
+    expect(received[total - 1]).toBe(`k${total - 1}`)
+    expect(socket.closed).toBe(true)
+  })
+
+  it("skips JSON.parse for non-commit frames while parsing whitespace and unicode-escaped commits", async () => {
+    const at = Date.now() * 1000 - 10
+    const { seen, socket, stop } = await connect(String(at))
+    const parseSpy = vi.spyOn(JSON, "parse")
+    socket.emit({ did: "did:plc:alice", time_us: at + 1, kind: "identity", identity: { handle: "alice.bsky.social" } })
+    socket.emit({ did: "did:plc:alice", time_us: at + 2, kind: "account", account: { active: true } })
+    socket.emitRaw("not json at all")
+    socket.emitRaw(` { "did" : "did:plc:alice" , "time_us" : ${at + 3} , "kind" : "commit" , "commit" : { "rev" : "r" , "operation" : "create" , "collection" : "app.bsky.feed.post" , "rkey" : "ws" , "cid" : "bafy" , "record" : { "text" : "spaced" } } } `)
+    socket.emitRaw(`{"did":"did:plc:alice","time_us":${at + 4},"kind":"\\u0063ommit","\\u0063ommit":{"rev":"r","operation":"create","collection":"app.bsky.feed.post","rkey":"uni","cid":"bafy","record":{"text":"escaped"}}}`)
+    socket.emit(post(at + 5, "plain"))
+    await vi.waitFor(() => expect(seen).toHaveLength(3))
+    await stop()
+
+    expect(parseSpy).toHaveBeenCalledTimes(3)
+    expect(seen).toEqual([
+      { cursor: `${at + 3} did:plc:alice/app.bsky.feed.post/ws`, event: { ...post(at + 3, "ws"), commit: { ...post(at + 3, "ws").commit, record: { text: "spaced" } } } },
+      { cursor: `${at + 4} did:plc:alice/app.bsky.feed.post/uni`, event: { ...post(at + 4, "uni"), commit: { ...post(at + 4, "uni").commit, record: { text: "escaped" } } } },
+      { cursor: `${at + 5} did:plc:alice/app.bsky.feed.post/plain`, event: post(at + 5, "plain") },
+    ])
+  })
+
+  it("preserves exact cursor format across same-timestamp commits and dropped-socket reconnects", async () => {
+    const at = Date.now() * 1000 - 10
+    const multi = await connect(`${at} did:plc:alice/app.bsky.feed.post/a did:plc:alice/app.bsky.feed.post/b`)
+    multi.socket.emit(post(at, "a"))
+    multi.socket.emit(post(at, "b"))
+    multi.socket.emit(post(at, "c"))
+    multi.socket.emit(post(at + 1, "d"))
+    multi.socket.emit(post(at + 1, "d"))
+    multi.socket.emit(post(at + 1, "e"))
+    multi.socket.emit(post(at + 1, "f"))
+    multi.socket.emit(post(at + 2, "g"))
+    await vi.waitFor(() => expect(multi.seen).toHaveLength(5))
+    await multi.stop()
+
+    expect(multi.seen).toEqual([
+      { cursor: `${at} did:plc:alice/app.bsky.feed.post/a did:plc:alice/app.bsky.feed.post/b did:plc:alice/app.bsky.feed.post/c`, event: post(at, "c") },
+      { cursor: `${at + 1} did:plc:alice/app.bsky.feed.post/d`, event: post(at + 1, "d") },
+      { cursor: `${at + 1} did:plc:alice/app.bsky.feed.post/d did:plc:alice/app.bsky.feed.post/e`, event: post(at + 1, "e") },
+      { cursor: `${at + 1} did:plc:alice/app.bsky.feed.post/d did:plc:alice/app.bsky.feed.post/e did:plc:alice/app.bsky.feed.post/f`, event: post(at + 1, "f") },
+      { cursor: `${at + 2} did:plc:alice/app.bsky.feed.post/g`, event: post(at + 2, "g") },
+    ])
+
+    const exact = await connect(String(at))
+    exact.socket.emit(post(at, "same"))
+    exact.socket.emit(post(at, "same"))
+    exact.socket.emit(post(at, "second"))
+    await vi.waitFor(() => expect(exact.seen).toHaveLength(2))
+    await exact.stop()
+    expect(exact.seen).toEqual([
+      { cursor: `${at} did:plc:alice/app.bsky.feed.post/same`, event: post(at, "same") },
+      { cursor: `${at} did:plc:alice/app.bsky.feed.post/same did:plc:alice/app.bsky.feed.post/second`, event: post(at, "second") },
+    ])
+
+    useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    FakeSocket.opened = []
+    vi.stubGlobal("WebSocket", FakeSocket)
+    const adapter = bluesky({ connection: "bluesky", jetstream: "wss://jetstream.test/subscribe" })
+    const store = cursorStore()
+    store.values.set('channel-firehose:["posts"]', "1")
+    const controller = new AbortController()
+    const rkeys: string[] = []
+    const done = createChannel("posts", defineChannel({ adapter }), { store }).firehose({
+      collections: ["app.bsky.feed.post"],
+      batchSize: 2,
+      batchWait: "30s",
+      signal: controller.signal,
+      onEvents: (events) => {
+        rkeys.push(...events.map(event => event.commit.rkey))
+        if (rkeys.length >= 4) controller.abort()
+      },
+    })
+    await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(1))
+    const first = FakeSocket.opened[0]!
+    const startAt = Number(new URL(first.url).searchParams.get("cursor"))
+    for (let i = 0; i < 4094; i++) first.emit(post(startAt + 1, "a"))
+    first.emit(post(startAt + 2, "b"))
+    expect(first.closed).toBe(false)
+    first.emit(post(startAt + 3, "c"))
+    expect(first.closed).toBe(true)
+    first.emit(post(startAt + 3, "d"))
+
+    await vi.waitFor(() => {
+      expect(rkeys).toEqual(["a", "b", "c"])
+      expect(vi.getTimerCount()).toBe(1)
+    })
+    await vi.advanceTimersByTimeAsync(1_000)
+    await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(2))
+    const second = FakeSocket.opened[1]!
+    expect(new URL(second.url).searchParams.get("cursor")).toBe(String(startAt + 3))
+    for (let i = 0; i < 4096; i++) second.emit(post(startAt + 3, "c"))
+    expect(second.closed).toBe(false)
+    second.emit(post(startAt + 3, "d"))
+    second.emit(post(startAt + 4, "e"))
+
+    const [error, result] = await done
+    expect(error).toBeUndefined()
+    expect(rkeys).toEqual(["a", "b", "c", "d", "e"])
+    expect(result).toEqual({ channel: "posts", cursor: `${startAt + 4} did:plc:alice/app.bsky.feed.post/e` })
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

@@ -870,6 +870,16 @@ describe("@vite-hub/runtime", () => {
     expect(entry).toMatchObject(privatePayload)
   })
 
+  it("checks nested cross-realm array fields without reading getters", async () => {
+    const getter = vi.fn(() => "secret")
+    const rows = runInNewContext('[[1, "public"]]')
+
+    expect((await recordPublic(rows))?.payload).toEqual({ value: [[1, "public"]], visibility: "public" })
+    Object.defineProperty(rows[0], "extra", { enumerable: true, get: getter })
+    expect(await recordPublic(rows)).toMatchObject(privatePayload)
+    expect(getter).not.toHaveBeenCalled()
+  })
+
   it("falls back to private without invoking structured clone accessors", async () => {
     const getter = vi.fn(() => "must not be read")
     const crossRealmMap = runInNewContext(
@@ -902,6 +912,8 @@ describe("@vite-hub/runtime", () => {
       pattern.lastIndex = 3
       return pattern
     }],
+    ["an array contains a map with shared memory", () => [[new Map([["bytes", new SharedArrayBuffer(1)]])]]],
+    ["cloning loses state inside an array", () => [[Object.assign(/trace/g, { lastIndex: 1 })]]],
     ["cloning drops AggregateError children", () => new AggregateError([new Error("nested")], "failed")],
     ["cloning loses cross-realm RegExp state", () => runInNewContext('(() => { const value = /trace/gu; value.lastIndex = 3; return value })()')],
     ["cloning loses cross-realm AggregateError children", () => runInNewContext('new AggregateError([new Error("nested")], "failed")')],

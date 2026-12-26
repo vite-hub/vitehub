@@ -155,6 +155,8 @@ export interface AgentUsageSource {
   updatedAt: string
   annotations?: Readonly<Record<string, unknown>>
   observations?: readonly AgentUsageObservation[]
+  usage?: AgentInvocationUsage
+  usageIncomplete?: boolean
 }
 
 /** The usage of one Invocation, projected from its source. `summarizeAgentUsage()` adds these rows up. */
@@ -519,6 +521,15 @@ export function invocationUsage(source: AgentUsageSource): AgentInvocationUsage 
   return usageProjection(source).usage
 }
 
+/** Summarized usage fields persisted on an Invocation summary at write time. */
+export function summaryUsageFields(source: AgentUsageSource): { usage?: AgentInvocationUsage, usageIncomplete: boolean } {
+  const projection = usageProjection(source)
+  return {
+    ...(projection.usage ? { usage: projection.usage } : {}),
+    usageIncomplete: projection.incomplete,
+  }
+}
+
 function usageTime(record: Pick<AgentUsageSource, "completedAt" | "createdAt" | "updatedAt">): string {
   return record.completedAt || record.updatedAt || record.createdAt
 }
@@ -526,7 +537,12 @@ function usageTime(record: Pick<AgentUsageSource, "completedAt" | "createdAt" | 
 /** Projects one journal row into the usage row that `summarizeAgentUsage()` adds up. */
 export function agentUsageRow(source: AgentUsageSource): AgentUsageRow {
   const configuredModel = configuredModelOf(source)
-  const projection = source.observations ? usageProjection(source) : { incomplete: false }
+  const hasSummaryUsage = source.observations === undefined && source.usageIncomplete !== undefined
+  const projection = source.observations
+    ? usageProjection(source)
+    : hasSummaryUsage
+      ? { incomplete: source.usageIncomplete === true, ...(source.usage ? { usage: source.usage } : {}) }
+      : { incomplete: false }
   return {
     id: source.id,
     agentName: source.agentName ?? "",
@@ -538,7 +554,7 @@ export function agentUsageRow(source: AgentUsageSource): AgentUsageRow {
     ...(configuredModel ? { configuredModel } : {}),
     ...(projection.usage ? { usage: projection.usage } : {}),
     incomplete: projection.incomplete,
-    ...(source.observations ? {} : { missing: true }),
+    ...(source.observations || hasSummaryUsage ? {} : { missing: true }),
   }
 }
 

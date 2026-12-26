@@ -920,4 +920,59 @@ describe("CDP page", () => {
     const evaluation = fake.send.mock.calls.find(([method]) => method === "Runtime.evaluate")
     expect(await runInNewContext(evaluation?.[1]?.expression ?? "")).toBe(11)
   })
+
+  it("pipelines post-attach setup commands in one concurrent wave", async () => {
+    const deferred = new Map<string, { resolve: (value: unknown) => void }>()
+    const inFlight: string[] = []
+    const fake = fakeClient()
+    fake.send.mockImplementation((method: string, _params?: SendParams, sessionId?: string) => {
+      if (method === "Target.getTargets") return Promise.resolve({ targetInfos: [{ targetId: "page", type: "page" }] })
+      if (method === "Target.attachToTarget") return Promise.resolve({ sessionId: "page-session" })
+      const key = `${method}:${sessionId ?? "browser"}`
+      inFlight.push(key)
+      return new Promise((resolve) => {
+        deferred.set(key, { resolve })
+      })
+    })
+
+    const attaching = attachCDPPage(fake.client, {
+      network: "public",
+      userAgent: "Pipelined/1.0",
+      viewport: { height: 800, width: 1280 },
+    })
+
+    await vi.waitFor(() => expect(inFlight).toHaveLength(8))
+    expect(inFlight).toEqual([
+      "Page.enable:page-session",
+      "Page.setLifecycleEventsEnabled:page-session",
+      "Page.getFrameTree:page-session",
+      "Emulation.setDeviceMetricsOverride:page-session",
+      "Emulation.setUserAgentOverride:page-session",
+      "Fetch.enable:page-session",
+      "Target.setAutoAttach:page-session",
+      "Target.setAutoAttach:browser",
+    ])
+
+    for (const [key, entry] of deferred) {
+      entry.resolve(key === "Page.getFrameTree:page-session" ? { frameTree: { frame: { id: "main-frame" } } } : {})
+    }
+    await attaching
+  })
+
+  it("clears the setup timeout cleanly if a pipelined setup command fails", async () => {
+    vi.useFakeTimers()
+    const fake = fakeClient()
+    fake.send.mockImplementation(async (method: string) => {
+      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
+      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+      if (method === "Page.enable") throw browserProviderError("cdp", "Page.enable failed")
+      return await new Promise(() => {})
+    })
+
+    await expect(attachCDPPage(fake.client, { viewport: { height: 800, width: 1280 } })).rejects.toMatchObject({
+      code: "BROWSER_PROVIDER_ERROR",
+      details: { operation: "Page.enable failed" },
+    })
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })

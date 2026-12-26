@@ -81,6 +81,8 @@ export type ChannelPullOutcome = Result<ChannelPullResult, ChannelReceiveErrorCo
 
 /** What an adapter's `firehose()` takes for one connection. */
 export interface ChannelFirehoseConnectOptions {
+  /** Unix time in milliseconds when this run started. It stays the same across reconnects. */
+  startedAt?: number
   /** The record collections to read, such as `"app.bsky.feed.post"`. */
   collections: readonly string[]
   /** Start after this cursor. Without it, start at the live tail. */
