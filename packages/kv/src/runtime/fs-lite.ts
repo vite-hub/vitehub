@@ -334,7 +334,8 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       return value
     }
     try {
-      return await readFile(join(root, name), "utf8")
+      const value = await readFile(join(root, name), "utf8")
+      return await checkExpiredLockFree(key) ? null : value
     }
     catch (error) {
       if (hasCode(error, "ENOENT", "EISDIR")) return null
@@ -366,9 +367,34 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       await writeKeyRecord(key, name)
       if (!extendsLifetime) await writeExpiry(key, expiresAt)
       await writeMetadata(key, metadata)
-      await rename(temporary, join(root, name))
-      renamed = true
-      if (extendsLifetime) await writeExpiry(key, expiresAt)
+      const destination = join(root, name)
+      const backup = temporary + ".previous"
+      let hasBackup = false
+      if (extendsLifetime) {
+        try {
+          await link(destination, backup)
+          hasBackup = true
+        }
+        catch (error) {
+          if (!hasCode(error, "ENOENT")) throw error
+        }
+      }
+      try {
+        await rename(temporary, destination)
+        renamed = true
+        if (extendsLifetime) await writeExpiry(key, expiresAt)
+      }
+      catch (error) {
+        if (renamed) {
+          if (hasBackup) await rename(backup, destination)
+          else await rm(destination, { force: true })
+        }
+        throw error
+      }
+      finally {
+        if (hasBackup && !renamed) await rm(backup, { force: true })
+      }
+      if (hasBackup) await rm(backup, { force: true })
     }
     finally {
       if (!renamed) await rm(temporary, { force: true })
@@ -446,7 +472,8 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         return value
       }
       try {
-        return await readFile(join(root, name))
+        const value = await readFile(join(root, name))
+        return await checkExpiredLockFree(key) ? null : value
       }
       catch (error) {
         if (hasCode(error, "ENOENT", "EISDIR")) return null
@@ -456,7 +483,8 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     getMeta: async (key, operationOptions) => {
       const name = await itemFileName(key)
       if (await checkExpiredLockFree(key)) return null
-      return base.getMeta?.(name, operationOptions) ?? null
+      const meta = await base.getMeta?.(name, operationOptions)
+      return await checkExpiredLockFree(key) ? null : meta ?? null
     },
     setItem: locked((key, value, operationOptions) => writeItem(key, value, operationOptions, false)),
     setItemRaw: locked((key, value, operationOptions) => writeItem(key, value, operationOptions, true)),
@@ -494,7 +522,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     hasItem: async (key, operationOptions) => {
       const name = await itemFileName(key)
       if (await checkExpiredLockFree(key)) return false
-      return itemFileExists(name, operationOptions)
+      return await itemFileExists(name, operationOptions) && !await checkExpiredLockFree(key)
     },
     setIfAbsentItem: locked(async (key, value, ttl) => {
       const expiresAt = ttl === undefined ? undefined : Date.now() + requireTtlMilliseconds(ttl)

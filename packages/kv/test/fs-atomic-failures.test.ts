@@ -109,3 +109,18 @@ it("reads duplicate getMany keys once", async () => {
   expect(await storage.getMany(["ticket", "ticket"])).toEqual(["active", "active"])
   expect(vi.mocked(readFile).mock.calls.filter(([path]) => path === join(base, "key-ticket"))).toHaveLength(1)
 })
+
+it("restores the original value and deadline if extending the expiry fails", async () => {
+  const driver = await openFsLiteDriver(base)
+  await driver.setItem!("ticket", "old", { ttl: 30 })
+  const deadline = await driver.expiryItem!("ticket")
+  const rename = promises.rename
+  const failure = Object.assign(new Error("Cannot publish expiry"), { code: "EACCES" })
+  vi.spyOn(promises, "rename").mockImplementation(async (from, to) => {
+    if (basename(dirname(String(to))) === "expires") throw failure
+    return rename(from, to)
+  })
+  await expect(driver.setItem!("ticket", "new", { ttl: 60 })).rejects.toBe(failure)
+  await expect(driver.getItem("ticket", {})).resolves.toBe("old")
+  await expect(driver.expiryItem!("ticket")).resolves.toBe(deadline)
+})
