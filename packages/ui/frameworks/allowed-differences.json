@@ -40,6 +40,7 @@
     "example": [
       "relative-time",
       "activity-timeline",
+      "comments",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -53,6 +54,7 @@
     "example": [
       "relative-time",
       "activity-timeline",
+      "comments",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -66,6 +68,7 @@
     "example": [
       "relative-time",
       "activity-timeline",
+      "comments",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -85,6 +88,7 @@
       "chat-session",
       "chat-session-states",
       "code-block",
+      "comments",
       "comments-panel",
       "copy-button",
       "drop-field",
@@ -115,6 +119,7 @@
       "chat-session",
       "chat-session-states",
       "code-block",
+      "comments",
       "comments-panel",
       "copy-button",
       "drop-field",
@@ -231,6 +236,20 @@
     "match": "resize observers: 1",
     "example": "motion",
     "reason": "The Svelte MotionList watches its children with a ResizeObserver to find their size changes, because Svelte has no child list to compare. The Vue MotionList does not use one. The observer is removed when the list unmounts."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 1",
+    "example": "comments",
+    "reason": "The Svelte MotionList observes the comment list until it unmounts."
+  },
+  {
+    "framework": "svelte",
+    "field": "unmount",
+    "match": "media query listeners: 1",
+    "example": "comments",
+    "reason": "The motion preference listener lives for the page lifetime in all three frameworks."
   },
   {
     "framework": "svelte",

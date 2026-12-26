@@ -3,7 +3,7 @@ import { Validator } from "@cfworker/json-schema";
 import type { Schema } from "@cfworker/json-schema";
 import { describe, expect, it } from "vitest";
 
-import { buildRegistry, dependenciesOf, importsOf, ports, registryItems, tokensToCssVars, unfinishedPorts } from "../registry/registry.ts";
+import { buildRegistry, dependenciesOf, importsOf, ports, registryItems, tokensToCssVars } from "../registry/registry.ts";
 import type { RegistryItem, RegistrySource } from "../registry/registry.ts";
 
 const ui = new URL("../", import.meta.url);
@@ -235,23 +235,9 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
     expect(missing).toEqual([]);
   });
 
-  it("keeps an item with an unfinished port out of the registry, and out of the install check", () => {
-    const comments = `registry/comments/${port}/`;
-    const draft: RegistrySource = {
-      list: (directory) => (directory === comments ? ["index.ts"] : list(directory)),
-      read: (path) => (path === `${comments}index.ts` ? "export {};\n" : read(path)),
-    };
-    expect([...unfinishedPorts].filter((name) => !item(name))).toEqual([]);
-    for (const name of unfinishedPorts) {
-      expect(registryItems(draft, port).items.map((entry) => entry.name)).not.toContain(name);
-      expect(Object.keys(buildRegistry(draft, port))).not.toContain(`${port}/${name}.json`);
-      expect(built("registry").items).not.toContainEqual(expect.objectContaining({ name }));
-      expect(registryItems(draft, port, { unfinished: true }).items.find((entry) => entry.name === name)?.files?.map((file) => file.path)).toContain(`components/vitehub/${name}/index.ts`);
-    }
-  });
-
-  it("stops while an unfinished item has no folder for this port", () => {
-    expect([...unfinishedPorts].filter((name) => list(`registry/${name}/${port}/`).length === 0)).toEqual([]);
+  it("ships the comment layer and example", () => {
+    expect(ported.find(entry => entry.name === "comments")?.files?.map(file => file.path)).toContain(`components/vitehub/comments/${port === "react" ? "layer.tsx" : "CommentLayer.svelte"}`);
+    expect(built("example-comments").registryDependencies).toContain(port === "react" ? "@vitehub/comments" : "./comments.json");
   });
 
   it("stops when a shipped file imports a file that is for Vue only", () => {
