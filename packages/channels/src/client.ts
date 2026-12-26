@@ -473,7 +473,6 @@ export function createChannel(
           const nextCursor = batchCursor
           batch = []
           batchCursor = undefined
-          // A slow handler must not delay the previous successful batch's checkpoint.
           let checkpoint: ReturnType<typeof persistCursor> | undefined
           const timer = cursor === persistedCursor ? undefined : setTimeout(() => {
             checkpoint = persistCursor(true)

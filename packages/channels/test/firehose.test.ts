@@ -255,7 +255,7 @@ describe("firehose()", () => {
       },
     })
     expect((await fullDone)[0]).toBeUndefined()
-    expect(timersAtLastBatch).toBe(1) // Only the previous batch’s checkpoint remains.
+    expect(timersAtLastBatch).toBe(1)
     expect(vi.getTimerCount()).toBe(0)
 
     let pushEvent!: (n: number) => void
@@ -352,12 +352,15 @@ describe("firehose()", () => {
     const setSpy = vi.spyOn(store.cursors!, "set")
     const { adapter } = ticker([() => [1, 2]])
     const channel = createChannel("ticks", defineChannel({ adapter }), { store })
-    const pending = Promise.withResolvers<void>()
-    const { controller, done } = run(channel, events => events[0]!.n === 2 ? pending.promise : undefined, { batchSize: 1 })
+    let resolvePending!: () => void
+    const pending = new Promise<void>((resolve) => {
+      resolvePending = resolve
+    })
+    const { controller, done } = run(channel, events => events[0]!.n === 2 ? pending : undefined, { batchSize: 1 })
     await vi.advanceTimersByTimeAsync(30_000)
     expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["0", "1"])
     controller.abort()
-    pending.resolve()
+    resolvePending()
     expect((await done)[0]).toBeUndefined()
     expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["0", "1", "2"])
   })
