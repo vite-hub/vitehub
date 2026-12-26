@@ -88,6 +88,7 @@ export function EditorPreview(props: EditorPreviewProps) {
   latest.current = current;
   const [preview] = useState(() => createEditorPreview({
     editor: () => latest.current.editor,
+    disconnectEditor: current => setEditor(connected => connected === current ? undefined : connected),
     editorPane: () => latest.current.editorPane,
     previewPane: () => latest.current.previewPane,
     hoveredPath: () => latest.current.hoveredPath,

@@ -55,6 +55,9 @@ const edit = shallowRef<EditorPreviewEdit>();
 const revealAt = shallowRef<EditorPreviewPlace>();
 const preview = createEditorPreview({
   editor: () => editor.value,
+  disconnectEditor: (current) => {
+    if (editor.value === current) editor.value = undefined;
+  },
   editorPane: () => editorPane.value,
   previewPane: () => previewPane.value,
   hoveredPath: () => hoveredPath.value,

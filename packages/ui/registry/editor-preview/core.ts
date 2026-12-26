@@ -118,6 +118,7 @@ export interface EditorPreviewEdit extends EditorPreviewPlace {
 
 export interface EditorPreviewHost {
   editor: () => Editor | undefined;
+  disconnectEditor: (editor: Editor) => void;
   editorPane: () => HTMLElement | null | undefined;
   previewPane: () => HTMLElement | null | undefined;
   hoveredPath: () => string | undefined;
@@ -322,7 +323,9 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
   }
 
   function onEditorOver(event: PointerEvent) {
-    const view = host.editor()?.view;
+    const editor = host.editor();
+    if (!editor || editor.isDestroyed) return;
+    const view = editor.view;
     if (view && event.target instanceof Node && event.target !== view.dom && view.dom.contains(event.target)) hover(sourcePathAt(view.state.doc, view.posAtDOM(event.target, 0)), "editor");
   }
 
@@ -364,20 +367,28 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
   }
 
   function connectEditor(editor: Editor) {
+    const onDestroy = () => host.disconnectEditor(editor);
+    if (editor.isDestroyed) {
+      onDestroy();
+      return () => undefined;
+    }
     const onTransaction = ({ transaction }: EditorEvents["transaction"]) => {
       if (transaction.before === editor.state.doc) return;
+      if (host.activePath()) placeReveal();
       if (editTarget?.hasAttribute("data-source-text")) refresh();
       else if (host.activePath() || host.hoveredPath()) applyMarks();
     };
     const layout = new ResizeObserver(placeReveal);
     layout.observe(editor.view.dom);
     editor.registerPlugin(sourceLinkPlugin());
+    editor.on("destroy", onDestroy);
     editor.on("transaction", onTransaction);
     editor.on("selectionUpdate", syncActive);
     if (editTarget?.hasAttribute("data-source-text")) refresh();
     markEditor();
     return () => {
       layout.disconnect();
+      editor.off("destroy", onDestroy);
       editor.off("transaction", onTransaction);
       editor.off("selectionUpdate", syncActive);
       if (!editor.isDestroyed) editor.unregisterPlugin(sourceLinkKey);

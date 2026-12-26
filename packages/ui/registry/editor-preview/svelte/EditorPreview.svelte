@@ -77,6 +77,9 @@
 
   const preview = createEditorPreview({
     editor: () => editor,
+    disconnectEditor: (current) => {
+      if (editor === current) editor = undefined;
+    },
     editorPane: () => editorPane,
     previewPane: () => previewPane,
     hoveredPath: () => hoveredPath,
