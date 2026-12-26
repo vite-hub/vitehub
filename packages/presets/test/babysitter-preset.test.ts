@@ -3103,7 +3103,8 @@ describe("Babysitter preset runtime", () => {
       time += 11 * 60_000;
       const requests = f.command.mock.calls.length;
       for (let tick = 0; tick < 3; tick++) await f.reconcile();
-      expect(f.command.mock.calls.slice(requests).map(([args]) => args.at(-1)).filter(path => !path?.startsWith("after="))).toEqual(["repos/acme/app/actions/runs?status=queued&per_page=1"]);
+      const calls = f.command.mock.calls.slice(requests).filter(([args]) => !args.some(arg => arg.includes("BabysitterOpenPullRequests")));
+      expect(calls.map(([args]) => args.at(-1))).toEqual(["repos/acme/app/actions/runs?status=queued&per_page=1"]);
       expect(count("babysitter.owner.started")).toBe(3);
 
       await f.runtime.inbox.ingest("comment-while-full", "issue_comment", {
