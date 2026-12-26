@@ -345,7 +345,7 @@ function isPostgresPermissionError(error: unknown): boolean {
 }
 
 interface PostgresClient {
-  <T extends readonly object[] = Array<Record<string, unknown>>>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T & { count: number }>
+  (strings: TemplateStringsArray, ...values: unknown[]): Promise<Array<Record<string, unknown>> & { count: number }>
   begin<T>(task: (transaction: PostgresClient) => Promise<T>): Promise<T>
   listen(channel: string, onnotify: (payload: string) => void, onlisten?: () => void): Promise<{ unlisten(): Promise<void> }>
   end(options?: { timeout?: number }): Promise<void>
