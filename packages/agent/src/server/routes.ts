@@ -3535,7 +3535,8 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         }
         return await createChannelHistoryResponse(agent, context, registration, handlerOptions, request)
       }
-      if (await matchedWebhookRegistrationRequiresVerification(registration, context, trigger.id !== "chat.message")) {
+      const webhookVerified = await matchedWebhookRegistrationRequiresVerification(registration, context, trigger.id !== "chat.message")
+      if (webhookVerified) {
         try {
           await verifyAgentWebhookRequest([registration], request, context, {
             rawBody: rawBodyBytes,
@@ -3635,6 +3636,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             {
               rawBody: rawBodyBytes,
               receivedAt: webhookReceivedAt,
+              ...(webhookVerified ? { verifyWebhook: false } : {}),
               ...(stateCommit ? { channelStateCommit: stateCommit } : {}),
             },
           )

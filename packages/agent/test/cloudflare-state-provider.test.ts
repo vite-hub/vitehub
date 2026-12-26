@@ -5,8 +5,7 @@ import { isDurableAgentState } from "../src/internal/state-lock.ts"
 import { createCloudflareAgentState } from "../src/state/providers/cloudflare.ts"
 import { createFakeCloudflareStateNamespace } from "./support/cloudflare-state-namespace.ts"
 
-import type { Lock, QueueEntry } from "chat"
-import type { ViteHubAgentStateDurableObjectNamespace, ViteHubAgentStateDurableObjectStub } from "../src/state/providers/cloudflare.ts"
+import type { QueueEntry } from "chat"
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -359,5 +358,77 @@ describe("Cloudflare Agent State Provider", () => {
     expect(JSON.parse(state.dequeue("thread")!).message.text).toBe("first")
     expect(JSON.parse(state.dequeue("thread")!).message.text).toBe("last")
     expect(state.dequeue("thread")).toBeNull()
+  })
+
+  it("dedupes DO cleanup alarms until an earlier expiry arrives or the alarm fires", async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-08-04T09:00:00.000Z"))
+    const { ViteHubAgentStateDO } = await import("../src/cloudflare/state.ts")
+    const { DatabaseSync } = await import("node:sqlite")
+    const database = new DatabaseSync(":memory:")
+    let nextExpiryQueries = 0
+    const sql = {
+      exec(query: string, ...bindings: Array<string | number | null>) {
+        if (query.includes("next_expiry")) nextExpiryQueries++
+        if (!bindings.length && !/^\s*SELECT/i.test(query)) {
+          database.exec(query)
+          return sqlCursor()
+        }
+        const statement = database.prepare(query)
+        const rows = /^\s*SELECT/i.test(query) ? statement.all(...bindings) as Array<Record<string, unknown>> : (statement.run(...bindings), [])
+        return sqlCursor(rows)
+      },
+    }
+    const setAlarm = vi.fn(async () => {})
+    const ctx = {
+      blockConcurrencyWhile: (callback: () => Promise<void>) => void callback(),
+      storage: {
+        setAlarm,
+        sql,
+        transactionSync: <T>(callback: () => T): T => {
+          database.exec("BEGIN")
+          try {
+            const result = callback()
+            database.exec("COMMIT")
+            return result
+          }
+          catch (error) {
+            database.exec("ROLLBACK")
+            throw error
+          }
+        },
+      },
+    }
+    const state = new ViteHubAgentStateDO(ctx as never, {})
+
+    const first = state.acquireLockWith("sync", 60_000, [], [])
+    expect(first.lock).not.toBeNull()
+    expect(setAlarm).toHaveBeenCalledTimes(1)
+    expect(nextExpiryQueries).toBe(1)
+
+    state.releaseLockWith("sync", first.lock!.token, [], [])
+    vi.setSystemTime(Date.now() + 5_000)
+    const second = state.acquireLockWith("sync", 60_000, [], [])
+    expect(second.lock).not.toBeNull()
+    expect(setAlarm).toHaveBeenCalledTimes(1)
+    expect(nextExpiryQueries).toBe(1)
+
+    state.cacheSet("short", JSON.stringify("x"), 10_000)
+    expect(setAlarm).toHaveBeenCalledTimes(2)
+    expect(setAlarm).toHaveBeenLastCalledWith(Date.now() + 10_000)
+    expect(nextExpiryQueries).toBe(1)
+
+    expect(state.cacheGetMany(["short", "missing"])).toEqual([JSON.stringify("x"), null])
+
+    vi.setSystemTime(Date.now() + 10_000)
+    await state.alarm()
+    expect(state.cacheGet("short")).toBeNull()
+    expect(setAlarm).toHaveBeenCalledTimes(3)
+    expect(setAlarm).toHaveBeenLastCalledWith(second.lock!.expiresAt)
+
+    state.releaseLock("sync", second.lock!.token)
+    vi.setSystemTime(second.lock!.expiresAt)
+    await state.alarm()
+    expect(setAlarm).toHaveBeenCalledTimes(3)
   })
 })

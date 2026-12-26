@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
 import { commitGitHubPullRequestWorkspace, prepareGitHubRepairBase } from "../src/github/repair.ts";
-import { findGitHubHeadReverts } from "../src/github/base-reverts.ts";
+import { findGitHubHeadReverts, revertedLines } from "../src/github/base-reverts.ts";
 import { assertGitHubDependenciesCurrent } from "../src/github/install.ts";
 import { validateGitHubInstallInputs } from "../src/github/install-inputs.ts";
 
@@ -28,6 +28,19 @@ async function fixture() {
   await git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "base");
   return { root, expectedHead: await git(root, "rev-parse", "HEAD") };
 }
+
+it("recognizes a rewrite at exactly 60% overlap even when it omits both rarest words", () => {
+  const base = "alpha βeta gamma delta epsilon";
+  const result = ["gamma delta epsilon", "gamma delta other", "delta epsilon other", "unrelated replacement"].join("\n");
+  expect(revertedLines("", base, "", result)).toEqual({ dropped: [], restored: [] });
+  expect(revertedLines("", base, "", result.replace("gamma delta epsilon", "gamma delta epsilon extra"))).toEqual({ dropped: [base], restored: [] });
+});
+
+it("keeps line counts and order when many rewrites share the same words", () => {
+  const base = "first shared value\nfirst shared value\nsecond shared value";
+  const result = "first shared value\nthird shared value\nfourth shared value";
+  expect(revertedLines("original value", base, "", result)).toEqual({ dropped: ["first shared value", "second shared value"], restored: [] });
+});
 
 it("commits selected repair files on the exact ancestry without running checkout hooks", async () => {
   const { root, expectedHead } = await fixture();

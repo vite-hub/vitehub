@@ -411,10 +411,15 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
       }
       await inbox.setMeta(`issue-priority:${repository}`, ranks, signal)
     }
+    signal?.throwIfAborted()
+    const closed: number[] = []
+    for (const [number, status] of statuses ?? []) if (status !== 'terminal' && !open.has(number)) closed.push(number)
+    const fingerprintKey = (number: number) => `change-fingerprint:${repository}:${number}`
+    const fingerprints = await inbox.metaByKeys([...open.keys(), ...closed].map(fingerprintKey))
+    signal?.throwIfAborted()
     const mark = async (number: number, fingerprint: string, settled: boolean) => {
       signal?.throwIfAborted()
-      if (await inbox.meta(`change-fingerprint:${repository}:${number}`) === fingerprint) return
-      signal?.throwIfAborted()
+      if (fingerprints.get(fingerprintKey(number)) === fingerprint) return
       const key = `snapshot-changed:${repository}:${number}`
       const pending = v.safeParse(pendingChangeSchema, await inbox.meta(key))
       signal?.throwIfAborted()
@@ -433,9 +438,9 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
         base: { sha: pr.baseRefOid ?? undefined, ref: pr.baseRefName } }, signal)
       signal?.throwIfAborted()
       if (seeded.status === 'terminal' && inbox.admitApproved && pr.latestReviews.nodes.some(review => v.is(approvedReview, review))) await mark(number, fingerprint, openPullRequestChecksSettled(pr))
-      else await inbox.setMeta(`change-fingerprint:${repository}:${number}`, fingerprint, signal)
+      else await inbox.setMeta(fingerprintKey(number), fingerprint, signal)
     }
-    for (const [number, status] of statuses ?? []) if (status !== 'terminal' && !open.has(number)) await mark(number, 'closed', true)
+    for (const number of closed) await mark(number, 'closed', true)
     } catch (error) {
       signal?.throwIfAborted()
       onError?.(repository, error)
