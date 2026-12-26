@@ -246,4 +246,63 @@ describe("Connection activity retention", () => {
     await store.access.append(activityEvent({ id: "fresh-3", timestamp: new Date(now).toISOString() }))
     expect(await ids(db)).toEqual(["fresh-1", "fresh-2", "fresh-3"])
   })
+
+  it("runs sampled maxRecords prunes without bypassing or resetting the maxAge cooldown", async () => {
+    const { db } = setup(false)
+    let now = Date.now()
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5)
+    const { prunes, recording } = recordSqlitePrunes(db)
+    const envStore = createDatabaseEnvStore({ db, encryptionKeys, namespace: "connections" })
+    const store = createDatabaseConnectionStore({ activityRetention: { maxAge: "14d", maxRecords: 101 }, db: recording, encryptionKeys })
+
+    const first = activityEvent({ timestamp: new Date(now).toISOString() })
+    await store.access.append(first)
+    expect(prunes).toHaveLength(1)
+    expect(prunes[0]!.sql).toContain("json_extract")
+    expect(prunes[0]!.sql).not.toContain("OFFSET")
+
+    const expired = activityEvent({ timestamp: new Date(now - 20 * day).toISOString() })
+    await envStore.access.append(expired)
+    now += 30_000
+    random.mockReturnValue(0.49)
+    const second = activityEvent({ timestamp: new Date(now).toISOString() })
+    await store.access.append(second)
+    expect(prunes).toHaveLength(2)
+    expect(prunes[1]!.sql).toContain("OFFSET")
+    expect(prunes[1]!.sql).not.toContain("json_extract")
+    expect(await ids(db)).toEqual([first.id, expired.id, second.id])
+
+    now += 30_000
+    random.mockReturnValue(0.5)
+    const third = activityEvent({ timestamp: new Date(now).toISOString() })
+    await store.access.append(third)
+    expect(prunes).toHaveLength(3)
+    expect(prunes[2]!.sql).toContain("json_extract")
+    expect(prunes[2]!.sql).not.toContain("OFFSET")
+    expect(await ids(db)).toEqual([first.id, second.id, third.id])
+  })
+
+  it("caps the maxRecords sampling interval at 250 for large limits", async () => {
+    const { db } = setup(false)
+    const now = Date.now()
+    vi.spyOn(Date, "now").mockReturnValue(now)
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.0039)
+    const { prunes, recording } = recordSqlitePrunes(db)
+    const store = createDatabaseConnectionStore({ activityRetention: { maxRecords: 100_000 }, db: recording, encryptionKeys })
+
+    await store.access.append(activityEvent())
+    expect(prunes).toHaveLength(1)
+    expect(prunes[0]!.sql).toContain("OFFSET")
+    expect(prunes[0]!.sql).toContain("json_extract")
+
+    await store.access.append(activityEvent())
+    expect(prunes).toHaveLength(2)
+    expect(prunes[1]!.sql).toContain("OFFSET")
+    expect(prunes[1]!.sql).not.toContain("json_extract")
+
+    random.mockReturnValue(0.004)
+    await store.access.append(activityEvent())
+    expect(prunes).toHaveLength(2)
+  })
 })

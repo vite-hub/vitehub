@@ -138,4 +138,43 @@ describe("Connection activity retention on Postgres (PGlite)", { timeout: 60_000
     )
     expect(Number(otherCount.rows[0]!.count)).toBe(1)
   })
+
+  it("keeps sampled maxRecords prunes independent of the maxAge cooldown on Postgres", async () => {
+    const { db, pg, prunes } = openPglite()
+    let now = Date.now()
+    vi.spyOn(Date, "now").mockImplementation(() => now)
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5)
+
+    const store = createDatabaseConnectionStore({ activityRetention: { maxAge: "14d", maxRecords: 101 }, db, encryptionKeys })
+    await store.access.append(activityEvent({ id: "pg-first", timestamp: new Date(now).toISOString() }))
+    expect(prunes).toHaveLength(1)
+    expect(prunes[0]!.sql).toContain("jsonb")
+    expect(prunes[0]!.sql).not.toContain("OFFSET")
+
+    const expiredTs = new Date(now - 20 * 24 * 60 * 60 * 1000).toISOString()
+    await seedConnectionsActivity(pg, 1, expiredTs, "pg-expired-")
+
+    now += 30_000
+    random.mockReturnValue(0.49)
+    await store.access.append(activityEvent({ id: "pg-second", timestamp: new Date(now).toISOString() }))
+    expect(prunes).toHaveLength(2)
+    expect(prunes[1]!.sql).toContain("OFFSET")
+    expect(prunes[1]!.sql).not.toContain("jsonb")
+    expect(prunes[1]!.sql).not.toContain("UNION")
+    const afterCountOnly = await pg.query<{ id: string }>(
+      `SELECT id FROM vitehub_env_activity WHERE namespace = 'connections' ORDER BY sequence`,
+    )
+    expect(afterCountOnly.rows.map(row => row.id)).toEqual(["pg-first", "pg-expired-1", "pg-second"])
+
+    now += 30_000
+    random.mockReturnValue(0.5)
+    await store.access.append(activityEvent({ id: "pg-third", timestamp: new Date(now).toISOString() }))
+    expect(prunes).toHaveLength(3)
+    expect(prunes[2]!.sql).toContain("jsonb")
+    expect(prunes[2]!.sql).not.toContain("OFFSET")
+    const afterAgePrune = await pg.query<{ id: string }>(
+      `SELECT id FROM vitehub_env_activity WHERE namespace = 'connections' ORDER BY sequence`,
+    )
+    expect(afterAgePrune.rows.map(row => row.id)).toEqual(["pg-first", "pg-second", "pg-third"])
+  })
 })
