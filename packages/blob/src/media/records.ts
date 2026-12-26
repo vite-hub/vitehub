@@ -377,7 +377,8 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!type || !transformableTypes.has(type)) return null
     }
     if (record.status === "rejected") throw record.reason
-    const stored = !options?.fresh && record.value && !isFresh(record.value, object)
+    const retry = record.value ? !isFresh(record.value, object) : driver.name === "netlify-blobs" || driver.name === "vercel"
+    const stored = !options?.fresh && retry
       ? await readRecord(pathname, { ...options, fresh: true })
       : record.value
     return { object, stored }

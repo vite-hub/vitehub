@@ -627,6 +627,17 @@ describe("image variants on the fs driver", () => {
     expect(again.headers.get("etag")).toBe(response.headers.get("etag"))
   })
 
+  it.each(["netlify-blobs", "vercel"])("checks a cached record miss on %s before rebuilding a variant", async (name) => {
+    const cached = { ...driver, name }
+    const mediaStore = createBlobStorage(cached, "default", { images: transformer })
+    const get = vi.spyOn(cached, "get").mockResolvedValueOnce(null)
+    const response = await mediaStore.serve(request(), "photo.jpg", { variant: { width: 380 } })
+    await response.body?.cancel()
+    expect(response.status).toBe(200)
+    expect(ok(await storage.media.get("photo.jpg"))).toMatchObject({ focal: { x: 0.9, y: 0.5 } })
+    expect(get).toHaveBeenCalledWith("_vitehub/media/records/photo.jpg.json", { fresh: true })
+  })
+
   it("keeps the new upload metadata when the parallel record read sees the previous image", async () => {
     const previous = await driver.get("_vitehub/media/records/photo.jpg.json")
     ok(await storage.media.put("photo.jpg", await photo(1000, 2000), { alt: "Portrait" }))
