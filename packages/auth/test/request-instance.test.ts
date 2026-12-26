@@ -354,6 +354,17 @@ describe("Auth request instances", () => {
     expect(provider.betterAuth).toHaveBeenCalledTimes(2)
   })
 
+  it("shares cacheByInput options while each request starts its own provider", async () => {
+    const resolver = vi.fn(() => ({ appName: "ViteHub", plugins: [admin()] }))
+    const definition = defineAuth(resolver, { cacheByInput: true })
+    const first = authForRequest(request("https://app.example/one"), undefined, definition)
+    const second = authForRequest(request("https://app.example/two"), undefined, definition)
+    expect(second).not.toBe(first)
+    expect(resolver).toHaveBeenCalledOnce()
+    await Promise.all([first.$context, second.$context])
+    expect(authForRequest(request("https://app.example/three"), undefined, definition)).toBe(first)
+  })
+
   it("shares static providers across requests only after startup", async () => {
     const definition = defineAuth({ appName: "ViteHub" })
     const one = request("https://app.example/one")

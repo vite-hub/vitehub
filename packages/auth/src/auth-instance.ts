@@ -1,7 +1,7 @@
 import discoveredDefinition from "#vitehub/auth/definition"
 import { configuredPublicOrigins } from "@vite-hub/runtime/internal/public-url"
 import { betterAuth, getBaseURL } from "better-auth"
-import { authRequestInputKey, resolveAuthOptions, trustsProxyHeaders } from "./runtime-options.ts"
+import { authRequestInputKey, providerOptionsFromSnapshot, resolveAuthOptions, trustsProxyHeaders } from "./runtime-options.ts"
 import { throwAuthenticationProviderError } from "./errors.ts"
 import { getAuthRuntimeState } from "./runtime-state.ts"
 import { withSessionMarker } from "./session-marker.ts"
@@ -167,15 +167,13 @@ export function resolveRequestAuthOptions(
   const providerKey = authRequestInputKey({ env, event, request })
   if (providerKey === undefined) return resolve()
   const { options } = requestProviders(definition)
-  let resolved: ReturnType<typeof resolve> | undefined
-  let cached = options.get(providerKey)
-  if (cached) options.delete(providerKey)
-  else cached = (resolved = resolve()).options
+  const cached = options.get(providerKey) ?? resolve().options
+  options.delete(providerKey)
   options.set(providerKey, cached)
   if (options.size > maxRequestProviders) options.delete(options.keys().next().value!)
   return {
     options: cached,
     providerKey,
-    get providerOptions() { return (resolved ?? resolve()).providerOptions },
+    get providerOptions() { return providerOptionsFromSnapshot(definition, cached, event) },
   }
 }
