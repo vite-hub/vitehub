@@ -703,32 +703,36 @@ describe("image variants on the fs driver", () => {
     expect(ok(await storage.media.get("photo.jpg"))).toMatchObject({ focal: { x: 0.9, y: 0.5 } })
   })
 
-  it.each([true, false])("reloads a concurrent upload before editing during color backfill, extraction succeeds: %s", async (succeeds) => {
+  it.each(["success", "color failure", "head failure"])("reloads a concurrent upload before editing during color backfill: %s", async (result) => {
     ok(await storage.put("edit.jpg", await photo(400, 200)))
     await (await storage.serve(request(), "edit.jpg", { variant: { width: 380 } })).body?.cancel()
     const { getArrayBuffer } = driver
     vi.spyOn(driver, "getArrayBuffer").mockImplementationOnce(async (path, options) => {
       const bytes = await getArrayBuffer.call(driver, path, options)
       ok(await storage.media.put(path, await photo(100, 300), { alt: "Portrait" }))
-      if (!succeeds) vi.spyOn(transformer, "transform").mockRejectedValueOnce(new Error("Color unavailable"))
+      if (result === "head failure") vi.spyOn(driver, "head").mockRejectedValueOnce(new Error("Head unavailable"))
+      if (result === "color failure") vi.spyOn(transformer, "transform").mockRejectedValueOnce(new Error("Color unavailable"))
       return bytes
     })
     ok(await storage.media.update("edit.jpg", { caption: "Edited" }))
     expect(ok(await storage.media.get("edit.jpg"))).toMatchObject({ alt: "Portrait", caption: "Edited", width: 100, height: 300 })
   })
 
-  it("does not serve a cold variant deleted during transformation without ETags", async () => {
-    const { head } = driver
-    vi.spyOn(driver, "head").mockImplementation(async (path) => {
-      const object = await head.call(driver, path)
-      return object && { ...object, etag: undefined }
-    })
+  it.each([true, false])("does not serve a cold variant deleted during transformation with ETags enabled: %s", async (etag) => {
+    ok(await storage.put("deleted.jpg", await photo(400, 200)))
+    if (!etag) {
+      const { head } = driver
+      vi.spyOn(driver, "head").mockImplementation(async (path) => {
+        const object = await head.call(driver, path)
+        return object && { ...object, etag: undefined }
+      })
+    }
     const { transform } = transformer
     vi.spyOn(transformer, "transform").mockImplementationOnce(async (input, operation) => {
-      await driver.delete(["photo.jpg"])
+      await driver.delete(["deleted.jpg"])
       return transform(input, operation)
     })
-    const response = await storage.serve(request(), "photo.jpg", { variant: { width: 380 } })
+    const response = await storage.serve(request(), "deleted.jpg", { variant: { width: 380 } })
     expect(response.status).toBe(404)
   })
 

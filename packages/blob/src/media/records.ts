@@ -212,6 +212,11 @@ function editorialFields(record: MediaRecord | undefined): Pick<MediaRecord, "al
   }
 }
 
+function withEditorialFields(record: MediaRecord, latest: MediaRecord): MediaRecord {
+  const { alt: _alt, caption: _caption, crops: _crops, focal: _focal, screens: _screens, quality: _quality, ...analysis } = record
+  return { ...analysis, ...editorialFields(latest) }
+}
+
 function objectRecord(object: BlobObject, previous: MediaRecord | undefined): MediaRecord {
   const createdAt = previous?.createdAt ?? object.uploadedAt.toISOString()
   return {
@@ -342,7 +347,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
           record = { ...latest, color: record.color }
         }
         else if (JSON.stringify(latest) !== JSON.stringify(mode)) {
-          return latest.etag === record.etag && latest.hash === record.hash ? latest : { ...record, ...editorialFields(latest) }
+          return latest.etag === record.etag && latest.hash === record.hash ? latest : withEditorialFields(record, latest)
         }
         if (!driver.putIf || !head?.etag) {
           if (mode !== "color") await writeRecord(record)
@@ -353,7 +358,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       else {
         const latest = await readRecord(record.pathname, { fresh: true })
         if (latest) {
-          return latest.etag === record.etag && latest.hash === record.hash ? latest : { ...record, ...editorialFields(latest) }
+          return latest.etag === record.etag && latest.hash === record.hash ? latest : withEditorialFields(record, latest)
         }
         await writeRecord(record)
         return record
@@ -367,7 +372,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         const winner = await readRecord(record.pathname, { fresh: true })
         if (winner && winner.etag === record.etag && winner.hash === record.hash) return { ...winner, color: winner.color ?? record.color }
         if (mode === "color") return null
-        if (winner) return { ...record, ...editorialFields(winner) }
+        if (winner) return withEditorialFields(record, winner)
         if (existing?.etag) {
           await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, { type: "replace", etag: existing.etag })
         }
@@ -375,6 +380,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
     catch (error) {
       logFailure({ field: "blob", fields: { op: "media-record-write", store, driver: driver.name }, message: "Blob media record write failed", error }, () => console.error("[vitehub/blob] Media record write failed", error))
+      if (mode === "color") return null
     }
     return record
   }
