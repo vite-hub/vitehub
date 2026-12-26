@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createGmailOAuthClient, gmail, gmailLabelPalette } from "../src/adapters.ts"
-import { getGmailChannelConfig, getGmailMessage, installChannelServerEnv, listGmailHistory, modifyGmailMessage, readGmailSettings, verifyGoogleOidcToken } from "../src/server/internal.ts"
+import { createGmailChannelSyncProvider, getGmailChannelConfig, getGmailMessage, installChannelServerEnv, listGmailHistory, modifyGmailMessage, readGmailSettings, verifyGoogleOidcToken } from "../src/server/internal.ts"
 
 afterEach(() => {
   installChannelServerEnv(undefined)
@@ -288,10 +288,61 @@ describe("Gmail OIDC key caching and label lookups", () => {
     await modifyGmailMessage(client, "m1", { addLabels: ["STARRED"], removeLabels: ["INBOX", "UNREAD"] }, {})
     expect(labelFetches).toBe(0)
     await modifyGmailMessage(client, "m1", { addLabels: ["Work"], removeLabels: ["Receipts"] }, {})
+    await modifyGmailMessage(client, "m1", { addLabels: ["Receipts"], currentLabelIds: ["Label_2"], removeLabels: ["Work"] }, {})
     expect(labelFetches).toBe(1)
     expect(modifies).toEqual([
       { addLabelIds: ["STARRED"], removeLabelIds: ["INBOX", "UNREAD"] },
       { addLabelIds: ["Label_1"], removeLabelIds: ["Label_2"] },
     ])
+  })
+})
+
+describe("createGmailChannelSyncProvider()", () => {
+  it("fetches colored label details with bounded concurrency and reuses planned labels in apply()", async () => {
+    const labelNames = Array.from({ length: 14 }, (_, index) => `Label_${index + 1}`)
+    const declared = Object.fromEntries(labelNames.map(name => [name, { color: { backgroundColor: "#000000", textColor: "#ffffff" } }]))
+    let listCalls = 0
+    let detailCalls = 0
+    let inFlight = 0
+    let maxInFlight = 0
+    const provider = createGmailChannelSyncProvider({
+      client: () => async (request) => {
+        if (request.path === "labels") {
+          listCalls += 1
+          return { labels: labelNames.map((name, index) => ({ id: `L_${index + 1}`, labelListVisibility: "labelShow", messageListVisibility: "show", name, type: "user" })) }
+        }
+        if (request.path.startsWith("labels/")) {
+          detailCalls += 1
+          inFlight += 1
+          if (inFlight > maxInFlight) maxInFlight = inFlight
+          await new Promise(resolve => setTimeout(resolve, 10))
+          inFlight -= 1
+          const id = request.path.slice("labels/".length)
+          const index = Number(id.slice(2)) - 1
+          return { color: { backgroundColor: "#000000", textColor: "#ffffff" }, id, labelListVisibility: "labelShow", messageListVisibility: "show", name: labelNames[index]!, type: "user" }
+        }
+        if (request.path === "watch") return { expiration: String(Date.now() + 86_400_000), historyId: "200" }
+        return {}
+      },
+      labels: declared,
+      resourceKey: "gmail:test@example.com",
+      topic: "projects/example/topics/mail",
+    })
+
+    const plan = await provider.plan({ fetch: globalThis.fetch, force: false })
+    expect(listCalls).toBe(1)
+    expect(detailCalls).toBe(14)
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(5)
+    expect(Object.keys(plan.current.labels as Record<string, unknown>)).toEqual(labelNames)
+
+    const applied = await provider.apply(plan, globalThis.fetch)
+    expect(applied).toMatchObject({ labels: { created: [], updated: [] }, watch: { historyId: "200" } })
+    expect(listCalls).toBe(1)
+    expect(detailCalls).toBe(14)
+
+    await provider.apply(plan, globalThis.fetch)
+    expect(listCalls).toBe(2)
+    expect(detailCalls).toBe(28)
   })
 })
