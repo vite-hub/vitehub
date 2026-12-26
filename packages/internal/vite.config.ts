@@ -23,6 +23,7 @@ export default defineConfig({
       "src/config-edit.ts",
       "src/console.ts",
       "src/console-mcp.ts",
+      "src/mcp-discovery.ts",
       "src/console-signature.ts",
       "src/console-view-spec.ts",
       "src/contributions.ts",

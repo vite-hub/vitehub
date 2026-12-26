@@ -36,6 +36,7 @@ import {
   readGmailSettings,
   trashGmailMessage,
   type GmailChannelConfig,
+  type GmailPushResult,
 } from "@vite-hub/channels/server/internal"
 import type { GmailChannelAdapter, GmailClient, GmailLabelSettings, GmailMessage, GmailModifyInput, GmailSettings } from "@vite-hub/channels/adapters"
 import { gmailConnectionHistory, gmailHistoryCollection, gmailMessagePrompt } from "../internal/gmail-history.ts"
@@ -115,6 +116,12 @@ export function agentGmailChannel(value: unknown): GmailChannel | undefined {
 function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelConfig): GmailChannel<AgentRuntimeConfig> {
   let verifiedMailbox: { address: string, key: string, verifiedAt: number } | undefined
   const cursors = new Map<string, string>()
+  const verifiedPushes = new WeakMap<Request, {
+    audience?: string
+    push: Extract<GmailPushResult, { ok: true }>
+    serviceAccount?: string
+    subscription?: string
+  }>()
   const mailboxKey = async (settings: GmailSettings, context: AgentCallbackContext<AgentRuntimeConfig>): Promise<string | undefined> => {
     if (options.client) return undefined
     if (connection) return await gmailConnectionGrant(connection, resolveClient, context)
@@ -122,12 +129,31 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
   }
   const cachedMailbox = (key: string | undefined): string | undefined =>
     key !== undefined && verifiedMailbox?.key === key && Date.now() - verifiedMailbox.verifiedAt < gmailMailboxMaxAgeMs ? verifiedMailbox.address : undefined
-  const mailboxProfile = async (key: string | undefined, client: GmailClient): Promise<{ address: string, historyId?: string }> => {
+  const mailboxProfile = async (key: string | undefined, client: GmailClient, context: AgentCallbackContext<AgentRuntimeConfig>): Promise<{ address: string, historyId?: string }> => {
     const cached = cachedMailbox(key)
     if (cached) return { address: cached }
+    if (connection && key !== undefined && verifiedMailbox && verifiedMailbox.key !== key) {
+      await resetGmailConnectionLabelCache(connection, resolveClient, context)
+    }
     const profile = await gmailMailboxProfile(client)
     if (key !== undefined) verifiedMailbox = { address: profile.emailAddress, key, verifiedAt: Date.now() }
     return { address: profile.emailAddress, historyId: profile.historyId }
+  }
+  const readVerifiedPush = async (
+    context: AgentCallbackContext<AgentRuntimeConfig>,
+    input: unknown,
+    settings: GmailSettings,
+  ): Promise<GmailPushResult> => {
+    const cached = context.request ? verifiedPushes.get(context.request) : undefined
+    if (
+      cached
+      && cached.audience === settings.pubsubAudience
+      && cached.serviceAccount === settings.pubsubServiceAccount
+      && cached.subscription === settings.pubsubSubscription
+    ) {
+      return cached.push
+    }
+    return await readGmailPush(input, settings, options.fetch ?? globalThis.fetch)
   }
   const resolveClient = async (context?: AgentCallbackContext<AgentRuntimeConfig>): Promise<GmailClient> => {
     if (options.client) return options.client
@@ -176,10 +202,24 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
       push: defineChannelTrigger<unknown, AgentRuntimeConfig>({
         async invoke(context, input) {
           const settings = await gmailChannelSettings(context)
-          const push = await readGmailPush(input, settings, options.fetch ?? globalThis.fetch)
+          const push = await readVerifiedPush(context, input, settings)
           if (!push.ok) return Response.json({ accepted: false, reason: push.reason }, { status: push.status })
           const state = context.channelState
           if (!state) return Response.json({ accepted: false, reason: "Gmail push needs Channel state from the webhook route." }, { status: 503 })
+          const notifiedMailbox = push.emailAddress.trim().toLowerCase()
+          const { isGmailNotificationCovered, syncGmailMailbox } = await import("../internal/gmail-channel.ts")
+          if (options.client && isGmailNotificationCovered(cursors, state, notifiedMailbox, push.historyId)) {
+            return new Response(null, { status: 204 })
+          }
+          if (
+            connection
+            && verifiedMailbox
+            && Date.now() - verifiedMailbox.verifiedAt < gmailMailboxMaxAgeMs
+            && verifiedMailbox.address.trim().toLowerCase() === notifiedMailbox
+            && isGmailNotificationCovered(cursors, state, notifiedMailbox, push.historyId)
+          ) {
+            return new Response(null, { status: 204 })
+          }
           let client: GmailClient
           let key: string | undefined
           try {
@@ -190,14 +230,12 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
             return Response.json({ accepted: false, reason: error instanceof Error ? error.message : String(error) }, { status: 503 })
           }
           const verified = cachedMailbox(key)
-          const notifiedMailbox = push.emailAddress.trim().toLowerCase()
           if (verified && notifiedMailbox !== verified.trim().toLowerCase()) {
             return Response.json({ accepted: false, reason: "Gmail notification belongs to another mailbox." }, { status: 400 })
           }
-          const { isGmailNotificationCovered, syncGmailMailbox } = await import("../internal/gmail-channel.ts")
-          if ((options.client || verified) && isGmailNotificationCovered(cursors, state, notifiedMailbox, push.historyId)) return new Response(null, { status: 204 })
+          if (verified && isGmailNotificationCovered(cursors, state, notifiedMailbox, push.historyId)) return new Response(null, { status: 204 })
           try {
-            const mailbox = (verified ?? (await mailboxProfile(key, client)).address).trim().toLowerCase()
+            const mailbox = (verified ?? (await mailboxProfile(key, client, context)).address).trim().toLowerCase()
             if (notifiedMailbox !== mailbox) {
               return Response.json({ accepted: false, reason: "Gmail notification belongs to another mailbox." }, { status: 400 })
             }
@@ -234,7 +272,7 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
         async invoke(context) {
           const settings = await gmailChannelSettings(context)
           const client = await settingsClient(settings, context)
-          const profile = await mailboxProfile(await mailboxKey(settings, context), client)
+          const profile = await mailboxProfile(await mailboxKey(settings, context), client, context)
           const { syncGmailMailbox } = await import("../internal/gmail-channel.ts")
           await syncGmailMailbox({
             bodyLimit,
@@ -278,6 +316,14 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
           catch { throw agentHttpError(400, "Invalid Pub/Sub push request.") }
           const push = await readGmailPush({ payload, request: { headers: Object.fromEntries(request.headers.entries()) } }, settings, options.fetch ?? globalThis.fetch)
           if (!push.ok) throw agentHttpError(push.status, push.reason)
+          const verifiedEntry = {
+            audience: settings.pubsubAudience,
+            push,
+            serviceAccount: settings.pubsubServiceAccount,
+            subscription: settings.pubsubSubscription,
+          }
+          verifiedPushes.set(request, verifiedEntry)
+          if (context?.request) verifiedPushes.set(context.request, verifiedEntry)
           return true
         },
       },
@@ -305,8 +351,42 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
   })
 }
 
+const connectionLabelCacheKeys = new WeakMap<object, Map<string, object>>()
+
+function connectionLabelCacheScope(connection: string, connectionContext: AgentConnectionClientContext): string {
+  const agentName = connectionContext[agentEnvIdentity]?.name ?? connectionContext.agentIdentity?.name ?? ""
+  return `${connection}\0${agentName}`
+}
+
+function resolveConnectionLabelCacheKey(connection: string, connectionContext: AgentConnectionClientContext): object {
+  const runtime = agentConnectionsRuntime(connectionContext, connection, "gmail")
+  let scopes = connectionLabelCacheKeys.get(runtime)
+  if (!scopes) {
+    scopes = new Map()
+    connectionLabelCacheKeys.set(runtime, scopes)
+  }
+  const scope = connectionLabelCacheScope(connection, connectionContext)
+  let key = scopes.get(scope)
+  if (!key) {
+    key = {}
+    scopes.set(scope, key)
+  }
+  return key
+}
+
+async function resetGmailConnectionLabelCache(connection: string, resolveClient: unknown, context?: AgentCallbackContext & { [agentEnvIdentity]?: AgentHostIdentity }): Promise<void> {
+  const connectionContext = await gmailConnectionContext(connection, resolveClient, context)
+  const runtime = agentConnectionsRuntime(connectionContext, connection, "gmail")
+  connectionLabelCacheKeys.get(runtime)?.delete(connectionLabelCacheScope(connection, connectionContext))
+}
+
 async function gmailConnectionClient(connection: string, resolveClient: unknown, context?: AgentCallbackContext & { [agentEnvIdentity]?: AgentHostIdentity }): Promise<GmailClient> {
-  return createGmailConnectionClient(useAgentConnectionClient(await gmailConnectionContext(connection, resolveClient, context), connection, "gmail", { rejectApprovals: true }), connection)
+  const connectionContext = await gmailConnectionContext(connection, resolveClient, context)
+  return createGmailConnectionClient(
+    useAgentConnectionClient(connectionContext, connection, "gmail", { rejectApprovals: true }),
+    connection,
+    { labelCacheKey: resolveConnectionLabelCacheKey(connection, connectionContext) },
+  )
 }
 
 async function gmailConnectionGrant(connection: string, resolveClient: unknown, context: AgentCallbackContext & { [agentEnvIdentity]?: AgentHostIdentity }): Promise<string | undefined> {

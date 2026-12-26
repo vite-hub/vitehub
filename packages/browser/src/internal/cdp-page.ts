@@ -3,6 +3,7 @@ import type { Duration } from "@vite-hub/runtime"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
+import { decodeBase64 } from "./base64.ts"
 import { blockedBrowserUrl, createPublicHostCache, guardPublicNetwork } from "./network-guard.ts"
 import { browserProviderError } from "../errors.ts"
 import { locatorExpression } from "./cdp-locator.injected.ts"
@@ -25,6 +26,7 @@ const DEFAULT_TIMEOUT_MS = 30_000
 
 interface AttachedPage {
   page: BrowserPage
+  screenshotBase64(options?: BrowserScreenshotOptions): Promise<string>
   send<TResult = unknown>(method: string, params?: object): Promise<TResult>
 }
 
@@ -158,13 +160,6 @@ function timeoutOf(options: { timeout?: Duration }): number {
   return options.timeout === undefined ? DEFAULT_TIMEOUT_MS : parseDuration(options.timeout, "timeout")
 }
 
-function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(data)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
-  return bytes
-}
-
 async function pollUntil(deadline: number, operation: string, check: (remainingMs: number) => Promise<boolean>): Promise<void> {
   do {
     if (await check(Math.max(0, deadline - Date.now()))) return
@@ -271,19 +266,19 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     () => browserProviderError("cdp", operation),
     { timeoutMs: Math.max(0, setupDeadline - Date.now()) },
   )
-  const targets = await setup(client.send<{
-    targetInfos?: Array<{ targetId?: string, type?: string }>
-  }>("Target.getTargets"), "find the browser page target")
-  const pages = targets.targetInfos?.filter(target => target.type === "page") ?? []
   let targetId = client.preferredTargetId
-    ? pages.find(target => target.targetId === client.preferredTargetId)?.targetId
-    : pages[0]?.targetId
-  if (client.preferredTargetId && !targetId) throw browserProviderError("cdp", "find the browser page target")
   if (!targetId) {
-    const created = await setup(client.send<{ targetId?: string }>("Target.createTarget", {
-      url: "about:blank",
-    }), "create the browser page target")
-    targetId = created.targetId
+    const targets = await setup(client.send<{
+      targetInfos?: Array<{ targetId?: string, type?: string }>
+    }>("Target.getTargets"), "find the browser page target")
+    const pages = targets.targetInfos?.filter(target => target.type === "page") ?? []
+    targetId = pages[0]?.targetId
+    if (!targetId) {
+      const created = await setup(client.send<{ targetId?: string }>("Target.createTarget", {
+        url: "about:blank",
+      }), "create the browser page target")
+      targetId = created.targetId
+    }
   }
   if (!targetId) throw browserProviderError("cdp", "create the browser page target")
 
@@ -585,6 +580,44 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     return await evaluatePage(pageScript(script, arg), "evaluate the page function")
   }
 
+  const screenshotBase64 = async (options: BrowserScreenshotOptions = {}): Promise<string> => {
+    assertPageUsable()
+    const { format, fullPage, quality, scale } = screenshotParams(options, kitesurf)
+    const { data } = await runQueued("take a page screenshot", async () => {
+      let bounds: ScreenshotBounds | undefined
+      if (fullPage || (scale !== undefined && scale !== 1)) {
+        const sizeTask = send<{ result?: { value?: PageSize } }>("Runtime.evaluate", { expression: pageSizeExpression, returnByValue: true })
+        const layoutTask = fullPage && !kitesurf
+          ? send<{ cssContentSize: ScreenshotBounds }>("Page.getLayoutMetrics")
+          : undefined
+        const [{ result }, layout] = await Promise.all([sizeTask, layoutTask])
+        const size = result?.value
+        if (!size) throw browserProviderError("cdp", "read the page size for a screenshot")
+        if (layout) {
+          const { cssContentSize } = layout
+          bounds = {
+            ...cssContentSize,
+            height: Math.max(cssContentSize.height, size.height),
+            width: Math.max(cssContentSize.width, size.width),
+          }
+        }
+        else if (fullPage) {
+          bounds = { height: size.fullHeight, width: size.fullWidth, x: 0, y: 0 }
+        }
+        else {
+          bounds = { height: size.height, width: size.width, x: size.x, y: size.y }
+        }
+      }
+      return await send<{ data: string }>("Page.captureScreenshot", {
+        captureBeyondViewport: fullPage,
+        ...(bounds ? { clip: { ...bounds, scale: scale ?? 1 } } : {}),
+        format,
+        ...(quality === undefined ? {} : { quality }),
+      })
+    })
+    return data
+  }
+
   const page: BrowserPage = {
     async addInitScript(script: string | ((arg: never) => unknown), arg?: unknown) {
       const source = pageScript(script, arg)
@@ -596,41 +629,7 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     },
     evaluate,
     async screenshot(options = {}) {
-      assertPageUsable()
-      const { format, fullPage, quality, scale } = screenshotParams(options, kitesurf)
-      const { data } = await runQueued("take a page screenshot", async () => {
-        let bounds: ScreenshotBounds | undefined
-        if (fullPage || (scale !== undefined && scale !== 1)) {
-          const sizeTask = send<{ result?: { value?: PageSize } }>("Runtime.evaluate", { expression: pageSizeExpression, returnByValue: true })
-          const layoutTask = fullPage && !kitesurf
-            ? send<{ cssContentSize: ScreenshotBounds }>("Page.getLayoutMetrics")
-            : undefined
-          const [{ result }, layout] = await Promise.all([sizeTask, layoutTask])
-          const size = result?.value
-          if (!size) throw browserProviderError("cdp", "read the page size for a screenshot")
-          if (layout) {
-            const { cssContentSize } = layout
-            bounds = {
-              ...cssContentSize,
-              height: Math.max(cssContentSize.height, size.height),
-              width: Math.max(cssContentSize.width, size.width),
-            }
-          }
-          else if (fullPage) {
-            bounds = { height: size.fullHeight, width: size.fullWidth, x: 0, y: 0 }
-          }
-          else {
-            bounds = { height: size.height, width: size.width, x: size.x, y: size.y }
-          }
-        }
-        return await send<{ data: string }>("Page.captureScreenshot", {
-          captureBeyondViewport: fullPage,
-          ...(bounds ? { clip: { ...bounds, scale: scale ?? 1 } } : {}),
-          format,
-          ...(quality === undefined ? {} : { quality }),
-        })
-      })
-      return decodeBase64(data)
+      return decodeBase64(await screenshotBase64(options))
     },
     async setCookies(cookies) {
       await runQueued("set browser cookies", () => send("Network.setCookies", { cookies }))
@@ -755,5 +754,5 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     },
   }
 
-  return { page, send }
+  return { page, screenshotBase64, send }
 }

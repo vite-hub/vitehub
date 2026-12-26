@@ -1,6 +1,6 @@
 import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { authCloudflareEnv } from "./request.ts"
+import { authEnvValue } from "./request.ts"
 import { refreshSessionRole } from "./session-cookie-refresh.ts"
 
 import type { ViteHubContext } from "@vite-hub/runtime"
@@ -52,8 +52,7 @@ function parseEntry(entry: string): AdminEntry {
 
 /** The accounts and emails in `VITEHUB_ADMINS`, separated by commas. */
 export function readAdmins(event?: ViteHubContext): AdminEntry[] {
-  const env: Record<string, unknown> = { ...globalThis.process?.env, ...authCloudflareEnv(event) }
-  const value = env[adminsVariable]
+  const value = authEnvValue(adminsVariable, event)
   if (typeof value !== "string") return []
   const entries = value.split(",").map(entry => entry.trim()).filter(Boolean).map(parseEntry)
   return entries.filter((entry, index) => entries.findIndex(other => formatAdminEntry(other) === formatAdminEntry(entry)) === index)

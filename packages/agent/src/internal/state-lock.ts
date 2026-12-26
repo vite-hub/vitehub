@@ -21,6 +21,8 @@ export interface AtomicAgentStateLockAdapter extends StateAdapter {
    * `false` when the lease was lost, and the mutations then do not apply. Optional, like `acquireLockWith`.
    */
   releaseLockWith?(lock: Lock, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]): Promise<{ committed: boolean, values: unknown[] }>
+  /** Reads `keys` in one request. Missing keys read as `null`. Optional, like `acquireLockWith`. */
+  getMany?(keys: readonly string[]): Promise<unknown[]>
   /** Colocate cache and locks without changing existing cache keys or storage identity. */
   forCacheLocks?(): AtomicAgentStateLockAdapter
 }
@@ -72,6 +74,12 @@ export async function acquireLockWithSeparateCalls(
   }
   await state.releaseLock(lock)
   return { lock: null, values: [] }
+}
+
+/** Reads `keys`, using a single batched RPC when the State adapter supports it. */
+export async function getManyCacheValues(state: AtomicAgentStateLockAdapter, keys: readonly string[]): Promise<unknown[]> {
+  if (state.getMany) return await state.getMany(keys)
+  return await Promise.all(keys.map(key => state.get(key)))
 }
 
 /** Applies `mutations` under the lease, releases the lock, then reads `keys`. A missing key reads as `null`. */

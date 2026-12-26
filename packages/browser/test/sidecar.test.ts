@@ -68,9 +68,21 @@ describe("cdpBrowser({ egress: \"vitehub-sidecar\" })", () => {
     const session = await driver.open({ network: "public" })
 
     expect(session.networkEnforcement).toBe("connections")
-    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["http://127.0.0.1:9222/vitehub/sidecar", "http://127.0.0.1:9222/json/version"])
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["http://127.0.0.1:9222/vitehub/sidecar"])
     expect(fetch.mock.calls[0]?.[1]).toMatchObject({ headers: { authorization: "Bearer secret" }, redirect: "manual" })
     expect(endpoints).toEqual(["ws://127.0.0.1:9222/devtools/browser/abc"])
+    await session.close()
+  })
+
+  it("preserves HTTPS upgrade and query parameters from the sidecar handshake without fetching /json/version", async () => {
+    const endpoints = stubSocket()
+    const fetch = vi.fn(async (_input: URL | string) => Response.json({ browser: "/devtools/browser/abc", egress: "connections" }))
+    vi.stubGlobal("fetch", fetch)
+
+    const session = await cdpBrowser({ egress: "vitehub-sidecar", url: "https://sidecar.example/prefix?token=fixture#frag" }).open({ network: "public" })
+
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://sidecar.example/prefix/vitehub/sidecar?token=fixture#frag"])
+    expect(endpoints).toEqual(["wss://sidecar.example/devtools/browser/abc?token=fixture"])
     await session.close()
   })
 
@@ -100,9 +112,17 @@ describe("cdpBrowser({ egress: \"vitehub-sidecar\" })", () => {
 
   it("refuses a handshake that names another browser than the endpoint", async () => {
     const endpoints = stubSocket()
-    vi.stubGlobal("fetch", vi.fn(async (input: URL | string) => new URL(input).pathname === "/vitehub/sidecar"
-      ? Response.json({ browser: "/devtools/browser/other", egress: "connections" })
-      : Response.json({ webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/abc" })))
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ browser: "/devtools/browser/other", egress: "connections" })))
+    await expect(cdpBrowser({ egress: "vitehub-sidecar", url: "ws://127.0.0.1:9222/devtools/browser/abc" }).open({ network: "public" })).rejects.toMatchObject({
+      code: "BROWSER_SIDECAR_UNAVAILABLE",
+      message: expect.stringContaining("another browser"),
+    })
+    expect(endpoints).toEqual([])
+  })
+
+  it("refuses a sidecar handshake whose browser path escapes /devtools/", async () => {
+    const endpoints = stubSocket()
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ browser: "/devtools/browser/../../other", egress: "connections" })))
     await expect(cdpBrowser({ egress: "vitehub-sidecar", url: "http://127.0.0.1:9222" }).open({ network: "public" })).rejects.toMatchObject({
       code: "BROWSER_SIDECAR_UNAVAILABLE",
       message: expect.stringContaining("another browser"),
@@ -111,21 +131,19 @@ describe("cdpBrowser({ egress: \"vitehub-sidecar\" })", () => {
   })
 
   it.each([
-    ["redirects", () => new Response(null, { headers: { location: "http://other:9222/json/version" }, status: 302 })],
+    ["redirects", () => new Response(null, { headers: { location: "http://other:9222/vitehub/sidecar" }, status: 302 })],
     ["refuses the host", () => new Response("Host header is specified and is not an IP address or localhost.", { status: 500 })],
-  ])("fails closed when sidecar discovery %s (#6604)", async (_name, discovery) => {
+  ])("fails closed when sidecar handshake %s without DNS fallback or /json/version (#6604)", async (_name, handshake) => {
     const endpoints = stubSocket()
     const lookup = vi.spyOn(dns, "lookup").mockRejectedValue(new Error("Unexpected DNS fallback"))
     syncBuiltinESMExports()
-    const fetch = vi.fn(async (input: URL | string, _init?: RequestInit) => new URL(input).pathname === "/vitehub/sidecar"
-      ? Response.json({ browser: "/devtools/browser/abc", egress: "connections" })
-      : discovery())
+    const fetch = vi.fn(async () => handshake())
     vi.stubGlobal("fetch", fetch)
 
     await expect(cdpBrowser({ egress: "vitehub-sidecar", url: "http://browser:9222" }).open({ network: "public" })).rejects.toMatchObject({
-      code: "BROWSER_PROVIDER_ERROR",
+      code: "BROWSER_SIDECAR_UNAVAILABLE",
     })
-    expect(fetch).toHaveBeenLastCalledWith(new URL("http://browser:9222/json/version"), expect.objectContaining({ redirect: "manual" }))
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(new URL("http://browser:9222/vitehub/sidecar"), expect.objectContaining({ redirect: "manual" }))
     expect(lookup).not.toHaveBeenCalled()
     expect(endpoints).toEqual([])
   })
