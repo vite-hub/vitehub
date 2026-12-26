@@ -20,7 +20,7 @@ import type {
   AgentRunInput,
   AgentHookObserverHooks,
 } from "../types.ts"
-import { type InvocationRunContext, toTraceContext } from "./context.ts"
+import { type AgentInvocationContext, type InvocationRunContext, toTraceContext } from "./context.ts"
 import { traceAgentInvocationError } from "../trace.ts"
 import { channelMessageContextKey, channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
 import {
@@ -382,7 +382,7 @@ export async function deliverUnpreparedWorkflowFailure<TRuntimeConfig extends Ag
 }
 
 export async function startInvocationCapabilities<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS>(
-  invocation: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>,
+  invocation: AgentInvocationContext<TRuntimeConfig, CALL_OPTIONS>,
   startCapabilities: () => Promise<AgentChannelDeliveryEffectIntent[]>,
 ) {
   try {

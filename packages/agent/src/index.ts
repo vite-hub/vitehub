@@ -2732,7 +2732,7 @@ async function executeAgentInvocationWithCapacityLease<
     const streamed = withStreamedResult(stream, value, undefined, context.toolResults, context.tools, observe)
     try {
       for await (const chunk of streamed.stream) {
-        if (isRuntimeRecord(chunk) && chunk.type === "error" && !chunk.recoverable) throw new Error(String(chunk.error))
+        if (isRuntimeRecord(chunk) && chunk.type === "error" && !chunk.recoverable) throw agentDiagnostics.AGENT_R0438({ message: String(chunk.error) })
       }
     }
     catch (error) {
