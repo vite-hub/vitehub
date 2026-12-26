@@ -216,6 +216,57 @@ describe("age and size", () => {
     expect(disk.keys).toEqual(["b", "c"])
   })
 
+  it("evicts by age and breaks ties by first insertion when storage fails", async () => {
+    const disk = createFakeDisk()
+    disk.failing = true
+    let time = 10
+    const page = openPage(disk, undefined, { maxBytes: 6, now: () => time })
+    await page.open()
+    await page.setAccount("ada")
+    expect(page.inspect().storage).toBe("memory")
+    const keys = () => page.inspect().entries.map(entry => entry.key)
+
+    answer(page, "z", "1")
+    answer(page, "a", "2")
+    answer(page, "z", "3")
+    answer(page, "b", "4")
+    expect(keys()).toEqual(["a", "b"])
+
+    time++
+    answer(page, "a", "5")
+    answer(page, "c", "6")
+    expect(keys()).toEqual(["a", "c"])
+
+    await page.clear()
+    answer(page, "a", "1")
+    answer(page, "b", "2")
+    time--
+    answer(page, "c", "3")
+    expect(keys()).toEqual(["b", "c"])
+    time++
+    answer(page, "d", "4")
+    expect(keys()).toEqual(["b", "d"])
+  })
+
+  it("evicts the oldest copy when the disk returns newer copies first", async () => {
+    const disk = createFakeDisk()
+    let time = 1
+    const page = openPage(disk, undefined, { now: () => time })
+    await page.open()
+    await page.setAccount("ada")
+    answer(page, "a", "1")
+    answer(page, "b", "2")
+    time++
+    answer(page, "a", "3")
+    answer(page, "c", "4")
+    await page.settled()
+
+    const reload = openPage(disk, undefined, { maxBytes: 6, now: () => time })
+    await reload.open()
+    expect(reload.inspect().entries.map(entry => entry.key)).toEqual(["a", "c"])
+    await reload.settled()
+  })
+
   it("counts an overwritten, removed, or reset copy once against the size cap", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined)
     let time = 1
