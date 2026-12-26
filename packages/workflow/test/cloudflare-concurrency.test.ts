@@ -66,6 +66,23 @@ describe("the Durable Object counter", () => {
     expect(await counter.acquire("c", 2, instanceBinding)).toBe(true)
   })
 
+  it("keeps a released place for replay but counts a restart against the limit", async () => {
+    const statuses = new Map([["a", "running"], ["b", "running"]])
+    const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), { [instanceBinding]: createWorkflowInstanceBinding(statuses) })
+
+    expect(await counter.acquire("a", 1, instanceBinding)).toBe(true)
+    await counter.release("a")
+    expect(await counter.holds("a")).toBe(true)
+    statuses.set("a", "complete")
+    expect(await counter.acquire("b", 1, instanceBinding)).toBe(true)
+
+    statuses.set("a", "running")
+    expect(await counter.acquire("a", 1, instanceBinding)).toBe(false)
+    expect(await counter.holds("a")).toBe(false)
+    await counter.release("b")
+    expect(await counter.acquire("a", 1, instanceBinding)).toBe(true)
+  })
+
   it("gives the place of a run that ended without release to the next run", async () => {
     const statuses = new Map([["a", "running"], ["b", "queued"]])
     const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), { [instanceBinding]: createWorkflowInstanceBinding(statuses) })
@@ -101,6 +118,42 @@ describe("the Durable Object counter", () => {
 
     unavailable = false
     expect(await counter.acquire("waiting", 1, instanceBinding)).toBe(true)
+  })
+
+  it("defers external status RPC pruning of released runs until capacity or threshold is reached", async () => {
+    const statuses = new Map<string, string>()
+    let statusCalls = 0
+    const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), {
+      [instanceBinding]: {
+        get: async (id: string) => ({
+          status: async () => {
+            statusCalls++
+            return { status: statuses.get(id) ?? "complete" }
+          },
+        }),
+      },
+    })
+
+    for (let index = 0; index < 15; index++) {
+      const id = `run-${index}`
+      statuses.set(id, "running")
+      expect(await counter.acquire(id, 4, instanceBinding)).toBe(true)
+      await counter.release(id)
+      statuses.set(id, "complete")
+    }
+    expect(statusCalls).toBe(0)
+    expect(await counter.holds("run-0")).toBe(true)
+
+    statuses.set("run-15", "running")
+    expect(await counter.acquire("run-15", 4, instanceBinding)).toBe(true)
+    await counter.release("run-15")
+    statuses.set("run-15", "complete")
+    expect(statusCalls).toBe(0)
+
+    statuses.set("run-16", "running")
+    expect(await counter.acquire("run-16", 4, instanceBinding)).toBe(true)
+    expect(statusCalls).toBe(16)
+    expect(await counter.holds("run-0")).toBe(false)
   })
 })
 
