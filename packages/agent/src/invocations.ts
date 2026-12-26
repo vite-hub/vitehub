@@ -8,6 +8,33 @@ import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocation
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { arrayBufferByteLength, isAggregateErrorValue, isArray, isArrayBufferView, isDateValue, isInstance, isRegExpValue, reflectedMapEntries, reflectedSetValues } from "./internal/intrinsic-values.ts"
 import { appendObservationBatch } from "./invocations/observation-batch.ts"
+import {
+  AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE,
+  APPENDED_OBSERVATION_ATTRIBUTE,
+  cloneObservation,
+  invocationCapabilityIds,
+  isAppendedObservation,
+  MAX_CAPABILITY_IDS,
+  normalizedCapabilityId,
+  observationCapabilityId,
+  observationIdentity,
+  observationPersistenceKey,
+  observationTitle,
+  outcomeObservationPriority,
+  prioritizePendingOutcomes,
+  recoverableOutcomeObservation,
+  retainedPriorityOutcomes,
+  sameObservation,
+  truncatedObservation,
+} from "./invocations/observation-priority.ts"
+import {
+  confirmPendingOnRunningSymbol,
+  markAtomicTerminalReleaseStore,
+  markBatchObservationUpdatesStore,
+  storeSupportsAtomicTerminalRelease,
+  storeSupportsBatchObservationUpdates,
+} from "./invocations/store-capabilities.ts"
+export { AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE, confirmPendingOnRunningSymbol, invocationCapabilityIds, isAppendedObservation, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, MAX_CAPABILITY_IDS, storeSupportsAtomicTerminalRelease, storeSupportsBatchObservationUpdates }
 import { searchableAgentInvocationText } from "./invocations/search.ts"
 import { createTraceEventLog, isRuntimeDiagnostic, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
@@ -45,7 +72,6 @@ const instanceLocalSymbol = Symbol.for("vitehub.agentInvocationsInstanceLocal")
 const MAX_ANNOTATIONS = 32
 const MAX_ANNOTATION_KEY_LENGTH = 64
 const MAX_ANNOTATION_STRING_LENGTH = 512
-export const MAX_CAPABILITY_IDS = 256
 const MAX_METADATA_STRING_LENGTH = 512
 const MAX_OBSERVATION_CONTENT_STRING_LENGTH = 64 * 1024
 const MAX_OBSERVATIONS = 32 * 1024
@@ -68,10 +94,8 @@ export { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUN
 export { agentInvocationId, boundedIdentity } from "./invocations/identity.ts"
 export { serializedObservationsByteLength } from "./internal/invocation-observation-bytes.ts"
 export const AGENT_INVOCATION_INPUT_REDACTED_ATTRIBUTE = "vitehub.input.redacted"
-export const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
 export const PROMPT_TRUNCATED_ATTRIBUTE = "input.prompt.truncated"
 export const INVOKER_PROFILE_TRUNCATED_ATTRIBUTE = "agent.invoker.profile.id.truncated"
-const APPENDED_OBSERVATION_ATTRIBUTE = "vitehub.observation.appended"
 const CANONICAL_TRACE_ATTRIBUTE_KEYS = new Set([
   "input.replay.version",
   "input.promptChanged",
@@ -248,7 +272,9 @@ export interface AgentInvocationStoreUpdateInput {
   threadId?: string
   error?: AgentInvocationRecord["error"]
   observation?: TraceEventLogEntry
+  observations?: readonly TraceEventLogEntry[]
   observationsTruncated?: boolean
+  releaseClaim?: boolean
   /** Returns a `failed` record to `pending` for another attempt of the same run. Other records ignore it. */
   reopen?: true | "retry-pending"
   /** Whether a failed queued attempt has another retry. Cleared when the record is reopened. */
@@ -566,31 +592,7 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   watchCancellation(driver: AgentInvocationCancellationDriver): Promise<void>
 }
 
-function cloneObservation(observation: TraceEventLogEntry): TraceEventLogEntry {
-  return {
-    ...observation,
-    ...(observation.activity ? { activity: { ...observation.activity } } : {}),
-    ...(observation.attributes ? { attributes: structuredClone(observation.attributes) } : {}),
-    ...(observation.payload ? { payload: structuredClone(observation.payload) } : {}),
-    ...(observation.trace ? { trace: { ...observation.trace } } : {}),
-  }
-}
 
-function observationIdentity(observation: TraceEventLogEntry): string | undefined {
-  const identity = observation.attributes?.[AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]
-  return typeof identity === "string" ? identity : undefined
-}
-
-function sameObservation(left: TraceEventLogEntry, right: TraceEventLogEntry): boolean {
-  if (left === right) return true
-  const leftIdentity = observationIdentity(left)
-  const rightIdentity = observationIdentity(right)
-  return leftIdentity !== undefined && rightIdentity !== undefined && leftIdentity === rightIdentity
-}
-
-function observationPersistenceKey(observation: TraceEventLogEntry): string | number {
-  return observationIdentity(observation) ?? observation.sequence
-}
 
 function cloneRecordMetadata(record: AgentInvocationRecord): Omit<AgentInvocationRecord, "observations"> {
   const { observations: _observations, ...summary } = record
@@ -618,30 +620,7 @@ function cloneRecord(record: AgentInvocationRecord): AgentInvocationRecord {
   }
 }
 
-function normalizedCapabilityId(value: unknown): string | undefined {
-  if (typeof value !== "string") return
-  const capabilityId = boundedString(value.trim())
-  return capabilityId || undefined
-}
 
-function observationCapabilityId(observation: TraceEventLogEntry | undefined): string | undefined {
-  return normalizedCapabilityId(observation?.attributes?.["capability.id"])
-}
-
-export function invocationCapabilityIds(record: Pick<AgentInvocationRecord, "capabilityIds" | "observations">): string[] {
-  const capabilityIds = new Set<string>()
-  for (const value of record.capabilityIds || []) {
-    const capabilityId = normalizedCapabilityId(value)
-    if (capabilityId) capabilityIds.add(capabilityId)
-    if (capabilityIds.size >= MAX_CAPABILITY_IDS) return [...capabilityIds]
-  }
-  for (const observation of record.observations) {
-    const capabilityId = observationCapabilityId(observation)
-    if (capabilityId) capabilityIds.add(capabilityId)
-    if (capabilityIds.size >= MAX_CAPABILITY_IDS) break
-  }
-  return [...capabilityIds]
-}
 
 async function boundedStoreOperation<T>(
   operation: () => MaybePromise<T>,
@@ -1405,97 +1384,7 @@ export function agentInvocationResultText(record: { observations: readonly { nam
   return typeof finish?.attributes?.["result.text"] === "string" ? finish.attributes["result.text"] : undefined
 }
 
-function terminalObservation(observation: TraceEventLogEntry): boolean {
-  return observation.name === "agent.invocation.finish"
-    || observation.name === "agent.invocation.error"
-    || observation.name === "agent.invocation.cancelled"
-    || observation.name === "run.finish"
-    || observation.name === "run.error"
-}
 
-function failureEvidenceObservation(observation: TraceEventLogEntry): boolean {
-  return observation.name === "run.error"
-    || (observation.name === "agent.stream.error" && observation.attributes?.["error.recoverable"] !== true)
-}
-
-function deliveryOutcomeObservation(observation: TraceEventLogEntry): boolean {
-  return observation.name === "agent.channel.delivery.effect"
-}
-
-function observationTitle(observation: TraceEventLogEntry | undefined): string | undefined {
-  if (observation?.name !== "agent.title.recorded") return
-  const value = observation.attributes?.["vitehub.session.title"]
-  if (typeof value !== "string") return
-  return value.trim().slice(0, MAX_METADATA_STRING_LENGTH) || undefined
-}
-
-export function isAppendedObservation(observation: TraceEventLogEntry): boolean {
-  return observation.attributes?.[APPENDED_OBSERVATION_ATTRIBUTE] === true
-}
-
-function outcomeObservationPriority(observation: TraceEventLogEntry): number | undefined {
-  if (isAppendedObservation(observation)) return -1
-  if (failureEvidenceObservation(observation)) return 0
-  if (terminalObservation(observation)) return 1
-  if (deliveryOutcomeObservation(observation)) return 2
-  if (observationTitle(observation)) return 3
-}
-
-function recoverableOutcomeObservation(observation: TraceEventLogEntry): boolean {
-  return deliveryOutcomeObservation(observation)
-    || observationTitle(observation) !== undefined
-    || (observationIdentity(observation) !== undefined && outcomeObservationPriority(observation) !== undefined)
-}
-
-function truncatedObservation(observation: TraceEventLogEntry): TraceEventLogEntry {
-  return {
-    ...observation,
-    attributes: { ...observation.attributes, "vitehub.trace.truncated": true },
-  }
-}
-
-function retainedPriorityOutcomes(
-  observations: readonly TraceEventLogEntry[],
-  limit: number,
-): TraceEventLogEntry[] {
-  if (limit <= 0) return []
-  const identified = new Map<string, TraceEventLogEntry>()
-  for (const observation of observations) {
-    if (outcomeObservationPriority(observation) === undefined) continue
-    const identity = observationIdentity(observation)
-    if (identity !== undefined) identified.set(identity, observation)
-  }
-  const candidates = observations.filter((observation) => {
-    if (outcomeObservationPriority(observation) === undefined) return false
-    const identity = observationIdentity(observation)
-    return identity === undefined || identified.get(identity) === observation
-  })
-  const hasLifecycleTerminal = candidates.some(observation => outcomeObservationPriority(observation) === 1)
-  const retained: TraceEventLogEntry[] = []
-  for (const priority of [-1, 0, 1, 2, 3]) {
-    const remaining = limit - retained.length
-    if (remaining === 0) break
-    const available = priority === 0 && hasLifecycleTerminal ? Math.max(0, remaining - 1) : remaining
-    const matching = candidates.filter(observation => outcomeObservationPriority(observation) === priority)
-    if (available > 0) retained.push(...matching.slice(-available))
-  }
-  const candidateOrder = new Map(candidates.map((observation, index) => [observation, index]))
-  return retained.sort((left, right) => left.sequence - right.sequence
-    || (candidateOrder.get(left) ?? 0) - (candidateOrder.get(right) ?? 0))
-}
-
-function prioritizePendingOutcomes(
-  pending: TraceEventLogEntry[],
-  incoming: TraceEventLogEntry,
-  active: TraceEventLogEntry | undefined,
-  maxCount: number,
-): void {
-  const limit = maxCount - (active ? 1 : 0)
-  const outcomes = retainedPriorityOutcomes([...pending, incoming], limit)
-  const ordinary = pending.filter(observation => outcomeObservationPriority(observation) === undefined)
-  const ordinaryLimit = Math.max(0, limit - outcomes.length)
-  pending.splice(0, pending.length, ...outcomes, ...ordinary.slice(0, ordinaryLimit))
-}
 
 function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
   // SAFETY: Node timers expose optional unref; browser timers are numbers and therefore have no method.
@@ -1621,6 +1510,23 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   input: AgentInvocationStoreUpdateInput,
   budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
+  if (input.observations?.length) {
+    if (input.observation || input.appendObservation || input.appendObservations) {
+      throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
+    }
+    const { observations: batch, ...rest } = input
+    let updated = record
+    for (let index = 0; index < batch.length; index++) {
+      const observation = batch[index]!
+      const isLast = index === batch.length - 1
+      updated = applyAgentInvocationStoreUpdateWithBudget(
+        updated,
+        isLast ? { ...rest, observation } : { observation, timestamp: observation.timestamp },
+        budgetState,
+      )
+    }
+    return updated
+  }
   if (input.appendObservations) return appendObservationBatch(record, input, budgetState, applyAgentInvocationStoreUpdateWithBudget)
   const { appendObservation: appended, otlpAgentName } = input
   const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
@@ -1826,6 +1732,8 @@ export async function agentInvocationsAreInstanceLocal(invocations: AgentInvocat
   return await Reflect.get(invocations, instanceLocalSymbol) === true
 }
 
+
+
 export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete" | "deleteUser" | "getSteps" | "prune" | "putStep">> {
   const claims = new Map<string, { claimId: string, expiresAt: number, token: string }>()
   const supersededClaims = new Map<string, Set<string>>()
@@ -1851,7 +1759,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
     supersededClaims.delete(id)
     steps.delete(id)
   }
-  return markInstanceLocalAgentInvocationStore({
+  return markAtomicTerminalReleaseStore(markBatchObservationUpdatesStore(markInstanceLocalAgentInvocationStore({
     claim(id, claimId, leaseMs, options) {
       const claim = claims.get(id)
       const now = Date.now()
@@ -1991,7 +1899,10 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       const updated = applyAgentInvocationStoreUpdateWithBudget(record, input, budget)
       records.set(id, { ...cloneRecordMetadata(updated), observations: updated.observations })
       if (budget.bytes !== undefined) observationBytes.set(updated.observations, budget.bytes)
-      if (terminalStatus(updated.status)) steps.delete(id)
+      if (terminalStatus(updated.status)) {
+        steps.delete(id)
+        if (input.releaseClaim && claimId !== undefined && claims.get(id)?.claimId === claimId) claims.delete(id)
+      }
       return cloneRecord(updated)
     },
     putStep(id, claimId, step) {
@@ -2004,7 +1915,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
     getSteps(id) {
       return Array.from(steps.get(id) ?? [], ([key, value]) => ({ key, value }))
     },
-  })
+  })))
 }
 
 function createInvocationId(): string {
@@ -2255,6 +2166,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       }
       let claimId = createInvocationClaimId()
       let claimConfirmed = false
+      let claimConfirmedAt = 0
       let claimUncertain = false
       let claimConflict = false
       let claimHandedOff = false
@@ -2266,6 +2178,8 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       let existingTraceId: string | undefined
       let existingCursor: string | undefined
       const annotations = normalizeAnnotations(context.run?.annotations)
+      let latestAnnotations: AgentInvocationRecord["annotations"] = annotations
+      let confirmPendingOnRunning = false
       let writes = Promise.resolve()
       let finished = false
       let boundToTerminalRecord = false
@@ -2296,7 +2210,8 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       let heartbeat: ReturnType<typeof setInterval> | undefined
       let heartbeatGeneration = 0
       let observationWrite: Promise<void> | undefined
-      let activeObservation: TraceEventLogEntry | undefined
+      let observationFlushScheduled = false
+      let activeObservations: TraceEventLogEntry[] = []
       const pendingObservations: TraceEventLogEntry[] = []
       const terminalRetryObservations: TraceEventLogEntry[] = []
       const terminalObservationRecoveries: Array<() => Promise<void>> = []
@@ -2389,6 +2304,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
                   && (result.record.status === "running" || (result.record.status === "failed" && result.record.startedAt !== undefined))
                 interruptedWhileRunning = driverInterrupted && result.record.status === "running"
                 created = true
+                latestAnnotations = result.record.annotations
                 cancellationWarningPrepared = (result.record.cancelWarningPending === true && result.record.cancelWarningOwnerId === cancellationOwnerId)
                   || (result.record.cancelNotEnforcedBy !== undefined && result.record.cancelNotEnforcedBy === cancellationDriver?.name)
                 readCancellationRequest(result.record)
@@ -2448,6 +2364,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         if (claim === true) {
           claimId = attemptId
           claimConfirmed = true
+          claimConfirmedAt = Date.now()
           claimUncertain = false
         }
         else if (claim === false) {
@@ -2469,6 +2386,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           }
           reopenTask = undefined
           reopenFailed = false
+          latestAnnotations = reopened.annotations
           readCancellationRequest(reopened)
           if (terminalStatus(reopened.status)) {
             finished = true
@@ -2568,30 +2486,51 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           }), (key, value) => recordStep({ key, value }))
         : undefined
       const owner: { authUserId?: string } = {}
-      const update = async (input: AgentInvocationStoreUpdateInput, force = false): Promise<boolean> => {
+      const supportsBatchObservations = () => storeSupportsBatchObservationUpdates(store)
+      const supportsAtomicRelease = () => storeSupportsAtomicTerminalRelease(store)
+      const hasFreshClaim = () => ownsRecord && claimConfirmed && !claimUncertain && !claimHandedOff && !reopenFailed && pendingClaimIds.size === 0 && (Date.now() - claimConfirmedAt) < CLAIM_RENEW_INTERVAL_MS / 2
+      const observeWriteResult = (result: AgentInvocationRecord, expectedStatus?: AgentInvocationRecordStatus) => {
+        readCancellationRequest(result)
+        latestAnnotations = result.annotations
+        if (terminalStatus(result.status) && (!expectedStatus || !terminalStatus(expectedStatus) || !terminalWriteCommitted)) {
+          finished = true
+          if (!terminalWriteCommitted) {
+            boundToTerminalRecord = true
+            requestCancellation()
+            stopCancellationPolling()
+            if (!cancelNotEnforcedBy) stopWatchingCancellation()
+          }
+        }
+      }
+      const update = async (input: AgentInvocationStoreUpdateInput, force = false, verifyClaim = false): Promise<boolean> => {
         let updated = false
         await write(async () => {
-          if (!await renew(force)) return
+          const skippedRenew = !force && !verifyClaim && hasFreshClaim()
+          if (!skippedRenew && !await renew(force)) return
           const operation = Promise.resolve().then(() => store.update(recordId, { ...input, ...owner }, claimId)).then(result => {
             if (result && input.status && terminalStatus(input.status) && result.status === input.status) terminalWriteCommitted = true
             return result
           })
           const result = await boundedStore(() => operation)
+          if (result === undefined && skippedRenew) await renew(force)
           updated = result !== undefined && result !== storeOperationTimedOut
-          if (result !== undefined && result !== storeOperationTimedOut) readCancellationRequest(result)
-          if (result === storeOperationTimedOut && input.observation && recoverableOutcomeObservation(input.observation)) {
-            const observation = input.observation
-            const key = observationPersistenceKey(observation)
-            ambiguouslyPersistingObservations.add(key)
-            terminalObservationRecoveries.push(async () => {
-              const record = await boundedStore(() => store.get(recordId))
-              if (record && record !== storeOperationTimedOut
-                && record.observations.some(candidate => sameObservation(candidate, observation))) {
-                persistedObservations.add(key)
-                return
-              }
-              await persistLateObservation(observation)
-            })
+          if (result !== undefined && result !== storeOperationTimedOut) observeWriteResult(result, input.status)
+          if (result === storeOperationTimedOut) {
+            const timedOut = input.observations ?? (input.observation ? [input.observation] : [])
+            for (const observation of timedOut) {
+              if (!recoverableOutcomeObservation(observation)) continue
+              const key = observationPersistenceKey(observation)
+              ambiguouslyPersistingObservations.add(key)
+              terminalObservationRecoveries.push(async () => {
+                const record = await boundedStore(() => store.get(recordId))
+                if (record && record !== storeOperationTimedOut
+                  && record.observations.some(candidate => sameObservation(candidate, observation))) {
+                  persistedObservations.add(key)
+                  return
+                }
+                await persistLateObservation(observation)
+              })
+            }
           }
         })
         return updated
@@ -2600,61 +2539,76 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         if (truncationPersisted) return
         truncationPersisted = await update({ observationsTruncated: true, timestamp: new Date().toISOString() }, force)
       }
-      const writeNextObservation = () => {
-        if (finished || observationWrite) return
-        const observation = pendingObservations.shift()
-        if (!observation) return
-        activeObservation = observation
+      const flushObservations = () => {
+        if (finished || (finishing && supportsBatchObservations()) || observationWrite) return
+        if (pendingObservations.length === 0) return
+        const batch = supportsBatchObservations()
+          ? pendingObservations.splice(0)
+          : [pendingObservations.shift()!]
+        activeObservations = batch
         const task = (async () => {
           let failed = false
           let persisted = false
           try {
-            if (finished || !await renew()) return
-            const timestamp = normalizedTimestamp(observation.timestamp)
-            const persistedObservation = await boundedJournalObservation({
-              ...observation,
-              timestamp,
-              ...(observation.trace ? { trace: { ...observation.trace, id: traceId } } : {}),
-            }, limits)
+            const skippedRenew = hasFreshClaim()
+            if (finished || (!skippedRenew && !await renew())) return
+            const preparedBatch = await Promise.all(batch.map(async (observation) => {
+              const timestamp = normalizedTimestamp(observation.timestamp)
+              return {
+                observation,
+                persisted: await boundedJournalObservation({
+                  ...observation,
+                  timestamp,
+                  ...(observation.trace ? { trace: { ...observation.trace, id: traceId } } : {}),
+                }, limits),
+                timestamp,
+              }
+            }))
             const previousObservationCount = observationCount
-            const persistence = Promise.resolve().then(() => store.update(recordId, {
-              ...owner,
-              observation: persistedObservation,
-              timestamp,
-            }, claimId)).then((updated) => {
-              if (updated && (observationIdentity(observation) === undefined
-                ? updated.observations.length > previousObservationCount
-                : updated.observations.some(candidate => sameObservation(candidate, observation)))) {
-                persistedObservations.add(observationPersistenceKey(observation))
+            const last = preparedBatch.at(-1)!
+            const updateInput: AgentInvocationStoreUpdateInput = preparedBatch.length === 1
+              ? { ...owner, observation: last.persisted, timestamp: last.timestamp }
+              : { ...owner, observations: preparedBatch.map(item => item.persisted), timestamp: last.timestamp }
+            const persistence = Promise.resolve().then(() => store.update(recordId, updateInput, claimId)).then((updated) => {
+              if (updated) {
+                for (const { observation } of preparedBatch) {
+                  if (observationIdentity(observation) === undefined
+                    ? updated.observations.length > previousObservationCount
+                    : updated.observations.some(candidate => sameObservation(candidate, observation))) {
+                    persistedObservations.add(observationPersistenceKey(observation))
+                  }
+                }
               }
               return updated
             })
             const updated = await boundedStore(() => persistence)
+            if (updated === undefined && skippedRenew) await renew()
             if (updated && updated !== storeOperationTimedOut) {
               observationCount = updated.observations.length
+              activeObservations = []
               persisted = true
-              readCancellationRequest(updated)
+              observeWriteResult(updated)
             }
             else if (updated === undefined
-              || (updated === storeOperationTimedOut && recoverableOutcomeObservation(observation))) failed = true
+              || (updated === storeOperationTimedOut && batch.some(recoverableOutcomeObservation))) failed = true
           }
           finally {
             if (failed && !finished) {
               observationsTruncated = true
               void markTruncated()
             }
-            if (!persisted
-              && !finished
-              && !finishing
-              && outcomeObservationPriority(observation) !== undefined) {
-              if (!retriedObservations.has(observation)) {
-                observationsTruncated = true
-                const retry = truncatedObservation(observation)
-                retriedObservations.add(retry)
-                prioritizePendingOutcomes(pendingObservations, retry, undefined, limits.maxCount)
-              }
-              else if (failed) {
-                terminalRetryObservations.push(observation)
+            if (!persisted && !finished && !finishing) {
+              for (const observation of batch) {
+                if (outcomeObservationPriority(observation) === undefined) continue
+                if (!retriedObservations.has(observation)) {
+                  observationsTruncated = true
+                  const retry = truncatedObservation(observation)
+                  retriedObservations.add(retry)
+                  prioritizePendingOutcomes(pendingObservations, retry, 0, limits.maxCount)
+                }
+                else if (failed) {
+                  terminalRetryObservations.push(observation)
+                }
               }
             }
           }
@@ -2662,11 +2616,23 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         const settled = task.finally(() => {
           if (observationWrite === settled) {
             observationWrite = undefined
-            activeObservation = undefined
-            writeNextObservation()
+            activeObservations = []
+            if (!finished && !(finishing && supportsBatchObservations())) writeNextObservation()
           }
         })
         observationWrite = settled
+      }
+      const writeNextObservation = () => {
+        if (finished || (finishing && supportsBatchObservations()) || observationWrite || observationFlushScheduled || pendingObservations.length === 0) return
+        if (!supportsBatchObservations()) {
+          flushObservations()
+          return
+        }
+        observationFlushScheduled = true
+        queueMicrotask(() => {
+          observationFlushScheduled = false
+          flushObservations()
+        })
       }
       let recoveryClaimSettled: Promise<void> | undefined
       const persistLateObservation = async (observation: TraceEventLogEntry): Promise<void> => {
@@ -2745,7 +2711,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           if (recoverableOutcomeObservation(observation)) terminalRetryObservations.push(observation)
           return
         }
-        const atCapacity = observationCount + pendingObservations.length + (observationWrite ? 1 : 0) >= limits.maxCount
+        const atCapacity = observationCount + pendingObservations.length + activeObservations.length >= limits.maxCount
         const priority = outcomeObservationPriority(observation)
         const queuedObservation = priority !== undefined && (atCapacity || observationsTruncated)
           ? truncatedObservation(observation)
@@ -2760,7 +2726,8 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             }
             return
           }
-          prioritizePendingOutcomes(pendingObservations, queuedObservation, activeObservation, limits.maxCount)
+          const activeWrites = supportsBatchObservations() ? 0 : activeObservations.length
+          prioritizePendingOutcomes(pendingObservations, queuedObservation, activeWrites, limits.maxCount)
           writeNextObservation()
           return
         }
@@ -2780,6 +2747,9 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         ownsRecord = false
       }
       return {
+        [confirmPendingOnRunningSymbol]() {
+          confirmPendingOnRunning = true
+        },
         abortSignal: cancellation.signal,
         get createdNew() { return createdNew },
         get reusedTerminal() { return finished && !createdNew },
@@ -2862,21 +2832,32 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           }
           if (finishing) return
           finishing = true
-          const finishingObservations = [activeObservation, ...pendingObservations]
+          const finishingObservations = [...activeObservations, ...pendingObservations]
           const observationDeadline = Date.now() + limits.flushTimeoutMs
           while (observationWrite && Date.now() < observationDeadline) {
             await boundedStore(() => observationWrite!, Math.min(storeTimeoutMs, observationDeadline - Date.now()))
           }
           const seen = new Set<string | TraceEventLogEntry>()
           const unpersistedOutcomes: TraceEventLogEntry[] = []
-          for (const observation of [...finishingObservations, activeObservation, ...pendingObservations]) {
+          for (const observation of [...finishingObservations, ...activeObservations, ...pendingObservations]) {
             if (!observation || persistedObservations.has(observationPersistenceKey(observation))) continue
             const key = observationIdentity(observation) ?? observation
             if (seen.has(key)) continue
             seen.add(key)
             unpersistedOutcomes.push(observation)
           }
-          const pendingOutcomes = await Promise.all(retainedPriorityOutcomes(unpersistedOutcomes, limits.maxCount)
+          const batchInFinish = supportsBatchObservations()
+          const selectedObservations = (() => {
+            const priority = retainedPriorityOutcomes(unpersistedOutcomes, limits.maxCount)
+            if (!batchInFinish || observationWrite) return priority
+            const remaining = Math.max(0, limits.maxCount - observationCount - priority.length)
+            const ordinary = unpersistedOutcomes
+              .filter(observation => outcomeObservationPriority(observation) === undefined)
+              .slice(0, remaining)
+            if (!ordinary.length) return priority
+            return [...ordinary, ...priority].sort((left, right) => left.sequence - right.sequence)
+          })()
+          const pendingOutcomes = await Promise.all(selectedObservations
             .map(observation => boundedJournalObservation({
               ...observation,
               timestamp: normalizedTimestamp(observation.timestamp),
@@ -2897,55 +2878,63 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             ? {}
             : { status }
           const failure = outcome.status ? redactedError(error) : undefined
-          for (const observation of pendingOutcomes.slice(0, -1)) {
-            const persisted = await update({ observation, timestamp: observation.timestamp })
-            if (!persisted && recoverableOutcomeObservation(observation)
-              && !ambiguouslyPersistingObservations.has(observationPersistenceKey(observation))) {
-              terminalRetryObservations.push(observation)
+          if (!batchInFinish) {
+            for (const observation of pendingOutcomes.slice(0, -1)) {
+              const persisted = await update({ observation, timestamp: observation.timestamp })
+              if (!persisted && recoverableOutcomeObservation(observation)
+                && !ambiguouslyPersistingObservations.has(observationPersistenceKey(observation))) {
+                terminalRetryObservations.push(observation)
+              }
             }
           }
-          const terminalOutcome = pendingOutcomes.at(-1)
-          const finishInput: AgentInvocationStoreUpdateInput = {
-            ...(observedCapabilityIds.size ? { capabilityIds: [...observedCapabilityIds] } : {}),
-            ...(failure ? { error: failure } : {}),
-            ...(terminalOutcome ? { observation: terminalOutcome } : {}),
-            cancelNotEnforcedBy: cancelNotEnforcedBy ?? null,
-            cancelWarningPending: false,
-            retryPending: outcome.status === "failed" && (bindOptions.retryPending === true || (typeof bindOptions.retryPending === "function" && bindOptions.retryPending(error))),
-            ...outcome,
-            timestamp: new Date().toISOString(),
-          }
-          const finishOnce = async () => {
+          const terminalOutcomes = batchInFinish ? pendingOutcomes : pendingOutcomes.slice(-1)
+          const hasDiscardedObservations = () => discardedObservationKeys.some(key => !persistedObservations.has(key))
+          const finishOnce = async (verifyClaim = false) => {
             if (finished) return false
-            let updated = await update(finishInput, bindOptions.terminalTakeover)
-            let terminalOutcomePersisted = updated || terminalOutcome === undefined
-            if (!updated && terminalOutcome !== undefined) {
-              updated = await update({
-                ...(observedCapabilityIds.size ? { capabilityIds: [...observedCapabilityIds] } : {}),
-                ...(failure ? { error: failure } : {}),
-                cancelNotEnforcedBy: cancelNotEnforcedBy ?? null,
-                cancelWarningPending: false,
-                retryPending: finishInput.retryPending,
-                ...outcome,
-                timestamp: finishInput.timestamp,
-              }, bindOptions.terminalTakeover)
+            const atomicRelease = Boolean(outcome.status && terminalStatus(outcome.status) && ownsRecord && supportsAtomicRelease())
+            const baseFinishInput: AgentInvocationStoreUpdateInput = {
+              ...(observedCapabilityIds.size ? { capabilityIds: [...observedCapabilityIds] } : {}),
+              ...(failure ? { error: failure } : {}),
+              ...(atomicRelease ? { releaseClaim: true } : {}),
+              ...(atomicRelease && hasDiscardedObservations() ? { observationsTruncated: true } : {}),
+              cancelNotEnforcedBy: cancelNotEnforcedBy ?? null,
+              cancelWarningPending: false,
+              retryPending: outcome.status === "failed" && (bindOptions.retryPending === true || (typeof bindOptions.retryPending === "function" && bindOptions.retryPending(error))),
+              ...outcome,
+              timestamp: new Date().toISOString(),
+            }
+            const finishInput: AgentInvocationStoreUpdateInput = {
+              ...baseFinishInput,
+              ...(terminalOutcomes.length === 1
+                ? { observation: terminalOutcomes[0] }
+                : terminalOutcomes.length > 1
+                  ? { observations: terminalOutcomes }
+                  : {}),
+            }
+            let updated = await update(finishInput, bindOptions.terminalTakeover, verifyClaim)
+            let terminalOutcomePersisted = updated || terminalOutcomes.length === 0
+            if (!updated && terminalOutcomes.length > 0) {
+              updated = await update(baseFinishInput, bindOptions.terminalTakeover, verifyClaim)
               terminalOutcomePersisted = false
             }
             if (!updated) return false
-            if (!terminalOutcomePersisted && terminalOutcome && recoverableOutcomeObservation(terminalOutcome)
-              && !ambiguouslyPersistingObservations.has(observationPersistenceKey(terminalOutcome))) {
-              terminalRetryObservations.push(terminalOutcome)
+            if (!terminalOutcomePersisted) {
+              for (const observation of terminalOutcomes) {
+                if (recoverableOutcomeObservation(observation)
+                  && !ambiguouslyPersistingObservations.has(observationPersistenceKey(observation))) {
+                  terminalRetryObservations.push(observation)
+                }
+              }
             }
-            if (discardedObservationKeys.some(key => !persistedObservations.has(key))) {
-              await markTruncated(bindOptions.terminalTakeover)
-            }
+            if (!atomicRelease && hasDiscardedObservations()) await markTruncated(bindOptions.terminalTakeover)
             finished = true
             stopWatchingCancellation()
             stopHeartbeat()
+            if (atomicRelease && terminalWriteCommitted) ownsRecord = false
             if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
             ownsRecord = false
-            if (finishInput.status === "failed" && !finishInput.retryPending) {
-              await emitRunFailed({ event: "invocation.failed", agent: agentName ?? null, invocationId: recordId, error: toRunFailedError(failure ?? "The Agent Invocation failed."), failedAt: finishInput.timestamp })
+            if (baseFinishInput.status === "failed" && !baseFinishInput.retryPending) {
+              await emitRunFailed({ event: "invocation.failed", agent: agentName ?? null, invocationId: recordId, error: toRunFailedError(failure ?? "The Agent Invocation failed."), failedAt: baseFinishInput.timestamp })
             }
             const recoveries = terminalObservationRecoveries.splice(0)
             const observations = terminalRetryObservations.splice(0)
@@ -2969,7 +2958,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
                 unrefTimer(timer)
               })
               retryStoreOpen()
-              await finishOnce()
+              await finishOnce(true)
             }
             if (!finished) {
               stopWatchingCancellation()
@@ -2997,15 +2986,25 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         async running() {
           if (finished) return false
           runningRequested = true
-          const markRunning = async () => {
+          const markRunning = async (verifyClaim = false) => {
+            const runningAnnotations = confirmPendingOnRunning
+              ? { ...latestAnnotations, [pendingAgentInvocationAnnotation]: false }
+              : undefined
             runningPersisted = await update({
+              ...(runningAnnotations ? { annotations: runningAnnotations } : {}),
               cancelNotEnforcedBy: cancelNotEnforcedBy ?? null,
               cancelWarningPending: cancellationDriver?.enforced === false && !driverDispatched,
               cancelWarningOwnerId: cancellationOwnerId,
               status: "running",
               timestamp: new Date().toISOString(),
-            })
-            if (runningPersisted && cancellationDriver?.enforced === false) cancellationWarningPrepared = true
+            }, false, verifyClaim)
+            if (runningPersisted) {
+              if (runningAnnotations) {
+                latestAnnotations = runningAnnotations
+                confirmPendingOnRunning = false
+              }
+              if (cancellationDriver?.enforced === false) cancellationWarningPrepared = true
+            }
             return runningPersisted
           }
           if (await markRunning()) return true
@@ -3027,7 +3026,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
               })
               if (finished) return
               retryStoreOpen()
-              if (await markRunning()) return
+              if (await markRunning(true)) return
             }
           })()
           registerRecovery(runningRetry)
@@ -3052,7 +3051,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           const retry = (async () => {
             const deadline = Date.now() + TERMINAL_RETRY_TIMEOUT_MS
             while (!finished && !finishing) {
-              if (await update({ cancelNotEnforcedBy, cancelWarningPending: false, status: "running", timestamp: new Date().toISOString() })) return
+              if (await update({ cancelNotEnforcedBy, cancelWarningPending: false, status: "running", timestamp: new Date().toISOString() }, false, true)) return
               if (claimConfirmed && !claimUnavailable) await renew()
               if (cancellation.signal.aborted) return
               if (Date.now() >= deadline) return
