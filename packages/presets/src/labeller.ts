@@ -127,30 +127,64 @@ function compilePattern(value: string): RegExp | undefined {
   catch { throw labellerErrorDiagnostics.PRESETS_LABELLER_REGEX_INVALID() }
 }
 
-function matchesText(value: string | readonly string[], pattern: LabellerPattern | undefined): boolean {
-  const patterns = patternList(pattern)
-  if (!patterns) return true
-  const values = Array.isArray(value) ? value : [value]
-  return values.some(item => patterns.some(candidate => {
-    try {
-      const regex = compilePattern(candidate)
-      return regex ? regex.test(item) : item.toLowerCase().includes(candidate.toLowerCase())
-    }
-    catch {
-      return false
-    }
-  }))
+type CompiledPattern = RegExp | string
+
+interface CompiledLabellerRule {
+  body?: readonly CompiledPattern[]
+  from?: readonly CompiledPattern[]
+  hasLabel?: readonly CompiledPattern[]
+  headers?: readonly (readonly [string, readonly CompiledPattern[]])[]
+  label: string
+  listId?: readonly CompiledPattern[]
+  name: string
+  not?: CompiledLabellerRule
+  subject?: readonly CompiledPattern[]
+  to?: readonly CompiledPattern[]
 }
 
-function matches(message: GmailMessage, rule: LabellerRule): boolean {
-  return matchesText(message.from, rule.from)
-    && matchesText(message.to, rule.to)
-    && matchesText(message.subject, rule.subject)
-    && matchesText(message.body || message.snippet, rule.body)
-    && matchesText(message.headers["list-id"] || "", rule.listId)
-    && matchesText(message.labelIds, rule.hasLabel)
-    && Object.entries(rule.header || {}).every(([name, value]) => matchesText(message.headers[name.toLowerCase()] || "", value))
-    && (!rule.not || !matches(message, rule.not))
+function compilePatterns(value: LabellerPattern | undefined): readonly CompiledPattern[] | undefined {
+  const patterns = patternList(value)
+  if (!patterns) return
+  return patterns.map(candidate => compilePattern(candidate) ?? candidate.toLowerCase())
+}
+
+function matchesValue(item: string, patterns: readonly CompiledPattern[]): boolean {
+  let lower: string | undefined
+  for (const pattern of patterns) {
+    if (typeof pattern === "string") {
+      lower ??= item.toLowerCase()
+      if (lower.includes(pattern)) return true
+    }
+    else if (pattern.test(item)) {
+      return true
+    }
+  }
+  return false
+}
+
+function matchesCompiledText(value: string | readonly string[], patterns: readonly CompiledPattern[] | undefined): boolean {
+  if (!patterns) return true
+  if (typeof value === "string") return matchesValue(value, patterns)
+  for (const item of value) {
+    if (matchesValue(item, patterns)) return true
+  }
+  return false
+}
+
+function matchesCompiled(message: GmailMessage, rule: CompiledLabellerRule): boolean {
+  if (rule.from && !matchesCompiledText(message.from, rule.from)) return false
+  if (rule.to && !matchesCompiledText(message.to, rule.to)) return false
+  if (rule.subject && !matchesCompiledText(message.subject, rule.subject)) return false
+  if (rule.body && !matchesCompiledText(message.body || message.snippet, rule.body)) return false
+  if (rule.listId && !matchesCompiledText(message.headers["list-id"] || "", rule.listId)) return false
+  if (rule.hasLabel && !matchesCompiledText(message.labelIds, rule.hasLabel)) return false
+  if (rule.headers) {
+    for (const [name, patterns] of rule.headers) {
+      if (!matchesCompiledText(message.headers[name] || "", patterns)) return false
+    }
+  }
+  if (rule.not && matchesCompiled(message, rule.not)) return false
+  return true
 }
 
 function explicitAction(rule: LabellerRule | undefined): LabellerAction {
@@ -183,16 +217,25 @@ function validateAction(name: string, action: LabellerAction): void {
   }
 }
 
-function validateRule(name: string, rule: LabellerRule, labels: Readonly<Record<string, LabellerLabel>>, depth = 0): void {
+function compileRule(name: string, rule: LabellerRule, labels: Readonly<Record<string, LabellerLabel>>, depth = 0): CompiledLabellerRule {
   if (depth > 8) throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_NESTING_TOO_DEEP()
   if (!isRuntimeObject(rule)) throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_INVALID({ name })
   validateAction(`rule "${name}"`, rule)
-  for (const field of [rule.from, rule.to, rule.subject, rule.body, rule.listId, rule.hasLabel]) {
-    for (const pattern of patternList(field) || []) compilePattern(pattern)
-  }
-  for (const [header, value] of Object.entries(rule.header || {})) {
-    if (!header.trim() || header.length > maxHeaderValueLength) throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_HEADER_INVALID({ name })
-    for (const pattern of patternList(value) || []) compilePattern(pattern)
+  const from = compilePatterns(rule.from)
+  const to = compilePatterns(rule.to)
+  const subject = compilePatterns(rule.subject)
+  const body = compilePatterns(rule.body)
+  const listId = compilePatterns(rule.listId)
+  const hasLabel = compilePatterns(rule.hasLabel)
+  const headerEntries = Object.entries(rule.header || {})
+  let headers: [string, readonly CompiledPattern[]][] | undefined
+  if (headerEntries.length) {
+    headers = []
+    for (const [header, value] of headerEntries) {
+      if (!header.trim() || header.length > maxHeaderValueLength) throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_HEADER_INVALID({ name })
+      const compiled = compilePatterns(value)
+      if (compiled) headers.push([header.toLowerCase(), compiled])
+    }
   }
   if (rule.label !== undefined && (!Object.hasOwn(labels, rule.label) || !rule.label.trim())) {
     throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_LABEL_UNDECLARED({ name })
@@ -200,10 +243,22 @@ function validateRule(name: string, rule: LabellerRule, labels: Readonly<Record<
   if (rule.label === undefined && (rule.archive === true || rule.read === true || rule.star === true || rule.trash === true)) {
     throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_LABEL_MISSING({ name })
   }
-  if (rule.not) validateRule(`${name}.not`, rule.not, labels, depth + 1)
+  const not = rule.not ? compileRule(`${name}.not`, rule.not, labels, depth + 1) : undefined
+  return {
+    ...(body ? { body } : {}),
+    ...(from ? { from } : {}),
+    ...(hasLabel ? { hasLabel } : {}),
+    ...(headers?.length ? { headers } : {}),
+    label: rule.label || "none",
+    ...(listId ? { listId } : {}),
+    name,
+    ...(not ? { not } : {}),
+    ...(subject ? { subject } : {}),
+    ...(to ? { to } : {}),
+  }
 }
 
-function validateOptions(options: LabellerOptions): void {
+function validateAndCompileOptions(options: LabellerOptions): readonly CompiledLabellerRule[] {
   for (const key of ["dryRun", "hideUnmanagedLabels", "relabel", "trashEnabled"] as const) {
     if (!hasRuntimeType(options[key], "boolean")) throw labellerErrorDiagnostics.PRESETS_LABELLER_OPTION_NOT_BOOLEAN({ key })
   }
@@ -217,7 +272,8 @@ function validateOptions(options: LabellerOptions): void {
     throw labellerErrorDiagnostics.PRESETS_LABELLER_MIN_CONFIDENCE_INVALID()
   }
   if (!isRuntimeObject(options.rules) || Array.isArray(options.rules)) throw labellerErrorDiagnostics.PRESETS_LABELLER_RULES_INVALID()
-  for (const [name, rule] of Object.entries(options.rules || {})) validateRule(name, rule, options.labels)
+  const compiledRules: CompiledLabellerRule[] = []
+  for (const [name, rule] of Object.entries(options.rules || {})) compiledRules.push(compileRule(name, rule, options.labels))
   if (!isRuntimeObject(options.actions) || Array.isArray(options.actions)) throw labellerErrorDiagnostics.PRESETS_LABELLER_ACTIONS_INVALID()
   for (const [label, action] of Object.entries(options.actions || {})) {
     if (!Object.hasOwn(options.labels, label)) throw labellerErrorDiagnostics.PRESETS_LABELLER_ACTION_LABEL_UNDECLARED({ label })
@@ -236,11 +292,12 @@ function validateOptions(options: LabellerOptions): void {
       throw labellerErrorDiagnostics.PRESETS_LABELLER_CLEANUP_OLDER_THAN_INVALID({ name })
     }
   }
+  return compiledRules
 }
 
-function decision(message: GmailMessage, rules: Readonly<Record<string, LabellerRule>>): LabellerDecision | undefined {
-  for (const [name, rule] of Object.entries(rules || {})) {
-    if (matches(message, rule)) return { label: rule.label || "none", rule: name }
+function decision(message: GmailMessage, rules: readonly CompiledLabellerRule[]): LabellerDecision | undefined {
+  for (const rule of rules) {
+    if (matchesCompiled(message, rule)) return { label: rule.label, rule: rule.name }
   }
 }
 
@@ -279,7 +336,7 @@ export const labeller: LabellerAgent = defineAgent({
         intercept: (): LabellerDecision | undefined => undefined,
       })
     }
-    validateOptions(options)
+    const compiledRules = validateAndCompileOptions(options)
     const { labels, rules, actions, bodyLimit, hideUnmanagedLabels, maxAttempts, minConfidence, relabel, trashEnabled, client, connection } = options
     const channelOptions: GmailChannelOptions = { labels, bodyLimit, client, hideUnmanagedLabels, ...(maxAttempts === undefined ? {} : { maxAttempts }), ...(connection === undefined ? {} : { connection }) }
     if (options.dryRun) channelOptions.dryRun = true
@@ -290,7 +347,7 @@ export const labeller: LabellerAgent = defineAgent({
       intercept: ({ context }) => {
         // SAFETY: The Gmail Channel places its validated GmailMessage at this owned context key.
         const message = context.get(channelMessageContextKey) as GmailMessage | undefined
-        const selected = message ? decision(message, rules) : undefined
+        const selected = message ? decision(message, compiledRules) : undefined
         return selected ? selected : undefined
       },
       driver: {
@@ -310,18 +367,29 @@ export const labeller: LabellerAgent = defineAgent({
           const declared = candidate && candidate !== "none" && Object.hasOwn(labels, candidate) ? candidate : undefined
           const confidence = declared ? selectedConfidence(output) : undefined
           const label = confidence !== undefined && confidence >= minConfidence ? declared : undefined
+          const currentLabelIds = message.data?.labelIds
+          const currentLabels = Array.isArray(currentLabelIds) ? new Set(currentLabelIds) : undefined
+          const addLabels: string[] = []
+          const removeLabels: string[] = []
           if (relabel) {
-            const removeLabels = Object.keys(labels).filter(name => name !== label)
-            await message.modify({ addLabels: label ? [label] : [], removeLabels })
+            for (const name of Object.keys(labels)) {
+              if (name !== label) removeLabels.push(name)
+            }
           }
-          if (!label) return
+          if (!label) {
+            if (removeLabels.length) await message.modify({ addLabels, currentLabelIds, removeLabels })
+            return
+          }
+          addLabels.push(label)
           const rule = output.rule ? rules[output.rule] : undefined
           const selectedAction = { ...actions[label] }
           if (rule?.label === label) Object.assign(selectedAction, explicitAction(rule))
-          if (!relabel) await message.label(label)
-          if (selectedAction.archive) await message.archive()
-          if (selectedAction.read) await message.markRead()
-          if (selectedAction.star) await message.star()
+          if (selectedAction.archive && (!currentLabels || currentLabels.has("INBOX"))) removeLabels.push("INBOX")
+          if (selectedAction.read && (!currentLabels || currentLabels.has("UNREAD"))) removeLabels.push("UNREAD")
+          if (selectedAction.star && (!currentLabels || !currentLabels.has("STARRED"))) addLabels.push("STARRED")
+          if (addLabels.length || removeLabels.length) {
+            await message.modify({ addLabels, currentLabelIds, removeLabels })
+          }
           if (selectedAction.trash && trashEnabled) await message.trash()
         },
       },

@@ -12,7 +12,7 @@ icon: i-lucide-sliders-horizontal
 
 | Field | Use |
 | --- | --- |
-| `provider` | `stripe()`, or [your own provider](#your-own-provider). |
+| `provider` | `stripe()`, [`polar()`](#polar), or [your own provider](#your-own-provider). |
 | `onPaid(payment)` | Runs for each paid order until it returns. See [onPaid](#onpaid). |
 
 ## Stripe keys
@@ -20,6 +20,27 @@ icon: i-lucide-sliders-horizontal
 `stripe()` reads `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` from the server environment at runtime.
 
 A build needs no key. On the dev server without `STRIPE_SECRET_KEY`, `checkout()` returns the local pay page.
+
+## Polar
+
+Create a one-time product in [Polar Sandbox](https://sandbox.polar.sh). Set `POLAR_PRODUCT_ID` to its ID and `POLAR_ACCESS_TOKEN` to an organization token with `checkouts:write`, `checkouts:read` and `orders:read`. Use a separate database for test orders.
+
+```ts [server/payments.ts]
+import { definePayments, polar } from "vite-hub/payments"
+
+export default definePayments({
+  provider: polar({ sandbox: true }),
+  async onPaid(payment) {
+    console.log(payment.order)
+  },
+})
+```
+
+Set a webhook endpoint in Polar with the **Raw** format and your public HTTPS URL ending in `/_vitehub/payments/webhook`. Subscribe to `order.paid`, `order.refunded` and `checkout.updated`. Copy the endpoint secret to `POLAR_WEBHOOK_SECRET`. Keep all three variables on the server.
+
+Polar shows the product name from its catalog. Payments sets a fixed price from the order amount and currency, disables discount codes and checks the subtotal. The paid amount includes tax. Polar replaces `{CHECKOUT_ID}` in the success URL. Payments translates `{CHECKOUT_SESSION_ID}` for you.
+
+For live orders, switch to `polar()` and replace all three values with the ones from your live organization.
 
 ## Use it with Better Auth subscriptions
 

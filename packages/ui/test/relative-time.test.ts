@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, compile, createSSRApp, h, nextTick, ref } from "vue";
 import { RelativeTime } from "../src/components/relative-time.ts";
 import { injectRelativeNow, provideRelativeNow } from "../src/headless/relative-time.ts";
-import { describeTime } from "../src/internal/describe-time.ts";
+import { describeTime, getDescribeTimeCacheSizes, MAX_FORMATTER_CACHE_SIZE } from "../src/internal/describe-time.ts";
 import { startRelativeClock } from "../src/internal/relative-now.ts";
 
 const now = Date.parse("2026-11-04T12:00:00Z");
@@ -66,6 +66,65 @@ describe("describeTime, as comark-time has it", () => {
       expect(describeTime(at, settings)).toMatchObject({ datetime: "2026-11-02T09:30:00.123Z", label: "2 days ago", mode: "relative" });
     },
   );
+
+  it("matches fresh Intl formatters across locales, styles, timezones, years, and wall times", () => {
+    const cases = [
+      { at: "2026-11-02T09:30:00Z", locale: "en-US", style: "long" as const, threshold: "3w", timeZone: "America/New_York" },
+      { at: "2026-10-10T09:30:00Z", locale: "es-ES", style: "short" as const, threshold: "3w", timeZone: "Europe/Madrid" },
+      { at: "2025-03-15T18:45:00Z", locale: "fr-FR", style: "narrow" as const, threshold: "3w", timeZone: "Asia/Tokyo" },
+      { at: "2026-11-02 10:30:00", locale: "en-US", style: "long" as const, threshold: "1d", timeZone: "Europe/Madrid" },
+      { at: "2025-10-13", locale: "ja-JP", style: "long" as const, threshold: "3w", timeZone: "Asia/Tokyo" },
+    ];
+    for (const c of cases) {
+      const first = describeTime(c.at, { locale: c.locale, now, style: c.style, threshold: c.threshold, timeZone: c.timeZone });
+      const second = describeTime(c.at, { locale: c.locale, now, style: c.style, threshold: c.threshold, timeZone: c.timeZone });
+      expect(second).toEqual(first);
+      expect(first).toBeDefined();
+    }
+    const absoluteSameYear = describeTime("2026-10-10T09:30:00Z", { locale: "es-ES", now, style: "short", threshold: "3w", timeZone: "Europe/Madrid" });
+    expect(absoluteSameYear?.mode).toBe("absolute");
+    expect(absoluteSameYear?.label).toBe(
+      new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", timeZone: "Europe/Madrid" }).format(Date.parse("2026-10-10T09:30:00Z")),
+    );
+    const absolutePrevYear = describeTime("2025-03-15T18:45:00Z", { locale: "fr-FR", now, style: "narrow", threshold: "3w", timeZone: "Asia/Tokyo" });
+    expect(absolutePrevYear?.mode).toBe("absolute");
+    expect(absolutePrevYear?.label).toBe(
+      new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "Asia/Tokyo", year: "numeric" }).format(Date.parse("2025-03-15T18:45:00Z")),
+    );
+  });
+
+  it("picks up process.env.TZ changes when timeZone is omitted", () => {
+    process.env.TZ = "UTC";
+    expect(describeTime("2026-10-13T23:30:00Z", { locale: "en", now })?.label).toBe("Oct 13");
+    process.env.TZ = "Asia/Tokyo";
+    expect(describeTime("2026-10-13T23:30:00Z", { locale: "en", now })?.label).toBe("Oct 14");
+    process.env.TZ = "Europe/Madrid";
+    expect(describeTime("2026-11-02T09:30:00Z", { locale: "en", now })?.tip).toBe("Mon, Nov 2, 2026, 10:30 AM GMT+1");
+  });
+
+  it("throws on invalid locale or timeZone without poisoning the cache", () => {
+    expect(() => describeTime(now, { locale: "not_a_valid_locale!!!", now })).toThrow(RangeError);
+    expect(() => describeTime(now, { now, timeZone: "Mars/Olympus_Mons" })).toThrow(RangeError);
+    expect(describeTime("2026-11-02T09:30:00Z", settings)?.label).toBe("2 days ago");
+  });
+
+  it("keeps Intl formatter caches bounded under 1,000 distinct locale and timezone pairs", () => {
+    const locales = [
+      "en-US", "en-GB", "es-ES", "fr-FR", "de-DE", "ja-JP", "ko-KR", "zh-CN", "pt-BR", "it-IT",
+      "nl-NL", "sv-SE", "pl-PL", "tr-TR", "ar-SA", "hi-IN", "uk-UA", "cs-CZ", "da-DK", "fi-FI",
+    ];
+    const zones = Intl.supportedValuesOf("timeZone").slice(0, 50);
+    for (const locale of locales) {
+      for (const tz of zones) {
+        expect(describeTime("2026-11-02T09:30:00Z", { locale, now, timeZone: tz })).toBeDefined();
+      }
+    }
+    const sizes = getDescribeTimeCacheSizes();
+    expect(sizes.dateTime).toBeLessThanOrEqual(MAX_FORMATTER_CACHE_SIZE);
+    expect(sizes.relativeTime).toBeLessThanOrEqual(MAX_FORMATTER_CACHE_SIZE);
+    expect(sizes.dateTime).toBeGreaterThan(0);
+    expect(sizes.relativeTime).toBeGreaterThan(0);
+  });
 });
 
 const markup = (html: string) => html.replaceAll(/<!--.*?-->/g, "");
@@ -186,6 +245,95 @@ describe("RelativeTime", () => {
     await nextTick();
     expect(time.hasAttribute("aria-describedby")).toBe(false);
     expect(document.querySelector("[role=tooltip]")).toBeNull();
+  });
+
+  it("never loads @ui-sdk/vue/tooltip when plain", async () => {
+    vi.resetModules();
+    const loaded = vi.fn();
+    vi.doMock("@ui-sdk/vue/tooltip", () => {
+      loaded();
+      throw new Error("plain RelativeTime must not load @ui-sdk/vue/tooltip");
+    });
+    try {
+      const { RelativeTime: FreshRelativeTime } = await import("../src/components/relative-time.ts");
+      const { provideRelativeNow: freshProvide } = await import("../src/headless/relative-time.ts");
+      process.env.TZ = "UTC";
+      const app = createSSRApp({ render: () => h(FreshRelativeTime, { at: now - 2 * day, plain: true }) });
+      freshProvide(ref(now), app);
+      const html = await renderToString(app);
+      expect(markup(html)).toBe('<time data-slot="relative-time" data-mode="relative" datetime="2026-11-02T12:00:00Z">2 days ago</time>');
+      const container = document.createElement("div");
+      container.innerHTML = html;
+      document.body.append(container);
+      app.mount(container);
+      mounted.push(app);
+      await nextTick();
+      expect(container.querySelector("time")?.textContent).toBe("2 days ago");
+      expect(loaded).not.toHaveBeenCalled();
+    }
+    finally {
+      vi.doUnmock("@ui-sdk/vue/tooltip");
+      vi.resetModules();
+    }
+  });
+
+  it("hydrates cleanly with a cold lazy tooltip chunk and opens the tooltip on hover and focus", async () => {
+    process.env.TZ = "UTC";
+    const ssrApp = createSSRApp({ render: () => h(RelativeTime, { at: now - 2 * day, tabindex: 0 }) });
+    provideRelativeNow(ref(now), ssrApp);
+    const html = await renderToString(ssrApp);
+    expect(markup(html)).toBe('<time tabindex="0" data-mode="relative" data-slot="relative-time" datetime="2026-11-02T12:00:00Z">2 days ago</time>');
+
+    vi.resetModules();
+    const { RelativeTime: ColdRelativeTime } = await import("../src/components/relative-time.ts");
+    const { provideRelativeNow: coldProvide } = await import("../src/headless/relative-time.ts");
+    process.env.TZ = "Europe/Madrid";
+    const warnings: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((...args) => void warnings.push(args.map(String).join(" ")));
+    vi.spyOn(console, "error").mockImplementation((...args) => void warnings.push(args.map(String).join(" ")));
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.append(container);
+    const client = createSSRApp({ render: () => h(ColdRelativeTime, { at: now - 2 * day, tabindex: 0 }) });
+    coldProvide(ref(now), client);
+    client.mount(container);
+    mounted.push(client);
+
+    await vi.waitFor(() => {
+      const id = container.querySelector("time")?.getAttribute("aria-describedby");
+      expect(id && document.getElementById(id)?.textContent).toBe("Mon, Nov 2, 2026, 1:00 PM GMT+1");
+    });
+    expect(warnings.filter((line) => /hydration/i.test(line))).toEqual([]);
+
+    const time = container.querySelector("time");
+    if (!time) throw new Error("RelativeTime rendered no <time>.");
+    const tooltip = () => document.getElementById(time.getAttribute("aria-describedby") ?? "");
+    expect(tooltip()?.hasAttribute("hidden")).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    time.focus();
+    time.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(false);
+    expect(tooltip()?.textContent).toBe("Mon, Nov 2, 2026, 1:00 PM GMT+1");
+
+    time.blur();
+    time.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(true);
+
+    vi.useFakeTimers({ now, toFake: ["setTimeout", "clearTimeout"] });
+    time.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+    vi.advanceTimersByTime(600);
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(false);
+    expect(tooltip()?.textContent).toBe("Mon, Nov 2, 2026, 1:00 PM GMT+1");
+
+    time.dispatchEvent(new PointerEvent("pointerleave", { clientX: 500, clientY: 500, pointerType: "mouse" }));
+    vi.advanceTimersByTime(600);
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(true);
   });
 
   it("renders the UTC date without a clock, then counts from the browser clock", async () => {

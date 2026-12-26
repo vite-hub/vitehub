@@ -2,8 +2,9 @@ import { sql } from "drizzle-orm"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createPaymentsStore } from "../src/database.ts"
-import { definePayments, paymentsErrors } from "../src/index.ts"
+import { definePayments, paymentsErrors, polar } from "../src/index.ts"
 import { createStripeProvider } from "../src/stripe.ts"
+import { checkout as polarCheckout, notification, paid as polarPaid } from "./polar.ts"
 import { completed, dialects, makeRuntime, order, signedRequest, stripeServer, webhookSecret } from "./setup.ts"
 
 import type { PaymentsDatabase } from "../src/database.ts"
@@ -16,13 +17,16 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
+
+type PaymentFields = { amount?: number, currency?: string, secret?: string }
 
 interface Vendor {
   provider: PaymentProvider
   states: Map<string, PaymentSessionState>
-  paid: (session: string, fields?: { amount?: number, currency?: string, secret?: string }) => Promise<Request>
+  paid: (session: string, fields?: PaymentFields) => Promise<Request>
   failed: (session: string) => Promise<Request>
 }
 
@@ -31,8 +35,44 @@ function stripeVendor(): Vendor {
   return {
     provider: createStripeProvider(fetcher),
     states,
-    paid: (session: string, { amount = 1990, currency = "eur", secret }: { amount?: number, currency?: string, secret?: string } = {}) => signedRequest(completed(session, { amount_total: amount, currency }), secret),
+    paid: (session: string, { amount = 1990, currency = "eur", secret }: PaymentFields = {}) => {
+      states.set(session, { kind: "paid", session, amount, currency, email: null, paymentIntent: `pi_${session}` })
+      return signedRequest(completed(session), secret)
+    },
     failed: session => signedRequest({ type: "checkout.session.expired", object: { id: session } }),
+  }
+}
+
+function polarVendor(): Vendor {
+  vi.stubEnv("POLAR_ACCESS_TOKEN", "polar_test")
+  vi.stubEnv("POLAR_PRODUCT_ID", "book")
+  vi.stubEnv("POLAR_WEBHOOK_SECRET", "polar_secret")
+  const states = new Map<string, PaymentSessionState>()
+  const orders = new Map<string, typeof polarPaid>()
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (init.method === "POST") {
+      const id = `polar_${states.size}`
+      states.set(id, "open")
+      return Response.json({ ...polarCheckout, id, expires_at: new Date(1_800_086_400_000).toISOString() })
+    }
+    const { pathname, searchParams } = new URL(url)
+    const session = searchParams.get("checkout_id")
+    if (session) return Response.json({ items: [orders.get(session)] })
+    const id = pathname.split("/").at(-1)!
+    return Response.json({ id, status: orders.has(id) ? "succeeded" : states.get(id) })
+  })
+  return {
+    provider: polar({ sandbox: true }),
+    states,
+    async paid(session, { amount = 1990, currency = "eur", secret }: PaymentFields = {}) {
+      const item = { ...polarPaid, id: `pi_${session}`, checkout_id: session, subtotal_amount: amount, total_amount: amount, currency }
+      orders.set(session, item)
+      return notification("order.paid", 0, secret, item)
+    },
+    async failed(session) {
+      states.set(session, "expired")
+      return notification("checkout.updated", 0, undefined, { id: session, status: "expired" })
+    },
   }
 }
 
@@ -62,12 +102,12 @@ function qrVendor() {
     states,
     requests,
     send,
-    paid: (session: string, { amount = 1990, currency = "eur", secret }: { amount?: number, currency?: string, secret?: string } = {}) => send({ kind: "paid", session, amount, currency, email: null, paymentIntent: `pi_${session}` }, secret),
+    paid: (session: string, { amount = 1990, currency = "eur", secret }: PaymentFields = {}) => send({ kind: "paid", session, amount, currency, email: null, paymentIntent: `pi_${session}` }, secret),
     failed: (session: string) => send({ kind: "failed", session }),
   }
 }
 
-const vendors: Record<string, () => Vendor> = { stripe: stripeVendor, "qr-bank": qrVendor }
+const vendors: Record<string, () => Vendor> = { stripe: stripeVendor, polar: polarVendor, "qr-bank": qrVendor }
 const cases = Object.entries(vendors).flatMap(([name, vendor]) => Object.entries(dialects).map(([dialect, open]) => ({ name, vendor, dialect, open })))
 
 describe.each(cases)("the provider $name on $dialect", ({ name, vendor: createVendor, open }) => {
@@ -168,7 +208,7 @@ describe.each(cases)("the provider $name on $dialect", ({ name, vendor: createVe
       return "expired"
     })
     expect((await runtime.checkout(order()))[0]).toMatchObject({ code: "PAYMENTS_PROCESSING" })
-    expect(read).toHaveBeenCalledOnce()
+    expect(read).toHaveBeenCalledTimes(name === "qr-bank" ? 1 : 2)
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "open", session, lastError: expect.stringContaining("in usd") })
   })
 
@@ -329,7 +369,7 @@ describe.each(Object.entries(dialects))("a provider of the app on %s", (_, open)
   })
 
   it("holds a payment without a currency or an amount", async () => {
-    for (const facts of [{ amount: 1990, currency: null }, { amount: null, currency: "eur" }]) {
+    for (const facts of [{ amount: 1990, currency: null }, { amount: null, currency: "eur" }, { amount: null, currency: "eur", subtotal: 1990 }]) {
       const vendor = qrVendor()
       const onPaid = vi.fn()
       const { runtime } = makeRuntime(await open(), onPaid, { provider: vendor.provider })
@@ -338,6 +378,32 @@ describe.each(Object.entries(dialects))("a provider of the app on %s", (_, open)
       expect(onPaid).not.toHaveBeenCalled()
       expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "open", lastError: expect.stringContaining("unknown") })
     }
+  })
+
+  it("skips delivery when a replaced session reports a full refund by amount alone", async () => {
+    const vendor = qrVendor()
+    const onPaid = vi.fn()
+    const { runtime } = makeRuntime(await open(), onPaid, { provider: vendor.provider })
+    const [, first] = await runtime.checkout(order())
+    await runtime.fetch(await vendor.failed(first!.session))
+    const [, next] = await runtime.checkout(order())
+    expect(next!.session).not.toBe(first!.session)
+    await runtime.fetch(await vendor.send({ kind: "paid", session: first!.session, amount: 1990, currency: "eur", email: null, paymentIntent: "first", refundedAmount: 1990 }))
+    expect(onPaid).not.toHaveBeenCalled()
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "open", session: next!.session, refundedAmount: 0 })
+  })
+
+  it("keeps a partial refund when a replaced session pays the order", async () => {
+    const vendor = qrVendor()
+    const onPaid = vi.fn()
+    const { runtime } = makeRuntime(await open(), onPaid, { provider: vendor.provider })
+    const [, first] = await runtime.checkout(order())
+    await runtime.fetch(await vendor.failed(first!.session))
+    const [, next] = await runtime.checkout(order())
+    expect(next!.session).not.toBe(first!.session)
+    await runtime.fetch(await vendor.send({ kind: "paid", session: first!.session, amount: 1990, currency: "eur", email: null, paymentIntent: "first", refundedAmount: 500, fullyRefunded: false }))
+    expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ session: first!.session, refundedAmount: 500 }))
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", refundedAmount: 500 })
   })
 
   it("does not deliver a payment whose full refund came first", async () => {

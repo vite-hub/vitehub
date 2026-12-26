@@ -7191,6 +7191,24 @@ cli_auth_credentials_store = "keyring"
     expect(parts.map(part => part.type === "text" ? part.text : part.type)).toEqual(["Checking.", "tool-search", "Done."])
   })
 
+  it("cancels between provider events even when the next event never arrives", async () => {
+    const threadId = "thread-cancel-between-events"
+    const provider = runtime(threadId, [
+      { type: "text", id: "assistant_text:message-1:0", text: "Checking.", phase: "commentary", messageId: "message-1" },
+    ], { afterEvents: () => new Promise(() => {}) })
+    const controller = new AbortController()
+    const output = createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId, {
+      input: { abortSignal: controller.signal, prompt: "hello" },
+    }) as never) as AsyncIterable<unknown>
+    const stream = output[Symbol.asyncIterator]()
+    await expect(stream.next()).resolves.toMatchObject({ value: { type: "text-delta" } })
+
+    controller.abort("cancelled between events")
+    await expect(stream.next()).rejects.toBe("cancelled between events")
+    expect(provider.interrupt).toHaveBeenCalledOnce()
+    expect(provider.close).toHaveBeenCalledOnce()
+  })
+
   it("cancels when the provider emits no terminal event", async () => {
     const threadId = "thread-cancel-race"
     const path = `.vitehub/${threadId}-${crypto.randomUUID()}.sqlite`

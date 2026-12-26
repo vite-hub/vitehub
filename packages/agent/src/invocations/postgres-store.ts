@@ -3,6 +3,8 @@ import { invariantError } from "@vite-hub/internal/invariant"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { utf8ByteLength } from "../internal/invocation-observation-bytes.ts"
 import { applyAgentInvocationStoreUpdate, terminalStatus } from "../invocations.ts"
+import { summaryUsageFields } from "../usage.ts"
+import { fetchByIds } from "./batch-ids.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
@@ -82,7 +84,7 @@ function triggeredBy(record: Omit<AgentInvocationRecord, "cursor">): string | nu
 
 function summaryText(record: Omit<AgentInvocationRecord, "cursor">): string {
   const { observations: _observations, ...summary } = record
-  return serializeStoredAgentInvocation(summary)
+  return serializeStoredAgentInvocation({ ...summary, ...summaryUsageFields(record) })
 }
 
 function recordValues(record: Omit<AgentInvocationRecord, "cursor">, recordRow: Omit<AgentInvocationRecord, "cursor"> = record): PostgresValue[] {
@@ -267,10 +269,41 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     async get(id, getOptions) {
       return await read(await client(), id, getOptions?.observationNames)
     },
+    async getMany(ids, getOptions) {
+      const sql = await client()
+      const observationNames = getOptions?.observationNames
+      const filter = observationNames !== undefined && !observationNames.some(name => name.includes("\u0000"))
+      const afterSequence = getOptions?.afterSequence
+      return await fetchByIds(ids, async (chunk) => {
+        const valid = chunk.filter(id => !id.includes("\u0000"))
+        if (!valid.length) return []
+        const rows = await sql.unsafe(`SELECT r.sequence::text AS sequence, r.record, (SELECT string_agg(o.observation, ',' ORDER BY o.position)
+          FROM ${observationTable} o WHERE o.invocation_sequence = r.sequence${filter ? " AND o.name IN (SELECT jsonb_array_elements_text($2::text::jsonb))" : ""}) AS appended
+          FROM ${table} r WHERE r.id IN (SELECT jsonb_array_elements_text($1::text::jsonb))`, filter ? [JSON.stringify(valid), JSON.stringify(observationNames)] : [JSON.stringify(valid)])
+        const selected = observationNames === undefined ? undefined : new Set(observationNames)
+        return rows.map((row) => {
+          const parsed = parseRecord(row.record, row.sequence)
+          const appended = typeof row.appended === "string" ? parseAppended(row.appended) : []
+          let observations = appended.length ? [...parsed.observations, ...appended] : parsed.observations
+          if (selected) observations = observations.filter(observation => selected.has(observation.name))
+          if (afterSequence !== undefined) observations = observations.filter(observation => observation.sequence > afterSequence)
+          return observations === parsed.observations ? parsed : { ...parsed, observations }
+        })
+      })
+    },
     async getSummary(id) {
       const sql = await client()
       const [row] = await sql.unsafe(`SELECT sequence::text AS sequence, summary FROM ${table} WHERE id = $1`, [id])
       return row ? parseSummary(row.summary, row.sequence) : undefined
+    },
+    async getSummaries(ids) {
+      const sql = await client()
+      return await fetchByIds(ids, async (chunk) => {
+        const valid = chunk.filter(id => !id.includes("\u0000"))
+        if (!valid.length) return []
+        const rows = await sql.unsafe(`SELECT sequence::text AS sequence, summary FROM ${table} WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))`, [JSON.stringify(valid)])
+        return rows.map(row => parseSummary(row.summary, row.sequence))
+      })
     },
     async claim(id, claimId, leaseMs, claimOptions) {
       if (!Number.isSafeInteger(leaseMs) || leaseMs < 1) throw agentDiagnostics.AGENT_R0916({ message: "[vitehub] Postgres Agent Invocation leaseMs must be a positive safe integer." })

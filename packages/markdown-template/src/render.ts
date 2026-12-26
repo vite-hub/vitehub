@@ -120,18 +120,24 @@ export async function renderMarkdownTemplateInternal(template: string, options: 
         const [first] = children
         const singleTable = children.length === 1 && Array.isArray(first) && first[0] === "table" && first[1].$?.html !== 1
         let rendered = ""
+        let endsInList = false
         let end = ""
         for (let index = 0; index < items.length; index++) {
           const raw = await renderNodes(children, { ...state, renderData: { ...state.renderData, [name]: items[index] } }, parent)
           const block = raw.replace(/^\n+|\n+$/g, "")
           if (!block) continue
           end = /\n*$/.exec(raw)![0]
-          if (!rendered) rendered = block
-          else if (singleTable) {
+          if (singleTable && rendered) {
             const rows = block.split("\n").slice(2).join("\n")
             if (rows) rendered += `\n${rows}`
+            continue
           }
-          else rendered = joinRepeatedBlocks(rendered, block)
+          if (rendered) rendered += endsInList && listStart.test(block) ? "\n" : "\n\n"
+          rendered += block
+          if (!singleTable) {
+            const lastBlock = block.split(/\n{2,}/).findLast(chunk => !/^[\t ]/.test(chunk))
+            if (lastBlock !== undefined) endsInList = listStart.test(lastBlock)
+          }
         }
         return rendered + end
       },
@@ -315,12 +321,6 @@ async function renderNodes(nodes: Node[], state: State, parent?: ElementNode): P
 }
 
 const listStart = /^(?:[-*+]|\d+[.)])[\t ]/
-
-function joinRepeatedBlocks(before: string, block: string): string {
-  const chunks = before.split(/\n{2,}/)
-  const lastBlock = chunks.filter(chunk => !/^[\t ]/.test(chunk)).at(-1) ?? ""
-  return `${before}${listStart.test(lastBlock) && listStart.test(block) ? "\n" : "\n\n"}${block}`
-}
 
 function eachItemName(attributes: Record<string, unknown>): string {
   if (typeof attributes[":items"] !== "string") {

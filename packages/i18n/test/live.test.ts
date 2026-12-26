@@ -573,6 +573,56 @@ describe("translations in a Workspace", () => {
     expect((await catalogResponse(undefined, "fr")).status).toBe(404)
   })
 
+  it("shares a cold catalog but checks each request's ETag separately", async () => {
+    installWorkspaceServer(memoryWorkspace(), { messages: { es: { id: ["Hola"] } } })
+    const digest = vi.spyOn(crypto.subtle, "digest")
+    onTestFinished(() => { digest.mockRestore() })
+    const etag = '"build-4dbd91250d06e594c2e99b43b5454997"'
+    const [fresh, cached] = await Promise.all([catalogResponse(), catalogResponse({ "if-none-match": etag })])
+    expect(digest).toHaveBeenCalledTimes(1)
+    expect(fresh.status).toBe(200)
+    expect(fresh.headers.get("etag")).toBe(etag)
+    expect(await fresh.text()).toBe('{"revision":"build","messages":{"id":["Hola"]}}')
+    expect(cached.status).toBe(304)
+    expect(cached.headers.get("etag")).toBe(etag)
+    expect(await cached.text()).toBe("")
+  })
+
+  it("retries after a shared catalog digest fails", async () => {
+    installWorkspaceServer(memoryWorkspace())
+    const error = new Error("digest failed")
+    const digest = vi.spyOn(crypto.subtle, "digest").mockRejectedValueOnce(error)
+    onTestFinished(() => { digest.mockRestore() })
+    const failed = await Promise.allSettled([catalogResponse(), catalogResponse()])
+    expect(failed).toEqual(Array.from({ length: 2 }, () => ({ status: "rejected", reason: error })))
+    expect((await catalogResponse()).status).toBe(200)
+    expect(digest).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(["resolves", "rejects"])("keeps the published catalog when an older digest %s late", async (outcome) => {
+    const store = memoryWorkspace()
+    installWorkspaceServer(store)
+    const started = deferred()
+    const release = deferred()
+    const digest = vi.spyOn(crypto.subtle, "digest").mockImplementationOnce(async () => {
+      started.resolve()
+      await release.promise
+      if (outcome === "rejects") throw new Error("old digest failed")
+      return new ArrayBuffer(32)
+    })
+    onTestFinished(() => { digest.mockRestore() })
+    const old = catalogResponse()
+    await started.promise
+    const { id } = await publishRecords(store, translationPut("Publica tu agente"))
+    const current = await catalogResponse()
+    expect(await current.json()).toEqual({ revision: id, messages: { [deploy.id]: ["Publica tu agente"] } })
+    release.resolve()
+    if (outcome === "rejects") await expect(old).rejects.toThrow("old digest failed")
+    else expect(await (await old).json()).toEqual({ revision: "build", messages: {} })
+    expect((await catalogResponse({ "if-none-match": current.headers.get("etag")! })).status).toBe(304)
+    expect(digest).toHaveBeenCalledTimes(2)
+  })
+
   it("answers a catalog request with 304 for every If-None-Match form that names the ETag", async () => {
     const { translations } = setup()
     await translations.save({ locale: "es", source: "Deploy your agent", translation: "Publica tu agente" })

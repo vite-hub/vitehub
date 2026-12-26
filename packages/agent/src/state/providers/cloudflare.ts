@@ -11,6 +11,7 @@ export interface ViteHubAgentStateDurableObjectStub {
   cacheMutateWithLock(threadId: string, token: string, mutations: readonly AgentStateCacheMutation[]): Promise<boolean> | boolean
   cacheDelete(key: string): Promise<void> | void
   cacheGet(key: string): Promise<string | null> | string | null
+  cacheGetMany?(keys: readonly string[]): Promise<Array<string | null>> | Array<string | null>
   cacheSet(key: string, value: string, ttlMs?: number): Promise<void> | void
   cacheSetIfNotExists(key: string, value: string, ttlMs?: number): Promise<boolean> | boolean
   dequeue(threadId: string): Promise<string | null> | string | null
@@ -149,6 +150,12 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
     return parse(value)
   }
 
+  async getMany(keys: readonly string[]): Promise<unknown[]> {
+    const result = await optionalBatchRpc("cacheGetMany", () => this.stub().cacheGetMany?.(keys))
+    if (result) return result.map(parseCacheValue)
+    return await Promise.all(keys.map(key => this.get(key)))
+  }
+
   async getList<T = unknown>(
     key: string,
     parse: (value: unknown) => T = (value) => {
@@ -208,7 +215,7 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
   }
 }
 
-async function optionalBatchRpc<T>(method: "acquireLockWith" | "releaseLockWith", call: () => T | Promise<T> | undefined): Promise<T | undefined> {
+async function optionalBatchRpc<T>(method: "acquireLockWith" | "cacheGetMany" | "releaseLockWith", call: () => T | Promise<T> | undefined): Promise<T | undefined> {
   try {
     return await call()
   }

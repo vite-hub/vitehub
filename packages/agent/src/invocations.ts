@@ -33,6 +33,7 @@ import type { RuntimeDiagnosticError, TraceEvent, TraceEventContentPolicy, Trace
 import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { agentInvocationId, assertInvocationId, boundedIdentity } from "./invocations/identity.ts"
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
+import { summaryUsageFields, type AgentInvocationUsage } from "./usage.ts"
 import { isWebhookQueueStop } from "@vite-hub/channels/server/internal"
 
 const bindAgentInvocationsSymbol = Symbol.for("vitehub.bindAgentInvocations")
@@ -44,7 +45,7 @@ const instanceLocalSymbol = Symbol.for("vitehub.agentInvocationsInstanceLocal")
 const MAX_ANNOTATIONS = 32
 const MAX_ANNOTATION_KEY_LENGTH = 64
 const MAX_ANNOTATION_STRING_LENGTH = 512
-const MAX_CAPABILITY_IDS = 256
+export const MAX_CAPABILITY_IDS = 256
 const MAX_METADATA_STRING_LENGTH = 512
 const MAX_OBSERVATION_CONTENT_STRING_LENGTH = 64 * 1024
 const MAX_OBSERVATIONS = 32 * 1024
@@ -203,7 +204,11 @@ export interface AgentInvocationGetOptions {
   observationNames?: readonly string[]
 }
 
-export type AgentInvocationSummary = Omit<AgentInvocationRecord, "observations"> & { inputTokens?: number }
+export type AgentInvocationSummary = Omit<AgentInvocationRecord, "observations"> & {
+  inputTokens?: number
+  usage?: AgentInvocationUsage
+  usageIncomplete?: boolean
+}
 
 export interface AgentInvocationListResult {
   cursor?: string
@@ -276,8 +281,12 @@ export interface AgentInvocationStore {
   }): MaybePromise<boolean>
   create(input: AgentInvocationStoreCreateInput): MaybePromise<AgentInvocationStoreCreateResult>
   get(id: string, options?: AgentInvocationGetOptions): MaybePromise<AgentInvocationRecord | undefined>
+  /** Reads multiple invocations in one store round-trip, preserving input order and omitting missing IDs. */
+  getMany?(ids: readonly string[], options?: AgentInvocationGetOptions): MaybePromise<readonly AgentInvocationRecord[]>
   /** Reads invocation metadata without observation payloads. */
   getSummary(id: string): MaybePromise<AgentInvocationSummary | undefined>
+  /** Reads multiple invocation summaries in one store round-trip, preserving input order and omitting missing IDs. */
+  getSummaries?(ids: readonly string[]): MaybePromise<readonly AgentInvocationSummary[]>
   getClaimToken(id: string): MaybePromise<string | undefined>
   list(options?: AgentInvocationListOptions): MaybePromise<AgentInvocationListResult>
   listAgentNames?(): MaybePromise<readonly string[]>
@@ -432,9 +441,13 @@ export interface AgentInvocations {
    */
   deleteUser(userId: string): Promise<readonly string[]>
   get(id: string, options?: AgentInvocationGetOptions): Promise<AgentInvocationRecord | undefined>
+  /** Reads multiple invocations in one store round-trip, preserving input order and omitting missing IDs. */
+  getMany(ids: readonly string[], options?: AgentInvocationGetOptions): Promise<readonly AgentInvocationRecord[]>
   getByRunId(runId: string, agentName?: string): Promise<AgentInvocationRecord | undefined>
   /** Reads invocation metadata without observation payloads. */
   getSummary(id: string): Promise<AgentInvocationSummary | undefined>
+  /** Reads multiple invocation summaries in one store round-trip, preserving input order and omitting missing IDs. */
+  getSummaries(ids: readonly string[]): Promise<readonly AgentInvocationSummary[]>
   list(options?: AgentInvocationListOptions): Promise<AgentInvocationListResult>
   listAgentNames(): Promise<readonly string[]>
   listCapabilityIds(agentName?: string): Promise<readonly string[]>
@@ -578,7 +591,7 @@ function observationPersistenceKey(observation: TraceEventLogEntry): string | nu
   return observationIdentity(observation) ?? observation.sequence
 }
 
-function cloneSummary(record: AgentInvocationRecord): AgentInvocationSummary {
+function cloneRecordMetadata(record: AgentInvocationRecord): Omit<AgentInvocationRecord, "observations"> {
   const { observations: _observations, ...summary } = record
   return {
     ...summary,
@@ -590,9 +603,16 @@ function cloneSummary(record: AgentInvocationRecord): AgentInvocationSummary {
   }
 }
 
+function cloneSummary(record: AgentInvocationRecord): AgentInvocationSummary {
+  return {
+    ...cloneRecordMetadata(record),
+    ...summaryUsageFields(record),
+  }
+}
+
 function cloneRecord(record: AgentInvocationRecord): AgentInvocationRecord {
   return {
-    ...cloneSummary(record),
+    ...cloneRecordMetadata(record),
     observations: record.observations.map(cloneObservation),
   }
 }
@@ -607,7 +627,7 @@ function observationCapabilityId(observation: TraceEventLogEntry | undefined): s
   return normalizedCapabilityId(observation?.attributes?.["capability.id"])
 }
 
-function invocationCapabilityIds(record: Pick<AgentInvocationRecord, "capabilityIds" | "observations">): string[] {
+export function invocationCapabilityIds(record: Pick<AgentInvocationRecord, "capabilityIds" | "observations">): string[] {
   const capabilityIds = new Set<string>()
   for (const value of record.capabilityIds || []) {
     const capabilityId = normalizedCapabilityId(value)
@@ -1869,10 +1889,24 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       if (!filter) return cloneRecord(record)
       return cloneRecord({ ...record, observations: record.observations.filter(filter) })
     },
+    getMany(ids, options) {
+      const filter = observationFilter(options)
+      return ids.flatMap((id) => {
+        const record = records.get(id)
+        if (!record) return []
+        return [filter ? cloneRecord({ ...record, observations: record.observations.filter(filter) }) : cloneRecord(record)]
+      })
+    },
     getSummary(id) {
       const record = records.get(id)
       if (!record) return
       return cloneSummary(record)
+    },
+    getSummaries(ids) {
+      return ids.flatMap((id) => {
+        const record = records.get(id)
+        return record ? [cloneSummary(record)] : []
+      })
     },
     getClaimToken(id) {
       return claims.get(id)?.token
@@ -1953,7 +1987,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
           ?? (record.observationsTruncated ? undefined : serializedObservationsByteLength(record.observations)),
       }
       const updated = applyAgentInvocationStoreUpdateWithBudget(record, input, budget)
-      records.set(id, { ...cloneSummary(updated), observations: updated.observations })
+      records.set(id, { ...cloneRecordMetadata(updated), observations: updated.observations })
       if (budget.bytes !== undefined) observationBytes.set(updated.observations, budget.bytes)
       if (terminalStatus(updated.status)) steps.delete(id)
       return cloneRecord(updated)
@@ -3196,6 +3230,16 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       if (!record || !filter) return record
       return { ...record, observations: record.observations.filter(filter) }
     },
+    async getMany(ids, options) {
+      for (const id of ids) assertInvocationId(id)
+      assertAfterSequence(options?.afterSequence)
+      if (ids.length === 0) return []
+      const filter = observationFilter(options)
+      const loaded = store.getMany
+        ? await publicStore(() => store.getMany!(ids, options))
+        : (await Promise.all(ids.map(id => publicStore(() => store.get(id, options))))).filter(record => record !== undefined)
+      return filter ? loaded.map(record => ({ ...record, observations: record.observations.filter(filter) })) : loaded
+    },
     async getByRunId(runId, agentName) {
       const id = await agentInvocationId(runId, agentName)
       return await publicStore(() => store.get(id))
@@ -3203,6 +3247,13 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
     async getSummary(id) {
       assertInvocationId(id)
       return await publicStore(() => store.getSummary(id))
+    },
+    async getSummaries(ids) {
+      for (const id of ids) assertInvocationId(id)
+      if (ids.length === 0) return []
+      return store.getSummaries
+        ? await publicStore(() => store.getSummaries!(ids))
+        : (await Promise.all(ids.map(id => publicStore(() => store.getSummary(id))))).filter(summary => summary !== undefined)
     },
     async list(options = {}) {
       const normalized = normalizeAgentInvocationListOptions(options)

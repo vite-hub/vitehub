@@ -609,7 +609,7 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
       const [denied, allowed] = await access(request, "read", current, target)
       if (denied) return failure(denied)
       const limit = Number(url.searchParams.get("limit") ?? 20)
-      return respond(await comments.people({ query: url.searchParams.get("q") ?? "", user: allowed.user, gate: allowed.gate, ...(Number.isFinite(limit) ? { limit } : {}), ...(current ? { thread: current } : {}), ...(target ? { subject: target } : {}) }))
+      return respond(await comments.people({ signal: request.signal, query: url.searchParams.get("q") ?? "", user: allowed.user, gate: allowed.gate, ...(Number.isFinite(limit) ? { limit } : {}), ...(current ? { thread: current } : {}), ...(target ? { subject: target } : {}) }))
     }
 
     if (path === "/fields") {

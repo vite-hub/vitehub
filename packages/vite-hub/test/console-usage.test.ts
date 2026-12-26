@@ -385,7 +385,10 @@ describe("Console session usage history with a custom store", () => {
           attributes: { "vitehub.session.title": "New title" },
         },
       });
-      return page;
+      return {
+        ...page,
+        invocations: page.invocations.map(({ usage: _usage, usageIncomplete: _incomplete, ...legacy }) => legacy),
+      };
     });
     expect(
       await createUsageSummary(invocations, { now: "2026-08-27T12:00:00.000Z", search: "old" }),

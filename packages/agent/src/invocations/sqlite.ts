@@ -1,6 +1,8 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 
 import { applyAgentInvocationStoreUpdateWithBudget, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength } from "../invocations.ts"
+import { summaryUsageFields } from "../usage.ts"
+import { fetchByIds } from "./batch-ids.ts"
 import { countRetentionDue, createSizeRetentionCadence } from "./retention.ts"
 import { normalizeRetention } from "../internal/retention-policy.ts"
 import { searchableAgentInvocationText } from "./search.ts"
@@ -287,7 +289,7 @@ async function schemaFingerprint(schema: ReturnType<typeof journalSchema>): Prom
 
 function serializedSummary(record: Omit<AgentInvocationRecord, "cursor">): string {
   const { observations: _observations, ...summary } = record
-  return stringify({ ...summary, inputTokens: peakInputTokens(_observations) })
+  return stringify({ ...summary, inputTokens: peakInputTokens(_observations), ...summaryUsageFields(record) })
 }
 
 function agentNameRecord(record: Omit<AgentInvocationRecord, "cursor">): string {
@@ -750,6 +752,33 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     const record = row ? deserialize(row.record, row.sequence) : undefined
     return record && withObservationRows(record, rows!.rows)
   }
+  const readMany: NonNullable<AgentInvocationStore["getMany"]> = async (ids, options) => {
+    const client = await initialize()
+    const projection = observationRecordProjection(options)
+    const obsFilter = `${options?.observationNames ? " AND json_extract(observation, '$.name') IN (SELECT value FROM json_each(?))" : ""}${options?.afterSequence !== undefined ? " AND json_extract(observation, '$.sequence') > ?" : ""}`
+    const obsArgs: Array<number | string> = [
+      ...(options?.observationNames ? [JSON.stringify(options.observationNames)] : []),
+      ...(options?.afterSequence !== undefined ? [options.afterSequence] : []),
+    ]
+    return await fetchByIds(ids, async (chunk) => {
+      const encoded = JSON.stringify(chunk)
+      const [result, rows] = await client.batch([
+        { args: [...projection.args, encoded], sql: `SELECT sequence, ${projection.sql} AS record FROM ${table} WHERE id IN (SELECT value FROM json_each(?))` },
+        { args: [encoded, ...obsArgs], sql: `SELECT invocation_sequence, position, observation FROM ${observationTable} WHERE invocation_sequence IN (SELECT sequence FROM ${table} WHERE id IN (SELECT value FROM json_each(?)))${obsFilter} ORDER BY invocation_sequence, position` },
+      ], "read")
+      const bySequence = new Map<number, Row[]>()
+      for (const row of rows!.rows) {
+        const sequence = numberValue(row.invocation_sequence)
+        const group = bySequence.get(sequence)
+        if (group) group.push(row)
+        else bySequence.set(sequence, [row])
+      }
+      return result!.rows.flatMap((row) => {
+        const record = deserialize(row.record, row.sequence)
+        return record ? [withObservationRows(record, bySequence.get(numberValue(row.sequence)) ?? [])] : []
+      })
+    })
+  }
   const readSummary = async (id: string): Promise<AgentInvocationSummary | undefined> => {
     const client = await initialize()
     const result = await client.execute({
@@ -758,6 +787,13 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     })
     const row = result.rows[0]
     return row ? deserializeSummary(row.summary, row.sequence) : undefined
+  }
+  const readSummaries: NonNullable<AgentInvocationStore["getSummaries"]> = async (ids) => {
+    const client = await initialize()
+    return await fetchByIds(ids, async (chunk) => {
+      const result = await client.execute({ args: [JSON.stringify(chunk)], sql: `SELECT sequence, summary FROM ${table} WHERE id IN (SELECT value FROM json_each(?))` })
+      return result.rows.flatMap(row => { const s = deserializeSummary(row.summary, row.sequence); return s ? [s] : [] })
+    })
   }
   const terminalPlaceholders = terminalStatuses.map(() => "?").join(", ")
   const ageSelection = (updatedBefore: string) => ({
@@ -1002,12 +1038,14 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       return typeof claimToken === "string" ? claimToken : undefined
     },
     get: read,
+    getMany: readMany,
     async getSteps(id) {
       const client = await initialize()
       const result = await client.execute({ args: [id], sql: `SELECT key, value FROM ${table}_steps WHERE id = ? ORDER BY rowid` })
       return result.rows.map(row => ({ key: String(row.key), value: String(row.value) }))
     },
     getSummary: readSummary,
+    getSummaries: readSummaries,
     async list(input: AgentInvocationListOptions = {}): Promise<AgentInvocationListResult> {
       const client = await initialize()
       const listOptions = normalizeAgentInvocationListOptions(input, {
