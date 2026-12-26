@@ -404,6 +404,72 @@ describe("AUTH_MCP_TOKEN_INVALID reasons", () => {
     expect(error?.message).toBe("The access token is not valid: /api/drops is not a resource of `mcpOAuth()`.")
     expect(mcpTokenInvalidReasons).toContain<McpTokenInvalidReason>("wrong_resource")
   })
+
+  it("preserves refusal-code precedence when multiple checks fail in parallel", async () => {
+    let allowed = true
+    const auth = await setup({}, false, { allow: () => allowed, recheck: "0s" })
+    const { accessToken, clientId, cookie } = await signInAgent(auth, "ada@example.com", {}, "openid profile email")
+    expect((await auth.post("/sign-out", {}, { cookie })).status).toBe(200)
+    expect(await refusal(auth, accessToken)).toEqual({ clientId, reason: "session_ended" })
+
+    auth.database.prepare("delete from oauthConsent where clientId = ?").run(clientId)
+    expect(await refusal(auth, accessToken)).toEqual({ clientId, reason: "grant_revoked" })
+
+    auth.database.prepare("update oauthClient set disabled = 1 where clientId = ?").run(clientId)
+    expect(await refusal(auth, accessToken)).toEqual({ clientId, reason: "client_disabled" })
+
+    allowed = false
+    expect(await refusal(auth, accessToken)).toEqual({ clientId, reason: "not_allowed" })
+
+    for (const table of ["session", "account", "user"]) auth.database.prepare(`delete from ${table}`).run()
+    expect(await refusal(auth, accessToken)).toEqual({ clientId, reason: "user_gone" })
+  })
+
+  it("caches JWKS across requests and invalidates on unknown kid or key rotation", async () => {
+    const auth = await setup()
+    const { accessToken } = await signInAgent(auth)
+    const originalGetJwks = auth.auth.api.getJwks.bind(auth.auth.api)
+    const getJwks = vi.fn(() => originalGetJwks())
+    const cachedAuth: McpOAuthAuth = { ...auth.auth, api: { ...auth.auth.api, getJwks } }
+
+    expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: cachedAuth }))[0]).toBeUndefined()
+    expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: cachedAuth }))[0]).toBeUndefined()
+    expect(getJwks).toHaveBeenCalledTimes(1)
+
+    const realJwks = await originalGetJwks() as { keys: Array<Record<string, string>> }
+    const rotatedKey = { ...realJwks.keys[0]!, kid: "other-kid" }
+    let served: { keys: Array<Record<string, string>> } = { keys: [rotatedKey] }
+    const rotatingGetJwks = vi.fn(async () => served)
+    const rotatingAuth: McpOAuthAuth = { ...auth.auth, api: { ...auth.auth.api, getJwks: rotatingGetJwks } }
+
+    const firstResult = await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth })
+    expect(firstResult[0]?.code).toBe("AUTH_MCP_TOKEN_INVALID")
+    expect(rotatingGetJwks).toHaveBeenCalledTimes(1)
+
+    served = realJwks
+    const [afterRotationError, caller] = await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth })
+    expect(afterRotationError).toBeUndefined()
+    expect(caller?.user.email).toBe("ada@example.com")
+    expect(rotatingGetJwks).toHaveBeenCalledTimes(2)
+
+    const { publicKey } = generateKeyPairSync("ed25519")
+    const mismatchedKey = { ...publicKey.export({ format: "jwk" }), alg: "EdDSA", kid: realJwks.keys[0]!.kid } as Record<string, string>
+    let sameKidCalls = 0
+    const sameKidGetJwks = vi.fn(async () => {
+      sameKidCalls++
+      return sameKidCalls === 1 ? { keys: [mismatchedKey] } : realJwks
+    })
+    const sameKidAuth: McpOAuthAuth = { ...auth.auth, api: { ...auth.auth.api, getJwks: sameKidGetJwks } }
+
+    const [warmError] = await verifyMcpRequest(mcpRequest("not-a-jwt"), { auth: sameKidAuth })
+    expect(warmError?.data?.reason).toBe("malformed")
+    expect(sameKidGetJwks).toHaveBeenCalledTimes(1)
+
+    const [retryError, retryCaller] = await verifyMcpRequest(mcpRequest(accessToken), { auth: sameKidAuth })
+    expect(retryError).toBeUndefined()
+    expect(retryCaller?.user.email).toBe("ada@example.com")
+    expect(sameKidGetJwks).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe("serveMcpOAuthDiscovery", () => {
@@ -499,6 +565,70 @@ describe("deleteUnusedMcpClients", () => {
     expect(await deleteUnusedMcpClients({ auth: auth.auth })).toEqual([undefined, { deleted: 1 }])
     const names = auth.database.prepare("select name from oauthClient order by name").all() as Array<{ name: string }>
     expect(names.map(row => row.name)).toEqual(["Claude Code", "Fresh"])
+  })
+
+  it("batches >100 clients within D1 parameter limits without deleting used clients", async () => {
+    const auth = await setup()
+    const ctx = await auth.auth.$context
+    const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
+    const insertClient = auth.database.prepare("insert into oauthClient (id, clientId, name, redirectUris, createdAt, updatedAt) values (?, ?, ?, ?, ?, ?)")
+    const insertResource = auth.database.prepare("insert into oauthClientResource (id, clientId, resourceId, createdAt) values (?, ?, ?, ?)")
+    const insertConsent = auth.database.prepare("insert into oauthConsent (id, clientId, userId, scopes, createdAt, updatedAt) values (?, ?, ?, ?, ?, ?)")
+    const insertAccess = auth.database.prepare("insert into oauthAccessToken (id, token, clientId, scopes, createdAt, expiresAt) values (?, ?, ?, ?, ?, ?)")
+    const insertRefresh = auth.database.prepare("insert into oauthRefreshToken (id, token, clientId, userId, scopes, createdAt, expiresAt) values (?, ?, ?, ?, ?, ?, ?)")
+    const future = new Date(Date.now() + 86_400_000).toISOString()
+    const signedUp = await auth.post("/sign-up/email", { email: "ada-batch@example.com", name: "Ada", password: "test-password-123" })
+    expect(signedUp.status).toBe(200)
+    const userId = v.parse(v.object({ user: v.object({ id: v.string() }) }), await signedUp.json()).user.id
+    const seededResource = auth.database.prepare("select identifier from oauthResource where identifier = ?").get(resource) as { identifier: string } | undefined
+    if (!seededResource) auth.database.prepare("insert into oauthResource (id, identifier, name, createdAt, updatedAt) values (?, ?, ?, ?, ?)").run("res-default", resource, "MCP", old, old)
+    for (let i = 0; i < 120; i++) {
+      const clientId = `batch-client-${String(i).padStart(3, "0")}`
+      insertClient.run(`id-${i}`, clientId, `Batch ${i}`, JSON.stringify([redirect]), old, old)
+      insertResource.run(`res-${i}`, clientId, resource, old)
+      if (i === 5) insertConsent.run("con-5", clientId, userId, "openid", old, old)
+      if (i === 55) insertAccess.run("at-55", "tok-55", clientId, "openid", old, future)
+      if (i === 105) insertRefresh.run("rt-105", "ref-105", clientId, userId, "openid", old, future)
+    }
+
+    let queries = 0
+    let maxInParams = 0
+    const inspectWhere = (where: ReadonlyArray<{ operator?: string, value?: unknown }> | undefined) => {
+      for (const clause of where ?? []) {
+        if (clause.operator === "in" && Array.isArray(clause.value)) maxInParams = Math.max(maxInParams, clause.value.length)
+      }
+    }
+    const wrappedAuth: McpOAuthAuth = {
+      ...auth.auth,
+      $context: Promise.resolve({
+        ...ctx,
+        adapter: {
+          ...ctx.adapter,
+          count: (input) => {
+            queries++
+            return ctx.adapter.count(input)
+          },
+          deleteMany: (input) => {
+            queries++
+            inspectWhere(input.where)
+            return ctx.adapter.deleteMany(input)
+          },
+          findMany: (input) => {
+            queries++
+            inspectWhere(input.where)
+            return ctx.adapter.findMany(input)
+          },
+        },
+      }),
+    }
+
+    expect(await deleteUnusedMcpClients({ auth: wrappedAuth, limit: 200 })).toEqual([undefined, { deleted: 117 }])
+    expect(maxInParams).toBeLessThanOrEqual(90)
+    expect(queries).toBeLessThanOrEqual(15)
+    const remaining = auth.database.prepare("select clientId from oauthClient order by clientId").all() as Array<{ clientId: string }>
+    expect(remaining.map(row => row.clientId)).toEqual(["batch-client-005", "batch-client-055", "batch-client-105"])
+    const remainingResources = auth.database.prepare("select clientId from oauthClientResource order by clientId").all() as Array<{ clientId: string }>
+    expect(remainingResources.map(row => row.clientId)).toEqual(["batch-client-005", "batch-client-055", "batch-client-105"])
   })
 })
 

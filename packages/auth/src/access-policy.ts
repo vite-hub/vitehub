@@ -12,6 +12,7 @@ import type { AuthAccessPolicy, AuthAccessPolicyContext } from "./types.ts"
 export const accessPolicyPluginId = "vitehub-access-policy"
 
 const defaultRecheck = "5m"
+const maxAllowedEntries = 4096
 
 type PolicyUser = AuthAccessPolicyContext["user"]
 
@@ -50,11 +51,28 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
   const allowedUntil = new Map<string, number>()
   let auth: AuthContext | undefined
 
+  const isAllowed = (cacheKey: string): boolean => {
+    const until = allowedUntil.get(cacheKey)
+    if (until === undefined) return false
+    if (until <= Date.now()) {
+      allowedUntil.delete(cacheKey)
+      return false
+    }
+    allowedUntil.delete(cacheKey)
+    allowedUntil.set(cacheKey, until)
+    return true
+  }
+
   const remember = (key: string) => {
     if (recheck <= 0) return
     const now = Date.now()
-    for (const [entry, until] of allowedUntil) if (until <= now) allowedUntil.delete(entry)
+    if (allowedUntil.has(key)) allowedUntil.delete(key)
     allowedUntil.set(key, now + recheck)
+    while (allowedUntil.size > maxAllowedEntries) {
+      const oldest = allowedUntil.keys().next().value
+      if (oldest === undefined) break
+      allowedUntil.delete(oldest)
+    }
   }
 
   const askPolicy = async (context: AuthContext, user: PolicyUser): Promise<boolean> => {
@@ -69,15 +87,16 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
   const ask = async (context: AuthContext, user: PolicyUser): Promise<boolean> =>
     (!members || await members.allows(context, user)) && await askPolicy(context, user)
 
-  const allows = async (user: PolicyUser, key: string, context = auth): Promise<boolean> => {
+  const allowsHashed = async (user: PolicyUser, cacheKey: string, context = auth): Promise<boolean> => {
     invariant(context, "Better Auth runs `init` of the access policy plugin before a request or token check reaches it")
-    const cacheKey = await digest(key)
-    if ((allowedUntil.get(cacheKey) ?? 0) > Date.now()) return true
-    allowedUntil.delete(cacheKey)
+    if (isAllowed(cacheKey)) return true
     const allowed = await ask(context, user)
     if (allowed) remember(cacheKey)
     return allowed
   }
+
+  const allows = async (user: PolicyUser, key: string, context = auth): Promise<boolean> =>
+    await allowsHashed(user, await digest(key), context)
 
   const readToken = createAuthMiddleware(async ctx =>
     ctx.getSignedCookie(ctx.context.authCookies.sessionToken.name, ctx.context.secret))
@@ -107,11 +126,13 @@ export function createAccessPolicyPlugin({ policy, members }: { policy?: AuthAcc
           const token = await readToken(tokenContext)
           if (!token) return
           const usesCookieCache = ctx.context.options.session?.cookieCache?.enabled === true
-          if (ctx.path === "/get-session" && !usesCookieCache && (allowedUntil.get(await digest(`session:${token}`)) ?? 0) > Date.now()) return
+          let sessionKey: string | undefined
+          const getSessionKey = async () => sessionKey ??= await digest(`session:${token}`)
+          if (ctx.path === "/get-session" && !usesCookieCache && isAllowed(await getSessionKey())) return
           const stored = await ctx.context.internalAdapter.findSession(token)
           const live = stored && new Date(stored.session.expiresAt).getTime() > Date.now()
-          const user = live ? await ctx.context.internalAdapter.findUserById(stored.session.userId) : null
-          if (user && await allows(user, `session:${token}`, ctx.context)) return
+          const user = live ? (stored.user ?? await ctx.context.internalAdapter.findUserById(stored.session.userId)) : null
+          if (user && await allowsHashed(user, await getSessionKey(), ctx.context)) return
           if (stored) await ctx.context.internalAdapter.deleteSession(token)
           deleteSessionCookie(ctx)
           ctx.context.session = null

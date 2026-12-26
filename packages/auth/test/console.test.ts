@@ -339,6 +339,164 @@ describe("Auth Console with real Better Auth plugins", () => {
     expect(new Set([...a.items, ...b.items].map((user) => user.id)).size).toBe(50);
     expect(a.items.every((user) => user.banned)).toBe(true);
   });
+
+  it("batches console list and detail lookups in chunks of at most 90 parameters", async () => {
+    const { auth, db } = await fixture();
+    const now = Date.now();
+    const future = new Date(now + 86_400_000);
+    for (let i = 0; i < 105; i++) {
+      const id = `batched-${String(i).padStart(3, "0")}`;
+      db.user.push({
+        id,
+        name: `Person ${i}`,
+        email: `batched${i}@example.com`,
+        emailVerified: true,
+        role: "user",
+        createdAt: new Date(now - i * 1000),
+        updatedAt: new Date(now - i * 1000),
+      });
+      db.account.push({
+        id: `b-acc-${i}`,
+        userId: id,
+        accountId: id,
+        providerId: i % 2 === 0 ? "credential" : "github",
+        createdAt: new Date(now),
+        updatedAt: new Date(now),
+      });
+      if (i < 95) {
+        db.session.push(
+          {
+            id: `b-sess-old-${String(i).padStart(3, "0")}`,
+            userId: id,
+            token: `tok-old-${i}`,
+            userAgent: "Mozilla/5.0",
+            expiresAt: future,
+            createdAt: new Date(now - 60_000),
+            updatedAt: new Date(now - 60_000),
+          },
+          {
+            id: `b-sess-new-${String(i).padStart(3, "0")}`,
+            userId: id,
+            token: `tok-new-${i}`,
+            userAgent: "Mozilla/5.0",
+            expiresAt: future,
+            createdAt: new Date(now - 1000),
+            updatedAt: new Date(now - 1000),
+          },
+        );
+        db.oauthClient.push({
+          id: `b-oc-${i}`,
+          clientId: `b-client-${String(i).padStart(3, "0")}`,
+          name: `Agent ${i}`,
+          redirectUris: ["http://127.0.0.1/cb"],
+          createdAt: new Date(now),
+          updatedAt: new Date(now),
+        });
+        db.oauthConsent.push({
+          id: `b-cons-${String(i).padStart(3, "0")}`,
+          clientId: `b-client-${String(i).padStart(3, "0")}`,
+          userId: id,
+          scopes: ["openid"],
+          createdAt: new Date(now),
+          updatedAt: new Date(now),
+        });
+        db.organization.push({
+          id: `b-org-${String(i).padStart(3, "0")}`,
+          name: `Org ${i}`,
+          slug: `b-org-${i}`,
+          createdAt: new Date(now),
+        });
+        db.member.push({
+          id: `b-mem-u0-${String(i).padStart(3, "0")}`,
+          organizationId: `b-org-${String(i).padStart(3, "0")}`,
+          userId: "batched-000",
+          role: "owner",
+          createdAt: new Date(now),
+        });
+        if (i > 0) {
+          db.member.push({
+            id: `b-mem-o0-${String(i).padStart(3, "0")}`,
+            organizationId: "b-org-000",
+            userId: id,
+            role: "member",
+            createdAt: new Date(now),
+          });
+        }
+      }
+    }
+
+    const ctx = await auth.$context;
+    let queries = 0;
+    let maxInParams = 0;
+    const inspect = (where: ReadonlyArray<{ operator?: string; value?: unknown }> | undefined) => {
+      for (const clause of where ?? []) {
+        if (clause.operator === "in" && Array.isArray(clause.value))
+          maxInParams = Math.max(maxInParams, clause.value.length);
+      }
+    };
+    const countedApi = createAuthConsole({
+      api: auth.api,
+      $context: Promise.resolve({
+        ...ctx,
+        adapter: {
+          ...ctx.adapter,
+          count: (input) => {
+            queries++;
+            return ctx.adapter.count(input);
+          },
+          findOne: (input) => {
+            queries++;
+            inspect(input.where);
+            return ctx.adapter.findOne(input);
+          },
+          findMany: (input) => {
+            queries++;
+            inspect(input.where);
+            return ctx.adapter.findMany(input);
+          },
+        },
+      }),
+    });
+
+    const reset = () => {
+      queries = 0;
+      maxInParams = 0;
+    };
+
+    reset();
+    const usersPage = await data(countedApi.users({ limit: 100 }));
+    expect(usersPage.items).toHaveLength(100);
+    expect(maxInParams).toBeLessThanOrEqual(90);
+    expect(queries).toBeLessThanOrEqual(8);
+    const firstBatched = usersPage.items.find((entry) => entry.id === "batched-000");
+    expect(firstBatched?.providers).toEqual(["credential"]);
+    expect(firstBatched?.lastActive).toBe(new Date(now - 1000).toISOString());
+
+    reset();
+    const sessionsPage = await data(countedApi.sessions({ limit: 100 }));
+    expect(sessionsPage.items).toHaveLength(100);
+    expect(maxInParams).toBeLessThanOrEqual(90);
+    expect(queries).toBeLessThanOrEqual(5);
+
+    reset();
+    const agentsPage = await data(countedApi.agents({ limit: 100 }));
+    expect(agentsPage.items).toHaveLength(95);
+    expect(agentsPage.items[0]?.name).toBe("Agent 0");
+    expect(maxInParams).toBeLessThanOrEqual(90);
+    expect(queries).toBeLessThanOrEqual(8);
+
+    reset();
+    const orgDetail = await data(countedApi.organization("b-org-000", { limit: 100 }));
+    expect(orgDetail.members).toHaveLength(95);
+    expect(maxInParams).toBeLessThanOrEqual(90);
+    expect(queries).toBeLessThanOrEqual(8);
+
+    reset();
+    const userDetail = await data(countedApi.user("batched-000"));
+    expect(userDetail.organizations).toHaveLength(95);
+    expect(maxInParams).toBeLessThanOrEqual(90);
+    expect(queries).toBeLessThanOrEqual(20);
+  });
 });
 
 it("infers field controls from Better Auth and rejects computed column collisions", () => {

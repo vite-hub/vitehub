@@ -2,8 +2,9 @@ import { bearer } from "better-auth/plugins"
 import { memoryAdapter } from "better-auth/adapters/memory"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { createAccessPolicyPlugin } from "../src/access-policy.ts"
 import { defineAuth } from "../src/index.ts"
-import { createAuth, handleAuthRequest, withAuth } from "../src/internal/server.ts"
+import { createAuth, getAuthForDefinition, handleAuthRequest, withAuth } from "../src/internal/server.ts"
 import { stateless } from "../src/presets.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 
@@ -207,5 +208,44 @@ describe("access.policy", () => {
     const definition = defineAuth(() => ({ access: { policy: { allow: () => true } }, preset: stateless(), secret }))
 
     expect(() => createAuth(definition)).toThrow(expect.objectContaining({ code: "AUTH_C0066" }))
+  })
+
+  it("reuses stored.user from findSession and hashes the session token once on recheck", async () => {
+    const { definition } = createPolicyAuth(() => true, "0s")
+    const auth = getAuthForDefinition(definition)
+    const signup = await auth.handler(signUpRequest(origin, { email: "ada@example.com" }))
+    const cookie = cookieHeader(signup)
+    const ctx = await auth.$context
+    const findUserById = vi.spyOn(ctx.internalAdapter, "findUserById")
+    const digestSpy = vi.spyOn(crypto.subtle, "digest")
+
+    const response = await auth.handler(authRequest(origin, "get-session", undefined, { cookie }))
+
+    expect(response.status).toBe(200)
+    expect(findUserById).not.toHaveBeenCalled()
+    expect(digestSpy).toHaveBeenCalledTimes(1)
+    findUserById.mockRestore()
+    digestSpy.mockRestore()
+  })
+
+  it("evicts least-recently-used entries when the cache exceeds its bound", async () => {
+    const allow = vi.fn(() => true)
+    const plugin = createAccessPolicyPlugin({ policy: { allow, recheck: "5m" } })
+    plugin.init?.({} as never)
+    const user = { id: "u1", email: "ada@example.com", name: "Ada", emailVerified: true, createdAt: new Date(), updatedAt: new Date() }
+
+    await plugin.allows(user, "session:keep-hot")
+    await plugin.allows(user, "session:evict-cold")
+    for (let i = 0; i < 4094; i++) await plugin.allows(user, `session:fill-${i}`)
+    expect(await plugin.allows(user, "session:keep-hot")).toBe(true)
+    await plugin.allows(user, "session:overflow-1")
+    await plugin.allows(user, "session:overflow-2")
+
+    const callsBefore = allow.mock.calls.length
+    expect(await plugin.allows(user, "session:keep-hot")).toBe(true)
+    expect(allow).toHaveBeenCalledTimes(callsBefore)
+
+    expect(await plugin.allows(user, "session:evict-cold")).toBe(true)
+    expect(allow).toHaveBeenCalledTimes(callsBefore + 1)
   })
 })
