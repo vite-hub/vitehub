@@ -177,6 +177,7 @@ export async function startQuestionRun(request: Request, binding: string, params
       const known = questions[index]
       if (known?.question === question && known.response) return known.response
       questions[index] = { question }
+      // SAFETY: The catalog validates the form schema before sending the question.
       requests[questionKey(index)] = { method: "elicitation/create", params: form as MCPElicitation["params"] }
       throw internalErrorDiagnostics.INTERNAL_MCP_INPUT_REQUIRED()
     },

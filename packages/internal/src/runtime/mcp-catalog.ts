@@ -28,13 +28,14 @@ export async function dispatchMcpTools(
       description: tool.description,
       annotations: tool.annotations,
       _meta: tool._meta,
+      // SAFETY: The catalog validates each input document at registration.
       validate: { input: { schema: argumentsSchema, jsonSchema: tool.inputSchema as JSONSchemaDocument } },
       async handler(call) {
         try {
           const result = await invoke(tool, call.arguments)
           if (!("content" in result)) return inputRequired(result)
           outcome = { isError: result.isError, _meta: result._meta }
-          // The catalog checks every block, including images and resource links.
+          // SAFETY: The catalog checks every block, including images and resource links.
           return toolResult({ content: result.content as MCPContent[], structuredContent: result.structuredContent })
         }
         catch (cause) {
@@ -49,6 +50,7 @@ export async function dispatchMcpTools(
   headers.set("content-type", "application/json")
   const response = await catalog.fetch(new Request(request.url, { method: "POST", headers, body: JSON.stringify(message), signal: request.signal }))
   if (failure) throw failure.cause
+  // SAFETY: The local catalog returns a JSON-RPC result or error for this validated request.
   const { result, error } = await response.json() as { result: Record<string, unknown>, error?: { code: number, message: string, data?: unknown } }
   if (error) return { error, status: response.status }
   if (Array.isArray(result.tools)) {

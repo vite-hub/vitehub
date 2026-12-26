@@ -667,7 +667,7 @@
     "@standard-schema/spec": "catalog:runtime",
     "@types/node": "catalog:tooling",
     "@vercel/nft": "catalog:vercel",
-    "h3": "catalog:unjs",
+    "h3": "2.1.2",
     "h3-mcp-tools": "catalog:unjs",
     "magic-string": "^1.4.5",
     "minimatch": "catalog:workspace",
