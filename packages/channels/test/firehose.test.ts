@@ -223,7 +223,7 @@ describe("firehose()", () => {
     const singleDone = createChannel("ticks-single", defineChannel({ adapter: single.adapter }), { store: cursorStore() }).firehose({
       collections: ["ticks"],
       batchSize: 1,
-      batchWait: "30s",
+      batchWait: "1s",
       signal: singleController.signal,
       onEvents: () => {
         singleCount++
@@ -231,7 +231,7 @@ describe("firehose()", () => {
       },
     })
     expect((await singleDone)[0]).toBeUndefined()
-    expect(setTimeoutSpy).not.toHaveBeenCalled()
+    expect(setTimeoutSpy).not.toHaveBeenCalledWith(expect.any(Function), 1000)
   })
 
   it("clears batch timers on full batches, batchWait flush, and abort", async () => {
@@ -255,7 +255,7 @@ describe("firehose()", () => {
       },
     })
     expect((await fullDone)[0]).toBeUndefined()
-    expect(timersAtLastBatch).toBe(0)
+    expect(timersAtLastBatch).toBe(1)
     expect(vi.getTimerCount()).toBe(0)
 
     let pushEvent!: (n: number) => void
@@ -312,6 +312,184 @@ describe("firehose()", () => {
     partialController.abort()
     expect((await partialDone)[0]).toBeUndefined()
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("keeps the first event cursor immediately and checkpoints the next during silence", async () => {
+    useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const store = cursorStore()
+    const setSpy = vi.spyOn(store.cursors!, "set")
+    const adapter = {
+      kind: "ticker",
+      async* firehose({ signal }: ChannelFirehoseConnectOptions): AsyncIterable<ChannelFirehoseItem<Tick>> {
+        yield { cursor: "1", event: { n: 1 } }
+        yield { cursor: "2", event: { n: 2 } }
+        await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }))
+      },
+    }
+    const controller = new AbortController()
+    const done = createChannel("ticks", defineChannel({ adapter }), { store }).firehose({
+      collections: ["ticks"],
+      batchSize: 1,
+      signal: controller.signal,
+      onEvents: () => {},
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["1"])
+    await vi.advanceTimersByTimeAsync(29_999)
+    expect(setSpy).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["1", "2"])
+    expect(vi.getTimerCount()).toBe(0)
+    controller.abort()
+    expect((await done)[0]).toBeUndefined()
+    expect(setSpy).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("checkpoints the previous batch while a slow handler is pending", async () => {
+    useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const store = cursorStore()
+    const setSpy = vi.spyOn(store.cursors!, "set")
+    const { adapter } = ticker([() => [1, 2]])
+    const channel = createChannel("ticks", defineChannel({ adapter }), { store })
+    let resolvePending!: () => void
+    const pending = new Promise<void>((resolve) => {
+      resolvePending = resolve
+    })
+    const { controller, done } = run(channel, events => events[0]!.n === 2 ? pending : undefined, { batchSize: 1 })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["0", "1"])
+    controller.abort()
+    resolvePending()
+    expect((await done)[0]).toBeUndefined()
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["0", "1", "2"])
+  })
+
+  it("coalesces rapid replay cursor writes and flushes periodically and on abort", async () => {
+    useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const store = cursorStore(new Map([['channel-firehose:["ticks"]', "0"]]))
+    const setSpy = vi.spyOn(store.cursors!, "set")
+
+    const replay = ticker([() => Array.from({ length: 500 }, (_, i) => i + 1)])
+    const replayController = new AbortController()
+    let handledCount = 0
+    const replayDone = createChannel("ticks", defineChannel({ adapter: replay.adapter }), { store }).firehose({
+      collections: ["ticks"],
+      batchSize: 10,
+      batchWait: "1s",
+      signal: replayController.signal,
+      onEvents: (events) => {
+        handledCount += events.length
+        if (handledCount === 500) replayController.abort()
+      },
+    })
+    const [replayError, replayResult] = await replayDone
+    expect(replayError).toBeUndefined()
+    expect(replayResult).toEqual({ channel: "ticks", cursor: "500" })
+    expect(setSpy).toHaveBeenCalledTimes(1)
+    expect(setSpy).toHaveBeenCalledWith('channel-firehose:["ticks"]', "500")
+
+    setSpy.mockClear()
+    let pushEvent!: (n: number) => void
+    const liveAdapter = {
+      kind: "ticker",
+      async* firehose({ signal }: ChannelFirehoseConnectOptions): AsyncIterable<ChannelFirehoseItem<Tick>> {
+        const queued: number[] = []
+        let wake: (() => void) | undefined
+        pushEvent = (n) => {
+          queued.push(n)
+          wake?.()
+          wake = undefined
+        }
+        const onAbort = () => {
+          wake?.()
+          wake = undefined
+        }
+        signal.addEventListener("abort", onAbort, { once: true })
+        try {
+          while (!signal.aborted) {
+            const next = queued.shift()
+            if (next !== undefined) yield { cursor: String(next), event: { n: next } }
+            else await new Promise<void>(resolve => wake = resolve)
+          }
+        }
+        finally {
+          signal.removeEventListener("abort", onAbort)
+        }
+      },
+    }
+    const steadyController = new AbortController()
+    let steadyBatches = 0
+    const steadyDone = createChannel("ticks", defineChannel({ adapter: liveAdapter }), { store }).firehose({
+      collections: ["ticks"],
+      batchSize: 10,
+      batchWait: "1s",
+      signal: steadyController.signal,
+      onEvents: () => { steadyBatches++ },
+    })
+    await vi.advanceTimersByTimeAsync(100)
+
+    for (let sec = 1; sec <= 60; sec++) {
+      pushEvent(500 + sec)
+      await vi.advanceTimersByTimeAsync(1_000)
+    }
+    expect(steadyBatches).toBe(60)
+    expect(setSpy).toHaveBeenCalledTimes(2)
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["529", "559"])
+
+    steadyController.abort()
+    const [steadyError, steadyResult] = await steadyDone
+    expect(steadyError).toBeUndefined()
+    expect(steadyResult).toEqual({ channel: "ticks", cursor: "560" })
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["529", "559", "560"])
+  })
+
+  it("flushes unpersisted cursor on connection drop, handler failure, and store errors on abort", async () => {
+    useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const dropStore = cursorStore(new Map([['channel-firehose:["ticks"]', "0"]]))
+    const dropSetSpy = vi.spyOn(dropStore.cursors!, "set")
+    const dropping = ticker([
+      () => [1, 2, new Error("socket closed")],
+      () => [],
+    ])
+    const dropController = new AbortController()
+    const dropDone = createChannel("ticks", defineChannel({ adapter: dropping.adapter }), { store: dropStore }).firehose({
+      collections: ["ticks"],
+      batchSize: 2,
+      signal: dropController.signal,
+      onEvents: () => {},
+    })
+    await vi.waitFor(() => expect(dropSetSpy).toHaveBeenCalledWith('channel-firehose:["ticks"]', "2"))
+    expect(dropSetSpy).toHaveBeenCalledTimes(1)
+    dropController.abort()
+    expect((await dropDone)[0]).toBeUndefined()
+    expect(dropSetSpy).toHaveBeenCalledTimes(1)
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const failingStore = cursorStore(new Map([['channel-firehose:["ticks"]', "0"]]))
+    vi.spyOn(failingStore.cursors!, "set").mockRejectedValue(new Error("kv down"))
+    const failing = ticker([() => [1, 2, 3, 4]])
+    const [handlerError] = await createChannel("ticks", defineChannel({ adapter: failing.adapter }), { store: failingStore }).firehose({
+      collections: ["ticks"],
+      batchSize: 2,
+      onEvents: (events) => {
+        if (events[0]?.n === 3) throw new Error("handler boom")
+      },
+    })
+    expect(handlerError?.code).toBe("CHANNEL_FIREHOSE_HANDLER_FAILED")
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not keep the firehose cursor of Channel "ticks"'), expect.any(Error))
+
+    const abortStore = cursorStore(new Map([['channel-firehose:["ticks"]', "0"]]))
+    vi.spyOn(abortStore.cursors!, "set").mockRejectedValue(new Error("kv down"))
+    const abortController = new AbortController()
+    const aborting = ticker([() => [1, 2]])
+    const [abortError] = await createChannel("ticks", defineChannel({ adapter: aborting.adapter }), { store: abortStore }).firehose({
+      collections: ["ticks"],
+      batchSize: 2,
+      signal: abortController.signal,
+      onEvents: () => abortController.abort(),
+    })
+    expect(abortError?.code).toBe("CHANNEL_STORE_FAILED")
   })
 })
 
@@ -566,5 +744,88 @@ describe("bluesky().firehose()", () => {
     expect(rkeys).toEqual(["a", "b", "c", "d", "e"])
     expect(result).toEqual({ channel: "posts", cursor: `${startAt + 4} did:plc:alice/app.bsky.feed.post/e` })
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("skips JSON.parse for non-matching collections while supporting wildcards and unicode escapes", async () => {
+    FakeSocket.opened = []
+    vi.stubGlobal("WebSocket", FakeSocket)
+    const at = Date.now() * 1000 - 10
+    const adapter = bluesky({ connection: "bluesky", jetstream: "wss://jetstream.test/subscribe" })
+    const controller = new AbortController()
+    const seen: unknown[] = []
+    const reading = (async () => {
+      for await (const item of adapter.firehose({ collections: ["app.bsky.feed.post"], cursor: String(at), signal: controller.signal })) seen.push(item)
+    })()
+    await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(1))
+    const socket = FakeSocket.opened[0]!
+    const parseSpy = vi.spyOn(JSON, "parse")
+
+    socket.emit({
+      did: "did:plc:alice",
+      time_us: at + 1,
+      kind: "commit",
+      commit: {
+        rev: "r",
+        operation: "create",
+        collection: "app.bsky.feed.like",
+        rkey: "like1",
+        cid: "bafy",
+        record: { subject: { uri: "at://did:plc:bob/app.bsky.feed.post/3k1", cid: "bafyp" } },
+      },
+    })
+    socket.emit({
+      did: "did:plc:alice",
+      time_us: at + 2,
+      kind: "commit",
+      commit: { rev: "r", operation: "create", collection: "app.bsky.feed.repost", rkey: "repost1", cid: "bafy", record: {} },
+    })
+    socket.emit({
+      did: "did:plc:alice",
+      time_us: at + 3,
+      kind: "commit",
+      commit: {
+        rev: "r",
+        operation: "create",
+        collection: "app.bsky.feed.like",
+        rkey: "quoted",
+        cid: "bafy",
+        record: { note: "app.bsky.feed.post" },
+      },
+    })
+    socket.emitRaw(`{"did":"did:plc:alice","time_us":${at + 4},"kind":"commit","commit":{"rev":"r","operation":"create","collection":"\\u0061pp.bsky.feed.post","rkey":"uni","cid":"bafy","record":{"text":"escaped"}}}`)
+    socket.emit({
+      did: "did:plc:alice",
+      time_us: at + 5,
+      kind: "commit",
+      commit: { rev: "r", operation: "delete", collection: "app.bsky.feed.post", rkey: "del1" },
+    })
+    socket.emit(post(at + 6, "ok"))
+
+    await vi.waitFor(() => expect(seen).toHaveLength(3))
+    controller.abort()
+    await reading
+
+    expect(parseSpy).toHaveBeenCalledTimes(4)
+    expect(seen.map(item => (item as { event: { commit: { rkey: string } } }).event.commit.rkey)).toEqual(["uni", "del1", "ok"])
+
+    FakeSocket.opened = []
+    parseSpy.mockClear()
+    const wildcardController = new AbortController()
+    const wildcardSeen: string[] = []
+    const wildcardReading = (async () => {
+      for await (const item of adapter.firehose({ collections: ["app.bsky.feed.*"], cursor: String(at), signal: wildcardController.signal })) {
+        if ("event" in item) wildcardSeen.push(item.event.commit.collection)
+      }
+    })()
+    await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(1))
+    const wildcardSocket = FakeSocket.opened[0]!
+    wildcardSocket.emit({ did: "did:plc:alice", time_us: at + 1, kind: "commit", commit: { rev: "r", operation: "create", collection: "app.bsky.graph.follow", rkey: "f1" } })
+    wildcardSocket.emit({ did: "did:plc:alice", time_us: at + 2, kind: "commit", commit: { rev: "r", operation: "create", collection: "app.bsky.feed.like", rkey: "l1" } })
+    wildcardSocket.emit(post(at + 3, "p1"))
+    await vi.waitFor(() => expect(wildcardSeen).toHaveLength(2))
+    wildcardController.abort()
+    await wildcardReading
+    expect(parseSpy).toHaveBeenCalledTimes(2)
+    expect(wildcardSeen).toEqual(["app.bsky.feed.like", "app.bsky.feed.post"])
   })
 })
