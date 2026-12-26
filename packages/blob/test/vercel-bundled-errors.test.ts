@@ -183,6 +183,20 @@ describe("Vercel Blob getStream and serve()", () => {
     expect(missingGet.status).toBe(404)
   })
 
+  it("bypasses stale public CDN bytes on a conditional retry", async () => {
+    const bytes = encoder.encode("new")
+    const current = makeHead("public.txt", bytes, '"v2"')
+    current.url = current.url.replace(".private.", ".public.")
+    vercel.head.mockResolvedValueOnce(current).mockResolvedValueOnce(current)
+    vercel.get
+      .mockResolvedValueOnce({ blob: { ...current, etag: '"v1"' }, stream: new Blob(["old"]).stream() })
+      .mockResolvedValueOnce({ blob: current, stream: new Blob(["new"]).stream() })
+
+    const stream = await createDriver(options).getStream!("public.txt", { etag: current.etag })
+    expect(stream && await new Response(stream.body).text()).toBe("new")
+    expect(vercel.get).toHaveBeenLastCalledWith(expect.stringContaining("?vitehubCacheBust="), expect.objectContaining({ useCache: false }))
+  })
+
   it("retries when the object changes between head() and get() and honors etag checks", async () => {
     const v1 = encoder.encode("first")
     const v2 = encoder.encode("second!")
@@ -199,6 +213,7 @@ describe("Vercel Blob getStream and serve()", () => {
     const stream = await driver.getStream!("changing.txt")
     expect(stream).toBeTruthy()
     expect(cancelStale).toHaveBeenCalledOnce()
+    expect(vercel.get).toHaveBeenLastCalledWith(meta2.url, expect.objectContaining({ useCache: false }))
     expect(stream && stream.object.etag).toBe('"v2"')
     expect(stream && await new Response(stream.body).text()).toBe("second!")
 

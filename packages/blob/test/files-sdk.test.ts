@@ -53,7 +53,7 @@ describe("files-sdk driver", () => {
     const payload = new TextEncoder().encode("0123456789")
     class FakeFiles {
       async head(pathname: string) {
-        return { contentType: "text/plain", etag: '"e1"', key: pathname, lastModified: Date.now(), metadata: {}, size: payload.byteLength }
+        return { contentType: "text/plain", etag: '"e1"', key: pathname, lastModified: Date.now(), metadata: {}, size: payload.byteLength + 1 }
       }
       async download(pathname: string, opts: Record<string, unknown> = {}) {
         calls.push({ opts, pathname })
@@ -71,11 +71,11 @@ describe("files-sdk driver", () => {
     const driver = createFilesSdkDriver({ bucket: "bucket", driver: "s3" }, () => ({} as never), FakeFiles as never)
 
     const full = await driver.getStream!("video.bin")
-    expect(full).toBeTruthy()
+    expect(full && full.object.size).toBe(payload.byteLength)
     expect(full && await new Response(full.body).text()).toBe("0123456789")
 
     const partial = await driver.getStream!("video.bin", { range: { length: 4, offset: 2 } })
-    expect(partial).toBeTruthy()
+    expect(partial && partial.object.size).toBe(payload.byteLength + 1)
     expect(partial && await new Response(partial.body).text()).toBe("2345")
 
     expect(calls).toEqual([

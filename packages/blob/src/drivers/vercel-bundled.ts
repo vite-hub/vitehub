@@ -210,25 +210,29 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     return oidcToken ? { oidcToken } : {}
   }
 
+  function download(source: string, credentials: Awaited<ReturnType<typeof auth>>, abortSignal: AbortSignal | undefined, fresh = false) {
+    const access = resolveBlobAccess(source, options.access)
+    let url = source
+    if (fresh && access === "public") {
+      const uncached = new URL(url)
+      uncached.searchParams.set("vitehubCacheBust", crypto.randomUUID())
+      url = uncached.href
+    }
+    return get(url, {
+      ...credentials,
+      abortSignal,
+      access,
+      ...(fresh ? { useCache: false, headers: { "cache-control": "no-cache, no-store" } } : {}),
+    })
+  }
+
   function openRead(pathname: string, maxBytes?: number, fresh?: boolean) {
     const abortSignal = downloadTimeoutMs > 0 ? AbortSignal.timeout(downloadTimeoutMs) : undefined
     return ignoreNotFound(async () => {
       const credentials = await auth()
       const metadata = await head(pathname, { ...credentials, abortSignal })
       if (maxBytes !== undefined) checkBlobReadSize(pathname, maxBytes, metadata.size)
-      const access = resolveBlobAccess(metadata.url, options.access)
-      let url = metadata.url
-      if (fresh && access === "public") {
-        const uncached = new URL(url)
-        uncached.searchParams.set("vitehubCacheBust", crypto.randomUUID())
-        url = uncached.href
-      }
-      return await get(url, {
-        ...credentials,
-        abortSignal,
-        access,
-        ...(fresh ? { useCache: false, headers: { "cache-control": "no-cache, no-store" } } : {}),
-      })
+      return await download(metadata.url, credentials, abortSignal, fresh)
     }, null)
   }
 
@@ -357,13 +361,12 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
           if (etag && object.etag !== etag) return false
           const bounds = range ? byteRangeBounds(range, object.size) : object.size > 0 ? { start: 0, end: object.size - 1 } : undefined
           if (!bounds) return { body: new Blob([]).stream(), object }
-          const access = resolveBlobAccess(metadata.url, options.access)
-          const result = await get(metadata.url, { ...credentials, abortSignal, access })
+          const result = await download(metadata.url, credentials, abortSignal, attempt > 0)
           if (!result) return null
           if (!result.stream) return { body: new Blob([]).stream(), object }
           if (result.blob.etag && metadata.etag && result.blob.etag !== metadata.etag) {
             await result.stream.cancel()
-            if (etag) return false
+            if (etag && attempt === 2) return false
             continue
           }
           const body = range ? sliceByteStream(result.stream, bounds.start, bounds.end) : result.stream
