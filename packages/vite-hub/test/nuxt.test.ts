@@ -6091,7 +6091,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("keeps the Cloudflare assets middleware for redirects while excluding build assets and /_vitehub", async () => {
+  it.each(["auto-trailing-slash", "drop-trailing-slash", "none"])("checks redirect assets with html_handling %s", async (htmlHandling) => {
     mocks.vitehub.mockReturnValue([]);
     const root = await tempDirectory(resolve(tmpdir(), "vitehub-assets-redirects-"));
     for (const [name, manifest] of Object.entries({
@@ -6116,6 +6116,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     const instance = {
       options: {
         baseURL: "/",
+        cloudflare: { wrangler: { assets: { html_handling: htmlHandling } } },
         publicAssets: [{ baseURL: "/_nuxt", fallthrough: false }],
         handlers: [] as Array<{ handler: string, route: string, middleware?: boolean }>,
         output: { serverDir: resolve(root, "app/dist/server") },
@@ -6151,7 +6152,14 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       Object.assign(request, { runtime: { cloudflare: { env: { ASSETS: { fetch } } } } });
       return serve({ req: request });
     };
-    expect(await (await call("https://example.com/guide")).text()).toBe("static");
+    if (htmlHandling === "none") {
+      expect(await call("https://example.com/guide")).toBeUndefined();
+      expect(await (await call("https://example.com/guide/index.html")).text()).toBe("static");
+    }
+    else {
+      const path = htmlHandling === "drop-trailing-slash" ? "/guide.html" : "/guide";
+      expect(await (await call(`https://example.com${path}`)).text()).toBe("static");
+    }
     expect(fetch).toHaveBeenCalledOnce();
     fetch.mockClear();
     fetch.mockResolvedValue(new Response("<html>SPA</html>"));

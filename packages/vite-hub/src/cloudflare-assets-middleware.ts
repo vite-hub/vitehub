@@ -1,7 +1,7 @@
 /*
  * Owns the generated Nitro middleware that serves Cloudflare Workers static assets after
  * application middleware when `assets.run_worker_first` routes requests through the Worker first.
- * Callers rely on `resolveCloudflareRunWorkerFirst()` returning `false` whenever Cloudflare's edge
+ * Callers rely on `resolveCloudflareRunWorkerFirst()` returning `runWorkerFirst: false` whenever Cloudflare's edge
  * already serves matching assets before the Worker runs, so production builds drop the middleware
  * and skip `ASSETS.fetch()` on dynamic requests. Does not register Nitro hooks or mutate Wrangler
  * config files.
@@ -47,28 +47,24 @@ export function resolveCloudflareRunWorkerFirst(
   nitroOptions: CloudflareAssetsNitroOptions,
   fallbackRootDir: string,
   redirectsPolicy: RedirectsPolicy | undefined,
-): CloudflareRunWorkerFirst {
+) {
   const cloudflare = isRecord(nitroOptions.cloudflare) ? nitroOptions.cloudflare : undefined
   const wrangler = isRecord(cloudflare?.wrangler) ? cloudflare.wrangler : undefined
   const wranglerAssets = isRecord(wrangler?.assets) ? wrangler.assets : undefined
-  const fromNitro = readCloudflareRunWorkerFirst(wranglerAssets?.run_worker_first)
-  if (fromNitro !== undefined) return fromNitro
   const project = readProjectWranglerConfig(typeof nitroOptions.rootDir === "string" ? nitroOptions.rootDir : fallbackRootDir)
   const projectAssets = isRecord(project?.assets) ? project.assets : undefined
-  const fromProject = readCloudflareRunWorkerFirst(projectAssets?.run_worker_first)
-  if (fromProject !== undefined) return fromProject
-  if (redirectsPolicy) {
-    const generated = cloudflareRedirectsAssets(
-      redirectsPolicy,
-      {
-        baseURL: typeof nitroOptions.baseURL === "string" ? nitroOptions.baseURL : "/",
-        publicAssets: Array.isArray(nitroOptions.publicAssets) ? nitroOptions.publicAssets : [],
-      },
-      {},
-    )
-    return readCloudflareRunWorkerFirst(generated.run_worker_first) ?? true
+  const configured = { ...projectAssets, ...wranglerAssets }
+  const generated = redirectsPolicy
+    ? cloudflareRedirectsAssets(redirectsPolicy, {
+        baseURL: nitroOptions.baseURL ?? "/",
+        publicAssets: nitroOptions.publicAssets ?? [],
+      }, configured)
+    : {}
+  const assets = { ...generated, ...configured }
+  return {
+    runWorkerFirst: readCloudflareRunWorkerFirst(assets.run_worker_first) ?? false,
+    htmlHandling: typeof assets.html_handling === "string" ? assets.html_handling : "auto-trailing-slash",
   }
-  return false
 }
 
 /** Writes the generated Cloudflare assets middleware scoped to `runWorkerFirst` rules. */
@@ -76,6 +72,7 @@ export async function writeCloudflareAssetsMiddleware(
   projectRoot: string,
   runWorkerFirst: CloudflareRunWorkerFirst = true,
   baseURL?: string,
+  htmlHandling = "auto-trailing-slash",
 ): Promise<string> {
   const file = join(projectRoot, ".vitehub/nitro/cloudflare-assets.mjs")
   const internalPrefix = `${normalizeCloudflareBasePrefix(baseURL)}/_vitehub`
@@ -119,8 +116,11 @@ export async function writeCloudflareAssetsMiddleware(
       '  if (id.includes("%")) {',
       "    try { id = decodeURIComponent(id) } catch { return }",
       "  }",
-      '  const page = id.endsWith("/") ? id.slice(0, -1) : id',
-      '  if (!hasAsset(id) && !hasAsset(page + "/index.html") && !hasAsset(page + ".html")) return',
+      ...(htmlHandling === "none" ? ["  if (!hasAsset(id)) return"] : [
+        '  const path = id.endsWith("/") ? id.slice(0, -1) : id',
+        '  const page = path.endsWith(".html") ? path.slice(0, -5) : path',
+        '  if (!hasAsset(id) && !hasAsset(page + "/index.html") && !hasAsset(page + ".html")) return',
+      ]),
       "  const assets = request.runtime?.cloudflare?.env.ASSETS",
       "  if (!assets) return",
       "  const response = await assets.fetch(request)",

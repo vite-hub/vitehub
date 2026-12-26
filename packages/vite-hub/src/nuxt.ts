@@ -890,7 +890,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
             instance.hooks.hook("build:before", async () => {
               if (instance.options.dev) return;
               const handler = join(projectRoot, ".vitehub/nitro/cloudflare-assets.mjs");
-              const runWorkerFirst = resolveCloudflareRunWorkerFirst(
+              const { runWorkerFirst, htmlHandling } = resolveCloudflareRunWorkerFirst(
                 instance.options,
                 rootDir,
                 resolveRedirectsPolicy(options.redirects),
@@ -911,6 +911,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
                 projectRoot,
                 runWorkerFirst,
                 typeof instance.options.baseURL === "string" ? instance.options.baseURL : nuxt.options.app?.baseURL,
+                htmlHandling,
               );
             });
             instance.hooks.hook("compiled", async () => {
