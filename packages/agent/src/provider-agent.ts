@@ -61,6 +61,7 @@ import { providerLaunchRetryDelaysMs, retryProviderLaunch } from "./internal/pro
 import { getAgentTelemetryConfiguration, hasAgentTelemetryConfiguration, observeAgentWorkspaceRevision, updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
 import { inspectAgentTools } from "./tool-inspection.ts"
 import { agentToolJsonSchema, hasAgentToolStandardSchema } from "./tool-schema.ts"
+import { claudeOutputSchemaArg } from "./internal/claude-output-schema.ts"
 import { agentOutputInstructions } from "./internal/agent-structured-output.ts"
 import { registerAgentInvocationInputHandler } from "./internal/agent-invocation-control.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
@@ -3437,6 +3438,7 @@ async function startProviderDriver<
     : options.provider === "claude-code" && options.reasoningEffort ? `--effort ${options.reasoningEffort}` : undefined
   const combinedLaunchArgs = [
     overrideLaunchArgs ?? options.providerSettings?.launchArgs,
+    options.provider === "claude-code" && context.nativeStructuredOutput !== false ? claudeOutputSchemaArg(context.output) : undefined,
     ...(claudePromptFile ? [`--append-system-prompt-file ${JSON.stringify(claudePromptFile)}`] : []),
     claudePluginArgs,
     ...(providerSkillDirectory && providerHarnessProfile(options.provider).skills?.extra.kind === "added-directory" ? [`--add-dir ${JSON.stringify(providerSkillDirectory)}`] : []),
