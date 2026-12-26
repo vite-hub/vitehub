@@ -176,7 +176,7 @@ const maxRecordsSampleIntervalCap = Math.floor(activityPruneBatchLimit / 2)
  * 14 days and 10,000 events by default, `false` keeps all activity.
  * `maxAge` runs at most once per minute (or `maxAge` when shorter), and each prune deletes
  * at most 500 rows. Finding the `maxRecords` cutoff reads about `maxRecords` rows, so
- * about 1 in `min(ceil(maxRecords / 100), 250)` events applies it and the count exceeds it by about 1% on average.
+ * about 1 in `min(ceil(maxRecords / 100), 250)` events checks the count. The count can exceed the target between checks.
  */
 export function createDatabaseConnectionStore(options: { activityRetention?: ConnectionActivityRetention | false, db: EnvStoreDatabase, encryptionKeys: readonly Uint8Array[] }): ConnectionStore {
   const db = envSqlRunner(options.db)
