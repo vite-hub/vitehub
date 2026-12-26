@@ -37,7 +37,10 @@ describe.skipIf(!url)("Postgres Agent Invocation observation cache", () => {
       return out
     }) as unknown as Promise<T>,
   })
-  const store = () => createPostgresAgentInvocationStore({ client, maxAge: false, maxRecords: false, tablePrefix })
+  const store = () => {
+    const connection = client()
+    return createPostgresAgentInvocationStore({ client: () => connection, maxAge: false, maxRecords: false, tablePrefix })
+  }
   const stored = async (instance: ReturnType<typeof store>) => ((await instance.get("run"))?.observations ?? []).map(observation => observation.attributes?.index)
   const rows = async () => (await sql.unsafe(`SELECT count(*)::int AS rows FROM ${tablePrefix}invocations_observations`))[0]!.rows
 
@@ -67,6 +70,14 @@ describe.skipIf(!url)("Postgres Agent Invocation observation cache", () => {
     expect(fullReads).toBe(0)
     expect(await stored(journal)).toEqual(Array.from({ length: 40 }, (_, index) => index + 1))
     expect(await rows()).toBe(40)
+  })
+
+  it("reloads observations when the client changes between operations", async () => {
+    const journal = createPostgresAgentInvocationStore({ client, maxAge: false, maxRecords: false, tablePrefix })
+    await journal.update("run", { appendObservation: event(1), timestamp })
+    await journal.update("run", { status: "completed", timestamp })
+    expect(fullReads).toBe(1)
+    expect(await stored(store())).toEqual([1])
   })
 
   it("loses and repeats nothing when two processes alternate writes", async () => {

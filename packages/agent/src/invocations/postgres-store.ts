@@ -1,6 +1,7 @@
 import { invariantError } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { utf8ByteLength } from "../internal/invocation-observation-bytes.ts"
 import { applyAgentInvocationStoreUpdate, terminalStatus } from "../invocations.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
@@ -47,6 +48,9 @@ const maxCachedObservationBytes = 32 * 1024 * 1024
 
 interface CachedActiveInvocation {
   bytes: number
+  client: WeakRef<AgentInvocationPostgresClient>
+  observationBytes: number
+  tableId: string
   id: string
   rawRecord: string
   rows: readonly PostgresRow[]
@@ -188,7 +192,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     for (let start = 0; start < observations.length; start += observationInsertChunkSize) {
       const chunk = observations.slice(start, start + observationInsertChunkSize)
       const serialized = chunk.map(serialize)
-      for (const text of serialized) bytes += text.length
+      for (const text of serialized) bytes += utf8ByteLength(text)
       const inserted = await sql.unsafe(
         `INSERT INTO ${observationTable} (invocation_sequence, name, observation) VALUES ${chunk.map((_, index) => `($1::bigint, $${index * 2 + 2}, $${index * 2 + 3})`).join(", ")} RETURNING position::text AS position`,
         [sequence, ...chunk.flatMap((observation, index) => [plainText(observation.name), serialized[index]!])],
@@ -310,7 +314,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const result = await sql.begin(async (transaction) => {
         remembered.entry = remembered.sequence = undefined
         const [row] = await transaction.unsafe(
-          `SELECT sequence::text AS sequence, record, claim_id FROM ${table} WHERE id = $1 FOR UPDATE`,
+          `SELECT sequence::text AS sequence, record, claim_id, tableoid::text AS table_id FROM ${table} WHERE id = $1 FOR UPDATE`,
           [id],
         )
         if (!row || (claimId !== undefined && row.claim_id !== claimId)) return undefined
@@ -324,6 +328,8 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         const observationCount = Number(stats?.observation_count)
         const cached = activeObservations.get(sequence)
         const cacheHit = cached !== undefined
+          && cached.client.deref() === sql
+          && cached.tableId === row.table_id
           && cached.id === id
           && cached.rawRecord === row.record
           && cached.rows.length === observationCount
@@ -332,7 +338,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           `SELECT o.position::text AS position, o.observation FROM ${observationTable} o WHERE o.invocation_sequence = $1::bigint ORDER BY o.position`,
           [sequence],
         )
-        const storedBytes = cacheHit ? cached.bytes : raw.reduce((bytes, item) => bytes + String(item.observation).length, 0)
+        const storedBytes = cacheHit ? cached.observationBytes : raw.reduce((bytes, item) => bytes + utf8ByteLength(String(item.observation)), 0)
         const rows = observationRows(raw)
         const record = rows.length ? { ...stored, observations: [...stored.observations, ...rows.map(item => item.observation)] } : stored
         const updated = applyAgentInvocationStoreUpdate(record, input)
@@ -364,10 +370,15 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         if (ended && withSteps.has(sql)) await transaction.unsafe(`DELETE FROM ${stepTable} WHERE invocation_sequence = $1::bigint`, [sequence])
         if (ended) await prune(transaction, count)
         if (!ended && !changes?.removed.length && inserted.rows.length === added.length) {
+          const rawRecord = String(values.at(-1))
+          const observationBytes = (changes ? storedBytes : 0) + inserted.bytes
           remembered.entry = {
-            bytes: (changes ? storedBytes : 0) + inserted.bytes,
+            bytes: observationBytes + utf8ByteLength(rawRecord),
+            client: new WeakRef(sql),
             id,
-            rawRecord: String(values.at(-1)),
+            observationBytes,
+            rawRecord,
+            tableId: String(row.table_id),
             rows: [...(changes ? raw : []), ...inserted.rows],
           }
         }
