@@ -290,4 +290,30 @@ describe("@vite-hub/ui package contract", () => {
     const deferredChunk = [...seen].find((file) => /import\("\.\/motion\.js"\)/.test(readFileSync(new URL(file, dist), "utf8")));
     expect(deferredChunk).toBeDefined();
   });
+
+  it("keeps @ui-sdk/vue/tooltip out of the RelativeTime static import graph", () => {
+    const dist = new URL("../dist/", import.meta.url);
+    const seen = new Set<string>();
+    const queue = ["parts/components/relative-time.js"];
+    for (const file of queue) {
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const source = readFileSync(new URL(file, dist), "utf8");
+      const base = new URL(file, dist);
+      for (const match of source.matchAll(/from\s*"(\.[^"]+)"/g)) {
+        const specifier = match[1];
+        if (!specifier) continue;
+        const next = new URL(specifier, base).pathname.slice(dist.pathname.length);
+        queue.push(next);
+      }
+      expect(source, file).not.toMatch(/from\s*"@ui-sdk\//);
+    }
+    const lazyMatch = [...seen]
+      .map((file) => readFileSync(new URL(file, dist), "utf8").match(/import\("\.\/(RelativeTimeTooltip-[\w-]+\.js)"\)/)?.[1])
+      .find((name): name is string => name !== undefined);
+    expect(lazyMatch).toBeDefined();
+    if (!lazyMatch) return;
+    expect(existsSync(new URL(lazyMatch, dist))).toBe(true);
+    expect(readFileSync(new URL(lazyMatch, dist), "utf8")).toMatch(/from\s*"@ui-sdk\/vue\/tooltip"/);
+  });
 });
