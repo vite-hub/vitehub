@@ -3,7 +3,7 @@ import { isConsoleSectionId } from "../sections.ts"
 
 import { parseConsoleDocumentSetup, parseConsoleRecordActivity, parseConsoleRecordLink } from "../definitions.ts"
 
-import type { ConsoleContributedSection, ConsoleDefinitionField, ConsoleRecord, ConsoleSectionCatalog, ConsoleSectionContent } from "../definitions.ts"
+import type { ConsoleContributedSection, ConsoleDefinitionField, ConsoleOperationView, ConsoleRecord, ConsoleSectionCatalog, ConsoleSectionContent } from "../definitions.ts"
 import type { ScheduleDefinitionRegistry } from "@vite-hub/schedule"
 import { viteHubErrorDiagnostics } from "../../../error-diagnostics.ts"
 
@@ -51,12 +51,81 @@ export function copyConsoleRecords(records: readonly ConsoleRecord[]): ConsoleRe
   })
 }
 
+function clonePlainValue(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value
+  if (Array.isArray(value)) return value.map(clonePlainValue)
+  const copied: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== undefined) copied[key] = clonePlainValue(entry)
+  }
+  return copied
+}
+
+function clonePlainRecord(value: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const copied: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry !== undefined) copied[key] = clonePlainValue(entry)
+  }
+  return copied
+}
+
+function copyOperationView(view: ConsoleOperationView): ConsoleOperationView {
+  return {
+    ...view,
+    columns: view.columns.map(column => ({
+      ...column,
+      ...(column.tones ? { tones: { ...column.tones } } : {}),
+      ...(column.switch ? { switch: { input: { ...column.switch.input }, operation: column.switch.operation } } : {}),
+    })),
+    ...(view.actions
+      ? {
+          actions: view.actions.map(action => ({
+            ...action,
+            input: { ...action.input },
+            ...(action.when ? { when: Object.fromEntries(Object.entries(action.when).map(([key, values]) => [key, [...values]])) } : {}),
+          })),
+        }
+      : {}),
+    ...(view.detail
+      ? {
+          detail: view.detail.kind === "comment-thread"
+            ? { kind: "comment-thread" }
+            : {
+                ...view.detail,
+                spec: {
+                  root: view.detail.spec.root,
+                  elements: Object.fromEntries(
+                    Object.entries(view.detail.spec.elements).map(([id, element]) => [
+                      id,
+                      {
+                        ...element,
+                        props: clonePlainRecord(element.props),
+                        ...(element.children ? { children: [...element.children] } : {}),
+                        ...(element.repeat ? { repeat: { ...element.repeat } } : {}),
+                      },
+                    ]),
+                  ),
+                },
+              },
+        }
+      : {}),
+    ...(view.filters
+      ? { filters: view.filters.map(filter => ({ ...filter, input: clonePlainRecord(filter.input) })) }
+      : {}),
+    ...(view.link
+      ? { link: { ...view.link, ...(view.link.when ? { when: { ...view.link.when } } : {}) } }
+      : {}),
+    ...(view.pagination
+      ? { pagination: { cursor: { ...view.pagination.cursor }, limit: view.pagination.limit } }
+      : {}),
+  }
+}
+
 function copySection(section: ConsoleContributedSection): ConsoleContributedSection {
   return {
     ...section,
-    // SAFETY: An operation view holds only JSON, so the round trip copies it.
     view: section.view.kind === "operation-view"
-      ? JSON.parse(JSON.stringify(section.view)) as typeof section.view
+      ? copyOperationView(section.view)
       : section.view.kind === "record-table"
         ? { columns: section.view.columns.map(column => ({ ...column })), kind: "record-table", notice: section.view.notice }
         : { kind: section.view.kind, notice: section.view.notice },

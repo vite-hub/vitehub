@@ -2,6 +2,7 @@ import * as v from "valibot"
 import { createMessage } from "@vite-hub/agent"
 import { getConsoleBlob } from "../../console/runtime/server/blob.ts"
 import { consoleHttpError } from "../../console/runtime/server/http-error.ts"
+import { loadConsoleRuntimePart } from "../../console/runtime/server/runtime.ts"
 import { isConsoleAttachmentPendingCleanup, consoleAttachmentPrefix as prefix, retryConsoleAttachmentCleanup, rollbackConsoleAttachments } from "./attachment-cleanup.ts"
 import type { ImagePart } from "@vite-hub/agent"
 
@@ -39,6 +40,7 @@ async function withStoredConsoleAttachments<T>(body: unknown, consume: (attachme
     if (!bytes.length || totalBytes > maximumBytes) throw error(413, "Images must be non-empty and total at most 10 MiB.")
     return { bytes, mediaType: match[1]!, name: file.filename.slice(0, 255) }
   })
+  await loadConsoleRuntimePart("blob")
   let storage: ReturnType<typeof getConsoleBlob>["storage"]
   try { storage = getConsoleBlob().storage }
   catch { throw error(503, "Configure ViteHub Blob storage to send and retain Console attachments.") }
@@ -75,6 +77,7 @@ async function inputMessage(prompt: string, attachments: unknown, fresh = new Se
   if (!parsed.success) throw error(400, "Invalid attachment ID.")
   let totalBytes = 0
   const parts: ImagePart[] = []
+  await loadConsoleRuntimePart("blob")
   for (const { id, name } of new Map(parsed.output.map(part => [part.id, part])).values()) {
     const storage = getConsoleBlob().storage
     if (!fresh.has(id) && await isConsoleAttachmentPendingCleanup(storage, id)) throw error(404, "The stored image is pending deletion.")

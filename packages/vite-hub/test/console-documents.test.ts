@@ -494,7 +494,8 @@ describe("Console document editor discovery", () => {
     expect(catalog.content.content).toMatchObject({ setup: { sourceHeadsOnly: true } })
 
     await writeConsoleAppModule({ file: plugin, projectRoot: root, sections, catalog, blobStores: [] })
-    expect(await readFile(plugin, "utf8")).toContain(`installConsoleDocuments(${JSON.stringify(root)}, { "content": { actions: vitehubConsoleDocumentActions0, load: () => import(${JSON.stringify(pathToFileURL(entry).href)}) } })`)
+    const generated = await readFile(plugin, "utf8")
+    expect(generated).toContain(`installConsoleDocuments(${JSON.stringify(root)}, { "content": { loadActions: async () => { const { createContentConsoleActions: vitehubConsoleDocumentActions0 } = await import(${JSON.stringify(contentConsoleModule)}).then(({ createContentConsoleActions }) => ({ createContentConsoleActions })); return vitehubConsoleDocumentActions0 }, load: () => import(${JSON.stringify(pathToFileURL(entry).href)}) } })`)
 
     vi.stubEnv("VITEHUB_GITHUB_TOKEN", "")
     const content = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false })
@@ -552,9 +553,11 @@ describe("Console document editor discovery", () => {
     expect(describeConsoleDocumentEditors(["content"], { content: entry })).toEqual([
       { entry, export: "createContentConsoleActions", module: contentConsoleModule, section: "content" },
     ])
-    expect(source).toContain(`import { installConsoleDocuments } from ${JSON.stringify(generatedModules.consoleDocuments)}`)
-    expect(source).toContain(`import { createContentConsoleActions as vitehubConsoleDocumentActions0 } from ${JSON.stringify(contentConsoleModule)}`)
-    expect(source).toContain(`installConsoleDocuments(${JSON.stringify(root)}, { "content": { actions: vitehubConsoleDocumentActions0, load: () => import(${JSON.stringify(pathToFileURL(entry).href)}) } })`)
+    expect(source).not.toMatch(/^import .*documents/m)
+    expect(source).not.toMatch(/^import .*createContentConsoleActions/m)
+    expect(source).toContain(`import(${JSON.stringify(generatedModules.consoleDocuments)})`)
+    expect(source).toContain(`import(${JSON.stringify(contentConsoleModule)})`)
+    expect(source).toContain(`installConsoleDocuments(${JSON.stringify(root)}, { "content": { loadActions: async () => { const { createContentConsoleActions: vitehubConsoleDocumentActions0 } = await import(${JSON.stringify(contentConsoleModule)}).then(({ createContentConsoleActions }) => ({ createContentConsoleActions })); return vitehubConsoleDocumentActions0 }, load: () => import(${JSON.stringify(pathToFileURL(entry).href)}) } })`)
     expect(source).toContain(`installConsoleSections(${JSON.stringify(root)}, ["content","kv"])`)
     expect(source).toContain(`"id":"content"`)
 

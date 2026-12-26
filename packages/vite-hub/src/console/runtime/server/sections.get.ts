@@ -3,6 +3,7 @@ import { getConsoleContributedSections } from "./definitions.ts"
 import { consoleState } from "../../internal.ts"
 import { consoleSetupRoute } from "./development.ts"
 import { consoleOperationRegistry } from "./operation-contributions.ts"
+import { consoleRuntimeAgentHints, loadConsoleRuntimePart } from "./runtime.ts"
 import { getConsoleProjectName, getConsoleSections } from "./sections.ts"
 
 import type { ConsoleContributedSection } from "../definitions.ts"
@@ -14,14 +15,28 @@ function hasEntries(value: unknown): boolean {
 
 async function emptySections(sections: readonly string[]): Promise<Set<string>> {
   const empty = new Set<string>()
-  if (sections.includes("env") && !(await import("./env.ts")).getConsoleEnv().entries.length) empty.add("env")
+  if (sections.includes("env")) {
+    await loadConsoleRuntimePart("env")
+    if (!(await import("./env.ts")).getConsoleEnv().entries.length) empty.add("env")
+  }
   if (import.meta.viteHubConsoleAgents !== false && (sections.includes("skills") || sections.includes("channels"))) {
-    const { getConsoleAgentDefinition, getConsoleAgents } = await import("./agents.ts")
-    const definitions = getConsoleAgents().map(name => getConsoleAgentDefinition(name, "inspect"))
-    if (sections.includes("channels") && !definitions.some(definition => hasEntries(definition?.channels))) empty.add("channels")
-    if (sections.includes("skills")) {
-      const { hasConsoleSkills } = await import("../../../agent/console/skills.get.ts")
-      if (!definitions.some(definition => definition && hasConsoleSkills(definition))) empty.add("skills")
+    const hints = consoleRuntimeAgentHints()
+    const needsChannels = sections.includes("channels")
+    const needsSkills = sections.includes("skills") && hints?.hasColocatedSkills !== true
+    if (hints?.count === 0) {
+      if (needsChannels) empty.add("channels")
+      if (sections.includes("skills")) empty.add("skills")
+    }
+    else if (needsChannels || needsSkills) {
+      await loadConsoleRuntimePart("agents")
+      const { getConsoleAgentDefinition, getConsoleAgents, loadConsoleAgents } = await import("./agents.ts")
+      await loadConsoleAgents()
+      const definitions = getConsoleAgents().map(name => getConsoleAgentDefinition(name, "inspect"))
+      if (needsChannels && !definitions.some(definition => hasEntries(definition?.channels))) empty.add("channels")
+      if (needsSkills) {
+        const { hasConsoleSkills } = await import("../../../agent/console/skills.get.ts")
+        if (!definitions.some(definition => definition && hasConsoleSkills(definition))) empty.add("skills")
+      }
     }
   }
   return empty
@@ -43,6 +58,7 @@ export interface ConsoleSectionsResponse {
 
 /** The sections that this access may use. The client hides the others. Each operation still checks its own section. */
 export async function listConsoleSections(access: ConsoleAccess): Promise<ConsoleSectionsResponse> {
+  await loadConsoleRuntimePart("definitions")
   const projectName = getConsoleProjectName()
   const allowed = allowedConsoleSections(access, consoleState().navigationSections ?? getConsoleSections())
   const empty = await emptySections(allowed)

@@ -59,7 +59,7 @@ export async function consoleLogsHandler(
 /** The log page, for the `logs.list` operation. */
 export const readConsoleLogs: ConsoleAccessRoute<typeof consoleLogsHandler> = withConsoleAccess(
   consoleLogsHandler,
-  { section: "logs" },
+  { runtime: "none", section: "logs" },
 );
 
 /** `GET <base>/_vitehub/console/logs` */
