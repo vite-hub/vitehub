@@ -4,13 +4,14 @@ import { agentForgeChannel } from '@vite-hub/agent/channels'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises"
+import { lstat, mkdir, mkdtemp, readdir, realpath } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 
 import { invariant } from "@vite-hub/internal/invariant"
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts"
+import { removeTrees } from "../internal/remove-tree.ts"
 import { hasRuntimeType } from "../internal/runtime-type.ts"
 import { forgeErrorStatus, forgeGitAuthHeader, forgeGitCredentials, forgeProvider, githubAppCredentials, githubInstallationFor, isForgeResponseError, type GitHubAppCredentials, type GitHubAppDelivery, type GitHubAppRepository, type GitHubProvider } from "@vite-hub/forge"
 import { prepareGitHubPullRequestWorkspace, preparePersistentGitHubPullRequestWorkspace, type GitHubWorkspaceReuse } from "./checkout.ts"
@@ -546,7 +547,7 @@ export function createGitHubHost(options: GitHubHostOptions): GitHubHost {
       for (;;) {
         try {
           if (!reuseClone) {
-            if (persistent) await Promise.all((await readdir(checkout)).map(entry => rm(join(checkout, entry), { recursive: true, force: true, maxRetries: 3 })))
+            if (persistent) await removeTrees((await readdir(checkout)).map(entry => join(checkout, entry)))
             await exec("git", ["clone", "--no-checkout", "--no-tags", "--single-branch", "--", cloneUrl, checkout], commandOptions)
           }
           if (pullRequest.baseRef) {
