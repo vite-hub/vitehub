@@ -79,5 +79,5 @@ async function consoleInvocationWorkspaceHandler(event: ConsoleRequestEvent): Pr
 }
 
 
-const guardedHandler: ConsoleAccessRoute<typeof consoleInvocationWorkspaceHandler> = withConsoleAccess(consoleInvocationWorkspaceHandler, { section: "agents" })
+const guardedHandler: ConsoleAccessRoute<typeof consoleInvocationWorkspaceHandler> = withConsoleAccess(consoleInvocationWorkspaceHandler, { runtime: ["agents"], section: "agents" })
 export default guardedHandler

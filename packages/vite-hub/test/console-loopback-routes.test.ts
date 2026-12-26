@@ -9,7 +9,7 @@ import { addConsoleRpcHandler } from "../src/console/nitro.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { consoleRealtimeAccess, installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleDevelopment } from "../src/console/runtime/server/development.ts"
-import { loadConsoleRuntime } from "../src/console/runtime/server/runtime.ts"
+import { loadConsoleOperation, loadConsoleRuntime } from "../src/console/runtime/server/runtime.ts"
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { consoleBuiltinSectionIds } from "../src/console/runtime/sections.ts"
 import { consoleVitePlugin } from "../src/console/vite.ts"
@@ -17,7 +17,13 @@ import { consoleEvent, routeRequest } from "./console-event.ts"
 
 import type { ConsoleRequestEvent } from "../src/console/runtime/server/request.ts"
 
-vi.mock("../src/console/runtime/server/runtime.ts", () => ({ loadConsoleRuntime: vi.fn(async () => undefined) }))
+vi.mock("../src/console/runtime/server/runtime.ts", () => ({
+  consoleRuntimeAgentHints: () => undefined,
+  loadConsoleOperation: vi.fn(async () => undefined),
+  loadConsoleRuntime: vi.fn(async () => undefined),
+  loadConsoleRuntimePart: vi.fn(async () => undefined),
+  loadConsoleRuntimeParts: vi.fn(async () => undefined),
+}))
 
 type Registration = { handler: string, method?: string | string[], middleware?: boolean, route?: string }
 
@@ -96,6 +102,7 @@ afterEach(() => {
   Reflect.deleteProperty(process.env, viteHubDevPeerKeyEnv)
   installConsoleDevelopment("/work/app", false)
   installConsoleAccess({ mode: "open" })
+  vi.mocked(loadConsoleOperation).mockClear()
   vi.mocked(loadConsoleRuntime).mockClear()
 })
 
@@ -123,6 +130,7 @@ describe.each(["local", "open"] as const)("every Console route of a %s developme
         expect(response.status, label).toBe(403)
         await expect(codeOf(response), label).resolves.toBe("CONSOLE_LOOPBACK_ONLY")
       }
+      expect(loadConsoleOperation).not.toHaveBeenCalled()
       expect(loadConsoleRuntime).not.toHaveBeenCalled()
       vi.unstubAllEnvs()
     }
@@ -144,7 +152,7 @@ describe.each(["local", "open"] as const)("every Console route of a %s developme
       const code = response instanceof Response ? await codeOf(response) : undefined
       expect(code, `${entry.method} ${entry.path} (${entry.file})`).not.toBe("CONSOLE_LOOPBACK_ONLY")
     }
-    expect(loadConsoleRuntime).toHaveBeenCalled()
+    expect(loadConsoleOperation).toHaveBeenCalled()
   })
 })
 

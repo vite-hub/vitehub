@@ -48,5 +48,5 @@ async function consoleWorkspaceFilesHandler(event: ConsoleRequestEvent): Promise
   })
 }
 
-const guardedHandler: ConsoleAccessRoute<typeof consoleWorkspaceFilesHandler> = withConsoleAccess(consoleWorkspaceFilesHandler, { section: "workspaces" })
+const guardedHandler: ConsoleAccessRoute<typeof consoleWorkspaceFilesHandler> = withConsoleAccess(consoleWorkspaceFilesHandler, { runtime: "none", section: "workspaces" })
 export default guardedHandler

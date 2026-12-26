@@ -165,18 +165,23 @@ function renderConsoleAppModule(
   const documentEditors = describeConsoleDocumentEditors(sections, catalog.documents ?? {})
   const runtimeCapabilities = renderConsoleRuntimeCapabilities(runtimeCapabilityImports)
   const agentSkills = agents.map(agent => requireOptionalOwner(ownerModules.agentVite, "agent").readColocatedAgentSkills(agent.handler))
-  const definitions = agents.map((agent, index) => {
-    const skills = agentSkills[index]
-    const module = `vitehubConsoleAgent${index}`
-    const definition = skills
-      ? `agentWithColocatedSkills(${module}.default ?? ${module}, ${JSON.stringify(skills)})`
-      : module
-    return `{ definition: ${definition}, fallbackName: ${JSON.stringify(agent.name)} }`
-  }).join(", ")
   const agentsEnabled = sections.includes("agents")
   const blobEnabled = sections.includes("blob")
   const databaseEnabled = sections.includes("databases")
   const schedulesEnabled = sections.includes("schedules")
+  const envEnabled = sections.includes("env")
+  const agentWorkflowModule = agentsEnabled && agentSkills.some(Boolean)
+    ? requireOptionalOwner(ownerModules.agentVite, "agent").agentRuntimeModule("runtime/workflow")
+    : undefined
+  const definitions = agents.map((agent, index) => {
+    const skills = agentSkills[index]
+    const agentUrl = pathToFileURL(agent.handler).href
+    const module = `vitehubConsoleAgent${index}`
+    const load = skills && agentWorkflowModule
+      ? `async () => { const [${module}, { agentWithColocatedSkills }] = await Promise.all([import(${JSON.stringify(agentUrl)}), ${renderPickedImport(agentWorkflowModule, "agentWithColocatedSkills")}]); return agentWithColocatedSkills(${module}.default ?? ${module}, ${JSON.stringify(skills)}) }`
+      : `async () => await import(${JSON.stringify(agentUrl)})`
+    return `{ fallbackName: ${JSON.stringify(agent.name)}, load: ${load} }`
+  }).join(", ")
   const runnableSchedules = (invoke ? catalog.manualSchedules ?? [] : [])
     .map(schedule => ` [${JSON.stringify(schedule.name)}]: () => import(${JSON.stringify(pathToFileURL(schedule.handler).href)}),`)
     .join("")
@@ -194,51 +199,129 @@ function renderConsoleAppModule(
     .filter(entry => entry.enabled({ documents: documentEditors.length > 0, events, sections: configuredSections, site: sections.includes("site") }))
     .map((entry, index) => ({ binding: `vitehubConsoleOwnOperations${index}`, entry }))
   const agentRealtime = ownOperations.some(({ entry }) => entry.module === generatedModules.consoleAgentOperations) ? runtimeCapabilityImports?.realtime : undefined
-  const runtimeImports = [
-    { bindings: "installConsoleOperations", module: generatedModules.consoleOperations },
-    ...ownOperations.map(({ binding, entry }) => ({ bindings: `${entry.export}: ${binding}${agentRealtime && entry.module === generatedModules.consoleAgentOperations ? ", installConsoleAgentRealtime" : ""}`, module: entry.module })),
-    ...operations.map((operation, index) => ({ bindings: `${operation.export}: vitehubConsoleOperations${index}`, module: operation.module })),
-    ...(blobEnabled ? [{ bindings: "installConsoleBlob", module: generatedModules.consoleBlob }, { bindings: "blob: vitehubConsoleBlob", module: "vite-hub/blob" }] : []),
-    ...(definitionsEnabled ? [{ bindings: `installConsoleDefinitions${schedulesEnabled ? ", installConsoleSchedules" : ""}`, module: generatedModules.consoleDefinitions }] : []),
-    ...(definitionsEnabled ? runtimeReaders.map((reader, index) => ({ bindings: `${reader.export}: vitehubConsoleRuntimeReader${index}`, module: reader.module })) : []),
-    ...(databaseEnabled ? [{ bindings: "installConsoleDatabase", module: generatedModules.consoleDatabase }, { bindings: "databases: vitehubConsoleDatabases, getMigrationStatus: vitehubConsoleMigrationStatus", module: "@vite-hub/database/runtime/registry" }] : []),
-    ...(sections.includes("env") ? [{ bindings: "describeServerEnv", module: "#vitehub/env/description" }, { bindings: "installConsoleEnv", module: generatedModules.consoleEnv }] : []),
-    ...(agentsEnabled ? [{ bindings: "installConsoleAgentDefinitions", module: "vite-hub/console/server" }] : []),
-    ...(agentsEnabled && agentSkills.some(Boolean) ? [{ bindings: "agentWithColocatedSkills", module: requireOptionalOwner(ownerModules.agentVite, "agent").agentRuntimeModule("runtime/workflow") }] : []),
+  const operationEntries = [
+    ...ownOperations.map(({ binding, entry }) => {
+      const withRealtime = Boolean(agentRealtime && entry.module === generatedModules.consoleAgentOperations)
+      const picked = withRealtime ? `${entry.export}, installConsoleAgentRealtime` : entry.export
+      const destructured = withRealtime ? `${entry.export}: ${binding}, installConsoleAgentRealtime` : `${entry.export}: ${binding}`
+      const installRealtime = withRealtime ? `installConsoleAgentRealtime(() => import(${JSON.stringify(agentRealtime)})); ` : ""
+      return `{ namespaces: ${JSON.stringify(entry.namespaces)}, ${entry.parts?.length ? `parts: ${JSON.stringify(entry.parts)}, ` : ""}load: async () => { const { ${destructured} } = await ${renderPickedImport(entry.module, picked)}; ${installRealtime}return { operations: ${binding}, plugin: "vite-hub" } } }`
+    }),
+    ...operations.map((operation, index) => {
+      const binding = `vitehubConsoleOperations${index}`
+      const schedulePart = schedulesEnabled && (operation.namespaces?.some(ns => ns === "schedule" || ns === "schedules") || operation.plugin === "@vite-hub/schedule/vite")
+      return `{ ${operation.namespaces ? `namespaces: ${JSON.stringify(operation.namespaces)}, ` : ""}${schedulePart ? `parts: ["schedules"], ` : ""}load: async () => { const { ${operation.export}: ${binding} } = await ${renderPickedImport(operation.module, operation.export)}; return { operations: ${binding}, ${operation.path ? `path: ${JSON.stringify(operation.path)}, ` : ""}plugin: ${JSON.stringify(operation.plugin)} } } }`
+    }),
   ]
-  const agentModules = agentsEnabled ? agents.map((agent, index) => ({ binding: `vitehubConsoleAgent${index}`, module: pathToFileURL(agent.handler).href })) : []
-  const runtimeInstall = [
-    ...(blobEnabled ? [`installConsoleBlob(${JSON.stringify(projectRoot)}, vitehubConsoleBlob, ${JSON.stringify(blobStores)})`] : []),
-    ...(sections.includes("env") ? [`installConsoleEnv(${JSON.stringify(projectRoot)}, describeServerEnv())`] : []),
-    ...(agentRealtime ? [`installConsoleAgentRealtime(() => import(${JSON.stringify(agentRealtime)}))`] : []),
-    `installConsoleOperations([${[...ownOperations.map(({ binding }) => `{ operations: ${binding}, plugin: "vite-hub" }`), ...operations.map((operation, index) => `{ operations: vitehubConsoleOperations${index}, ${operation.path ? `path: ${JSON.stringify(operation.path)}, ` : ""}plugin: ${JSON.stringify(operation.plugin)} }`)].join(", ")}], { invoke: ${invoke}${catalog.pluginSections?.length ? `, sections: ${JSON.stringify(catalog.pluginSections)}` : ""}${catalog.viewers?.length ? `, viewers: ${JSON.stringify(catalog.viewers)}` : ""} })`,
-    ...(definitionsEnabled ? [`installConsoleDefinitions(${JSON.stringify(projectRoot)}, ${JSON.stringify(catalog.content)}, ${JSON.stringify(contributedSections)}${runtimeReaders.length ? `, { ${runtimeReaders.map((reader, index) => `${JSON.stringify(reader.section)}: vitehubConsoleRuntimeReader${index}`).join(", ")} }` : ""})`] : []),
-    ...(schedulesEnabled ? [`installConsoleSchedules(${JSON.stringify(projectRoot)}, {${runnableSchedules}})`] : []),
-    ...(databaseEnabled ? [`installConsoleDatabase(${JSON.stringify(projectRoot)}, vitehubConsoleDatabases, ${JSON.stringify(databaseNames)}, vitehubConsoleMigrationStatus)`] : []),
+  const runtimeParts = [
     ...(agentsEnabled
-      ? [`installConsoleAgentDefinitions([${definitions}], { projectRoot: ${JSON.stringify(projectRoot)}${access?.mode === "local" ? ", allowSeparateJournals: true" : ""}${invoke ? ", invoke: true" : ""}${runtimeCapabilities ? `, ${runtimeCapabilities}` : ""} })`]
+      ? [
+          [
+            `    agents: async () => {`,
+            `      const [{ installConsoleAgentDefinitions, loadConsoleAgents }] = await Promise.all([${renderPickedImport("vite-hub/console/server", "installConsoleAgentDefinitions, loadConsoleAgents")}])`,
+            `      return async () => {`,
+            `        installConsoleAgentDefinitions([${definitions}], { projectRoot: ${JSON.stringify(projectRoot)}${access?.mode === "local" ? ", allowSeparateJournals: true" : ""}${invoke ? ", invoke: true" : ""}${runtimeCapabilities ? `, ${runtimeCapabilities}` : ""} })`,
+            `        await loadConsoleAgents()`,
+            `      }`,
+            `    },`,
+          ].join("\n"),
+        ]
+      : []),
+    ...(blobEnabled
+      ? [
+          [
+            `    blob: async () => {`,
+            `      const [{ installConsoleBlob }, { blob: vitehubConsoleBlob }] = await Promise.all([${renderPickedImport(generatedModules.consoleBlob, "installConsoleBlob")}, ${renderPickedImport("vite-hub/blob", "blob")}])`,
+            `      return () => {`,
+            `        installConsoleBlob(${JSON.stringify(projectRoot)}, vitehubConsoleBlob, ${JSON.stringify(blobStores)})`,
+            `      }`,
+            `    },`,
+          ].join("\n"),
+        ]
+      : []),
+    ...(databaseEnabled
+      ? [
+          [
+            `    databases: async () => {`,
+            `      const [{ installConsoleDatabase }, { databases: vitehubConsoleDatabases, getMigrationStatus: vitehubConsoleMigrationStatus }] = await Promise.all([${renderPickedImport(generatedModules.consoleDatabase, "installConsoleDatabase")}, ${renderPickedImport("@vite-hub/database/runtime/registry", "databases, getMigrationStatus")}])`,
+            `      return () => {`,
+            `        installConsoleDatabase(${JSON.stringify(projectRoot)}, vitehubConsoleDatabases, ${JSON.stringify(databaseNames)}, vitehubConsoleMigrationStatus)`,
+            `      }`,
+            `    },`,
+          ].join("\n"),
+        ]
+      : []),
+    ...(definitionsEnabled
+      ? [
+          [
+            `    definitions: async () => {`,
+            `      const [{ installConsoleDefinitions }] = await Promise.all([${renderPickedImport(generatedModules.consoleDefinitions, "installConsoleDefinitions")}])`,
+            `      return () => {`,
+            `        installConsoleDefinitions(${JSON.stringify(projectRoot)}, ${JSON.stringify(catalog.content)}, ${JSON.stringify(contributedSections)}${runtimeReaders.length ? `, { ${runtimeReaders.map((reader, index) => `${JSON.stringify(reader.section)}: async () => { const { ${reader.export}: vitehubConsoleRuntimeReader${index} } = await ${renderPickedImport(reader.module, reader.export)}; return vitehubConsoleRuntimeReader${index}() }`).join(", ")} }` : ""})`,
+            `      }`,
+            `    },`,
+          ].join("\n"),
+        ]
+      : []),
+    ...(documentEditors.length
+      ? [
+          [
+            `    documents: async () => {`,
+            `      const [{ installConsoleDocuments }] = await Promise.all([${renderPickedImport(generatedModules.consoleDocuments, "installConsoleDocuments")}])`,
+            `      return () => {`,
+            `        installConsoleDocuments(${JSON.stringify(projectRoot)}, { ${documentEditors.map((editor, index) => `${JSON.stringify(editor.section)}: { loadActions: async () => { const { ${editor.export}: vitehubConsoleDocumentActions${index} } = await ${renderPickedImport(editor.module, editor.export)}; return vitehubConsoleDocumentActions${index} }, load: () => import(${JSON.stringify(pathToFileURL(editor.entry).href)}) }`).join(", ")} })`,
+            `      }`,
+            `    },`,
+          ].join("\n"),
+        ]
+      : []),
+    ...(envEnabled
+      ? [
+          [
+            `    env: async () => {`,
+            `      const [{ describeServerEnv }, { installConsoleEnv }] = await Promise.all([${renderPickedImport("#vitehub/env/description", "describeServerEnv")}, ${renderPickedImport(generatedModules.consoleEnv, "installConsoleEnv")}])`,
+            `      return () => {`,
+            `        installConsoleEnv(${JSON.stringify(projectRoot)}, describeServerEnv())`,
+            `      }`,
+            `    },`,
+          ].join("\n"),
+        ]
+      : []),
+    ...(schedulesEnabled
+      ? [
+          [
+            `    schedules: async () => {`,
+            `      const [{ installConsoleSchedules }] = await Promise.all([${renderPickedImport(generatedModules.consoleDefinitions, "installConsoleSchedules")}])`,
+            `      return () => {`,
+            `        installConsoleSchedules(${JSON.stringify(projectRoot)}, {${runnableSchedules}})`,
+            `      }`,
+            `    },`,
+          ].join("\n"),
+        ]
       : []),
   ]
   return [
     `import { ${access ? "installConsoleAccess, " : ""}${build ? "installConsoleBuild, " : ""}installConsoleDevelopment, installConsoleProjectName, installConsoleRuntime, installConsoleSections, installConsoleVersion } from ${JSON.stringify(generatedModules.consoleSetup)}`,
     ...accessCode.imports,
-    ...(documentEditors.length ? [`import { installConsoleDocuments } from ${JSON.stringify(generatedModules.consoleDocuments)}`] : []),
-    ...documentEditors.map((editor, index) => `import { ${editor.export} as vitehubConsoleDocumentActions${index} } from ${JSON.stringify(editor.module)}`),
     `installConsoleDevelopment(${JSON.stringify(projectRoot)}, ${JSON.stringify(development)}${development && sections.includes("setup") ? `, ${JSON.stringify(setupDevRoute)}` : ""})`,
     ...accessCode.install,
     `installConsoleSections(${JSON.stringify(projectRoot)}, ${JSON.stringify(sections)})`,
-    `installConsoleRuntime(async () => {`,
-    `  const [${[...runtimeImports.map(entry => `{ ${entry.bindings} }`), ...agentModules.map(entry => entry.binding)].join(", ")}] = await Promise.all([${[...runtimeImports.map(entry => renderPickedImport(entry.module, entry.bindings)), ...agentModules.map(entry => `import(${JSON.stringify(entry.module)})`)].join(", ")}])`,
-    "  return () => {",
-    ...runtimeInstall.map(line => `    ${line}`),
-    "  }",
-    "})",
+    `installConsoleRuntime({`,
+    ...(agentsEnabled ? [`  agentHints: { count: ${agents.length}${agentSkills.some(Boolean) ? ", hasColocatedSkills: true" : ""} },`] : []),
+    `  operations: {`,
+    `    entries: [`,
+    ...operationEntries.map(entry => `      ${entry},`),
+    `    ],`,
+    `    invoke: ${invoke},`,
+    ...(catalog.pluginSections?.length ? [`    sections: ${JSON.stringify(catalog.pluginSections)},`] : []),
+    ...(catalog.viewers?.length ? [`    viewers: ${JSON.stringify(catalog.viewers)},`] : []),
+    `    loadInstaller: async () => await ${renderPickedImport(generatedModules.consoleOperations, "consoleOperationRegistry, installConsoleOperations, isHeldBackConsoleOperation")},`,
+    `  },`,
+    ...(runtimeParts.length ? [`  parts: {`, ...runtimeParts, `  },`] : []),
+    `})`,
     `installConsoleProjectName(${JSON.stringify(projectRoot)}, ${JSON.stringify(resolveConsoleProjectName(projectRoot, name))})`,
     `installConsoleVersion(${JSON.stringify(readViteHubVersion())})`,
     ...(build ? [`installConsoleBuild(${JSON.stringify(build)})`] : []),
-    ...(documentEditors.length
-      ? [`installConsoleDocuments(${JSON.stringify(projectRoot)}, { ${documentEditors.map((editor, index) => `${JSON.stringify(editor.section)}: { actions: vitehubConsoleDocumentActions${index}, load: () => import(${JSON.stringify(pathToFileURL(editor.entry).href)}) }`).join(", ")} })`]
-      : []),
     "",
   ].join("\n")
 }

@@ -13,6 +13,7 @@ import { consoleDevelopmentContext } from "./development.ts"
 import { consoleDiagnostic } from "../diagnostics.ts"
 import { consoleHttpError } from "./http-error.ts"
 import { consoleErrorResult, consoleRequestError, consoleRoute } from "./request.ts"
+import { loadConsoleOperation } from "./runtime.ts"
 
 import type { ConsoleRoute } from "./request.ts"
 import type { AnyOperation, Failure, OperationApp, OperationCaller, OperationUser, Result } from "@vite-hub/internal/operations"
@@ -103,6 +104,7 @@ async function answerConsoleRpc(request: Request, context: ConsoleRpcContext): P
       fix: "Send `content-type: application/json`.",
     })
   }
+  await loadConsoleOperation(name)
   const registry = consoleOperationRegistry()
   const operation = registry.get(name)
   const limit = operation?.http?.maxBytes ?? maximumConsoleRpcRequestBytes
@@ -302,7 +304,7 @@ export async function handleConsoleRpcRequest(request: Request, context: Console
 const guardedRpc = withConsoleAccess((event, access) => {
   const { req, runtime, waitUntil } = getStandardContext(event)
   return handleConsoleRpcRequest(req, { access, cloudflare: Boolean(runtime?.cloudflare), env: runtime?.cloudflare?.env, event, waitUntil })
-}, { anySection: true })
+}, { anySection: true, runtime: "none" })
 
 const gatedRoute = consoleRoute(guardedRpc)
 
