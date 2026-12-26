@@ -134,4 +134,55 @@ describe("run creation across processes", () => {
     const wrapped = createScheduleKVStorage({ capabilities: { setIfAbsent: false }, setIfAbsent: vi.fn() } as unknown as Parameters<typeof createScheduleKVStorage>[0])
     expect(wrapped.setIfAbsent).toBeUndefined()
   })
+
+  it("forwards setMany in consecutive TTL batches while preserving order", async () => {
+    const setMany = vi.fn(async () => [undefined, undefined] as const)
+    const wrapped = createScheduleKVStorage({
+      delete: vi.fn(),
+      get: vi.fn(),
+      has: vi.fn(),
+      list: vi.fn(),
+      set: vi.fn(),
+      setMany,
+    } as unknown as Parameters<typeof createScheduleKVStorage>[0])
+
+    await wrapped.setMany?.([])
+    expect(setMany).not.toHaveBeenCalled()
+
+    await wrapped.setMany?.([
+      ["run:new", { id: "new" }],
+      ["att:new", { id: "a1" }],
+      ["att:old", { id: "a0" }, { ttl: 60 }],
+      ["run:old", { id: "old" }, { ttl: 60 }],
+      ["newest", { id: "new" }],
+    ])
+
+    expect(setMany.mock.calls).toEqual([
+      [[{ key: "run:new", value: { id: "new" } }, { key: "att:new", value: { id: "a1" } }], undefined],
+      [[{ key: "att:old", value: { id: "a0" } }, { key: "run:old", value: { id: "old" } }], { ttl: "60s" }],
+      [[{ key: "newest", value: { id: "new" } }], undefined],
+    ])
+  })
+
+  it("propagates setMany errors and omits setMany when unsupported", async () => {
+    const error = new Error("batch write failed")
+    const wrapped = createScheduleKVStorage({
+      delete: vi.fn(),
+      get: vi.fn(),
+      has: vi.fn(),
+      list: vi.fn(),
+      set: vi.fn(),
+      setMany: vi.fn(async () => [error, undefined] as const),
+    } as unknown as Parameters<typeof createScheduleKVStorage>[0])
+    await expect(wrapped.setMany?.([["a", 1]])).rejects.toBe(error)
+
+    const withoutSetMany = createScheduleKVStorage({
+      delete: vi.fn(),
+      get: vi.fn(),
+      has: vi.fn(),
+      list: vi.fn(),
+      set: vi.fn(),
+    } as unknown as Parameters<typeof createScheduleKVStorage>[0])
+    expect(withoutSetMany.setMany).toBeUndefined()
+  })
 })

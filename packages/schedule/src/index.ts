@@ -16,7 +16,7 @@ export type {
 export type {
   KVScheduleStoreOptions,
 } from "./runtime/store.ts"
-export type { ScheduleKVSetOptions, ScheduleKVStorage } from "./runtime/kv-storage.ts"
+export type { ScheduleKVSetOptions, ScheduleKVStorage, ScheduleKVWriteEntry } from "./runtime/kv-storage.ts"
 
 export type {
   DiscoveredScheduleDefinition,

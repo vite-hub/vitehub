@@ -3,12 +3,16 @@ import { parseDuration } from "@vite-hub/runtime"
 
 import type { Duration } from "@vite-hub/runtime"
 import type { ScheduleRunAttemptRecord, ScheduleRunError, ScheduleRunRecord, ScheduleRunAttemptStatus, ScheduleRunListOptions, ScheduleRunStatus, ScheduleRunStore } from "../types.ts"
-import type { ScheduleKVStorage, ScheduleKVSetOptions } from "./kv-storage.ts"
+import type { ScheduleKVSetOptions, ScheduleKVStorage, ScheduleKVWriteEntry } from "./kv-storage.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 
 export const scheduleRunStoreBatch: unique symbol = Symbol("vitehub.schedule.run-store-batch")
 
 export interface ScheduleRunStoreBatch {
+  failAttempts(
+    attemptIds: readonly string[],
+    patch: Partial<Pick<ScheduleRunAttemptRecord, "completedAt" | "error" | "status">> & { updatedAt: Date },
+  ): Promise<void>
   startRun(
     run: ScheduleRunRecord,
     attempt: ScheduleRunAttemptRecord,
@@ -26,13 +30,12 @@ export interface ScheduleRunStoreBatch {
 export interface KVScheduleStoreOptions {
   kvStore: Omit<ScheduleKVStorage, "get"> & {
     get(key: string): unknown
-    setMany?(entries: readonly KVWrite[]): Promise<void>
   }
   prefix?: string
   retention?: Duration
 }
 
-type KVWrite = readonly [key: string, value: unknown, options?: ScheduleKVSetOptions]
+type KVWrite = ScheduleKVWriteEntry
 
 export const DEFAULT_SCHEDULE_RETENTION = "30 days"
 
@@ -310,7 +313,7 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
   }
   const readRawMany = async (keys: readonly string[]): Promise<readonly unknown[]> => {
     if (!keys.length) return []
-    return store.getMany ? await store.getMany(keys) : await Promise.all(keys.map(key => store.get(key)))
+    return store.getMany ? await store.getMany(keys) : await mapInBatches(keys, key => Promise.resolve(store.get(key)))
   }
   async function readMany<K extends keyof KeyKind>(_kind: K, keys: readonly string[]): Promise<readonly (KeyKind[K] | null | undefined)[]> {
     // SAFETY: The caller pairs each homogeneous key list with its KeyKind tag written by this store.
@@ -333,10 +336,26 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
     // SAFETY: All three tagged keys resolve to their matching KeyKind record shapes stored by this store.
     return [a, b, c] as [KeyKind[A] | null | undefined, KeyKind[B] | null | undefined, KeyKind[C] | null | undefined]
   }
+  async function readQuad<A extends keyof KeyKind, B extends keyof KeyKind, C extends keyof KeyKind, D extends keyof KeyKind>(
+    first: readonly [A, string],
+    second: readonly [B, string],
+    third: readonly [C, string],
+    fourth: readonly [D, string],
+  ): Promise<[KeyKind[A] | null | undefined, KeyKind[B] | null | undefined, KeyKind[C] | null | undefined, KeyKind[D] | null | undefined]> {
+    const [a, b, c, d] = await readRawMany([first[1], second[1], third[1], fourth[1]])
+    // SAFETY: All four tagged keys resolve to their matching KeyKind record shapes stored by this store.
+    return [a, b, c, d] as [KeyKind[A] | null | undefined, KeyKind[B] | null | undefined, KeyKind[C] | null | undefined, KeyKind[D] | null | undefined]
+  }
   async function writeMany(entries: readonly KVWrite[]) {
     if (!entries.length) return
     if (store.setMany) return await store.setMany(entries)
-    for (const [key, value, options] of entries) await store.set(key, value, options)
+    for (let offset = 0; offset < entries.length; offset += 16) {
+      const results = await Promise.allSettled(
+        entries.slice(offset, offset + 16).map(async ([key, value, options]) => { await store.set(key, value, options) }),
+      )
+      const failed = results.find(result => result.status === "rejected")
+      if (failed) throw failed.reason
+    }
   }
   const retentionMs = parseDuration(options.retention ?? DEFAULT_SCHEDULE_RETENTION, "retention")
   const historyIndex = joinKey(prefix, "run-history-index")
@@ -390,26 +409,40 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
     await withExpiringRunWrites(run, expiresAt, {}, writes => writeMany(writes))
   }
 
+  async function restoreRetirement(retirement: KVWrite[], error: unknown): Promise<never> {
+    const restored = await Promise.allSettled(retirement.map(async ([key, value]) => {
+      if (value && typeof value === "object" && "expiresAt" in value) {
+        const { expiresAt: _expiresAt, ...original } = value
+        await store.set(key, original)
+      }
+      else {
+        await store.set(key, value)
+      }
+    }))
+    const failed = restored.find(result => result.status === "rejected")
+    if (failed) throw new AggregateError([error, failed.reason], "Could not restore the previous schedule run")
+    throw error
+  }
+
   async function publishRun(writes: KVWrite[], retirement: KVWrite[], checkpoint?: KVWrite) {
-    if (!store.setMany) await writeMany(writes)
-    const entries = store.setMany ? [...writes, ...retirement] : [...retirement]
-    if (checkpoint) entries.push(checkpoint)
+    if (store.setMany) {
+      const entries = [...writes, ...retirement]
+      if (checkpoint) entries.push(checkpoint)
+      try {
+        await store.setMany(entries)
+      }
+      catch (error) {
+        await restoreRetirement(retirement, error)
+      }
+      return
+    }
+    await writeMany(writes)
     try {
-      await writeMany(entries)
+      await writeMany(retirement)
+      if (checkpoint) await store.set(checkpoint[0], checkpoint[1], checkpoint[2])
     }
     catch (error) {
-      const restored = await Promise.allSettled(retirement.map(async ([key, value]) => {
-        if (value && typeof value === "object" && "expiresAt" in value) {
-          const { expiresAt: _expiresAt, ...original } = value
-          await store.set(key, original)
-        }
-        else {
-          await store.set(key, value)
-        }
-      }))
-      const failed = restored.find(result => result.status === "rejected")
-      if (failed) throw new AggregateError([error, failed.reason], "Could not restore the previous schedule run")
-      throw error
+      await restoreRetirement(retirement, error)
     }
   }
 
@@ -494,16 +527,75 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
     if (run && (options.scheduleId === undefined || run.scheduleId === options.scheduleId)) return run
   }
 
-  async function listRuns(options: ScheduleRunListOptions, history: HistoryEntry[], cache: ReadCache) {
+  function matchingHistory(history: readonly HistoryEntry[], options: ScheduleRunListOptions): HistoryEntry[] {
     const scheduleSegment = options.scheduleId === undefined ? undefined : shortHash(options.scheduleId)
     const maxOrder = options.since === undefined ? undefined : newestFirst(options.since.getTime())
-    const matching = history.filter(entry =>
+    return history.filter(entry =>
       (scheduleSegment === undefined || entry.scheduleSegment === scheduleSegment)
       && (maxOrder === undefined || entry.order <= maxOrder))
+  }
+
+  async function prefetchBatchSlices(
+    queries: readonly ScheduleRunListOptions[],
+    matches: readonly HistoryEntry[][],
+    cache: ReadCache,
+  ) {
+    if (!store.getMany) return
+    const indexPrefixes = new Map<string, Set<string | undefined>>()
+    const missingIndexKeys: string[] = []
+    for (let queryIndex = 0; queryIndex < queries.length; queryIndex++) {
+      const query = queries[queryIndex]!
+      if (query.limit === 0) continue
+      const size = query.limit === undefined ? 100 : Math.min(100, query.limit)
+      for (const entry of matches[queryIndex]!.slice(0, size)) {
+        let prefixes = indexPrefixes.get(entry.indexKey)
+        if (!prefixes) {
+          prefixes = new Set()
+          indexPrefixes.set(entry.indexKey, prefixes)
+          if (!cache.ids.has(entry.indexKey)) missingIndexKeys.push(entry.indexKey)
+        }
+        prefixes.add(query.idPrefix)
+      }
+    }
+    for (let offset = 0; offset < missingIndexKeys.length; offset += 100) {
+      const chunk = missingIndexKeys.slice(offset, offset + 100)
+      const values = await readMany("history", chunk)
+      for (let index = 0; index < chunk.length; index++) {
+        cache.ids.set(chunk[index]!, Promise.resolve(values[index]?.id))
+      }
+    }
+    const missingRunIds: string[] = []
+    const seenRunIds = new Set<string>()
+    for (const [indexKey, prefixes] of indexPrefixes) {
+      const id = await cache.ids.get(indexKey)
+      if (id === undefined || cache.runs.has(id) || seenRunIds.has(id)) continue
+      let needed = false
+      for (const idPrefix of prefixes) {
+        if (idPrefix === undefined || id.startsWith(idPrefix)) {
+          needed = true
+          break
+        }
+      }
+      if (!needed) continue
+      seenRunIds.add(id)
+      missingRunIds.push(id)
+    }
+    for (let offset = 0; offset < missingRunIds.length; offset += 100) {
+      const chunk = missingRunIds.slice(offset, offset + 100)
+      const storedRuns = await readMany("run", chunk.map(runKey))
+      for (let index = 0; index < chunk.length; index++) {
+        const stored = storedRuns[index]
+        cache.runs.set(chunk[index]!, Promise.resolve(stored ? cloneScheduleRun(stored) : undefined))
+      }
+    }
+  }
+
+  async function listRuns(options: ScheduleRunListOptions, matching: readonly HistoryEntry[], cache: ReadCache) {
+    const pageSize = store.getMany ? 100 : 16
     const runs: ScheduleRunRecord[] = []
     let offset = 0
     while (offset < matching.length && (options.limit === undefined || runs.length < options.limit)) {
-      const size = Math.min(16, options.limit === undefined ? 16 : options.limit - runs.length)
+      const size = Math.min(pageSize, options.limit === undefined ? pageSize : options.limit - runs.length)
       const slice = matching.slice(offset, offset + size)
       await prefetchSlice(slice, options, cache)
       const batch = await Promise.all(slice.map(entry => readEntry(entry, options, cache)))
@@ -515,6 +607,27 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
   }
 
   const batch: ScheduleRunStoreBatch = {
+    async failAttempts(attemptIds, patch) {
+      if (!attemptIds.length) return
+      const uniqueIds = [...new Set(attemptIds)]
+      const keys = uniqueIds.map(attemptKey)
+      await withKVKeyLocks(keys, async () => {
+        const existing = await readMany("attempt", keys)
+        const writes: KVWrite[] = []
+        for (let index = 0; index < uniqueIds.length; index++) {
+          const stored = existing[index]
+          if (!stored) continue
+          const next = cloneScheduleRunAttempt({ ...cloneScheduleRunAttempt(stored), ...patch, updatedAt: patch.updatedAt })
+          const { expiresAt } = stored
+          writes.push([
+            keys[index]!,
+            { ...serializeScheduleRunAttempt(next), ...(expiresAt === undefined ? {} : { expiresAt }) },
+            ttlUntil(expiresAt),
+          ])
+        }
+        await writeMany(writes)
+      })
+    },
     async startRun(run, attempt, runOptions) {
       const oneShot = runOptions?.oneShot
       const key = runKey(run.id)
@@ -569,7 +682,9 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
       const attKey = attemptKey(attemptId)
       const newestKey = newestKeyFor(run)
       return await withKVKeyLock(key, () => withKVKeyLock(attKey, async () => {
-        const [existingRun, existingAttempt, newest] = await readTriple(["run", key], ["attempt", attKey], ["newest", newestKey])
+        const [existingRun, existingAttempt, newest, loadedIds] = store.getMany
+          ? await readQuad(["run", key], ["attempt", attKey], ["newest", newestKey], ["attemptIds", runAttemptsKey(run.id)])
+          : [...await readTriple(["run", key], ["attempt", attKey], ["newest", newestKey]), undefined]
         if (!existingRun) return undefined
         const nextRun = cloneScheduleRun({ ...cloneScheduleRun(existingRun), completedAt: now, ...extra, status, updatedAt: now })
         const nextAttempt = existingAttempt
@@ -581,7 +696,11 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
           await withExpiringRunWrites(
             storedRun,
             Date.now() + retentionMs,
-            { lockedAttemptId: attemptId, ...(nextAttempt ? { updatedAttempt: serializeScheduleRunAttempt(nextAttempt) } : {}) },
+            {
+              ...(store.getMany ? { attemptIds: loadedIds ?? [] } : {}),
+              lockedAttemptId: attemptId,
+              ...(nextAttempt ? { updatedAttempt: serializeScheduleRunAttempt(nextAttempt) } : {}),
+            },
             writes => writeMany(writes),
           )
           return cloneScheduleRun(nextRun)
@@ -723,15 +842,22 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         const run = newest && await get<StoredScheduleRunRecord>(runKey(newest.id))
         return run ? selectRuns([cloneScheduleRun(run)], options) : []
       }
-      return listRuns(options, await readHistory(options.scheduleId), { ids: new Map(), runs: new Map() })
+      return listRuns(options, matchingHistory(await readHistory(options.scheduleId), options), { ids: new Map(), runs: new Map() })
     },
     async listRunsBatch(options) {
       if (!options.length) return []
       const history = await readHistory()
       const cache: ReadCache = { ids: new Map(), runs: new Map() }
-      const results: ScheduleRunRecord[][] = []
-      for (const query of options) results.push(await listRuns(query, history, cache))
-      return results
+      const matches = options.map(query => matchingHistory(history, query))
+      if (store.getMany && options.length > 1) {
+        await prefetchBatchSlices(options, matches, cache)
+        const results: ScheduleRunRecord[][] = []
+        for (let index = 0; index < options.length; index++) {
+          results.push(await listRuns(options[index]!, matches[index]!, cache))
+        }
+        return results
+      }
+      return await mapInBatches(options.map((query, index) => [query, matches[index]!] as const), ([query, matching]) => listRuns(query, matching, cache))
     },
     async updateAttempt(id, patch) {
       const key = attemptKey(id)
@@ -753,9 +879,13 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         const { expiresAt, oneShot } = existing
         const stored = { ...serializeScheduleRun(next), ...(oneShot ? { oneShot } : {}), ...(expiresAt === undefined ? {} : { expiresAt }) }
         if (expiresAt === undefined && isFinished(next) && !isFinished(existing)) {
-          const newest = oneShot ? undefined : await get<NewestRun>(newestKeyFor(existing))
-          if (oneShot || (newest && newest.id !== id)) {
+          if (oneShot) {
             await writeExpiringRun(stored, Date.now() + retentionMs)
+            return cloneScheduleRun(next)
+          }
+          const [newest, ids] = await readPair(["newest", newestKeyFor(existing)], ["attemptIds", runAttemptsKey(id)])
+          if (newest && newest.id !== id) {
+            await withExpiringRunWrites(stored, Date.now() + retentionMs, { attemptIds: ids ?? [] }, writes => writeMany(writes))
             return cloneScheduleRun(next)
           }
         }

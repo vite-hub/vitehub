@@ -5,6 +5,8 @@ export interface ScheduleKVSetOptions {
   ttl?: number
 }
 
+export type ScheduleKVWriteEntry = readonly [key: string, value: unknown, options?: ScheduleKVSetOptions]
+
 export interface ScheduleKVStorage {
   delete(key: string): boolean | Promise<boolean> | Promise<void> | void
   get<T = unknown>(key: string): Promise<T | null | undefined> | T | null | undefined
@@ -12,6 +14,7 @@ export interface ScheduleKVStorage {
   has(key: string): boolean | Promise<boolean>
   keys(base?: string): Promise<string[]> | string[]
   set<T = unknown>(key: string, value: T, options?: ScheduleKVSetOptions): Promise<void> | void
+  setMany?(entries: readonly ScheduleKVWriteEntry[]): Promise<void> | void
   /**
    * Writes the value only when the key is missing, in one atomic step, and says whether it wrote. Leave it out when the
    * store cannot do that. Two processes that create the same run then both run it.
@@ -28,6 +31,7 @@ interface ViteHubKVStorage {
   list(options: { prefix?: string }): Promise<readonly [unknown, { items: Array<{ key: string }> } | undefined]>
   set<T = unknown>(key: string, value: T, options?: { ttl?: Duration }): Promise<readonly [unknown, unknown]>
   setIfAbsent?<T = unknown>(key: string, value: T, options?: { ttl?: Duration }): Promise<readonly [unknown, boolean | undefined]>
+  setMany?(entries: readonly { key: string, value: unknown }[], options?: { ttl?: Duration }): Promise<readonly [unknown, unknown]>
 }
 
 export function createScheduleKVStorage(kvStore: ViteHubKVStorage): ScheduleKVStorage {
@@ -60,6 +64,25 @@ export function createScheduleKVStorage(kvStore: ViteHubKVStorage): ScheduleKVSt
       const [error] = await kvStore.set(key, value, options?.ttl === undefined ? undefined : { ttl: `${options.ttl}s` })
       if (error) throw error
     },
+    ...(kvStore.setMany && { async setMany(entries: readonly ScheduleKVWriteEntry[]) {
+      if (!entries.length) return
+      let batch: Array<{ key: string, value: unknown }> = []
+      let batchTtl = entries[0]![2]?.ttl
+      const flush = async () => {
+        const [error] = await kvStore.setMany!(batch, batchTtl === undefined ? undefined : { ttl: `${batchTtl}s` })
+        if (error) throw error
+      }
+      for (const [key, value, options] of entries) {
+        const ttl = options?.ttl
+        if (ttl !== batchTtl) {
+          await flush()
+          batch = []
+          batchTtl = ttl
+        }
+        batch.push({ key, value })
+      }
+      await flush()
+    } }),
     ...(kvStore.capabilities?.setIfAbsent && kvStore.setIfAbsent && { async setIfAbsent(key, value, options) {
       const [error, written] = await kvStore.setIfAbsent!(key, value, options?.ttl === undefined ? undefined : { ttl: `${options.ttl}s` })
       if (error) throw error

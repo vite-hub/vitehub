@@ -7,7 +7,7 @@ export type { InstallStartedSchedulesOptions, ScheduleTimer } from "./runtime/st
 export { getScheduleRunStore, resetScheduleRuntime, setScheduleRunStore } from "./runtime/state.ts"
 
 export type { KVScheduleStoreOptions } from "./runtime/store.ts"
-export type { ScheduleKVSetOptions, ScheduleKVStorage } from "./runtime/kv-storage.ts"
+export type { ScheduleKVSetOptions, ScheduleKVStorage, ScheduleKVWriteEntry } from "./runtime/kv-storage.ts"
 
 export type {
   ScheduleDefinition,
