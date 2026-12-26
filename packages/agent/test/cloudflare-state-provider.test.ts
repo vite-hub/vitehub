@@ -320,10 +320,20 @@ describe("Cloudflare Agent State Provider", () => {
     expect(state.acquireLockWith("sync", 60_000, [{ key: "pending", type: "delete" }], ["record"])).toEqual({ lock: null, values: [] })
     expect(state.cacheGet("pending")).toBe("true")
 
+    state.cacheDelete("pending")
+    expect(state.acquireLockWith("sync", 60_000, [{ key: "record", type: "delete" }], ["record"], [{ key: "pending", type: "set", value: true }]))
+      .toEqual({ contentionApplied: true, lock: null, values: [] })
+    expect(state.cacheGet("pending")).toBe("true")
+    expect(state.cacheGet("record")).toBe(JSON.stringify({ cursor: 1 }))
+
     expect(state.releaseLockWith("sync", "stale", [{ key: "record", type: "set", value: { cursor: 3 } }], [])).toEqual({ committed: false, values: [] })
     expect(state.releaseLockWith("sync", first.lock!.token, [{ key: "record", type: "set", value: { cursor: 2 } }], ["pending", "record"]))
       .toEqual({ committed: true, values: ["true", JSON.stringify({ cursor: 2 })] })
-    expect(state.acquireLock("sync", 60_000)).toMatchObject({ threadId: "sync" })
+    const reacquired = state.acquireLockWith("sync", 60_000, [{ key: "pending", type: "delete" }], ["pending"], [{ key: "should-not-run", type: "set", value: true }])
+    expect(reacquired.lock).toMatchObject({ threadId: "sync" })
+    expect(reacquired.contentionApplied).toBeUndefined()
+    expect(reacquired.values).toEqual([null])
+    expect(state.cacheGet("should-not-run")).toBeNull()
   })
 
   it("atomically replaces a durable queue head", async () => {

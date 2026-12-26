@@ -158,4 +158,19 @@ describe("atomic State cache lease mutations", () => {
     await state.acquireLock("ordinary-thread", 60_000)
     expect(names.at(-1)).toBe("thread:ordinary-thread")
   })
+
+  it("applies onContentionMutations atomically on Cloudflare DO and reports contentionApplied", async () => {
+    const { actor } = await durableState()
+    const namespace = { idFromName: (name: string) => name, get: () => actor }
+    const state = requireAtomicAgentStateLock(createCloudflareAgentState({ namespace }))
+    await state.connect()
+    const first = await acquireLockWith(state, "mail", 60_000, [], [], [{ key: "pending", type: "set", value: true }])
+    expect(first.lock).not.toBeNull()
+    expect(first.contentionApplied).toBeUndefined()
+    await expect(state.get("pending")).resolves.toBeNull()
+
+    const contended = await acquireLockWith(state, "mail", 60_000, [], [], [{ key: "pending", type: "set", value: true }])
+    expect(contended).toEqual({ contentionApplied: true, lock: null, values: [] })
+    await expect(state.get("pending")).resolves.toBe(true)
+  })
 })

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createGmailOAuthClient, gmail, gmailLabelPalette } from "../src/adapters.ts"
-import { createGmailChannelSyncProvider, getGmailChannelConfig, getGmailMessage, installChannelServerEnv, listGmailHistory, modifyGmailMessage, readGmailSettings, verifyGoogleOidcToken } from "../src/server/internal.ts"
+import { createGmailChannelSyncProvider, createGmailConnectionClient, getGmailChannelConfig, getGmailMessage, getGmailMessages, installChannelServerEnv, listGmailHistory, modifyGmailMessage, readGmailSettings, verifyGoogleOidcToken } from "../src/server/internal.ts"
 
 afterEach(() => {
   installChannelServerEnv(undefined)
@@ -344,5 +344,227 @@ describe("createGmailChannelSyncProvider()", () => {
     await provider.apply(plan, globalThis.fetch)
     expect(listCalls).toBe(2)
     expect(detailCalls).toBe(28)
+  })
+})
+
+describe("Gmail HTTP Batch API", () => {
+  function parseRequestParts(body: string, contentType: string): Array<{ contentId: string, method: string, path: string }> {
+    const match = /boundary=([^\s;]+)/i.exec(contentType)
+    const boundary = match![1]!.replace(/^"|"$/g, "")
+    return body.split(`--${boundary}`).slice(1, -1).map((part, index) => {
+      const normalized = part.replace(/\r\n/g, "\n").trim()
+      const [outerHeaders = "", inner = ""] = normalized.split("\n\n")
+      const cidMatch = /^content-id:\s*<?([^>\n]+)>?/im.exec(outerHeaders)
+      const [method = "GET", path = ""] = (inner.split("\n")[0] ?? "").split(" ")
+      return { contentId: cidMatch?.[1]?.trim() ?? `item-${index}`, method, path }
+    })
+  }
+
+  function buildBatchResponse(
+    parts: Array<{ body: unknown, contentId?: string, status: number }>,
+    options: { boundary?: string, lineEnding?: "\n" | "\r\n", quoteBoundary?: boolean } = {},
+  ): Response {
+    const boundary = options.boundary ?? "batch_test_boundary"
+    const nl = options.lineEnding ?? "\r\n"
+    const chunks = parts.map(part => [
+      `--${boundary}`,
+      "Content-Type: application/http",
+      ...(part.contentId ? [`Content-ID: ${part.contentId}`] : []),
+      "",
+      `HTTP/1.1 ${part.status} ${part.status === 200 ? "OK" : "Error"}`,
+      "Content-Type: application/json; charset=UTF-8",
+      "",
+      part.body === undefined ? "" : JSON.stringify(part.body),
+    ].join(nl))
+    const body = `${chunks.join(nl)}${nl}--${boundary}--${nl}`
+    const headerBoundary = options.quoteBoundary ? `"${boundary}"` : boundary
+    return new Response(body, { headers: { "content-type": `multipart/mixed; boundary=${headerBoundary}` }, status: 200 })
+  }
+
+  function rawApiMessage(id: string, subject: string, text: string) {
+    return {
+      id,
+      internalDate: "1782000000000",
+      labelIds: ["INBOX"],
+      payload: {
+        body: { data: Buffer.from(text, "utf8").toString("base64url") },
+        headers: [{ name: "Subject", value: subject }, { name: "From", value: "ada@example.com" }],
+        mimeType: "text/plain",
+      },
+      snippet: subject,
+      threadId: `thread-${id}`,
+    }
+  }
+
+  it("batches 50 getGmailMessages calls into 3 multipart POST chunks of 20 and preserves order", async () => {
+    let batchCalls = 0
+    let singleCalls = 0
+    const fetchImpl: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.href === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "tok", expires_in: 3600 })
+      if (url.pathname === "/batch/gmail/v1" && init?.method === "POST") {
+        batchCalls += 1
+        const reqParts = parseRequestParts(String(init.body ?? ""), new Headers(init.headers).get("content-type") ?? "")
+        return buildBatchResponse(reqParts.map(part => {
+          const id = decodeURIComponent(new URL(part.path, "https://gmail.googleapis.com").pathname.replace("/gmail/v1/users/me/messages/", ""))
+          return { body: rawApiMessage(id, `Subject ${id}`, `Body ${id}`), contentId: `<response-${part.contentId}>`, status: 200 }
+        }))
+      }
+      singleCalls += 1
+      return Response.json({ error: { message: "Unexpected single call" } }, { status: 500 })
+    }
+    const client = createGmailOAuthClient({ clientId: "c", clientSecret: "s", refreshToken: "r" }, fetchImpl)
+    const ids = Array.from({ length: 50 }, (_, i) => `m${i + 1}`)
+    const messages = await getGmailMessages(client, ids, 1000)
+    expect(batchCalls).toBe(3)
+    expect(singleCalls).toBe(0)
+    expect(messages.map(message => message.id)).toEqual(ids)
+    expect(messages[49]?.subject).toBe("Subject m50")
+  })
+
+  it("batches 14 colored label detail lookups in planLabels into 1 multipart POST", async () => {
+    const labelNames = Array.from({ length: 14 }, (_, i) => `Label_${i + 1}`)
+    const declared = Object.fromEntries(labelNames.map(name => [name, { color: { backgroundColor: "#000000", textColor: "#ffffff" } }]))
+    let batchCalls = 0
+    let singleDetailCalls = 0
+    const fetchImpl: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.href === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "tok", expires_in: 3600 })
+      if (url.pathname === "/gmail/v1/users/me/labels") {
+        return Response.json({ labels: labelNames.map((name, i) => ({ id: `L_${i + 1}`, labelListVisibility: "labelShow", messageListVisibility: "show", name, type: "user" })) })
+      }
+      if (url.pathname === "/batch/gmail/v1" && init?.method === "POST") {
+        batchCalls += 1
+        const reqParts = parseRequestParts(String(init.body ?? ""), new Headers(init.headers).get("content-type") ?? "")
+        return buildBatchResponse(reqParts.map(part => {
+          const id = decodeURIComponent(new URL(part.path, "https://gmail.googleapis.com").pathname.replace("/gmail/v1/users/me/labels/", ""))
+          const idx = Number(id.slice(2)) - 1
+          return {
+            body: { color: { backgroundColor: "#000000", textColor: "#ffffff" }, id, labelListVisibility: "labelShow", messageListVisibility: "show", name: labelNames[idx]!, type: "user" },
+            contentId: `<response-${part.contentId}>`,
+            status: 200,
+          }
+        }))
+      }
+      if (url.pathname.startsWith("/gmail/v1/users/me/labels/")) singleDetailCalls += 1
+      return Response.json({}, { status: 404 })
+    }
+    const provider = createGmailChannelSyncProvider({
+      client: () => createGmailOAuthClient({ clientId: "c", clientSecret: "s", refreshToken: "r" }, fetchImpl),
+      labels: declared,
+      resourceKey: "gmail:batch@example.com",
+    })
+    const plan = await provider.plan({ fetch: globalThis.fetch, force: false })
+    expect(plan.action).toBe("none")
+    expect(batchCalls).toBe(1)
+    expect(singleDetailCalls).toBe(0)
+    expect(Object.keys(plan.current.labels as Record<string, unknown>)).toEqual(labelNames)
+  })
+
+  it.each(["\r\n", "\n"] as const)("parses %j multipart batch responses with quoted boundary, out-of-order Content-IDs, UTF-8 multibyte text, and per-part 404", async (lineEnding) => {
+    const fetchImpl: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.href === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "tok", expires_in: 3600 })
+      if (url.pathname === "/batch/gmail/v1") {
+        const reqParts = parseRequestParts(String(init?.body ?? ""), new Headers(init?.headers).get("content-type") ?? "")
+        expect(reqParts).toHaveLength(3)
+        return buildBatchResponse([
+          { body: rawApiMessage("m3", "日本語 🚀", "こんにちは 世界 — résumé"), contentId: "<response-item-2>", status: 200 },
+          { body: { error: { code: 404, message: "Not Found" } }, contentId: "<response-item-1>", status: 404 },
+          { body: rawApiMessage("m1", "Café €10", "Crème brûlée €10"), contentId: "<response-item-0>", status: 200 },
+        ], { lineEnding, quoteBoundary: true })
+      }
+      throw new Error(`Unexpected ${url}`)
+    }
+    const client = createGmailOAuthClient({ clientId: "c", clientSecret: "s", refreshToken: "r" }, fetchImpl)
+    const messages = await getGmailMessages(client, ["m1", "m2", "m3"], 1000)
+    expect(messages.map(message => [message.id, message.subject, message.body])).toEqual([
+      ["m1", "Café €10", "Crème brûlée €10"],
+      ["m3", "日本語 🚀", "こんにちは 世界 — résumé"],
+    ])
+  })
+
+  it.each([429, 500])("throws CHANNEL_GMAIL_REQUEST_FAILED with status %i on a failing batch part", async (status) => {
+    const fetchImpl: typeof globalThis.fetch = async (input) => {
+      const url = new URL(String(input))
+      if (url.href === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "tok", expires_in: 3600 })
+      return buildBatchResponse([
+        { body: rawApiMessage("m1", "Ok", "Body"), contentId: "<response-item-0>", status: 200 },
+        { body: { error: { code: status, message: status === 429 ? "Rate Limit Exceeded" : "Backend Error" } }, contentId: "<response-item-1>", status },
+      ])
+    }
+    const client = createGmailOAuthClient({ clientId: "c", clientSecret: "s", refreshToken: "r" }, fetchImpl)
+    await expect(getGmailMessages(client, ["m1", "m2"], 1000)).rejects.toMatchObject({
+      code: "CHANNEL_GMAIL_REQUEST_FAILED",
+      status,
+    })
+  })
+
+  it("rethrows outer 429 from the batch endpoint without fanning out to individual GETs", async () => {
+    let singleCalls = 0
+    const fetchImpl: typeof globalThis.fetch = async (input) => {
+      const url = new URL(String(input))
+      if (url.href === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "tok", expires_in: 3600 })
+      if (url.pathname === "/batch/gmail/v1") {
+        return Response.json({ error: { code: 429, message: "Too Many Requests" } }, { status: 429 })
+      }
+      singleCalls += 1
+      return Response.json(rawApiMessage("m1", "Ok", "Body"))
+    }
+    const client = createGmailOAuthClient({ clientId: "c", clientSecret: "s", refreshToken: "r" }, fetchImpl)
+    await expect(getGmailMessages(client, ["m1", "m2"], 1000)).rejects.toMatchObject({
+      code: "CHANNEL_GMAIL_REQUEST_FAILED",
+      status: 429,
+    })
+    expect(singleCalls).toBe(0)
+  })
+
+  it.each(["CONNECTIONS_DENIED", "CONNECTIONS_APPROVAL_REQUIRED", "HTTP_403"] as const)(
+    "falls back seamlessly to individual GETs when a Connection rejects batch POST (%s)",
+    async (mode) => {
+      let batchAttempts = 0
+      const gets: string[] = []
+      const client = createGmailConnectionClient({
+        async fetch(input, init) {
+          const url = new URL(input)
+          if (url.pathname === "/batch/gmail/v1" && init.method === "POST") {
+            batchAttempts += 1
+            if (mode === "HTTP_403") return Response.json({ error: { code: 403, message: "Forbidden" } }, { status: 403 })
+            throw Object.assign(new Error("Write denied"), { code: mode })
+          }
+          const id = decodeURIComponent(url.pathname.replace("/gmail/v1/users/me/messages/", ""))
+          gets.push(id)
+          return Response.json(rawApiMessage(id, `Fallback ${id}`, `Body ${id}`))
+        },
+      }, "google")
+      const messages = await getGmailMessages(client, ["m1", "m2", "m3"], 1000)
+      expect(batchAttempts).toBe(1)
+      expect(gets).toEqual(["m1", "m2", "m3"])
+      expect(messages.map(message => message.id)).toEqual(["m1", "m2", "m3"])
+    },
+  )
+
+  it("refreshes the OAuth token once when the batch endpoint answers 401", async () => {
+    let tokenCount = 0
+    let batchAttempts = 0
+    const fetchImpl: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.href === "https://oauth2.googleapis.com/token") {
+        tokenCount += 1
+        return Response.json({ access_token: `tok-${tokenCount}`, expires_in: 3600 })
+      }
+      batchAttempts += 1
+      if (batchAttempts === 1) return Response.json({ error: { code: 401, message: "Expired" } }, { status: 401 })
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer tok-2")
+      return buildBatchResponse([
+        { body: rawApiMessage("m1", "One", "Body 1"), contentId: "<response-item-0>", status: 200 },
+        { body: rawApiMessage("m2", "Two", "Body 2"), contentId: "<response-item-1>", status: 200 },
+      ])
+    }
+    const client = createGmailOAuthClient({ clientId: "c-401", clientSecret: "s", refreshToken: "r" }, fetchImpl)
+    const messages = await getGmailMessages(client, ["m1", "m2"], 1000)
+    expect(tokenCount).toBe(2)
+    expect(batchAttempts).toBe(2)
+    expect(messages.map(message => message.id)).toEqual(["m1", "m2"])
   })
 })

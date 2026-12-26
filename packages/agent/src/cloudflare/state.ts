@@ -42,23 +42,40 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
     return this.acquireLockWith(threadId, ttlMs, [], []).lock
   }
 
-  /** Takes the lock and, only when it gets it, applies `mutations` and reads `keys`, in one request and one transaction. */
-  acquireLockWith(threadId: string, ttlMs: number, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]): { lock: Lock | null, values: Array<string | null> } {
+  /**
+   * Takes the lock and, only when it gets it, applies `mutations` and reads `keys`, in one request and one transaction.
+   * When the lock is already held and `onContentionMutations` is provided, applies those mutations in the same transaction.
+   */
+  acquireLockWith(
+    threadId: string,
+    ttlMs: number,
+    mutations: readonly AgentStateCacheMutation[],
+    keys: readonly string[],
+    onContentionMutations?: readonly AgentStateCacheMutation[],
+  ): { contentionApplied?: boolean, lock: Lock | null, values: Array<string | null> } {
     const result = this.ctx.storage.transactionSync(() => {
       const now = Date.now()
       this.sql.exec("DELETE FROM locks WHERE thread_id = ? AND expires_at <= ?", threadId, now)
       const existing = this.sql.exec("SELECT 1 FROM locks WHERE thread_id = ? LIMIT 1", threadId).toArray()
-      if (existing.length > 0) return { earliestExpiresAt: null, lock: null, values: [] }
+      if (existing.length > 0) {
+        const contentionApplied = Boolean(onContentionMutations?.length)
+        const earliestExpiresAt = contentionApplied ? this.applyCacheMutations(onContentionMutations!) : null
+        return { contentionApplied, earliestExpiresAt, lock: null, values: [] }
+      }
 
       const token = crypto.randomUUID()
       const expiresAt = now + ttlMs
       this.sql.exec("INSERT INTO locks (thread_id, token, expires_at) VALUES (?, ?, ?)", threadId, token, expiresAt)
       const mutationExpiry = this.applyCacheMutations(mutations)
       const earliestExpiresAt = mutationExpiry !== null && mutationExpiry < expiresAt ? mutationExpiry : expiresAt
-      return { earliestExpiresAt, lock: { expiresAt, threadId, token }, values: keys.map(key => this.cacheGet(key)) }
+      return { contentionApplied: false, earliestExpiresAt, lock: { expiresAt, threadId, token }, values: keys.map(key => this.cacheGet(key)) }
     })
-    if (result.lock && result.earliestExpiresAt !== null) this.scheduleCleanupIfNeeded(result.earliestExpiresAt)
-    return { lock: result.lock, values: result.values }
+    if (result.earliestExpiresAt !== null) this.scheduleCleanupIfNeeded(result.earliestExpiresAt)
+    return {
+      ...(result.contentionApplied ? { contentionApplied: true } : {}),
+      lock: result.lock,
+      values: result.values,
+    }
   }
 
   alarm(): Promise<void> {
