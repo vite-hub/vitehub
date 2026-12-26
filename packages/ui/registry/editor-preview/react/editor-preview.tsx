@@ -76,14 +76,14 @@ export function EditorPreview({
   const [editor, setEditor] = useState<Editor>();
   const [edit, setEdit] = useState<EditorPreviewEdit>();
   const [revealAt, setReveal] = useState<EditorPreviewPlace>();
-  const editorPane = useRef<HTMLDivElement>(null);
-  const previewPane = useRef<HTMLElement>(null);
-  const latest = useRef({ editor, hoveredPath, activePath, setHoveredPath, setActivePath });
-  latest.current = { editor, hoveredPath, activePath, setHoveredPath, setActivePath };
+  const [editorPane, setEditorPane] = useState<HTMLDivElement | null>(null);
+  const [previewPane, setPreviewPane] = useState<HTMLElement | null>(null);
+  const latest = useRef({ editor, editorPane, previewPane, hoveredPath, activePath, setHoveredPath, setActivePath });
+  latest.current = { editor, editorPane, previewPane, hoveredPath, activePath, setHoveredPath, setActivePath };
   const [preview] = useState(() => createEditorPreview({
     editor: () => latest.current.editor,
-    editorPane: () => editorPane.current,
-    previewPane: () => previewPane.current,
+    editorPane: () => latest.current.editorPane,
+    previewPane: () => latest.current.previewPane,
     hoveredPath: () => latest.current.hoveredPath,
     activePath: () => latest.current.activePath,
     setHoveredPath: (path) => {
@@ -99,7 +99,7 @@ export function EditorPreview({
   }));
   const { revealInPreview, focusInEditor } = preview;
 
-  useEffect(() => preview.connect(), [preview]);
+  useEffect(() => (editorPane && previewPane ? preview.connect() : undefined), [preview, editorPane, previewPane]);
   useEffect(() => (editor ? preview.connectEditor(editor) : undefined), [preview, editor]);
   useEffect(() => preview.hoveredChanged(), [preview, editor, hoveredPath]);
   useEffect(() => preview.activeChanged(), [preview, activePath]);
@@ -111,7 +111,7 @@ export function EditorPreview({
       <Frame windowUrl={windowUrl}>
         <div data-slot="editor-preview-panes">
           <section aria-label={editorLabel} data-slot="editor-preview-editor">
-            <div ref={editorPane} data-slot="editor-preview-editor-scroll">
+            <div ref={setEditorPane} data-slot="editor-preview-editor-scroll">
               {editorSlot === undefined
                 ? (
                     <MarkdownEditor value={value} onValueChange={setValue} accept={accept} components={components} extensions={extensions} field={field} upload={upload} onError={onError}>
@@ -129,7 +129,7 @@ export function EditorPreview({
             </div>
             {status === undefined ? null : <div data-slot="editor-preview-status">{status}</div>}
           </section>
-          <section ref={previewPane} aria-label={previewLabel} data-slot="editor-preview-preview">
+          <section ref={setPreviewPane} aria-label={previewLabel} data-slot="editor-preview-preview">
             {previewSlot === undefined
               ? (
                   <BrowserFrame rulers={rulers} viewport={viewport} defaultRulers={defaultRulers} defaultViewport={defaultViewport} url={url} onRulersChange={onRulersChange} onViewportChange={onViewportChange}>

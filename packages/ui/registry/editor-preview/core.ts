@@ -137,7 +137,6 @@ export interface EditorPreviewCore {
   focusInEditor: (path: string) => void;
 }
 
-
 export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore {
   let origin: "editor" | "preview" | undefined;
   let editTarget: HTMLElement | undefined;

@@ -20,13 +20,13 @@ const preview = name => `${part(name)} [data-slot="editor-preview-preview"]`
 const editorPane = name => `${part(name)} [data-slot="editor-preview-editor-scroll"]`
 const away = async (page) => {
   await page.mouse.move(0, 0)
-  for (const name of ["bound", "frame", "custom"]) {
+  for (const name of ["bound", "frame", "custom", "switch"]) {
     await leave(page, preview(name))
     await leave(page, editorPane(name))
   }
 }
 
-export const ready = page => page.waitForFunction(() => document.querySelectorAll(".ProseMirror").length === 3 && document.querySelector('[data-slot="example-frame"] iframe')?.contentDocument?.querySelector("[data-source-hovered]"), undefined, { timeout: 60_000 })
+export const ready = page => page.waitForFunction(() => document.querySelectorAll(".ProseMirror").length === 4 && document.querySelector('[data-slot="example-frame"] iframe')?.contentDocument?.querySelector("[data-source-hovered]"), undefined, { timeout: 60_000 })
 
 export default quiet([
   {
@@ -133,6 +133,26 @@ export default quiet([
       await until(page, () => document.querySelector('[data-slot="example-custom"] [data-source-path="1"]')?.textContent === "Beta!")
       assert.equal(await page.textContent(`${part("custom")} output`), JSON.stringify("Alpha\n\nBeta!\n"))
       await away(page)
+    },
+  },
+  {
+    name: "switching windowUrl keeps the panes linked both ways",
+    run: async (page) => {
+      for (const windowed of [true, false]) {
+        await page.click(`${part("switch")} [data-slot="example-switch-window"]`)
+        await until(page, windowed => document.querySelector('[data-slot="example-switch"] [data-slot="editor-preview"]')?.hasAttribute("data-window") === windowed, windowed)
+        await until(page, () => document.querySelectorAll('[data-slot="example-switch"] .ProseMirror > *').length === 2)
+        await over(page, shown("switch", 1))
+        await has(page, block("switch", 1), "data-source-hovered")
+        await away(page)
+        await over(page, block("switch", 0))
+        await has(page, shown("switch", 0), "data-source-hovered")
+        await away(page)
+        await caret(page, "switch", windowed ? 1 : 0)
+        await until(page, path => document.querySelector('[data-slot="example-switch"] output').textContent === path, windowed ? "1" : "0")
+        await has(page, shown("switch", windowed ? 1 : 0), "data-source-active")
+        await away(page)
+      }
     },
   },
 ])

@@ -12,6 +12,8 @@ const viewport = ref<BrowserFrameViewport>("desktop");
 const rulers = ref(false);
 const frameLast = ref("1");
 const custom = ref("Alpha\n\nBeta\n");
+const windowed = ref(false);
+const switched = ref<string>();
 const bound = useTemplateRef<{ revealInPreview: (path: string) => void; focusInEditor: (path: string) => void }>("bound");
 const blocks = (value: string) => value.split(/\n{2,}/).map(block => block.trim()).filter(Boolean).map((block) => {
   const level = block.match(/^#+/)?.[0].length ?? 0;
@@ -59,6 +61,15 @@ const Link = defineComponent({
         </EditorPreview>
       </div>
       <output data-slot="example-custom-value">{{ JSON.stringify(custom) }}</output>
+    </div>
+    <div data-slot="example-switch">
+      <div style="display: grid; height: 24rem">
+        <EditorPreview :default-value="'Left\n\nRight\n'" :window-url="windowed ? 'notes.example.com/switch' : undefined" @update:active-path="switched = $event">
+          <template #default="{ value }"><div><p v-for="(block, index) in blocks(value)" :key="index" :data-source-path="index">{{ block.text }}</p></div></template>
+        </EditorPreview>
+      </div>
+      <output data-slot="example-switch-active">{{ switched ?? "" }}</output>
+      <button data-slot="example-switch-window" type="button" @click="windowed = !windowed">Window</button>
     </div>
   </div>
 </template>

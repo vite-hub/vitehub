@@ -101,7 +101,9 @@
     preview.focusInEditor(path);
   }
 
-  $effect(() => untrack(() => preview.connect()));
+  $effect(() => {
+    if (editorPane && previewPane) return untrack(() => preview.connect());
+  });
   $effect(() => {
     const current = editor;
     return current ? untrack(() => preview.connectEditor(current)) : undefined;

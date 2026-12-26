@@ -3,7 +3,7 @@ import "../core/vitehub.css";
 import "./editor-preview.css";
 import { PencilLine, ScanEye } from "@lucide/vue";
 import type { Editor } from "@tiptap/vue-3";
-import { computed, defineComponent, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch, watchEffect, type PropType } from "vue";
+import { computed, defineComponent, ref, shallowRef, useTemplateRef, watch, watchEffect, type PropType } from "vue";
 import { BrowserFrame, type BrowserFrameViewport } from "../browser-frame/index.ts";
 import { MarkdownEditor } from "../markdown-editor/index.ts";
 import { createEditorPreview, type EditorPreviewEdit, type EditorPreviewPlace } from "./core.ts";
@@ -71,9 +71,9 @@ watch(editor, (current, _, onCleanup) => {
 }, { immediate: true });
 watch([editor, hoveredPath], preview.hoveredChanged, { flush: "post" });
 watch(activePath, preview.activeChanged, { flush: "post" });
-let disconnect: (() => void) | undefined;
-onMounted(() => (disconnect = preview.connect()));
-onBeforeUnmount(() => disconnect?.());
+watch([editorPane, previewPane], ([editorElement, previewElement], _, onCleanup) => {
+  if (editorElement && previewElement) onCleanup(preview.connect());
+}, { flush: "post" });
 defineExpose<EditorPreviewExposed>({ revealInPreview, focusInEditor });
 </script>
 

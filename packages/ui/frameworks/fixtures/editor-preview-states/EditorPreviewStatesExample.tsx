@@ -24,6 +24,8 @@ export function EditorPreviewStatesExample() {
   const [rulers, setRulers] = useState(false);
   const [frameLast, setFrameLast] = useState("1");
   const [custom, setCustom] = useState("Alpha\n\nBeta\n");
+  const [windowed, setWindowed] = useState(false);
+  const [switched, setSwitched] = useState<string>();
   const bound = useRef<EditorPreviewExposed>(null);
   const shown = blocks(markdown);
   return (
@@ -56,6 +58,15 @@ export function EditorPreviewStatesExample() {
           />
         </div>
         <output data-slot="example-custom-value">{JSON.stringify(custom)}</output>
+      </div>
+      <div data-slot="example-switch">
+        <div style={{ display: "grid", height: "24rem" }}>
+          <EditorPreview defaultValue={"Left\n\nRight\n"} windowUrl={windowed ? "notes.example.com/switch" : undefined} onActivePathChange={setSwitched}>
+            {({ value }) => <div>{blocks(value).map((block, index) => <p key={index} data-source-path={index}>{block.text}</p>)}</div>}
+          </EditorPreview>
+        </div>
+        <output data-slot="example-switch-active">{switched ?? ""}</output>
+        <button data-slot="example-switch-window" type="button" onClick={() => setWindowed(!windowed)}>Window</button>
       </div>
     </div>
   );

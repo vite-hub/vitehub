@@ -17,6 +17,8 @@
   let rulers = $state(false);
   let frameLast = $state("1");
   let custom = $state("Alpha\n\nBeta\n");
+  let windowed = $state(false);
+  let switched = $state<string>();
   let bound = $state<EditorPreview>();
   const shown = $derived(blocks(markdown));
 </script>
@@ -59,5 +61,16 @@
       </EditorPreview>
     </div>
     <output data-slot="example-custom-value">{JSON.stringify(custom)}</output>
+  </div>
+  <div data-slot="example-switch">
+    <div style="display: grid; height: 24rem">
+      <EditorPreview defaultValue={"Left\n\nRight\n"} windowUrl={windowed ? "notes.example.com/switch" : undefined} onActivePathChange={path => (switched = path)}>
+        {#snippet children({ value })}
+          <div>{#each blocks(value) as block, index (index)}<p data-source-path={index}>{block.text}</p>{/each}</div>
+        {/snippet}
+      </EditorPreview>
+    </div>
+    <output data-slot="example-switch-active">{switched ?? ""}</output>
+    <button data-slot="example-switch-window" type="button" onclick={() => (windowed = !windowed)}>Window</button>
   </div>
 </div>
