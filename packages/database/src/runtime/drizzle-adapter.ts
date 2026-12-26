@@ -188,10 +188,7 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
     if (d1HttpResolver) return Promise.resolve(d1HttpResolver)
     return d1HttpLoading ??= import("./d1-http.ts").then(({ createCloudflareD1HttpResolver }) => {
       d1HttpResolver = createCloudflareD1HttpResolver<TSchema, TRelations>(config, relations)
-      if (deferred) {
-        Object.defineProperty(d1HttpResolver(deferred.snapshot), schemaDatabaseKey, { value: deferred.database })
-        deferred = undefined
-      }
+      deferred = undefined
       return d1HttpResolver
     }).catch((error: unknown) => {
       d1HttpLoading = undefined
@@ -204,7 +201,13 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
     const snapshot = resolveCloudflareD1HttpConnection(config)
     const { target, token, url } = snapshot
     if (deferred?.snapshot.url === url && deferred.snapshot.token === token) return deferred.database
-    const database = createDeferredD1HttpDatabase<TSchema, TRelations>(config, relations, target, () => loadD1HttpResolver().then(resolve => resolve(snapshot)))
+    const identity = {}
+    const database = createDeferredD1HttpDatabase<TSchema, TRelations>(config, relations, target, () => loadD1HttpResolver().then((resolve) => {
+      const loaded = resolve(snapshot)
+      if (!Reflect.has(loaded, schemaDatabaseKey)) Object.defineProperty(loaded, schemaDatabaseKey, { value: identity })
+      return loaded
+    }))
+    Object.defineProperty(database, schemaDatabaseKey, { value: identity })
     deferred = { database, snapshot }
     return database
   }
