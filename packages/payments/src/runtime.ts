@@ -45,6 +45,7 @@ export interface PaymentsRuntimeOptions {
 
 export interface PaymentsRuntime {
   checkout: (input: CheckoutInput) => Promise<Result<Checkout>>
+  sync: (order: string) => Promise<Result<Payment>>
   get: (order: string) => Promise<Result<Payment>>
   list: (options?: { status?: PaymentStatus, limit?: number }) => Promise<Payment[]>
   /** Runs `onPaid` now for a paid order that no claim holds. A fulfilled order returns unchanged. An open, failed, held, or refunded order is an error: a refunded order never runs `onPaid` again. */
@@ -148,7 +149,10 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
 
   /** The clock can be wrong and an event can be late, so only the provider can say that a session expired. No provider knows a local session. */
   async function sessionState(session: string): Promise<PaymentSessionState> {
-    return session.startsWith("cs_local_") ? "expired" : await callProvider(() => provider.readSession(session))
+    if (session.startsWith("cs_local_")) return "expired"
+    const state = await callProvider(() => provider.readSession(session))
+    if (typeof state === "object" && (state.session !== session || state.kind !== "paid")) throw paymentsErrors.PAYMENTS_PROVIDER_FAILED({ provider: provider.id })
+    return state
   }
 
   async function checkout(input: CheckoutInput): Promise<Result<Checkout>> {
@@ -175,7 +179,6 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
           if (row.sessionExpiresAt !== null && row.sessionExpiresAt <= now() && row.session !== stillOpen) {
             const state = await sessionState(row.session)
             if (typeof state === "object") {
-              if (state.session !== row.session || state.kind !== "paid") return fail(paymentsErrors.PAYMENTS_PROVIDER_FAILED({ provider: provider.id }))
               await complete(state)
               continue
             }
@@ -230,7 +233,8 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
   function mismatch(event: PaidEvent, row: PaymentRecord): string | undefined {
     const currency = event.currency?.toLowerCase()
     if (currency !== row.currency) return `in ${currency ?? "an unknown currency"}, not ${row.currency}`
-    if (event.amount !== row.amount && !provider.allowAmountDifference) return `of ${event.amount ?? "an unknown amount"}, not ${row.amount}`
+    const price = event.subtotal ?? event.amount
+    if (price !== row.amount && !provider.allowAmountDifference) return `of ${price ?? "an unknown amount"}, not ${row.amount}`
     return undefined
   }
 
@@ -254,6 +258,10 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
       return json(200, { received: true, held: "amount mismatch" })
     }
     const token = crypto.randomUUID()
+    if (event.refundedAmount || event.fullyRefunded) {
+      const recorded = await store.refund({ session: event.session, refundedAmount: event.refundedAmount ?? 0, full: event.fullyRefunded }, now())
+      if (!recorded && event.fullyRefunded) return json(200, { received: true, ignored: "refunded session" })
+    }
     const paid = { paidAmount: event.amount ?? row.amount, email: event.email, paymentIntent: event.paymentIntent }
     const claimed = await store.claim(event.session, paid, token, now(), claimMs)
     if (!claimed) {
@@ -270,6 +278,13 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
 
   async function apply(event: PaymentEvent): Promise<Response> {
     if (event.kind === "ignored") return json(200, { received: true, ignored: event.type })
+    if (event.kind === "sync") {
+      const row = await store.bySession(event.session)
+      if (!row) return json(200, { received: true, ignored: "unknown session" })
+      const state = await sessionState(event.session)
+      if (typeof state !== "object") return json(409, { error: "payment is not confirmed yet" })
+      return await complete(state)
+    }
     if (event.kind === "paid") return await complete(event)
     if (event.kind === "processing") {
       await store.processing(event.session, now())
@@ -324,6 +339,22 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
 
   const runtime: PaymentsRuntime = {
     checkout,
+    async sync(order) {
+      try {
+        const row = await store.get(order)
+        if (!row) return fail(paymentsErrors.PAYMENTS_NOT_FOUND({ order }))
+        if (row.provider !== provider.id) return fail(paymentsErrors.PAYMENTS_PROVIDER_CHANGED({ order, from: row.provider, to: provider.id }))
+        if (!row.session || row.session.startsWith("cs_local_")) return ok(publicPayment(row))
+        const state = await sessionState(row.session)
+        if (typeof state === "object") await complete(state)
+        else if (state === "complete") await store.processing(row.session, now())
+        else if (state === "expired") await store.fail(row.session, now())
+        return await runtime.get(order)
+      }
+      catch (error) {
+        return failed(error)
+      }
+    },
     async get(order) {
       try {
         const row = await store.get(order)

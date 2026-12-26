@@ -3,7 +3,7 @@ title: Payments
 layout: landing
 landingTemplate: v2
 navigation.title: Overview
-description: Take one-time payments with Stripe Checkout or your own payment provider, keep each order in your Database, and run your paid hook until it succeeds.
+description: Take one-time payments with Stripe Checkout, Polar, or your own payment provider, keep each order in your Database, and run your paid hook until it succeeds.
 navigation.order: 1
 icon: i-lucide-credit-card
 ---
@@ -16,7 +16,7 @@ icon: i-lucide-credit-card
 
 | You need | Use |
 | --- | --- |
-| Stripe Checkout | Payments |
+| Stripe Checkout or [Polar](/docs/payments/configure#polar) | Payments |
 | Bank QR payments | Payments with [your own provider](/docs/payments/configure#your-own-provider) |
 | A paid hook with retries | Payments |
 | Subscriptions and their billing portal | [`stripe()` from `@better-auth/stripe`](/docs/auth/configure#add-fields-and-plugin-tables) in Auth |
@@ -51,7 +51,7 @@ See [Limits and errors](/docs/payments/limits-and-errors).
 - [Read the server API](/docs/payments/server-api)
 
 ::agent-only
-Use Payments for one-time Stripe Checkout payments. Install it with `vitehub add payments`. It writes `server/payments.ts` with `definePayments({ provider: stripe(), onPaid })` and turns the Database on. Run `vitehub database generate` for the `vitehub_payments` and `vitehub_payment_sessions` tables. For another payment service, pass an object of the type `PaymentProvider` as `provider`: `{ id, createSession, readSession, webhook }`.
+Use Payments for one-time purchases with Stripe Checkout or Polar. Install it with `vitehub add payments`. It writes `server/payments.ts` with `definePayments({ provider: stripe(), onPaid })` and turns the Database on. Run `vitehub database generate` for the `vitehub_payments` and `vitehub_payment_sessions` tables. For Polar, set `provider: polar()`. For another payment service, pass an object of the type `PaymentProvider` as `provider`: `{ id, createSession, readSession, webhook }`.
 
 Call `payments.checkout({ order, amount, currency, name, successUrl, cancelUrl, user })` from `vite-hub/payments` in server code. It returns `[error, { url, qr, session, expiresAt }]`. With `stripe()`, `qr` is `null`: send the buyer to `url`. With a QR provider, `url` is `null`: draw a QR code from the text in `qr`. `order` is 1 to 200 characters, unique per purchase. `amount` is in the smallest currency unit, such as cents. Pass `user` for a signed-in Auth user so deleting their account clears `user`, `email`, and `lastError` from their orders. The same `order` gives the same session until it expires.
 
