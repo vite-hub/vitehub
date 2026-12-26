@@ -15,6 +15,7 @@ Each provider lists the API origins that may get its credential. For any other o
 | `google()` | `vite-hub/connections/google` | Root URL origins of its API catalogs, such as `https://gmail.googleapis.com`. |
 | `apiKey()` | `vite-hub/connections` | Its `origins` and the root URL origins of its `apis`. |
 | [`aws()`](/docs/connections/aws-google-cloud) | `vite-hub/connections/aws` | Its `origins` and the root URL origins of its `apis`. |
+| [`azure()`](/docs/connections/azure) | `vite-hub/connections/azure` | Its `origins` and the root URL origins of its `apis`. |
 | [`googleCloud()`](/docs/connections/aws-google-cloud) | `vite-hub/connections/google-cloud` | Its `origins` and the root URL origins of its `apis`. |
 
 An origin is `https://host` or `https://host:port`. Origins must match exactly, so list each host. `http` works only for loopback hosts such as `localhost` and `127.0.0.1`.
@@ -365,4 +366,4 @@ export default defineConfig({
 :::
 ::
 
-`maxAge` is a Duration and `maxRecords` is a positive integer; a missing one uses its default. A number `maxAge` fails with `RUNTIME_DURATION_INVALID`. ViteHub prunes after each event, so limits hold across processes. A failed prune logs a warning and does not fail the request. It deletes only Connections activity, not other Env activity.
+`maxAge` is a Duration and `maxRecords` is a positive integer; a missing one uses its default. A number `maxAge` fails with `RUNTIME_DURATION_INVALID`. ViteHub prunes after each event, so limits hold across processes. Each event applies `maxAge`. About 1 in `ceil(maxRecords / 100)` events applies `maxRecords`, so between those events the count exceeds it by about 1% on average, sometimes by several percent. A `maxRecords` of 100 or fewer applies on every event. A failed prune logs a warning and does not fail the request. It deletes only Connections activity, not other Env activity.

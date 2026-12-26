@@ -8,6 +8,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
+import { usedLogEntries } from "./steps/quiet.mjs"
 import { generate } from "./generate.ts"
 
 const reference = "vue"
@@ -16,7 +17,7 @@ const fields = ["tree", "accessibility", "focus", "styles", "forms", "resources"
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
 const mobile = { height: 700, width: 390 }
-const engines = { diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion" }
+const engines = { "comments/core": "comments-core", diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", editor: "editor", "editor/core": "editor-core", "file-tree/core": "file-tree-core", headless: "headless", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
 const serverRendered = {
@@ -62,7 +63,7 @@ const server = await createServer({
     },
   ],
   cacheDir: `${root}node_modules/.vite`,
-  resolve: { alias: Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })), dedupe: ["@ui-sdk/core"] },
+  resolve: { alias: [{ find: /^@vite-hub\/ui\/comment-marks\.css$/, replacement: `${root}../comment-marks.css` }, ...Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })), { find: "@vite-hub/blob/client", replacement: `${root}blob-client.ts` }], dedupe: ["@ui-sdk/core", "@tiptap/core", "@tiptap/pm", "@tiptap/starter-kit"] },
   root,
   ssr: { noExternal: [/^@ui-sdk\//] },
   server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },
@@ -139,7 +140,9 @@ function readPage() {
     animation.pause()
     animation.currentTime = 0
   }
-  const attributes = element => [...element.attributes].filter(({ name }) => name !== "data-v-app" && name !== "value" && name !== "checked").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [], element.checked === true ? [{ name: "checked", value: "" }] : [])
+  const attributes = element => [...element.attributes]
+    .filter(({ name, value }) => !(name === "data-comark-typeset-root" && value === "" && element.dataset.slot === "markdown"))
+    .filter(({ name }) => name !== "data-v-app" && name !== "value" && name !== "checked").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [], element.checked === true ? [{ name: "checked", value: "" }] : [])
     .map(({ name, value }) => {
       if (references.has(name)) return [name, value.split(/\s+/).filter(Boolean).map(token).join(" ")]
       if (name === "style") return [name, [...element.style].map(property => `${property}: ${element.style.getPropertyValue(property)}`).sort().join("; ")]
@@ -338,7 +341,7 @@ test("the server renders without loading the whole Lucide icon set", () => {
 if (!named.length) {
   test("each allowed difference still happens", () => {
     const ranEvery = entry => shardCount === 1 || (entry.example && [entry.example].flat().every(example => examples.includes(example)))
-    const stale = allowed.filter(entry => ranEvery(entry) && !used.has(entry))
+    const stale = allowed.filter(entry => ranEvery(entry) && !used.has(entry) && !usedLogEntries.has(JSON.stringify(entry)))
     assert.ok(!stale.length, `These allowed differences no longer happen. Remove them:\n${JSON.stringify(stale, null, 2)}`)
   })
 

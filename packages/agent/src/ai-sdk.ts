@@ -1000,7 +1000,7 @@ function createUsageCapture(executionBudget?: ExecutionBudget) {
 
   const capture = (event: unknown) => {
     const record = typeof event === "object" && event !== null ? event as { totalUsage?: unknown, usage?: unknown } : undefined
-    const usage = record?.usage ?? record?.totalUsage
+    const usage = record?.totalUsage ?? record?.usage
     if (usage === undefined) return undefined
     capturedUsage = usage
     metadataSource = event
@@ -1124,6 +1124,13 @@ function arrayFrom(value: unknown): unknown[] {
   return value === undefined ? [] : [value]
 }
 
+function tracedToolCallback<T>(callback: unknown, trace: ((event: T) => PromiseLike<void> | void) | undefined) {
+  return async (event: T) => {
+    if (typeof callback === "function") await callback(event)
+    await trace?.(event)
+  }
+}
+
 function withViteHubTelemetry(settings: Record<string, unknown>, context: AgentAdapterRunContext, tools: AgentToolSet | undefined): Record<string, unknown> {
   if (!hasAgentTraceLog(context)) return settings
   const existing = (settings.telemetry || settings.experimental_telemetry || {}) as {
@@ -1136,16 +1143,17 @@ function withViteHubTelemetry(settings: Record<string, unknown>, context: AgentA
     ? (globalThis as { AI_SDK_TELEMETRY_INTEGRATIONS?: unknown[] }).AI_SDK_TELEMETRY_INTEGRATIONS!
     : []
   const integrations = existing.integrations === undefined ? globalIntegrations : arrayFrom(existing.integrations)
+  const { onToolExecutionStart, onToolExecutionEnd, ...modelTelemetry } = aiSdkTelemetryIntegration({
+    context: context.context,
+    driverContributions: context.driverContributions,
+    input: context.input,
+    invoker: context.invoker,
+    run: context.runtime.run,
+    runtime: context.runtime,
+  }, agentToolStreamDefaults(tools))
   const telemetry = {
     ...existing,
-    integrations: [...integrations, aiSdkTelemetryIntegration({
-      context: context.context,
-      driverContributions: context.driverContributions,
-      input: context.input,
-      invoker: context.invoker,
-      run: context.runtime.run,
-      runtime: context.runtime,
-    }, agentToolStreamDefaults(tools))],
+    integrations: [...integrations, modelTelemetry],
     isEnabled: existing.isEnabled ?? true,
     recordInputs: existing.recordInputs ?? false,
     recordOutputs: existing.recordOutputs ?? false,
@@ -1153,6 +1161,10 @@ function withViteHubTelemetry(settings: Record<string, unknown>, context: AgentA
 
   return {
     ...settings,
+    ...(telemetry.isEnabled ? {
+      onToolExecutionStart: tracedToolCallback(settings.onToolExecutionStart ?? settings.experimental_onToolCallStart, onToolExecutionStart),
+      onToolExecutionEnd: tracedToolCallback(settings.onToolExecutionEnd ?? settings.experimental_onToolCallFinish, onToolExecutionEnd),
+    } : {}),
     telemetry,
   }
 }

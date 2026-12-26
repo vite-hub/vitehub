@@ -2,9 +2,11 @@ import * as v from 'valibot'
 import { parseEvidence, parsePullRequest, type GitHubReviewThread, type GitHubEvidence, type GitHubDelivery, type GitHubPullRequestRecord } from './types.ts'
 import { createHash } from 'node:crypto'
 import { type Claim, type PullRequestInbox, type Snapshot, type SnapshotPatch } from './store.ts'
-import { NotFoundError, repoRef, type GitHubProvider } from '@vite-hub/forge'
+import { forgeErrorStatus, NotFoundError, repoRef, type GitHubProvider } from '@vite-hub/forge'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
+import { isRuntimeRecord } from '../../internal/runtime-type.ts'
+import { isTransientNetworkError } from '../transient.ts'
 
 /** Reads every page of a GitHub REST list endpoint, or `[resource]` when `projection` is `"."`. */
 export type ReadGitHubSnapshot = (path: string, projection?: string, signal?: AbortSignal) => Promise<unknown[]>
@@ -42,7 +44,7 @@ function commentAuthor(author: { login: string; isBotHint: boolean; typeRaw?: st
 const index = (items: GitHubEvidence[]) => Object.fromEntries(items.map(item => [String(item.id), item]))
 const pageInfo = v.object({ hasNextPage: v.boolean(), endCursor: v.nullish(v.string()) })
 const commentConnection = v.object({ nodes: v.array(v.object({ id: v.string(), databaseId: v.nullish(v.number()), author: v.nullish(v.object({ login: v.string(), __typename: v.optional(v.string()) })) })), pageInfo })
-const envelope = v.object({ data: v.optional(v.unknown()), errors: v.optional(v.array(v.object({ message: v.string() }))) })
+const envelope = v.object({ data: v.optional(v.unknown()), errors: v.optional(v.array(v.object({ message: v.string(), path: v.optional(v.array(v.union([v.string(), v.number()]))) }))) })
 
 function reviewThreadData(raw: unknown): unknown {
   const response = v.parse(envelope, raw)
@@ -182,8 +184,7 @@ async function probeSnapshot(inbox: PullRequestInbox, read: ReadGitHubSnapshot, 
   }
 }
 
-const openPullRequestsQuery = (issues: boolean) => `query BabysitterOpenPullRequests($owner:String!,$name:String!,$after:String) {
-  repository(owner:$owner,name:$name) { pullRequests(states:OPEN,first:50,after:$after) {
+const openPullRequestsPage = (issues: boolean, alias: string, index: number) => `${alias}: repository(owner:$o${index},name:$n${index}) { pullRequests(states:OPEN,first:50,after:$a${index}) {
     nodes { number title isDraft headRefOid headRefName baseRefName baseRefOid mergeable updatedAt url authorAssociation totalCommentsCount
       ${issues ? 'closingIssuesReferences(first:1) { totalCount }' : ''}
       author { login __typename } headRepository { nameWithOwner } labels(first:100) { nodes { name } }
@@ -192,8 +193,13 @@ const openPullRequestsQuery = (issues: boolean) => `query BabysitterOpenPullRequ
         pageInfo { hasNextPage } } } } } }
       latestReviews(first:100) { nodes { id state } pageInfo { hasNextPage } }
       reviewThreads(first:100) { nodes { id isResolved comments { totalCount } } pageInfo { hasNextPage } } }
-    pageInfo { hasNextPage endCursor } } }
+    pageInfo { hasNextPage endCursor } } }`
+const openPullRequestsQuery = (issues: boolean, count: number) => {
+  const indexes = Array.from({ length: count }, (_, index) => index)
+  return `query BabysitterOpenPullRequests(${indexes.map(index => `$o${index}:String!,$n${index}:String!,$a${index}:String`).join(',')}) {
+  ${indexes.map(index => openPullRequestsPage(issues, `r${index}`, index)).join('\n  ')}
 }`
+}
 const nodes = v.object({ nodes: v.array(v.unknown()), pageInfo: v.optional(v.object({ hasNextPage: v.boolean() })) })
 const openPullRequestSchema = v.object({
   number: v.pipe(v.number(), v.integer(), v.minValue(1)), title: v.nullish(v.string()), isDraft: v.boolean(),
@@ -241,8 +247,10 @@ export function openPullRequestChecksSettled(pr: OpenPullRequest): boolean {
   const state = pr.commits.nodes[0]?.commit.statusCheckRollup?.state
   return typeof state === 'string' && !runningRollup.has(state)
 }
+const soloRepositories = new WeakMap<PullRequestInbox, Set<string>>()
 const changeDetectionInFlight = new WeakMap<PullRequestInbox, { signal?: AbortSignal }>()
 const detectConcurrency = 4
+const detectBatchSize = 10
 const probeConcurrency = 3
 
 async function runBounded<T>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<void>, signal?: AbortSignal): Promise<void> {
@@ -269,8 +277,82 @@ async function runBounded<T>(items: readonly T[], concurrency: number, worker: (
   if (hasFailed) throw failed
 }
 
+interface OpenRead { repository: string; owner: string; name: string; open: Map<number, OpenPullRequest>; cursors: Set<string>; after: string | null; failure?: { error: unknown } }
+
+const installationNotFound = (error: unknown) => isRuntimeRecord(error) && forgeErrorStatus(error.cause) === 404
+
+interface DetectCycle { solo: Set<string>; failedAlone: number; stopped?: { error: unknown } }
+const rateLimitMessage = /rate limit/i
+const failedAloneLimit = 3
+
+function recordSoloFailure(cycle: DetectCycle, read: OpenRead, error: unknown) {
+  cycle.solo.delete(read.repository)
+  cycle.solo.add(read.repository)
+  if (++cycle.failedAlone >= failedAloneLimit) cycle.stopped = { error }
+}
+
+async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: string) => ReadGraphql, issues: boolean, cycle: DetectCycle, signal?: AbortSignal): Promise<void> {
+  let pending = reads
+  const readEach = () => runBounded(pending, 1, read => readOpenPullRequests([read], graphql, issues, cycle, signal), signal)
+  while (pending.length) {
+    signal?.throwIfAborted()
+    if (cycle.stopped) {
+      for (const read of pending) read.failure = cycle.stopped
+      return
+    }
+    const variables: Record<string, string | null> = {}
+    pending.forEach((read, index) => Object.assign(variables, { [`o${index}`]: read.owner, [`n${index}`]: read.name, [`a${index}`]: read.after }))
+    let raw: unknown
+    try {
+      raw = await graphql(pending[0]!.repository)(openPullRequestsQuery(issues, pending.length), variables)
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (pending.length > 1 && installationNotFound(error)) {
+        pending[0]!.failure = { error }
+        pending = pending.slice(1)
+        continue
+      }
+      if (pending.length > 1 && isTransientNetworkError(error)) { await readEach(); return }
+      for (const read of pending) read.failure = { error }
+      if (pending.length === 1 && isTransientNetworkError(error)) recordSoloFailure(cycle, pending[0]!, error)
+      return
+    }
+    signal?.throwIfAborted()
+    const response = v.safeParse(envelope, raw)
+    if (!response.success) {
+      for (const read of pending) read.failure = { error: new v.ValiError(response.issues) }
+      return
+    }
+    const errors = response.output.errors ?? []
+    const unscoped = errors.filter(error => typeof error.path?.[0] !== 'string' || !/^r\d+$/.test(error.path[0]))
+    const retryableQueryError = unscoped.length > 0 && !unscoped.some(error => rateLimitMessage.test(error.message))
+    if (pending.length > 1 && retryableQueryError) { await readEach(); return }
+    const data = isRuntimeRecord(response.output.data) ? response.output.data : {}
+    const next: OpenRead[] = []
+    pending.forEach((read, index) => {
+      const own = errors.filter(error => { const root = error.path?.[0]; return root === `r${index}` || typeof root !== 'string' || !/^r\d+$/.test(root) })
+      try {
+        if (own.length) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_QUERY_FAILED({ query: 'open pull request', errors: own.map(error => error.message).join('; ') })
+        const page = v.parse(openPullRequestsSchema, { repository: data[`r${index}`] }).repository.pullRequests
+        for (const pr of page.nodes) read.open.set(pr.number, pr)
+        read.after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor ?? '' : null
+        if (read.after !== null && (!read.after || read.cursors.has(read.after))) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_CURSOR_INVALID({ kind: 'open pull request' })
+        if (read.after) { read.cursors.add(read.after); next.push(read) }
+      } catch (error) {
+        read.failure = { error }
+        if (retryableQueryError) recordSoloFailure(cycle, read, error)
+      }
+    })
+    if (!next.length && pending.length === 1 && !pending[0]!.failure) {
+      cycle.failedAlone = 0
+      cycle.solo.delete(pending[0]!.repository)
+    }
+    pending = next
+  }
+}
+
 /**
- * Reads every open PR of each repository in one GraphQL query per 50 PRs, at most once a minute,
+ * Reads every open PR of each repository, ten repositories of one owner in one GraphQL query per 50 PRs, at most once a minute,
  * and at most once per 1.5 seconds per repository, so many repositories stay within the GraphQL rate limit.
  * Seeds new PRs and marks PRs whose fingerprint changed, or that closed, for a targeted REST probe.
  * This recovers lost webhook deliveries without probing unchanged PRs.
@@ -285,27 +367,36 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
   signal?.throwIfAborted()
   await inbox.setMeta('change-detect-next', now + Math.max(60_000, repositories.length * 1_500), signal)
   signal?.throwIfAborted()
-  const tracked = await inbox.trackedStatuses()
-  await runBounded(repositories.map(r => r.toLowerCase()), detectConcurrency, async repository => {
-    try {
+  const tracked = await inbox.openStatuses()
+  const byOwner = new Map<string, OpenRead[]>()
+  for (const repository of repositories.map(r => r.toLowerCase())) {
     const [owner, name] = repository.split('/')
-    if (!owner || !name) return
+    if (!owner || !name) continue
+    byOwner.set(owner, [...byOwner.get(owner) ?? [], { repository, owner, name, open: new Map(), cursors: new Set(), after: null }])
+  }
+  const solo = soloRepositories.get(inbox) ?? new Set<string>()
+  soloRepositories.set(inbox, solo)
+  const cycle: DetectCycle = { solo, failedAlone: 0 }
+  const individual = new Map<string, OpenRead>()
+  const batches = [...byOwner.values()].flatMap(reads => {
+    const shared: OpenRead[] = []
+    for (const read of reads) {
+      if (solo.has(read.repository)) individual.set(read.repository, read)
+      else shared.push(read)
+    }
+    return Array.from({ length: Math.ceil(shared.length / detectBatchSize) }, (_, index) => shared.slice(index * detectBatchSize, (index + 1) * detectBatchSize))
+  })
+  const retries: OpenRead[][] = []
+  for (const repository of solo) {
+    const read = individual.get(repository)
+    if (read) retries.push([read])
+  }
+  const processBatch = async (batch: OpenRead[]) => {
+    await readOpenPullRequests(batch, graphql, Boolean(inbox.issuePriorityOwner), cycle, signal)
+    for (const { repository, open, failure } of batch) {
+    try {
+    if (failure) throw failure.error
     const statuses = tracked.get(repository)
-    const open = new Map<number, OpenPullRequest>()
-    const cursors = new Set<string>()
-    let after: string | null = null
-    do {
-      signal?.throwIfAborted()
-      const raw = await graphql(repository)(openPullRequestsQuery(Boolean(inbox.issuePriorityOwner)), { owner, name, after })
-      signal?.throwIfAborted()
-      const response = v.parse(envelope, raw)
-      if (response.errors?.length) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_QUERY_FAILED({ query: 'open pull request', errors: response.errors.map(error => error.message).join('; ') })
-      const page = v.parse(openPullRequestsSchema, response.data ?? raw).repository.pullRequests
-      for (const pr of page.nodes) open.set(pr.number, pr)
-      after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor ?? '' : null
-      if (after !== null && (!after || cursors.has(after))) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_CURSOR_INVALID({ kind: 'open pull request' })
-      if (after) cursors.add(after)
-    } while (after)
     if (inbox.issuePriorityOwner) {
       const ranks: Record<number, number> = {}
       for (const pr of open.values()) {
@@ -343,7 +434,10 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
       signal?.throwIfAborted()
       onError?.(repository, error)
     }
-  }, signal)
+    }
+  }
+  await runBounded(batches, detectConcurrency, processBatch, signal)
+  await runBounded(retries, detectConcurrency, processBatch, signal)
 
   } finally {
     if (changeDetectionInFlight.get(inbox) === run) changeDetectionInFlight.delete(inbox)

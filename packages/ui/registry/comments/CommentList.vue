@@ -2,36 +2,29 @@
 import "../core/vitehub.css";
 import "./comments.css";
 import type { CommentThread } from "@vite-hub/comments/client";
+import { commentListEmpty, commentScopes as scopes, selectCommentRow } from "@vite-hub/ui/comments/core";
 import { useCommentsContext } from "@vite-hub/ui/headless";
-import { computed } from "vue";
+import { computed, type VNode } from "vue";
 import { MotionList } from "../motion/index.ts";
 import CommentFilters from "./CommentFilters.vue";
 import CommentRow from "./CommentRow.vue";
 import { rowSlotScope } from "./row.ts";
 import { deliveryAttributes } from "./status.ts";
-import type { CommentListEmits, CommentListProps, CommentListSlots } from "./types.ts";
+import type { CommentListProps } from "./props.ts";
+import type { CommentListEmits, CommentListSlots } from "./types.ts";
 
 defineOptions({ name: "CommentList" });
 const props = defineProps<CommentListProps>();
 const emit = defineEmits<CommentListEmits>();
-defineSlots<CommentListSlots>();
+defineSlots<CommentListSlots<VNode[]>>();
 const comments = useCommentsContext(props.comments);
 
-const scopes = [{ value: "page", label: "This page" }, { value: "site", label: "All pages" }] as const;
 const rows = computed(() => comments.listed.value);
-const empty = computed(() => {
-  if (comments.status.value === "loading" && comments.threads.value.length === 0) return "Loading comments.";
-  if (comments.status.value === "error") return "The comments could not load.";
-  return "No comments here.";
-});
+const empty = computed(() => commentListEmpty({ status: comments.status.value, threads: comments.threads.value.length }));
 
 function select(thread: CommentThread, event: MouseEvent) {
   emit("select", { thread });
-  if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
-  event.preventDefault();
-  const here = thread.subject.kind === comments.subject.value.kind && thread.subject.id === comments.subject.value.id;
-  if (here) comments.open(thread, { scroll: true });
-  else if (comments.close()) (props.navigate ?? ((href: string) => window.location.assign(href)))(comments.link(thread));
+  selectCommentRow({ close: comments.close, link: comments.link, open: comments.open, subject: comments.subject.value }, thread, event, props.navigate);
 }
 </script>
 

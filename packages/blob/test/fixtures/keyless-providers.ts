@@ -203,7 +203,7 @@ export function fakeGcs(bucket: string, options: { accessToken?: () => string | 
   return { handle, requests, table }
 }
 
-/** AWS STS and Google STS and IAM, which hand out numbered credentials for `oidc-token`. */
+/** AWS STS, Google STS and IAM, and Microsoft Entra, which hand out numbered credentials for `oidc-token`. */
 export function fakeIdentityProviders(options: { lifetimeSeconds?: number } = {}) {
   const lifetime = options.lifetimeSeconds ?? 3600
   const exchanges: string[] = []
@@ -234,7 +234,14 @@ export function fakeIdentityProviders(options: { lifetimeSeconds?: number } = {}
     return Response.json({ accessToken: latest.googleAccessToken, expireTime: new Date(Date.now() + lifetime * 1000).toISOString() })
   }
 
-  return { aws, exchanges, google, latest }
+  const entra: Handler = async (request) => {
+    const form = new URLSearchParams(await request.text())
+    if (form.get("client_assertion") !== "oidc-token") return Response.json({ error_description: LEAKED_BODY }, { status: 401 })
+    exchanges.push(`entra:${form.get("client_id")}:${form.get("scope")}`)
+    return Response.json({ access_token: `entra-${++issued}`, expires_in: lifetime })
+  }
+
+  return { aws, entra, exchanges, google, latest }
 }
 
 /** A `fetch` that sends each request to the handler of its host. */

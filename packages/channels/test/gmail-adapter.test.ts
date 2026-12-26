@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createGmailOAuthClient, gmail, gmailLabelPalette } from "../src/adapters.ts"
-import { getGmailChannelConfig, installChannelServerEnv, listGmailHistory, readGmailSettings } from "../src/server/internal.ts"
+import { getGmailChannelConfig, getGmailMessage, installChannelServerEnv, listGmailHistory, readGmailSettings } from "../src/server/internal.ts"
 
 afterEach(() => {
   installChannelServerEnv(undefined)
@@ -55,5 +55,52 @@ describe("listGmailHistory()", () => {
     await expect(listGmailHistory(client, { startHistoryId: "1" })).resolves.toEqual({
       historyId: "9", ids: ["inbox", "sent", "unknown", "empty"], inboxIds: ["inbox"], nextPageToken: "next",
     })
+  })
+})
+
+describe("Gmail message body", () => {
+  async function bodyText(mimeType: string, content: string, limit: number) {
+    const client = async () => ({ id: "m1", threadId: "thread-1", payload: {
+      mimeType, headers: [{ name: "Content-Type", value: `${mimeType}; charset=UTF-8` }], body: { data: Buffer.from(content).toString("base64url") },
+    } })
+    return (await getGmailMessage(client, "m1", limit))?.body
+  }
+
+  it.each([
+    { name: "tags that never end", html: "<".repeat(300_000), text: "<".repeat(100) },
+    { name: "tags that never end before a line break", html: `${"<a ".repeat(100_000)}<br>`, text: "<a ".repeat(34).slice(0, 100) },
+    { name: "style blocks that never close", html: `Text${"<style>".repeat(150_000)}`, text: "Text" },
+    { name: "blocks of each kind that never close", html: `Text${"<script><head><style>".repeat(50_000)}`, text: "Text" },
+  ])("converts HTML with $name to text in linear time", async ({ html, text }) => {
+    expect(await bodyText("text/html", html, 100)).toBe(text)
+  })
+
+  it("decodes only the start of a body that has more text than the limit", async () => {
+    const atob = vi.spyOn(globalThis, "atob")
+    onTestFinished(() => atob.mockRestore())
+    expect(await bodyText("text/plain", "Line of text\r\n".repeat(400_000), 20)).toBe("Line of text\nLine of")
+    expect(atob.mock.calls.map(([data]) => data.length)).toEqual([65_536])
+  })
+
+  it.each([
+    [1, "\r\n"],
+    [2, "\r\n"],
+    [3, "\r\n"],
+    [76, "\r\n"],
+    [20_000, "\n"],
+  ])("reads a long body whose base64 has a line break every %i characters", async (width, newline) => {
+    const content = "Line of text\r\n".repeat(20_000)
+    const data = Buffer.from(content).toString("base64").replace(new RegExp(`.{${width}}`, "g"), `$&${newline}`)
+    const client = async () => ({ id: "m1", threadId: "thread-1", payload: { mimeType: "text/plain", body: { data } } })
+    expect((await getGmailMessage(client, "m1", 20))?.body).toBe("Line of text\nLine of")
+  })
+
+  it.each([
+    { name: "a multi-byte character", mimeType: "text/plain", content: `${" ".repeat(49_150)}a\u00E9b`, limit: 2, text: "a\u00E9" },
+    { name: "an entity", mimeType: "text/html", content: `${" ".repeat(49_150)}a&nbsp;b`, limit: 2, text: "a " },
+    { name: "a tag", mimeType: "text/html", content: `ab<a title="${"x".repeat(60_000)}">cd`, limit: 4, text: "ab c" },
+    { name: "a style block", mimeType: "text/html", content: `ab<style>${"a{}".repeat(20_000)}</style>cd`, limit: 4, text: "ab c" },
+  ])("reads more of the body when its decoded start ends inside $name", async ({ mimeType, content, limit, text }) => {
+    expect(await bodyText(mimeType, content, limit)).toBe(text)
   })
 })

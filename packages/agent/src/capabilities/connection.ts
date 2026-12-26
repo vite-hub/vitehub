@@ -28,8 +28,8 @@ export interface AgentConnectionsRuntime {
   client: (name: string, options: AgentConnectionClientOptions) => unknown
   /** The Connection Definition. `mcp({ servers })` reads the provider's `mcp` endpoint from it. */
   definition?: (name: string) => Promise<{ provider: { mcp?: string } }>
-  /** The Connection status. `mcp({ servers })` reads it for an `optional` server. */
-  inspect?: (name: string) => Promise<{ status: string }>
+  /** The Connection status and the time of its last connect. `mcp({ servers })` reads the status for an `optional` server. */
+  inspect?: (name: string) => Promise<{ connectedAt?: Date, status: string }>
 }
 
 /** The Connections runtime of the Agent's host. Throws when Connections is not enabled. */

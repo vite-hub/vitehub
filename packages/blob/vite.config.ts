@@ -19,6 +19,9 @@ const privateEntries = new Set(["./config", "./drivers/vercel-bundled", "./error
 
 const filesSdkProviderPeers = [...new Set(Object.values(filesSdkDriverPeers).flat())].sort();
 
+const dynamicProviderImport = new RegExp(`\\bimport\\("(${filesSdkProviderPeers.join("|")})"\\)`, "g");
+const namedProviderImport = new RegExp(`^import \\{([^}]+)\\} from "(${filesSdkProviderPeers.join("|")})";$`, "gm");
+
 const vercelOidcTokenReader = fileURLToPath(new URL(
   "get-vercel-oidc-token-with-refresh.js",
   pathToFileURL(createRequire(import.meta.resolve("@vercel/blob")).resolve("@vercel/oidc")),
@@ -46,6 +49,16 @@ export default defineConfig({
       onlyBundle: false,
     },
     plugins: [{
+      name: "blob-provider-sdks-on-load",
+      renderChunk(code, chunk) {
+        const dynamic = code.replace(dynamicProviderImport, "$&.catch(error => { throw error; })");
+        const loaded = chunk.isEntry ? dynamic : dynamic.replace(namedProviderImport, (_statement, list: string, id: string) => {
+          const names = list.split(",").map(name => name.trim().split(" as ")).map(([name, local = name]) => ({ local, name }));
+          return `let ${names.map(({ local }) => local).join(", ")};\ntry {\n  const sdk = await import("${id}");\n${names.map(({ local, name }) => `  ${local} = sdk.${name};`).join("\n")}\n} catch (error) {\n  throw error;\n}`;
+        });
+        return loaded === code ? null : { code: loaded, map: null };
+      },
+    }, {
       name: "blob-virtual-declarations",
       generateBundle(_options, bundle) {
         const chunk = bundle["virtual.d.ts"]

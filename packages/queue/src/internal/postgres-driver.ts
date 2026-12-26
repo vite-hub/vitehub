@@ -16,8 +16,8 @@ export interface PostgresQueueDriver {
   /** Runs `run` in one transaction on one connection. */
   begin: <T>(run: (query: PostgresQueueQuery) => Promise<T>) => Promise<T>
   end: () => Promise<void>
-  /** Calls `onNotify` on each `NOTIFY` on `channel` until the returned function stops it. */
-  listen: (channel: string, onNotify: () => void) => Promise<() => Promise<void>>
+  /** Calls `onNotify` with the payload of each `NOTIFY` on `channel` until the returned function stops it. */
+  listen: (channel: string, onNotify: (payload?: string) => void) => Promise<() => Promise<void>>
   /** The host, port, and database, without credentials. */
   location: string
   query: PostgresQueueQuery
@@ -29,7 +29,7 @@ export interface PostgresQueueDriver {
 export interface PostgresJsSql {
   begin<T>(run: (tx: Pick<PostgresJsSql, "unsafe">) => Promise<T>): Promise<T>
   end(options: { timeout: number }): Promise<void>
-  listen(channel: string, onNotify: () => void): Promise<{ unlisten: () => Promise<void> }>
+  listen(channel: string, onNotify: (payload?: string) => void): Promise<{ unlisten: () => Promise<void> }>
   options: { database: string, host: string[], max: number, port: number[], prepare: boolean }
   unsafe(text: string, params: unknown[], options: { prepare: boolean }): PromiseLike<Row[] & { count: number }>
 }
@@ -43,7 +43,8 @@ interface NodePostgresClient extends NodePostgresQueryable {
   database: string
   end(): Promise<void>
   host: string
-  on(event: "error" | "notification", listener: (event: { channel?: string, message?: string }) => void): void
+  on(event: "error", listener: (error: Error) => void): void
+  on(event: "notification", listener: (event: { channel?: string, payload?: string }) => void): void
   port: number
 }
 
@@ -120,7 +121,7 @@ function nodePostgresDriver(pool: NodePostgresPool): PostgresQueueDriver {
     listen: async (channel, onNotify) => {
       const client = new pool.Client(pool.options)
       client.on("notification", (event) => {
-        if (event.channel === channel) onNotify()
+        if (event.channel === channel) onNotify(event.payload)
       })
       client.on("error", (error) => {
         console.warn(`[vitehub:queue] The postgres provider lost its LISTEN connection to ${host}:${port}/${database}. It checks for jobs on its poll interval.`, error.message)

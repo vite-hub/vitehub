@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { setImmediate } from "node:timers/promises"
 
 import { ViteHubError } from "@vite-hub/runtime"
+import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
 import { registerRunScope } from "@vite-hub/runtime/internal/run-scope"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -18,6 +19,7 @@ import { createQueueClient } from "../src/internal/runtime/create-client.ts"
 import { listQueues } from "../src/runtime/operations.ts"
 import { createLocalQueueRuntimeClient } from "../src/internal/runtime/local-client.ts"
 
+import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
 import type { QueueDefinition, QueueJob } from "../src/types.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -258,6 +260,75 @@ describe("local queue delivery", () => {
     await engine.enqueue("three", [1, 2, 3, 4, 5, 6].map(n => ({ id: `job-${n}`, payload: n })))
     await vi.waitFor(async () => expect((await engine.status()).queues).toEqual({}))
     expect(peak).toBe(3)
+  })
+})
+
+describe("local queue.failed", () => {
+  const eventually = { timeout: 20_000 }
+  let events: RunFailedEvent[]
+  let stop: () => void
+  beforeEach(() => {
+    events = []
+    stop = onRunFailed(event => { events.push(event) })
+  })
+  afterEach(() => stop())
+
+  it("sends queue.failed once, after the last attempt, and not for an attempt that runs again", async () => {
+    const handler = vi.fn(async () => { throw new ViteHubError("SMTP_DOWN", "SMTP down.") })
+    const engine = engineFor({ welcome: { retries: { limit: 2 }, run: handler } })
+    await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
+
+    await vi.waitFor(async () => expect((await engine.status()).queues.welcome?.dead).toBe(1), eventually)
+    expect(handler).toHaveBeenCalledTimes(3)
+    expect(events).toEqual([{ error: { code: "SMTP_DOWN", message: "SMTP down." }, event: "queue.failed", failedAt: expect.any(String), jobId: "job-1", queue: "welcome" }])
+    expect(events[0]!.failedAt).toBe((await engine.job("job-1"))!.failedAt!.toISOString())
+  })
+
+  it("sends queue.failed after one attempt for a non-retryable error, with the stored safe message", async () => {
+    const engine = engineFor({ welcome: { run: async () => { throw Object.assign(new Error("bad payload for ada@example.com"), { isRetryable: false }) } } })
+    await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
+
+    await vi.waitFor(() => expect(events).toHaveLength(1), eventually)
+    expect(events[0]).toMatchObject({ error: { message: "[vitehub] Queue Delivery failed." }, jobId: "job-1" })
+    expect((await storedJobs())[0]).toMatchObject({ attempts: 1, state: "dead" })
+  })
+
+  it("sends queue.failed when the process stopped during the last attempt", async () => {
+    const first = engineFor({ welcome: { retries: { limit: 0 }, run: async () => {} } })
+    await first.enqueue("welcome", [{ delaySeconds: 60, id: "job-1", payload: {} }])
+    first.close()
+    const [stored] = await readdir(base).then(names => names.filter(name => name.endsWith(".json")))
+    const job = JSON.parse(await readFile(join(base, stored!), "utf8")) as Record<string, unknown>
+    await writeFile(join(base, stored!), JSON.stringify({ ...job, attempts: 1, availableAt: 0 }))
+
+    const handler = vi.fn(async () => {})
+    await engineFor({ welcome: { retries: { limit: 0 }, run: handler } }).start()
+
+    await vi.waitFor(() => expect(events).toMatchObject([{ error: { message: "[vitehub] The process stopped during the last attempt of this job." }, jobId: "job-1" }]), eventually)
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it("sends queue.failed when a job expires", async () => {
+    const engine = createLocalQueueEngine({ base, load: async () => ({ run: async () => {} }), missing: missingQueueDefinitionError, rules: localQueueDeliveryRules.vercel })
+    await engine.enqueue("welcome", [{ delaySeconds: 120, id: "job-1", payload: {}, retentionSeconds: 60 }])
+    const [stored] = await readdir(base).then(names => names.filter(name => name.endsWith(".json")))
+    const job = JSON.parse(await readFile(join(base, stored!), "utf8")) as Record<string, unknown>
+    engine.close()
+    await writeFile(join(base, stored!), JSON.stringify({ ...job, expiresAt: Date.now() - 1 }))
+
+    await engineFor({}).start()
+
+    await vi.waitFor(() => expect(events).toMatchObject([{ error: { message: "[vitehub] The job expired at the end of its retention period." }, jobId: "job-1", queue: "welcome" }]), eventually)
+  })
+
+  it("keeps the job dead when a listener throws", async () => {
+    stop()
+    stop = onRunFailed(() => { throw new Error("alert down") })
+    const engine = engineFor({ welcome: { retries: { limit: 0 }, run: async () => { throw new Error("SMTP down") } } })
+    await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
+
+    await vi.waitFor(async () => expect((await engine.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 }), eventually)
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledWith("[vitehub] A listener of queue.failed failed.", expect.any(Error)), eventually)
   })
 })
 

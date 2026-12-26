@@ -337,7 +337,7 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_R0957: withFix("Remove driver.credentials and driver.credentialProfile, and write the provider credentials with sandbox.home.files or sandbox.env."),
     AGENT_R0958: withFix("Remove the Workspace from an Agent with a sandbox, and use sandbox.checkout or sandbox.cwd for the working tree."),
     AGENT_R0959: withFix("Run an Agent with a sandbox on a Node.js host, not on Workers or Deno."),
-    AGENT_R0932: withFix("Configure Agent Invocations or the Console, or pass force to the replay. Use an Agent Invocation store that has delete() and prune(), such as a ViteHub store."),
+    AGENT_R0932: withFix("Configure Agent Invocations or the Console, or pass force to the replay. Use an Agent Invocation store that has delete(), deleteUser(), and prune(), such as a ViteHub store."),
     AGENT_R0933: withFix("Pass the history trigger when the Channel has more than one trigger, and give the value that the message names a non-empty string of at most 512 characters."),
     AGENT_R0929: withFix("Rename the Channel message method that the message names, because channel, data, and kind are reserved, or pass prune({ olderThanMs }) a non-negative safe integer."),
     AGENT_R0938: withFix("Set defineAgent({ driver: { cwd } }) to the path or resolver of an existing directory. For a Gmail response, check the Gmail API scopes of the OAuth client and run again."),
@@ -820,6 +820,18 @@ export const agentDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_PRESET_UNKNOWN: {
       why: ({ name }: { name: string }) => `[vitehub] Unknown Agent preset "${name}". Import the preset definition and pass it to extends.`,
       fix: "Import the preset Agent Definition and pass it to `defineAgent({ extends })` instead of its name.",
+    },
+    AGENT_QUOTAS_METERS_INVALID: {
+      why: "Agent quotas need a runs meter or a tokens meter.",
+      fix: "Use distinct meter names and reserve a positive whole number of tokens.",
+    },
+    AGENT_QUOTAS_SUBJECT_REQUIRED: {
+      why: "Agent quotas need a stable user ID.",
+      fix: "Link the Invoker to an Auth user or pass subject(context) to quotas().",
+    },
+    AGENT_QUOTAS_UNAVAILABLE: {
+      why: "The quotas() Capability could not load @vite-hub/quotas.",
+      fix: "Install @vite-hub/quotas in the app. Read error.cause for the import error.",
     },
     AGENT_REPLAY_TASK_OTHER_AGENT: {
       why: ({ task }: { task: string | undefined }) => `Task "${task}" runs another Agent. Replay and dispatch() run tasks with run, or tasks of the replaying Agent; send this item through the Channel's webhook queue.`,

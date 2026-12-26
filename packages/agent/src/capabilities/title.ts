@@ -6,6 +6,7 @@ import { safeAgentTelemetryMetadata } from "../internal/agent-telemetry.ts"
 import { codexLaunchArgsEnv, providerHarnessProfile } from "../internal/provider-profiles.ts"
 import { codexLaunchArgs } from "../internal/codex-launch-args.ts"
 import { isRuntimeObject, isRuntimeRecord } from "../internal/runtime-type.ts"
+import { pendingQuotaAdmission } from "../internal/quota-admission.ts"
 import { capabilityInvocationStartSymbol, defineCapability, promptRunInput } from "../capability-runtime.ts"
 import { resolveAgentUsageRecord, streamAgentOutputToEvents, toAgentRunResult, toAgentStreamEvent } from "../agent-output.ts"
 import { messageChannelTitleSupportContextKey } from "../channels.ts"
@@ -1111,6 +1112,7 @@ export function title<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeCo
         return message ? titleInput("input", getMessageText(message)) : undefined
       }
       const getTitle = (responseText?: string): Promise<TitleResolutionValue> => {
+        if (pendingQuotaAdmission.has(context.context)) return Promise.resolve(undefined)
         if (title) return title
         const input = preparedTitleInput() ?? (responseText === undefined ? undefined : titleInput("response", responseText))
         if (!input) return Promise.resolve(undefined)

@@ -4,6 +4,7 @@ import { PgAsyncDatabase } from "drizzle-orm/pg-core/async/db"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { POSTGRES_STATE_DATABASE_NOW as DB_NOW } from "../internal/state-database-clock.ts"
+import { unsettledWebhookIndex } from "../internal/state-webhook-queue.ts"
 import { agentInvocationPostgresClient } from "../invocations/postgres-clients.ts"
 import { ViteHubSqliteAgentStateAdapter } from "./sqlite.ts"
 
@@ -50,9 +51,9 @@ async function migratePostgresTables({ tables, transaction }: Parameters<AgentSt
     const [relation] = await rows(tx, `SELECT to_regclass('${tables.schemaVersion}') IS NOT NULL AS present`)
     if (!relation?.present) await rows(tx, `CREATE TABLE IF NOT EXISTS ${tables.schemaVersion} (version INTEGER PRIMARY KEY)`)
     const [current] = await rows(tx, `SELECT COALESCE(MAX(version), 0) AS version FROM ${tables.schemaVersion}`)
-    if (Number(current?.version ?? 0) >= 5) return
+    if (Number(current?.version ?? 0) >= 6) return
     for (const statement of postgresSchema(tables)) await rows(tx, statement)
-    await rows(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (5) ON CONFLICT DO NOTHING`)
+    await rows(tx, `INSERT INTO ${tables.schemaVersion} (version) VALUES (6) ON CONFLICT DO NOTHING`)
   })
 }
 
@@ -89,7 +90,8 @@ function postgresSchema(tables: AgentStateTables): string[] {
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_claim ON ${tables.webhookQueue}(scope, status, available_at, id)`,
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_group ON ${tables.webhookQueue}(concurrency_group, status, lease_expires_at)`,
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_key ON ${tables.webhookQueue}(concurrency_key, status, lease_expires_at) WHERE concurrency_key IS NOT NULL`,
-    `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_active_scope ON ${tables.webhookQueue}(scope) WHERE status != 'completed'`,
+    `DROP INDEX IF EXISTS idx_${tables.webhookQueue}_active_scope`,
+    unsettledWebhookIndex(tables.webhookQueue),
   ]
 }
 

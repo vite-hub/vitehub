@@ -22,6 +22,7 @@ export interface RegistryItem {
   name: string;
   type: string;
   dependencies?: string[];
+  portDependencies?: Partial<Record<Port, string[]>>;
   registryDependencies?: string[];
   files?: RegistryFile[];
   cssVars?: Partial<CssVars>;
@@ -70,8 +71,10 @@ export type Framework = keyof typeof frameworks;
 export type Port = Exclude<Framework, "vue">;
 export const ports: readonly Port[] = ["react", "svelte"];
 
-const vueOnly = /(?:^|[/@])vue(?:$|[/-])|\.vue$/;
+const vueOnly = /(?:^|[/@-])vue(?:$|[/-])|\.vue$|^@vite-hub\/ui\/headless$/;
 const sharedTypes = new Set(["registry:base", "registry:theme", "registry:file"]);
+
+export const unfinishedPorts = new Set(["comments"]);
 
 const companionFiles: Record<string, string[]> = {
   "filter-search": ["src/headless/choices-input.ts", "src/internal/choices-input-core.ts", "src/error-diagnostics.ts"],
@@ -90,6 +93,8 @@ const installedImports: Record<string, string> = {
   "src/motion/registry.ts": "@vite-hub/ui/motion",
   "src/motion/spring.ts": "./frame.ts",
 };
+
+const requiredPeers = new Map([["comark-blocks", ["comark", "markshape"]], ["comark-ui", ["comark", "markshape"]]]);
 
 const themeTokens = new Set(["font-sans", "font-mono"]);
 
@@ -123,8 +128,8 @@ export function importsOf(content: string): string[] {
 
 const selfName = "@vite-hub/ui";
 const engineImports = new Set([`${selfName}/diffs`, `${selfName}/file-tree`, `${selfName}/highlight`, `${selfName}/markdown`, `${selfName}/editor`, `${selfName}/message-parts`]);
-const coreImports = new Set([`${selfName}/diffs/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
-const uiRanges = ["^0.6.1", ">=0.6.2 <1.0.0", ">0.17.0 <1.0.0"];
+const coreImports = new Set([`${selfName}/comments/core`, `${selfName}/diffs/core`, `${selfName}/editor/core`, `${selfName}/file-tree/core`, `${selfName}/highlight/core`, `${selfName}/markdown/core`, `${selfName}/markdown/string-core`]);
+const uiRanges = ["^0.6.1", ">=0.6.2 <1.0.0", ">0.17.1 <1.0.0"];
 const rangeThatFitsNextToCoreEntries = ">=0.6.1 <1.0.0";
 
 export function dependenciesOf(item: string, contents: string[], versions: Record<string, string>, implicit: readonly string[] = frameworks.vue.implicit): { registry: string[]; packages: string[] } {
@@ -150,7 +155,7 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
     else if (name === selfName) {
       uiLevel = Math.max(uiLevel, coreImports.has(specifier) ? 2 : engineImports.has(specifier) ? 1 : 0);
     }
-    else packages.add(name);
+    else for (const dependency of [name, ...(requiredPeers.get(name) ?? [])]) packages.add(dependency);
   }
   if (uiLevel >= 0) packages.add(`${selfName}@${uiLevel === 0 && implicit !== frameworks.vue.implicit ? rangeThatFitsNextToCoreEntries : uiRanges[uiLevel]}`);
   return { registry: [...registry].sort(), packages: [...packages].sort() };
@@ -185,17 +190,19 @@ function portItem(item: RegistryItem, port: Port): Record<string, unknown> {
   };
 }
 
-export function registryItems({ list, read }: RegistrySource, framework: Framework = "vue"): { registry: Registry; items: RegistryItem[] } {
+export function registryItems({ list, read }: RegistrySource, framework: Framework = "vue", { unfinished = false }: { unfinished?: boolean } = {}): { registry: Registry; items: RegistryItem[] } {
   const port = framework === "vue" ? undefined : framework;
   const flat = (source: string) => (port ? source.replace(`/${port}/`, "/") : source);
   const registry: unknown = JSON.parse(read("registry/registry.json"));
   if (!isRegistry(registry)) throw invariantError("registry/registry.json does not match the shadcn-vue registry schema.");
   const versions = { ...(port ? packageVersions(read, "frameworks/package.json") : {}), ...packageVersions(read, "package.json") };
   const tokens = read("../kit/src/styles/tokens.css");
+  const layerOrder = /^@layer [\w, ]+;$/m.exec(read("registry/core/vitehub.css"))?.[0];
+  if (!layerOrder) throw invariantError("registry/core/vitehub.css has no @layer order statement.");
   const items: RegistryItem[] = [];
   for (const item of registry.items) {
     const directory = `registry/${item.name}/`;
-    const ported = port ? list(`${directory}${port}/`).sort().map((name) => `${directory}${port}/${name}`) : [];
+    const ported = port && (unfinished || !unfinishedPorts.has(item.name)) ? list(`${directory}${port}/`).sort().map((name) => `${directory}${port}/${name}`) : [];
     if (port && !ported.length && !sharedTypes.has(item.type)) continue;
     const companions = companionFiles[item.name] ?? [];
     const rootFiles = item.files ? [] : [...list(directory).sort().map((name) => `${directory}${name}`), ...companions];
@@ -217,6 +224,7 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
           content = content.replaceAll(`"${specifier}"`, `"${target.startsWith(".") ? target : `./${target}`}"`);
         }
       }
+      if (source.endsWith(".css") && content.includes("@layer") && !content.includes(layerOrder)) content = `${layerOrder}\n\n${content}`;
       return { path: `${componentRoot}/${item.name}/${posix.basename(source)}`, type: "registry:component", content };
     };
     const files: RegistryFile[] = item.files?.map((file) => ({ ...file, content: read(`registry/${file.path}`) })) ?? sources.map(componentFile);
@@ -224,9 +232,11 @@ export function registryItems({ list, read }: RegistrySource, framework: Framewo
     if (twice) throw invariantError(`The ${framework} item "${item.name}" has two files that install to "${twice.path}". Rename one.`);
     const derived = dependenciesOf(item.name, files.filter((file) => !file.target).map((file) => file.content ?? ""), versions, frameworks[framework].implicit);
     const registryDependencies = [...new Set([...(item.registryDependencies ?? []), ...derived.registry])];
-    const dependencies = [...new Set([...(item.dependencies ?? []), ...derived.packages])];
+    const explicit = port ? [...(item.dependencies ?? []).filter((name) => !vueOnly.test(name)), ...(item.portDependencies?.[port] ?? [])] : (item.dependencies ?? []);
+    const dependencies = [...new Set([...explicit, ...derived.packages])];
+    const { portDependencies: _portDependencies, ...published } = item;
     items.push({
-      ...item,
+      ...published,
       ...(dependencies.length ? { dependencies } : {}),
       ...(registryDependencies.length ? { registryDependencies } : {}),
       ...(item.type === "registry:theme" ? { cssVars: tokensToCssVars(tokens) } : {}),

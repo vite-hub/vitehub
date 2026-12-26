@@ -236,6 +236,7 @@ export function createSandboxSession(
     ...(runtime.inspectionConcurrency === undefined
       ? {}
       : { inspectionConcurrency: runtime.inspectionConcurrency }),
+    materializationConcurrency: Math.min(runtime.inspectionConcurrency ?? 8, 8),
     ...(runtime.getPortUrl
       ? {
           ports: {

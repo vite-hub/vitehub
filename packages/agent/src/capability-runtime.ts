@@ -72,6 +72,7 @@ import type {
   AgentOutputRenderer,
   AgentProviderToolContribution,
   AgentRunInput,
+  AgentUsageRecord,
   AgentRuntimeConfig,
   AgentStaticCapabilitiesList,
   AgentToolInspection,
@@ -90,6 +91,8 @@ type ResolvedAgentOutputRenderer = ((result: unknown, extensions?: AgentOutputEx
 }
 export const workspacePersistencePathsSymbol: unique symbol = Symbol("vitehub.agent.workspacePersistencePaths")
 export const workspaceMaterializationPathsSymbol: unique symbol = Symbol("vitehub.agent.workspaceMaterializationPaths")
+export type SettleAgentQuota = (status: "completed" | "failed" | "cancelled", usage?: AgentUsageRecord) => Promise<void>
+export const capabilityQuotaSymbol: unique symbol = Symbol.for("vitehub.agent.quota")
 export const capabilityInvocationStartSymbol: unique symbol = Symbol("vitehub.agent.capabilityInvocationStart")
 const trustedGitHubPullRequestWorkspaceCapabilities = new WeakSet<object>()
 export function trustGitHubPullRequestWorkspaceCapability<T extends object>(capability: T): T {
@@ -109,6 +112,7 @@ type InternalAgentCapabilityDefinition<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   Name extends WorkspaceName = WorkspaceName,
 > = AgentCapabilityDefinition<TRuntimeConfig, Name> & {
+  [capabilityQuotaSymbol]?: (context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>) => Promise<SettleAgentQuota>
   [capabilityInvocationStartSymbol]?: (context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>) => MaybePromise<void>
   [capabilityFinishDeliveryEffectSymbol]?: AgentChannelDeliveryFinishEffect
   [capabilityFinishDeliveryReminderSymbol]?: AgentFinishDeliveryReminder
@@ -157,6 +161,7 @@ export interface ResolvedAgentOutputExtensionProvider {
 }
 
 export interface AgentCapabilityRegistries {
+  reserveQuota?: () => Promise<SettleAgentQuota>
   deliveryEffectIntents: AgentChannelDeliveryEffectIntent[]
   finishDeliveryEffectProviders: AgentChannelDeliveryFinishEffect[]
   finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
@@ -1454,17 +1459,14 @@ export async function resolveAgentCapabilities<
         if (inspection) {
           markCapabilityInspection(capabilityContext)
         }
+        const internal: InternalAgentCapabilityDefinition<TRuntimeConfig, Name> = capability
+        const reserve = internal[capabilityQuotaSymbol]
+        if (reserve) registries.reserveQuota = () => reserve(capabilityContext)
         capabilityContexts.push({ capability, context: capabilityContext })
         if (capability.telemetry) {
           registries.telemetry.push({ capabilityId: capability.id, registration: capability.telemetry })
         }
-        if (capability.finish) {
-          addFinishExtensionProvider(
-            capability.id,
-            capability.finish,
-            (capability as InternalAgentCapabilityDefinition<TRuntimeConfig, Name>)[eagerFinishExtensionSymbol],
-          )
-        }
+        if (capability.finish) addFinishExtensionProvider(capability.id, capability.finish, internal[eagerFinishExtensionSymbol])
 
         for (const [name, trigger] of Object.entries(capability.triggers || {})) {
           assertTriggerName(name, capability.id)
@@ -1810,7 +1812,7 @@ export async function createAgentInvocationExtensions(
 }
 
 export type CapabilityCleanupOutcome =
-  | { completed?: boolean, failed: false }
+  | { completed?: boolean, failed: false, reason?: unknown }
   | { error: unknown, failed: true }
 
 async function closeCapabilityStreamIterator(
@@ -1911,11 +1913,10 @@ export function withResponseCleanup(
   close: (outcome: CapabilityCleanupOutcome) => Promise<void>,
   options: { abortSignal?: AbortSignal, onChunk?: (chunk: Uint8Array) => void } = {},
 ): Response | Promise<Response> {
-  if (!response.body) {
-    return close({ completed: true, failed: false }).then(() => response)
-  }
+  if (!response.body) return close({ completed: true, failed: false }).then(() => response)
   const reader = response.body.getReader()
   let closed = false
+  let cancelling = false
   let wrappedController: ReadableStreamDefaultController<Uint8Array> | undefined
   async function closeOnce(outcome: CapabilityCleanupOutcome = { completed: true, failed: false }) {
     if (closed) return
@@ -1945,7 +1946,8 @@ export function withResponseCleanup(
       wrappedController = controller
     },
     async cancel(reason) {
-      let cancelOutcome: CapabilityCleanupOutcome = reason === undefined ? { completed: false, failed: false } : { error: reason, failed: true }
+      cancelling = true
+      let cancelOutcome: CapabilityCleanupOutcome = { completed: false, failed: false, reason }
       try {
         await reader.cancel(reason)
       }
@@ -1960,6 +1962,7 @@ export function withResponseCleanup(
     async pull(controller) {
       try {
         const result = await reader.read()
+        if (cancelling) return
         if (result.done) {
           await closeOnce()
           controller.close()

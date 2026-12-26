@@ -1,12 +1,24 @@
+import { readFile } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
 import { expect, it } from "vitest"
 
-async function bundleAgent({ initialOnly, dev }: { initialOnly?: boolean, dev?: boolean } = {}) {
+async function bundleAgent({ initialOnly, dev, capability, alias }: {
+  initialOnly?: boolean
+  dev?: boolean
+  capability?: { name: string, options: Record<string, unknown> }
+  alias?: Record<string, string>
+} = {}) {
   const bundle = await build({
+    alias,
     stdin: {
       contents: `
         import { defineAgent, runAgent } from "../dist/index.js"
-        const agent = defineAgent({ driver: { run: () => "ok" } })
+        ${capability ? `import { ${capability.name} } from "../dist/capabilities.js"` : ""}
+        const agent = defineAgent({
+          driver: { run: () => "ok" },
+          capabilities: [${capability ? `${capability.name}(${JSON.stringify(capability.options)})` : ""}],
+        })
         export default () => runAgent(agent, { prompt: "Hi" })
       `,
       resolveDir: import.meta.dirname,
@@ -28,6 +40,25 @@ async function bundleAgent({ initialOnly, dev }: { initialOnly?: boolean, dev?: 
   })
   return bundle.outputFiles[0]!.text
 }
+
+it("bundles the Quotas runtime when an Agent uses quotas()", async () => {
+  const capabilities = await readFile(new URL("../dist/capabilities.js", import.meta.url), "utf8")
+  expect(capabilities).toMatch(/import\(\s*["']@vite-hub\/quotas["']\s*\)/)
+  const code = await bundleAgent({
+    capability: { name: "quotas", options: { runs: "agentRuns" } },
+    alias: { "@vite-hub/quotas": fileURLToPath(import.meta.resolve("@vite-hub/quotas")) },
+  })
+  expect(code).toContain("vitehub.quotas.installed")
+})
+
+it("bundles budget() without the optional Quotas package", async () => {
+  const code = await bundleAgent({
+    capability: { name: "budget", options: { tokens: 100 } },
+    alias: { "@vite-hub/quotas": fileURLToPath(new URL("./missing-quotas.js", import.meta.url)) },
+  })
+  expect(code).not.toContain("vitehub.quotas.installed")
+  expect(code).not.toContain("missing-quotas.js")
+})
 
 it("keeps optional diagnostics out of a bundled inline Agent", async () => {
   const code = await bundleAgent()

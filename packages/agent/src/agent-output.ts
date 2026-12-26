@@ -1,3 +1,5 @@
+import { streamUsageAfterChunk } from "./internal/auxiliary-usage.ts"
+import { hasNonAssistantContent, hasNonAssistantParts, ownValue } from "./internal/output-content.ts"
 import { hostReadableStream, isResponse } from "./internal/response.ts"
 
 import { isRuntimeObject, isRuntimeRecord } from "./internal/runtime-type.ts"
@@ -91,6 +93,7 @@ function textFromContent(content: unknown): string | undefined {
 
     // SAFETY: Agent output normalization establishes the asserted stream result contract.
     const record = part as Record<string, unknown>
+    if ((ownValue(record, "role") ?? "assistant") !== "assistant") return []
     const type = ownValue(record, "type")
     if (type !== "text" && type !== "text-delta") return []
 
@@ -101,12 +104,8 @@ function textFromContent(content: unknown): string | undefined {
   return text ? text : undefined
 }
 
-function ownValue(record: Record<string, unknown>, key: string): unknown {
-  const descriptor = Object.getOwnPropertyDescriptor(record, key)
-  return descriptor && "value" in descriptor ? descriptor.value : undefined
-}
-
 function textFromResult(result: Record<string, unknown>): string | undefined {
+  if (hasNonAssistantContent(result)) return structuredTextFromResult(result)
   const text = ownValue(result, "text")
   if (typeof text === "string" && text) return text
   const output = ownValue(result, "output")
@@ -146,7 +145,7 @@ function contentFromSteps(steps: unknown[]): unknown[] {
     const content = ownValue(step, "content")
     const text = ownValue(step, "text")
     if (!Array.isArray(content)) return typeof text === "string" && text ? [{ text, type: "text" }] : []
-    return typeof text === "string" && text && textFromContent(content) === undefined
+    return typeof text === "string" && text && !hasNonAssistantParts(content) && textFromContent(content) === undefined
       ? [...content, { text, type: "text" }]
       : content
   })
@@ -214,7 +213,7 @@ export function toAgentRunResult(value: unknown): AgentRunResult {
   const selectedUsageRecord = selectedValue("usageRecord")
   const usageRecord = isUsageRecord(selectedUsageRecord)
     ? withFallbackUsageMetadata(withFallbackUsageMetadata(selectedUsageRecord, result), normalized)
-    : usageRecordFromUsage(selectedValue("usage") ?? selectedValue("totalUsage"), result, normalized)
+    : usageRecordFromUsage(selectedValue("totalUsage") ?? selectedValue("usage"), result, normalized)
   const artifacts = publishedDeliveryArtifactsFromUnknown(selectedValue("artifacts"))
   const sessionLog = selectedValue("sessionLog")
   return {
@@ -223,7 +222,7 @@ export function toAgentRunResult(value: unknown): AgentRunResult {
     raw,
     ...(typeof sessionLog === "string" ? { sessionLog } : {}),
     text: selectedChannelOutput && typeof explicitText === "string" ? explicitText : textFromResult(result),
-    usage: selectedValue("usage") ?? usageRecord?.usage,
+    usage: selectedValue("totalUsage") ?? selectedValue("usage") ?? usageRecord?.usage,
     usageRecord,
     warnings: selectedValue("warnings"),
   }
@@ -596,13 +595,13 @@ function usageRecordFromStreamChunkOnce(chunk: unknown, fallbackMetadataSource?:
   return usageRecordFromUsage(type === "finish-step"
     ? readableRecordValue(chunk, "usage")
     : type === "finish"
-      ? readableRecordValue(chunk, "usage") ?? readableRecordValue(chunk, "totalUsage")
+      ? readableRecordValue(chunk, "totalUsage") ?? readableRecordValue(chunk, "usage")
       : undefined, chunk, fallbackMetadataSource, run)
 }
 
 async function usageFromResult(result: unknown, run?: Partial<AgentRunMetadata>): Promise<AgentUsageRecord | undefined> {
   if (!isRuntimeRecord(result)) return
-  return usageRecordFromUsage(await resolveUsageValue(readableRecordValue(result, "usage") ?? readableRecordValue(result, "totalUsage")), result, undefined, run)
+  return usageRecordFromUsage(await resolveUsageValue(readableRecordValue(result, "totalUsage") ?? readableRecordValue(result, "usage")), result, undefined, run)
 }
 
 export function workspaceFallbackFinishEvent(event: unknown, synthesisUsage: unknown, answered = true) {
@@ -655,7 +654,12 @@ export function combineCallRecords(records: AgentUsageRecord[], usage: unknown):
 export async function resolveAgentUsageRecord(value: unknown, run?: Partial<AgentRunMetadata>): Promise<AgentUsageRecord | undefined> {
   if (!isRuntimeRecord(value)) return
   const usageRecord = ownValue(value, "usageRecord")
-  if (isUsageRecord(usageRecord)) return withFallbackUsageMetadata(usageRecord, value, run)
+  if (isUsageRecord(usageRecord)) {
+    const record = withFallbackUsageMetadata(usageRecord, value, run)
+    if (record.calls?.length || record.usage) return record
+    const fallback = await usageFromResult(value, run).catch(() => undefined)
+    return fallback?.usage ? { ...record, usage: fallback.usage } : record
+  }
   return await usageFromResult(value, run) ?? await usageFromResult(readableRecordValue(value, "raw"), run)
 }
 
@@ -664,18 +668,12 @@ export async function resolveAgentUsageRecordDuringStream(value: unknown, run?: 
   if (!isRuntimeRecord(value)) return
   const usageRecord = ownValue(value, "usageRecord")
   if (isUsageRecord(usageRecord)) return withFallbackUsageMetadata(usageRecord, value, run)
-  const usage = usageMetadataValue(value, "usage") ?? usageMetadataValue(value, "totalUsage")
-  if (usage !== undefined) {
-    return usageRecordFromUsage(await resolveUsageValue(usage), value, undefined, run)
-  }
+  const usage = usageMetadataValue(value, "totalUsage") ?? usageMetadataValue(value, "usage")
+  if (usage !== undefined) return usageRecordFromUsage(await resolveUsageValue(usage), value, undefined, run)
   const raw = usageMetadataValue(value, "raw")
   if (!isRuntimeRecord(raw)) return
-  return usageRecordFromUsage(
-    await resolveUsageValue(usageMetadataValue(raw, "usage") ?? usageMetadataValue(raw, "totalUsage")),
-    raw,
-    undefined,
-    run,
-  )
+  const rawUsage = usageMetadataValue(raw, "totalUsage") ?? usageMetadataValue(raw, "usage")
+  return usageRecordFromUsage(await resolveUsageValue(rawUsage), raw, undefined, run)
 }
 
 function optionalMessageId(messageId: string | undefined): { messageId?: string } {
@@ -760,24 +758,25 @@ export function toAgentStreamEvent(
       ? "final"
       : undefined
   const textId = typeof value.id === "string" ? value.id : undefined
+  const phases = (value.role ?? "assistant") === "assistant" ? textPhases : undefined
   if (type === "text-start") {
     if (textId) {
-      textPhases?.delete(textId)
-      if (hasExplicitPhase) textPhases?.set(textId, phase ?? "hidden")
+      phases?.delete(textId)
+      if (hasExplicitPhase) phases?.set(textId, phase ?? "hidden")
     }
     return undefined
   }
   if (type === "text-end") {
-    if (textId) textPhases?.delete(textId)
+    if (textId) phases?.delete(textId)
     return undefined
   }
   if (type === "text-delta" || type === "text") {
     if (textId && hasExplicitPhase) {
-      textPhases?.delete(textId)
-      textPhases?.set(textId, phase ?? "hidden")
+      phases?.delete(textId)
+      phases?.set(textId, phase ?? "hidden")
     }
     if (hasExplicitPhase && !phase) return undefined
-    const inheritedPhase = !hasExplicitPhase && textId ? textPhases?.get(textId) : undefined
+    const inheritedPhase = !hasExplicitPhase && textId ? phases?.get(textId) : undefined
     if (inheritedPhase === "hidden") return undefined
     const textPhase = phase ?? inheritedPhase
     // SAFETY: Stream text-delta chunks carry a string role forwarded verbatim on the normalized event.
@@ -823,12 +822,13 @@ export function toAgentStreamEvent(
     return result
   }
   if (type === "approval-request") {
-    return { id: String(value.id), input: value.input, ...optionalMessageId(messageId), name: String(value.name || "approval"), reason: typeof value.reason === "string" ? value.reason : undefined, type: "approval-request" }
+    return { id: String(value.id), input: value.input, ...optionalMessageId(messageId), name: String(value.name || "approval"), ...(typeof value.toolCallId === "string" ? { toolCallId: value.toolCallId } : {}), reason: typeof value.reason === "string" ? value.reason : undefined, type: "approval-request" }
   }
   if (type === "tool-approval-request") {
     const id = String(value.approvalId ?? value.id)
-    const toolCallId = String(value.toolCallId ?? id)
-    return { id, ...optionalMessageId(messageId), name: String(value.toolName ?? toolNames?.get(toolCallId) ?? "tool"), toolCallId, type: "approval-request" }
+    const call = isRuntimeRecord(value.toolCall) ? value.toolCall : undefined
+    const toolCallId = String(value.toolCallId ?? call?.toolCallId ?? id)
+    return { id, ...optionalMessageId(messageId), name: String(value.toolName ?? call?.toolName ?? toolNames?.get(toolCallId) ?? "tool"), toolCallId, type: "approval-request" }
   }
   if (type === "approval-decision") {
     const decidedAt = typeof value.decidedAt === "string" || isDateValue(value.decidedAt) ? value.decidedAt : undefined
@@ -899,28 +899,35 @@ async function* streamChunksToEvents(
   chunks: AsyncIterable<unknown>,
   usageSource?: unknown,
   observation?: { explicitTextPhaseSeen: boolean },
+  onUsage?: (record: AgentUsageRecord) => void,
 ): AsyncIterable<StreamEvent> {
   const toolNames = new Map<string, string>()
   const textPhases = new Map<string, AgentMessagePhase>()
   const messageState: { messageId?: string } = {}
   let usageRecord: AgentUsageRecord | undefined
-  let explicitUsageEvent = false
   let finishEvent: StreamEvent | undefined
   try {
     for await (const chunk of chunks) {
       const explicitlyPhasedTextChunk = chunk && typeof chunk === "object"
         && "phase" in chunk && chunk.phase !== undefined
         && "type" in chunk && ["text", "text-delta", "text-end", "text-start"].includes(String(chunk.type))
+        && (!("role" in chunk) || (chunk.role ?? "assistant") === "assistant")
       if (explicitlyPhasedTextChunk && observation) observation.explicitTextPhaseSeen = true
-      if (!explicitUsageEvent) usageRecord = usageRecordFromStreamChunk(chunk, usageSource) ?? usageRecord
       const event = toAgentStreamEvent(chunk, toolNames, textPhases, undefined, messageState)
+      if (event?.type !== "usage") {
+        const reported = usageRecordFromStreamChunk(chunk, usageSource)
+        if (reported) {
+          usageRecord = streamUsageAfterChunk(chunk, usageRecord, reported)
+          onUsage?.(usageRecord)
+        }
+      }
       if (!event) continue
-      if (event.type === "text-delta" && event.phase !== undefined && observation) {
+      if (event.type === "text-delta" && event.phase !== undefined && observation && (event.role ?? "assistant") === "assistant") {
         observation.explicitTextPhaseSeen = true
       }
       if (event.type === "usage") {
-        usageRecord = withFallbackUsageMetadata(event.usageRecord, usageSource)
-        explicitUsageEvent = true
+        usageRecord = streamUsageAfterChunk(chunk, usageRecord, withFallbackUsageMetadata(event.usageRecord, usageSource))
+        onUsage?.(usageRecord)
         continue
       }
       if (event.type === "finish") {
@@ -949,6 +956,7 @@ async function* streamChunksToEventsWithTextFallback(
   usageSource: unknown,
   getTextIterator: () => AsyncIterator<unknown> | undefined,
   initialTextIterator?: AsyncIterator<unknown>,
+  onUsage?: (record: AgentUsageRecord) => void,
 ): AsyncIterable<StreamEvent> {
   let hasText = false
   const observation = { explicitTextPhaseSeen: false }
@@ -956,8 +964,8 @@ async function* streamChunksToEventsWithTextFallback(
   let textIterator = initialTextIterator
   let textIteratorClosed = false
   try {
-    for await (const event of streamChunksToEvents(chunks, usageSource, observation)) {
-      if (event.type === "text-delta" && event.text) hasText = true
+    for await (const event of streamChunksToEvents(chunks, usageSource, observation, onUsage)) {
+      if (event.type === "text-delta" && event.text && (event.role ?? "assistant") === "assistant") hasText = true
       if (event.type === "finish" || event.type === "usage") {
         terminalEvents.push(event)
         continue
@@ -1017,7 +1025,7 @@ function hasPropertyGetter(value: unknown, key: PropertyKey): boolean {
   return false
 }
 
-export async function* streamAgentOutputToEvents(value: unknown): AsyncIterable<StreamEvent> {
+export async function* streamAgentOutputToEvents(value: unknown, onUsage?: (record: AgentUsageRecord) => void): AsyncIterable<StreamEvent> {
   if (typeof value === "string") {
     if (value) yield { text: value, type: "text-delta" }
     yield { type: "finish" }
@@ -1049,13 +1057,13 @@ export async function* streamAgentOutputToEvents(value: unknown): AsyncIterable<
   }
   if (isAsyncIterable(result?.stream)) {
     const initialTextIterator = textStreamIsLazy ? undefined : getTextIterator()
-    yield* streamChunksToEventsWithTextFallback(result.stream, result, getTextIterator, initialTextIterator)
+    yield* streamChunksToEventsWithTextFallback(result.stream, result, getTextIterator, initialTextIterator, onUsage)
     return
   }
   const fullStream = result?.fullStream
   if (isAsyncIterable(fullStream)) {
     const initialTextIterator = textStreamIsLazy ? undefined : getTextIterator()
-    yield* streamChunksToEventsWithTextFallback(fullStream, result, getTextIterator, initialTextIterator)
+    yield* streamChunksToEventsWithTextFallback(fullStream, result, getTextIterator, initialTextIterator, onUsage)
     return
   }
   const textStream = getTextStream()
@@ -1071,7 +1079,7 @@ export async function* streamAgentOutputToEvents(value: unknown): AsyncIterable<
     return
   }
   if (isAsyncIterable(value)) {
-    yield* streamChunksToEvents(value)
+    yield* streamChunksToEvents(value, undefined, undefined, onUsage)
     return
   }
   const text = result ? textFromResult(result) : undefined

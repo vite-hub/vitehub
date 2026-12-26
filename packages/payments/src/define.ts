@@ -1,18 +1,15 @@
 import { paymentsErrors } from "./errors.ts"
 
-import type { DefinePaymentsOptions, PaymentsDefinition, StripeProvider } from "./types.ts"
+import type { DefinePaymentsOptions, PaymentsDefinition } from "./types.ts"
 
-/**
- * Stripe Checkout over `fetch`, with no Stripe SDK. It reads `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` from the
- * server env when a request needs them, so a build needs neither.
- */
-export function stripe(): StripeProvider {
-  return { kind: "stripe" }
-}
+const providerMethods = ["createSession", "readSession", "webhook"] as const
 
 /** The payments of the app. Put it in `server/payments.ts` as the default export. */
 export function definePayments(options: DefinePaymentsOptions): PaymentsDefinition {
-  if (options?.provider?.kind !== "stripe") throw paymentsErrors.PAYMENTS_DEFINITION_INVALID({ message: "`provider` must be `stripe()`." })
+  const provider = options?.provider
+  if (!provider?.id || providerMethods.some(name => typeof provider[name] !== "function")) {
+    throw paymentsErrors.PAYMENTS_DEFINITION_INVALID({ message: "`provider` must be `stripe()` or an object with an `id`, `createSession`, `readSession`, and `webhook`." })
+  }
   if (typeof options.onPaid !== "function") throw paymentsErrors.PAYMENTS_DEFINITION_INVALID({ message: "`onPaid` must be a function that delivers the order." })
   return { "~payments": true, options }
 }

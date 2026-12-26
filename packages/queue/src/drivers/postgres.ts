@@ -10,7 +10,7 @@ import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/capabilities.ts"
 import { isQueueError, queueBatchOptionsError, queueDedupeError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
-import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
+import { createQueueDeliveryErrorReport, emitQueueFailed, isNonRetryableQueueError, lastAttemptStoppedError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { openPostgresQueueDriver, postgresQueueDriver } from "../internal/postgres-driver.ts"
 import { normalizeQueueConcurrency, queueEnqueueReceipts, resolveQueueRetryPolicy } from "../internal/retries.ts"
@@ -212,7 +212,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   let unlisten: (() => Promise<void>) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let pumping: Promise<void> | undefined
-  let pumpAgain = false
+  let pendingAll = false
+  const pendingQueues = new Set<string>()
   let closed = false
 
   async function existingTables(query: PostgresQueueQuery) {
@@ -270,17 +271,18 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     if (timer) clearTimeout(timer)
     timer = undefined
     if (closed) return
-    timer = setTimeout(wake, ms)
+    timer = setTimeout(() => {
+      timer = undefined
+      wake()
+    }, ms)
     timer.unref?.()
   }
 
-  function wake() {
+  function wake(queue?: string) {
     if (closed) return
-    if (pumping) {
-      pumpAgain = true
-      return
-    }
-    pumping = pump()
+    if (queue) pendingQueues.add(queue)
+    else pendingAll = true
+    if (!pumping) pumping = pump()
   }
 
   async function queueConcurrency(queue: string): Promise<number | undefined> {
@@ -295,6 +297,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
   async function pump() {
     let wait = pollIntervalMs
+    const all = pendingAll
+    const woken = new Set(pendingQueues)
+    pendingAll = false
+    pendingQueues.clear()
     try {
       if (closed) return
       await options.refreshConnection?.()
@@ -302,6 +308,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       await ensureTable()
       for (const queue of options.queues()) {
         if (closed) return
+        if (!all && !woken.has(queue)) continue
         const limit = await queueConcurrency(queue).catch((error: unknown) => {
           console.error(`[vitehub:queue] The postgres provider cannot load the Queue Definition "${queue}".`, error)
           return undefined
@@ -315,18 +322,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     }
     catch (error) {
       wait = Math.max(wait, 5000)
-      console.error(`[vitehub:queue] The postgres provider cannot read the jobs in ${base}. It tries again in ${Math.round(wait / 1000)} s.`, error)
+      console.error(`[vitehub:queue] The postgres provider cannot read the jobs in ${base}. It retries on the next poll.`, error)
     }
     finally {
       queueMicrotask(() => {
         pumping = undefined
-        if (pumpAgain && !closed) {
-          pumpAgain = false
-          wake()
-        }
-        else {
-          arm(wait)
-        }
+        if (closed) return
+        if (all || !timer) arm(wait)
+        if (pendingAll || pendingQueues.size) pumping = pump()
       })
     }
   }
@@ -352,7 +355,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     const delivery = deliver(row, claimedAt).finally(() => {
       running.delete(row.id)
       runningPerQueue.set(row.queue, (runningPerQueue.get(row.queue) ?? 1) - 1)
-      wake()
+      wake(row.queue)
     })
     running.set(row.id, delivery)
   }
@@ -362,6 +365,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       locked_until = null, updated_at = now() ${claimFence(row)}`)
     if (!count) return
     console.error(`[vitehub:queue] The postgres provider stopped delivery of a "${row.queue}" job ${reason}. The job stays in ${base}.`)
+    await emitQueueFailed(row.queue, row.message_id, error)
   }
 
   const retryPolicy = (definition: QueueDefinition | undefined) => resolveQueueRetryPolicy(definition, options.retryDelayMs)
@@ -369,7 +373,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   async function deliver(row: JobRow, claimedAt: number) {
     const retries = await options.load(row.queue).then(retryPolicy).catch(() => retryPolicy(undefined))
     if (row.attempts > retries.limit + 1) {
-      await markDead(row, { message: "[vitehub] The process stopped during the last attempt of this job.", name: "Error" }, `after ${row.attempts - 1} attempts`)
+      await markDead(row, lastAttemptStoppedError, `after ${row.attempts - 1} attempts`)
         .catch((error: unknown) => console.error(`[vitehub:queue] The postgres provider cannot update a job in ${base}.`, error))
       return
     }
@@ -526,46 +530,74 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     return await insertJobs(queue, prepared, query)
   }
 
-  /** Inserts the jobs and notifies the workers, which see both only after the transaction of `query` commits. */
+  /**
+   * Inserts the jobs and notifies the workers, which see both only after the transaction of `query` commits. It sends
+   * at most four statements, however many jobs there are. Each job of a statement is due a microsecond after the one
+   * before it, so the claim reads them in the order of the batch without a tie to sort. Jobs with the same key get the
+   * result of the first one, as when each job is sent alone.
+   */
   async function insertJobs(queue: string, prepared: readonly PreparedJob[], query: (text: string, params: unknown[]) => Promise<Record<string, unknown>[]>) {
-    const accepted: string[] = []
-    for (const { delaySeconds, entry, text } of prepared) {
+    const firstOfKey = new Map<string, string>()
+    const windows = new Map<string, number>()
+    for (const { entry } of prepared) {
       const key = entry.idempotencyKey
-      const window = entry.dedupeSeconds
-      if (key !== undefined) {
-        const [held] = await query(window === undefined
-          ? `select message_id from ${dedupeName} where queue = $1::text and idempotency_key = $2::text and until > statement_timestamp()`
-          : `insert into ${dedupeName} as held (queue, idempotency_key, message_id, until)
-            values ($1::text, $2::text, $3::text, statement_timestamp() + make_interval(secs => $4::double precision))
-            on conflict (queue, idempotency_key) do update set
-              message_id = case when held.until <= statement_timestamp() then excluded.message_id else held.message_id end,
-              until = case when held.until <= statement_timestamp() then excluded.until else held.until end
-            returning message_id`,
-        window === undefined ? [queue, key] : [queue, key, entry.id, window])
-        if (held && (window === undefined || held.message_id !== entry.id)) {
-          accepted.push(String(held.message_id))
-          continue
-        }
-        if (window !== undefined && Date.now() - sweptAt > 60_000) {
-          sweptAt = Date.now()
-          await query(`delete from ${dedupeName} where until <= statement_timestamp()`, [])
-        }
+      if (key === undefined) continue
+      if (!firstOfKey.has(key)) firstOfKey.set(key, entry.id)
+      if (entry.dedupeSeconds !== undefined && !windows.has(key)) windows.set(key, entry.dedupeSeconds)
+    }
+    const accepted = new Map<string, string>()
+    if (firstOfKey.size > 0) {
+      const held = await query(`with sent as (
+          select * from jsonb_to_recordset($2::text::jsonb) as sent(key text, id text, secs double precision)
+        ), kept as (
+          insert into ${dedupeName} as held (queue, idempotency_key, message_id, until)
+          select $1::text, key, id, statement_timestamp() + make_interval(secs => secs) from sent where secs is not null
+          on conflict (queue, idempotency_key) do update set
+            message_id = case when held.until <= statement_timestamp() then excluded.message_id else held.message_id end,
+            until = case when held.until <= statement_timestamp() then excluded.until else held.until end
+          returning idempotency_key, message_id
+        )
+        select idempotency_key, message_id from kept
+        union all
+        select held.idempotency_key, held.message_id from sent join ${dedupeName} as held
+          on held.queue = $1::text and held.idempotency_key = sent.key and held.until > statement_timestamp()
+        where sent.secs is null`,
+      [queue, JSON.stringify(Array.from(firstOfKey, ([key, id]) => ({ id, key, secs: windows.get(key) })))])
+      for (const row of held) {
+        const key = String(row.idempotency_key)
+        if (row.message_id !== firstOfKey.get(key)) accepted.set(key, String(row.message_id))
       }
-      const [row] = await query(`with inserted as (
+      if (windows.size > 0 && Date.now() - sweptAt > 60_000) {
+        sweptAt = Date.now()
+        await query(`delete from ${dedupeName} where until <= statement_timestamp()`, [])
+      }
+    }
+    const jobs = prepared.filter(({ entry }) => entry.idempotencyKey === undefined || (firstOfKey.get(entry.idempotencyKey) === entry.id && !accepted.has(entry.idempotencyKey)))
+    if (jobs.length > 0) {
+      const inserted = await query(`with inserted as (
         insert into "${table}" (id, message_id, queue, payload, run_at, idempotency_key)
-        values ($1::uuid, $2::text, $3::text, $4::text::jsonb, statement_timestamp() + make_interval(secs => $5::double precision), $6::text)
+        select (job->>'id')::uuid, job->>'messageId', $1::text, (job->>'payload')::jsonb,
+          statement_timestamp() + make_interval(secs => (job->>'secs')::double precision) + n * interval '1 microsecond', job->>'key'
+        from jsonb_array_elements($2::text::jsonb) with ordinality as sent(job, n) order by n
         on conflict (queue, idempotency_key) where idempotency_key is not null and status <> 'dead'
         do update set updated_at = "${table}".updated_at
-        returning message_id
-      ) select message_id, pg_notify($7::text, $3::text) from inserted`,
-      [randomUUID(), entry.id, queue, text ?? null, delaySeconds, entry.idempotencyKey ?? null, channel])
-      const messageId = String(row?.message_id)
-      if (window !== undefined && key !== undefined && messageId !== entry.id) {
-        await query(`update ${dedupeName} set message_id = $3::text where queue = $1::text and idempotency_key = $2::text`, [queue, key, messageId])
+        returning idempotency_key, message_id
+      ) select idempotency_key, message_id, pg_notify($3::text, $1::text) from inserted`,
+      [queue, JSON.stringify(jobs.map(({ delaySeconds, entry, text }) => ({ id: randomUUID(), key: entry.idempotencyKey, messageId: entry.id, payload: text, secs: delaySeconds }))), channel])
+      const moved: { id: string, key: string }[] = []
+      for (const row of inserted) {
+        if (typeof row.idempotency_key !== "string") continue
+        const id = String(row.message_id)
+        accepted.set(row.idempotency_key, id)
+        if (windows.has(row.idempotency_key) && id !== firstOfKey.get(row.idempotency_key)) moved.push({ id, key: row.idempotency_key })
       }
-      accepted.push(messageId)
+      if (moved.length > 0) {
+        await query(`update ${dedupeName} as held set message_id = sent.id
+          from jsonb_to_recordset($2::text::jsonb) as sent(key text, id text)
+          where held.queue = $1::text and held.idempotency_key = sent.key`, [queue, JSON.stringify(moved)])
+      }
     }
-    return accepted
+    return prepared.map(({ entry }) => (entry.idempotencyKey === undefined ? undefined : accepted.get(entry.idempotencyKey)) ?? entry.id)
   }
 
   function isDuplicateKey(error: unknown): boolean {
@@ -717,7 +749,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       if (closed) return Promise.resolve()
       started ??= (async () => {
         try {
-          unlisten = await (await db()).listen(channel, () => wake())
+          unlisten = await (await db()).listen(channel, queue => wake(queue || undefined))
         }
         catch (error) {
           console.warn(`[vitehub:queue] The postgres provider cannot LISTEN on ${base}. It checks for jobs every ${pollIntervalMs} ms.`, error)

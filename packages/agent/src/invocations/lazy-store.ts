@@ -6,6 +6,7 @@ export function lazyAgentInvocationStore(open: () => Promise<Required<Omit<Agent
     claim: async (...input) => (await open()).claim(...input),
     create: async input => (await open()).create(input),
     delete: async id => (await open()).delete(id),
+    deleteUser: async userId => (await open()).deleteUser(userId),
     get: async (...input) => (await open()).get(...input),
     getClaimToken: async id => (await open()).getClaimToken(id),
     getSteps: async id => (await open()).getSteps(id),

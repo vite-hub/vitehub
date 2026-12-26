@@ -42,6 +42,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./comments/core": {
+      "types": "./dist/comments/core.d.ts",
+      "import": "./dist/comments/core.js",
+      "default": "./dist/comments/core.js"
+    },
     "./diffs": {
       "types": "./dist/diffs.d.ts",
       "import": "./dist/diffs.js",
@@ -61,6 +66,11 @@
       "types": "./dist/editor-preview.d.ts",
       "import": "./dist/editor-preview.js",
       "default": "./dist/editor-preview.js"
+    },
+    "./editor/core": {
+      "types": "./dist/editor/core.d.ts",
+      "import": "./dist/editor/core.js",
+      "default": "./dist/editor/core.js"
     },
     "./file-tree": {
       "types": "./dist/file-tree.d.ts",
@@ -240,7 +250,7 @@
     "vue-component-meta": "3.4.1",
     "vue-tsc": "catalog:tooling",
     "@types/markdown-it": "^14.2.0",
-    "comark-ui": "catalog:markdown-ui",
+    "comark-ui": "^0.19.4",
     "@vite-hub/content": "workspace:*",
     "playwright-core": "catalog:browser",
     "@tiptap/core": "catalog:realtime",

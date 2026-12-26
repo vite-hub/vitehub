@@ -116,6 +116,7 @@ export type AgentPublicErrorCode =
   | "PROVIDER_QUOTA_EXHAUSTED"
   | "PROVIDER_RATE_LIMITED"
   | "PROVIDER_UNAVAILABLE"
+  | "QUOTAS_EXCEEDED"
   | "RATE_LIMIT_REJECTED"
   | "RATE_LIMIT_UNAVAILABLE"
   | "TIMEOUT"
@@ -142,7 +143,7 @@ export interface AgentPublicErrorDetails {
   limits?: AgentPublicErrorBudgetLimits
   exceeded?: readonly AgentPublicErrorBudgetExceeded[]
   capability?: string
-  /** Provider quota reset time as an ISO 8601 timestamp, for a validated reset time. */
+  /** Plan or provider quota reset time as an ISO 8601 timestamp. */
   resetAt?: string
   /** Validated provider quota reset time as the provider wrote it, for example `Sep 15th, 2026 1:23 AM`. */
   resetText?: string
@@ -410,6 +411,15 @@ export function toAgentPublicError(failure: unknown, context: AgentPublicErrorCo
       : "Agent Invocation Stream event could not be serialized."
   try {
     const error = runFailureCause(failure)
+    if (readAgentErrorProperty(error, "code") === "QUOTAS_EXCEEDED") {
+      const data = readAgentErrorProperty(error, "data")
+      const resetAt = readAgentErrorProperty(data, "resetAt")
+      const retryAfter = readAgentErrorProperty(data, "retryAfter")
+      return publicError("QUOTAS_EXCEEDED", "Plan quota exceeded.", {
+        ...(resetAt instanceof Date && Number.isFinite(resetAt.getTime()) && { resetAt: resetAt.toISOString() }),
+        ...(typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter >= 0 && { retryAfter }),
+      })
+    }
     const emulationError = emulationPublicError(error)
     if (emulationError) return emulationError
     const providerError = aiSdkProviderPublicError(error)
