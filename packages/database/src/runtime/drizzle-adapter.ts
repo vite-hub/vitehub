@@ -5,9 +5,9 @@ import { d1Codecs } from "drizzle-orm/d1/codecs"
 import { SQLiteAsyncDatabase, SQLiteAsyncPreparedQuery, SQLiteAsyncSession, SQLiteDialect } from "drizzle-orm/sqlite-core"
 
 import { resolveConfigValue } from "../config-value.ts"
-import { runBatchWithCommitHooks, transactionDatabaseKey } from "./after-commit.ts"
+import { runBatchWithCommitHooks, schemaDatabaseKey, transactionDatabaseKey } from "./after-commit.ts"
 import { d1DatabaseCapabilities, d1HttpDatabaseCapabilities, databaseCapabilitiesKey, libsqlDatabaseCapabilities, sqliteDatabaseCapabilities, unsupportedDatabaseOperation } from "./capabilities.ts"
-import { resolveCloudflareD1HttpConnection } from "./d1-http-config.ts"
+import { type ResolvedD1HttpConnection, resolveCloudflareD1HttpConnection } from "./d1-http-config.ts"
 import { checkD1Limits, checkLibsqlD1Limits } from "./d1-limits.ts"
 import { useD1Session } from "./d1-sessions.ts"
 import { keepOwnClient, trackD1Database, trackLibsqlClient } from "./request-stats.ts"
@@ -173,16 +173,18 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
   options: DrizzleSqliteAdapterOptions,
 ) {
   const d1Instances = new WeakMap<D1DatabaseLike, RuntimeDrizzleDatabase<TSchema, TRelations>>()
-  let d1HttpResolver: (() => RuntimeDrizzleDatabase<TSchema, TRelations>) | undefined
-  let d1HttpLoading: Promise<() => RuntimeDrizzleDatabase<TSchema, TRelations>> | undefined
-  let deferredD1HttpDb: RuntimeDrizzleDatabase<TSchema, TRelations> | undefined
+  type HttpDatabase = RuntimeDrizzleDatabase<TSchema, TRelations>
+  type HttpResolver = (snapshot?: ResolvedD1HttpConnection) => HttpDatabase
+  let d1HttpResolver: HttpResolver | undefined
+  let d1HttpLoading: Promise<HttpResolver> | undefined
+  let deferred: { database: HttpDatabase, token: string, url: string } | undefined
   let libsqlInstance: RuntimeDrizzleDatabase<TSchema, TRelations> | undefined
   let libsqlInstanceToken: string | undefined
   let libsqlInstanceUrl: string | undefined
   let libsqlClient: Client | undefined
   let remoteNoticeShown = false
 
-  function loadD1HttpResolver(): Promise<() => RuntimeDrizzleDatabase<TSchema, TRelations>> {
+  function loadD1HttpResolver(): Promise<HttpResolver> {
     if (d1HttpResolver) return Promise.resolve(d1HttpResolver)
     return d1HttpLoading ??= import("./d1-http.ts").then(({ createCloudflareD1HttpResolver }) => {
       d1HttpResolver = createCloudflareD1HttpResolver<TSchema, TRelations>(config, relations)
@@ -195,9 +197,12 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
 
   function getD1HttpDb(): RuntimeDrizzleDatabase<TSchema, TRelations> {
     if (d1HttpResolver) return d1HttpResolver()
-    const { target } = resolveCloudflareD1HttpConnection(config)
-    void loadD1HttpResolver().catch(() => {})
-    return deferredD1HttpDb ??= createDeferredD1HttpDatabase<TSchema, TRelations>(config, relations, target, () => loadD1HttpResolver().then(resolve => resolve()))
+    const snapshot = resolveCloudflareD1HttpConnection(config)
+    const { target, token, url } = snapshot
+    if (deferred?.url === url && deferred.token === token) return deferred.database
+    const database = createDeferredD1HttpDatabase<TSchema, TRelations>(config, relations, target, () => loadD1HttpResolver().then(resolve => resolve(snapshot)))
+    deferred = { database, token, url }
+    return database
   }
 
   function getDb() {
@@ -224,6 +229,7 @@ export function createDrizzleSqliteAdapter<TSchema extends Record<string, unknow
 
       // SAFETY: Drizzle's D1 database with `$query()` is the runtime type of a D1 Database; D1 rejects `transaction()` before it runs.
       const instance = keepOwnClient(withSqliteQuery(drizzleD1(checkD1Limits(trackD1Database(client)), { relations })), client) as unknown as RuntimeDrizzleDatabase<TSchema, TRelations>
+      Object.defineProperty(instance, schemaDatabaseKey, { value: d1Binding })
       d1Instances.set(client, instance)
       return instance
     }

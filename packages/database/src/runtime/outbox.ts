@@ -13,7 +13,7 @@
  */
 import { sql } from "drizzle-orm"
 
-import { afterBatchCommit, afterCommit, openTransactionRoot, transactionDatabase } from "./after-commit.ts"
+import { afterBatchCommit, afterCommit, openTransactionRoot, schemaDatabaseKey, transactionDatabase } from "./after-commit.ts"
 import { chunkParameters } from "./chunk-parameters.ts"
 import { queryRows } from "./idempotency.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
@@ -152,6 +152,12 @@ export const defaultOutboxMaxAttempts = 10
 
 const ready = new WeakSet<object>()
 
+function schemaDatabase(db: IdempotencyDatabase): object {
+  const instance = transactionDatabase(db)
+  const binding: unknown = Reflect.get(instance, schemaDatabaseKey)
+  return typeof binding === "object" && binding !== null ? binding : instance
+}
+
 function isPostgres(db: IdempotencyDatabase): db is { execute(query: SQL): PromiseLike<unknown> } {
   return typeof db.execute === "function"
 }
@@ -166,14 +172,14 @@ function createStatements(db: IdempotencyDatabase): SQL[] {
 }
 
 async function createTable(db: IdempotencyDatabase): Promise<void> {
-  if (ready.has(transactionDatabase(db))) return
+  if (ready.has(schemaDatabase(db))) return
   const statements = createStatements(db)
   if (!isPostgres(db)) {
     const batch: unknown = Reflect.get(db, "batch")
     const run: unknown = Reflect.get(db, "run")
     if (typeof batch === "function" && typeof run === "function") {
       await Reflect.apply(batch, db, [statements.map(statement => Reflect.apply(run, db, [statement]))])
-      ready.add(transactionDatabase(db))
+      ready.add(schemaDatabase(db))
       return
     }
   }
@@ -185,7 +191,7 @@ async function createTable(db: IdempotencyDatabase): Promise<void> {
       else await db.all(statement)
     }
   }
-  ready.add(transactionDatabase(db))
+  ready.add(schemaDatabase(db))
 }
 
 async function createTableInTransaction(tx: IdempotencyDatabase, root: object): Promise<void> {
@@ -284,7 +290,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       return await queryRows(db, statement)
     }
     catch (error) {
-      if (ready.has(transactionDatabase(db))) throw error
+      if (ready.has(schemaDatabase(db))) throw error
       await createTable(db).catch(() => { throw error })
       return await queryRows(db, statement)
     }
@@ -380,7 +386,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       return results
     },
     async list({ id, keyFamily, limit = 100, namespace, state, topic }: OutboxListFilter = {}) {
-      if (!ready.has(transactionDatabase(db))) {
+      if (!ready.has(schemaDatabase(db))) {
         const exists = isPostgres(db)
           ? sql`SELECT 1 WHERE to_regclass(${outboxTable}) IS NOT NULL`
           : sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${outboxTable}`
@@ -409,7 +415,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       const selectHeld = sql`SELECT id, options FROM ${table} WHERE ${sentBefore} AND ${holds}`
       let plain: Record<string, unknown>[]
       let held: Record<string, unknown>[]
-      const batch: unknown = !isPostgres(db) && ready.has(transactionDatabase(db)) ? Reflect.get(db, "batch") : undefined
+      const batch: unknown = !isPostgres(db) && ready.has(schemaDatabase(db)) ? Reflect.get(db, "batch") : undefined
       if (typeof batch === "function" && !isPostgres(db)) {
         const batched: unknown = await Reflect.apply(batch, db, [[db.all(deletePlain), db.all(selectHeld)]])
         // SAFETY: `db.batch([db.all(...), db.all(...)])` resolves to one row array per statement.

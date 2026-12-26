@@ -1,7 +1,7 @@
 import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy"
 
 import { assertD1Statement } from "./d1-limits.ts"
-import { resolveCloudflareD1HttpConnection } from "./d1-http-config.ts"
+import { type ResolvedD1HttpConnection, resolveCloudflareD1HttpConnection } from "./d1-http-config.ts"
 import { keepOwnClient, trackDatabaseCall } from "./request-stats.ts"
 import { createSqlProxyExecutors, sqliteProxyCodecs, toSqlRow } from "./sqlite-proxy.ts"
 import { addSqliteQuery } from "./sqlite-query.ts"
@@ -151,11 +151,11 @@ export function createCloudflareD1HttpResolver<TSchema extends Record<string, un
   config: RuntimeDrizzleDatabaseConfig,
   relations: TRelations,
   request: typeof fetch = (...args) => fetch(...args),
-): () => RuntimeDrizzleDatabase<TSchema, TRelations> {
+): (snapshot?: ResolvedD1HttpConnection) => RuntimeDrizzleDatabase<TSchema, TRelations> {
   let cached: { database: RuntimeDrizzleDatabase<TSchema, TRelations>, token: string, url: string } | undefined
   const requestWithDeadline: typeof fetch = (input, init) => request(input, { ...init, signal: AbortSignal.timeout(d1HttpRequestTimeoutMs) })
-  return () => {
-    const { queryUrl, target, token, url } = resolveCloudflareD1HttpConnection(config)
+  return (snapshot = resolveCloudflareD1HttpConnection(config)) => {
+    const { queryUrl, target, token, url } = snapshot
     if (cached?.url === url && cached.token === token) return cached.database
     const client: D1HttpClient = {
       migrationsTable: config.cloudflare?.migrationsTable ?? defaultD1MigrationsTable,
