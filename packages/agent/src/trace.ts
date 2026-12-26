@@ -185,6 +185,7 @@ function eventAttributes(event: StreamEvent): Record<string, unknown> {
       "approval.id": event.id,
       ...(event.input !== undefined ? { "approval.input": event.input } : {}),
       "approval.name": event.name,
+      ...(event.toolCallId ? { "gen_ai.tool.call.id": event.toolCallId } : {}),
       "approval.reason": event.reason,
       "approval.hasInput": event.input !== undefined,
       "approval.input": event.input,
@@ -826,6 +827,8 @@ export function aiSdkTelemetryIntegration<TRuntimeConfig extends AgentRuntimeCon
       await traceAgentEvent(context, {
         attributes: {
           ...toolAttributes(event),
+          "tool.output": valueFromPath(event, ["toolOutput", "output"]),
+          "error.stack": error instanceof Error ? error.stack : undefined,
           "error.message": error instanceof Error ? error.message : typeof error === "string" ? error : undefined,
         },
         name: failed ? "agent.tool.error" : "agent.tool.finish",
@@ -834,7 +837,7 @@ export function aiSdkTelemetryIntegration<TRuntimeConfig extends AgentRuntimeCon
     },
     async onToolExecutionStart(event) {
       await traceAgentEvent(context, {
-        attributes: toolAttributes(event),
+        attributes: { ...toolAttributes(event), "tool.input": valueFromPath(event, ["toolCall", "input"]) },
         name: "agent.tool.start",
         type: "run",
       })

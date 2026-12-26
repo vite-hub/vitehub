@@ -3,6 +3,7 @@ import { computed, inject, toValue } from "vue";
 import { vRing } from "./components/motion.ts";
 import { buttonLinkKey } from "../registry/button/link.ts";
 import { iconComponentKey } from "./internal/icon-component.ts";
+import { commentIcons } from "./internal/drawn-icon.ts";
 import { setMotionPressMode, type MotionPressMode } from "./motion/effects/press.ts";
 import { installMotion } from "./motion/install.ts";
 
@@ -94,26 +95,26 @@ const iconsKey: InjectionKey<MaybeRefOrGetter<ViteHubUIIconOptions | undefined>>
 const motionEnabledKey: InjectionKey<boolean> = Symbol.for("ViteHubUIMotionEnabled");
 
 const defaultIcons: Required<ViteHubUIIconOptions> = {
-  arrowLeft: "i-lucide-arrow-left",
-  arrowUp: "i-mingcute-arrow-up-line",
-  check: "i-lucide-check",
+  arrowLeft: commentIcons.arrowLeft,
+  arrowUp: commentIcons.arrowUp,
+  check: commentIcons.check,
   chevronLeft: "i-lucide-chevron-left",
   chevronRight: "i-lucide-chevron-right",
-  close: "i-lucide-x",
+  close: commentIcons.close,
   copy: "i-lucide-copy",
   copyCheck: "i-lucide-check",
   loading: "i-lucide-loader-circle",
   external: "i-lucide-external-link",
-  file: "i-lucide-file",
-  plus: "i-mingcute-add-line",
+  file: commentIcons.file,
+  plus: commentIcons.plus,
   reload: "i-lucide-refresh-cw",
   stop: "i-lucide-square",
   comment: "i-mingcute-chat-1-line",
   commentList: "i-lucide-list",
   commentPage: "",
-  delete: "i-lucide-trash-2",
-  edit: "i-lucide-pencil",
-  reopen: "i-lucide-rotate-ccw",
+  delete: commentIcons.delete,
+  edit: commentIcons.edit,
+  reopen: commentIcons.reopen,
 };
 
 export function useViteHubUIMotionEnabled(): boolean {

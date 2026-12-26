@@ -1,0 +1,111 @@
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import { PullRequestInbox, type Snapshot } from '../src/babysitter/inbox/store.ts'
+import { tempDir } from './support/git.ts'
+import { openLibsqlState, openSqlite, samplePullRequest as pr } from './support/inbox.ts'
+
+const first = 'acme/app', second = 'acme/web'
+const closed = (number: number) => pr(number, { state: 'closed', updated_at: '2026-09-13T11:00:00Z' })
+const wait = { reason: 'Required check is pending', evidenceKey: 'required:pending;feedback:none' }
+const id = (s: Pick<Snapshot, 'repository' | 'number'>) => `${s.repository}#${s.number}`
+
+async function recorded(clock: () => number) {
+  const path = join(await tempDir('vitehub-inbox-open-reads-'), 'state.db')
+  const storage = openLibsqlState(`file:${path}`).extension('babysitter')
+  const statements: Array<[string, unknown[]]> = []
+  const execute = storage.execute.bind(storage), transaction = storage.transaction.bind(storage)
+  storage.execute = async (statement, args = []) => {
+    statements.push([statement, args])
+    return await execute(statement, args)
+  }
+  storage.transaction = run => transaction(tx => run({ execute: async (statement, args = []) => {
+    statements.push([statement, args])
+    return await tx.execute(statement, args)
+  } }))
+  return { path, storage, statements, execute, inbox: new PullRequestInbox({ storage, repositories: [first, second], clock }) }
+}
+
+async function mixed(inbox: PullRequestInbox) {
+  for (const repository of [second, first]) for (let number = 1; number <= 6; number++) await inbox.seed(repository, pr(number))
+  for (const repository of [first, second]) await inbox.seed(repository, closed(1))
+  await inbox.seed(first, closed(2))
+  await inbox.seed(first, pr(2, { updated_at: '2026-09-13T12:00:00Z' }))
+  const claims = await inbox.claim(4)
+  expect(claims.map(claim => id(claim.snapshot))).toEqual([`${first}#2`, `${second}#2`, `${first}#3`, `${second}#3`])
+  expect(await inbox.finish(claims[0]!, { text: 'waiting', wait })).toBe(true)
+  expect(await inbox.finish(claims[1]!, { text: 'waiting', wait })).toBe(true)
+  await inbox.seed(second, closed(3))
+}
+
+it('reads open pull requests the same as a filter over every stored snapshot', async () => {
+  let now = 1_000_000
+  const { inbox } = await recorded(() => now)
+  await mixed(inbox)
+  const all = await inbox.all()
+  const open = all.filter(s => s.status !== 'terminal')
+  expect(all.filter(s => s.status === 'terminal').map(id)).toEqual([`${first}#1`, `${second}#1`, `${second}#3`])
+  expect(all.find(s => id(s) === `${second}#3`)?.lease).toBeTruthy()
+
+  expect([...await inbox.openStatuses()].map(([repository, statuses]) => [repository, [...statuses]])).toEqual(
+    [first, second].map(repository => [repository, open.filter(s => s.repository === repository).map(s => [s.number, s.status])]))
+  expect((await inbox.waitsToEvaluate(true, true)).map(id)).toEqual([`${first}#2`, `${second}#2`])
+  expect(await inbox.nextProbe()).toEqual({ repository: first, number: 2, probedAt: 0 })
+  expect((await inbox.claim(10)).map(claim => id(claim.snapshot))).toEqual(
+    [4, 5, 6].flatMap(number => [first, second].map(repository => `${repository}#${number}`)))
+
+  await inbox.recoverLeases()
+  expect((await inbox.all()).filter(s => s.lease).map(id)).toEqual(all.filter(s => s.lease).map(id).concat([4, 5, 6].flatMap(number => [`${first}#${number}`, `${second}#${number}`])).sort())
+  now += 3 * 60 * 60_000
+  await inbox.recoverLeases()
+  expect((await inbox.all()).filter(s => s.lease)).toEqual([])
+  expect((await inbox.get(second, 3))?.status).toBe('terminal')
+
+  await inbox.seed(first, pr(1, { updated_at: '2026-09-13T13:00:00Z' }))
+  expect((await inbox.openStatuses()).get(first)?.get(1)).toBe('ready')
+  expect((await inbox.claim(1)).map(claim => id(claim.snapshot))).toEqual([`${first}#3`])
+}, 30_000)
+
+it('reads open pull requests through the queue and lease indexes, whatever the closed history holds', async () => {
+  const { inbox, statements, execute } = await recorded(() => 1_000_000)
+  await mixed(inbox)
+  const table = 'vitehub_agent_state_babysitter_pull_requests'
+  const plans = async () => {
+    statements.length = 0
+    await inbox.recoverLeases()
+    await inbox.waitsToEvaluate(true, true)
+    await inbox.openStatuses()
+    await inbox.nextProbe()
+    await inbox.claim(1, { onlyBlocked: true })
+    await inbox.releaseLeases()
+    const reads = statements.filter(([statement]) => /^SELECT (?:p\.)?repository\b/.test(statement) && !/WHERE scope=\? AND repository=\? AND number=\?/.test(statement))
+    expect(reads).toHaveLength(6)
+    const details: string[] = []
+    for (const [statement, args] of reads) {
+      const rows = await execute(`EXPLAIN QUERY PLAN ${statement}`, args)
+      details.push(rows.map(row => String(row.detail)).find(detail => /^(?:SEARCH|SCAN) (?:p|\w+pull_requests)\b/.test(detail)) ?? '')
+    }
+    return details.map(detail => detail.replace(/^SEARCH \w+ USING INDEX /, '').replace(table, ''))
+  }
+  const indexed = ['_lease (scope=? AND lease_until<?)', ...Array.from({ length: 4 }, () => '_queue (scope=? AND status=?)'), '_lease (scope=?)']
+  expect(await plans()).toEqual(indexed)
+
+  await execute(`INSERT INTO ${table} (scope, repository, number, status, generation, handled, dirty_at, next_at, lease, lease_until, waiting, progress_blocked, state, summary, value)
+    WITH RECURSIVE history(number) AS (SELECT 100 UNION ALL SELECT number + 1 FROM history WHERE number < 600)
+    SELECT '', '${first}', number, 'terminal', 1, 1, number, 0, NULL, 0, 0, 0, 'closed', '{}', '{}' FROM history`)
+  expect(await plans()).toEqual(indexed)
+  await execute('ANALYZE')
+  expect(await plans()).toEqual(indexed)
+}, 30_000)
+
+it('adds the lease index to a database that an earlier version created', async () => {
+  const { path, storage, inbox } = await recorded(() => 1_000_000)
+  await mixed(inbox)
+  const db = openSqlite(path)
+  db.exec(`DROP INDEX vitehub_agent_state_babysitter_pull_requests_lease; DELETE FROM vitehub_agent_state_babysitter_schema_version WHERE version=4`)
+
+  const upgraded = new PullRequestInbox({ storage, repositories: [first, second], clock: () => 1_000_000 + 3 * 60 * 60_000 })
+  await upgraded.recoverLeases()
+  expect((await upgraded.all()).filter(s => s.lease)).toEqual([])
+  expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_lease'`).get()?.sql).toMatch(/WHERE lease IS NOT NULL/)
+  expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(4)
+}, 30_000)

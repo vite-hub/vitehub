@@ -2327,6 +2327,8 @@
         "data-variant"
       ],
       "types": [
+        "CommentComposerProps",
+        "CommentComposerEmits",
         "CommentComposerSlots"
       ]
     },
@@ -2972,6 +2974,7 @@
         "data-size"
       ],
       "types": [
+        "CommentReplyProps",
         "CommentReplySlots"
       ]
     },
@@ -3256,6 +3259,8 @@
         "data-status"
       ],
       "types": [
+        "CommentThreadProps",
+        "CommentThreadEmits",
         "CommentThreadSlots"
       ]
     },
@@ -4268,7 +4273,7 @@
         },
         {
           "name": "field",
-          "type": "((field: ComponentField) => VNodeChild) | undefined",
+          "type": "((field: K) => VNodeChild) | undefined",
           "required": false
         },
         {
@@ -5314,7 +5319,7 @@
         },
         {
           "name": "field",
-          "type": "((field: ComponentField) => VNodeChild) | undefined",
+          "type": "((field: K) => VNodeChild) | undefined",
           "required": false
         },
         {

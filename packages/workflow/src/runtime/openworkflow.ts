@@ -49,6 +49,7 @@ interface OpenWorkflowRuntime {
   findRuns: (id: string, name?: string) => Promise<StoredRunIdentity[]>
   retireRunKey: (name: string, runId: string, key: string) => Promise<void>
   slots: (workflow: string, run: string) => WorkflowConcurrencySlots
+  wakeWorkers: Set<() => void>
   workflows: Map<string, OpenWorkflowRunnable>
 }
 
@@ -263,6 +264,7 @@ async function createOpenWorkflowRuntime(
     findRuns: createStoredRunLookup(backend, options),
     retireRunKey: createRunKeyRetirement(backend, options),
     slots: (workflow, run) => (slots ??= createOpenWorkflowSlots(backend, storage))(workflow, run),
+    wakeWorkers: new Set(),
     workflows: new Map(),
   }
 }
@@ -674,6 +676,10 @@ async function listOpenWorkflowStepAttempts(backend: OpenWorkflowBackend, workfl
   return attempts
 }
 
+function wakeOpenWorkflowWorkers(runtime: OpenWorkflowRuntime): void {
+  for (const wake of runtime.wakeWorkers) wake()
+}
+
 export async function runOpenWorkflow<TPayload = unknown, TResult = unknown>(
   config: ResolvedWorkflowOptions,
   name: string,
@@ -697,11 +703,13 @@ export async function runOpenWorkflow<TPayload = unknown, TResult = unknown>(
       ? { ...(options.id ? { idempotencyKey: options.id } : {}), ...(startAt === undefined ? {} : { availableAt: new Date(startAt) }) }
       : undefined
     const start = () => workflow.run(payload, runOptions)
-    return await start().catch((error) => {
+    const started = await start().catch((error) => {
       if (!options.id) throw error
       firstAcknowledgementUnknown = getWorkflowProviderStatus(error) === undefined
       return start()
     })
+    if (startAt === undefined || startAt <= Date.now()) wakeOpenWorkflowWorkers(runtime)
+    return started
   }, {
     acknowledgement: (_error, status) => firstAcknowledgementUnknown || status === undefined
       ? "unknown"
@@ -822,6 +830,7 @@ export async function sendOpenWorkflowEvent(config: ResolvedWorkflowOptions, nam
     return true
   })
   if (!accepted) throw workflowErrorDiagnostics.WORKFLOW_EVENT_NOT_WAITING({ run: id })
+  wakeOpenWorkflowWorkers(runtime)
 }
 
 /**

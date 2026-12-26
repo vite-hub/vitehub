@@ -61,7 +61,7 @@ const packageJson = parsePackageManifest(
 const stylesheet = readFileSync(new URL("../dist/styles.css", import.meta.url), "utf8");
 const sourceStylesheet = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
-const publicEntries = [".", "./diffs", "./diffs/core", "./editor", "./editor-preview", "./file-tree", "./file-tree/core", "./headless", "./highlight", "./highlight/core", "./markdown", "./markdown/core", "./markdown/string-core", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./primitive-rail", "./vite", "./workspace"];
+const publicEntries = [".", "./comments/core", "./diffs", "./diffs/core", "./editor", "./editor/core", "./editor-preview", "./file-tree", "./file-tree/core", "./headless", "./highlight", "./highlight/core", "./markdown", "./markdown/core", "./markdown/string-core", "./markdown-editor", "./message-parts", "./motion", "./motion/core", "./nuxt", "./playground", "./primitive-rail", "./vite", "./workspace"];
 const scopedStyleEntries = ["./styles/chat.css", "./styles/comments.css", "./styles/core.css", "./styles/primitive-rail.css", "./styles/review.css", "./styles/workspace.css"];
 
 describe("@vite-hub/ui package contract", () => {
@@ -195,10 +195,16 @@ describe("@vite-hub/ui package contract", () => {
   it("keeps Tiptap out of the root barrel and its own dependency", () => {
     const dist = new URL("../dist/", import.meta.url);
     expect(readFileSync(new URL("index.js", dist), "utf8")).not.toContain("@tiptap/");
-    const markdown = readFileSync(new URL("markdown-editor.js", dist), "utf8");
-    const shared = markdown.match(/from "(\.\/editor-[\w-]+\.js)"/)?.[1];
-    expect(shared).toBeDefined();
-    expect(readFileSync(new URL(shared!, dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
+    const seen = new Set<string>();
+    const queue = ["markdown-editor.js"];
+    for (const file of queue) {
+      if (seen.has(file)) continue;
+      seen.add(file);
+      queue.push(...[...readFileSync(new URL(file, dist), "utf8").matchAll(/from "\.\/([\w-]+\.js)"/g)].map((match) => match[1]!));
+    }
+    const shared = [...seen].filter((file) => /^editor-[\w-]+\.js$/.test(file));
+    expect(shared).toHaveLength(1);
+    expect(readFileSync(new URL(shared[0]!, dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
   });
 
   it("ships message parts without a separate chat package", () => {

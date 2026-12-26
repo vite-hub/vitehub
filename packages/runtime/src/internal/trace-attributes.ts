@@ -2,6 +2,7 @@ import type { TraceEventContentPolicy } from "../index.ts"
 import { isRuntimeObject } from "./runtime-type.ts"
 
 const contentAttributeKeys = new Set([
+  "gen_ai.completion", "gen_ai.system_instructions", "gen_ai.tool.definitions", "gen_ai.tool.call.arguments",
   "args", "body", "content", "data", "input", "message", "messages", "output",
   "payload", "progress", "prompt", "raw", "request", "response", "result", "stack", "stacktrace", "text", "title",
 ])

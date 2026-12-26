@@ -6,6 +6,7 @@ import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stre
 import { registerAgentInvocationsStore } from "./internal/invocation-store.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
+import { appendObservationBatch } from "./invocations/observation-batch.ts"
 import { searchableAgentInvocationText } from "./invocations/search.ts"
 import { createTraceEventLog, isRuntimeDiagnostic, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
@@ -217,6 +218,8 @@ export interface AgentInvocationStoreUpdateInput {
   workflow?: AgentInvocationWorkflowBinding
   /** Append with a stable observation identity and a sequence assigned atomically by the store. */
   appendObservation?: Omit<TraceEventLogEntry, "sequence">
+  /** Appends these in order in one write. The first that does not fit ends the write without an error, and is missing from the returned record. */
+  appendObservations?: readonly Omit<TraceEventLogEntry, "sequence">[]
   annotations?: AgentInvocationRecord["annotations"]
   /** Current Driver that cannot enforce cancellation. `null` clears a previous Driver's marker. */
   cancelNotEnforcedBy?: string | null
@@ -1675,6 +1678,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   input: AgentInvocationStoreUpdateInput,
   budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
+  if (input.appendObservations) return appendObservationBatch(record, input, budgetState, applyAgentInvocationStoreUpdateWithBudget)
   const { appendObservation: appended, otlpAgentName } = input
   const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
   const isAppend = input.appendObservation !== undefined

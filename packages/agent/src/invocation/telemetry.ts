@@ -3,6 +3,7 @@
  * Live exports go in batches. A Capability that does not allow content gets no inputs, instructions or outputs.
  * An export failure is logged and does not fail the Invocation.
  */
+import { driverMessageKeys, driverMessages, selectedHistoryMessage } from "./telemetry-messages.ts"
 import { agentInvocationName } from "../internal/agent-invocation-name.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import {
@@ -221,7 +222,27 @@ export function agentTelemetryUsesContent(registration: { content?: AgentTelemet
 const errorAttributeKeys = new Set(["error.message", "error.stack", "exception.stacktrace", "tool.error"])
 
 
+export function selectedToolOutput(policy: AgentTelemetryContentPolicy, attributes: Record<string, unknown> | undefined, failed: boolean): boolean {
+  return policy.toolOutputs && (policy.errors || (!failed && attributes?.["tool.error"] == null && attributes?.["error.message"] == null))
+}
+
+export function selectedGenAiContent(key: string, policy: AgentTelemetryContentPolicy): boolean | undefined {
+  switch (key) {
+    case "gen_ai.input.messages":
+    case "gen_ai.prompt": return policy.messageInputs
+    case "gen_ai.output.messages":
+    case "gen_ai.completion": return policy.messageOutputs
+    case "gen_ai.system_instructions": return policy.systemInstructions
+    case "gen_ai.tool.definitions": return policy.tools
+    case "gen_ai.tool.call.arguments": return policy.toolInputs
+    case "gen_ai.tool.call.result": return policy.toolOutputs
+    default: return undefined
+  }
+}
+
 function allowedAgentTelemetryContent(key: string, policy: AgentTelemetryContentPolicy): boolean {
+  const selected = selectedGenAiContent(key, policy)
+  if (selected !== undefined) return selected
   if (errorAttributeKeys.has(key)) return policy.errors
   if (!isTraceContentAttributeKey(key)) return false
   if (key === "tool.input" || key === "approval.input") return policy.toolInputs
@@ -255,7 +276,7 @@ function agentTelemetryMessagesForContent(
   const selected = value.filter((message) => {
     const contentClass = agentTelemetryMessageContentClass(message)
     return contentClass !== undefined && policy[contentClass]
-  })
+  }).map(message => selectedHistoryMessage(message, policy)).filter(Boolean)
   return selected.length ? selected : undefined
 }
 
@@ -264,6 +285,11 @@ function agentTelemetryAttributeForContent(
   value: unknown,
   policy: AgentTelemetryContentPolicy,
 ): { selected: true, value: unknown } | undefined {
+  if (driverMessageKeys.has(key)) {
+    if (!selectedGenAiContent(key, policy)) return
+    const messages = driverMessages(value, policy)
+    return messages === undefined ? undefined : { selected: true, value: messages }
+  }
   if (key === "input.messages") {
     const messages = agentTelemetryMessagesForContent(value, policy)
     return messages ? { selected: true, value: messages } : undefined
@@ -273,10 +299,8 @@ function agentTelemetryAttributeForContent(
     return messages ? { selected: true, value: messages } : undefined
   }
   if (key === "input.trigger.message" || (key === "input.message" && typeof value !== "string")) {
-    const contentClass = agentTelemetryMessageContentClass(value)
-    return contentClass !== undefined && policy[contentClass]
-      ? { selected: true, value }
-      : undefined
+    const message = agentTelemetryMessagesForContent([value], policy)?.[0]
+    return message ? { selected: true, value: message } : undefined
   }
   return allowedAgentTelemetryContent(key, policy) ? { selected: true, value } : undefined
 }
@@ -342,9 +366,11 @@ function withAgentTelemetryContentAttributes(
   safe: Record<string, unknown> | undefined,
   full: Record<string, unknown> | undefined,
   policy: AgentTelemetryContentPolicy,
+  failed: boolean,
 ): Record<string, unknown> {
   const { "content.omitted": _omitted, ...safeAttributes } = safe || {}
   const allowedEntries = Object.entries(full || {}).flatMap(([key, value]) => {
+    if ((key === "tool.output" || key === "gen_ai.tool.call.result") && !selectedToolOutput(policy, full, failed)) return []
     if (key === "message.content" && full?.["message.role"] !== undefined) {
       const contentClass = agentTelemetryMessageContentClass({ role: full?.["message.role"] })
       return contentClass !== undefined && policy[contentClass] ? [[key, value] as const] : []
@@ -374,10 +400,10 @@ function withAgentTelemetryContent(
     if (!full) return span
     return {
       ...span,
-      attributes: withAgentTelemetryContentAttributes(span.attributes, full.attributes, policy),
+      attributes: withAgentTelemetryContentAttributes(span.attributes, full.attributes, policy, full.status.code === "ERROR"),
       events: span.events?.map((event, eventIndex) => ({
         ...event,
-        attributes: withAgentTelemetryContentAttributes(event.attributes, full.events?.[eventIndex]?.attributes, policy),
+        attributes: withAgentTelemetryContentAttributes(event.attributes, full.events?.[eventIndex]?.attributes, policy, event.name === "agent.tool.error"),
       })),
     }
   })
@@ -392,7 +418,7 @@ function withAgentTelemetryLogContent(
   const policy = agentTelemetryContentPolicy(options)
   return metadata.map((record, index) => ({
     ...record,
-    attributes: withAgentTelemetryContentAttributes(record.attributes, content[index]?.attributes, policy),
+    attributes: withAgentTelemetryContentAttributes(record.attributes, content[index]?.attributes, policy, record.eventName === "agent.tool.error"),
   }))
 }
 
@@ -467,7 +493,14 @@ async function exportAgentTelemetryTraces<TRuntimeConfig extends AgentRuntimeCon
   const configuration = getAgentTelemetryConfiguration(context)
   const model = configuration?.value.driver.model
   const provider = model?.provider || configuration?.value.driver.provider
-  const metadataSpans = traceEventsToOpenTelemetrySpans(run.events, { content: "metadata" })
+  let modelCallId: string | undefined
+  const spanEvents = run.events.map(event => {
+    const callId = event.attributes?.["model.call.id"]
+    if (event.name === "agent.model.call.start" && typeof callId === "string") modelCallId = callId
+    if (!modelCallId || event.name !== "agent.message.delta") return event
+    return { ...event, attributes: { ...event.attributes, "message.model.call.id": modelCallId } }
+  })
+  const metadataSpans = traceEventsToOpenTelemetrySpans(spanEvents, { content: "metadata" })
   let contentSpans: OpenTelemetrySpanView[] | undefined
   const terminalSequence = run.events.at(-1)!.sequence
   const exports = await Promise.allSettled(telemetry.map(async (item) => {
@@ -475,7 +508,7 @@ async function exportAgentTelemetryTraces<TRuntimeConfig extends AgentRuntimeCon
     const selectedSpans = registration.content && agentTelemetryUsesContent(registration)
       ? withAgentTelemetryContent(
           metadataSpans,
-          contentSpans ||= traceEventsToOpenTelemetrySpans(run.events, { content: "content" }),
+          contentSpans ||= traceEventsToOpenTelemetrySpans(spanEvents, { content: "content" }),
           registration.content,
         )
       : metadataSpans

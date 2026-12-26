@@ -14,6 +14,7 @@
  * The core changes `busy` and `error` of the draft in place, so the record must give a draft that the framework
  * observes deeply. It renders nothing and reads `window` and `document` only in an action or in `connect()`.
  */
+// doctor-disable-next-line vitehub/prefer-vite-hub-imports -- @vite-hub/ui is an owner package, so it imports the sibling owner package directly.
 import {
   appCommentsBase,
   commentsApiCan,
@@ -22,7 +23,7 @@ import {
   createCommentsRestRequest,
   onCommentsGuestSaved,
   readCommentsGuest,
-  resolveAnchor,
+  resolveAnchors,
   type AnchorPoint,
   type AnchorPosition,
   type AnchorTarget,
@@ -230,6 +231,35 @@ export function commentsSessionUser(serverUser: CommentUser | undefined, guest: 
   return serverUser ?? (guest ? commentsGuestUser(guest) : undefined);
 }
 
+/**
+ * Every person that the state knows, once each: the ones that `users()` found, the `people` option, the authors of the
+ * threads, the user who resolved one, and the signed-in user. A later entry replaces an earlier one only when the earlier
+ * one has no `username` and the later one has a `username` or a `name`.
+ */
+export function commentPeople(sources: { found: Iterable<CommentUser>; people: Iterable<CommentUser>; threads: readonly CommentThread[]; user: CommentUser | undefined }): CommentUser[] {
+  const known = new Map<string, CommentUser>();
+  const add = (person: CommentUser | undefined) => {
+    if (!person) return;
+    const previous = known.get(person.id);
+    if (!previous || (!previous.username && (person.username || person.name))) known.set(person.id, person);
+  };
+  for (const person of sources.found) add(person);
+  for (const person of sources.people) add(person);
+  for (const thread of sources.threads) {
+    add(thread.author);
+    add(thread.resolvedBy);
+    for (const message of thread.messages) add(message.author);
+  }
+  add(sources.user);
+  return [...known.values()];
+}
+
+/** The outbox entries that wait or go out now. */
+export const queuedOutboxEntries = (entries: readonly CommentsOutboxEntry[]): CommentsOutboxEntry[] => entries.filter(entry => entry.status !== "failed");
+
+/** The outbox entries that the server refused. */
+export const failedOutboxEntries = (entries: readonly CommentsOutboxEntry[]): CommentsOutboxEntry[] => entries.filter(entry => entry.status === "failed");
+
 /** The record that the core reads and writes. The framework owns it and observes it. */
 export interface CommentsCoreView {
   active: boolean;
@@ -351,9 +381,9 @@ export function createCommentsCore(host: CommentsCoreHost) {
 
   function measure(): void {
     const marked = host.marked();
-    const next = new Map<string, AnchorPosition>();
-    for (const thread of view.threads.filter(thread => marked.has(thread.id))) next.set(thread.id, resolveAnchor(thread.anchor, root()));
-    if (view.draft) next.set(draftPositionKey, resolveAnchor(view.draft.anchor, root()));
+    const anchors = view.threads.filter(thread => marked.has(thread.id)).map(thread => [thread.id, thread.anchor] as const);
+    if (view.draft) anchors.push([draftPositionKey, view.draft.anchor]);
+    const next = resolveAnchors(anchors, root());
     const previous = view.positions;
     const same = next.size === previous.size && [...next].every(([key, position]) => samePosition(position, previous.get(key)));
     if (!same) view.positions = next;
