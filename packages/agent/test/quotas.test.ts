@@ -8,6 +8,7 @@ import { beforeEach, expect, it, vi } from "vitest"
 import { capabilityFinishDeliveryReminderSymbol, capabilityInvocationStartSymbol } from "../src/capability-runtime.ts"
 import { quotas } from "../src/capabilities.ts"
 import { combineCallRecords, isAsyncIterable, sumCallUsage } from "../src/agent-output.ts"
+import { isUIMessageStreamResult } from "../src/stream-output.ts"
 import { defineChatCapability } from "../src/chat-trigger.ts"
 import { createChannelChatRouteHandler } from "../src/server/internal.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
@@ -336,4 +337,36 @@ it.each([true, false])("counts stream steps until a cumulative total arrives (ea
     if (early) break
   }
   expect(await counts()).toEqual(early ? [0, 155] : [1, 160])
+})
+
+it("charges all preserved UI steps when the reader cancels with a reason", async () => {
+  const run = () => ({
+    toUIMessageStream: () => new ReadableStream({
+      start(controller) {
+        controller.enqueue({ type: "finish-step", usage: { totalTokens: 150 } })
+        controller.enqueue({ type: "finish-step", usage: { totalTokens: 5 } })
+      },
+    }),
+  })
+  const result = await runAgentWithContext(defineAgent({ capabilities: [quotas(limits)], driver: { run } }), runtime, input)
+  if (!isUIMessageStreamResult(result)) throw new Error("Expected a UI stream")
+  const reader = result.toUIMessageStream().getReader()
+  await reader.read()
+  await reader.read()
+  await reader.cancel("client disconnected")
+  await vi.waitFor(async () => expect(await counts()).toEqual([0, 155]))
+})
+
+it("uses the cumulative finish total after an explicit usage event", async () => {
+  async function* chunks() {
+    yield { type: "usage", usageRecord: { usage: { totalTokens: 5 } } }
+    yield { type: "finish", totalUsage: { totalTokens: 160 } }
+  }
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ fullStream: chunks() }) } })
+  const stream = await streamAgentInline(agent, runtime, input)
+  if (!isAsyncIterable(stream)) throw new Error("Expected an Agent stream")
+  const events: unknown[] = []
+  for await (const event of stream) events.push(event)
+  expect(events).toContainEqual(expect.objectContaining({ type: "finish" }))
+  expect(await counts()).toEqual([1, 160])
 })

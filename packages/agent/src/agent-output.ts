@@ -915,7 +915,7 @@ async function* streamChunksToEvents(
         && (!("role" in chunk) || (chunk.role ?? "assistant") === "assistant")
       if (explicitlyPhasedTextChunk && observation) observation.explicitTextPhaseSeen = true
       const event = toAgentStreamEvent(chunk, toolNames, textPhases, undefined, messageState)
-      if (!explicitUsageEvent && event?.type !== "usage") {
+      if ((!explicitUsageEvent || event?.type === "finish") && event?.type !== "usage") {
         const reported = usageRecordFromStreamChunk(chunk, usageSource)
         if (reported) {
           usageRecord = streamUsageAfterChunk(chunk, usageRecord, reported)

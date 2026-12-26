@@ -16,7 +16,7 @@ import { asUnknownBoundary, isRuntimeObject, isRuntimeRecord } from "./internal/
 import agentRegistry, { loadAgentHost } from "#vitehub/agent/registry"
 import { acquireAgentCapacity, agentCapacityScope, inspectAgentCapacity } from "./internal/agent-capacity.ts"
 import { channelDriverSourceSymbol, setChannelDriverAgentDeriver } from "./internal/channel-driver.ts"
-import { hasRecordedDriverUsage } from "./internal/auxiliary-usage.ts"
+import { hasRecordedDriverUsage, streamUsageAfterChunk } from "./internal/auxiliary-usage.ts"
 import { normalizeAgentDriver } from "./internal/agent-driver.ts"
 import { agentOutputEventObserverContextKey, progressSummaryOutputContextKey } from "./internal/agent-output-events.ts"
 import { openAgentInvocationLifecycle } from "./internal/invocation-lifecycle.ts"
@@ -2967,7 +2967,8 @@ async function executeAgentInvocationWithCapacityLease<
                       onChunk(chunk) {
                         collectToolResult(chunk)
                         streamedText += uiMessageTextDelta(chunk) || ""
-                        streamedUsageRecord = usageRecordFromStreamChunk(chunk, rendered) ?? streamedUsageRecord
+                        const reported = usageRecordFromStreamChunk(chunk, rendered)
+                        if (reported) streamedUsageRecord = streamUsageAfterChunk(chunk, streamedUsageRecord, reported)
                       },
                     },
                   )
