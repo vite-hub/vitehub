@@ -916,7 +916,10 @@ async function materializeWorkspace(
           firstFailure ??= { error }
         }
       }
-      await Promise.all(Array.from({ length: Math.min(sessionArchiveReadConcurrency, files.length) }, worker))
+      const archiveConcurrency = files.every(entry => typeof entry.size === "number")
+        ? Math.min(sessionArchiveReadConcurrency, files.length)
+        : 1
+      await Promise.all(Array.from({ length: archiveConcurrency }, worker))
       if (firstFailure) throw firstFailure.error
       abortSignal?.throwIfAborted()
       if (exceeded) return false
