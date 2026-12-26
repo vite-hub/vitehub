@@ -627,6 +627,27 @@ describe("image variants on the fs driver", () => {
     expect(again.headers.get("etag")).toBe(response.headers.get("etag"))
   })
 
+  it("stores color on the first write without conditional replacement", async () => {
+    const { putIf: _putIf, ...plain } = driver
+    const store = createBlobStorage(plain, "default", { images: transformer })
+    ok(await store.put("plain.jpg", await photo(400, 200)))
+    await (await store.serve(request(), "plain.jpg", { variant: { width: 380 } })).body?.cancel()
+    const download = vi.spyOn(plain, "getArrayBuffer")
+    expect(ok(await store.media.get("plain.jpg"))?.color).toBeDefined()
+    expect(download).not.toHaveBeenCalled()
+  })
+
+  it("keeps edits made during a stale record rebuild", async () => {
+    ok(await storage.put("photo.jpg", await photo(400, 200)))
+    const { getArrayBuffer } = driver
+    vi.spyOn(driver, "getArrayBuffer").mockImplementationOnce(async (path, options) => {
+      ok(await storage.media.update("photo.jpg", { alt: "Edited" }))
+      return getArrayBuffer.call(driver, path, options)
+    })
+    await (await storage.serve(request(), "photo.jpg", { variant: { width: 380 } })).body?.cancel()
+    expect(ok(await storage.media.get("photo.jpg"))).toMatchObject({ alt: "Edited" })
+  })
+
   it("keeps a record published after the parallel read missed it", async () => {
     vi.spyOn(driver, "get").mockResolvedValueOnce(null)
     const response = await storage.serve(request(), "photo.jpg", { variant: { width: 380 } })

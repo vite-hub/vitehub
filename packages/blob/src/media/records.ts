@@ -325,24 +325,30 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     await writeJson(recordPath(record.pathname), stored)
   }
 
-  async function saveAnalysis(record: MediaRecord, mode: "create" | "color" | "rebuild"): Promise<MediaRecord> {
+  async function saveAnalysis(record: MediaRecord, mode: "create" | "color" | MediaRecord): Promise<MediaRecord> {
     const path = recordPath(record.pathname)
     try {
       let condition: BlobDriverPutCondition
       if (mode === "create" && driver.putIf && driver.capabilities?.createOnly !== false) {
         condition = { type: "create" }
       }
-      else if (mode === "color") {
+      else if (mode !== "create" && driver.putIf && driver.capabilities?.ifMatch !== false) {
         const head = await driver.head(path, { fresh: true })
         const latest = await readRecord(record.pathname, { fresh: true })
-        if (!latest || latest.etag !== record.etag || latest.hash !== record.hash) return record
-        if (latest.color) return latest
-        record = { ...latest, color: record.color }
-        if (!head?.etag || !driver.putIf || driver.capabilities?.ifMatch === false) return record
+        if (!latest) return record
+        if (mode === "color") {
+          if (latest.etag !== record.etag || latest.hash !== record.hash) return record
+          if (latest.color) return latest
+          record = { ...latest, color: record.color }
+        }
+        else if (JSON.stringify(latest) !== JSON.stringify(mode)) {
+          return latest.etag === record.etag && latest.hash === record.hash ? latest : { ...record, ...editorialFields(latest) }
+        }
+        if (!head?.etag) return record
         condition = { type: "replace", etag: head.etag }
       }
       else {
-        await writeRecord(record)
+        if (mode !== "color") await writeRecord(record)
         return record
       }
       const { url: _url, ...stored } = record
@@ -350,7 +356,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!saved) {
         const winner = await readRecord(record.pathname, { fresh: true })
         if (winner && winner.etag === record.etag && winner.hash === record.hash) return { ...winner, color: winner.color ?? record.color }
-        if (winner && mode === "create") return { ...record, ...editorialFields(winner) }
+        if (winner && mode !== "color") return { ...record, ...editorialFields(winner) }
       }
     }
     catch (error) {
@@ -438,8 +444,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
     const bytes = await driver.getArrayBuffer(pathname, options)
     if (!bytes) return null
-    const record = probed(objectRecord(object, stored), object, await analyze(new Uint8Array(bytes), object.contentType, includeColor))
-    return { bytes, record: await saveAnalysis(record, stored ? "rebuild" : "create") }
+    const eagerColor = includeColor || !driver.putIf || driver.capabilities?.ifMatch === false
+    const record = probed(objectRecord(object, stored), object, await analyze(new Uint8Array(bytes), object.contentType, eagerColor))
+    return { bytes, record: await saveAnalysis(record, stored ?? "create") }
   }
 
   async function requireRecord(pathname: string): Promise<MediaRecord> {
