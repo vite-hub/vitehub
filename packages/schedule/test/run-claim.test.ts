@@ -49,6 +49,32 @@ describe("run creation across processes", () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
+  it("allows a retry when reading the previous run's attempts fails", async () => {
+    const kv = sharedKV(true)
+    const runStore = await otherProcessStore(kv)
+    const { executeSchedule } = await import("../src/runtime/execute.ts")
+    const run = vi.fn()
+    const execute = (scheduledAt: Date) => executeSchedule({
+      definition: { cron: "0 9 * * *", run },
+      runStore,
+      scheduleId: "report",
+      scheduledAt,
+      source: "static",
+      target: "report",
+    })
+    await execute(new Date("2026-12-18T09:00:00Z"))
+    const next = new Date("2026-12-19T09:00:00Z")
+    const get = kv.get
+    kv.get = <T>(key: string) => {
+      if (key.includes("run-attempt-index")) throw new Error("Cannot read attempts")
+      return get<T>(key)
+    }
+    await expect(execute(next)).rejects.toThrow("Cannot read attempts")
+    kv.get = get
+    await execute(next)
+    expect(run).toHaveBeenCalledTimes(2)
+  })
+
   it("uses the atomic write of the storage that the KV package offers", async () => {
     const setIfAbsent = vi.fn(async () => [undefined, true] as const)
     const wrapped = createScheduleKVStorage({

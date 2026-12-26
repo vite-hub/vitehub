@@ -500,17 +500,17 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         const storedRun = { ...serializeScheduleRun(run), ...(oneShot ? { oneShot } : {}) }
         const storedAttempt = serializeScheduleRunAttempt(attempt)
         const writes: KVWrite[] = [[indexKey, { id: run.id }]]
-        if (store.setIfAbsent) {
-          if (!await store.setIfAbsent(key, storedRun)) {
-            const winner = await get<StoredScheduleRunRecord>(key)
-            if (winner) return { created: false, run: cloneScheduleRun(winner) }
-            throw scheduleErrorDiagnostics.SCHEDULE_R0033({ message: `Schedule Run already exists: ${run.id}` })
-          }
-        }
-        else writes.push([key, storedRun])
+        if (!store.setIfAbsent) writes.push([key, storedRun])
         if (isNewest) writes.push([newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun])
         writes.push([attKey, storedAttempt], [attemptsIdxKey, [attempt.id]])
-        const commit = async (extraWrites: KVWrite[]) => {
+        const commit = async (extraWrites: KVWrite[]): ReturnType<ScheduleRunStoreBatch["startRun"]> => {
+          if (store.setIfAbsent) {
+            if (!await store.setIfAbsent(key, storedRun)) {
+              const winner = await get<StoredScheduleRunRecord>(key)
+              if (winner) return { created: false, run: cloneScheduleRun(winner) }
+              throw scheduleErrorDiagnostics.SCHEDULE_R0033({ message: `Schedule Run already exists: ${run.id}` })
+            }
+          }
           try {
             await writeMany(extraWrites.length ? [...writes, ...extraWrites] : writes)
           }
@@ -518,14 +518,11 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
             await Promise.allSettled([store.delete(indexKey), store.delete(key), store.delete(attKey), store.delete(attemptsIdxKey)])
             throw error
           }
+          return { attempt: cloneScheduleRunAttempt(attempt), created: true, run: cloneScheduleRun(run) }
         }
-        if (isNewest && previous && previous.id !== run.id) {
-          await withRetireRunWrites(previous.id, commit)
-        }
-        else {
-          await commit([])
-        }
-        return { attempt: cloneScheduleRunAttempt(attempt), created: true, run: cloneScheduleRun(run) }
+        return isNewest && previous && previous.id !== run.id
+          ? await withRetireRunWrites(previous.id, commit)
+          : await commit([])
       })))
     },
     async finishRun(run, attemptId, status, extra, now) {
@@ -629,14 +626,14 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         const ttl = ttlUntil(expiresAt)
         const stored = { ...serializeScheduleRun(run), ...(oneShot ? { oneShot } : {}), ...(expiresAt === undefined ? {} : { expiresAt }) }
         const writes: KVWrite[] = [[indexKey, { id: run.id }, ttl]]
-        if (store.setIfAbsent) {
-          if (!await store.setIfAbsent(key, stored, ttl)) {
-            throw scheduleErrorDiagnostics.SCHEDULE_R0033({ message: `Schedule Run already exists: ${run.id}` })
-          }
-        }
-        else writes.push([key, stored, ttl])
+        if (!store.setIfAbsent) writes.push([key, stored, ttl])
         if (isNewest) writes.push([newestKey, { id: run.id, scheduledAt: run.scheduledAt.getTime() } satisfies NewestRun])
         const commit = async (extraWrites: KVWrite[]) => {
+          if (store.setIfAbsent) {
+            if (!await store.setIfAbsent(key, stored, ttl)) {
+              throw scheduleErrorDiagnostics.SCHEDULE_R0033({ message: `Schedule Run already exists: ${run.id}` })
+            }
+          }
           try {
             await writeMany(extraWrites.length ? [...writes, ...extraWrites] : writes)
           }

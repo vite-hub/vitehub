@@ -47,7 +47,7 @@ async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
   if (last !== undefined && now >= last && now - last < sweepInterval) return
   swept.set(db, now)
   try {
-    await queryRows(db, sql`DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} LIMIT ${sweepLimit})`)
+    await queryRows(db, sql`DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} LIMIT ${sweepLimit}) AND expires_at <= ${now}`)
   }
   catch (error) {
     logFailure({ field: "database", fields: { op: "schedule-kv-sweep" }, message: "Database could not delete expired schedule keys", error }, () => {
