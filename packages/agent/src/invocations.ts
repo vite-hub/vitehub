@@ -427,8 +427,8 @@ export interface AgentInvocations {
   /** Deletes a terminal record. Rejects when the store does not implement deletion. */
   delete(id: string): Promise<AgentInvocationDeleteOutcome>
   /**
-   * Deletes all records of one Auth user and stops the runs of these records in this process. A run in another
-   * process stops at its next claim renewal. Rejects when the store does not implement `deleteUser()`.
+   * Deletes all records of one Auth user and requests cancellation locally or at the next claim renewal in another
+   * process. Custom run Drivers must honor the abort signal to stop. Rejects when the store does not implement `deleteUser()`.
    */
   deleteUser(userId: string): Promise<readonly string[]>
   get(id: string, options?: AgentInvocationGetOptions): Promise<AgentInvocationRecord | undefined>

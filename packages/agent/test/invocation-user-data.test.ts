@@ -21,10 +21,10 @@ async function journal() {
   return { client, store, invocations: defineAgentInvocations({ store }) }
 }
 
-function agentFor(invocations: ReturnType<typeof defineAgentInvocations>, run: (invoker: AgentInvoker) => string | Promise<string> = () => "done") {
+function agentFor(invocations: ReturnType<typeof defineAgentInvocations>, run: (invoker: AgentInvoker, signal?: AbortSignal) => string | Promise<string> = () => "done") {
   let invoker: AgentInvoker = { id: "anonymous", kind: "anonymous" }
   const agent = defineAgent({
-    driver: { run: ({ invoker }) => run(invoker) },
+    driver: { run: ({ invoker, input }) => run(invoker, input.abortSignal) },
     invocations,
     invoker: { resolve: () => invoker },
     runtime: false,
@@ -83,6 +83,17 @@ describe("Agent Invocation user data", () => {
     expect(await invocations.deleteUser(owner)).toHaveLength(1)
   })
 
+  it("keeps whitespace in Auth ownership keys", async () => {
+    const { invocations } = await journal()
+    const { run } = agentFor(invocations)
+    await run({ id: "user-1", kind: "authUser" })
+    await run({ id: "chat-1", kind: "chat", meta: { authUserId: "user-1 " } })
+
+    expect(await invocations.deleteUser("user-1")).toHaveLength(1)
+    expect(await remaining(invocations)).toEqual(["user-1 "])
+    expect(await invocations.deleteUser("user-1 ")).toHaveLength(1)
+  })
+
   it("persists ownership on later writes if the first ownership update fails", async () => {
     const { store, invocations } = await journal()
     const update = store.update.bind(store)
@@ -99,12 +110,14 @@ describe("Agent Invocation user data", () => {
     expect(await invocations.deleteUser("user-1")).toHaveLength(1)
   })
 
-  it("stops a running invocation of the user and does not write its record back", async () => {
+  it("signals cancellation of a running invocation of the user and does not write its record back", async () => {
     const { invocations } = await journal()
     let started!: () => void
     let release!: () => void
     const running = new Promise<void>(resolve => started = resolve)
-    const { run } = agentFor(invocations, async () => {
+    let signal: AbortSignal | undefined
+    const { run } = agentFor(invocations, async (_, abortSignal) => {
+      signal = abortSignal
       started()
       await new Promise<void>(resolve => release = resolve)
       return "late"
@@ -113,6 +126,7 @@ describe("Agent Invocation user data", () => {
     await running
 
     expect(await invocations.deleteUser("user-1")).toHaveLength(1)
+    expect(signal?.aborted).toBe(true)
     release()
     await result
 

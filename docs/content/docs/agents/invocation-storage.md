@@ -393,7 +393,7 @@ const ids = await invocations.deleteUser(userId)
 ```
 
 - A record belongs to a user through `authUserId`. The journal sets it when the Invoker is an `authUser`, or when `invoker.meta.authUserId` names the user. Other Invokers, such as a chat platform user or a tenant, own no record here.
-- `deleteUser()` deletes pending and running records too, with their claims and step logs. A run of the user in this process stops. A run in another process stops when it renews its claim, and it does not write the record back.
+- `deleteUser()` deletes pending and running records too, with their claims and step logs. Agent signals cancellation in this process immediately and in another process at the next claim renewal. A custom `run` Driver must honor `input.abortSignal` to stop. A late result does not restore the record.
 - A turn that still waits in a hosted Workflow has no `authUserId` yet. `deleteUser()` does not find it, and the turn runs later and keeps its record. After it finishes, call `deleteUser()` again.
 - Records written before ViteHub stored `authUserId` have no owner, so `deleteUser()` cannot find them. Delete them with `prune()`.
 - A custom store needs `store.deleteUser(userId)`, which returns the deleted IDs. Without it, `deleteUser()` fails with `AGENT_R0932`, and Auth keeps the account.
