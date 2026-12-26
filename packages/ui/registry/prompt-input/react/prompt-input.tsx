@@ -234,8 +234,16 @@ export function PromptInputTextarea({ maxlength }: PromptInputTextareaProps) {
   const [touch, setTouch] = useState(false);
   useEffect(() => setTouch(touchOnly()), []);
   const element = useRef<HTMLTextAreaElement>(null);
-  const [initialText] = useState(context?.text);
+  const [initialText, setInitialText] = useState(context?.text);
   const [, restoreText] = useReducer((count: number) => count + 1, 0);
+  useLayoutEffect(() => {
+    setInitialText("");
+    const form = element.current?.form;
+    if (!form) return;
+    const reset = () => queueMicrotask(restoreText);
+    form.addEventListener("reset", reset);
+    return () => form.removeEventListener("reset", reset);
+  }, []);
   useLayoutEffect(() => {
     if (element.current && context && element.current.value !== context.text) element.current.value = context.text;
   });
