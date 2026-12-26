@@ -1282,9 +1282,28 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
-    const { cwd, matches } = createWorkspaceGlobMatcher(pattern, options)
-    const entries = await this.list(cwd, { recursive: true })
+    const { cwd, root, matches } = createWorkspaceGlobMatcher(pattern, options)
+    const prefix = await this.#globListPrefix(cwd, root)
+    if (prefix === undefined) return []
+    const entries = await this.list(prefix, { recursive: true })
     return entries.filter(entry => entry.type === "file" && matches(entry.path))
+  }
+
+  async #globListPrefix(from: string, to: string): Promise<string | undefined> {
+    if (to === from) return from
+    await this.#assertPathComponents(from)
+    if (this.#ignoreGit && isExcludedWorkspacePath(to, await gitIgnoredWorkspacePaths(this.root))) return undefined
+    let current = resolveInside(this.root, from)
+    for (const name of to.slice(from ? from.length + 1 : 0).split("/")) {
+      const dirents = await readdir(current, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") return []
+        throw error
+      })
+      if (!dirents.some(dirent => dirent.name === name && dirent.isDirectory())) return undefined
+      if (current !== this.root && dirents.some(dirent => isGitMetadataName(dirent.name))) return from
+      current = join(current, name)
+    }
+    return to
   }
 
   async stat(path: string): Promise<WorkspaceStat | undefined> {

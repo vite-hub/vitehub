@@ -27,7 +27,8 @@ interface ModelReply {
 
 async function loadAi(caller = "askWithModel()") {
   try {
-    return await import("ai")
+    const { generateText, jsonSchema, LoadAPIKeyError, Output } = await import("ai")
+    return { generateText, jsonSchema, LoadAPIKeyError, Output }
   }
   catch (error) {
     throw gatewayDiagnostics.GATEWAYS_R0011({

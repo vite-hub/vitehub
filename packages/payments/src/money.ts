@@ -11,8 +11,9 @@ function stripeDigits(code: string): number {
  * ISK and UGX take two decimals there, as every currency that is not listed does. That page no longer lists the
  * three-decimal currencies, so they come from Stripe's own commerce plugins.
  */
-export function formatAmount(amount: number, currency: string): string {
+export function formatAmount(amount: number, currency: string, provider = "stripe"): string {
   const code = currency.toUpperCase()
+  if (provider !== "stripe") return `${code} ${amount} (provider units)`
   const digits = stripeDigits(code)
   return new Intl.NumberFormat("en", { style: "currency", currency: code, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount / 10 ** digits)
 }

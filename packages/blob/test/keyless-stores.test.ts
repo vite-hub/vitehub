@@ -4,6 +4,7 @@ import { normalizeBlobOptions } from "../src/config.ts"
 import { createDriver as createGcsDriver } from "../src/drivers/gcs.ts"
 import { createDriver as createS3Driver } from "../src/drivers/s3.ts"
 import { findMissingStorePeers } from "../src/internal/files-sdk-peers.ts"
+import { getBlobVercelRuntimePackages } from "../src/internal/nitro-runtime.ts"
 import { clearActiveCloudflareEnv, setActiveCloudflareEnv } from "../src/runtime/state.ts"
 import { createBlobStorage } from "../src/storage.ts"
 import { fakeGcs, fakeIdentityProviders, fakeS3, LEAKED_BODY, routeFetch } from "./fixtures/keyless-providers.ts"
@@ -281,7 +282,9 @@ describe("keyless store config", () => {
     { bucket: "archive", driver: "gcs", workloadIdentityProvider },
     { bucket: "archive", driver: "gcs", serviceAccount: "blob@app.iam.gserviceaccount.com", workloadIdentityProvider },
   ] as const)("keeps literal identity settings in %o without requiring secret variables", (store) => {
-    expect(normalizeBlobOptions(store, { env: {} })?.store).toEqual(store)
+    const config = normalizeBlobOptions(store, { env: {} })
+    expect(config?.store).toEqual(store)
+    expect(getBlobVercelRuntimePackages(config!).map(pkg => pkg.name)).toEqual(["@vite-hub/blob"])
   })
 
   it.each([
