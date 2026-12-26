@@ -546,13 +546,22 @@ describe("image variants on the fs driver", () => {
     })
   })
 
-  it("serves the new image when the source changes after the variant is planned", async () => {
+  it.each([true, false])("replans a changed image with driver ETags enabled: %s", async (etag) => {
     const replacement = await photo(1000, 2000, { b: 200, g: 20, r: 20 })
-    const { get } = driver
+    const { get, head } = driver
+    if (!etag) {
+      vi.spyOn(driver, "head").mockImplementation(async (pathname) => {
+        const object = await head.call(driver, pathname)
+        return object && { ...object, etag: undefined }
+      })
+    }
+    let replaced = false
     vi.spyOn(driver, "get").mockImplementation(async (pathname) => {
-      const body = await get.call(driver, pathname)
-      if (pathname.startsWith("_vitehub/derived/") && !transformer.operations.length) await driver.put("photo.jpg", replacement, { contentType: "image/jpeg" })
-      return body
+      if (pathname === "photo.jpg" && !replaced) {
+        replaced = true
+        await driver.put("photo.jpg", replacement, { contentType: "image/jpeg" })
+      }
+      return get.call(driver, pathname)
     })
     const response = await storage.serve(request(), "photo.jpg", { variant: { width: 640 } })
     const image = sharp(new Uint8Array(await response.arrayBuffer()))

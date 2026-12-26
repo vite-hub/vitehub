@@ -62,6 +62,7 @@ export interface MediaVariantPlan {
   fallbackOnPhotonRejection: boolean
   /** Metadata of `source` that the plan already read. */
   object?: BlobObject
+  sourceHash?: string
   source: string
   transform?: NonNullable<BlobServeResponseOptions["transform"]>
 }
@@ -808,7 +809,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const key = `image:v1;src=${origin};${region}out=${geometry.width}x${geometry.height};fmt=${format};${quality === undefined ? "" : `q=${quality};`}engine=${transformer.name}`
       return {
         fallbackOnPhotonRejection: images.transformer === "auto" && transformer.name === "photon",
-        ...(replacement ? {} : { object }),
+        ...(replacement ? {} : { object, sourceHash: record.hash }),
         source: source.pathname,
         transform: { key, run: original => transformer.transform(original, operation) },
       }

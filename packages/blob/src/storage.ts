@@ -31,7 +31,7 @@ import { withHostPathnameLimits } from "./internal/host-limits.ts"
 import { emitBlobUpload } from "./internal/upload-event.ts"
 import { assertValidPathname, checkBlobPath, checkPathname, decodePathname, isInternalPath, isReservedPath, pathnameIssue, resolvedParts } from "./internal/pathname.ts"
 import { blobSizeToBytes } from "./internal/size.ts"
-import { createBlobMedia } from "./media/records.ts"
+import { createBlobMedia, type MediaVariantPlan } from "./media/records.ts"
 import { resolveBlobImages } from "./media/transformers.ts"
 
 const maxPartNumber = 10_000
@@ -486,7 +486,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       const [error, plan] = await blobResult("serve", store, () => media.planVariant(normalizedPath, options.variant!))
       if (error) return [error, undefined]
       if (plan) {
-        const result = await serveObject(request, plan.source, { ...options, transform: plan.transform }, plan.object, () => serveRequest(request, normalizedPath, options, attempt + 1), attempt)
+        const result = await serveObject(request, plan.source, { ...options, transform: plan.transform }, plan, () => serveRequest(request, normalizedPath, options, attempt + 1), attempt)
         const cause = result[0]?.cause
         if (!(plan.fallbackOnPhotonRejection && cause instanceof Error && "code" in cause && cause.code === "BLOB_IMAGE_INPUT_UNSUPPORTED")) return result
       }
@@ -521,7 +521,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     const policy = new Headers(options.headers).get("Content-Security-Policy")
     headers.set("Content-Security-Policy", policy ? `${policy}, sandbox` : "sandbox")
   }
-  async function serveObject(request: Request, normalizedPath: string, options: BlobServeResponseOptions, planned?: BlobObject, replan?: () => Promise<Result<Response, BlobErrorCode>>, start = 0): Promise<Result<Response, BlobErrorCode>> {
+  async function serveObject(request: Request, normalizedPath: string, options: BlobServeResponseOptions, plan?: MediaVariantPlan, replan?: () => Promise<Result<Response, BlobErrorCode>>, start = 0): Promise<Result<Response, BlobErrorCode>> {
     for (let attempt = start; attempt < 3; attempt++) {
       const [error, payload] = await blobResult("serve", store, async () => {
         if (!options.transform && driver.getStream && request.method === "GET") {
@@ -571,7 +571,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           return new Response(read.body, { headers })
         }
 
-        const meta = planned ?? await driver.head(normalizedPath)
+        const meta = plan?.object ?? await driver.head(normalizedPath)
         if (!meta) {
           await clearDerived(normalizedPath)
           return
@@ -587,6 +587,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
             originalBody = await driver.get(normalizedPath)
             if (!originalBody) return
             sourceVersion = await hashBlob(originalBody)
+            if (plan?.sourceHash && plan.sourceHash !== sourceVersion) return false
           }
           const fingerprint = await hashCacheKey([
             sourcePath, sourceVersion, meta.contentType, options.transform.key,
