@@ -2,33 +2,6 @@ import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-look
 import { applicationRequestOrigin, setApplicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
 
-declare const __VITEHUB_PUBLIC_URL__: unknown
-
-const hasStaticBuiltPublicUrl = typeof __VITEHUB_PUBLIC_URL__ !== "undefined"
-const staticBuiltPublicOrigin = hasStaticBuiltPublicUrl ? configuredAppOrigin() : undefined
-const publicUrlGlobalKey = ["__VITEHUB", "PUBLIC", "URL__"].join("_")
-
-let hasCachedPublicOrigin = false
-let cachedBuiltPublicUrl: unknown
-let cachedRawPublicUrl: string | undefined
-let cachedResolvedPublicOrigin: string | undefined
-
-function cachedConfiguredAppOrigin(target: unknown, request: Pick<Request, "url">): string | undefined {
-  if (hasStaticBuiltPublicUrl) return staticBuiltPublicOrigin
-  const built: unknown = Reflect.get(globalThis, publicUrlGlobalKey)
-  const binding = getCloudflareEnv(target)?.VITEHUB_PUBLIC_URL
-  const raw = typeof binding === "string" ? binding : globalThis.process?.env?.VITEHUB_PUBLIC_URL
-  if (hasCachedPublicOrigin && built === cachedBuiltPublicUrl && raw === cachedRawPublicUrl) {
-    return cachedResolvedPublicOrigin
-  }
-  const resolved = configuredAppOrigin(request)
-  cachedBuiltPublicUrl = built
-  cachedRawPublicUrl = raw
-  cachedResolvedPublicOrigin = resolved
-  hasCachedPublicOrigin = true
-  return resolved
-}
-
 /** The request options of `vitehub({ trustProxy, sameOriginWrites })` that the generated Nitro plugin passes. */
 export interface RequestPolicyOptions {
   trustProxy?: boolean
@@ -150,7 +123,7 @@ export function trustProxyFromEnv(event: RequestEventLike): boolean {
 }
 
 function usePublicOrigin(event: RequestEventLike): void {
-  const origin = cachedConfiguredAppOrigin(event, event.req)
+  const origin = configuredAppOrigin(event.req)
   if (!origin) return
   setApplicationRequestOrigin(event.req, origin)
   if (event.url.origin === origin) return
@@ -188,7 +161,7 @@ export function installRequestPolicy(nitroApp: NitroAppLike, options: RequestPol
       const site = request.headers.get("sec-fetch-site")
       const origin = request.headers.get("origin")
       const crossSite = Boolean(site) && site !== "same-origin" && site !== "none"
-      const publicOrigin = usePublic ? cachedConfiguredAppOrigin(request, request) : undefined
+      const publicOrigin = usePublic ? configuredAppOrigin(request) : undefined
       if ((crossSite || (origin && origin !== (publicOrigin ?? applicationRequestOrigin(request)))) && !excluded(new URL(request.url).pathname, normalizedExclude, true)) {
         return crossOriginWriteResponse()
       }

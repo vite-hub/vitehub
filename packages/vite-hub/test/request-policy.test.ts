@@ -224,6 +224,18 @@ describe("runtime proxy trust and public origin", () => {
     expect(install({})("http://app.test/", forwarded)).toEqual({ href: "https://app.test/", ip: "10.0.0.2" })
   })
 
+  it("resolves each request binding even when the event context stays the same", () => {
+    const hooks: unknown[] = []
+    installRequestPolicy({ hooks: { _hooks: { request: hooks }, hook: () => {} } }, { publicOrigin: true })
+    for (const origin of ["https://first.example.com", "https://second.example.com"]) {
+      const req = new Request("https://app.test/")
+      Object.defineProperty(req, "runtime", { value: { cloudflare: { env: { VITEHUB_PUBLIC_URL: origin } } } })
+      const event = { req, url: new URL(req.url), context: { cloudflare: { env: {} } } }
+      for (const hook of hooks) if (typeof hook === "function") hook(event)
+      expect(event.url.origin).toBe(origin)
+    }
+  })
+
   it("makes VITEHUB_PUBLIC_URL the request origin, whatever the Host and forwarded headers say", () => {
     vi.stubEnv("VITEHUB_PUBLIC_URL", "https://shop.example.com")
     const request = install({ publicOrigin: true })

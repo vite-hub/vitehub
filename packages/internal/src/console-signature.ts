@@ -181,7 +181,6 @@ interface CachedPublicKey {
 
 const maxCachedPublicKeys = 64
 const publicKeyByEncoded = new Map<string, CachedPublicKey>()
-const publicKeyByBytes = new WeakMap<Uint8Array<ArrayBuffer>, CachedPublicKey>()
 
 function cachePublicKey(encoded: string, raw: Uint8Array<ArrayBuffer>): CachedPublicKey {
   const entry: CachedPublicKey = { raw }
@@ -190,19 +189,14 @@ function cachePublicKey(encoded: string, raw: Uint8Array<ArrayBuffer>): CachedPu
     if (oldest !== undefined) publicKeyByEncoded.delete(oldest)
   }
   publicKeyByEncoded.set(encoded, entry)
-  publicKeyByBytes.set(raw, entry)
   return entry
 }
 
 function importVerifyKey(publicKey: Uint8Array<ArrayBuffer>): Promise<ConsoleVerifyKey> {
   const subtle = crypto.subtle
-  let entry = publicKeyByBytes.get(publicKey)
-  if (!entry && publicKey.byteLength === 32) {
-    const encoded = base64url(publicKey)
-    entry = publicKeyByEncoded.get(encoded) ?? cachePublicKey(encoded, publicKey)
-    publicKeyByBytes.set(publicKey, entry)
-  }
-  if (!entry) return subtle.importKey("raw", publicKey, ed25519, false, ["verify"])
+  if (publicKey.byteLength !== 32) return subtle.importKey("raw", publicKey, ed25519, false, ["verify"])
+  const encoded = base64url(publicKey)
+  const entry = publicKeyByEncoded.get(encoded) ?? cachePublicKey(encoded, new Uint8Array(publicKey))
   if (entry.cryptoKey && entry.subtle === subtle) return entry.cryptoKey
   const pending = subtle.importKey("raw", entry.raw, ed25519, false, ["verify"]).catch((error) => {
     if (entry.cryptoKey === pending) entry.cryptoKey = undefined
@@ -217,10 +211,10 @@ function importVerifyKey(publicKey: Uint8Array<ArrayBuffer>): Promise<ConsoleVer
 export function readConsolePublicKey(value: string): Uint8Array<ArrayBuffer> | undefined {
   const trimmed = value.trim()
   const cached = publicKeyByEncoded.get(trimmed)
-  if (cached) return cached.raw
+  if (cached) return cached.raw.slice()
   const bytes = fromBase64url(trimmed)
   if (bytes?.length !== 32) return undefined
-  return cachePublicKey(trimmed, bytes).raw
+  return cachePublicKey(trimmed, bytes).raw.slice()
 }
 
 async function importPrivateKey(seed: string) {

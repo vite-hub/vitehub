@@ -134,7 +134,7 @@ async function answerConsoleRpc(request: Request, context: ConsoleRpcContext): P
   if (Array.isArray(input)) throw consoleRequestError(400, "Invalid Console input.")
   const { caller, surface } = consoleOperationSurface(access, request)
   const confirms = operation !== undefined && operation.exclude?.[caller] === undefined && (access.surface !== undefined || request.headers.get(operationConfirmationHeader) === "required")
-  if (confirms) await assertConsoleConfirmation(operation, input, request, access)
+  if (confirms) await assertConsoleConfirmation(operation, structuredClone(input), request, access)
   let result: Result
   try {
     const user = operation?.user === false ? undefined : await readConsoleOperationUser(access)

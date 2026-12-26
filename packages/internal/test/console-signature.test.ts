@@ -163,6 +163,16 @@ describe("Console signatures", () => {
       await expect(verifyConsoleSignature({ headers: firstHeaders, keys: rotatedKeys, method: "POST", now, origin: "https://app.example.com", url })).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_INVALID", ok: false })
       await expect(verifyConsoleSignature({ headers: secondHeaders, keys: rotatedKeys, method: "POST", now, origin: "https://app.example.com", url })).resolves.toMatchObject({ ok: true })
       expect(importSpy).toHaveBeenCalledTimes(2)
+
+      const current = firstKeys.get("ROTATE")
+      const replacement = rotatedKeys.get("ROTATE")
+      if (!current || !replacement) throw new Error("Missing rotation key")
+      current.set(replacement)
+      await expect(verifyConsoleSignature({ headers: firstHeaders, keys: firstKeys, method: "POST", now, origin: "https://app.example.com", url })).resolves.toMatchObject({ ok: false })
+      const original = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_ROTATE: first.publicKey })
+      if (!(original instanceof Map)) throw new Error(original.message)
+      expect(original.get("ROTATE")).not.toEqual(replacement)
+      expect(importSpy).toHaveBeenCalledTimes(2)
     }
     finally {
       importSpy.mockRestore()
