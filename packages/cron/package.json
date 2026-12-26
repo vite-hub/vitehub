@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/cron",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "description": "Parse five-field cron expressions into sorted lists of minutes, hours, days, months and weekdays.",
   "keywords": [
     "cron",
