@@ -2724,7 +2724,8 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             }
             return
           }
-          prioritizePendingOutcomes(pendingObservations, queuedObservation, activeObservations.length, limits.maxCount)
+          const activeWrites = supportsBatchObservations() ? 0 : activeObservations.length
+          prioritizePendingOutcomes(pendingObservations, queuedObservation, activeWrites, limits.maxCount)
           writeNextObservation()
           return
         }

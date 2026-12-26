@@ -144,7 +144,7 @@ export function prioritizePendingOutcomes(
   maxCount: number,
 ): void {
   const limit = Math.max(0, maxCount - activeCount)
-  const outcomes = retainedPriorityOutcomes([...pending, incoming], maxCount)
+  const outcomes = retainedPriorityOutcomes([...pending, incoming], limit)
   const ordinary = pending.filter(observation => outcomeObservationPriority(observation) === undefined)
   const ordinaryLimit = Math.max(0, limit - outcomes.length)
   pending.splice(0, pending.length, ...outcomes, ...ordinary.slice(0, ordinaryLimit))
