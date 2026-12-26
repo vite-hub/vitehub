@@ -70,6 +70,14 @@ export function isGitHubDependencyConflictError(error: unknown): boolean {
  * `inputs` receives a SHA-256 of each input file by checkout path.
  */
 export async function validateGitHubInstallInputs(target: string, prepareLinkedBins?: (paths: readonly string[]) => Promise<void>, inputs?: Record<string, string>): Promise<string> {
+  return await validateWorkspaceInputs(target, prepareLinkedBins, inputs);
+}
+
+export interface InstallLockfile {
+  parsed?: { source: string; values: unknown[]; withoutHook?: string };
+}
+
+export async function validateWorkspaceInputs(target: string, prepareLinkedBins?: (paths: readonly string[]) => Promise<void>, inputs?: Record<string, string>, lockfile?: InstallLockfile): Promise<string> {
   const hash = createHash("sha256");
   const root = await realpath(target);
   const inside = (path: string) => { const part = relative(root, path); return part !== ".." && !part.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !isAbsolute(part); };
@@ -233,9 +241,22 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
         if (entry.name === ".npmrc") { validateNpmConfig(source); continue; }
         if (entry.name === ".yarnrc.yml") continue;
         if (entry.name === "pnpm-lock.yaml") {
-          for (const document of parseAllDocuments(source)) {
+          const rootLockfile = directory === root ? lockfile : undefined;
+          if (rootLockfile?.parsed?.source === source) {
+            for (const value of rootLockfile.parsed.values) await inspect(value, directory, false, entry.name);
+            continue;
+          }
+          const documents = parseAllDocuments(source);
+          const values: unknown[] = [];
+          for (const document of documents) {
             if (document.errors.length) throw document.errors[0];
-            await inspect(document.toJS(), directory, false, entry.name);
+            const value: unknown = document.toJS();
+            await inspect(value, directory, false, entry.name);
+            if (rootLockfile) values.push(value);
+          }
+          if (rootLockfile && !rootLockfile.parsed) {
+            const changed = documents.map(document => document.delete("pnpmfileChecksum")).some(Boolean);
+            rootLockfile.parsed = { source, values, withoutHook: changed ? documents.map(String).join("") : undefined };
           }
           continue;
         }
