@@ -4,7 +4,7 @@ import { createInternalAdapter } from "better-auth/db"
 import { adminClaimHash, adminClaimVariable } from "./admin-claim-code.ts"
 import { adminRoleGrant, grantAdminRole, type AdminRoleGrant } from "./admins.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
-import { authCloudflareEnv } from "./request.ts"
+import { authEnvValue } from "./request.ts"
 import { getAuthRuntimeState } from "./runtime-state.ts"
 import { refreshSessionCookie } from "./session-cookie-refresh.ts"
 
@@ -16,8 +16,7 @@ export const adminClaimPluginId = "vitehub-admin-claim"
 
 /** The configured claim hash, or `undefined` when the app has no claim code. */
 export function readAdminClaim(event?: ViteHubContext): string | undefined {
-  const env: Record<string, unknown> = { ...globalThis.process?.env, ...authCloudflareEnv(event) }
-  const value = env[adminClaimVariable]
+  const value = authEnvValue(adminClaimVariable, event)
   if (typeof value !== "string" || !value.trim()) return undefined
   const hash = value.trim().toLowerCase()
   if (!/^sha256:[0-9a-f]{64}$/.test(hash)) {
