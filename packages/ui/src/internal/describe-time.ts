@@ -35,15 +35,15 @@ const WEEK = 7 * DAY;
 const MONTH = 30 * DAY;
 const YEAR = 365 * DAY;
 
-const UNITS: Record<string, number> = {
-  s: SECOND,
-  m: MINUTE,
-  h: HOUR,
-  d: DAY,
-  w: WEEK,
-  mo: MONTH,
-  y: YEAR,
-};
+const UNITS = new Map<string, number>([
+  ["s", SECOND],
+  ["m", MINUTE],
+  ["h", HOUR],
+  ["d", DAY],
+  ["w", WEEK],
+  ["mo", MONTH],
+  ["y", YEAR],
+]);
 
 const THRESHOLD_PATTERN = /^(\d+(?:\.\d+)?)\s*(s|m|h|d|w|mo|y)$/i;
 const NONE_THRESHOLD_PATTERN = /^(none|never)$/i;
@@ -159,7 +159,7 @@ export function describeTime(
   const limit = NONE_THRESHOLD_PATTERN.test(threshold)
     ? Number.POSITIVE_INFINITY
     : amount && unit
-      ? Number(amount) * (UNITS[unit.toLowerCase()] ?? Number.NaN)
+      ? Number(amount) * (UNITS.get(unit.toLowerCase()) ?? Number.NaN)
       : Number.NaN;
   if (Number.isNaN(limit))
     throw uiErrorDiagnostics.UI_RELATIVE_TIME_THRESHOLD_INVALID({ threshold });
