@@ -62,6 +62,43 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     expect(ok(await storage.media.put("probe.txt", "same", { dedupe: true })).pathname).toBe("other.txt")
   })
 
+  it("skips backfill on a hit and resumes one page at a time on misses", async () => {
+    const { driver, storage } = createTestStore()
+    for (let i = 0; i < 18; i++) ok(await storage.media.put(`item-${i}.txt`, `value-${i}`))
+    const marker = `${mediaHashesPrefix}initialized.json`
+    await driver.delete([marker])
+    const upgraded = createBlobStorage(driver, "default", { images: false })
+    const scans = spyRecordScans(driver)
+    expect(ok(await upgraded.media.put("probe.txt", "value-0", { dedupe: true })).pathname).toBe("item-0.txt")
+    expect(scans.recordLists()).toHaveLength(0)
+    scans.reset()
+    ok(await upgraded.media.put("x.txt", "new"))
+    expect(scans.recordGets().length).toBeLessThanOrEqual(17)
+    const { cursor } = JSON.parse(await (await driver.get(marker))!.text()) as { cursor: string }
+    expect(cursor).toBeTruthy()
+    scans.reset()
+    ok(await upgraded.media.put("y.txt", "another"))
+    expect(scans.recordLists()[0]?.[0]?.cursor).toBe(cursor)
+    expect(JSON.parse(await (await driver.get(marker))!.text())).toEqual({ initialized: true })
+  })
+
+  it("uses fresh ownership records for overwrites, moves and deletes", async () => {
+    const { driver, storage } = createTestStore()
+    const first = ok(await storage.media.put("a.txt", "old"))
+    const get = driver.get.bind(driver)
+    vi.spyOn(driver, "get").mockImplementation(async (pathname, options) => {
+      if (pathname.startsWith(mediaRecordsPrefix) && !options?.fresh) return null
+      return get(pathname, options)
+    })
+    const second = ok(await storage.media.put("a.txt", "new"))
+    expect(await driver.head(`${mediaHashesPrefix}${first.hash}.json`)).toBeNull()
+    const target = ok(await storage.media.put("b.txt", "target"))
+    ok(await storage.media.move("a.txt", "b.txt", { overwrite: true }))
+    expect(await driver.head(`${mediaHashesPrefix}${target.hash}.json`)).toBeNull()
+    ok(await storage.media.remove("b.txt"))
+    expect(await driver.head(`${mediaHashesPrefix}${second.hash}.json`)).toBeNull()
+  })
+
   it("backfills legacy analysis without a hash pointer", async () => {
     const { driver, storage } = createTestStore()
     ok(await storage.put("legacy.txt", "same"))

@@ -1,7 +1,11 @@
+/*
+ * Track media owners by hash and crop path. Advance legacy hash backfill by one
+ * page on an index miss. A legacy pointer stays incomplete until a full repair.
+ */
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
-import type { BlobDriverReadOptions, BlobObject } from "../types.ts"
+import type { BlobDriverReadOptions, BlobListResult, BlobObject } from "../types.ts"
 import type { MediaCropReplacement, MediaRecord } from "./types.ts"
 
 /** Reserved prefix of crop replacement reference indexes. */
@@ -20,6 +24,7 @@ export interface MediaIndexDeps {
   clearDerived(pathname: string): Promise<void>
   deleteObjects(pathnames: string[]): Promise<void>
   hashPath(hash: string): string
+  listRecordBatch(cursor: string | null, limit: number): Promise<BlobListResult>
   listRecordPages(): AsyncGenerator<BlobObject[]>
   loadRecord(pathname: string, options?: BlobDriverReadOptions): Promise<MediaRecord | null>
   readJson(pathname: string, options?: BlobDriverReadOptions): Promise<unknown>
@@ -116,34 +121,48 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
   }
 
   let initialized = false
-  async function initializeHashes(pathname?: string): Promise<void> {
-    if (initialized) return
+  async function advanceBackfill(excluding?: string): Promise<void> {
     const marker = hashPath("initialized")
-    if (!await readJson(marker, { fresh: true })) {
-      const groups = new Map<string, string[]>()
-      await scanMatchingRecords((record) => {
-        if (record.hash && /^[a-f0-9]{64}$/.test(record.hash)) {
-          const owners = groups.get(record.hash) ?? []
-          owners.push(record.pathname)
-          groups.set(record.hash, owners)
-        }
-        return false
-      }, pathname)
-      await mapWithLimit([...groups], legacyScanConcurrency, async ([hash, owners]) => {
-        const path = hashPath(hash)
-        if (!await readJson(path, { fresh: true })) {
-          await writeJson(path, { pathname: owners[0], pathnames: owners })
-        }
-      })
-      await writeJson(marker, { initialized: true })
+    const progress = await readJson(marker, { fresh: true })
+    if (isRecord(progress) && progress.initialized === true) {
+      initialized = true
+      return
     }
-    initialized = true
+    const cursor = isRecord(progress) && isString(progress.cursor) ? progress.cursor : null
+    const page = await deps.listRecordBatch(cursor, legacyScanConcurrency)
+    const groups = new Map<string, string[]>()
+    await mapWithLimit(page.items, legacyScanConcurrency, async (object) => {
+      if (excluding && canonical(object.pathname) === canonical(recordPath(excluding))) return
+      const record = sanitizeRecord(await readJson(object.pathname, { fresh: true }))
+      if (!record?.hash || !/^[a-f0-9]{64}$/.test(record.hash)) return
+      const owners = groups.get(record.hash) ?? []
+      owners.push(record.pathname)
+      groups.set(record.hash, owners)
+    })
+    await mapWithLimit([...groups], legacyScanConcurrency, async ([hash, owners]) => {
+      const path = hashPath(hash)
+      const entry = parseHashIndex(await readJson(path, { fresh: true }))
+      if (entry?.legacy) return
+      const pathnames = uniquePathnames([...(entry?.pathnames ?? []), ...owners])
+      if (entry?.pathnames.length !== pathnames.length) {
+        await writeJson(path, { pathname: entry?.pathname ?? pathnames[0], pathnames })
+      }
+    })
+    await writeJson(marker, page.cursor ? { cursor: page.cursor } : { initialized: true })
+    initialized = !page.cursor
+  }
+
+  async function readHashIndex(hash: string, excluding?: string) {
+    const path = hashPath(hash)
+    const entry = parseHashIndex(await readJson(path, { fresh: true }))
+    if (entry || initialized) return entry
+    await advanceBackfill(excluding)
+    return parseHashIndex(await readJson(path, { fresh: true }))
   }
 
   async function findByHash(hash: string, retryLegacy = true): Promise<MediaRecord | undefined> {
-    await initializeHashes()
     const options = { fresh: true }
-    const entry = parseHashIndex(await readJson(hashPath(hash), options))
+    const entry = await readHashIndex(hash)
     if (!entry) return undefined
     const ordered = [entry.pathname, ...entry.pathnames.filter(item => canonical(item) !== canonical(entry.pathname))]
     const dead = new Set<string>()
@@ -173,8 +192,7 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
   }
 
   async function addHashReference(hash: string, pathname: string): Promise<void> {
-    await initializeHashes(pathname)
-    const entry = parseHashIndex(await readJson(hashPath(hash), { fresh: true }))
+    const entry = await readHashIndex(hash, pathname)
     if (!entry) {
       await writeJson(hashPath(hash), { pathname, pathnames: [pathname] })
       return
@@ -185,8 +203,7 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
   }
 
   async function replaceHashReference(hash: string, from: string, to: string): Promise<void> {
-    await initializeHashes(to)
-    const entry = parseHashIndex(await readJson(hashPath(hash), { fresh: true }))
+    const entry = await readHashIndex(hash, to)
     if (!entry) {
       await writeJson(hashPath(hash), { pathname: to, pathnames: [to] })
       return
