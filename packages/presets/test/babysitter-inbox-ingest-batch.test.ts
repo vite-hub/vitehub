@@ -219,3 +219,75 @@ it('uses the head index for check lookups, skips head scans for comment events, 
   expect(large.filter(result => result.duplicate).length).toBe(20)
   expect(Object.keys((await inbox.get(repository, 1))?.checks ?? {})).toHaveLength(81)
 })
+
+it('reads unchanged bootstrap snapshots and their activity state once per bounded group', async () => {
+  const probe = tracked()
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository], activityAuthors: ['bot[bot]'], clock: () => 1000 })
+  const prs = Array.from({ length: 65 }, (_, i) => pr(i + 1))
+  await inbox.seedMany(repository, prs)
+  probe.reset()
+  await inbox.seedMany(repository.toUpperCase(), prs)
+  expect(probe.transactions()).toBe(3)
+  expect(probe.statements).toHaveLength(3)
+  expect(probe.pullRequestWrites()).toBe(0)
+  expect(await inbox.all()).toHaveLength(65)
+})
+
+it('preserves ordered bootstrap changes, active leases and activity on reopens', async () => {
+  const options = { repositories: [repository], activityAuthors: ['bot[bot]'], clock: () => 1000 }
+  const inbox = openInbox(options)
+  const single = openInbox(options)
+  for (const target of [inbox, single]) {
+    await target.seed(repository, pr(1, { state: 'closed' }))
+    await target.seed(repository, pr(2))
+  }
+  const [claim] = await inbox.claim(1)
+  await single.claim(1)
+  const changes = [pr(1), pr(2, { title: 'updated' })]
+  await inbox.seedMany(repository, changes)
+  for (const value of changes) await single.seed(repository, value)
+  expect(await inbox.get(repository, 1)).toEqual(await single.get(repository, 1))
+  expect((await inbox.get(repository, 2))?.lease).toBe(claim!.token)
+  const activity = async (target: PullRequestInbox) => (await target.pendingStatusDeliveries()).map(item => [item.number, item.contentKey, item.activity.status])
+  expect(await activity(inbox)).toEqual(await activity(single))
+  expect(await activity(inbox)).toContainEqual([1, expect.any(String), 'queued'])
+  await inbox.seedMany(repository, [pr(1, { title: 'first' }), pr(1, { title: 'second' })])
+  expect((await inbox.get(repository, 1))?.pr?.title).toBe('second')
+})
+
+it('retries a rolled-back bootstrap in order and stops at the first persistent error', async () => {
+  const probe = tracked()
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository] })
+  await inbox.seed(repository, pr(1))
+  const transaction = probe.storage.transaction
+  let drop = true
+  probe.storage.transaction = run => transaction(async tx => {
+    const result = await run(tx)
+    if (drop) { drop = false; throw new Error('dropped') }
+    return result
+  })
+  probe.reset()
+  await inbox.seedMany(repository, [pr(2), pr(3)])
+  expect(probe.transactions()).toBe(3)
+  await expect(inbox.seedMany(repository, [pr(4), {}, pr(5)])).rejects.toThrow()
+  expect((await inbox.all()).map(row => row.number)).toEqual([1, 2, 3, 4])
+})
+
+it('rolls back a cancelled bootstrap group without retrying it', async () => {
+  const probe = tracked()
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository] })
+  await inbox.seed(repository, pr(1))
+  const controller = new AbortController()
+  const transaction = probe.storage.transaction
+  probe.storage.transaction = run => transaction(tx => run({
+    async execute(sql, args) {
+      const result = await tx.execute(sql, args)
+      if (sql.startsWith('INSERT OR REPLACE')) controller.abort()
+      return result
+    },
+  }))
+  probe.reset()
+  await expect(inbox.seedMany(repository, [pr(2), pr(3)], controller.signal)).rejects.toMatchObject({ name: 'AbortError' })
+  expect(probe.transactions()).toBe(1)
+  expect((await inbox.all()).map(row => row.number)).toEqual([1])
+})

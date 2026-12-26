@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
 import { commitGitHubPullRequestWorkspace, prepareGitHubRepairBase } from "../src/github/repair.ts";
-import { findGitHubHeadReverts, revertedLines } from "../src/github/base-reverts.ts";
+import { findGitHubBaseReverts, findGitHubHeadReverts, revertedLines } from "../src/github/base-reverts.ts";
 import { assertGitHubDependenciesCurrent } from "../src/github/install.ts";
 import { validateGitHubInstallInputs } from "../src/github/install-inputs.ts";
 
@@ -28,6 +28,38 @@ async function fixture() {
   await git(root, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "base");
   return { root, expectedHead: await git(root, "rev-parse", "HEAD") };
 }
+
+it("reads merge comparisons in bounded batches by byte length, including missing and binary blobs", async () => {
+  const paths = ["binary", ...Array.from({ length: 16 }, (_, index) => `空 ${index}`)];
+  const read = async (command: string) => {
+    if (command === "merge-base") return "origin";
+    if (command === "diff") return paths.join("\0");
+    throw new Error("unexpected individual read");
+  };
+  const batch = vi.fn(async (specs: string[]) => Buffer.concat(specs.map(spec => {
+    if (!spec.startsWith("base:")) return Buffer.from(`${spec} missing\n`);
+    const value = spec === "base:binary" ? Buffer.from([255, 0, 10]) : Buffer.from(`café ${spec}\n`);
+    return Buffer.concat([Buffer.from(`${"a".repeat(40)} blob ${value.length}\n`), value, Buffer.from("\n")]);
+  })));
+  const result = await findGitHubBaseReverts(Object.assign(read, { batch }), { head: "head", base: "base" });
+  expect(batch.mock.calls.map(([specs]) => specs.length)).toEqual([64, 4]);
+  expect(result).toEqual(paths.slice(1).map(path => ({ path, dropped: [`café base:${path}`], restored: [] })));
+});
+
+it("checks each blob individually on a failed or incomplete batch and for newline paths", async () => {
+  for (const path of ["file", "truncated", "line\nbreak"]) {
+    const read = async (command: string, arg: string, spec: string) => {
+      if (command === "merge-base") return "origin";
+      if (command === "diff") return path;
+      if (arg === "-t") return "blob";
+      return spec === `base:${path}` ? "landed" : "";
+    };
+    const batch = vi.fn(async () => path === "truncated" ? Buffer.from("abc blob 5\nshort") : undefined);
+    expect(await findGitHubBaseReverts(Object.assign(read, { batch }), { head: "head", base: "base" }))
+      .toEqual([{ path, dropped: ["landed"], restored: [] }]);
+    expect(batch).toHaveBeenCalledTimes(path.includes("\n") ? 0 : 1);
+  }
+});
 
 it("recognizes a rewrite at exactly 60% overlap even when it omits both rarest words", () => {
   const base = "alpha βeta gamma delta epsilon";

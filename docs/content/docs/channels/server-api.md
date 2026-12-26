@@ -348,7 +348,7 @@ export default defineDaemon({
 Each event is a Jetstream commit: `{ did, time_us, kind: 'commit', commit: { operation, collection, rkey, cid, record } }`. Pass one to `receive()` to run the `mention` handler for posts that mention the account.
 
 - A batch has at most `batchSize` events (default `100`) and waits at most `batchWait` (default `"1s"`) for more.
-- The Channel keeps the cursor of a batch only after `onEvents` resolves, in the same store as the `pull()` cursor. With the built-in Database integration, a restart or a deploy continues at that cursor.
+- The Channel advances its in-memory cursor after `onEvents` resolves. It saves progress in the same store as `pull()` every 30 seconds and on abort, disconnect, or handler failure. With the built-in Database integration, a restart resumes from the last saved cursor. Make handlers safe to replay because a crash can repeat completed batches since that checkpoint.
 - When the connection drops, `firehose()` reconnects from the kept cursor, with a backoff from 1 second up to 30 seconds. Events that a batch took do not come again. The cursor names the events of its Jetstream time that a batch took, so a commit that two batches split is not lost.
 - When `onEvents` throws, `firehose()` returns `CHANNEL_FIREHOSE_HANDLER_FAILED` and keeps the cursor of the last batch that passed. Throw the error, and the Daemon restarts with backoff and reads the batch again.
 - The first run keeps its start time as the cursor before it reads, so a first batch that fails comes again. After a long stop, it reads at most `maxReplay` back.

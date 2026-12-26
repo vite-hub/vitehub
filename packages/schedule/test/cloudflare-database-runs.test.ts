@@ -83,11 +83,56 @@ describe("Cloudflare cron runs in a Default Database", () => {
     await executeCloudflareStaticSchedules({ cron, scheduledTime: scheduledTime + 86_400_000 }, options)
 
     expect(queries).toBeGreaterThan(0)
-    expect(queries).toBeLessThanOrEqual(42)
+    expect(queries).toBeLessThanOrEqual(16)
     for (const scheduleId of ["first", "second"]) {
       const runs = await restarted.listRuns({ scheduleId })
       expect(runs.map(run => run.status)).toEqual(["completed", "completed"])
       expect(await restarted.listAttempts(runs[0]!.id)).toMatchObject([{ status: "completed" }])
     }
+  })
+
+  it("records a steady-state recurring run and retires the previous run in at most 6 D1 queries", async () => {
+    const cron = "*/5 * * * *"
+    const baseTime = Date.UTC(2026, 6, 2, 0, 0, 0)
+    const registry: ScheduleDefinitionRegistry = {
+      poll: async () => ({ cron, run: async () => "ok" }),
+    }
+    const db = drizzle(await worker.getD1Database("DB"))
+    let queries = 0
+    const countedStorage = createDatabaseScheduleStorage({ all: async statement => { queries++; return await db.all(statement) } })
+    const store = createKVScheduleRunStore({ kvStore: countedStorage })
+    setScheduleRunStore(store)
+
+    await executeCloudflareStaticSchedules({ cron, scheduledTime: baseTime }, { registry, run: executeStaticSchedule })
+    queries = 0
+    await executeCloudflareStaticSchedules({ cron, scheduledTime: baseTime + 5 * 60_000 }, { registry, run: executeStaticSchedule })
+
+    expect(queries).toBeLessThanOrEqual(6)
+    const runs = await store.listRuns({ scheduleId: "poll" })
+    expect(runs).toHaveLength(2)
+    expect(runs.every(run => run.status === "completed")).toBe(true)
+  })
+
+  it("records failed and recovered attempts when a handler succeeds on retry", async () => {
+    const cron = "*/5 * * * *"
+    let attempts = 0
+    const registry: ScheduleDefinitionRegistry = {
+      flaky: async () => ({
+        cron,
+        retries: { delay: "0s", limit: 1 },
+        run: async () => {
+          attempts++
+          if (attempts === 1) throw new Error("transient")
+          return "recovered"
+        },
+      }),
+    }
+
+    await executeCloudflareStaticSchedules({ cron, scheduledTime: Date.UTC(2026, 6, 3, 0, 0, 0) }, { registry, run: executeStaticSchedule })
+
+    const [run] = await getScheduleRunStore().listRuns({ scheduleId: "flaky" })
+    expect(run).toMatchObject({ attemptCount: 2, status: "completed" })
+    const recorded = await getScheduleRunStore().listAttempts(run!.id)
+    expect(recorded.map(entry => entry.status).sort()).toEqual(["completed", "failed"])
   })
 })

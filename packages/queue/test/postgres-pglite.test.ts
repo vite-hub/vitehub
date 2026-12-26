@@ -1,13 +1,14 @@
 import { PGlite } from "@electric-sql/pglite"
 import { onRunFailed } from "@vite-hub/runtime/internal/run-failed"
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
-import { createPostgresQueueEngine } from "../src/drivers/postgres.ts"
+import { trackPostgresTransactionScopes } from "../../database/src/runtime/postgres-transaction.ts"
+import { createPostgresQueueClient, createPostgresQueueEngine } from "../src/drivers/postgres.ts"
 import { PGlitePool } from "./support/pglite-pool.ts"
 
 import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
 import type { PostgresQueueEngine } from "../src/drivers/postgres.ts"
-import type { QueueDefinition } from "../src/types.ts"
+import type { QueueDefinition, QueueTransaction } from "../src/types.ts"
 
 const pglite = new PGlite()
 let events: RunFailedEvent[]
@@ -66,5 +67,220 @@ describe("postgres queue.failed", () => {
 
     await vi.waitFor(() => expect(events).toMatchObject([{ error: { message: "[vitehub] The process stopped during the last attempt of this job." }, jobId: "job-1" }]), { timeout: 20_000 })
     expect(run).not.toHaveBeenCalled()
+  })
+})
+
+function createTrackedPGliteDatabase(target: PGlite, onQuery?: (text: string) => void) {
+  const client = {
+    query: async (text: string, params?: unknown[]) => {
+      onQuery?.(text)
+      return await target.query(text, params)
+    },
+  }
+  const db = {
+    async transaction<T>(callback: (tx: QueueTransaction) => Promise<T>): Promise<T> {
+      await target.query("begin")
+      const tx = {
+        _: { session: { client } },
+        rollback(): never { throw new Error("rollback") },
+      } as unknown as QueueTransaction
+      try {
+        const result = await callback(tx)
+        await target.query("commit")
+        return result
+      }
+      catch (error) {
+        await target.query("rollback")
+        throw error
+      }
+    },
+  }
+  trackPostgresTransactionScopes(db)
+  return db
+}
+
+describe("postgres transactional enqueue identity caching", () => {
+  it("caches own identity across transactions and checks the transaction on each send", async () => {
+    const table = `jobs_${++tables}`
+    let ownIdentityQueries = 0
+    let txIdentityQueries = 0
+
+    class CountingPGlitePool extends PGlitePool {
+      override async query(text: string, params?: unknown[]) {
+        if (text.includes("pg_postmaster_start_time")) ownIdentityQueries++
+        return await super.query(text, params)
+      }
+    }
+
+    const db = createTrackedPGliteDatabase(pglite, (text) => {
+      if (text.includes("pg_postmaster_start_time")) txIdentityQueries++
+    })
+    engine = createPostgresQueueEngine({
+      connection: { client: new CountingPGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    const client = createPostgresQueueClient(engine, "jobs")
+
+    await db.transaction(async (tx) => {
+      expect((await client.send({ n: 1 }, { transaction: tx }))[0]).toBeUndefined()
+    })
+    expect(ownIdentityQueries).toBe(1)
+    expect(txIdentityQueries).toBe(1)
+
+    ownIdentityQueries = 0
+    txIdentityQueries = 0
+    await db.transaction(async (tx) => {
+      const results = await Promise.all([
+        client.send({ n: 2 }, { transaction: tx }),
+        client.send({ n: 3 }, { transaction: tx }),
+        client.send({ n: 4 }, { transaction: tx }),
+      ])
+      for (const [error] of results) expect(error).toBeUndefined()
+      for (let n = 5; n <= 11; n++) {
+        expect((await client.send({ n }, { transaction: tx }))[0]).toBeUndefined()
+      }
+    })
+    expect(ownIdentityQueries).toBe(0)
+    expect(txIdentityQueries).toBe(10)
+
+    ownIdentityQueries = 0
+    txIdentityQueries = 0
+    await db.transaction(async (tx) => {
+      expect((await client.send({ n: 12 }, { transaction: tx }))[0]).toBeUndefined()
+    })
+    expect(ownIdentityQueries).toBe(0)
+    expect(txIdentityQueries).toBe(1)
+    expect(await engine.jobs()).toHaveLength(12)
+  })
+
+  it("rejects mismatched databases and refreshes cached own identity when relation OID changes", async () => {
+    const table = `jobs_${++tables}`
+    const other = new PGlite()
+    await other.waitReady
+    onTestFinished(() => other.close())
+
+    let ownIdentityQueries = 0
+    class CountingPGlitePool extends PGlitePool {
+      override async query(text: string, params?: unknown[]) {
+        if (text.includes("pg_postmaster_start_time")) ownIdentityQueries++
+        return await super.query(text, params)
+      }
+    }
+
+    const db = createTrackedPGliteDatabase(pglite)
+    const otherDb = createTrackedPGliteDatabase(other)
+    engine = createPostgresQueueEngine({
+      connection: { client: new CountingPGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    const client = createPostgresQueueClient(engine, "jobs")
+
+    await db.transaction(async (tx) => {
+      expect((await client.send({ ok: true }, { transaction: tx }))[0]).toBeUndefined()
+    })
+    expect(ownIdentityQueries).toBe(1)
+
+    await otherDb.transaction(async (tx) => {
+      const [error] = await client.send({ wrong: true }, { transaction: tx })
+      expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH" })
+    })
+    expect(ownIdentityQueries).toBe(2)
+
+    await pglite.query(`create table "${table}_replacement" (like "${table}" including all)`)
+    await pglite.query(`drop table "${table}"`)
+    await pglite.query(`alter table "${table}_replacement" rename to "${table}"`)
+
+    await db.transaction(async (tx) => {
+      expect((await client.send({ afterRecreate: true }, { transaction: tx }))[0]).toBeUndefined()
+    })
+    expect(ownIdentityQueries).toBe(3)
+    expect(await engine.jobs()).toHaveLength(1)
+  })
+
+  it("still rejects a retained transaction after it has ended", async () => {
+    const table = `jobs_${++tables}`
+    const db = createTrackedPGliteDatabase(pglite)
+    engine = createPostgresQueueEngine({
+      connection: { client: new PGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    const client = createPostgresQueueClient(engine, "jobs")
+
+    let retained!: QueueTransaction
+    await db.transaction(async (tx) => {
+      retained = tx
+      expect((await client.send({ first: true }, { transaction: tx }))[0]).toBeUndefined()
+    })
+
+    const [error] = await client.send({ afterEnd: true }, { transaction: retained })
+    expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH", why: expect.stringContaining("already ended") })
+    await expect(engine.enqueue("jobs", [], retained)).rejects.toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH" })
+  })
+})
+
+describe("postgres dedupe expiry index and bounded prune", () => {
+  it("creates the until index on new and pre-existing dedupe tables and bounds each prune to 500 rows", async () => {
+    const table = `jobs_${++tables}`
+    const dedupeTable = `${table}_dedupe`
+    const indexName = `${table}_dedupe_until`
+
+    engine = createPostgresQueueEngine({
+      connection: { client: new PGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    await engine.status()
+
+    const indexes = await pglite.query<{ indexname: string, indexdef: string }>(`select indexname, indexdef from pg_indexes where tablename = '${dedupeTable}'`)
+    expect(indexes.rows).toContainEqual(expect.objectContaining({
+      indexdef: expect.stringContaining("(until)"),
+      indexname: indexName,
+    }))
+
+    await pglite.query(`drop index "${indexName}"`)
+    await engine.close()
+    engine = createPostgresQueueEngine({
+      connection: { client: new PGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    await engine.status()
+    const recreated = await pglite.query<{ indexname: string }>(`select indexname from pg_indexes where tablename = '${dedupeTable}' and indexname = '${indexName}'`)
+    expect(recreated.rows).toHaveLength(1)
+
+    await pglite.query(`insert into "${dedupeTable}" (queue, idempotency_key, message_id, until)
+      select 'jobs', 'k-' || n, 'm-' || n,
+        case when n <= 1200 then now() - interval '1 minute' else now() + interval '1 hour' end
+      from generate_series(1, 1300) as n`)
+    await pglite.query(`analyze "${dedupeTable}"`)
+
+    const client = createPostgresQueueClient(engine, "jobs")
+    const [error] = await client.send({ trigger: true }, { dedupeFor: "1h", idempotencyKey: "fresh-key" })
+    expect(error).toBeUndefined()
+
+    const remaining = await pglite.query<{ active: string, expired: string }>(`select
+      count(*) filter (where until <= now()) as expired,
+      count(*) filter (where until > now()) as active
+      from "${dedupeTable}"`)
+    expect(Number(remaining.rows[0]?.expired)).toBe(700)
+    expect(Number(remaining.rows[0]?.active)).toBe(101)
+    for (const expired of [200, 0]) {
+      expect((await client.send({}, { dedupeFor: "1h", idempotencyKey: `next-${expired}` }))[0]).toBeUndefined()
+      const backlog = await pglite.query(`select count(*)::int as expired from "${dedupeTable}" where until <= now()`)
+      expect(backlog.rows).toEqual([{ expired }])
+    }
   })
 })

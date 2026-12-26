@@ -2,7 +2,7 @@ import { viteHubSecretMinimumLength } from "@vite-hub/internal/secret"
 import { defineErrors, parseDuration } from "@vite-hub/runtime"
 
 import { invalidRuntimeEnvValue } from "./core/errors.ts"
-import { runtimeEnv } from "./internal/runtime-env.ts"
+import { readRuntimeEnvValue } from "./internal/runtime-env.ts"
 import { createSealUses, deleteSealUses, isSealUseCount, takeSealUse } from "./seal-uses.ts"
 import { SecretEnv } from "./secret.ts"
 import { deriveSecret } from "./server.ts"
@@ -106,7 +106,12 @@ const headerLength = 13
 const idLength = 16
 const ivLength = 12
 const tagLength = 16
+const maxCachedFingerprints = 512
+const maxCachedKeys = 256
 const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+const hexBytes = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"))
+const fingerprintCache = new Map<string, Uint8Array>()
 
 function argumentError(problem: string): never {
   throw sealErrors.ENV_SEAL_ARGUMENT_INVALID({ problem })
@@ -158,7 +163,7 @@ function rootSecrets(options: UnsealOptions, previous: boolean): (string | undef
 }
 
 function previousSecrets(event: ViteHubContext | undefined): string[] {
-  const value = runtimeEnv(event).VITEHUB_SECRET_PREVIOUS
+  const value = readRuntimeEnvValue("VITEHUB_SECRET_PREVIOUS", event)
   if (typeof value !== "string") return []
   const secrets = value.split(",").map(secret => secret.trim()).filter(Boolean)
   if (secrets.some(secret => secret.length < viteHubSecretMinimumLength)) {
@@ -186,7 +191,25 @@ function fromBase64Url(text: string): Uint8Array<ArrayBuffer> | undefined {
 }
 
 function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("")
+  let out = ""
+  for (let index = 0; index < bytes.length; index++) out += hexBytes[bytes[index]!]!
+  return out
+}
+
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48
+  if (code >= 97 && code <= 102) return code - 87
+  if (code >= 65 && code <= 70) return code - 55
+  return 0
+}
+
+function decodeHex(hex: string): Uint8Array<ArrayBuffer> {
+  const length = hex.length >>> 1
+  const raw = new Uint8Array(length)
+  for (let index = 0; index < length; index++) {
+    raw[index] = (hexNibble(hex.charCodeAt(index * 2)) << 4) | hexNibble(hex.charCodeAt(index * 2 + 1))
+  }
+  return raw
 }
 
 function usesDatabase(db: unknown, problem: string): SealUsesDatabase {
@@ -196,17 +219,39 @@ function usesDatabase(db: unknown, problem: string): SealUsesDatabase {
 }
 
 async function fingerprint(purpose: string): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(purpose))).slice(0, 4)
-}
-
-async function purposeKey(derive: SealSecretDerivation, purpose: string, event: ViteHubContext | undefined, root: string | undefined, usage: "decrypt" | "encrypt"): Promise<SealKey> {
-  const hex = await derive(`vitehub:seal:${purpose}`, event, root)
-  const raw = Uint8Array.from(hex.match(/../g)!, byte => Number.parseInt(byte, 16))
-  return await crypto.subtle.importKey("raw", raw, "AES-GCM", false, [usage])
+  const cached = fingerprintCache.get(purpose)
+  if (cached) return cached
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(purpose))).slice(0, 4)
+  if (fingerprintCache.size >= maxCachedFingerprints) {
+    const oldest = fingerprintCache.keys().next().value
+    if (oldest !== undefined) fingerprintCache.delete(oldest)
+  }
+  fingerprintCache.set(purpose, digest)
+  return digest
 }
 
 /** Builds `seal()` and `unseal()` on a key derivation. The generated `#vitehub/env/server` module uses it. */
 export function createSealing(derive: SealSecretDerivation): Sealing {
+  const keyCache = new Map<string, SealKey>()
+
+  async function purposeKey(
+    purpose: string,
+    event: ViteHubContext | undefined,
+    root: string | undefined,
+  ): Promise<SealKey> {
+    const hex = await derive(`vitehub:seal:${purpose}`, event, root)
+    const cached = keyCache.get(hex)
+    if (cached) return cached
+    const raw = decodeHex(hex)
+    const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"])
+    if (keyCache.size >= maxCachedKeys) {
+      const oldest = keyCache.keys().next().value
+      if (oldest !== undefined) keyCache.delete(oldest)
+    }
+    keyCache.set(hex, key)
+    return key
+  }
+
   return {
     async seal(purpose, value, options = {}) {
       checkPurpose(purpose)
@@ -241,7 +286,7 @@ export function createSealing(derive: SealSecretDerivation): Sealing {
       const iv = crypto.getRandomValues(new Uint8Array(ivLength))
       const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
         { name: "AES-GCM", iv, additionalData: header },
-        await purposeKey(derive, purpose, options.event, root, "encrypt"),
+        await purposeKey(purpose, options.event, root),
         encoder.encode(json),
       ))
       const sealed = new Uint8Array(header.length + ivLength + ciphertext.length)
@@ -254,7 +299,7 @@ export function createSealing(derive: SealSecretDerivation): Sealing {
     async unseal(purpose, sealed, options = {}) {
       checkPurpose(purpose)
       const [current, ...previous] = rootSecrets(options, true)
-      const key = await purposeKey(derive, purpose, options.event, current, "decrypt")
+      const key = await purposeKey(purpose, options.event, current)
       const bytes = typeof sealed === "string" ? fromBase64Url(sealed) : undefined
       const counted = bytes?.[0] === countedVersion
       const length = counted ? headerLength + idLength : headerLength
@@ -263,7 +308,7 @@ export function createSealing(derive: SealSecretDerivation): Sealing {
       }
       const header = bytes.subarray(0, length)
       const expected = await fingerprint(purpose)
-      if (expected.some((byte, index) => header[1 + index] !== byte)) {
+      if (header[1] !== expected[0] || header[2] !== expected[1] || header[3] !== expected[2] || header[4] !== expected[3]) {
         return [sealErrors.ENV_SEAL_WRONG_PURPOSE({ purpose }), undefined]
       }
       const decrypt = (candidate: SealKey) => crypto.subtle.decrypt(
@@ -274,7 +319,7 @@ export function createSealing(derive: SealSecretDerivation): Sealing {
       let plaintext = await decrypt(key)
       for (const root of previous) {
         if (plaintext) break
-        plaintext = await decrypt(await purposeKey(derive, purpose, options.event, root, "decrypt"))
+        plaintext = await decrypt(await purposeKey(purpose, options.event, root))
       }
       if (!plaintext) return [sealErrors.ENV_SEAL_INVALID(), undefined]
       const db = counted ? usesDatabase(options.db, "This value was sealed with `uses`. Pass the same `db` to `unseal()`, so that it can take a use.") : undefined
@@ -284,7 +329,7 @@ export function createSealing(derive: SealSecretDerivation): Sealing {
         if (db && id) await deleteSealUses(db, id)
         return [sealErrors.ENV_SEAL_EXPIRED({ expiresAt }), undefined]
       }
-      let value: unknown = JSON.parse(new TextDecoder().decode(plaintext))
+      let value: unknown = JSON.parse(decoder.decode(plaintext))
       if (options.schema) {
         const result = await options.schema["~standard"].validate(value)
         if (result.issues) return [sealErrors.ENV_SEAL_SCHEMA_MISMATCH({ cause: result.issues }), undefined]

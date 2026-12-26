@@ -236,6 +236,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   private connectPromise?: Promise<void>
   private readonly driver: SqliteAgentStateDriver
   private nextCleanupAt = 0
+  private cleanupTail: Promise<void> = Promise.resolve()
   private readonly tables: AgentStateTables
   private transactionTail: Promise<void> = Promise.resolve()
 
@@ -965,11 +966,12 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   private async cleanupExpiredStateIfDue(): Promise<void> {
     this.ensureConnected()
     const now = Date.now()
-    if (this.nextCleanupAt > now) {
-      return
-    }
-    await this.deleteExpiredRows()
-    this.nextCleanupAt = now + SQLITE_STATE_CLEANUP_INTERVAL_MS
+    if (this.nextCleanupAt > now) return
+    const cleanup = this.cleanupTail.then(() => {
+      if (this.nextCleanupAt <= now) return this.cleanupExpiredState()
+    })
+    this.cleanupTail = cleanup.catch(() => undefined)
+    await cleanup
   }
 
   private async deleteExpiredRows(): Promise<void> {

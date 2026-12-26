@@ -149,52 +149,85 @@ async function createGoogle(options: { emailAddress?: string, inlineAttachment?:
       return Response.json({ access_token: "access-token", expires_in: 3599 })
     }
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer access-token")
+    const handleSingle = (method: string, url: URL, rawBody?: string): Response => {
+      const path = url.pathname.replace("/gmail/v1/users/me/", "")
+      const body = rawBody ? JSON.parse(rawBody) : undefined
+      calls.push({ body, method, path, query: url.searchParams })
+      if (method === "GET" && path === "labels") {
+        return Response.json({ labels: labels.map(({ id, labelListVisibility, messageListVisibility, name, type }) => ({ id, labelListVisibility, messageListVisibility, name, type })) })
+      }
+      if (method === "GET" && path.startsWith("labels/")) {
+        const label = labels.find(candidate => candidate.id === decodeURIComponent(path.slice("labels/".length)))
+        return label ? Response.json(label) : Response.json({ error: { code: 404, message: "Not Found" } }, { status: 404 })
+      }
+      if (method === "POST" && path === "labels") {
+        const label = { ...body, id: `Label_${labels.length + 1}`, type: "user" }
+        labels.push(label)
+        return Response.json(label)
+      }
+      if (method === "PATCH" && path.startsWith("labels/")) {
+        const label = labels.find(candidate => candidate.id === decodeURIComponent(path.slice("labels/".length)))!
+        Object.assign(label, body)
+        return Response.json(label)
+      }
+      if (method === "POST" && path === "watch") return Response.json({ expiration: String(watchExpiration), historyId: "300" })
+      if (method === "GET" && path === "profile") return Response.json({ emailAddress: options.emailAddress ?? "max@example.com", historyId: "300" })
+      if (method === "GET" && path === "history") {
+        const start = url.searchParams.get("startHistoryId") || ""
+        if (expiredHistory.has(start)) return Response.json({ error: { code: 404, message: "History expired" } }, { status: 404 })
+        const changes = history.get(start) ?? { historyId: start, ids: [] }
+        return Response.json({
+          history: changes.ids.map(id => ({ id: "1", messagesAdded: [{ message: { id, labelIds: ["INBOX"], threadId: `thread-${id}` } }] })),
+          historyId: changes.historyId,
+        })
+      }
+      if (method === "GET" && path === "messages") {
+        const page = pages.get(url.searchParams.get("pageToken") || "")
+        if (!page) return Response.json({ error: { code: 400, message: "Invalid pageToken" } }, { status: 400 })
+        return Response.json({ messages: page.ids.map(id => ({ id, threadId: `thread-${id}` })), ...(page.nextPageToken ? { nextPageToken: page.nextPageToken } : {}) })
+      }
+      const messageMatch = /^messages\/([^/]+)(?:\/(modify|trash))?$/.exec(path)
+      if (messageMatch) {
+        const message = messages.get(decodeURIComponent(messageMatch[1]!))
+        if (!message) return Response.json({ error: { code: 404, message: "Not Found" } }, { status: 404 })
+        return Response.json(messageMatch[2] || url.searchParams.get("format") === "minimal" ? { id: message.id, labelIds: message.labelIds, threadId: message.threadId } : message)
+      }
+      const threadMatch = /^threads\/([^/]+)$/.exec(path)
+      if (threadMatch) return Response.json({ id: threadMatch[1], messages: [...messages.values()].filter(message => message.threadId === threadMatch[1]) })
+      return Response.json({ error: { code: 404, message: `Unexpected ${method} ${path}` } }, { status: 404 })
+    }
     const method = init?.method ?? "GET"
-    const path = url.pathname.replace("/gmail/v1/users/me/", "")
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined
-    calls.push({ body, method, path, query: url.searchParams })
-    if (method === "GET" && path === "labels") {
-      return Response.json({ labels: labels.map(({ id, labelListVisibility, messageListVisibility, name, type }) => ({ id, labelListVisibility, messageListVisibility, name, type })) })
-    }
-    if (method === "GET" && path.startsWith("labels/")) {
-      const label = labels.find(candidate => candidate.id === decodeURIComponent(path.slice("labels/".length)))
-      return label ? Response.json(label) : Response.json({ error: { code: 404, message: "Not Found" } }, { status: 404 })
-    }
-    if (method === "POST" && path === "labels") {
-      const label = { ...body, id: `Label_${labels.length + 1}`, type: "user" }
-      labels.push(label)
-      return Response.json(label)
-    }
-    if (method === "PATCH" && path.startsWith("labels/")) {
-      const label = labels.find(candidate => candidate.id === decodeURIComponent(path.slice("labels/".length)))!
-      Object.assign(label, body)
-      return Response.json(label)
-    }
-    if (method === "POST" && path === "watch") return Response.json({ expiration: String(watchExpiration), historyId: "300" })
-    if (method === "GET" && path === "profile") return Response.json({ emailAddress: options.emailAddress ?? "max@example.com", historyId: "300" })
-    if (method === "GET" && path === "history") {
-      const start = url.searchParams.get("startHistoryId") || ""
-      if (expiredHistory.has(start)) return Response.json({ error: { code: 404, message: "History expired" } }, { status: 404 })
-      const changes = history.get(start) ?? { historyId: start, ids: [] }
-      return Response.json({
-        history: changes.ids.map(id => ({ id: "1", messagesAdded: [{ message: { id, labelIds: ["INBOX"], threadId: `thread-${id}` } }] })),
-        historyId: changes.historyId,
+    if (method === "POST" && url.pathname === "/batch/gmail/v1") {
+      const ct = new Headers(init?.headers).get("content-type") ?? ""
+      const boundaryMatch = /boundary=([^\s;]+)/i.exec(ct)
+      const boundary = boundaryMatch![1]!.replace(/^"|"$/g, "")
+      const rawParts = String(init?.body ?? "").split(`--${boundary}`).slice(1, -1)
+      const respBoundary = "batch_resp_test"
+      const chunks: string[] = []
+      for (let index = 0; index < rawParts.length; index++) {
+        const normalized = rawParts[index]!.replace(/\r\n/g, "\n").trim()
+        const [outerHeaders = "", inner = ""] = normalized.split("\n\n")
+        const cid = /^content-id:\s*<?([^>\n]+)>?/im.exec(outerHeaders)?.[1]?.trim() ?? `item-${index}`
+        const [innerMethod = "GET", innerPath = ""] = (inner.split("\n")[0] ?? "").split(" ")
+        const innerRes = handleSingle(innerMethod, new URL(innerPath, "https://gmail.googleapis.com"))
+        const innerText = await innerRes.text()
+        chunks.push([
+          `--${respBoundary}`,
+          "Content-Type: application/http",
+          `Content-ID: <response-${cid}>`,
+          "",
+          `HTTP/1.1 ${innerRes.status} ${innerRes.ok ? "OK" : "Error"}`,
+          "Content-Type: application/json; charset=UTF-8",
+          "",
+          innerText,
+        ].join("\r\n"))
+      }
+      return new Response(`${chunks.join("\r\n")}\r\n--${respBoundary}--\r\n`, {
+        headers: { "content-type": `multipart/mixed; boundary=${respBoundary}` },
+        status: 200,
       })
     }
-    if (method === "GET" && path === "messages") {
-      const page = pages.get(url.searchParams.get("pageToken") || "")
-      if (!page) return Response.json({ error: { code: 400, message: "Invalid pageToken" } }, { status: 400 })
-      return Response.json({ messages: page.ids.map(id => ({ id, threadId: `thread-${id}` })), ...(page.nextPageToken ? { nextPageToken: page.nextPageToken } : {}) })
-    }
-    const messageMatch = /^messages\/([^/]+)(?:\/(modify|trash))?$/.exec(path)
-    if (messageMatch) {
-      const message = messages.get(decodeURIComponent(messageMatch[1]!))
-      if (!message) return Response.json({ error: { code: 404, message: "Not Found" } }, { status: 404 })
-      return Response.json(messageMatch[2] || url.searchParams.get("format") === "minimal" ? { id: message.id, labelIds: message.labelIds, threadId: message.threadId } : message)
-    }
-    const threadMatch = /^threads\/([^/]+)$/.exec(path)
-    if (threadMatch) return Response.json({ id: threadMatch[1], messages: [...messages.values()].filter(message => message.threadId === threadMatch[1]) })
-    return Response.json({ error: { code: 404, message: `Unexpected ${method} ${path}` } }, { status: 404 })
+    return handleSingle(method, url, init?.body ? String(init.body) : undefined)
   })
 
   const writes = () => calls.filter(call => call.method !== "GET").map(call => `${call.method} ${call.path}`)
@@ -540,21 +573,30 @@ describe("gmail() Channel", () => {
 
   it.each([false, true])("renews a long mailbox sync until its deadline and fences its cursor after lease loss: %s", async loseOwnership => {
     const google = await createGoogle()
-    google.history.set("100", { historyId: "105", ids: ["m1", "m2"] })
+    const ids = ["m1", "m2", "m3", "m4", "m5", "m6"]
+    google.history.set("100", { historyId: "105", ids })
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      const id = /\/messages\/(m\d+)$/.exec(url.pathname)?.[1]
+      if (id) return Response.json(apiMessage(id, `Message ${id}`))
+      return await google.fetch(input, init)
+    }
     const { extendLock, loseLease, state, values } = createLeaseState({ historyId: "100" })
     const [gate, release] = createGate()
     const [running, started] = createGate()
-    const dispatch = vi.fn(async () => {
-      started()
-      await gate
-      return { failed: 0, items: [], nextCursor: null, processed: 1, skipped: 0 }
+    const dispatch = vi.fn(async (messages: readonly { id: string }[]) => {
+      if (messages[0]?.id === "m1") {
+        started()
+        await gate
+      }
+      return { failed: 0, items: [], nextCursor: null, processed: messages.length, skipped: 0 }
     })
     vi.useFakeTimers()
-    const options = { bodyLimit: 1000, client: testGmailClient(google.fetch), state: { keyPrefix: "mail:", state } }
+    const options = { bodyLimit: 1000, client: testGmailClient(fetch), state: { keyPrefix: "mail:", state } }
     const sync = syncGmailMailbox({ ...options, dispatch, notificationHistoryId: "105" })
     try {
       await Promise.race([running, sync])
-      expect(dispatch).toHaveBeenCalledOnce()
+      expect(dispatch).toHaveBeenCalledTimes(5)
       if (loseOwnership) loseLease()
       await vi.advanceTimersByTimeAsync(4.5 * 60_000)
       if (loseOwnership) expect(extendLock).toHaveBeenCalledOnce()
@@ -567,9 +609,9 @@ describe("gmail() Channel", () => {
       if (loseOwnership) await expect(sync).rejects.toThrow("Lost ownership")
       else await expect(sync).resolves.toEqual({ finished: false })
       await expect(storedCursor(state)).resolves.toBe(loseOwnership ? "200" : "100")
-      expect(dispatch).toHaveBeenCalledOnce()
+      expect(dispatch).toHaveBeenCalledTimes(5)
       if (!loseOwnership) {
-        expect(values.get("mail:mailbox")?.value).toMatchObject({ progress: { pendingIds: ["m2"] } })
+        expect(values.get("mail:mailbox")?.value).toMatchObject({ progress: { pendingIds: ["m6"] } })
         const next = vi.fn(async () => ({ failed: 0, items: [], nextCursor: null, processed: 1, skipped: 0 }))
         await syncGmailMailbox({ ...options, dispatch: next, notificationHistoryId: "106" })
         expect(next).toHaveBeenCalledOnce()
@@ -1052,11 +1094,11 @@ describe("gmail() Channel", () => {
     })
     const sync = { bodyLimit: 1000, client: testGmailClient(fetch), dispatch, notificationHistoryId: "110", state: { keyPrefix: "mail:", state } }
     await expect(syncGmailMailbox(sync)).rejects.toBe(failure)
-    expect([...delivered]).toEqual(ids.slice(0, failureKind === "body" ? 5 : 2))
+    expect([...delivered].sort()).toEqual(failureKind === "body" ? ids.slice(0, 5) : ["m1", "m2", "m4", "m5"])
     expect(await storedCursor(state)).toBe("100")
     await syncGmailMailbox(sync)
-    expect([...delivered]).toEqual(ids)
-    expect(bodyFetches).toEqual(failureKind === "body" ? [...ids, "m6"] : [...ids.slice(0, 5), ...ids.slice(2)])
+    expect([...delivered].sort()).toEqual(ids)
+    expect(bodyFetches).toEqual(failureKind === "body" ? [...ids, "m6"] : [...ids.slice(0, 5), "m3", "m6"])
     expect(await storedCursor(state)).toBe(mode === "history" ? "110" : "300")
     expect(await storedProgress(state)).toBeNull()
   })
@@ -1355,19 +1397,25 @@ describe("gmail() Channel", () => {
     stubGmailEnv()
     vi.useFakeTimers({ toFake: ["Date"] })
     const google = await createGoogle()
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      const id = /\/messages\/(m\d+)$/.exec(url.pathname)?.[1]
+      if (id) return Response.json(apiMessage(id, `Message ${id}`))
+      return await google.fetch(input, init)
+    }
     const driver = vi.fn(({ input }: { input: { prompt?: unknown } }) => {
-      vi.setSystemTime(Date.now() + 3_000)
+      vi.setSystemTime(Date.now() + 1_100)
       return String(input.prompt)
     })
-    const agent = defineAgent({ channels: { gmail: gmail({ fetch: google.fetch, prompt: message => message.id }) }, driver: { run: driver }, name: "push-budget" })
+    const agent = defineAgent({ channels: { gmail: gmail({ fetch, prompt: message => message.id }) }, driver: { run: driver }, name: "push-budget" })
     const handler = await createDurableGmailWebhookHandler(agent)
     const push = async (historyId: number) => (await handler(await pushRequest(google, historyId, `budget-${historyId}`), "gmail", { agentName: "push-budget", waitUntil: vi.fn() })).status
     expect(await push(100)).toBe(204)
-    google.history.set("100", { historyId: "105", ids: ["m1", "m2", "m3"] })
+    google.history.set("100", { historyId: "105", ids: ["m1", "m2", "m3", "m4", "m5", "m6"] })
     expect(await push(105)).toBe(503)
-    expect(driver.mock.calls.map(([{ input }]) => input.prompt)).toEqual(["m1", "m2"])
+    expect(driver.mock.calls.map(([{ input }]) => input.prompt).sort()).toEqual(["m1", "m2", "m3", "m4", "m5"])
     expect(await push(105)).toBe(204)
-    expect(driver.mock.calls.map(([{ input }]) => input.prompt)).toEqual(["m1", "m2", "m3"])
+    expect(driver.mock.calls.map(([{ input }]) => input.prompt).sort()).toEqual(["m1", "m2", "m3", "m4", "m5", "m6"])
   })
 
   it.each(["default", "injected"] as const)("refreshes OAuth credentials after client secret rotation with %s fetch", async transport => {
@@ -1590,7 +1638,7 @@ describe("gmail() Channel", () => {
     expect(run).toHaveBeenCalledOnce()
     const calls = { notNewer, notNewerInNewProcess, nothingNew, pollNothingNew, oneNewMessage, statusRead }
     expect(Object.fromEntries(Object.entries(calls).map(([name, list]) => [name, list.length])), JSON.stringify(calls)).toEqual({
-      notNewer: 0, notNewerInNewProcess: 1, nothingNew: 2, pollNothingNew: 2, oneNewMessage: 4, statusRead: 1,
+      notNewer: 0, notNewerInNewProcess: 1, nothingNew: 2, pollNothingNew: 2, oneNewMessage: 3, statusRead: 1,
     })
   })
 
@@ -2098,7 +2146,7 @@ describe("gmail() Channel", () => {
     ])
   })
 
-  it.each([false, true])("continues Gmail replay past deleted and empty pages, surviving message: %s", async (survives) => {
+  it.each([[false, false], [false, true], [true, false], [true, true]] as const)("continues Gmail replay past deleted and empty pages, force: %s, surviving message: %s", async (force, survives) => {
     const google = await createGoogleWithEnv()
     const pages: Array<string | null> = []
     const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -2112,11 +2160,23 @@ describe("gmail() Channel", () => {
       }
       return await google.fetch(input, init)
     }
-    const agent = defineAgent({ channels: { gmail: gmail({ fetch }) }, driver: { run: () => "ok" } })
-    const result = await replayChannel(agent, "gmail", { force: true })
+    const agent = defineAgent({ channels: { gmail: gmail({ fetch }) }, driver: { run: () => "ok" }, invocations: defineAgentInvocations({ store: createMemoryAgentInvocationStore() }) })
+    const result = await replayChannel(agent, "gmail", { force })
     expect(result.items.map(item => item.key)).toEqual(survives ? ["m3"] : [])
     expect(pages).toEqual([null, "empty-page", "last-page"])
     expect(result.nextCursor).toBeNull()
+  })
+
+  it.each([false, true])("rejects repeated tokens on empty Gmail pages, force: %s", async (force) => {
+    let pages = 0
+    const client: GmailClient = async () => ++pages <= 2 ? { nextPageToken: "same" } : {}
+    const agent = defineAgent({
+      channels: { gmail: gmail({ client }) },
+      driver: { run: () => "ok" },
+      invocations: defineAgentInvocations({ store: createMemoryAgentInvocationStore() }),
+      runtime: false,
+    })
+    await expect(replayChannel(agent, "gmail", { force })).rejects.toThrow(/cursor/)
   })
 
   it.each([false, true])("continues Gmail ID replay past deleted pages, surviving message: %s", async survives => {
@@ -2861,5 +2921,289 @@ describe("gmail({ connection })", () => {
   it("rejects a Channel with both client and connection, or an empty connection", () => {
     expect(() => gmail({ client: async () => ({}), connection: "google" })).toThrow(/takes client or connection, not both/)
     expect(() => gmail({ connection: " " })).toThrow(/connection must be the non-empty name of a Connection/)
+  })
+
+  it("batches settle writes per concurrency batch of 5 and dispatches messages concurrently", async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => `b${index + 1}`)
+    const client: GmailClient = async (request) => {
+      if (request.path === "history") {
+        return { historyId: "200", history: [{ messagesAdded: ids.map(id => ({ message: { id, labelIds: ["INBOX"] } })) }] }
+      }
+      if (request.path.startsWith("messages/")) return apiMessage(request.path.slice("messages/".length), "Burst")
+      return {}
+    }
+    const { requests, state } = countingCloudflareState()
+    await state.connect()
+    await state.set("mail:mailbox", { historyId: "100" })
+    let inFlight = 0
+    let maxInFlight = 0
+    const delivered: string[] = []
+    const doCalls = await requests(async () => {
+      const result = await syncGmailMailbox({
+        bodyLimit: 1000,
+        client,
+        dispatch: async (messages) => {
+          inFlight += 1
+          if (inFlight > maxInFlight) maxInFlight = inFlight
+          await new Promise(resolve => setTimeout(resolve, 15))
+          inFlight -= 1
+          delivered.push(...messages.map(message => message.id))
+          return { failed: 0, items: messages.map(message => ({ id: `channel:gmail:${message.id}`, key: message.id, status: "completed" as const })), nextCursor: null, processed: messages.length, skipped: 0 }
+        },
+        notificationHistoryId: "200",
+        state: { keyPrefix: "mail:", state },
+      })
+      expect(result.finished).toBe(true)
+    })
+    expect(maxInFlight).toBe(5)
+    expect(delivered.sort()).toEqual([...ids].sort())
+    expect(doCalls.length).toBeLessThanOrEqual(8)
+  })
+
+  it("pre-checks existing Invocations before fetching Gmail messages during non-forced replay and recovery while keeping stale pending recoverable", async () => {
+    const { bindAgentInvocations, pendingAgentInvocationAnnotation } = await import("../src/invocations.ts")
+    const ids = ["m1", "m2", "m3", "m4", "m5", "m6"]
+    const fullFetches: string[] = []
+    const minimalFetches: string[] = []
+    let profileHistoryId = "100"
+    const client: GmailClient = async (request) => {
+      if (request.path === "profile") return { emailAddress: "max@example.com", historyId: profileHistoryId }
+      if (request.path === "history") {
+        if (request.query?.startHistoryId === "100") throw Object.assign(new Error("History expired"), { status: 404 })
+        return { historyId: "300" }
+      }
+      if (request.path === "messages") return { messages: ids.map(id => ({ id })) }
+      if (request.path.startsWith("messages/")) {
+        const id = request.path.slice("messages/".length)
+        if (request.query?.format === "minimal") {
+          minimalFetches.push(id)
+          return { id, labelIds: ["INBOX"] }
+        }
+        fullFetches.push(id)
+        return apiMessage(id, `Msg ${id}`)
+      }
+      return {}
+    }
+    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const ran: string[] = []
+    const channel = gmail({ client })
+    const agent = defineAgent({
+      channels: { gmail: channel },
+      driver: {
+        run: ({ input }) => {
+          ran.push(String(input.prompt).split("\n").find(line => line.startsWith("Subject: ")) ?? "")
+          return "ok"
+        },
+      },
+      invocations,
+      name: "recovery-precheck",
+      runtime: false,
+    })
+
+    await replayChannel(agent, "gmail", { query: { ids: ["m1", "m2", "m3", "m4"] }, limit: 4 })
+    const runtime = { memo: vi.fn(), runtime: "unknown" as const, waitUntil: () => {} }
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const stale = await bindAgentInvocations(invocations, {
+        ...runtime,
+        agentIdentity: { name: "recovery-precheck" },
+        run: { runId: channelMessageRunId("gmail", "m5"), annotations: { [pendingAgentInvocationAnnotation]: true } },
+      }, { recoverPending: true })
+      await stale?.handoffClaim()
+      vi.setSystemTime(Date.now() + 30_001)
+
+      fullFetches.length = 0
+      minimalFetches.length = 0
+      ran.length = 0
+      const replayed = await replayChannel(agent, "gmail", { limit: 6 })
+      expect(replayed.skipped).toBe(4)
+      expect(replayed.processed).toBe(2)
+      expect(replayed.items.map(item => item.key)).toEqual(ids)
+      expect(fullFetches.sort()).toEqual(["m5", "m6"])
+      expect(ran.sort()).toEqual(["Subject: Msg m5", "Subject: Msg m6"])
+
+      const staleTwo = await bindAgentInvocations(invocations, {
+        ...runtime,
+        agentIdentity: { name: "recovery-precheck" },
+        run: { runId: channelMessageRunId("gmail", "m7"), annotations: { [pendingAgentInvocationAnnotation]: true } },
+      }, { recoverPending: true })
+      await staleTwo?.handoffClaim()
+      vi.setSystemTime(Date.now() + 30_001)
+      ids.push("m7")
+
+      const state = await durableState("recovery-precheck")
+      const handler = createChannelWebhookRouteHandler(agent)
+      const routeOptions = { agentName: "recovery-precheck", webhookState: () => state }
+      installChannelsConsoleHost({ agents: { "recovery-precheck": agent }, handlers: { "recovery-precheck": handler }, options: () => routeOptions })
+      await pollGmailChannel(channel)
+      profileHistoryId = "300"
+      fullFetches.length = 0
+      minimalFetches.length = 0
+      ran.length = 0
+      await pollGmailChannel(channel)
+      expect(fullFetches).toEqual(["m7"])
+      expect(minimalFetches).toEqual(["m7"])
+      expect(ran).toEqual(["Subject: Msg m7"])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("marks contended pushes pending in 1 Durable Object RPC and skips redundant single-page DO writes", async () => {
+    const { requests, state } = countingCloudflareState()
+    await state.connect()
+    await state.set("mail:mailbox", { historyId: "100" })
+    const cursors = new Map([["mail:\n", "100"]])
+
+    const held = await state.acquireLock("mail:sync", 60_000)
+    const contendedCalls = await requests(async () => {
+      const res = await syncGmailMailbox({
+        bodyLimit: 1000,
+        client: async () => ({}),
+        cursors,
+        dispatch: async () => ({ failed: 0, items: [], nextCursor: null, processed: 0, skipped: 0 }),
+        notificationHistoryId: "105",
+        state: { keyPrefix: "mail:", state },
+      })
+      expect(res).toEqual({ finished: false })
+    })
+    expect(contendedCalls).toEqual(["acquireLockWith"])
+    await expect(state.get("mail:sync-pending")).resolves.toBe(true)
+    await state.releaseLock(held!)
+    await state.delete("mail:sync-pending")
+
+    const nonInboxIds = Array.from({ length: 10 }, (_, i) => `sent-${i + 1}`)
+    const nonInboxCalls = await requests(async () => {
+      const res = await syncGmailMailbox({
+        bodyLimit: 1000,
+        client: async (request) => {
+          if (request.path === "history") {
+            return { historyId: "110", history: [{ messagesAdded: nonInboxIds.map(id => ({ message: { id, labelIds: ["SENT"] } })) }] }
+          }
+          return { labelIds: ["SENT"] }
+        },
+        cursors,
+        dispatch: async () => ({ failed: 0, items: [], nextCursor: null, processed: 0, skipped: 0 }),
+        notificationHistoryId: "110",
+        state: { keyPrefix: "mail:", state },
+      })
+      expect(res).toEqual({ finished: true })
+    })
+    expect(nonInboxCalls).toEqual(["acquireLockWith", "cacheMutateWithLock", "releaseLockWith"])
+    await expect(state.get("mail:sync-seen-ids")).resolves.toBeNull()
+    expect(await storedCursor(state)).toBe("110")
+  })
+
+  it("returns finished: false when re-acquiring the lock to drain a pending notification loses to another sync", async () => {
+    const state = await connectedMemoryState({ historyId: "100" })
+    let acquireCount = 0
+    const contended = new Proxy(state, {
+      get(target, property) {
+        if (property === "acquireLock") {
+          return async (threadId: string, ttlMs: number) => {
+            acquireCount += 1
+            if (acquireCount === 2) return null
+            return await target.acquireLock(threadId, ttlMs)
+          }
+        }
+        const value: unknown = Reflect.get(target, property, target)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    const result = await syncGmailMailbox({
+      bodyLimit: 1000,
+      client: async (request) => {
+        if (request.path === "history") {
+          await state.set("mail:sync-pending", true)
+          return { historyId: "105", history: [] }
+        }
+        return {}
+      },
+      dispatch: async () => ({ failed: 0, items: [], nextCursor: null, processed: 0, skipped: 0 }),
+      notificationHistoryId: "105",
+      state: { keyPrefix: "mail:", state: contended },
+    })
+    expect(acquireCount).toBe(2)
+    expect(result).toEqual({ finished: false })
+  })
+
+  it("advances the cursor past own modify writes so echo pushes are covered with 0 DO/Gmail calls, without skipping concurrent mail", async () => {
+    stubGmailEnv()
+    const fake = await createGoogle()
+    const { requests, state } = countingCloudflareState()
+    const agent = defineAgent({
+      channels: { gmail: gmail({ fetch: fake.fetch }) },
+      driver: { run: () => "Work" },
+      hooks: {
+        async "agent:finish"(event) {
+          if (event.message?.channel === "gmail") await event.message.label(String(event.text))
+        },
+      },
+      name: "echo-sweep",
+    })
+    const handler = createChannelWebhookRouteHandler(agent)
+    const routeOptions = { agentName: "echo-sweep", waitUntil: vi.fn(), webhookState: () => state }
+    const push = async (historyId: number, id: string) =>
+      (await handler(await pushRequest(fake, historyId, id), "gmail", routeOptions)).status
+
+    expect(await push(100, "init")).toBe(204)
+    fake.history.set("100", { historyId: "105", ids: ["m1"] })
+    fake.history.set("105", { historyId: "107", ids: [] })
+    expect(await push(105, "new-mail")).toBe(204)
+
+    const callsBeforeEcho = fake.calls.length
+    const echoDoCalls = await requests(async () => {
+      expect(await push(107, "echo-modify")).toBe(204)
+    })
+    expect(echoDoCalls).toEqual([])
+    expect(fake.calls.length).toBe(callsBeforeEcho)
+
+    fake.history.set("107", { historyId: "110", ids: ["m2"] })
+    fake.history.set("110", { historyId: "112", ids: ["m3"] })
+    expect(await push(110, "concurrent-mail")).toBe(204)
+    const afterConcurrent = await requests(async () => {
+      expect(await push(112, "deliver-m3")).toBe(204)
+    })
+    expect(afterConcurrent.length).toBeGreaterThan(0)
+  })
+
+  it("uses lightweight runtime.status instead of runtime.inspect for gmailConnectionGrant and falls back when status is absent", async () => {
+    stubGmailPubSubEnv()
+    const fake = await createGoogle()
+    const connection = await createGmailConnection(fake.fetch, agentAccess)
+    const inspectSpy = vi.spyOn(connection.runtime, "inspect")
+    const statusSpy = vi.spyOn(connection.runtime, "status")
+    const agent = defineAgent({
+      channels: { gmail: gmail({ connection: "google", fetch: fake.fetch }) },
+      driver: { run: () => "ok" },
+      name: "labeller",
+    })
+    const handler = await createDurableGmailWebhookHandler(agent)
+    const push = async (historyId: number, id: string, capabilities = connection.capabilities) =>
+      (await handler(await pushRequest(fake, historyId, id), "gmail", { agentName: "labeller", capabilities, waitUntil: vi.fn() })).status
+
+    expect(await push(100, "status-init")).toBe(204)
+    expect(statusSpy).toHaveBeenCalledTimes(1)
+    expect(inspectSpy).not.toHaveBeenCalled()
+
+    const fallbackInspect = vi.fn(name => connection.runtime.inspect(name))
+    const legacyCapabilities = {
+      connections: {
+        runtime: () => ({
+          client: connection.runtime.client,
+          definition: connection.runtime.definition,
+          inspect: fallbackInspect,
+        }),
+      },
+    }
+    const legacyAgent = defineAgent({
+      channels: { gmail: gmail({ connection: "google", fetch: fake.fetch }) },
+      driver: { run: () => "ok" },
+      name: "labeller",
+    })
+    const legacyHandler = await createDurableGmailWebhookHandler(legacyAgent)
+    const res = await legacyHandler(await pushRequest(fake, 100, "legacy-init"), "gmail", { agentName: "labeller", capabilities: legacyCapabilities, waitUntil: vi.fn() })
+    expect(res.status).toBe(204)
+    expect(fallbackInspect).toHaveBeenCalledTimes(1)
   })
 })

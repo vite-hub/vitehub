@@ -142,6 +142,20 @@ async function queueAgentChannelItems<TRuntimeConfig extends AgentRuntimeConfig>
   return await admit(context as ResolvedAgentRuntimeContext, items, options)
 }
 
+const agentChannelInvocations = Symbol("vitehub.agent.channelInvocations")
+
+export interface AgentChannelTriggerInvocations {
+  agentName?: string
+  invocations: NonNullable<AgentInput["invocations"]>
+}
+
+export function readAgentChannelInvocations<TRuntimeConfig extends AgentRuntimeConfig>(
+  context: AgentChannelTriggerContext<TRuntimeConfig>,
+): AgentChannelTriggerInvocations | undefined {
+  // SAFETY: Only resolveAgentTriggers() attaches this private symbol with the Agent's invocation store and name.
+  return (context as AgentChannelTriggerContext<TRuntimeConfig> & { [agentChannelInvocations]?: AgentChannelTriggerInvocations })[agentChannelInvocations]
+}
+
 async function dispatchAgentChannelItems<TRuntimeConfig extends AgentRuntimeConfig>(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   context: ResolvedAgentRuntimeContext<TRuntimeConfig>,
@@ -305,6 +319,7 @@ export async function resolveAgentTriggers<
         agentCapabilities: channelCapabilities,
         agentName: agent.name || runtimeContext.agentIdentity?.name,
         channel,
+        ...(agent.invocations ? { [agentChannelInvocations]: { agentName: agentInvocationName(agent, context), invocations: agent.invocations } } : {}),
         ...(envIdentity ? { [agentEnvIdentity]: envIdentity } : {}),
         ...(queuedInvocation ? { queuedInvocation } : {}),
         ...(triggerState ? { channelState: triggerState } : {}),

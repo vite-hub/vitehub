@@ -208,9 +208,9 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
     let state: "pending" | "committing" | "committed" | "released" = "pending"
     const expiresAt = createdAt + quotaHoldTtlMs
     const remove = sql`DELETE FROM vitehub_quota_holds WHERE id IN (${id}, ${`${id}:when`})`
-    const queries = (counted: Amounts, when?: SQL) => [
+    const queries = (postgres: boolean, counted: Amounts, when?: SQL) => [
       ...when ? [sql`INSERT INTO vitehub_quota_holds (id, subject, key, amounts, created_at, expires_at) VALUES (${`${id}:when`}, ${subject}, NULL, '{}', ${createdAt}, CASE WHEN (${when}) THEN 0 ELSE -1 END)`] : [],
-      sql`UPDATE vitehub_quota_holds SET expires_at = expires_at WHERE id = ${id}`,
+      ...postgres ? [sql`UPDATE vitehub_quota_holds SET expires_at = expires_at WHERE id = ${id}`] : [],
       ...countQueries(subject, counted, createdAt, id),
       remove,
     ]
@@ -230,7 +230,7 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
         const { transaction, when } = statementOptions
         // SAFETY: a transaction of the app's Drizzle Database has the same query builders as the Database.
         const db = adapter(transaction as QuotasDatabase | undefined)
-        const statements = queries(amounts, when).map(query => db.statement(query))
+        const statements = queries(db.postgres, amounts, when).map(query => db.statement(query))
         if (!transaction && options.afterBatchCommit) options.afterBatchCommit(statements.at(-1)!, () => { state = "committed" })
         // SAFETY: the generated `.vitehub/quotas.d.ts` sets `QuotasDialect` to the dialect of the app's Database, which built them.
         return statements as QuotaStatement[]
@@ -240,7 +240,10 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
         const [issue, counted] = actual === undefined ? [undefined, {}] : check(actual, name => Object.hasOwn(amounts, name) ? undefined : `\`actual\` has \`${name}\`, but the hold did not reserve it.`)
         if (issue) return [issue, undefined]
         state = "committing"
-        const result = await attempt("commit a hold", () => adapter().run(queries({ ...amounts, ...counted })))
+        const result = await attempt("commit a hold", async () => {
+          const db = adapter()
+          await db.run(queries(db.postgres, { ...amounts, ...counted }))
+        })
         state = result[0] ? "pending" : "committed"
         return result
       },
