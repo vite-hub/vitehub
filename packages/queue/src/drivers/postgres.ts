@@ -330,8 +330,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       queueMicrotask(() => {
         pumping = undefined
         if (closed) return
+        if (all || failed || !timer) arm(wait)
         if (pendingAll || pendingQueues.size) pumping = pump()
-        else if (all || failed || !timer) arm(wait)
       })
     }
   }

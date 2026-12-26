@@ -120,6 +120,19 @@ describe("postgres queue pump", () => {
     await vi.waitFor(() => expect(other).toHaveBeenCalledTimes(1), eventually)
   })
 
+  it("polls every queue when a named notification arrives during every claim", async () => {
+    const pool = new CountingPool({ pglite })
+    const idle = { run: async () => {} }
+    const engine = start({ busy: idle, other: idle }, pool, 50)
+    pool.onClaim = async () => {
+      await pool.query("select pg_notify($1, $2)", [`pump_${tables}`, "busy"])
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    await engine.start()
+
+    await vi.waitFor(() => expect(pool.claimsOf("other")).toBeGreaterThanOrEqual(3), { timeout: 2000 })
+  })
+
   it("keeps the poll running while one queue stays busy", async () => {
     const pool = new CountingPool({ pglite })
     const other = vi.fn(async () => {})
