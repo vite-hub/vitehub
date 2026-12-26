@@ -75,7 +75,7 @@ With `createCloudflareQueueBatchHandler()`, pass the same `deadLetter` as the Qu
 
 ViteHub sends `payment.failed` when `onPaid` throws for the first time for an order. Stripe sends the event again and `payments.retry()` runs `onPaid` again, but these later runs do not send it, so one broken order gives one alert. ViteHub does not wait for the last Stripe retry, which can come 3 days later. The order stays `paid` until a run succeeds. See [When Stripe stops sending an event](/docs/payments/limits-and-errors#when-stripe-stops-sending-an-event).
 
-The body has the order. It includes a ViteHub error code only if it starts with an uppercase letter and contains only uppercase letters, digits, and underscores. Use a fixed code and keep customer data out of the code and order ID. The message that `onPaid` threw can quote an email, so `error.message` is a fixed text. Read the reason in `lastError` of the order with `vitehub payments get <order>`. A run that stops without a throw, such as a process crash, sends no alert, and the next run that throws sends it.
+The body has the order. It includes a ViteHub error code only if it starts with an uppercase letter and contains only uppercase letters, digits, and underscores. Use a fixed code and keep customer data out of the code and order ID. The thrown message can quote an email, so `error.message` always says "The onPaid handler threw an error." To check the latest failure, run `vitehub payments get <order>`. A successful retry or user deletion clears `lastError`. A run that stops without a throw, such as a process crash, sends no alert, and the next run that throws sends it.
 
 ## Slack and Discord
 

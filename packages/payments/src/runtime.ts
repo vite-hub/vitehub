@@ -72,7 +72,7 @@ function failed(error: unknown): [ResultError, undefined] {
   throw error
 }
 
-const alertMessage = "The lastError of the order has the reason."
+const alertMessage = "The onPaid handler threw an error."
 const currencyPattern = /^[a-z]{3}$/
 const paidStatuses = new Set<PaymentStatus>(["paid", "fulfilled", "refunded"])
 const webProtocols = new Set(["http:", "https:"])

@@ -371,7 +371,7 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     return events
   }
 
-  const alertMessage = "The lastError of the order has the reason."
+  const alertMessage = "The onPaid handler threw an error."
 
   it("sends payment.failed for the first onPaid run of an order that throws, and not for later runs", async () => {
     const events = failureEvents()
