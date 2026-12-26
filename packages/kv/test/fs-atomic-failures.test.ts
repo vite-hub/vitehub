@@ -112,7 +112,7 @@ it("reads duplicate getMany keys once", async () => {
 
 it("restores the original value and deadline if extending the expiry fails", async () => {
   const driver = await openFsLiteDriver(base)
-  await driver.setItem!("ticket", "old", { ttl: 30 })
+  await driver.setItem!("ticket", "old", { ttl: 30, metadata: { original: true } })
   const deadline = await driver.expiryItem!("ticket")
   const rename = promises.rename
   const failure = Object.assign(new Error("Cannot publish expiry"), { code: "EACCES" })
@@ -123,4 +123,14 @@ it("restores the original value and deadline if extending the expiry fails", asy
   await expect(driver.setItem!("ticket", "new", { ttl: 60 })).rejects.toBe(failure)
   await expect(driver.getItem("ticket", {})).resolves.toBe("old")
   await expect(driver.expiryItem!("ticket")).resolves.toBe(deadline)
+  expect((await driver.listKeys!({ limit: 10 })).details?.get("ticket")?.metadata).toEqual({ original: true })
+})
+
+it.skipIf(process.platform === "win32")("keeps private values private on replacement", async () => {
+  const driver = await openFsLiteDriver(base)
+  const path = join(base, "key-ticket")
+  await driver.setItem!("ticket", "old", {})
+  await promises.chmod(path, 0o600)
+  await driver.setItem!("ticket", "new", {})
+  expect((await promises.stat(path)).mode & 0o777).toBe(0o600)
 })

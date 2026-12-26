@@ -360,14 +360,17 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     const temporary = join(root, `.unstorage-tmp-${randomUUID()}`)
     let renamed = false
     try {
-      if (raw) await writeFile(temporary, toWriteData(value))
-      else await writeFile(temporary, typeof value === "string" ? value : String(value), "utf8")
+      const destination = join(root, name)
+      const mode = await stat(destination).then(info => info.mode & 0o777, (error: unknown) => {
+        if (hasCode(error, "ENOENT")) return 0o666
+        throw error
+      })
+      await writeFile(temporary, raw ? toWriteData(value) : String(value), { mode, flag: "wx" })
       const previousExpiry = await readExpiry(key)
       const extendsLifetime = previousExpiry !== undefined && (expiresAt === undefined || expiresAt > previousExpiry)
       await writeKeyRecord(key, name)
       if (!extendsLifetime) await writeExpiry(key, expiresAt)
-      await writeMetadata(key, metadata)
-      const destination = join(root, name)
+      const previousMetadata = extendsLifetime ? await readMetadata(key) : undefined
       const backup = temporary + ".previous"
       let hasBackup = false
       if (extendsLifetime) {
@@ -380,6 +383,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         }
       }
       try {
+        await writeMetadata(key, metadata)
         await rename(temporary, destination)
         renamed = true
         if (extendsLifetime) await writeExpiry(key, expiresAt)
@@ -389,6 +393,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
           if (hasBackup) await rename(backup, destination)
           else await rm(destination, { force: true })
         }
+        if (extendsLifetime) await writeMetadata(key, previousMetadata)
         throw error
       }
       finally {
