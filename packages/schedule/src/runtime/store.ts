@@ -391,7 +391,8 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
   }
 
   async function publishRun(writes: KVWrite[], retirement: KVWrite[], checkpoint?: KVWrite) {
-    const entries = [...writes, ...retirement]
+    if (!store.setMany) await writeMany(writes)
+    const entries = store.setMany ? [...writes, ...retirement] : [...retirement]
     if (checkpoint) entries.push(checkpoint)
     try {
       await writeMany(entries)
