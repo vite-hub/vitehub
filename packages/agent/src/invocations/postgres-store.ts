@@ -52,6 +52,7 @@ interface CachedActiveInvocation {
   bytes: number
   client: WeakRef<AgentInvocationPostgresClient>
   observationBytes: number
+  revision: number
   tableId: string
   id: string
   rawRecord: string
@@ -169,6 +170,13 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     return { ...record, observations: observations.filter(observation => selected.has(observation.name)) }
   }
 
+  const ageRetentionIntervalMs = maxAgeMs === false ? false : Math.min(60_000, maxAgeMs)
+  let lastAgePruneAt: number | undefined
+  const ageRetentionDue = (now = Date.now()) =>
+    ageRetentionIntervalMs !== false
+    && (lastAgePruneAt === undefined || now < lastAgePruneAt || now - lastAgePruneAt >= ageRetentionIntervalMs)
+  const isAgeExpiredTerminal = (status: AgentInvocationRecord["status"], updatedAt: string, now: number) =>
+    maxAgeMs !== false && terminalStatus(status) && updatedAt < new Date(now - maxAgeMs).toISOString()
   const ageSelection = (updatedBefore: string) => ({ values: [updatedBefore], where: `status IN (${terminal}) AND updated_at < $1` })
   const countSelection = (limit: number) => ({
     values: [limit - 1],
@@ -176,17 +184,22 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       ${terminalStatuses.map(status => `SELECT sequence FROM ${table} WHERE status = '${status}'`).join(" UNION ALL ")}
     ) terminal_sequences ORDER BY sequence DESC LIMIT 1 OFFSET $1::bigint)`,
   })
-  const pruneSelections = (count: boolean, updatedBefore?: string) => {
+  const pruneSelections = (count: boolean, updatedBefore?: string, now = Date.now(), age = true) => {
     if (updatedBefore !== undefined) return [ageSelection(updatedBefore)]
     return [
       ...(count && maxRecords !== false ? [countSelection(maxRecords)] : []),
-      ...(maxAgeMs !== false ? [ageSelection(new Date(Date.now() - maxAgeMs).toISOString())] : []),
+      ...(age && maxAgeMs !== false ? [ageSelection(new Date(now - maxAgeMs).toISOString())] : []),
     ]
   }
   const deleteSelection = (selection: { values: PostgresValue[], where: string }) =>
     `DELETE FROM ${table} WHERE sequence IN (SELECT sequence FROM ${table} WHERE ${selection.where} FOR UPDATE SKIP LOCKED) RETURNING id`
-  const prune = async (sql: AgentInvocationPostgresQuery, count: boolean) => {
-    for (const selection of pruneSelections(count)) await sql.unsafe(deleteSelection(selection), selection.values)
+  const prune = async (sql: AgentInvocationPostgresQuery, count: boolean, age = true, now = Date.now()): Promise<string[]> => {
+    const ids: string[] = []
+    for (const selection of pruneSelections(count, undefined, now, age)) {
+      const rows = await sql.unsafe(deleteSelection(selection), selection.values)
+      for (const row of rows) if (typeof row.id === "string") ids.push(row.id)
+    }
+    return ids
   }
   const insertObservations = async (sql: AgentInvocationPostgresQuery, sequence: string, observations: readonly TraceEventLogEntry[]) => {
     const rows: PostgresRow[] = []
@@ -226,19 +239,46 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
   return {
     async create(input) {
       const sql = await client()
+      const now = Date.now()
+      const isTerminal = terminalStatus(input.status)
       const count = countRetentionDue(maxRecords)
-      return await sql.begin(async (transaction) => {
-        await prune(transaction, count)
-        const inserted = await transaction.unsafe(
-          `INSERT INTO ${table} (id, ${recordColumns.join(", ")}) VALUES ($1, ${recordColumns.map((column, index) => column === "capability_ids" ? `$${index + 2}::text::jsonb` : `$${index + 2}`).join(", ")})
-            ON CONFLICT (id) DO NOTHING RETURNING sequence`,
-          [input.id, ...recordValues(input)],
-        )
-        if (terminalStatus(input.status)) await prune(transaction, count)
+      let runAge = ageRetentionDue(now) || isAgeExpiredTerminal(input.status, input.updatedAt, now)
+      const values = recordValues(input)
+      const insertSql = `INSERT INTO ${table} (id, ${recordColumns.join(", ")}) VALUES ($1, ${recordColumns.map((column, index) => column === "capability_ids" ? `$${index + 2}::text::jsonb` : `$${index + 2}`).join(", ")})
+        ON CONFLICT (id) DO NOTHING RETURNING sequence::text AS sequence`
+      const insertParams: PostgresValue[] = [input.id, ...values]
+
+      if (!count && !runAge) {
+        const inserted = await sql.unsafe(insertSql, insertParams)
+        if (inserted.length > 0) {
+          return { created: true, record: parseRecord(values.at(-1), inserted[0]!.sequence) }
+        }
+        const existing = await read(sql, input.id)
+        if (existing && !isAgeExpiredTerminal(existing.status, existing.updatedAt, now)) {
+          return { created: false, record: existing }
+        }
+        if (maxAgeMs !== false) runAge = true
+      }
+
+      const result = await sql.begin(async (transaction) => {
+        await prune(transaction, count, runAge, now)
+        const inserted = await transaction.unsafe(insertSql, insertParams)
+        const created = inserted.length > 0
+        if (isTerminal) {
+          const prunedIds = await prune(transaction, count, runAge, now)
+          if (created && prunedIds.includes(input.id)) {
+            throw agentDiagnostics.AGENT_R0915({ message: `[vitehub] Postgres Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
+          }
+        }
+        if (created) {
+          return { created: true, record: parseRecord(values.at(-1), inserted[0]!.sequence) }
+        }
         const record = await read(transaction, input.id)
         if (!record) throw agentDiagnostics.AGENT_R0915({ message: `[vitehub] Postgres Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
-        return { created: inserted.length > 0, record }
+        return { created: false, record }
       })
+      if (runAge) lastAgePruneAt = now
+      return result
     },
     async delete(id) {
       const sql = await client()
@@ -264,6 +304,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           : await sql.unsafe(deleteSelection(selection), selection.values)
         for (const row of rows) if (typeof row.id === "string" && !ids.includes(row.id)) ids.push(row.id)
       }
+      if (!dryRun && pruneOptions.updatedBefore === undefined && maxAgeMs !== false) lastAgePruneAt = Date.now()
       return { dryRun, ids }
     },
     async get(id, getOptions) {
@@ -343,34 +384,43 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     async update(id, input, claimId) {
       const sql = await client()
       const count = countRetentionDue(maxRecords)
-      const remembered: { entry?: CachedActiveInvocation, sequence?: string } = {}
+      const remembered: { agePrunedAt?: number, entry?: CachedActiveInvocation, sequence?: string } = {}
       const result = await sql.begin(async (transaction) => {
-        remembered.entry = remembered.sequence = undefined
+        remembered.agePrunedAt = remembered.entry = remembered.sequence = undefined
         const [row] = await transaction.unsafe(
-          `SELECT sequence::text AS sequence, record, claim_id, tableoid::text AS table_id FROM ${table} WHERE id = $1 FOR UPDATE`,
+          `SELECT r.sequence::text AS sequence, r.record, r.claim_id, r.revision::text AS revision, r.tableoid::text AS table_id,
+            obs.observation_count, obs.observation_max_position
+            FROM ${table} r
+            LEFT JOIN LATERAL (
+              SELECT count(*)::text AS observation_count, coalesce(max(position), 0)::text AS observation_max_position
+              FROM ${observationTable} o WHERE o.invocation_sequence = r.sequence
+            ) obs ON true
+            WHERE r.id = $1 FOR UPDATE OF r`,
           [id],
         )
         if (!row || (claimId !== undefined && row.claim_id !== claimId)) return undefined
         const sequence = String(row.sequence)
+        const revision = Number(row.revision)
         const stored = parseRecord(row.record, sequence)
-        const [stats] = await transaction.unsafe(
-          `SELECT count(*)::text AS observation_count, coalesce(max(position), 0)::text AS observation_max_position
-            FROM ${observationTable} WHERE invocation_sequence = $1::bigint`,
-          [sequence],
-        )
-        const observationCount = Number(stats?.observation_count)
+        const observationCount = Number(row.observation_count)
+        const observationMaxPosition = Number(row.observation_max_position)
         const cached = activeObservations.get(sequence)
         const cacheHit = cached !== undefined
           && cached.client.deref() === sql
           && cached.tableId === row.table_id
           && cached.id === id
+          && cached.revision === revision
           && cached.rawRecord === row.record
           && cached.rows.length === observationCount
-          && Number(cached.rows.at(-1)?.position ?? 0) === Number(stats?.observation_max_position)
-        const raw = cacheHit ? cached.rows : observationCount === 0 ? [] : await transaction.unsafe(
-          `SELECT o.position::text AS position, o.observation FROM ${observationTable} o WHERE o.invocation_sequence = $1::bigint ORDER BY o.position`,
-          [sequence],
-        )
+          && Number(cached.rows.at(-1)?.position ?? 0) === observationMaxPosition
+        const raw = cacheHit
+          ? cached.rows
+          : observationCount === 0 && revision === 0
+            ? []
+            : await transaction.unsafe(
+                `SELECT o.position::text AS position, o.observation FROM ${observationTable} o WHERE o.invocation_sequence = $1::bigint ORDER BY o.position`,
+                [sequence],
+              )
         const storedBytes = cacheHit ? cached.observationBytes : raw.reduce((bytes, item) => bytes + utf8ByteLength(String(item.observation)), 0)
         const rows = observationRows(raw)
         const record = rows.length ? { ...stored, observations: [...stored.observations, ...rows.map(item => item.observation)] } : stored
@@ -401,7 +451,12 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         const added = ended ? [] : changes ? changes.added : updated.observations
         const inserted = await insertObservations(transaction, sequence, added)
         if (ended && withSteps.has(sql)) await transaction.unsafe(`DELETE FROM ${stepTable} WHERE invocation_sequence = $1::bigint`, [sequence])
-        if (ended) await prune(transaction, count)
+        if (ended) {
+          const now = Date.now()
+          const ageDue = ageRetentionDue(now)
+          await prune(transaction, count, ageDue, now)
+          if (ageDue) remembered.agePrunedAt = now
+        }
         if (!ended && !changes?.removed.length && inserted.rows.length === added.length) {
           const rawRecord = String(values.at(-1))
           const observationBytes = (changes ? storedBytes : 0) + inserted.bytes
@@ -411,12 +466,14 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
             id,
             observationBytes,
             rawRecord,
+            revision: revision + 1,
             tableId: String(row.table_id),
             rows: [...(changes ? raw : []), ...inserted.rows],
           }
         }
         return updated
       })
+      if (remembered.agePrunedAt !== undefined) lastAgePruneAt = remembered.agePrunedAt
       if (remembered.sequence !== undefined) {
         if (remembered.entry) rememberActiveInvocation(remembered.sequence, remembered.entry)
         else forgetActiveInvocation(remembered.sequence)
@@ -459,8 +516,8 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       if (statuses.length) filters.push(`status IN (${statuses.map(status => parameter(status)).join(", ")})`)
       if (typeof listOptions.updatedSince === "string") filters.push(`updated_at >= ${parameter(listOptions.updatedSince)}`)
       if (listOptions.agentName) filters.push(`agent_name = ${parameter(plainText(listOptions.agentName))}`)
-      if (listOptions.capabilityId) filters.push(`capability_ids @> jsonb_build_array(${parameter(plainText(listOptions.capabilityId))}::text)`)
-      if (listOptions.triggeredBy) filters.push(`btrim(triggered_by, ${parameter(sqlTrimWhitespace)}) = ${parameter(plainText(listOptions.triggeredBy))}`)
+      if (listOptions.capabilityId) filters.push(`capability_ids @> ${parameter(JSON.stringify([plainText(listOptions.capabilityId)]))}::text::jsonb`)
+      if (listOptions.triggeredBy) filters.push(`triggered_by IS NOT NULL AND btrim(triggered_by, ${parameter(sqlTrimWhitespace)}) = ${parameter(plainText(listOptions.triggeredBy))}`)
       if (listOptions.search) filters.push(`search LIKE ${parameter(`%${plainText(listOptions.search.toLowerCase()).replace(/[\\%_]/g, match => `\\${match}`)}%`)} ESCAPE '\\'`)
       const sql = await client()
       const rows = await sql.unsafe(

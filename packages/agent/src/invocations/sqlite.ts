@@ -237,6 +237,11 @@ function journalSchema(table: string) {
         BEGIN
           DELETE FROM ${observationTable} WHERE invocation_sequence = OLD.sequence;
         END`,
+      `CREATE TRIGGER IF NOT EXISTS ${claimsTable}_delete
+        AFTER DELETE ON ${table}
+        BEGIN
+          DELETE FROM ${claimsTable} WHERE id = OLD.id;
+        END`,
       `CREATE TRIGGER IF NOT EXISTS ${claimsTable}_supersede
         AFTER UPDATE OF claim_id ON ${claimsTable}
         WHEN OLD.claim_id <> NEW.claim_id
@@ -443,20 +448,8 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   let storePath: string | undefined
   let synchronousNormal = false
   const walSizeLimit = `PRAGMA journal_size_limit = ${walSizeLimitBytes}`
-  const prepareWrite = async () => {
-    if (synchronousNormal) await (await getClient()).executeMultiple("PRAGMA synchronous = NORMAL;")
-  }
-  const batchWrite = async (statements: InStatement[]) => {
-    const client = await getClient()
-    if (!synchronousNormal) return await client.batch(statements, "write")
-    const results = await client.batch([walSizeLimit, ...statements], "write")
-    return results.slice(1)
-  }
-  const executeWrite = async (statement: InStatement) => {
-    if (!synchronousNormal) return await (await getClient()).execute(statement)
-    const results = await batchWrite([statement])
-    return results[0]!
-  }
+  const batchWrite = async (statements: InStatement[]) => await (await getClient()).batch(statements, "write")
+  const executeWrite = async (statement: InStatement) => await (await getClient()).execute(statement)
   let searchBackfill: Promise<void> | undefined
   let writes = Promise.resolve()
   const write = <T>(operation: () => Promise<T>): Promise<T> => {
@@ -493,10 +486,8 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     const client = await initialize()
     const mayBecomeTerminal = inputs.some(input => input.status === "completed" || input.status === "failed" || input.status === "cancelled" || input.cancelRequestedAt !== undefined)
     return await retrySqliteBusy(async () => {
-      await prepareWrite()
       const transaction = await client.transaction("write")
       try {
-        if (synchronousNormal) await transaction.execute(walSizeLimit)
         const result = await transaction.execute({
           args: claimId === undefined ? [id] : [id, id, claimId],
           sql: `SELECT sequence, search_version, record,
@@ -515,8 +506,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         const rawRecord = typeof row.record === "string" ? row.record : undefined
         const obsCount = numberValue(row.observation_count)
         const obsMaxPosition = numberValue(row.observation_max_position)
-        const cached = !mayBecomeTerminal ? activeObservations.get(sequence) : undefined
+        const cached = activeObservations.get(sequence)
         const cacheHit = cached !== undefined
+          && cached.id === id
           && rawRecord !== undefined
           && cached.rawRecord === rawRecord
           && cached.rows.length === obsCount
@@ -596,10 +588,13 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             }
           }
         }
+        const retentionNow = terminal ? Date.now() : 0
+        const ageDue = terminal && ageRetentionDue(retentionNow)
         if (terminal) {
-          await prune(transaction)
+          await prune(transaction, ageDue, retentionNow)
         }
         await transaction.commit()
+        if (ageDue) lastAgePruneAt = retentionNow
         if (canCacheAfterCommit && insertedPositions.length === addedObservations.length) {
           const removedSet = changes.removed.length ? new Set(changes.removed) : undefined
           const nextRows = removedSet ? rows.filter(item => !removedSet.has(item.position)) : rows.slice()
@@ -722,7 +717,14 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       const fingerprint = await schemaFingerprint(schema)
       const storedFingerprint = await client.execute(`SELECT fingerprint FROM ${table}_schema WHERE id = 1`)
         .then(result => result.rows[0]?.fingerprint, () => undefined)
-      if (storedFingerprint === fingerprint) return
+      if (storedFingerprint === fingerprint) {
+        if (synchronousNormal) {
+          await retrySqliteBusy(async () => await client.executeMultiple(`PRAGMA synchronous = NORMAL;\n${walSizeLimit};`)).catch((error: unknown) => {
+            if (!hasSqliteCode(error, "SQLITE_READONLY")) throw error
+          })
+        }
+        return
+      }
       await retrySqliteBusy(async () => {
         const statements = [
           ...schema.tables,
@@ -807,22 +809,28 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       ORDER BY sequence DESC LIMIT 1 OFFSET ?
     )`,
   })
-  const pruneSelections = (count: boolean, updatedBefore?: string, now = Date.now()) => {
+  const ageRetentionIntervalMs = maxAgeMs === false ? false : Math.min(60_000, maxAgeMs)
+  let lastAgePruneAt: number | undefined
+  const ageRetentionDue = (now = Date.now()) =>
+    ageRetentionIntervalMs !== false
+    && (lastAgePruneAt === undefined || now < lastAgePruneAt || now - lastAgePruneAt >= ageRetentionIntervalMs)
+  const isAgeExpiredTerminal = (status: AgentInvocationRecord["status"], updatedAt: string, now: number) =>
+    maxAgeMs !== false
+    && (status === "completed" || status === "failed" || status === "cancelled")
+    && updatedAt < new Date(now - maxAgeMs).toISOString()
+  const pruneSelections = (count: boolean, updatedBefore?: string, now = Date.now(), age = true) => {
     if (updatedBefore !== undefined) return [ageSelection(updatedBefore)]
     return [
       ...(count && maxRecords !== false ? [countSelection(maxRecords)] : []),
-      ...(maxAgeMs !== false ? [ageSelection(new Date(now - maxAgeMs).toISOString())] : []),
+      ...(age && maxAgeMs !== false ? [ageSelection(new Date(now - maxAgeMs).toISOString())] : []),
     ]
   }
-  const deleteOrphanClaims = `DELETE FROM ${table}_claims
-      WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE ${table}.id = ${table}_claims.id)`
-  const pruneStatements = (count: boolean, now = Date.now()) => {
-    const selections = pruneSelections(count, undefined, now)
-    if (!selections.length) return []
-    return [...selections.map(selection => ({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where}` })), deleteOrphanClaims]
+  const pruneStatements = (count: boolean, now = Date.now(), age = true) => {
+    const selections = pruneSelections(count, undefined, now, age)
+    return selections.map(selection => ({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where}` }))
   }
-  const prune = async (executor: Pick<Client, "execute">) => {
-    for (const statement of pruneStatements(countRetentionDue(maxRecords))) await executor.execute(statement)
+  const prune = async (executor: Pick<Client, "execute">, age = true, now = Date.now()) => {
+    for (const statement of pruneStatements(countRetentionDue(maxRecords), now, age)) await executor.execute(statement)
   }
   let liveBytesStatement: "pragma-functions" | "pragmas" = "pragma-functions"
   const liveBytes = async (executor: Pick<Client, "execute">): Promise<number> => {
@@ -865,7 +873,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       if (!deleted.rows.length) break
       for (const row of deleted.rows) if (typeof row.id === "string") ids.push(row.id)
       rows -= deleted.rows.length
-      await executor.execute(deleteOrphanClaims)
       bytes = await liveBytes(executor)
     }
     return { afterBytes: bytes, ids }
@@ -893,11 +900,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       overBudget = false
       return
     }
-    await prepareWrite()
     const transaction = await client.transaction("write")
     let result: Awaited<ReturnType<typeof pruneSize>>
     try {
-      if (synchronousNormal) await transaction.execute(walSizeLimit)
       result = await pruneSize(transaction, budget)
       await transaction.commit()
     }
@@ -937,17 +942,14 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     const budget = await budgetBytes(limit)
     knownBudgetBytes = budget
     const result = await retrySqliteBusy(async () => {
-      await prepareWrite()
       const transaction = await client.transaction("write")
       try {
-        if (synchronousNormal) await transaction.execute(walSizeLimit)
         const beforeBytes = await liveBytes(transaction)
         const ids: string[] = []
         for (const selection of pruneSelections(true, updatedBefore)) {
           const deleted = await transaction.execute({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where} RETURNING id` })
           for (const row of deleted.rows) if (typeof row.id === "string") ids.push(row.id)
         }
-        await transaction.execute(deleteOrphanClaims)
         const size = await pruneSize(transaction, budget)
         ids.push(...size.ids)
         if (dryRun) await transaction.rollback()
@@ -963,6 +965,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
     })
     if (!dryRun) {
+      if (updatedBefore === undefined && maxAgeMs !== false) lastAgePruneAt = Date.now()
       overBudget = result.size.afterBytes > budget
       await vacuumFreePages()
     }
@@ -975,7 +978,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     async claim(id, claimId, leaseMs, options) {
       return write(async () => {
         await initialize()
-        await prepareWrite()
         const claimToken = globalThis.crypto.randomUUID()
         const expectedClaimIds = options?.expectedClaimIds === undefined ? null : JSON.stringify(options.expectedClaimIds)
         const expectedTraceId = options?.expectedTraceId ?? null
@@ -997,34 +999,42 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       return write(async () => {
         await initialize()
         return await retrySqliteBusy(async () => {
-          await prepareWrite()
           const retentionNow = Date.now()
           const serializedInput = serialize(input)
           const count = countRetentionDue(maxRecords)
-          const prePrune = pruneStatements(count, retentionNow)
-          const insertIndex = prePrune.length
-          const statements: InStatement[] = [
-            ...prePrune,
-            {
-              args: [input.id, input.status, agentNameRecord(input), searchableAgentInvocationText(input), searchVersion, serializedSummary(input), input.updatedAt, serializedInput],
-              sql: `INSERT OR IGNORE INTO ${table} (id, status, agent_name, search, search_version, summary, updated_at, record) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          const runCreate = async (ageDue: boolean) => {
+            const prePrune = pruneStatements(count, retentionNow, ageDue)
+            const insertIndex = prePrune.length
+            const statements: InStatement[] = [
+              ...prePrune,
+              {
+                args: [input.id, input.status, agentNameRecord(input), searchableAgentInvocationText(input), searchVersion, serializedSummary(input), input.updatedAt, serializedInput],
+                sql: `INSERT OR IGNORE INTO ${table} (id, status, agent_name, search, search_version, summary, updated_at, record) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+              },
+            ]
+            if (input.status === "completed" || input.status === "failed" || input.status === "cancelled") {
+              statements.push(...pruneStatements(count, retentionNow, ageDue))
             }
-          ]
-          if (input.status === "completed" || input.status === "failed" || input.status === "cancelled") {
-            statements.push(...pruneStatements(count, retentionNow))
+            statements.push({
+              args: [input.id],
+              sql: `SELECT sequence, record FROM ${table} WHERE id = ? LIMIT 1`,
+            }, observationRowsStatement(input.id))
+            const results = await batchWrite(statements)
+            if (ageDue) lastAgePruneAt = retentionNow
+            const row = results.at(-2)?.rows[0]
+            const stored = row ? deserialize(row.record, row.sequence) : undefined
+            const record = stored && withObservationRows(stored, results.at(-1)?.rows ?? [])
+            if (!record) throw agentDiagnostics.AGENT_R0634({ message: `[vitehub] SQLite Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
+            const created = results[insertIndex]!.rowsAffected > 0
+            return { created, record }
           }
-          statements.push({
-            args: [input.id],
-            sql: `SELECT sequence, record FROM ${table} WHERE id = ? LIMIT 1`,
-          }, observationRowsStatement(input.id))
-          const results = await batchWrite(statements)
-          const row = results.at(-2)?.rows[0]
-          const stored = row ? deserialize(row.record, row.sequence) : undefined
-          const record = stored && withObservationRows(stored, results.at(-1)?.rows ?? [])
-          if (!record) throw agentDiagnostics.AGENT_R0634({ message: `[vitehub] SQLite Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
-          const created = results[insertIndex]!.rowsAffected > 0
-          if (created) recordWrite(serializedInput.length, true)
-          return { created, record }
+          const initialAgeDue = ageRetentionDue(retentionNow) || isAgeExpiredTerminal(input.status, input.updatedAt, retentionNow)
+          let outcome = await runCreate(initialAgeDue)
+          if (!outcome.created && !initialAgeDue && isAgeExpiredTerminal(outcome.record.status, outcome.record.updatedAt, retentionNow)) {
+            outcome = await runCreate(true)
+          }
+          if (outcome.created) recordWrite(serializedInput.length, true)
+          return outcome
         })
       })
     },
@@ -1179,18 +1189,16 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       return write(async () => {
         await initialize()
         return await retrySqliteBusy(async () => {
-          await prepareWrite()
           const terminalPlaceholders = terminalStatuses.map(() => "?").join(", ")
           const results = await batchWrite([
             { args: [id, ...terminalStatuses], sql: `DELETE FROM ${table} WHERE id = ? AND status IN (${terminalPlaceholders})` },
-            { args: [id, id], sql: `DELETE FROM ${table}_claims WHERE id = ? AND NOT EXISTS (SELECT 1 FROM ${table} WHERE id = ?)` },
             { args: [id], sql: `SELECT 1 FROM ${table} WHERE id = ? LIMIT 1` },
           ])
           if (results[0]!.rowsAffected > 0) {
             forgetActiveInvocationById(id)
             return "deleted"
           }
-          return results[2]!.rows.length ? "not-terminal" : "not-found"
+          return results[1]!.rows.length ? "not-terminal" : "not-found"
         })
       })
     },
@@ -1198,13 +1206,11 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       return write(async () => {
         await initialize()
         return await retrySqliteBusy(async () => {
-          await prepareWrite()
-          const owned = `SELECT id FROM ${table} WHERE json_extract(summary, '$.authUserId') = ?`
-          const results = await batchWrite([
-            ...[`${table}_claims`, `${table}_superseded_claims`, `${table}_steps`].map(name => ({ args: [userId], sql: `DELETE FROM ${name} WHERE id IN (${owned})` })),
-            { args: [userId], sql: `DELETE FROM ${table} WHERE json_extract(summary, '$.authUserId') = ? RETURNING id` },
-          ])
-          const ids = results.at(-1)!.rows.flatMap(row => typeof row.id === "string" ? [row.id] : [])
+          const result = await executeWrite({
+            args: [userId],
+            sql: `DELETE FROM ${table} WHERE json_extract(summary, '$.authUserId') = ? RETURNING id`,
+          })
+          const ids = result.rows.flatMap(row => typeof row.id === "string" ? [row.id] : [])
           ids.forEach(forgetActiveInvocationById)
           return ids
         })
@@ -1223,12 +1229,12 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
                 args: selections.flatMap<number | string>(selection => selection.args),
                 sql: `${selections.map(selection => `SELECT id, sequence FROM ${table} WHERE ${selection.where}`).join(" UNION ")} ORDER BY sequence`,
               }], "write")
-            : await batchWrite([
-                ...selections.map(selection => ({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where} RETURNING id` })),
-                deleteOrphanClaims,
-              ])
+            : await batchWrite(selections.map(selection => ({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where} RETURNING id` })))
           const ids = results.slice(0, selections.length).flatMap(result => result.rows.flatMap(row => typeof row.id === "string" ? [row.id] : []))
-          if (!dryRun) await vacuumFreePages()
+          if (!dryRun) {
+            if (pruneOptions.updatedBefore === undefined && maxAgeMs !== false) lastAgePruneAt = Date.now()
+            await vacuumFreePages()
+          }
           return { dryRun, ids }
         })
       })
@@ -1236,7 +1242,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     async release(id, claimId) {
       await write(async () => {
         await initialize()
-        await prepareWrite()
         await executeWrite({
           args: [id, claimId],
           sql: `DELETE FROM ${table}_claims WHERE id = ? AND claim_id = ?`,
@@ -1246,7 +1251,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     async putStep(id, claimId, step) {
       return write(async () => {
         await initialize()
-        await prepareWrite()
         const result = await executeWrite({
           args: [id, step.key, step.value, id, claimId, id],
           sql: `INSERT OR IGNORE INTO ${table}_steps (id, key, value)
