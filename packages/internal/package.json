@@ -23,6 +23,11 @@
       "import": "./dist/agent-plugins/format.js",
       "default": "./dist/agent-plugins/format.js"
     },
+    "./base64": {
+      "types": "./dist/base64.d.ts",
+      "import": "./dist/base64.js",
+      "default": "./dist/base64.js"
+    },
     "./browser-environment": {
       "types": "./dist/browser-environment.d.ts",
       "import": "./dist/browser-environment.js",
