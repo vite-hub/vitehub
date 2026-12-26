@@ -1469,7 +1469,21 @@ function toolJsonSchema(schema: AgentToolSchema | undefined): Record<string, unk
   return jsonSchema
 }
 
-async function validateToolInput(tool: AgentToolDefinition, input: unknown): Promise<unknown> {
+type JsonSchemaValidatorModule = typeof import("@cfworker/json-schema")
+type JsonSchemaValidator = InstanceType<JsonSchemaValidatorModule["Validator"]>
+type JsonSchemaInput = ConstructorParameters<JsonSchemaValidatorModule["Validator"]>[0]
+
+let jsonSchemaValidatorModule: Promise<JsonSchemaValidatorModule> | undefined
+const compiledToolInputValidators = new WeakMap<object, { source: string, validator: JsonSchemaValidator }>()
+
+function loadJsonSchemaValidatorModule(): Promise<JsonSchemaValidatorModule> {
+  return jsonSchemaValidatorModule ??= import("@cfworker/json-schema").catch((error: unknown) => {
+    jsonSchemaValidatorModule = undefined
+    throw error
+  })
+}
+
+export async function validateToolInput(tool: AgentToolDefinition, input: unknown): Promise<unknown> {
   if (!tool.inputSchema) return input
   if (hasAgentToolStandardSchema(tool.inputSchema)) {
     const standard = tool.inputSchema["~standard"]
@@ -1478,8 +1492,17 @@ async function validateToolInput(tool: AgentToolDefinition, input: unknown): Pro
     if (result.issues?.length) throw agentDiagnostics.AGENT_R0697({ message: `[vitehub] Invalid input for Agent tool "${tool.name}".` })
     return "value" in result ? result.value : input
   }
-  const { Validator } = await import("@cfworker/json-schema")
-  const result = new Validator({ ...tool.inputSchema } as never, "7").validate(input)
+  const schema = tool.inputSchema
+  const source = JSON.stringify(schema)
+  let compiled = compiledToolInputValidators.get(schema)
+  if (!compiled || compiled.source !== source) {
+    const { Validator } = await loadJsonSchemaValidatorModule()
+    // SAFETY: The serialized tool schema is a draft-07 JSON Schema. Parse a private copy so later edits cannot change compiled references.
+    const validator = new Validator(JSON.parse(source) as JsonSchemaInput, "7")
+    compiled = { source, validator }
+    compiledToolInputValidators.set(schema, compiled)
+  }
+  const result = compiled.validator.validate(input)
   if (!result.valid) throw agentDiagnostics.AGENT_R0698({ message: `[vitehub] Invalid input for Agent tool "${tool.name}": ${result.errors.map(error => error.error).join("; ")}` })
   return input
 }
