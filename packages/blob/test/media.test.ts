@@ -627,6 +627,22 @@ describe("image variants on the fs driver", () => {
     expect(again.headers.get("etag")).toBe(response.headers.get("etag"))
   })
 
+  it("keeps a record published after the parallel read missed it", async () => {
+    vi.spyOn(driver, "get").mockResolvedValueOnce(null)
+    const response = await storage.serve(request(), "photo.jpg", { variant: { width: 380 } })
+    await response.body?.cancel()
+    expect(ok(await storage.media.get("photo.jpg"))).toMatchObject({ focal: { x: 0.9, y: 0.5 } })
+  })
+
+  it("keeps newer edits when a cached record needs color", async () => {
+    const record = ok(await storage.media.get("photo.jpg"))!
+    const cached = new Blob([JSON.stringify({ ...record, color: undefined })])
+    ok(await storage.media.update("photo.jpg", { alt: "New caption" }))
+    vi.spyOn(driver, "get").mockResolvedValueOnce(cached)
+    expect(ok(await storage.media.get("photo.jpg"))).toMatchObject({ alt: "New caption" })
+    expect(ok(await storage.media.get("photo.jpg"))).toMatchObject({ alt: "New caption" })
+  })
+
   it.each(["netlify-blobs", "vercel"])("checks a cached record miss on %s before rebuilding a variant", async (name) => {
     const cached = { ...driver, name }
     const mediaStore = createBlobStorage(cached, "default", { images: transformer })

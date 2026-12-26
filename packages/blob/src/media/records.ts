@@ -22,6 +22,7 @@ import type { Result } from "@vite-hub/runtime"
 import type {
   BlobDriverAdapter,
   BlobDriverReadOptions,
+  BlobDriverPutCondition,
   BlobErrorCode,
   BlobListResult,
   BlobMedia,
@@ -324,13 +325,38 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     await writeJson(recordPath(record.pathname), stored)
   }
 
-  async function tryWriteRecord(record: MediaRecord): Promise<void> {
+  async function saveAnalysis(record: MediaRecord, mode: "create" | "color" | "rebuild"): Promise<MediaRecord> {
+    const path = recordPath(record.pathname)
     try {
-      await writeRecord(record)
+      let condition: BlobDriverPutCondition
+      if (mode === "create" && driver.putIf && driver.capabilities?.createOnly !== false) {
+        condition = { type: "create" }
+      }
+      else if (mode === "color") {
+        const head = await driver.head(path, { fresh: true })
+        const latest = await readRecord(record.pathname, { fresh: true })
+        if (!latest || latest.etag !== record.etag || latest.hash !== record.hash) return record
+        if (latest.color) return latest
+        record = { ...latest, color: record.color }
+        if (!head?.etag || !driver.putIf || driver.capabilities?.ifMatch === false) return record
+        condition = { type: "replace", etag: head.etag }
+      }
+      else {
+        await writeRecord(record)
+        return record
+      }
+      const { url: _url, ...stored } = record
+      const saved = await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, condition)
+      if (!saved) {
+        const winner = await readRecord(record.pathname, { fresh: true })
+        if (winner && winner.etag === record.etag && winner.hash === record.hash) return { ...winner, color: winner.color ?? record.color }
+        if (winner && mode === "create") return { ...record, ...editorialFields(winner) }
+      }
     }
     catch (error) {
       logFailure({ field: "blob", fields: { op: "media-record-write", store, driver: driver.name }, message: "Blob media record write failed", error }, () => console.error("[vitehub/blob] Media record write failed", error))
     }
+    return record
   }
 
   async function colorTransformer(input: Pick<MediaRecord, "contentType" | "size" | "width" | "height">) {
@@ -377,7 +403,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!type || !transformableTypes.has(type)) return null
     }
     if (record.status === "rejected") throw record.reason
-    const retry = record.value ? !isFresh(record.value, object) : driver.name === "netlify-blobs" || driver.name === "vercel"
+    const retry = record.value
+      ? !isFresh(record.value, object)
+      : !driver.putIf || driver.capabilities?.createOnly === false || driver.name === "netlify-blobs" || driver.name === "vercel"
     const stored = !options?.fresh && retry
       ? await readRecord(pathname, { ...options, fresh: true })
       : record.value
@@ -406,14 +434,12 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const color = await averageImageColor(selected.transformer, new Blob([bytes], { type: selected.type }))
       if (!color) return { record: stored }
       const record: MediaRecord = { ...stored, color }
-      await tryWriteRecord(record)
-      return { record }
+      return { record: await saveAnalysis(record, "color") }
     }
     const bytes = await driver.getArrayBuffer(pathname, options)
     if (!bytes) return null
     const record = probed(objectRecord(object, stored), object, await analyze(new Uint8Array(bytes), object.contentType, includeColor))
-    await tryWriteRecord(record)
-    return { bytes, record }
+    return { bytes, record: await saveAnalysis(record, stored ? "rebuild" : "create") }
   }
 
   async function requireRecord(pathname: string): Promise<MediaRecord> {
