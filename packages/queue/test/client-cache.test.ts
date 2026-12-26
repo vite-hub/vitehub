@@ -140,10 +140,16 @@ describe("Queue client cache lifecycle", () => {
 
   it("loads the Queue Definition once per send() and sendBatch() and preserves cache across Cloudflare worker batches", async () => {
     const binding = { send: vi.fn(async () => {}), sendBatch: vi.fn(async () => {}) }
+    const otherBinding = { send: vi.fn(async () => {}), sendBatch: vi.fn(async () => {}) }
     const bindingName = getCloudflareQueueBindingName("welcome")
     const env = { [bindingName]: binding }
-    const run = vi.fn(async () => {})
-    const load = vi.fn(async () => ({ run }))
+    const otherEnv = { [bindingName]: otherBinding }
+    const loadedClients: QueueClient[] = []
+    const run = vi.fn(async () => {
+      loadedClients.push(await loadQueueClient("welcome"))
+    })
+    const definition = { run }
+    const load = vi.fn(async () => definition)
     const cfRegistry = { welcome: load }
     const factory = vi.fn(createCloudflareQueueRuntimeClient)
     setQueueRuntimeConfig({ driver: "cloudflare" }, factory)
@@ -169,6 +175,10 @@ describe("Queue client cache lifecycle", () => {
     })
     await worker.queue(batch(), env, { waitUntil: vi.fn() })
     await worker.queue(batch(), env, { waitUntil: vi.fn() })
-    expect(run).toHaveBeenCalledTimes(2)
+    await worker.queue(batch(), otherEnv, { waitUntil: vi.fn() })
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(loadedClients).toHaveLength(3)
+    expect(loadedClients[0]).toBe(loadedClients[1])
+    expect(loadedClients[2]).not.toBe(loadedClients[0])
   })
 })

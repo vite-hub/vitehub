@@ -336,24 +336,17 @@ function renderNitroMiddleware(middlewareFile: string, queueConfig: NormalizedQu
     ...(cloudflareGlobals ? [
       "const { env: vitehubEnv, waitUntil: vitehubWaitUntil } = vitehubCloudflareWorkers as unknown as { env: Record<string, unknown>, waitUntil(promise: Promise<unknown>): void }",
       "const vitehubCloudflareWorker = typeof (globalThis as Record<string, unknown>).WebSocketPair === 'function'",
-      "const vitehubEvlogKey = Symbol.for('vitehub.evlog')",
       "",
     ] : []),
     "export default defineMiddleware((event, next) => {",
     ...(cloudflare ? ["  const runtimeEvent = event as any"] : []),
     ...(vercel ? ["  Object.assign(event, { waitUntil: vitehubWaitUntil })"] : []),
+    ...(cloudflare ? [`  Object.assign(event, { env: runtimeEvent.env ?? runtimeEvent.context?.cloudflare?.env ?? runtimeEvent.context?._platform?.cloudflare?.env ?? runtimeEvent.req?.runtime?.cloudflare?.env${cloudflareGlobals ? " ?? vitehubEnv, waitUntil: vitehubWaitUntil" : ""} })`] : []),
     ...(cloudflareGlobals
       ? [
-          "  if (vitehubCloudflareWorker) {",
-          "    if (!(vitehubEvlogKey in globalThis) && runtimeEvent.req?.context?.log === undefined && runtimeEvent.context?.log === undefined) return next()",
-          "    Object.assign(event, { env: runtimeEvent.env ?? runtimeEvent.context?.cloudflare?.env ?? runtimeEvent.context?._platform?.cloudflare?.env ?? runtimeEvent.req?.runtime?.cloudflare?.env ?? vitehubEnv, waitUntil: vitehubWaitUntil })",
-          "    return runWithQueueRuntimeEvent(event, next)",
-          "  }",
-          "  Object.assign(event, { env: runtimeEvent.env ?? runtimeEvent.context?.cloudflare?.env ?? runtimeEvent.context?._platform?.cloudflare?.env ?? runtimeEvent.req?.runtime?.cloudflare?.env ?? vitehubEnv, waitUntil: vitehubWaitUntil })",
+          "  if (vitehubCloudflareWorker) return runWithQueueRuntimeEvent(event, next)",
         ]
-      : cloudflare
-        ? ["  Object.assign(event, { env: runtimeEvent.env ?? runtimeEvent.context?.cloudflare?.env ?? runtimeEvent.context?._platform?.cloudflare?.env ?? runtimeEvent.req?.runtime?.cloudflare?.env })"]
-        : []),
+      : []),
     "  return runWithQueueRequestEvent(event, next)",
     "})",
     "",
