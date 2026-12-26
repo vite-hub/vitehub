@@ -12,8 +12,8 @@
  *
  * This module does not handle HTTP webhook routing, Channel history exports, Discord Gateway, or Telegram polling.
  */
-import { Chat, ThreadImpl } from "chat"
-import type { Adapter, ChatConfig, Lock, Message as ChatSdkMessage, MessageContext, QueueEntry, StateAdapter, Thread } from "chat"
+import { loadChatSdk } from "./chat-sdk.ts"
+import type { Adapter, Chat, ChatConfig, Lock, Message as ChatSdkMessage, MessageContext, QueueEntry, StateAdapter, Thread } from "chat"
 import type { ChannelHandler } from "@vite-hub/channels"
 import type { ChatMention } from "@vite-hub/channels/adapters"
 
@@ -193,14 +193,14 @@ function createChatSdkConfig(adapterName: string, adapter: Adapter, state: State
 
 type AgentMessageDeliveryKindResolver = (message: ChatSdkMessage) => MaybePromise<AgentMessageDeliveryKind | undefined>
 
-function createChatSdkMessageThread(
+async function createChatSdkMessageThread(
   chat: Chat,
   adapter: Adapter,
   state: StateAdapter,
   source: Thread,
   message: ChatSdkMessage,
   options: AgentChatOptions | undefined,
-): Thread {
+): Promise<Thread> {
   const configuredPlaceholderText = options?.loading?.text ?? options?.fallbackStreamingPlaceholderText
   const fallbackStreamingPlaceholderText = typeof configuredPlaceholderText === "string"
     ? formatChannelCitationText(configuredPlaceholderText)
@@ -208,6 +208,7 @@ function createChatSdkMessageThread(
       ? null
       : undefined
   const recorder = transcriptRecorders.get(chat)
+  const { ThreadImpl } = await loadChatSdk()
   const created = new ThreadImpl({
     adapter,
     channelId: adapter.channelIdFromThreadId(message.threadId),
@@ -267,7 +268,7 @@ async function handleChatSdkMessages(
     for (const queuedMessage of messages) {
       let claimedDelivery: AgentChannelDeliveryTracker | undefined
       try {
-        const queuedThread = individualMessages ? createChatSdkMessageThread(chat, thread.adapter, state.state, thread, queuedMessage, options) : thread
+        const queuedThread = individualMessages ? await createChatSdkMessageThread(chat, thread.adapter, state.state, thread, queuedMessage, options) : thread
         const queuedMessageId = agentChannelDeliverySourceValue(queuedMessage.id)
         const queuedDeliveryId = individualMessages ? lockTracker.queuedDeliveryId(queuedMessage) : undefined
         const payloadFingerprints = individualMessages && !queuedDeliveryId ? await agentChannelDeliveryPayloadFingerprints(queuedMessage.raw).catch(() => []) : []
@@ -413,6 +414,7 @@ export async function createChannelChat(
   if (options && options.transcripts !== transcripts) options = { ...options, transcripts }
   else if (!options && transcripts) options = { transcripts }
   const recorder = transcripts ? createTranscriptRecorder(resolvedState.state, resolvedState.titleKeyPrefix) : undefined
+  const { Chat } = await loadChatSdk()
   const chat = new Chat(createChatSdkConfig(adapterName, adapter, lockTracker.state, options))
   if (recorder) {
     recorder.chat = chat

@@ -325,6 +325,7 @@ async function stubNetlifyAgentRuntime(root: string) {
     "export const withDiscoveredAgentName = agent => agent",
     "export const withDeclaredAgentWorkspace = agent => agent",
     "export const resetPublicUrlAgentNames = () => {}",
+    "export const clearAgentWorkspaceDefinitions = () => {}",
     "export const workspaceAgentOwnsWorkspaceDefinition = () => false",
     "export const workspaceDefinitionFromOptions = () => undefined",
     "export const setAgentWorkspaceDefinitions = () => {}",

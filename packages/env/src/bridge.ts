@@ -8,7 +8,13 @@ import {
   type EnvAttribution,
   type envAccessGrant,
 } from "./internal/access.ts";
-import { lookupBatchedAuditRead, registerInspectWithPermissions } from "./internal/bridge-fast-path.ts";
+import {
+  lookupBatchedAuditRead,
+  lookupBatchedMultiRead,
+  registerInspectWithPermissions,
+  type BatchedMultiRead,
+  type BatchedSecretOutcome,
+} from "./internal/bridge-fast-path.ts";
 import { SecretEnv } from "./secret.ts";
 import type { EnvProvider, EnvProviderValues } from "./types.ts";
 
@@ -140,24 +146,29 @@ export function createEnvBridge(options: EnvBridgeOptions): EnvBridge {
     }
     await emitEvent(event);
   }
+  function validateGrantList(grants: readonly EnvGrant[]): void {
+    if (!Array.isArray(grants)) throw envBridgeError("operation_failed");
+    for (const grant of grants) {
+      if (
+        !grant ||
+        typeof grant !== "object" ||
+        typeof grant.key !== "string" ||
+        !grant.actor ||
+        typeof grant.actor !== "object" ||
+        typeof grant.actor.id !== "string" ||
+        !["user", "agent", "service"].includes(grant.actor.kind) ||
+        !Array.isArray(grant.permissions) ||
+        !grant.permissions.every(
+          (value: unknown) => typeof value === "string" && ["inspect", "preview", "replace", "use"].includes(value),
+        )
+      )
+        throw envBridgeError("operation_failed");
+    }
+  }
   async function loadValidatedGrants(key: string): Promise<readonly EnvGrant[]> {
     return await safe(async () => {
       const grants = await options.access.grants(key);
-      if (!Array.isArray(grants)) throw envBridgeError("operation_failed");
-      for (const grant of grants) {
-        if (
-          !grant ||
-          typeof grant !== "object" ||
-          typeof grant.key !== "string" ||
-          !grant.actor ||
-          typeof grant.actor !== "object" ||
-          typeof grant.actor.id !== "string" ||
-          !["user", "agent", "service"].includes(grant.actor.kind) ||
-          !Array.isArray(grant.permissions) ||
-          !grant.permissions.every((value: unknown) => ["inspect", "preview", "replace", "use"].includes(value as string))
-        )
-          throw envBridgeError("operation_failed");
-      }
+      validateGrantList(grants);
       return grants;
     });
   }
@@ -346,6 +357,192 @@ export function createEnvBridge(options: EnvBridgeOptions): EnvBridge {
     await persist({ ...event("succeeded"), ...(revision ? { revision } : {}) });
     return value;
   }
+  async function readSequential(
+    context: EnvAccessContext,
+    keys: readonly string[],
+    signal: AbortSignal | undefined,
+  ): Promise<EnvProviderValues> {
+    const values: Array<[string, string | undefined]> = [];
+    for (const key of keys) {
+      signal?.throwIfAborted();
+      const secret = await auditedSecretRead(context, key, "resolve", async (loaded) => loaded);
+      signal?.throwIfAborted();
+      values.push([key, secret?.value]);
+    }
+    return Object.fromEntries(values);
+  }
+  async function readBatched(
+    context: EnvAccessContext,
+    keys: readonly string[],
+    signal: AbortSignal | undefined,
+    multiRead: BatchedMultiRead,
+  ): Promise<EnvProviderValues> {
+    signal?.throwIfAborted();
+    const authority = envAccessAuthority(context);
+    validateActor(context.actor);
+
+    const needsGrants =
+      (authority.kind === "actor" || authority.kind === "agent") &&
+      !(authority.bridge && authority.bridge !== bridge);
+
+    if (needsGrants && !multiRead.grants) {
+      return await readSequential(context, keys, signal);
+    }
+
+    type Stop =
+      | { readonly kind: "denied"; readonly key: string }
+      | { readonly kind: "invalid" }
+      | { readonly kind: "error"; readonly error: unknown };
+
+    const candidateKeys: string[] = [];
+    let stop: Stop | undefined;
+
+    for (const key of keys) {
+      try {
+        identifier(key);
+      } catch {
+        stop = { kind: "invalid" };
+        break;
+      }
+      if (authority.kind === "admin") {
+        candidateKeys.push(key);
+        continue;
+      }
+      if (authority.bridge && authority.bridge !== bridge) {
+        stop = { kind: "denied", key };
+        break;
+      }
+      if (authority.kind === "key") {
+        if (authority.key === key && authority.permissions.includes("use")) {
+          candidateKeys.push(key);
+        } else {
+          stop = { kind: "denied", key };
+          break;
+        }
+        continue;
+      }
+      if (
+        authority.scope &&
+        !authority.scope.some((grant) => grant.key === key && grant.permissions.includes("use"))
+      ) {
+        stop = { kind: "denied", key };
+        break;
+      }
+      candidateKeys.push(key);
+    }
+
+    let allowedKeys: string[] = candidateKeys;
+    if (needsGrants && candidateKeys.length > 0) {
+      const distinctCandidates = [...new Set(candidateKeys)];
+      const grantLoaders = await safe(() => multiRead.grants!(distinctCandidates));
+      signal?.throwIfAborted();
+      const validatedByKey = new Map<string, readonly EnvGrant[]>();
+      allowedKeys = [];
+      for (const key of candidateKeys) {
+        let grants = validatedByKey.get(key);
+        if (!grants) {
+          try {
+            grants = await safe(async () => {
+              const loaded = grantLoaders.get(key)?.() ?? [];
+              validateGrantList(loaded);
+              return loaded;
+            });
+          } catch (error) {
+            stop = { kind: "error", error };
+            break;
+          }
+          validatedByKey.set(key, grants);
+        }
+        const permitted = grants.some(
+          (grant) =>
+            grant.key === key &&
+            grant.actor.id === context.actor.id &&
+            grant.actor.kind === context.actor.kind &&
+            grant.permissions.includes("use"),
+        );
+        if (!permitted) {
+          stop = { kind: "denied", key };
+          break;
+        }
+        allowedKeys.push(key);
+      }
+    }
+
+    signal?.throwIfAborted();
+
+    if (allowedKeys.length === 0) {
+      if (stop?.kind === "denied") {
+        await persist(createEventFactory(context, stop.key, "resolve")("denied"));
+        throw envBridgeError("denied");
+      }
+      if (stop?.kind === "invalid") throw envBridgeError("invalid");
+      if (stop?.kind === "error") throw sanitizeEnvBridgeError(stop.error);
+      return {};
+    }
+
+    const factories = allowedKeys.map((key) => createEventFactory(context, key, "resolve"));
+    const startedEvents = factories.map((factory) => factory("started"));
+    const distinctAllowed = [...new Set(allowedKeys)];
+    let resolveSecrets: () => Promise<ReadonlyMap<string, BatchedSecretOutcome>>;
+    try {
+      resolveSecrets = await multiRead.readMany(startedEvents, distinctAllowed);
+    } catch {
+      throw envBridgeError("audit_failed");
+    }
+    for (const event of startedEvents) await emitEvent(event);
+
+    let resultsByKey: ReadonlyMap<string, BatchedSecretOutcome>;
+    try {
+      resultsByKey = await resolveSecrets();
+    } catch (error) {
+      const failedEvents = factories.map((factory) => factory("failed"));
+      try {
+        await multiRead.appendMany(failedEvents);
+      } catch {
+        throw envBridgeError("audit_failed");
+      }
+      for (const event of failedEvents) await emitEvent(event);
+      throw sanitizeEnvBridgeError(error);
+    }
+
+    const terminalEvents: EnvActivity[] = [];
+    const values: Array<[string, string | undefined]> = [];
+    let firstFailure: { error: unknown } | undefined;
+
+    for (let index = 0; index < allowedKeys.length; index++) {
+      const key = allowedKeys[index]!;
+      const outcome = resultsByKey.get(key);
+      if (outcome && outcome.ok) {
+        const revision = outcome.secret?.revision;
+        terminalEvents.push({
+          ...factories[index]!("succeeded"),
+          ...(revision ? { revision } : {}),
+        });
+        values.push([key, outcome.secret?.value]);
+      } else {
+        terminalEvents.push(factories[index]!("failed"));
+        firstFailure ??= { error: outcome ? outcome.error : envBridgeError("operation_failed") };
+      }
+    }
+
+    if (!firstFailure && !signal?.aborted && stop?.kind === "denied") {
+      terminalEvents.push(createEventFactory(context, stop.key, "resolve")("denied"));
+    }
+
+    try {
+      await multiRead.appendMany(terminalEvents);
+    } catch {
+      throw envBridgeError("audit_failed");
+    }
+    for (const event of terminalEvents) await emitEvent(event);
+
+    if (firstFailure) throw sanitizeEnvBridgeError(firstFailure.error);
+    signal?.throwIfAborted();
+    if (stop?.kind === "denied") throw envBridgeError("denied");
+    if (stop?.kind === "invalid") throw envBridgeError("invalid");
+    if (stop?.kind === "error") throw sanitizeEnvBridgeError(stop.error);
+    return Object.fromEntries(values);
+  }
   const bridge: EnvBridge = {
     permissions: (context, key) => resolvePermissions(context, key),
     async read({ keys, signal, access }): Promise<EnvProviderValues> {
@@ -355,14 +552,13 @@ export function createEnvBridge(options: EnvBridgeOptions): EnvBridge {
           { ...(await options.runtimeAttribution?.()), actor: options.runtimeActor },
           { kind: "actor", bridge },
         );
-      const values: Array<[string, string | undefined]> = [];
-      for (const key of keys) {
-        signal?.throwIfAborted();
-        const secret = await auditedSecretRead(context, key, "resolve", async (loaded) => loaded);
-        signal?.throwIfAborted();
-        values.push([key, secret?.value]);
+      if (keys.length > 1) {
+        const multiRead = lookupBatchedMultiRead(options.secrets.read, options.access.append, options.access.grants);
+        if (multiRead) {
+          return await readBatched(context, keys, signal, multiRead);
+        }
       }
-      return Object.fromEntries(values);
+      return await readSequential(context, keys, signal);
     },
     inspect: (context, key) =>
       audited(context, key, "inspect", "inspect", async () => {

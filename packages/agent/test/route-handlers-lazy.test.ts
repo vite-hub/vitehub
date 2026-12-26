@@ -40,6 +40,25 @@ describe("Agent route handlers", () => {
 
     const discordResponse = await discord(new Request("https://app.example/_vitehub/discord", { method: "POST" }), { agentName: "support" })
     expect(discordResponse.status).toBe(405)
+    expect(loaded.has("chat")).toBe(false)
+
+    const chatAgent = defineAgent({
+      channels: {
+        slack: {
+          adapter: () => ({
+            initialize: () => {},
+            name: "slack",
+            handleWebhook: async () => new Response("ok", { status: 200 }),
+          }) as never,
+          kind: "chat",
+          webhooks: [{ id: "slack", path: "/webhooks/slack", provider: "slack", secret: false }],
+        },
+      },
+      driver: { run: () => "ok" },
+    })
+    const chatWebhook = handlers.createChannelWebhookRouteHandler(chatAgent as never)
+    const response = await chatWebhook(new Request("https://app.example/webhooks/slack", { method: "POST" }), "slack", { agentName: "support" })
+    expect(response.status).toBe(200)
     expect(loaded.has("chat")).toBe(true)
   })
 })

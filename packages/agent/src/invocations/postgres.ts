@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm"
 import { bigint, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core"
 
 import { defaultAgentJournalPostgresPrefix, postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
@@ -48,6 +49,9 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
     index(`${names.invocations}_status_sequence`).on(table.status, table.sequence.desc()),
     index(`${names.invocations}_status_updated_at`).on(table.status, table.updatedAt),
     index(`${names.invocations}_agent_name_sequence`).on(table.agentName, table.sequence.desc()),
+    index(`${names.invocations}_agent_name_status_sequence`).on(table.agentName, table.status, table.sequence.desc()),
+    index(`${names.invocations}_capability_ids`).using("gin", table.capabilityIds),
+    index(`${names.invocations}_triggered_by`).on(table.triggeredBy, table.agentName).where(sql`${table.triggeredBy} IS NOT NULL`),
   ])
   const observations = pgTable(names.observations, {
     position: bigint("position", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
