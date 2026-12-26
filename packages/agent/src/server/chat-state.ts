@@ -25,6 +25,7 @@ import { normalizeCapabilities } from "../capability-runtime.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { requireAtomicAgentStateQueue } from "../internal/state-queue.ts"
 import { channelWebhookEventTarget } from "../internal/channel-webhook-events.ts"
+import { resolveAgentWebhookRegistrations, type AgentWebhookTriggerMatch } from "../trigger-runtime.ts"
 import { agentWebhookRegistrations, normalizeWebhookPath, routeAgentIdentity, webhookRegistrationPaths } from "./route-runtime.ts"
 import type { AgentWebhookRegistrationMatch, ViteAgentRouteRuntimeConfig, ViteAgentRouteRuntimeContext, AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
 import type { AgentChatStateResolver, AgentCapabilityDefinition, AgentChatOptions, AgentDefinition, AgentInput, AgentWebhookRegistrationDefinition } from "../types.ts"
@@ -73,27 +74,36 @@ export function getChannelChatOptions(agent: unknown, channelId: string | undefi
   )
 }
 
-export function webhookRegistrationPathMatches(request: Request, registration: AgentWebhookRegistrationDefinition): boolean {
-  return webhookRegistrationPaths(registration).includes(normalizeWebhookPath(new URL(request.url).pathname))
+function webhookRegistrationNormalizedPathMatches(normalizedPath: string, registration: AgentWebhookRegistrationDefinition): boolean {
+  return webhookRegistrationPaths(registration).includes(normalizedPath)
 }
 
-export async function findAgentWebhookRegistration(
-  agent: AgentInput<ViteAgentRouteRuntimeContext>,
-  context: ViteAgentRouteRuntimeContext,
+export function webhookRegistrationPathMatches(request: Request, registration: AgentWebhookRegistrationDefinition): boolean {
+  return webhookRegistrationNormalizedPathMatches(normalizeWebhookPath(new URL(request.url).pathname), registration)
+}
+
+function selectWebhookRegistrationMatch<
+  TMatch extends {
+    registration: AgentWebhookRegistrationDefinition<ViteAgentRouteRuntimeConfig>
+    trigger: { definition: unknown }
+  },
+>(
+  registrations: readonly TMatch[],
   request: Request,
   webhook?: string,
-): Promise<AgentWebhookRegistrationMatch | undefined> {
-  const registrations = await agentWebhookRegistrations(agent, context)
-  const select = (matches: AgentWebhookRegistrationMatch[]) => {
+): TMatch | undefined {
+  if (!registrations.length) return undefined
+  const select = (matches: readonly TMatch[]) => {
     if (matches.length === 1) return matches[0]
     const first = matches[0]
     if (!first) return undefined
-    const target = channelWebhookEventTarget(first.trigger.definition)
+    const target = isRuntimeRecord(first.trigger.definition) ? channelWebhookEventTarget(first.trigger.definition) : undefined
     if (!target || !matches.every(match => match.registration.channelId === first.registration.channelId
-      && channelWebhookEventTarget(match.trigger.definition)?.webhook === target.webhook)) return undefined
+      && (isRuntimeRecord(match.trigger.definition) ? channelWebhookEventTarget(match.trigger.definition)?.webhook : undefined) === target.webhook)) return undefined
     return first
   }
-  const pathMatches = registrations.filter((match) => webhookRegistrationPathMatches(request, match.registration))
+  const requestPath = normalizeWebhookPath(new URL(request.url).pathname)
+  const pathMatches = registrations.filter(match => webhookRegistrationNormalizedPathMatches(requestPath, match.registration))
   if (pathMatches.length) return select(pathMatches)
   if (webhook === "") return select(registrations)
   if (!webhook) return undefined
@@ -103,6 +113,25 @@ export async function findAgentWebhookRegistration(
   if (directMatches.length) return select(directMatches)
   const providerMatches = registrations.filter(({ registration }) => registration.provider === webhook)
   return select(providerMatches)
+}
+
+export function findAgentWebhookRegistrationMatch(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  request: Request,
+  webhook?: string,
+): AgentWebhookTriggerMatch<ViteAgentRouteRuntimeConfig> | undefined {
+  const registrations = resolveAgentWebhookRegistrations(agent)
+  return selectWebhookRegistrationMatch(registrations, request, webhook)
+}
+
+export async function findAgentWebhookRegistration(
+  agent: AgentInput<ViteAgentRouteRuntimeContext>,
+  context: ViteAgentRouteRuntimeContext,
+  request: Request,
+  webhook?: string,
+): Promise<AgentWebhookRegistrationMatch | undefined> {
+  const registrations = await agentWebhookRegistrations(agent, context)
+  return selectWebhookRegistrationMatch(registrations, request, webhook)
 }
 
 export function resolveChatAdapterName(adapters: Record<string, Adapter>, registration: AgentWebhookRegistrationDefinition): string | undefined {
