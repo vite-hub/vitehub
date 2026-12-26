@@ -358,12 +358,12 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
   async function withExpiringRunWrites<T>(
     run: StoredScheduleRunRecord,
     expiresAt: number,
-    writeOptions: { attemptIds?: string[], updatedAttempt?: StoredScheduleRunAttemptRecord },
+    writeOptions: { attemptIds?: string[], lockedAttemptId?: string, updatedAttempt?: StoredScheduleRunAttemptRecord },
     onWrites: (writes: KVWrite[]) => Promise<T>,
   ): Promise<T> {
     const ids = writeOptions.attemptIds ?? await listAttemptIds(run.id)
-    const updatedId = writeOptions.updatedAttempt?.id
-    const otherIds = updatedId ? ids.filter(id => id !== updatedId) : ids
+    const lockedId = writeOptions.lockedAttemptId
+    const otherIds = lockedId ? ids.filter(id => id !== lockedId) : ids
     return await withKVKeyLocks(otherIds.map(attemptKey), async () => {
       const ttl = ttlUntil(expiresAt)
       const writes: KVWrite[] = []
@@ -581,7 +581,7 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
           await withExpiringRunWrites(
             storedRun,
             Date.now() + retentionMs,
-            nextAttempt ? { updatedAttempt: serializeScheduleRunAttempt(nextAttempt) } : {},
+            { lockedAttemptId: attemptId, ...(nextAttempt ? { updatedAttempt: serializeScheduleRunAttempt(nextAttempt) } : {}) },
             writes => writeMany(writes),
           )
           return cloneScheduleRun(nextRun)
