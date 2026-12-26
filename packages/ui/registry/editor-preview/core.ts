@@ -374,6 +374,10 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     }
     const onTransaction = ({ transaction }: EditorEvents["transaction"]) => {
       if (transaction.before === editor.state.doc) return;
+      if (editor.view.hasFocus()) {
+        const path = sourcePathAt(editor.state.doc, editor.state.selection.from);
+        if (path !== host.activePath()) host.setActivePath(path);
+      }
       if (host.activePath()) placeReveal();
       if (editTarget?.hasAttribute("data-source-text")) refresh();
       else if (host.activePath() || host.hoveredPath()) applyMarks();

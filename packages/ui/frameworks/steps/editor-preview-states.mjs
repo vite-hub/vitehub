@@ -175,4 +175,20 @@ export default quiet([
       }
     },
   },
+  {
+    name: "wrapping a paragraph updates the active path at the same caret offset",
+    run: async (page) => {
+      await caret(page, "bound", 0)
+      await page.evaluate(() => {
+        const editor = document.querySelector('[data-slot="example-bound"] .ProseMirror').editor
+        editor.chain().setParagraph().setTextSelection(3).run()
+      })
+      await until(page, () => JSON.parse(document.querySelector('[data-slot="example-bound"] output').textContent).active === "0")
+      await page.evaluate(() => {
+        const editor = document.querySelector('[data-slot="example-bound"] .ProseMirror').editor
+        editor.chain().toggleBulletList().setTextSelection(3).run()
+      })
+      await until(page, () => JSON.parse(document.querySelector('[data-slot="example-bound"] output').textContent).active === "0.0.0")
+    },
+  },
 ])

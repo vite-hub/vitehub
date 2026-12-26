@@ -140,7 +140,6 @@ function readPage() {
     animation.pause()
     animation.currentTime = 0
   }
-  // Comark UI marks Markdown roots that share a stylesheet. Compare the computed styles below.
   const attributes = element => [...element.attributes]
     .filter(({ name, value }) => !(name === "data-comark-typeset-root" && value === "" && element.dataset.slot === "markdown"))
     .filter(({ name }) => name !== "data-v-app" && name !== "value" && name !== "checked").concat("value" in element && typeof element.value === "string" && element.localName !== "button" ? [{ name: "value", value: element.value }] : [], element.checked === true ? [{ name: "checked", value: "" }] : [])
