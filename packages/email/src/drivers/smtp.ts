@@ -26,10 +26,11 @@ type Nodemailer = typeof import("nodemailer")
 type SmtpTransporter = Transporter<SMTPPoolSentMessageInfo>
 
 interface PoolEntry {
-  closed: boolean
+  ready: Promise<SmtpTransporter>
+  waiting: Set<() => void>
   inFlight: number
   retired: boolean
-  transport: SmtpTransporter
+  transport?: SmtpTransporter
 }
 
 const DEFAULT_MAX_CONNECTIONS = 5
@@ -163,9 +164,7 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
   const secure = readSecure(options.secure, options.port)
   const port = readPort(options.port, secure)
   let active: PoolEntry | undefined
-  let activePromise: Promise<PoolEntry> | undefined
   let idleTimer: ReturnType<typeof setTimeout> | undefined
-  let generation = 0
 
   function clearIdleTimer(): void {
     if (idleTimer === undefined) return
@@ -173,19 +172,13 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
     idleTimer = undefined
   }
 
-  function closeEntry(entry: PoolEntry): void {
-    if (entry.closed) return
-    entry.closed = true
-    entry.transport.close()
-  }
-
   function retireEntry(entry: PoolEntry): void {
     entry.retired = true
     if (active === entry) {
       active = undefined
-      activePromise = undefined
       clearIdleTimer()
     }
+    if (entry.inFlight === 0) entry.transport?.close()
   }
 
   function scheduleIdleClose(entry: PoolEntry): void {
@@ -194,54 +187,63 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
       idleTimer = undefined
       if (active !== entry || entry.inFlight > 0) return
       retireEntry(entry)
-      closeEntry(entry)
     }, IDLE_CLOSE_MS)
     idleTimer.unref?.()
   }
 
-  async function acquireEntry(): Promise<PoolEntry> {
-    if (active) return active
-    if (activePromise) return await activePromise
-    const createdGeneration = generation
-    const pending = loadNodemailer().then(({ createTransport }) => {
-      if (generation !== createdGeneration) {
-        throw emailProviderError("smtp", "CANCELLED", "SMTP transport was closed.", { retryable: false })
+  function createEntry(): PoolEntry {
+    const ready = loadNodemailer().then(({ createTransport }) => createTransport({
+      host,
+      maxConnections: DEFAULT_MAX_CONNECTIONS,
+      maxMessages: DEFAULT_MAX_MESSAGES,
+      pool: true,
+      port,
+      secure,
+      ...(user ? { auth: { pass, user }, requireTLS: !secure } : {}),
+    }))
+    return { inFlight: 0, ready, retired: false, waiting: new Set() }
+  }
+
+  function reserve(entry: PoolEntry, signal?: AbortSignal): Promise<boolean> {
+    if (entry.inFlight < DEFAULT_MAX_CONNECTIONS) {
+      entry.inFlight++
+      return Promise.resolve(true)
+    }
+    return new Promise((resolve) => {
+      function cancel() {
+        entry.waiting.delete(resume)
+        resolve(false)
       }
-      const entry: PoolEntry = {
-        closed: false,
-        inFlight: 0,
-        retired: false,
-        transport: createTransport({
-          host,
-          maxConnections: DEFAULT_MAX_CONNECTIONS,
-          maxMessages: DEFAULT_MAX_MESSAGES,
-          pool: true,
-          port,
-          secure,
-          ...(user ? { auth: { pass, user }, requireTLS: !secure } : {}),
-        }),
+      function resume() {
+        entry.waiting.delete(resume)
+        signal?.removeEventListener("abort", cancel)
+        resolve(true)
       }
-      active = entry
-      return entry
-    }).finally(() => {
-      if (activePromise === pending) activePromise = undefined
+      entry.waiting.add(resume)
+      signal?.addEventListener("abort", cancel, { once: true })
     })
-    activePromise = pending
-    return await pending
+  }
+
+  function release(entry: PoolEntry): void {
+    const next = entry.waiting.values().next()
+    if (!next.done) {
+      next.value()
+      return
+    }
+    entry.inFlight--
+    if (entry.inFlight > 0) return
+    if (entry.retired) entry.transport?.close()
+    else {
+      setPoolSocketsRef(entry.transport, false)
+      scheduleIdleClose(entry)
+    }
   }
 
   return {
     capabilities: smtpCapabilities,
     name: "smtp",
     close() {
-      generation++
-      clearIdleTimer()
-      const current = active
-      active = undefined
-      activePromise = undefined
-      if (!current) return
-      current.retired = true
-      closeEntry(current)
+      if (active) retireEntry(active)
     },
     async initialize() {
       await loadNodemailer()
@@ -258,14 +260,17 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
           return [emailProviderError("smtp", "CANCELLED", "SMTP send was cancelled.", { retryable: false }), undefined]
         }
         const mail = mailOptions(applyUnsubscribe(message, "smtp"))
-        const entry = await acquireEntry()
-        if (entry.closed) {
-          return [emailProviderError("smtp", "CANCELLED", "SMTP transport was closed.", { retryable: false }), undefined]
-        }
+        const entry = active ??= createEntry()
         clearIdleTimer()
         if (entry.inFlight === 0) setPoolSocketsRef(entry.transport, true)
-        entry.inFlight++
+        if (!await reserve(entry, context.signal)) {
+          return [emailProviderError("smtp", "CANCELLED", "SMTP send was cancelled.", { retryable: false }), undefined]
+        }
         try {
+          entry.transport = await entry.ready
+          if (context.signal?.aborted) {
+            return [emailProviderError("smtp", "CANCELLED", "SMTP send was cancelled.", { retryable: false }), undefined]
+          }
           const { accepted, rejected, messageId } = await entry.transport.sendMail(mail)
           if (rejected?.length) {
             return [emailProviderError("smtp", "PROVIDER", "The SMTP server accepted the message for only some recipients. Do not retry the entire message.", {
@@ -276,19 +281,16 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
           return [undefined, { at: new Date(), driver: "smtp", id: messageId }]
         }
         catch (error) {
+          if (!entry.transport) {
+            retireEntry(entry)
+            throw error
+          }
           const failure = sendFailure(error)
           if (shouldResetTransport(failure)) retireEntry(entry)
           return [failure, undefined]
         }
         finally {
-          entry.inFlight--
-          if (entry.retired) {
-            if (entry.inFlight === 0) closeEntry(entry)
-          }
-          else if (active === entry && entry.inFlight === 0) {
-            setPoolSocketsRef(entry.transport, false)
-            scheduleIdleClose(entry)
-          }
+          release(entry)
         }
       }
       catch (error) {

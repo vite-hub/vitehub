@@ -90,6 +90,39 @@ describe("SMTP Email driver", () => {
     expect(close).toHaveBeenCalledOnce()
   })
 
+  it("drops cancelled waiters and drains the remaining queue on close", async () => {
+    let finish: (() => void) | undefined
+    const gate = new Promise((resolve) => { finish = () => resolve({ messageId: "<sent@example.com>" }) })
+    sendMail.mockReturnValue(gate)
+    const driver = smtp({ host: "smtp.example.com" })
+    const busy = Array.from({ length: 5 }, () => driver.send(message, context))
+    const controller = new AbortController()
+    const cancelled = driver.send(message, { ...context, signal: controller.signal })
+    const queued = driver.send(message, context)
+
+    await vi.waitFor(() => expect(sendMail).toHaveBeenCalledTimes(5))
+    controller.abort()
+    await expect(cancelled).resolves.toMatchObject([{ code: "CANCELLED" }, undefined])
+    await driver.close?.()
+    expect(close).not.toHaveBeenCalled()
+
+    finish?.()
+    await Promise.all(busy)
+    await expect(queued).resolves.toMatchObject([undefined, { id: "<sent@example.com>" }])
+    expect(sendMail).toHaveBeenCalledTimes(6)
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it("checks cancellation again after loading the transport", async () => {
+    const driver = smtp({ host: "smtp.example.com" })
+    const controller = new AbortController()
+    const pending = driver.send(message, { ...context, signal: controller.signal })
+    controller.abort()
+    await expect(pending).resolves.toMatchObject([{ code: "CANCELLED" }, undefined])
+    expect(sendMail).not.toHaveBeenCalled()
+    await driver.close?.()
+  })
+
   it("leaves omitted recipient fields undefined and escapes quoted display names", async () => {
     sendMail.mockResolvedValueOnce({ messageId: "<3@example.com>" })
     const driver = smtp({ host: "smtp.example.com" })
