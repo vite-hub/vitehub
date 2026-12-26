@@ -9,11 +9,15 @@ const until = (page, check, argument) => page.waitForFunction(check, argument, {
 const has = (page, selector, name) => until(page, ([selector, name]) => document.querySelector(selector)?.hasAttribute(name), [selector, name])
 const lacks = (page, selector, name) => until(page, ([selector, name]) => !document.querySelector(selector)?.hasAttribute(name), [selector, name])
 const framed = (page, selector, name) => until(page, ([selector, name]) => document.querySelector('[data-slot="example-frame"] iframe')?.contentDocument?.querySelector(selector)?.hasAttribute(name), [selector, name])
-const caret = (page, name, index) => page.evaluate(([selector, index]) => {
-  const editor = document.querySelector(selector).editor
-  const child = editor.view.dom.children[index]
-  editor.commands.focus(editor.view.posAtDOM(child, 0) + child.textContent.length)
-}, [`${part(name)} .ProseMirror`, index])
+const caret = async (page, name, index) => {
+  const selector = `${part(name)} .ProseMirror`
+  await page.evaluate(([selector, index]) => {
+    const editor = document.querySelector(selector).editor
+    const child = editor.view.dom.children[index]
+    editor.commands.focus(editor.view.posAtDOM(child, 0) + child.textContent.length)
+  }, [selector, index])
+  await until(page, selector => document.querySelector(selector) === document.activeElement, selector)
+}
 const over = (page, selector) => page.evaluate(selector => document.querySelector(selector).dispatchEvent(new PointerEvent("pointerover", { bubbles: true })), selector)
 const leave = (page, selector) => page.evaluate(selector => document.querySelector(selector).dispatchEvent(new PointerEvent("pointerleave")), selector)
 const preview = name => `${part(name)} [data-slot="editor-preview-preview"]`

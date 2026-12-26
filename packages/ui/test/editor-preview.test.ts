@@ -173,6 +173,15 @@ describe("EditorPreview", () => {
     expect(block(3).hasAttribute("data-source-hovered")).toBe(true);
   });
 
+  it("follows a text-linked Edit target when only the editor gains a block", async () => {
+    await mounted();
+    await preview("[data-source-text]").trigger("pointerover");
+    editor.commands.insertContentAt(0, { type: "paragraph", content: [{ type: "text", text: "Inserted" }] });
+    await vi.waitFor(() => expect(emitted("update:hoveredPath")).toBe("4"));
+    await wrapper.find('[data-slot="editor-preview-edit"]').trigger("click");
+    expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("4");
+  });
+
   it("restores hover when preview text matches again", async () => {
     await mounted();
     const target = preview("[data-source-text]");

@@ -1,4 +1,4 @@
-import type { Editor } from "@tiptap/core";
+import type { Editor, EditorEvents } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
@@ -230,10 +230,10 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     leaving = setTimeout(() => {
       const button = editButton();
       if (button && button === document.activeElement) return;
+      if (origin === "preview" && host.hoveredPath() === editPath) hover(undefined, "preview");
       editTarget = undefined;
       editPath = undefined;
       placeEdit();
-      if (origin === "preview") hover(undefined, "preview");
     }, 150);
   }
 
@@ -360,10 +360,15 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
   }
 
   function connectEditor(editor: Editor) {
+    const onTransaction = ({ transaction }: EditorEvents["transaction"]) => {
+      if (transaction.docChanged && editTarget?.hasAttribute("data-source-text")) refresh();
+    };
     editor.registerPlugin(sourceLinkPlugin());
+    editor.on("transaction", onTransaction);
     editor.on("selectionUpdate", syncActive);
     markEditor();
     return () => {
+      editor.off("transaction", onTransaction);
       editor.off("selectionUpdate", syncActive);
       if (!editor.isDestroyed) editor.unregisterPlugin(sourceLinkKey);
     };
