@@ -703,7 +703,9 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       }
       if (windows.size > 0 && Date.now() - sweptAt > 60_000) {
         sweptAt = Date.now()
-        const deleted = await query(`delete from ${dedupeName} where ctid = any(array(select ctid from ${dedupeName} where until <= statement_timestamp() limit ${dedupePruneBatchSize})) returning 1`, [])
+        const deleted = await query(`delete from ${dedupeName} as held
+          using (select tableoid, ctid from ${dedupeName} where until <= statement_timestamp() limit ${dedupePruneBatchSize}) as expired
+          where held.tableoid = expired.tableoid and held.ctid = expired.ctid returning 1`, [])
         if (deleted.length === dedupePruneBatchSize) sweptAt = 0
       }
     }
