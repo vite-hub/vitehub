@@ -68,7 +68,9 @@ describe("local SQLite journal mode", () => {
     const url = `file:${await tempFile()}`
     const writer = open({ url, timeout: 100 })
     await writer.execute("create table visits (id integer primary key)")
-    const reader = await open({ url }).transaction("read")
+    const other = createClient({ url })
+    closers.push(() => other.close())
+    const reader = await other.transaction("read")
     const count = "select count(*) from visits"
     try {
       expect((await reader.execute(count)).rows[0]![0]).toBe(0)
