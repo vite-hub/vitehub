@@ -66,6 +66,23 @@ describe("the Durable Object counter", () => {
     expect(await counter.acquire("c", 2, instanceBinding)).toBe(true)
   })
 
+  it("keeps a released place for replay but counts a restart against the limit", async () => {
+    const statuses = new Map([["a", "running"], ["b", "running"]])
+    const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), { [instanceBinding]: createWorkflowInstanceBinding(statuses) })
+
+    expect(await counter.acquire("a", 1, instanceBinding)).toBe(true)
+    await counter.release("a")
+    expect(await counter.holds("a")).toBe(true)
+    statuses.set("a", "complete")
+    expect(await counter.acquire("b", 1, instanceBinding)).toBe(true)
+
+    statuses.set("a", "running")
+    expect(await counter.acquire("a", 1, instanceBinding)).toBe(false)
+    expect(await counter.holds("a")).toBe(false)
+    await counter.release("b")
+    expect(await counter.acquire("a", 1, instanceBinding)).toBe(true)
+  })
+
   it("gives the place of a run that ended without release to the next run", async () => {
     const statuses = new Map([["a", "running"], ["b", "queued"]])
     const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), { [instanceBinding]: createWorkflowInstanceBinding(statuses) })
