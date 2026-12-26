@@ -8,6 +8,7 @@ import type {
   EnvAccessStore,
   EnvActivity,
   EnvBridge,
+  EnvGrant,
   EnvPermission,
   EnvSecretMetadata,
   EnvSecretStore,
@@ -18,6 +19,19 @@ export type BatchedAuditRead = (
   key: string,
 ) => Promise<(() => Promise<{ value: string; revision?: string } | undefined>) | undefined>;
 
+export type BatchedSecretOutcome =
+  | { readonly ok: true; readonly secret: { value: string; revision?: string } | undefined }
+  | { readonly ok: false; readonly error: unknown };
+
+export interface BatchedMultiRead {
+  readonly grants?: (keys: readonly string[]) => Promise<ReadonlyMap<string, () => readonly EnvGrant[]>>;
+  readonly readMany: (
+    events: readonly EnvActivity[],
+    keys: readonly string[],
+  ) => Promise<() => Promise<ReadonlyMap<string, BatchedSecretOutcome>>>;
+  readonly appendMany: (events: readonly EnvActivity[]) => Promise<void>;
+}
+
 export type InspectWithPermissions = (
   context: EnvAccessContext,
   key: string,
@@ -26,6 +40,14 @@ export type InspectWithPermissions = (
 const auditReads = new WeakMap<
   EnvSecretStore["read"],
   { append: EnvAccessStore["append"]; run: BatchedAuditRead }
+>();
+const multiReads = new WeakMap<
+  EnvSecretStore["read"],
+  {
+    append: EnvAccessStore["append"];
+    grants: EnvAccessStore["grants"];
+    run: Required<BatchedMultiRead>;
+  }
 >();
 const inspectFastPaths = new WeakMap<
   EnvBridge,
@@ -50,6 +72,29 @@ export function lookupBatchedAuditRead(
 ): BatchedAuditRead | undefined {
   const entry = auditReads.get(read);
   return entry && entry.append === append ? entry.run : undefined;
+}
+
+export function registerBatchedMultiRead(
+  read: EnvSecretStore["read"],
+  append: EnvAccessStore["append"],
+  grants: EnvAccessStore["grants"],
+  run: Required<BatchedMultiRead>,
+): void {
+  multiReads.set(read, { append, grants, run });
+}
+
+export function lookupBatchedMultiRead(
+  read: EnvSecretStore["read"],
+  append: EnvAccessStore["append"],
+  grants: EnvAccessStore["grants"],
+): BatchedMultiRead | undefined {
+  const entry = multiReads.get(read);
+  if (!entry || entry.append !== append) return undefined;
+  return {
+    readMany: entry.run.readMany,
+    appendMany: entry.run.appendMany,
+    ...(entry.grants === grants ? { grants: entry.run.grants } : {}),
+  };
 }
 
 export function registerInspectWithPermissions(
