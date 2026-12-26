@@ -394,6 +394,8 @@ describe("hubQueue", () => {
     expect(nitroPlugin).not.toContain("data/queue")
     expect(nitroMiddleware).toContain("import * as vitehubCloudflareWorkers from 'cloudflare:workers'")
     expect(nitroMiddleware).toContain("Object.assign(event, { env: runtimeEvent.env")
+    expect(nitroMiddleware).toContain("if (vitehubCloudflareWorker)")
+    expect(nitroMiddleware).toContain("return runWithQueueRuntimeEvent(event, next)")
 
     await typecheckGeneratedMiddleware(root, [
       "declare namespace CloudflareWorkersModule { const __brand: unknown }",
@@ -772,8 +774,9 @@ describe("hubQueue", () => {
     await runConfigResolved(plugin, config)
     const nitroPlugin = await readNitroFile(root, "plugin.ts")
     expect(nitroPlugin.includes("setQueueRuntimeIdempotency(")).toBe(wired)
-    expect(nitroPlugin.includes("setQueueRuntimeOutbox(() => useOutbox())")).toBe(wired)
-    expect(nitroPlugin.includes('from "@vite-hub/database"')).toBe(wired)
+    expect(nitroPlugin.includes('setQueueRuntimeOutbox(() => import("@vite-hub/database").then(module => module.useOutbox()))')).toBe(wired)
+    expect(nitroPlugin.includes('import("@vite-hub/database")')).toBe(wired)
+    expect(nitroPlugin).not.toContain('from "@vite-hub/database"')
   })
 
   it("waits for the Default Database before generating Cloudflare dev and test settings", async () => {

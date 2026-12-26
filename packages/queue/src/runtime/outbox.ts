@@ -306,6 +306,6 @@ export async function stageForBatch(store: QueueOutboxStore, sender: QueueOutbox
 }
 
 /** The outbox of the Default Database, or `undefined` when the app has none. */
-export function queueOutboxStore(): QueueOutboxStore | undefined {
+export function queueOutboxStore(): QueueOutboxStore | Promise<QueueOutboxStore> | undefined {
   return getQueueRuntimeOutbox()
 }

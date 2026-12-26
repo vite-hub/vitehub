@@ -4,7 +4,7 @@ import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPullRequestWorkspaces } from "../src/babysitter/pr-workspaces.ts";
-import { removeTree } from "../src/babysitter/remove-tree.ts";
+import { removeTree, removeTrees } from "../src/internal/remove-tree.ts";
 import { tempDir } from "./support/git.ts";
 
 afterEach(() => {
@@ -68,6 +68,19 @@ describe("Babysitter tree removal", () => {
     expect(existsSync(join(root, "-rf"))).toBe(false);
     expect(existsSync(join(root, "link"))).toBe(false);
     expect(existsSync(join(root, "outside", "keep"))).toBe(true);
+  });
+
+  it("batches hundreds of sibling trees instead of starting one process per entry", async () => {
+    const root = await tempDir("vitehub-remove-siblings-");
+    const paths = Array.from({ length: 600 }, (_, index) => join(root, `folder ${index}`));
+    await Promise.all(paths.map(path => mkdir(path)));
+    let children = 0;
+    const hook = createHook({ init(_id, type) { if (type === "PROCESSWRAP") children++; } }).enable();
+    try { await removeTrees(paths); }
+    finally { hook.disable(); }
+    expect(paths.some(path => existsSync(path))).toBe(false);
+    expect(children).toBeGreaterThan(0);
+    expect(children).toBeLessThan(10);
   });
 
   it("removes the tree in this process on a host without an rm program", async () => {
