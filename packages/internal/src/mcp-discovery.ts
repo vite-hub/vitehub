@@ -74,7 +74,7 @@ export function mcpDiscoveryFetch(send: Send = fetch) {
     const reply: unknown = streamed ? await streamedReply(response, message.id) : await response.json()
     if (streamed && reply === undefined) return send(url, init)
     if (!isRecord(reply)) return Response.json(reply)
-    if (isRecord(reply.error) && (reply.error.code === -32601 || reply.error.code === -32022)) return send(url, init)
+    if (isRecord(reply.error) && typeof reply.error.code === "number" && [-32601, -32600, -32000, -32022].includes(reply.error.code)) return send(url, init)
     const result = reply.result
     if (isRecord(result) && Array.isArray(result.supportedVersions)) {
       if (!result.supportedVersions.includes(version)) return send(url, init)
