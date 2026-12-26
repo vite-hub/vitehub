@@ -206,21 +206,25 @@ export function createPullRequestWorkspaces(options: {
   /**
    * Keeps the shared install store under a quarter of the workspace budget. The size comes from one
    * `du` walk, repeated only when an install has finished since the last walk and 15 minutes have
-   * passed. An over-bound store is renamed into the trash while no install uses it, then deleted. The
-   * check and the rename run without an await between them, so no install starts in between. The next installs fill it again.
+   * passed. A store is also dropped without a walk when the disk has less free space than the bound
+   * itself, because installs can add more than the bound between two walks. A store to drop is renamed
+   * into the trash while no install uses it, then deleted. The check and the rename run without an await
+   * between them, so no install starts in between. The next installs fill it again.
    */
   const sweepStore = async (store: string) => {
     const activity = installStoreActivity(store);
     const exists = Boolean(await lstat(store).catch(() => undefined));
     let measured = false;
+    const lowDisk = exists && await statfs(store).then(info => info.bavail * info.bsize < storeBoundBytes, () => false);
     if (!exists) storeSeen = { bytes: 0, finished: activity.finished, at: now() };
+    else if (lowDisk) storeSeen ??= { bytes: 0, finished: activity.finished, at: now() };
     else if (!storeSeen || (storeSeen.finished !== activity.finished && now() - storeSeen.at >= storeMeasureMs)) {
       const finished = activity.finished;
       storeSeen = { bytes: await diskUsage(store), finished, at: now() };
       measured = true;
     }
     let removed = false;
-    if (exists && storeSeen!.bytes > storeBoundBytes) {
+    if (exists && (lowDisk || storeSeen!.bytes > storeBoundBytes)) {
       await mkdir(root, { recursive: true });
       if (installStoreActivity(store).running === 0) {
         const trash = join(root, `.trash-store-${randomUUID()}`);
