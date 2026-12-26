@@ -327,13 +327,31 @@ describe("mcpResources", () => {
         : method === "resources/list" ? { resources: [resource] } : { contents: [{ text: "hello", uri: resource.uri }] }
       if (format === "stream" && method === "server/discover") {
         const reply = JSON.stringify({ jsonrpc: "2.0", id, result })
-        return new Response(`: ping\r\n\r\ndata: ${reply}\r\n\r\n`, { headers: { "content-type": "text/event-stream" } })
+        return new Response(`: ping\r\n\r\ndata: ${reply}\r\n\r\n`, { headers: { "content-type": "Text/Event-Stream; charset=utf-8" } })
       }
       return Response.json({ jsonrpc: "2.0", id, result })
     }
     const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", fetch } } })
     await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "hello" })
     expect(methods).toEqual(["server/discover", "resources/list", "resources/read"])
+  })
+
+  it("resumes a resource list stream after stateless discovery", async () => {
+    const fetch = async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === "GET") {
+        const headers = new Headers(init.headers)
+        expect(headers.get("last-event-id")).toBe("cursor")
+        expect(headers.get("mcp-protocol-version")).toBe("2026-07-28")
+        const reply = JSON.stringify({ jsonrpc: "2.0", id: 42, result: { resources: [resource] } })
+        return new Response(`data: ${reply}\n\n`, { headers: { "content-type": "text/event-stream" } })
+      }
+      const { id, method } = JSON.parse(String(init?.body))
+      expect(method).toBe("server/discover")
+      const result = { capabilities: initialize.capabilities, supportedVersions: ["2026-07-28"] }
+      return Response.json({ jsonrpc: "2.0", id, result }, { headers: { "content-type": "Application/JSON; charset=utf-8" } })
+    }
+    const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", fetch } }, request: { resumptionToken: "cursor" } })
+    await expect(source.getKeys({ rootDir: "/tmp" })).resolves.toEqual(["mock/resource.txt"])
   })
 
   it.each(["unsupported method", "legacy versions"])("initializes an HTTP session after discovery reports %s", async (reason) => {

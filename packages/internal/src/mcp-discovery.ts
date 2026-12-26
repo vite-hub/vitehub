@@ -38,7 +38,12 @@ async function streamedReply(response: Response, id: unknown) {
 export function mcpDiscoveryFetch(send: Send = fetch) {
   let stateless = false
   const fetchMcp: Send = async (url, init) => {
-    if (stateless && init?.method === "GET") return new Response(null, { status: 405 })
+    if (stateless && init?.method === "GET") {
+      const headers = new Headers(init.headers)
+      if (!headers.has("last-event-id")) return new Response(null, { status: 405 })
+      headers.set("MCP-Protocol-Version", version)
+      return send(url, { ...init, headers })
+    }
     if (init?.method !== "POST" || typeof init.body !== "string" || !init.body.startsWith("{")) return send(url, init)
     const message: unknown = JSON.parse(init.body)
     if (!isRecord(message) || typeof message.method !== "string") return send(url, init)
@@ -63,9 +68,9 @@ export function mcpDiscoveryFetch(send: Send = fetch) {
       await response.body?.cancel()
       return send(url, init)
     }
-    const contentType = response.headers.get("content-type")
-    const streamed = contentType?.includes("text/event-stream")
-    if (!response.ok || (!streamed && !contentType?.includes("application/json"))) return response
+    const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
+    const streamed = contentType === "text/event-stream"
+    if (!response.ok || (!streamed && contentType !== "application/json")) return response
     const reply: unknown = streamed ? await streamedReply(response, message.id) : await response.json()
     if (streamed && reply === undefined) return send(url, init)
     if (!isRecord(reply)) return Response.json(reply)
