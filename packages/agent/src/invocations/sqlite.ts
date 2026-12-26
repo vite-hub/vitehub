@@ -3,7 +3,7 @@ import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 import { applyAgentInvocationStoreUpdateWithBudget, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength } from "../invocations.ts"
 import { summaryUsageFields } from "../usage.ts"
 import { fetchByIds } from "./batch-ids.ts"
-import { countRetentionDue, createSizeRetentionCadence } from "./retention.ts"
+import { countRetentionDue, createAgeRetentionCadence, createSizeRetentionCadence } from "./retention.ts"
 import { normalizeRetention } from "../internal/retention-policy.ts"
 import { searchableAgentInvocationText } from "./search.ts"
 import { inputTokensProjection, observationRecordProjection, peakInputTokens } from "./observation-projection.ts"
@@ -448,8 +448,16 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   let storePath: string | undefined
   let synchronousNormal = false
   const walSizeLimit = `PRAGMA journal_size_limit = ${walSizeLimitBytes}`
-  const batchWrite = async (statements: InStatement[]) => await (await getClient()).batch(statements, "write")
-  const executeWrite = async (statement: InStatement) => await (await getClient()).execute(statement)
+  const batchWrite = async (statements: InStatement[]) => {
+    const client = await getClient()
+    if (!synchronousNormal) return await client.batch(statements, "write")
+    const results = await client.batch([walSizeLimit, ...statements], "write")
+    return results.slice(1)
+  }
+  const executeWrite = async (statement: InStatement) => {
+    if (!synchronousNormal) return await (await getClient()).execute(statement)
+    return (await batchWrite([statement]))[0]!
+  }
   let searchBackfill: Promise<void> | undefined
   let writes = Promise.resolve()
   const write = <T>(operation: () => Promise<T>): Promise<T> => {
@@ -488,6 +496,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     return await retrySqliteBusy(async () => {
       const transaction = await client.transaction("write")
       try {
+        if (synchronousNormal) await transaction.execute(walSizeLimit)
         const result = await transaction.execute({
           args: claimId === undefined ? [id] : [id, id, claimId],
           sql: `SELECT sequence, search_version, record,
@@ -589,12 +598,12 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           }
         }
         const retentionNow = terminal ? Date.now() : 0
-        const ageDue = terminal && ageRetentionDue(retentionNow)
+        const ageDue = terminal && ageRetention.due(retentionNow)
         if (terminal) {
           await prune(transaction, ageDue, retentionNow)
         }
         await transaction.commit()
-        if (ageDue) lastAgePruneAt = retentionNow
+        if (ageDue) ageRetention.checked(retentionNow)
         if (canCacheAfterCommit && insertedPositions.length === addedObservations.length) {
           const removedSet = changes.removed.length ? new Set(changes.removed) : undefined
           const nextRows = removedSet ? rows.filter(item => !removedSet.has(item.position)) : rows.slice()
@@ -809,15 +818,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       ORDER BY sequence DESC LIMIT 1 OFFSET ?
     )`,
   })
-  const ageRetentionIntervalMs = maxAgeMs === false ? false : Math.min(60_000, maxAgeMs)
-  let lastAgePruneAt: number | undefined
-  const ageRetentionDue = (now = Date.now()) =>
-    ageRetentionIntervalMs !== false
-    && (lastAgePruneAt === undefined || now < lastAgePruneAt || now - lastAgePruneAt >= ageRetentionIntervalMs)
-  const isAgeExpiredTerminal = (status: AgentInvocationRecord["status"], updatedAt: string, now: number) =>
-    maxAgeMs !== false
-    && (status === "completed" || status === "failed" || status === "cancelled")
-    && updatedAt < new Date(now - maxAgeMs).toISOString()
+  const ageRetention = createAgeRetentionCadence(maxAgeMs)
   const pruneSelections = (count: boolean, updatedBefore?: string, now = Date.now(), age = true) => {
     if (updatedBefore !== undefined) return [ageSelection(updatedBefore)]
     return [
@@ -903,6 +904,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     const transaction = await client.transaction("write")
     let result: Awaited<ReturnType<typeof pruneSize>>
     try {
+      if (synchronousNormal) await transaction.execute(walSizeLimit)
       result = await pruneSize(transaction, budget)
       await transaction.commit()
     }
@@ -944,6 +946,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     const result = await retrySqliteBusy(async () => {
       const transaction = await client.transaction("write")
       try {
+        if (synchronousNormal) await transaction.execute(walSizeLimit)
         const beforeBytes = await liveBytes(transaction)
         const ids: string[] = []
         for (const selection of pruneSelections(true, updatedBefore)) {
@@ -965,7 +968,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
     })
     if (!dryRun) {
-      if (updatedBefore === undefined && maxAgeMs !== false) lastAgePruneAt = Date.now()
+      if (updatedBefore === undefined && maxAgeMs !== false) ageRetention.checked(Date.now())
       overBudget = result.size.afterBytes > budget
       await vacuumFreePages()
     }
@@ -1020,7 +1023,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
               sql: `SELECT sequence, record FROM ${table} WHERE id = ? LIMIT 1`,
             }, observationRowsStatement(input.id))
             const results = await batchWrite(statements)
-            if (ageDue) lastAgePruneAt = retentionNow
+            if (ageDue) ageRetention.checked(retentionNow)
             const row = results.at(-2)?.rows[0]
             const stored = row ? deserialize(row.record, row.sequence) : undefined
             const record = stored && withObservationRows(stored, results.at(-1)?.rows ?? [])
@@ -1028,9 +1031,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             const created = results[insertIndex]!.rowsAffected > 0
             return { created, record }
           }
-          const initialAgeDue = ageRetentionDue(retentionNow) || isAgeExpiredTerminal(input.status, input.updatedAt, retentionNow)
+          const initialAgeDue = ageRetention.due(retentionNow) || ageRetention.expired(input.status, input.updatedAt, retentionNow)
           let outcome = await runCreate(initialAgeDue)
-          if (!outcome.created && !initialAgeDue && isAgeExpiredTerminal(outcome.record.status, outcome.record.updatedAt, retentionNow)) {
+          if (!outcome.created && !initialAgeDue && ageRetention.expired(outcome.record.status, outcome.record.updatedAt, retentionNow)) {
             outcome = await runCreate(true)
           }
           if (outcome.created) recordWrite(serializedInput.length, true)
@@ -1232,7 +1235,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             : await batchWrite(selections.map(selection => ({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where} RETURNING id` })))
           const ids = results.slice(0, selections.length).flatMap(result => result.rows.flatMap(row => typeof row.id === "string" ? [row.id] : []))
           if (!dryRun) {
-            if (pruneOptions.updatedBefore === undefined && maxAgeMs !== false) lastAgePruneAt = Date.now()
+            if (pruneOptions.updatedBefore === undefined && maxAgeMs !== false) ageRetention.checked(Date.now())
             await vacuumFreePages()
           }
           return { dryRun, ids }

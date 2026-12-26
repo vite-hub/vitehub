@@ -164,7 +164,7 @@ describe("SQLite invocation journal", () => {
     expect((await store.list({ search: "null-search" })).invocations.map(record => record.id)).toEqual(["null-search"])
   })
 
-  it("uses WAL with synchronous NORMAL and a WAL size limit once during initialize for local database files", async () => {
+  it("initializes synchronous NORMAL once and limits WAL on each local writer", async () => {
     const recording = recordingClient(client)
     const store = createLibsqlAgentInvocationStore({ client: recording.client, maxAge: false, maxRecords: false })
     await store.create(invocation("run"))
@@ -180,7 +180,9 @@ describe("SQLite invocation journal", () => {
     await store.update("run", { status: "completed", timestamp: at(2) }, "owner")
     await store.release("run", "owner")
     await store.delete!("run")
-    expect(recording.statements.map(statementSql).filter(statement => /PRAGMA (synchronous|journal_size_limit)/.test(statement))).toEqual([])
+    const writes = recording.statements.map(statementSql)
+    expect(writes.some(statement => statement.startsWith("PRAGMA synchronous"))).toBe(false)
+    expect(writes).toContain("PRAGMA journal_size_limit = 67108864")
     expect((await client.execute("PRAGMA synchronous")).rows[0]?.synchronous).toBe(1)
     expect((await client.execute("PRAGMA journal_size_limit")).rows[0]?.journal_size_limit).toBe(64 * 1024 * 1024)
 
@@ -217,13 +219,21 @@ describe("SQLite invocation journal", () => {
     expect(checkpoint?.checkpointed).toBe(checkpoint?.log)
     expect((await stat(wal)).size).toBeGreaterThan(limit)
 
-    if (operation === "update") {
-      expect((await store.update("run", { observation: step(1), timestamp: at(1) }))?.observations).toEqual([step(1)])
+    const held = await client.transaction("read")
+    const second = await client.transaction("read")
+    try {
+      if (operation === "update") {
+        expect((await store.update("run", { observation: step(1), timestamp: at(1) }))?.observations).toEqual([step(1)])
+      }
+      else {
+        expect((await store.prune({ updatedBefore: at(1) })).ids).toEqual(["run"])
+      }
+      expect((await stat(wal)).size).toBe(limit)
     }
-    else {
-      expect((await store.prune({ updatedBefore: at(1) })).ids).toEqual(["run"])
+    finally {
+      await second.rollback()
+      await held.rollback()
     }
-    expect((await stat(wal)).size).toBe(limit)
   }, 30_000)
 
   it("uses NORMAL on each borrowed schema connection", async () => {

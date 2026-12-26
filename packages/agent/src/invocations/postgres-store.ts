@@ -9,7 +9,7 @@ import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
 import { postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
-import { countRetentionDue } from "./retention.ts"
+import { countRetentionDue, createAgeRetentionCadence } from "./retention.ts"
 import { searchableAgentInvocationText } from "./search.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
 import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation, storedRecord } from "./stored-record.ts"
@@ -170,13 +170,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     return { ...record, observations: observations.filter(observation => selected.has(observation.name)) }
   }
 
-  const ageRetentionIntervalMs = maxAgeMs === false ? false : Math.min(60_000, maxAgeMs)
-  let lastAgePruneAt: number | undefined
-  const ageRetentionDue = (now = Date.now()) =>
-    ageRetentionIntervalMs !== false
-    && (lastAgePruneAt === undefined || now < lastAgePruneAt || now - lastAgePruneAt >= ageRetentionIntervalMs)
-  const isAgeExpiredTerminal = (status: AgentInvocationRecord["status"], updatedAt: string, now: number) =>
-    maxAgeMs !== false && terminalStatus(status) && updatedAt < new Date(now - maxAgeMs).toISOString()
+  const ageRetention = createAgeRetentionCadence(maxAgeMs)
   const ageSelection = (updatedBefore: string) => ({ values: [updatedBefore], where: `status IN (${terminal}) AND updated_at < $1` })
   const countSelection = (limit: number) => ({
     values: [limit - 1],
@@ -242,7 +236,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const now = Date.now()
       const isTerminal = terminalStatus(input.status)
       const count = countRetentionDue(maxRecords)
-      let runAge = ageRetentionDue(now) || isAgeExpiredTerminal(input.status, input.updatedAt, now)
+      let runAge = ageRetention.due(now) || ageRetention.expired(input.status, input.updatedAt, now)
       const values = recordValues(input)
       const insertSql = `INSERT INTO ${table} (id, ${recordColumns.join(", ")}) VALUES ($1, ${recordColumns.map((column, index) => column === "capability_ids" ? `$${index + 2}::text::jsonb` : `$${index + 2}`).join(", ")})
         ON CONFLICT (id) DO NOTHING RETURNING sequence::text AS sequence`
@@ -254,7 +248,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           return { created: true, record: parseRecord(values.at(-1), inserted[0]!.sequence) }
         }
         const existing = await read(sql, input.id)
-        if (existing && !isAgeExpiredTerminal(existing.status, existing.updatedAt, now)) {
+        if (existing && !ageRetention.expired(existing.status, existing.updatedAt, now)) {
           return { created: false, record: existing }
         }
         if (maxAgeMs !== false) runAge = true
@@ -262,7 +256,16 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
 
       const result = await sql.begin(async (transaction) => {
         await prune(transaction, count, runAge, now)
-        const inserted = await transaction.unsafe(insertSql, insertParams)
+        let inserted = await transaction.unsafe(insertSql, insertParams)
+        if (!inserted.length && !runAge && maxAgeMs !== false) {
+          const existing = await read(transaction, input.id)
+          if (existing && !ageRetention.expired(existing.status, existing.updatedAt, now)) {
+            return { created: false, record: existing }
+          }
+          runAge = true
+          await prune(transaction, false, true, now)
+          inserted = await transaction.unsafe(insertSql, insertParams)
+        }
         const created = inserted.length > 0
         if (isTerminal) {
           const prunedIds = await prune(transaction, count, runAge, now)
@@ -277,7 +280,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         if (!record) throw agentDiagnostics.AGENT_R0915({ message: `[vitehub] Postgres Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
         return { created: false, record }
       })
-      if (runAge) lastAgePruneAt = now
+      if (runAge) ageRetention.checked(now)
       return result
     },
     async delete(id) {
@@ -304,7 +307,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           : await sql.unsafe(deleteSelection(selection), selection.values)
         for (const row of rows) if (typeof row.id === "string" && !ids.includes(row.id)) ids.push(row.id)
       }
-      if (!dryRun && pruneOptions.updatedBefore === undefined && maxAgeMs !== false) lastAgePruneAt = Date.now()
+      if (!dryRun && pruneOptions.updatedBefore === undefined && maxAgeMs !== false) ageRetention.checked(Date.now())
       return { dryRun, ids }
     },
     async get(id, getOptions) {
@@ -453,7 +456,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         if (ended && withSteps.has(sql)) await transaction.unsafe(`DELETE FROM ${stepTable} WHERE invocation_sequence = $1::bigint`, [sequence])
         if (ended) {
           const now = Date.now()
-          const ageDue = ageRetentionDue(now)
+          const ageDue = ageRetention.due(now)
           await prune(transaction, count, ageDue, now)
           if (ageDue) remembered.agePrunedAt = now
         }
@@ -473,7 +476,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         }
         return updated
       })
-      if (remembered.agePrunedAt !== undefined) lastAgePruneAt = remembered.agePrunedAt
+      if (remembered.agePrunedAt !== undefined) ageRetention.checked(remembered.agePrunedAt)
       if (remembered.sequence !== undefined) {
         if (remembered.entry) rememberActiveInvocation(remembered.sequence, remembered.entry)
         else forgetActiveInvocation(remembered.sequence)

@@ -157,6 +157,12 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
       await peer.create({ ...invocation("dup-old"), createdAt: expired, status: "completed", traceId: "old", updatedAt: expired })
       const recreated = await store.create({ ...invocation("dup-old"), createdAt: recent, status: "pending", traceId: "new", updatedAt: recent })
       expect(recreated).toMatchObject({ created: true, record: { id: "dup-old", status: "pending", traceId: "new" } })
+      const capped = createPostgresAgentInvocationStore({ client: () => base, maxAge: 60_000, maxRecords: 100, tablePrefix: perfPrefix })
+      await capped.create({ ...invocation("warm"), updatedAt: recent })
+      await peer.create({ ...invocation("dup-capped"), status: "completed", updatedAt: expired })
+      await expect(capped.create({ ...invocation("dup-capped"), status: "pending", updatedAt: recent })).resolves.toMatchObject({
+        created: true, record: { id: "dup-capped", status: "pending" },
+      })
       await expect(store.create({ ...invocation("expired-terminal"), createdAt: expired, status: "completed", updatedAt: expired })).rejects.toMatchObject({ code: "AGENT_R0915" })
 
       await expect(store.list({ capabilityId: "cap-a" })).resolves.toMatchObject({ invocations: [{ id: "fast" }] })
