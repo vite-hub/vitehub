@@ -30,10 +30,9 @@ import { chatMessageHeaderPartType, formatChatHeaderTime, formatChatMessageHeade
 import type { ChatOmittedAttachment } from "../internal/input-attachments.ts"
 import type { AgentChatMessage, AgentChatOptions } from "../types.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { firstString } from "./route-support.ts"
 
-export function firstString(...values: unknown[]): string | undefined {
-  return values.find((value): value is string => typeof value === "string" && value.length > 0)
-}
+export { firstString }
 
 export function objectWithoutUndefined<T extends Record<string, unknown>>(value: T): T {
   // SAFETY: The owning Agent runtime boundary creates this value with the asserted route contract.

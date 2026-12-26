@@ -3,6 +3,7 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { setAgentChannelDeliveryWorkflowOwnershipResolver, setAgentChannelDeliveryWorkflowResolver } from "../internal/channel-delivery.ts"
 import { startingChannelTaskQueue } from "../channel-tasks.ts"
 import { createDeclaredWebhookPathMatcher } from "./route-runtime.ts"
+import { loadAgentChatRoutes, loadedAgentChatRoutes } from "./chat-routes-loader.ts"
 
 import type { AgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
 import type { AgentChannelDefinition, AgentInput, MaybePromise } from "../types.ts"
@@ -13,8 +14,10 @@ import type { DrainInlineChatInvocationsOptions, DrainInlineChatInvocationsResul
 import type { AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
 
 type AgentRoutesModule = typeof import("./routes.ts")
+type AgentChatHttpRouteModule = typeof import("./chat-http-route.ts")
 
 let routes: Promise<AgentRoutesModule> | undefined
+let chatHttpRoute: Promise<AgentChatHttpRouteModule> | undefined
 const routesLoadListeners = new Set<() => void>()
 
 function loadAgentRoutes(): Promise<AgentRoutesModule> {
@@ -29,6 +32,16 @@ function loadAgentRoutes(): Promise<AgentRoutesModule> {
   return routes
 }
 
+function loadAgentChatHttpRoute(): Promise<AgentChatHttpRouteModule> {
+  if (!chatHttpRoute) {
+    chatHttpRoute = import("./chat-http-route.ts").catch((error: unknown) => {
+      chatHttpRoute = undefined
+      throw error
+    })
+  }
+  return chatHttpRoute
+}
+
 /**
  * Call `listener` when a handler first loads the routes module, or now when it has loaded. The generated webhook queue
  * plugin starts the queues then, so a delivery that a request admits always runs under a started queue.
@@ -38,12 +51,16 @@ export function onAgentRoutesLoad(listener: () => void): void {
   else routesLoadListeners.add(listener)
 }
 
-function lazy<T>(create: (module: AgentRoutesModule) => T): () => Promise<T> {
+function lazyFrom<TModule, T>(loadModule: () => Promise<TModule>, create: (module: TModule) => T): () => Promise<T> {
   let value: Promise<T> | undefined
-  return () => value ??= loadAgentRoutes().then(create).catch((error: unknown) => {
+  return () => value ??= loadModule().then(create).catch((error: unknown) => {
     value = undefined
     throw error
   })
+}
+
+function lazy<T>(create: (module: AgentRoutesModule) => T): () => Promise<T> {
+  return lazyFrom(loadAgentRoutes, create)
 }
 
 export function hasChannelChatRoute(agent: AgentInput<ViteAgentRouteRuntimeContext>): boolean {
@@ -100,7 +117,7 @@ export function createChannelChatRouteHandler(
   options?: AgentChannelChatRouteHandlerOptions,
 ): AgentChannelChatRouteHandler {
   resolveAgentChannelChatRouteHandlerOptions(agent, options)
-  const load = lazy(module => module.createChannelChatRouteHandler(agent, options))
+  const load = lazyFrom(loadAgentChatHttpRoute, module => module.createChannelChatRouteHandler(agent, options))
   return Object.assign(
     async (...input: Parameters<AgentChannelChatRouteHandler>) => await (await load())(...input),
     { deliveries: async (...input: Parameters<AgentChannelChatRouteHandler["deliveries"]>) => await (await load()).deliveries(...input) },
@@ -135,7 +152,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
 export function createDiscordGatewayHandler(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
 ): (request: Request, options: AgentDiscordGatewayRouteOptions) => Promise<Response | null> {
-  const load = lazy(module => module.createDiscordGatewayHandler(agent))
+  const load = lazyFrom(loadAgentChatRoutes, module => module.createDiscordGatewayHandler(agent))
   return async (request, options) => await (await load())(request, options)
 }
 
@@ -149,14 +166,15 @@ export function createDiscordGatewayRouteHandler(
 export function createTelegramPollingRouteHandler(
   agent: AgentInput<ViteAgentRouteRuntimeContext>,
 ): (request: Request, options?: AgentTelegramPollingRouteOptions) => Promise<Response> {
-  const load = lazy(module => module.createTelegramPollingRouteHandler(agent))
+  const load = lazyFrom(loadAgentChatRoutes, module => module.createTelegramPollingRouteHandler(agent))
   return async (request, options) => await (await load())(request, options)
 }
 
-/** Drain the inline chat invocations of this process. A process that never loaded the routes has none. */
+/** Drain the inline chat invocations of this process. A process that never loaded the chat routes has none. */
 export async function drainInlineChatInvocations(options?: DrainInlineChatInvocationsOptions): Promise<DrainInlineChatInvocationsResult> {
-  if (!routes) return { active: 0, interrupted: 0, unsettled: 0 }
-  return await (await routes).drainInlineChatInvocations(options)
+  const loaded = loadedAgentChatRoutes()
+  if (!loaded) return { active: 0, interrupted: 0, unsettled: 0 }
+  return await (await loaded).drainInlineChatInvocations(options)
 }
 
 type AgentChannelDeliveryWorkflowStateResolver = (
@@ -177,5 +195,8 @@ export function agentChannelDeliveryWorkflowStateResolver(): AgentChannelDeliver
 /** Resolve the Channel deliveries of Agent workflows. The routes module also installs its resolvers when it loads. */
 export function installAgentChannelDeliveryWorkflowResolver(): void {
   setAgentChannelDeliveryWorkflowResolver(async (...input) => await (await loadAgentRoutes()).agentChannelDeliveryWorkflowResolver(...input))
-  setAgentChannelDeliveryWorkflowOwnershipResolver(async (...input) => await (await loadAgentRoutes()).agentChannelDeliveryWorkflowOwnershipResolver(...input))
+  setAgentChannelDeliveryWorkflowOwnershipResolver(async (agent, context, binding) => {
+    if (!binding.steer) return
+    return await (await loadAgentChatRoutes()).agentChannelDeliveryWorkflowOwnershipResolver(agent, context, binding)
+  })
 }

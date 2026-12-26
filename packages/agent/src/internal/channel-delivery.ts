@@ -1,4 +1,4 @@
-import type { Lock, StateAdapter } from "chat"
+import type { StateAdapter } from "chat"
 
 import type {
   AgentChannelDelivery,
@@ -7,6 +7,7 @@ import type {
   AgentChannelDeliveryInspection,
   AgentChannelDeliveryStatus,
   AgentRuntimeContext,
+  AgentWaitUntil,
 } from "../types.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
@@ -17,15 +18,29 @@ const maximumEvents = 256
 const maximumDeliveries = 10_000
 const indexTrimIntervalMs = 60_000
 const journalLockRenewMs = 10_000
+const deleteTrimConcurrency = 8
+const readDeliveriesConcurrency = 10
 const indexKey = "deliveries:index"
 const indexTrimLeaseKey = "deliveries:index:trim"
 const activeDeliveries = new Map<string, AgentChannelDeliveryTracker>()
+const localDeliveryQueues = new WeakMap<StateAdapter, Map<string, Promise<void>>>()
 let workflowResolver: AgentChannelDeliveryWorkflowResolver | undefined
 let workflowOwnershipResolver: AgentChannelDeliveryWorkflowOwnershipResolver | undefined
 
 interface StoredAgentChannelDelivery extends AgentChannelDelivery {
+  journalReadmittedTrimToken?: string
   journalRetrySignaled?: boolean
   journalStatus?: AgentChannelDeliveryStatus
+}
+
+interface DeliveryTrimBatch {
+  deliveryIds: string[]
+  trimLeaseExpiresAt: number
+  trimToken: string
+}
+
+export interface OpenAgentChannelDeliveryOptions {
+  waitUntil?: AgentWaitUntil
 }
 
 const agentChannelDeliveryTrackerKey: symbol = Symbol.for("vitehub.agent.channel-delivery")
@@ -199,49 +214,89 @@ function log(event: AgentChannelDeliveryEvent, delivery: AgentChannelDelivery): 
   )
 }
 
-async function touchDeliveryIndex(state: StateAdapter, deliveryId: string): Promise<string[]> {
-  if (!(await state.setIfNotExists(indexTrimLeaseKey, true, indexTrimIntervalMs))) {
+async function touchDeliveryIndex(
+  state: StateAdapter,
+  deliveryId: string,
+  renewWhenDue: () => Promise<void>,
+  recordReadmission: boolean,
+): Promise<{ activeTrimToken?: string; trim?: DeliveryTrimBatch }> {
+  const trimToken = token()
+  const trimLeaseExpiresAt = Date.now() + indexTrimIntervalMs
+  if (!(await state.setIfNotExists(indexTrimLeaseKey, trimToken, indexTrimIntervalMs))) {
     await state.appendToList(indexKey, deliveryId, { ttlMs: retentionMs })
-    return []
+    if (!recordReadmission) return {}
+    const activeTrimToken = await state.get<string>(indexTrimLeaseKey)
+    return typeof activeTrimToken === "string" ? { activeTrimToken } : {}
   }
   const before = await state.getList<string>(indexKey)
+  await renewWhenDue()
   await state.appendToList(indexKey, deliveryId, {
     maxLength: maximumDeliveries,
     ttlMs: retentionMs,
   })
-  if (before.length < maximumDeliveries) return []
-  const kept = new Set(await state.getList<string>(indexKey))
-  return [...new Set(before)].filter(id => !kept.has(id))
+  if (before.length < maximumDeliveries) return {}
+  const excess = before.length + 1 - maximumDeliveries
+  const kept = new Set<string>(before.slice(excess))
+  kept.add(deliveryId)
+  const deliveryIds: string[] = []
+  const seen = new Set<string>()
+  for (let index = 0; index < excess; index++) {
+    const candidate = before[index]!
+    if (!kept.has(candidate) && !seen.has(candidate)) {
+      seen.add(candidate)
+      deliveryIds.push(candidate)
+    }
+  }
+  return deliveryIds.length ? { trim: { deliveryIds, trimLeaseExpiresAt, trimToken } } : {}
 }
 
-async function deleteDeliveryRecords(state: StateAdapter, deliveryIds: string[]): Promise<void> {
-  const locks = new Map<string, Lock>()
+async function deleteDeliveryRecord(state: StateAdapter, deliveryId: string, trimToken: string, trimLeaseExpiresAt: number): Promise<void> {
+  if (Date.now() >= trimLeaseExpiresAt) return
+  const lock = await state.acquireLock(deliveryLockKey(deliveryId), 30_000)
+  if (!lock) return
   try {
-    for (const deliveryId of [...deliveryIds].sort()) locks.set(deliveryId, await acquireDeliveryLock(state, deliveryId))
-    const indexed = new Set(await state.getList<string>(indexKey))
-    for (const [deliveryId, lock] of locks) {
-      if (indexed.has(deliveryId) || !(await state.extendLock(lock, 30_000))) continue
-      const delivery = await state.get<StoredAgentChannelDelivery>(deliveryRecordKey(deliveryId))
-      if (delivery) {
-        const source = await state.get<StoredAgentChannelDelivery>(sourceKey(delivery))
-        if (source?.id === deliveryId) await state.delete(sourceKey(delivery))
-      }
-      await state.delete(deliveryRecordKey(deliveryId))
-      const aliases = deliveryAliasesKey(deliveryId)
-      for (const key of new Set(await state.getList<string>(aliases))) {
-        const aliasLock = await acquireDeliveryLock(state, key)
+    const aliases = deliveryAliasesKey(deliveryId)
+    const [delivery, aliasKeys] = await Promise.all([
+      state.get<StoredAgentChannelDelivery>(deliveryRecordKey(deliveryId)),
+      state.getList<string>(aliases),
+    ])
+    if (delivery?.journalReadmittedTrimToken === trimToken) return
+    const source = delivery ? await state.get<StoredAgentChannelDelivery>(sourceKey(delivery)) : null
+    if (!(await state.extendLock(lock, 30_000))) return
+    const deletes: Promise<unknown>[] = [
+      state.delete(deliveryRecordKey(deliveryId)),
+      state.delete(aliases),
+      state.delete(deliveryEventsKey(deliveryId)),
+    ]
+    if (delivery && source?.id === deliveryId) deletes.push(state.delete(sourceKey(delivery)))
+    for (const key of new Set(aliasKeys)) {
+      deletes.push((async () => {
+        const aliasLock = await state.acquireLock(deliveryLockKey(key), 30_000)
+        if (!aliasLock) return
         try {
           if (await state.get(key) === deliveryId) await state.delete(key)
         } finally {
-          await state.releaseLock(aliasLock)
+          await state.releaseLock(aliasLock).catch(() => undefined)
         }
-      }
-      await state.delete(aliases)
-      await state.delete(deliveryEventsKey(deliveryId))
+      })())
     }
+    await Promise.all(deletes)
   } finally {
-    for (const lock of locks.values()) await state.releaseLock(lock)
+    await state.releaseLock(lock).catch(() => undefined)
   }
+}
+
+async function deleteDeliveryRecords(state: StateAdapter, batch: DeliveryTrimBatch): Promise<void> {
+  const { deliveryIds, trimLeaseExpiresAt, trimToken } = batch
+  let cursor = 0
+  const workerCount = Math.min(deleteTrimConcurrency, deliveryIds.length)
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (cursor < deliveryIds.length) {
+      if (Date.now() >= trimLeaseExpiresAt) return
+      const deliveryId = deliveryIds[cursor++]!
+      await deleteDeliveryRecord(state, deliveryId, trimToken, trimLeaseExpiresAt)
+    }
+  }))
 }
 
 function advanceDeliveryStatus(
@@ -276,8 +331,17 @@ function advanceDeliveryStatus(
 }
 
 function publicDelivery(delivery: StoredAgentChannelDelivery): AgentChannelDelivery {
-  const { journalRetrySignaled: _journalRetrySignaled, journalStatus: _journalStatus, ...value } = delivery
+  const {
+    journalReadmittedTrimToken: _journalReadmittedTrimToken,
+    journalRetrySignaled: _journalRetrySignaled,
+    journalStatus: _journalStatus,
+    ...value
+  } = delivery
   return value
+}
+
+function deliveryLockKey(deliveryId: string): string {
+  return `deliveries:${deliveryId}:journal-lock`
 }
 
 function reduceDeliveryStatus(
@@ -293,8 +357,29 @@ function reduceDeliveryStatus(
   )
 }
 
+async function withLocalDeliveryQueue<T>(state: StateAdapter, key: string, run: () => Promise<T>): Promise<T> {
+  let queues = localDeliveryQueues.get(state)
+  if (!queues) {
+    queues = new Map()
+    localDeliveryQueues.set(state, queues)
+  }
+  const previous = queues.get(key)
+  let release!: () => void
+  const current = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  queues.set(key, current)
+  try {
+    if (previous) await previous
+    return await run()
+  } finally {
+    if (queues.get(key) === current) queues.delete(key)
+    release()
+  }
+}
+
 async function acquireDeliveryLock(state: StateAdapter, deliveryId: string) {
-  const lockKey = `deliveries:${deliveryId}:journal-lock`
+  const lockKey = deliveryLockKey(deliveryId)
   for (let attempt = 0; attempt < 500; attempt++) {
     const lock = await state.acquireLock(lockKey, 30_000)
     if (lock) return lock
@@ -307,6 +392,8 @@ async function appendEvent(
   state: StateAdapter,
   delivery: StoredAgentChannelDelivery,
   input: AgentChannelDeliveryEventInput,
+  waitUntil?: AgentWaitUntil,
+  isNew = false,
 ): Promise<AgentChannelDeliveryEvent> {
   const terminal = input.type === "completed" || input.type === "failed" || input.type === "rejected"
   let event: AgentChannelDeliveryEvent = {
@@ -317,78 +404,121 @@ async function appendEvent(
     id: token(),
   }
   try {
-    const lock = await acquireDeliveryLock(state, delivery.id)
-    let trimmed: string[] = []
-    let ownershipLost = false
-    let heldSince = Date.now()
-    const renewal = setInterval(() => {
-      const asked = Date.now()
-      void state
-        .extendLock(lock, 30_000)
-        .then((extended) => {
-          if (extended) heldSince = asked
-          else ownershipLost = true
-        })
-        .catch(() => {
+    const trimmed = await withLocalDeliveryQueue(state, delivery.id, async () => {
+      const lock = await acquireDeliveryLock(state, delivery.id)
+      let batch: DeliveryTrimBatch | undefined
+      let ownershipLost = false
+      let heldSince = Date.now()
+      const renewal = setInterval(() => {
+        const asked = Date.now()
+        void state
+          .extendLock(lock, 30_000)
+          .then((extended) => {
+            if (extended) heldSince = asked
+            else ownershipLost = true
+          })
+          .catch(() => {
+            ownershipLost = true
+          })
+      }, journalLockRenewMs)
+      const renewWhenDue = async () => {
+        if (!ownershipLost && Date.now() - heldSince < journalLockRenewMs) return
+        const asked = Date.now()
+        if (ownershipLost || !(await state.extendLock(lock, 30_000))) {
           ownershipLost = true
-        })
-    }, journalLockRenewMs)
-    const renewWhenDue = async () => {
-      if (!ownershipLost && Date.now() - heldSince < journalLockRenewMs) return
-      const asked = Date.now()
-      if (ownershipLost || !(await state.extendLock(lock, 30_000))) {
-        ownershipLost = true
-        throw agentDiagnostics.AGENT_R0520({ message: "Lost ownership of the Agent Channel delivery journal lock." })
+          throw agentDiagnostics.AGENT_R0520({ message: "Lost ownership of the Agent Channel delivery journal lock." })
+        }
+        heldSince = asked
       }
-      heldSince = asked
-    }
-    try {
-      await renewWhenDue()
-      const current = (await state.get<StoredAgentChannelDelivery>(deliveryRecordKey(delivery.id))) || delivery
-      const events = await state.getList<AgentChannelDeliveryEvent>(deliveryEventsKey(delivery.id))
-      const journal = current.journalStatus ? { retrySignaled: current.journalRetrySignaled || false, status: current.journalStatus } : undefined
-      const reduced = reduceDeliveryStatus(events, journal)
-      const persistedTerminal =
-        terminal && !reduced.retrySignaled && reduced.status === input.type ? events.findLast((entry) => entry.type === input.type) : undefined
-      if (persistedTerminal) event = persistedTerminal
-      const trimmedCount = persistedTerminal ? 0 : Math.max(0, events.length + 1 - maximumEvents)
-      const base = reduceDeliveryStatus(events.slice(0, trimmedCount), journal)
-      const stored = {
-        ...current,
-        journalRetrySignaled: base.retrySignaled,
-        journalStatus: base.status,
-      }
-      await renewWhenDue()
-      if (!persistedTerminal) {
-        await state.appendToList(deliveryEventsKey(delivery.id), event, {
-          maxLength: maximumEvents,
-          ttlMs: retentionMs,
-        })
-      }
-      await renewWhenDue()
-      await state.set(sourceKey(stored), stored, retentionMs)
-      await renewWhenDue()
-      await state.set(deliveryRecordKey(stored.id), stored, retentionMs)
-      await renewWhenDue()
-      if (event.type === "received" || event.type === "duplicate") trimmed = await touchDeliveryIndex(state, delivery.id)
-    } finally {
-      clearInterval(renewal)
       try {
-        await state.releaseLock(lock)
-      } catch (error) {
-        console.error(
-          JSON.stringify({
-            scope: "vitehub.channel.delivery",
-            event: "journal.lock-release.failed",
-            deliveryId: delivery.id,
-            provider: delivery.provider,
-            sourceId: delivery.sourceId,
-            error: (error instanceof Error ? error.message : String(error)).slice(0, 2_000),
+        await renewWhenDue()
+        if (isNew && event.type === "received") {
+          await Promise.all([
+            state.appendToList(deliveryEventsKey(delivery.id), event, {
+              maxLength: maximumEvents,
+              ttlMs: retentionMs,
+            }),
+            state.setIfNotExists(deliveryRecordKey(delivery.id), delivery, retentionMs),
+          ])
+          await renewWhenDue()
+          batch = (await touchDeliveryIndex(state, delivery.id, renewWhenDue, false)).trim
+        } else {
+          const [fetched, events] = await Promise.all([
+            state.get<StoredAgentChannelDelivery>(deliveryRecordKey(delivery.id)),
+            state.getList<AgentChannelDeliveryEvent>(deliveryEventsKey(delivery.id)),
+          ])
+          const current = fetched || delivery
+          const journal = current.journalStatus ? { retrySignaled: current.journalRetrySignaled || false, status: current.journalStatus } : undefined
+          const reduced = reduceDeliveryStatus(events, journal)
+          const persistedTerminal =
+            terminal && !reduced.retrySignaled && reduced.status === input.type ? events.findLast((entry) => entry.type === input.type) : undefined
+          if (persistedTerminal) event = persistedTerminal
+          const trimmedCount = persistedTerminal ? 0 : Math.max(0, events.length + 1 - maximumEvents)
+          const base = reduceDeliveryStatus(events.slice(0, trimmedCount), journal)
+          const stored: StoredAgentChannelDelivery = {
+            ...current,
+            journalRetrySignaled: base.retrySignaled,
+            journalStatus: base.status,
+          }
+          await renewWhenDue()
+          if (!persistedTerminal) {
+            await state.appendToList(deliveryEventsKey(delivery.id), event, {
+              maxLength: maximumEvents,
+              ttlMs: retentionMs,
+            })
+          }
+          if (event.type === "received" || event.type === "duplicate") {
+            await renewWhenDue()
+            const touched = await touchDeliveryIndex(state, delivery.id, renewWhenDue, event.type === "duplicate")
+            batch = touched.trim
+            if (touched.activeTrimToken) stored.journalReadmittedTrimToken = touched.activeTrimToken
+          }
+          await renewWhenDue()
+          await Promise.all([
+            state.set(sourceKey(stored), stored, retentionMs),
+            state.set(deliveryRecordKey(stored.id), stored, retentionMs),
+          ])
+        }
+      } finally {
+        clearInterval(renewal)
+        try {
+          await state.releaseLock(lock)
+        } catch (error) {
+          console.error(
+            JSON.stringify({
+              scope: "vitehub.channel.delivery",
+              event: "journal.lock-release.failed",
+              deliveryId: delivery.id,
+              provider: delivery.provider,
+              sourceId: delivery.sourceId,
+              error: (error instanceof Error ? error.message : String(error)).slice(0, 2_000),
+            }),
+          )
+        }
+      }
+      return batch
+    })
+    if (trimmed) {
+      if (waitUntil) {
+        waitUntil(
+          deleteDeliveryRecords(state, trimmed).catch((error) => {
+            console.error(
+              JSON.stringify({
+                scope: "vitehub.channel.delivery",
+                event: "journal.trim-cleanup.failed",
+                deliveryId: delivery.id,
+                provider: delivery.provider,
+                sourceId: delivery.sourceId,
+                count: trimmed.deliveryIds.length,
+                error: (error instanceof Error ? error.message : String(error)).slice(0, 2_000),
+              }),
+            )
           }),
         )
+      } else {
+        await deleteDeliveryRecords(state, trimmed)
       }
     }
-    if (trimmed.length) await deleteDeliveryRecords(state, trimmed)
   } catch (error) {
     console.error(
       JSON.stringify({
@@ -410,14 +540,19 @@ async function appendEvent(
   return event
 }
 
-function tracker(state: StateAdapter, stored: StoredAgentChannelDelivery, duplicate: boolean): AgentChannelDeliveryTracker {
+function tracker(
+  state: StateAdapter,
+  stored: StoredAgentChannelDelivery,
+  duplicate: boolean,
+  waitUntil?: AgentWaitUntil,
+): AgentChannelDeliveryTracker {
   const delivery = publicDelivery(stored)
   const markerKey = (name: string) => `deliveries:${delivery.id}:marker:${name}`
   const value: AgentChannelDeliveryTracker = {
     claimed: false,
     delivery,
     duplicate,
-    event: async (input) => await appendEvent(state, stored, input),
+    event: async (input) => await appendEvent(state, stored, input, waitUntil),
     getMarker: async (name) => await state.get<string>(markerKey(name)),
     setMarker: async (name, markerValue) => await state.set(markerKey(name), markerValue, retentionMs),
   }
@@ -461,17 +596,20 @@ export async function resumeWorkflowAgentChannelDelivery(
 export async function openAgentChannelDelivery(
   state: StateAdapter,
   input: Omit<AgentChannelDelivery, "id" | "receivedAt">,
+  options?: OpenAgentChannelDeliveryOptions,
 ): Promise<AgentChannelDeliveryTracker> {
   const candidate: StoredAgentChannelDelivery = {
     ...input,
     id: token(),
+    journalRetrySignaled: false,
+    journalStatus: "received",
     receivedAt: new Date().toISOString(),
   }
   const created = await state.setIfNotExists(sourceKey(candidate), candidate, retentionMs)
   const delivery = created ? candidate : (await state.get<StoredAgentChannelDelivery>(sourceKey(candidate))) || candidate
-  const opened = tracker(state, delivery, !created)
+  const opened = tracker(state, delivery, !created, options?.waitUntil)
   try {
-    await opened.event({ type: opened.duplicate ? "duplicate" : "received" })
+    await appendEvent(state, delivery, { type: opened.duplicate ? "duplicate" : "received" }, options?.waitUntil, created)
   } catch (error) {
     detachAgentChannelDelivery(opened)
     throw error
@@ -582,7 +720,17 @@ export async function readAgentChannelDeliveries(
   limit = 100,
   scopePrefix?: string,
 ): Promise<AgentChannelDeliveryInspection[]> {
+  const maximum = Math.max(0, limit)
+  if (maximum === 0) return []
   const ids = await state.getList<string>(indexKey)
+  const uniqueIds: string[] = []
+  const seen = new Set<string>()
+  for (let index = ids.length - 1; index >= 0; index--) {
+    const id = ids[index]!
+    if (seen.has(id)) continue
+    seen.add(id)
+    uniqueIds.push(id)
+  }
   const stored: Array<
     AgentChannelDelivery & {
       events: AgentChannelDeliveryEvent[]
@@ -590,20 +738,51 @@ export async function readAgentChannelDeliveries(
       persistedStatus?: AgentChannelDeliveryStatus
     }
   > = []
-  const seen = new Set<string>()
-  const maximum = Math.max(0, limit)
-  for (const id of [...ids].reverse()) {
-    if (stored.length >= maximum) break
-    if (seen.has(id)) continue
-    seen.add(id)
-    const delivery = await state.get<StoredAgentChannelDelivery>(deliveryRecordKey(id))
-    if (!delivery || (scopePrefix && !delivery.scope.startsWith(scopePrefix))) continue
-    stored.push({
-      ...publicDelivery(delivery),
-      events: await state.getList<AgentChannelDeliveryEvent>(deliveryEventsKey(id)),
-      persistedRetrySignaled: delivery.journalRetrySignaled,
-      persistedStatus: delivery.journalStatus,
-    })
+  let offset = 0
+  while (offset < uniqueIds.length && stored.length < maximum) {
+    const remaining = maximum - stored.length
+    const batchSize = Math.min(readDeliveriesConcurrency, remaining)
+    const batch = uniqueIds.slice(offset, offset + batchSize)
+    offset += batch.length
+    if (!scopePrefix) {
+      const results = await Promise.all(
+        batch.map(async (id) => {
+          const [delivery, events] = await Promise.all([
+            state.get<StoredAgentChannelDelivery>(deliveryRecordKey(id)),
+            state.getList<AgentChannelDeliveryEvent>(deliveryEventsKey(id)),
+          ])
+          return delivery ? { delivery, events } : undefined
+        }),
+      )
+      for (const entry of results) {
+        if (!entry) continue
+        stored.push({
+          ...publicDelivery(entry.delivery),
+          events: entry.events,
+          persistedRetrySignaled: entry.delivery.journalRetrySignaled,
+          persistedStatus: entry.delivery.journalStatus,
+        })
+      }
+    } else {
+      const deliveries = await Promise.all(batch.map((id) => state.get<StoredAgentChannelDelivery>(deliveryRecordKey(id))))
+      const matched: StoredAgentChannelDelivery[] = []
+      for (const delivery of deliveries) {
+        if (!delivery || !delivery.scope.startsWith(scopePrefix)) continue
+        matched.push(delivery)
+        if (matched.length >= remaining) break
+      }
+      if (!matched.length) continue
+      const eventLists = await Promise.all(matched.map((delivery) => state.getList<AgentChannelDeliveryEvent>(deliveryEventsKey(delivery.id))))
+      for (let index = 0; index < matched.length; index++) {
+        const delivery = matched[index]!
+        stored.push({
+          ...publicDelivery(delivery),
+          events: eventLists[index]!,
+          persistedRetrySignaled: delivery.journalRetrySignaled,
+          persistedStatus: delivery.journalStatus,
+        })
+      }
+    }
   }
   return stored.map((delivery) => {
     const { persistedRetrySignaled, persistedStatus, ...inspection } = delivery

@@ -14948,6 +14948,48 @@ describe("server helpers", () => {
     ).resolves.toBe("settled")
   })
 
+  it("stops typing refresh for a queued durable steer message without stopping the first invocation's typing", async () => {
+    fakeTimers()
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
+    const adapter = createTestChatAdapter()
+    const firstWaitUntil: Array<Promise<unknown>> = []
+    const secondWaitUntil: Array<Promise<unknown>> = []
+    const createBatch = vi.fn(async ([{ id }]: Array<{ id: string }>) => [{ id, status: async () => ({ status: "queued" }) }])
+    const agent = telegramAgent(adapter, () => "unused", { concurrency: "steer", delivery: "manual", durable: true, state, timeout: 20_000 })
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    setWorkflowRuntimeConfig({ driver: "cloudflare" })
+
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    const firstResponse = await handler(chatWebhookRequest(91_109), "telegram", {
+      ...caloriesRuntime(caloriesEnv(createBatch)),
+      waitUntil: (task) => firstWaitUntil.push(task),
+    })
+    expect(firstResponse.status).toBe(200)
+    expect(createBatch).toHaveBeenCalledOnce()
+
+    const secondResponse = await handler(chatWebhookRequest(91_110), "telegram", {
+      ...caloriesRuntime(caloriesEnv(createBatch)),
+      waitUntil: (task) => secondWaitUntil.push(task),
+    })
+    expect(secondResponse.status).toBe(200)
+    expect(createBatch).toHaveBeenCalledOnce()
+
+    await expect(Promise.all(secondWaitUntil)).resolves.toBeDefined()
+
+    const callsAfterQueue = adapter.startTyping.mock.calls.length
+    expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91109" })
+    expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91110" })
+
+    await vi.advanceTimersByTimeAsync(4_000)
+    const refreshCalls = adapter.startTyping.mock.calls.slice(callsAfterQueue)
+    expect(refreshCalls.length).toBeGreaterThan(0)
+    expect(refreshCalls.every(([, , metadata]) => (metadata as { messageId?: string } | undefined)?.messageId === "91109")).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(20_000)
+    await expect(Promise.all(firstWaitUntil)).resolves.toBeDefined()
+  })
+
   it("keeps auto manual delivery inline when an explicit Agent Workflow is unavailable", async () => {
     const adapter = createTestChatAdapter()
     const run = vi.fn(() => "internal output")
