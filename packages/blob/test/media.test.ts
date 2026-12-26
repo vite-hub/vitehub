@@ -627,6 +627,40 @@ describe("image variants on the fs driver", () => {
     expect(again.headers.get("etag")).toBe(response.headers.get("etag"))
   })
 
+  it("preserves edits published while analyzing a missing record without conditional creation", async () => {
+    const { putIf: _putIf, ...plain } = driver
+    const store = createBlobStorage(plain, "default", { images: transformer })
+    ok(await store.put("editing.jpg", await photo(400, 200)))
+    vi.spyOn(plain, "getArrayBuffer").mockImplementationOnce(async (path, options) => {
+      ok(await storage.media.update(path, { alt: "Edited" }))
+      return driver.getArrayBuffer(path, options)
+    })
+    await (await store.serve(request(), "editing.jpg", { variant: { width: 380 } })).body?.cancel()
+    expect(ok(await storage.media.get("editing.jpg"))).toMatchObject({ alt: "Edited" })
+  })
+
+  it.each([true, false])("checks a cached variant without source ETags before responding, conditional: %s", async (conditional) => {
+    const { head, getArrayBuffer } = driver
+    vi.spyOn(driver, "head").mockImplementation(async (path) => {
+      const object = await head.call(driver, path)
+      return object && { ...object, etag: undefined }
+    })
+    const options = { variant: { width: 640 } }
+    const first = await storage.serve(request(), "photo.jpg", options)
+    await first.body?.cancel()
+    const replacement = await photo(1000, 2000)
+    vi.spyOn(driver, "getArrayBuffer").mockImplementationOnce(async (path, readOptions) => {
+      const bytes = await getArrayBuffer.call(driver, path, readOptions)
+      await driver.put(path, replacement, { contentType: "image/jpeg" })
+      return bytes
+    })
+    const headers = conditional ? { "if-none-match": first.headers.get("etag")! } : undefined
+    const response = await storage.serve(request(undefined, headers), "photo.jpg", options)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("etag")).not.toBe(first.headers.get("etag"))
+    expect(await sharp(new Uint8Array(await response.arrayBuffer())).metadata()).toMatchObject({ height: 1280, width: 640 })
+  })
+
   it("stores color on the first write without conditional replacement", async () => {
     const { putIf: _putIf, ...plain } = driver
     const store = createBlobStorage(plain, "default", { images: transformer })

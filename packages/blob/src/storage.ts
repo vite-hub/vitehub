@@ -602,10 +602,17 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           cachePath = `${await derivedCachePrefix(sourcePath)}${await hashCacheKey(options.transform.key)}`
         }
 
+        async function plannedSourceChanged() {
+          if (meta?.etag || !planned?.sourceBody) return false
+          const current = await driver.get(normalizedPath)
+          return !current || await hashBlob(current) !== sourceVersion
+        }
+
         const headers = responseHeaders(options, normalizedPath)
         if (etag) headers.set("ETag", etag)
         if (!options.transform) sandboxActiveContent(headers, options, meta.contentType || guessContentType(normalizedPath))
         if (["GET", "HEAD"].includes(request.method) && matchesETag(request.headers.get("if-none-match"), etag)) {
+          if (await plannedSourceChanged()) return false
           if (options.transform) sandboxActiveContent(headers, options)
           return notModified(headers)
         }
@@ -629,6 +636,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           ? await readDerived(cached, etag!)
           : await driver.get(normalizedPath)
         const transform = options.transform
+        if (body && transform && await plannedSourceChanged()) return false
         if (body && !transform) {
           const snapshot = await driver.head(normalizedPath)
           if (!snapshot) return

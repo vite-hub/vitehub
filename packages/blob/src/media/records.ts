@@ -351,6 +351,10 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         condition = { type: "replace", etag: head.etag }
       }
       else {
+        const latest = await readRecord(record.pathname, { fresh: true })
+        if (latest) {
+          return latest.etag === record.etag && latest.hash === record.hash ? latest : { ...record, ...editorialFields(latest) }
+        }
         await writeRecord(record)
         return record
       }
