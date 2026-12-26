@@ -75,8 +75,7 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "ge
   }
 
   const readDay = async (day: string, budget: { left: number }): Promise<AnalyticsEvent[]> => {
-    const users = await listParts("user", day, budget)
-    const anonymous = await readAnonymous(day, budget)
+    const [users, anonymous] = await Promise.all([listParts("user", day, budget), readAnonymous(day, budget)])
     return anonymous.concat(users.flatMap(part => part.events))
   }
 
@@ -122,11 +121,16 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "ge
     funnel: async query => aggregateFunnel(await load(query), query),
     async deleteUser(user) {
       const now = Date.now()
-      for (const day of daysOf({ since: now - retention, until: now + 1 })) {
-        const forget = (events: AnalyticsEvent[]) => events.map(event => event.user === user ? { ...event, user: null } : event)
-        for (const part of await listParts("user", day, { left: Number.POSITIVE_INFINITY })) {
-          if (part.events.some(event => event.user === user)) await unwrap(kv.set(part.key, forget(part.events), expiry(day)))
-        }
+      const days = daysOf({ since: now - retention, until: now + 1 })
+      const forget = (events: AnalyticsEvent[]) => events.map(event => event.user === user ? { ...event, user: null } : event)
+      for (let index = 0; index < days.length; index += 16) {
+        await Promise.all(days.slice(index, index + 16).map(async (day) => {
+          const parts = await listParts("user", day, { left: Number.POSITIVE_INFINITY })
+          const matching = parts.filter(part => part.events.some(event => event.user === user))
+          for (let partIndex = 0; partIndex < matching.length; partIndex += 16) {
+            await Promise.all(matching.slice(partIndex, partIndex + 16).map(part => unwrap(kv.set(part.key, forget(part.events), expiry(day)))))
+          }
+        }))
       }
     },
   }

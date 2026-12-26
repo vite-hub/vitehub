@@ -1,4 +1,4 @@
-import { and, eq, isNull, or, sql } from "drizzle-orm"
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm"
 
 import { webPushSchema } from "./database-sqlite.ts"
 
@@ -17,6 +17,7 @@ export type StoredSubscription = WebPushSchema["webPushSubscriptions"]["$inferSe
 export type StoredKeys = Omit<WebPushSchema["webPushKeys"]["$inferSelect"], "id">
 
 const keyId = "vapid"
+const maxInParams = 90
 
 export function isMissingWebPushTable(error: unknown): boolean {
   for (let current = error, depth = 0; current instanceof Error && depth < 5; current = current.cause, depth++) {
@@ -75,6 +76,33 @@ export function createWebPushStore(connect: () => WebPushDatabase) {
     async unchanged(row: StoredSubscription): Promise<boolean> {
       const { db, subscriptions } = await open()
       return await db.$count(subscriptions, unchanged(subscriptions, row)) > 0
+    },
+    async unchangedBatch(rows: readonly StoredSubscription[]): Promise<Set<string>> {
+      const matched = new Set<string>()
+      if (!rows.length) return matched
+      const { db, subscriptions } = await open()
+      if (rows.length === 1) {
+        const row = rows[0]!
+        if (await db.$count(subscriptions, unchanged(subscriptions, row)) > 0) matched.add(row.endpoint)
+        return matched
+      }
+      for (let start = 0; start < rows.length; start += maxInParams) {
+        const chunk = rows.slice(start, start + maxInParams)
+        const expected = new Map(chunk.map(row => [row.endpoint, row]))
+        const found = await db.select({
+          endpoint: subscriptions.endpoint,
+          user: subscriptions.user,
+          session: subscriptions.session,
+          createdAt: subscriptions.createdAt,
+        }).from(subscriptions).where(inArray(subscriptions.endpoint, [...expected.keys()]))
+        for (const current of found) {
+          const row = expected.get(current.endpoint)
+          if (row && current.user === row.user && current.session === row.session && Number(current.createdAt) === Number(row.createdAt)) {
+            matched.add(current.endpoint)
+          }
+        }
+      }
+      return matched
     },
     async removeUnchanged(row: StoredSubscription): Promise<void> {
       const { db, subscriptions } = await open()
