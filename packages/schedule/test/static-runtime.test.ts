@@ -177,6 +177,36 @@ describe("Static Schedule runtime", () => {
     expect(handler).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: expect.stringMatching(/^srun_static_report_/) }))
   })
 
+  it("skips loading unmatched schedule modules when triggerCrons, cronOverrides, or timeZoneCrons rule them out", async () => {
+    const loaded: string[] = []
+    const executed: string[] = []
+    const registry: ScheduleDefinitionRegistry = {}
+    const triggerCrons: Record<string, string> = {}
+    for (let index = 0; index < 10; index++) {
+      const name = index === 0 ? "poller" : `daily-${index}`
+      const cron = index === 0 ? "*/5 * * * *" : `0 ${index} * * *`
+      triggerCrons[name] = cron
+      registry[name] = async () => {
+        loaded.push(name)
+        return { cron, run: async () => executed.push(name) }
+      }
+    }
+
+    await executeCloudflareStaticSchedules({ cron: "*/5 * * * *" }, { registry, triggerCrons })
+    expect(loaded).toEqual(["poller"])
+    expect(executed).toEqual(["poller"])
+
+    loaded.length = 0
+    executed.length = 0
+    await executeMatchingStaticSchedules({
+      cron: "*/5 * * * *",
+      cronOverrides: { poller: "*/5 * * * *", "daily-1": "0 1 * * *" },
+      registry: { poller: registry.poller!, "daily-1": registry["daily-1"]! },
+    })
+    expect(loaded).toEqual(["poller"])
+    expect(executed).toEqual(["poller"])
+  })
+
   it("skips malformed cron values without aborting other matching schedules", async () => {
     const calls: string[] = []
     await executeMatchingStaticSchedules({

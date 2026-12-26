@@ -44,7 +44,7 @@ import { readBabysitterFeedback } from "./feedback.ts";
 import { createBabysitterPassResultSchema } from "./result.ts";
 import { codeReviewContext, hostReview, recordCodeReview, repositoryReview } from "./code-review.ts";
 import { repairCapability, repairEnvironment } from "./repair.ts";
-import { changedEvidence } from "./repair-evidence.ts";
+import { carryWorkerResolutions, changedEvidence } from "./repair-evidence.ts";
 import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, type GitHubRequiredCheckPolicy } from "../github/index.ts";
 import { approvalReviewers } from "./approval.ts";
 import { babysitterActivity, statusProjectionText } from "./inbox/status-delivery.ts";
@@ -1318,11 +1318,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   async function parkOnPushedHead(claim: Claim, text: string, head: string, verifiedPushHeads: readonly string[], wait: BabysitterPassResult["wait"] | undefined, reviewDriven: boolean) {
     const current = await pullRequestInbox.get(claim.snapshot.repository, claim.snapshot.number);
     const progress = pushProgress(head, reviewDriven);
-    const observed = { ...claim.snapshot, ...reviewPushBudget === false ? {} : { reviewPushBudget: nextReviewPushBudget(current?.reviewPushBudget, reviewPushBudget, progress, claim.snapshot.pr?.head?.sha) }, threads: claim.snapshot.threads.map(thread => {
-      const latest = current?.threads.find(value => String(value.node_id ?? value.id) === String(thread.node_id ?? thread.id));
-      return latest?.resolutionSource === "worker" && latest.isResolved === true
-        ? { ...thread, isResolved: true, resolutionSource: latest.resolutionSource, resolutionObservedAt: latest.resolutionObservedAt } : thread;
-    }) };
+    const observed = {
+      ...claim.snapshot,
+      ...reviewPushBudget === false ? {} : { reviewPushBudget: nextReviewPushBudget(current?.reviewPushBudget, reviewPushBudget, progress, claim.snapshot.pr?.head?.sha) },
+      threads: carryWorkerResolutions(claim.snapshot.threads, current?.threads),
+    };
     let waiting = createCheckWait(observed, waitPolicy);
     if (wait?.kind === "external") {
       await pullRequestInbox.setMeta(`review-assessment:${observed.repository}#${observed.number}`, null);
@@ -1885,10 +1885,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       await pullRequestInbox.setMeta(nextKey, Date.now() + 2 * 60_000, signal);
       try {
         const prs = await readPulls(repository, { state: "open", limit: 10_000 }, signal);
-        for (const pr of prs) {
-          signal.throwIfAborted();
-          await pullRequestInbox.seed(repository, normalizePullRequest(pr), signal);
-        }
+        await pullRequestInbox.seedMany(repository, prs, signal);
         signal.throwIfAborted();
         await pullRequestInbox.setMeta(key, { at: new Date().toISOString() }, signal);
       } catch (error) {

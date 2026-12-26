@@ -467,3 +467,79 @@ describe("startVercelDaemons", () => {
     expect(readerSignal?.aborted).toBe(true)
   })
 })
+
+describe("idle query efficiency", () => {
+  it("avoids calling leases.get() on every standby tick and refreshes holder() on demand", async () => {
+    const getSpy = vi.spyOn(leases, "get")
+    const acquireSpy = vi.spyOn(leases, "acquire")
+    const daemon = defineDaemon({ run: ({ signal }) => untilAborted(signal) })
+
+    const first = host("a", daemon)
+    await vi.waitFor(() => expect(first.role()).toBe("holder"))
+
+    const second = host("b", daemon)
+    await vi.waitFor(() => expect(getSpy).toHaveBeenCalledTimes(1))
+    const acquiresAfterStart = acquireSpy.mock.calls.length
+
+    await sleep(timing.leaseIntervalMs * 5)
+    expect(acquireSpy.mock.calls.length).toBeGreaterThanOrEqual(acquiresAfterStart + 3)
+    expect(getSpy).toHaveBeenCalledTimes(1)
+    expect(second.holder()).toBe("a")
+
+    await vi.waitFor(() => expect(getSpy).toHaveBeenCalledTimes(2))
+    await sleep(timing.leaseIntervalMs * 3)
+    expect(getSpy).toHaveBeenCalledTimes(2)
+
+    const third = host("c", daemon)
+    await first.stop()
+    await vi.waitFor(() => expect([second.role(), third.role()]).toContain("holder"))
+    const standby = second.role() === "standby" ? second : third
+    const active = standby === second ? third : second
+    await vi.waitFor(() => expect(standby.holder()).toBe(active.owner))
+  })
+
+  it("uses heartbeat() and readMetadata() instead of store.read() on beats, startup, and listDaemons()", async () => {
+    let record: DaemonRecord | undefined
+    const read = vi.fn(async () => record)
+    const readMetadata = vi.fn(async () => {
+      if (!record) return undefined
+      const { state: _state, ...metadata } = record
+      return metadata
+    })
+    const write = vi.fn(async (_name: string, patch: Parameters<DaemonStore["write"]>[1]) => {
+      record = applyDaemonPatch(record, patch)
+    })
+    const writeHeld = vi.fn(async (_name: string, patch: Parameters<DaemonStore["write"]>[1]) => {
+      record = applyDaemonPatch(record, patch)
+      return true
+    })
+    const heartbeat = vi.fn(async (_name: string, heartbeatAt: number) => {
+      record = applyDaemonPatch(record, { heartbeatAt })
+      return { written: true, restartRequestedAt: record.restartRequestedAt }
+    })
+    store = { read, readMetadata, write, writeHeld, heartbeat }
+
+    const runs = vi.fn(async ({ signal, state }: { signal: AbortSignal, state: { set(value: unknown): Promise<void> } }) => {
+      await state.set({ blob: "x".repeat(64_000) })
+      await untilAborted(signal)
+    })
+    const first = host("a", defineDaemon({ run: runs }))
+    const standby = host("b", defineDaemon({ run: runs }))
+    await vi.waitFor(() => expect(runs).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(heartbeat.mock.calls.length).toBeGreaterThanOrEqual(3))
+
+    expect(read).not.toHaveBeenCalled()
+    expect(readMetadata).toHaveBeenCalledTimes(1)
+
+    installDaemonHost(first)
+    const listed = await listDaemons()
+    expect(listed).toEqual([expect.objectContaining({ name: "reader", status: "running" })])
+    expect(listed[0]).not.toHaveProperty("state")
+    expect(read).not.toHaveBeenCalled()
+    expect(readMetadata).toHaveBeenCalledTimes(2)
+
+    expect(await standby.restart()).toBe("requested")
+    await vi.waitFor(() => expect(runs).toHaveBeenCalledTimes(2))
+    expect(read).not.toHaveBeenCalled()
+  })
+})

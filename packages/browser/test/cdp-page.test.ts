@@ -8,7 +8,7 @@ import { attachCDPPage } from "../src/internal/cdp-page.ts"
 import type { CDPClient } from "../src/controllers/cdp.ts"
 import type { BrowserPage } from "../src/types.ts"
 
-type SendParams = { expression?: string, source?: string, type?: string, width?: number, height?: number }
+type SendParams = { expression?: string, source?: string, targetId?: string, type?: string, width?: number, height?: number }
 
 type PageHandler = (method: string, params?: SendParams) => unknown
 
@@ -176,19 +176,33 @@ describe("CDP page", () => {
     )
   })
 
-  it("attaches to the page target that the connection names", async () => {
+  it("attaches directly to the page target that the connection names without Target.getTargets", async () => {
     const fake = fakeClient()
-    fake.send.mockImplementation(async (method: string) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "other", type: "page" }, { targetId: "mine", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+    fake.send.mockImplementation(async (method: string, params?: SendParams) => {
+      if (method === "Target.attachToTarget") {
+        if (params?.targetId !== "mine") throw browserProviderError("cdp", "No target with given id found")
+        return { sessionId: "page-session" }
+      }
       if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
       return {}
     })
 
     await attachCDPPage({ ...fake.client, preferredTargetId: "mine" })
 
+    expect(fake.send).not.toHaveBeenCalledWith("Target.getTargets")
     expect(fake.send).toHaveBeenCalledWith("Target.attachToTarget", { flatten: true, targetId: "mine" })
-    await expect(attachCDPPage({ ...fake.client, preferredTargetId: "gone" })).rejects.toThrow("find the browser page target")
+    await expect(attachCDPPage({ ...fake.client, preferredTargetId: "gone" })).rejects.toMatchObject({
+      code: "BROWSER_PROVIDER_ERROR",
+    })
+  })
+
+  it("returns raw base64 screenshots directly through screenshotBase64", async () => {
+    const fake = fakeClient()
+    const payload = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    answerPageTarget(fake, async (method) => method === "Page.captureScreenshot" ? { data: payload } : {})
+
+    const { screenshotBase64 } = await attachCDPPage(fake.client)
+    await expect(screenshotBase64()).resolves.toBe(payload)
   })
 
   it("reads the page title and HTML", async () => {

@@ -3,16 +3,17 @@ import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { channelErrors } from "../error-diagnostics.ts"
-import { bodyText, decodeBase64Url, decodeBase64UrlBytes, flattenParts, messageBodyPart } from "./gmail-body.ts"
+import { bodyTextFromPart } from "./gmail-body.ts"
+import { inspectPayload, parseApiMessage, parseApiThread, parseHistoryList, readMessageHeaders } from "./gmail-parse.ts"
 import type { ChannelSyncPlan, ChannelSyncProvider } from "../sync/definition.ts"
-import type { GmailApiPart } from "./gmail-body.ts"
+import type { GmailApiMessage, GmailParseResult } from "./gmail-parse.ts"
+
+export { readGmailPush, verifyGoogleOidcToken } from "./gmail-oidc.ts"
+export type { GmailPushResult, GoogleOidcExpectation } from "./gmail-oidc.ts"
 
 const gmailApiBaseUrl = "https://gmail.googleapis.com/gmail/v1/users/me/"
 const googleTokenUrl = "https://oauth2.googleapis.com/token"
-const googleCertsUrl = "https://www.googleapis.com/oauth2/v3/certs"
-const googleIssuers = new Set(["https://accounts.google.com", "accounts.google.com"])
 const requestTimeoutMs = 30_000
-const clockSkewMs = 60_000
 const labelCacheMs = 5 * 60_000
 const messageFetchConcurrency = 5
 export const gmailDefaultBodyLimit = 10_000
@@ -93,30 +94,13 @@ export function gmailSettings(namespace: Record<string, unknown>, env: (name: st
   return settings
 }
 
-const partSchema: v.GenericSchema<GmailApiPart> = v.object({
-  body: v.optional(v.object({ attachmentId: v.optional(v.string()), data: v.optional(v.string()), size: v.optional(v.number()) })),
-  filename: v.optional(v.string()),
-  headers: v.optional(v.array(v.object({ name: v.string(), value: v.string() }))),
-  mimeType: v.optional(v.string()),
-  parts: v.optional(v.array(v.lazy(() => partSchema))),
-})
+const gmailMessageFields = "id,threadId,labelIds,snippet,internalDate,payload"
+const gmailThreadFields = "id,messages(id,threadId,labelIds,snippet,internalDate,payload)"
+const gmailHistoryFields = "history(messagesAdded(message(id,labelIds))),historyId,nextPageToken"
+const gmailHistoryMaxResults = 500
 
-const apiMessageSchema = v.object({
-  id: v.string(),
-  internalDate: v.optional(v.string()),
-  labelIds: v.optional(v.array(v.string())),
-  payload: v.optional(partSchema),
-  snippet: v.optional(v.string()),
-  threadId: v.string(),
-})
-
-const historyListSchema = v.object({
-  history: v.optional(v.array(v.object({
-    messagesAdded: v.optional(v.array(v.object({ message: v.object({ id: v.string(), labelIds: v.optional(v.array(v.string())) }) }))),
-  }))),
-  historyId: v.string(),
-  nextPageToken: v.optional(v.string()),
-})
+const attachmentDataSchema = v.object({ data: v.string() })
+const minimalMessageSchema = v.object({ labelIds: v.optional(v.array(v.string())) })
 
 const messageListSchema = v.object({
   messages: v.optional(v.array(v.object({ id: v.string() }))),
@@ -137,7 +121,6 @@ const labelSchema = v.object({
 const labelListSchema = v.object({ labels: v.optional(v.array(labelSchema)) })
 const profileSchema = v.object({ emailAddress: v.string(), historyId: v.string() })
 const watchSchema = v.object({ expiration: v.string(), historyId: v.string() })
-const threadSchema = v.object({ id: v.string(), messages: v.optional(v.array(apiMessageSchema)) })
 const tokenSchema = v.object({ access_token: v.string(), expires_in: v.optional(v.number()) })
 
 type GmailApiLabel = v.InferOutput<typeof labelSchema>
@@ -249,9 +232,8 @@ export function gmailErrorStatus(error: unknown): number | undefined {
   return isRecord(error) && typeof error.status === "number" ? error.status : undefined
 }
 
-function withTimeout(signal?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(requestTimeoutMs)
-  return signal ? AbortSignal.any([signal, timeout]) : timeout
+function withTimeout(): AbortSignal {
+  return AbortSignal.timeout(requestTimeoutMs)
 }
 
 async function responseJson(response: Response): Promise<unknown> {
@@ -374,13 +356,19 @@ const connectionErrorStatus: ReadonlyMap<string, number> = new Map([
 
 const connectionErrorSchema = v.object({ code: v.pipe(v.string(), v.startsWith("CONNECTIONS_")), message: v.string() })
 
+const clientLabelCacheKeys = new WeakMap<GmailClient, object>()
+
+function labelCacheKey(client: GmailClient): object {
+  return clientLabelCacheKeys.get(client) ?? client
+}
+
 /**
  * Gmail client that calls Gmail REST through a Connection, which holds the Google grant and checks the access of the
  * Agent. A Connection error becomes `CHANNEL_GMAIL_CONNECTION_FAILED` with the HTTP status it stands for, and a Gmail error
  * answer becomes `CHANNEL_GMAIL_REQUEST_FAILED`, as with the OAuth client.
  */
-export function createGmailConnectionClient(connection: GmailConnectionFetch, name: string): GmailClient {
-  return async (request) => {
+export function createGmailConnectionClient(connection: GmailConnectionFetch, name: string, options?: { labelCacheKey?: object }): GmailClient {
+  const client: GmailClient = async (request) => {
     const label = `Gmail ${request.method} ${request.path.split("?")[0]}`
     let response: Response
     try {
@@ -400,6 +388,8 @@ export function createGmailConnectionClient(connection: GmailConnectionFetch, na
     if (!response.ok) throw gmailRequestError(label, response.status, googleErrorMessage(body))
     return body
   }
+  if (options?.labelCacheKey) clientLabelCacheKeys.set(client, options.labelCacheKey)
+  return client
 }
 
 async function gmailRequest<TSchema extends v.GenericSchema>(client: GmailClient, schema: TSchema, request: GmailRequest): Promise<v.InferOutput<TSchema>> {
@@ -411,28 +401,13 @@ async function gmailRequest<TSchema extends v.GenericSchema>(client: GmailClient
   return parsed.output
 }
 
-const omittedHeaders = new Set([
-  "arc-authentication-results",
-  "arc-message-signature",
-  "arc-seal",
-  "authentication-results",
-  "dkim-signature",
-  "received",
-  "received-spf",
-  "x-gm-message-state",
-  "x-google-dkim-signature",
-  "x-google-smtp-source",
-  "x-received",
-])
-
-function headerMap(parts: GmailApiPart[]): Record<string, string> {
-  const headers: Record<string, string> = {}
-  for (const { name, value } of parts[0]?.headers || []) {
-    const key = name.toLowerCase()
-    if (omittedHeaders.has(key) || Object.hasOwn(headers, key)) continue
-    headers[key] = value
+async function gmailParsedRequest<T>(client: GmailClient, parse: (value: unknown) => GmailParseResult<T>, request: GmailRequest): Promise<T> {
+  const body = await client(request)
+  const parsed = parse(body)
+  if (!parsed.ok) {
+    throw channelErrors.CHANNEL_GMAIL_RESPONSE_INVALID({ issues: parsed.issue, request: `${request.method} ${request.path}` })
   }
-  return headers
+  return parsed.value
 }
 
 /** Splits an address list header at commas outside quotes, comments, and angle brackets. */
@@ -486,37 +461,43 @@ function messageDate(internalDate: string | undefined, header: string | undefine
   return sent && !Number.isNaN(sent.getTime()) ? sent.toISOString() : ""
 }
 
-async function toGmailMessage(client: GmailClient, message: v.InferOutput<typeof apiMessageSchema>, bodyLimit: number): Promise<GmailMessage> {
-  const parts = flattenParts(message.payload)
-  const bodyParts = flattenParts(message.payload, true)
-  const part = messageBodyPart(bodyParts)
-  if (!part?.body?.data && part?.body?.attachmentId) {
-    const attachment = await gmailRequest(client, v.object({ data: v.string() }), { method: "GET", path: `messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(part.body.attachmentId)}` })
-    part.body.data = attachment.data
+async function toGmailMessage(client: GmailClient, message: GmailApiMessage, bodyLimit: number): Promise<GmailMessage> {
+  const { attachments, bodyPart } = inspectPayload(message.payload)
+  let bodyData = bodyPart?.body?.data
+  if (!bodyData && bodyPart?.body?.attachmentId) {
+    const attachment = await gmailRequest(client, attachmentDataSchema, { method: "GET", path: `messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(bodyPart.body.attachmentId)}` })
+    bodyData = attachment.data
   }
-  const rawHeaders = headerMap(parts)
-  const headers = Object.fromEntries(Object.entries(rawHeaders).map(([name, value]) => [name, value.slice(0, 1_000)]))
+  const { cc, date, from, headers, subject, to } = readMessageHeaders(message.payload)
   return {
-    attachments: parts.flatMap(part => part.filename
-      ? [{ attachmentId: part.body?.attachmentId, filename: part.filename, mimeType: part.mimeType || "application/octet-stream", size: part.body?.size ?? 0 }]
-      : []),
-    body: bodyText(bodyParts, bodyLimit),
-    cc: splitAddresses(rawHeaders.cc),
-    date: messageDate(message.internalDate, headers.date),
-    from: rawHeaders.from ?? "",
+    attachments,
+    body: bodyTextFromPart(bodyPart, bodyData, bodyLimit),
+    cc: splitAddresses(cc),
+    date: messageDate(message.internalDate, date),
+    from,
     headers,
     id: message.id,
-    labelIds: message.labelIds || [],
+    labelIds: message.labelIds ? message.labelIds.slice() : [],
     snippet: message.snippet ?? "",
-    subject: rawHeaders.subject ?? "",
+    subject,
     threadId: message.threadId,
-    to: splitAddresses(rawHeaders.to),
+    to: splitAddresses(to),
   }
 }
 
 async function optionalGmailRequest<TSchema extends v.GenericSchema>(client: GmailClient, schema: TSchema, request: GmailRequest): Promise<v.InferOutput<TSchema> | undefined> {
   try {
     return await gmailRequest(client, schema, request)
+  }
+  catch (error) {
+    if (gmailErrorStatus(error) === 404) return undefined
+    throw error
+  }
+}
+
+async function optionalGmailParsedRequest<T>(client: GmailClient, parse: (value: unknown) => GmailParseResult<T>, request: GmailRequest): Promise<T | undefined> {
+  try {
+    return await gmailParsedRequest(client, parse, request)
   }
   catch (error) {
     if (gmailErrorStatus(error) === 404) return undefined
@@ -534,13 +515,19 @@ async function mapInBatches<T, R>(items: readonly T[], run: (item: T) => Promise
 
 /** Reads one message. Returns `undefined` when Gmail no longer has it. */
 export async function getGmailMessage(client: GmailClient, id: string, bodyLimit: number): Promise<GmailMessage | undefined> {
-  const message = await optionalGmailRequest(client, apiMessageSchema, { method: "GET", path: `messages/${encodeURIComponent(id)}`, query: { format: "full" } })
+  const message = await optionalGmailParsedRequest(client, parseApiMessage, {
+    method: "GET",
+    path: `messages/${encodeURIComponent(id)}`,
+    query: { fields: gmailMessageFields, format: "full" },
+  })
   return message ? await toGmailMessage(client, message, bodyLimit) : undefined
 }
 
 export async function getGmailInboxMessage(client: GmailClient, id: string, bodyLimit: number): Promise<GmailMessage | undefined> {
-  const metadata = await optionalGmailRequest(client, v.object({ labelIds: v.optional(v.array(v.string())) }), {
-    method: "GET", path: `messages/${encodeURIComponent(id)}`, query: { format: "minimal" },
+  const metadata = await optionalGmailRequest(client, minimalMessageSchema, {
+    method: "GET",
+    path: `messages/${encodeURIComponent(id)}`,
+    query: { fields: "labelIds", format: "minimal" },
   })
   return metadata?.labelIds?.includes("INBOX") ? await getGmailMessage(client, id, bodyLimit) : undefined
 }
@@ -550,18 +537,53 @@ export async function getGmailMessages(client: GmailClient, ids: readonly string
 }
 
 export async function getGmailThread(client: GmailClient, threadId: string, bodyLimit: number): Promise<GmailMessage[]> {
-  const thread = await gmailRequest(client, threadSchema, { method: "GET", path: `threads/${encodeURIComponent(threadId)}`, query: { format: "full" } })
+  const thread = await gmailParsedRequest(client, parseApiThread, {
+    method: "GET",
+    path: `threads/${encodeURIComponent(threadId)}`,
+    query: { fields: gmailThreadFields, format: "full" },
+  })
   return await mapInBatches(thread.messages || [], message => toGmailMessage(client, message, bodyLimit))
 }
 
-const labelCaches = new WeakMap<GmailClient, { fetchedAt: number, labels: GmailApiLabel[] }>()
+const labelCaches = new WeakMap<object, { fetchedAt: number, labels: GmailApiLabel[] }>()
+const labelFetches = new WeakMap<object, Promise<GmailApiLabel[]>>()
+const gmailSystemLabelIds = new Set([
+  "INBOX",
+  "UNREAD",
+  "STARRED",
+  "TRASH",
+  "SPAM",
+  "SENT",
+  "DRAFT",
+  "IMPORTANT",
+  "CHAT",
+  "CATEGORY_PERSONAL",
+  "CATEGORY_SOCIAL",
+  "CATEGORY_PROMOTIONS",
+  "CATEGORY_UPDATES",
+  "CATEGORY_FORUMS",
+])
 
 async function listLabels(client: GmailClient, refresh = false): Promise<GmailApiLabel[]> {
-  const cached = labelCaches.get(client)
+  const cacheKey = labelCacheKey(client)
+  const cached = labelCaches.get(cacheKey)
   if (cached && !refresh && Date.now() - cached.fetchedAt < labelCacheMs) return cached.labels
-  const labels = (await gmailRequest(client, labelListSchema, { method: "GET", path: "labels" })).labels || []
-  labelCaches.set(client, { fetchedAt: Date.now(), labels })
-  return labels
+  if (!refresh) {
+    const pending = labelFetches.get(cacheKey)
+    if (pending) return await pending
+  }
+  const fetchPromise = (async () => {
+    const labels = (await gmailRequest(client, labelListSchema, { method: "GET", path: "labels" })).labels || []
+    labelCaches.set(cacheKey, { fetchedAt: Date.now(), labels })
+    return labels
+  })()
+  labelFetches.set(cacheKey, fetchPromise)
+  try {
+    return await fetchPromise
+  }
+  finally {
+    if (labelFetches.get(cacheKey) === fetchPromise) labelFetches.delete(cacheKey)
+  }
 }
 
 function labelBody(name: string, settings: GmailLabelSettings | undefined) {
@@ -576,7 +598,9 @@ function labelBody(name: string, settings: GmailLabelSettings | undefined) {
 async function createLabel(client: GmailClient, name: string, settings: GmailLabelSettings | undefined): Promise<GmailApiLabel> {
   try {
     const label = await gmailRequest(client, labelSchema, { body: labelBody(name, settings), method: "POST", path: "labels" })
-    labelCaches.delete(client)
+    const cacheKey = labelCacheKey(client)
+    labelCaches.delete(cacheKey)
+    labelFetches.delete(cacheKey)
     return label
   }
   catch (error) {
@@ -587,12 +611,17 @@ async function createLabel(client: GmailClient, name: string, settings: GmailLab
   }
 }
 
-async function gmailLabelIds(client: GmailClient, names: readonly string[], declared: Record<string, GmailLabelSettings>): Promise<string[]> {
+async function gmailLabelIds(client: GmailClient, names: readonly string[], declared: Record<string, GmailLabelSettings>, skipMissing = false): Promise<string[]> {
   const ids: string[] = []
   for (const name of names) {
+    if (gmailSystemLabelIds.has(name)) {
+      ids.push(name)
+      continue
+    }
     const find = (labels: GmailApiLabel[]) => labels.find(label => label.name === name) ?? labels.find(label => label.id === name)
     let label = find(await listLabels(client))
     label ??= find(await listLabels(client, true))
+    if (!label && skipMissing) continue
     if (!label && Object.hasOwn(declared, name)) label = await createLabel(client, name, declared[name])
     if (!label) {
       throw channelErrors.CHANNEL_GMAIL_LABEL_MISSING({ name })
@@ -603,6 +632,8 @@ async function gmailLabelIds(client: GmailClient, names: readonly string[], decl
 }
 
 export interface GmailModifyInput {
+  /** Skip changes already reflected in this message snapshot. */
+  currentLabelIds?: readonly string[]
   addLabels?: readonly string[]
   removeLabels?: readonly string[]
 }
@@ -610,10 +641,13 @@ export interface GmailModifyInput {
 const gmailModifyLabelLimit = 100
 
 export async function modifyGmailMessage(client: GmailClient, id: string, input: GmailModifyInput, declared: Record<string, GmailLabelSettings>): Promise<void> {
-  const [addLabelIds, removeLabelIds] = await Promise.all([
+  const [add, remove] = await Promise.all([
     gmailLabelIds(client, input.addLabels || [], declared),
-    gmailLabelIds(client, input.removeLabels || [], declared),
+    gmailLabelIds(client, input.removeLabels || [], declared, input.currentLabelIds !== undefined),
   ])
+  const current = input.currentLabelIds && new Set(input.currentLabelIds)
+  const addLabelIds = current ? add.filter(id => !current.has(id)) : add
+  const removeLabelIds = current ? remove.filter(id => current.has(id)) : remove
   for (let start = 0; start < Math.max(addLabelIds.length, removeLabelIds.length); start += gmailModifyLabelLimit) {
     const body = { addLabelIds: addLabelIds.slice(start, start + gmailModifyLabelLimit), removeLabelIds: removeLabelIds.slice(start, start + gmailModifyLabelLimit) }
     await client({ body, method: "POST", path: `messages/${encodeURIComponent(id)}/modify` })
@@ -622,137 +656,6 @@ export async function modifyGmailMessage(client: GmailClient, id: string, input:
 
 export async function trashGmailMessage(client: GmailClient, id: string): Promise<void> {
   await client({ method: "POST", path: `messages/${encodeURIComponent(id)}/trash` })
-}
-
-const jwkSchema = v.object({ e: v.string(), kid: v.string(), kty: v.literal("RSA"), n: v.string() })
-const jwksSchema = v.object({ keys: v.array(v.looseObject({ kid: v.optional(v.string()), kty: v.optional(v.string()) })) })
-const jwtHeaderSchema = v.object({ alg: v.string(), kid: v.optional(v.string()) })
-const oidcClaimsSchema = v.object({
-  aud: v.union([v.string(), v.array(v.string())]),
-  email: v.optional(v.string()),
-  email_verified: v.optional(v.boolean()),
-  exp: v.number(),
-  iat: v.optional(v.number()),
-  iss: v.string(),
-})
-
-type GoogleJwk = v.InferOutput<typeof jwkSchema>
-
-const googleKeyCaches = new WeakMap<typeof fetch, { expiresAt: number, fetchedAt: number, keys: GoogleJwk[] }>()
-
-async function googleKeys(fetchImpl: typeof fetch, refresh: boolean): Promise<GoogleJwk[]> {
-  const cached = googleKeyCaches.get(fetchImpl)
-  if (cached && (refresh ? Date.now() - cached.fetchedAt < 60_000 : cached.expiresAt > Date.now())) return cached.keys
-  const response = await fetchImpl(googleCertsUrl, { signal: withTimeout() })
-  const body = await responseJson(response)
-  const parsed = v.safeParse(jwksSchema, body)
-  if (!response.ok || !parsed.success) throw Object.assign(channelErrors.CHANNEL_GMAIL_CERTIFICATES_FAILED({ status: response.status }), { status: response.status })
-  const keys = parsed.output.keys.flatMap((key) => {
-    const jwk = v.safeParse(jwkSchema, key)
-    return jwk.success ? [jwk.output] : []
-  })
-  const maxAge = Number(/max-age=(\d+)/.exec(response.headers.get("cache-control") || "")?.[1] || 3600)
-  googleKeyCaches.set(fetchImpl, { expiresAt: Date.now() + maxAge * 1000, fetchedAt: Date.now(), keys })
-  return keys
-}
-
-function jsonSegment(segment: string): unknown {
-  try {
-    return JSON.parse(decodeBase64Url(segment))
-  }
-  catch {
-    return undefined
-  }
-}
-
-export interface GoogleOidcExpectation {
-  audience: string
-  fetch: typeof fetch
-  serviceAccount: string
-}
-
-/**
- * Verifies the Google-signed OIDC token that Pub/Sub sends with a push request:
- * RS256 signature, issuer, audience, expiry, and the verified service account email.
- * Returns the reason when the token is not accepted.
- */
-export async function verifyGoogleOidcToken(token: string, expected: GoogleOidcExpectation): Promise<string | undefined> {
-  const [headerSegment, claimsSegment, signatureSegment, extra] = token.split(".")
-  if (!headerSegment || !claimsSegment || !signatureSegment || extra !== undefined) return "malformed token"
-  const header = v.safeParse(jwtHeaderSchema, jsonSegment(headerSegment))
-  const claims = v.safeParse(oidcClaimsSchema, jsonSegment(claimsSegment))
-  if (!header.success || !claims.success) return "malformed token"
-  if (header.output.alg !== "RS256" || !header.output.kid) return "unsupported token algorithm"
-  const kid = header.output.kid
-  let key = (await googleKeys(expected.fetch, false)).find(candidate => candidate.kid === kid)
-  key ??= (await googleKeys(expected.fetch, true)).find(candidate => candidate.kid === kid)
-  if (!key) return "unknown signing key"
-  let signature: Uint8Array<ArrayBuffer>
-  try {
-    signature = decodeBase64UrlBytes(signatureSegment)
-  }
-  catch {
-    return "malformed token"
-  }
-  const cryptoKey = await crypto.subtle.importKey(
-    "jwk",
-    { alg: "RS256", e: key.e, ext: true, kty: "RSA", n: key.n },
-    { hash: "SHA-256", name: "RSASSA-PKCS1-v1_5" },
-    false,
-    ["verify"],
-  )
-  const signed = new TextEncoder().encode(`${headerSegment}.${claimsSegment}`)
-  if (!await crypto.subtle.verify("RSASSA-PKCS1-v1_5", cryptoKey, signature, signed)) return "invalid signature"
-  const { aud, email, email_verified: emailVerified, exp, iat, iss } = claims.output
-  const now = Date.now()
-  if (!googleIssuers.has(iss)) return "unexpected issuer"
-  if (!(Array.isArray(aud) ? aud.includes(expected.audience) : aud === expected.audience)) return "unexpected audience"
-  if (exp * 1000 <= now - clockSkewMs) return "expired token"
-  if (iat !== undefined && iat * 1000 > now + clockSkewMs) return "token issued in the future"
-  if (email !== expected.serviceAccount || emailVerified !== true) return "unexpected service account"
-}
-
-const pushInputSchema = v.object({
-  payload: v.optional(v.unknown()),
-  request: v.object({ headers: v.record(v.string(), v.string()) }),
-})
-const pushBodySchema = v.object({
-  message: v.object({ data: v.string() }),
-  subscription: v.string(),
-})
-const notificationSchema = v.object({
-  emailAddress: v.string(),
-  historyId: v.pipe(v.union([v.string(), v.number()]), v.transform(String), v.regex(/^\d+$/)),
-})
-
-export type GmailPushResult =
-  | { emailAddress: string, historyId: string, ok: true }
-  | { ok: false, reason: string, status: 400 | 401 | 503 }
-
-/** Authenticates a Pub/Sub push request and reads the Gmail notification from it. */
-export async function readGmailPush(input: unknown, settings: GmailSettings, fetchImpl: typeof fetch): Promise<GmailPushResult> {
-  const { pubsubAudience: audience, pubsubServiceAccount: serviceAccount, pubsubSubscription: subscription } = settings
-  if (!audience || !serviceAccount || !subscription) {
-    return { ok: false, reason: `Gmail push needs ${gmailEnvNames.pubsubAudience}, ${gmailEnvNames.pubsubServiceAccount}, and ${gmailEnvNames.pubsubSubscription}.`, status: 503 }
-  }
-  const parsed = v.safeParse(pushInputSchema, input)
-  if (!parsed.success) return { ok: false, reason: "Invalid Pub/Sub push request.", status: 400 }
-  const token = /^Bearer (\S+)$/i.exec(parsed.output.request.headers.authorization || "")?.[1]
-  if (!token) return { ok: false, reason: "Missing Pub/Sub OIDC token.", status: 401 }
-  const rejected = await verifyGoogleOidcToken(token, { audience, fetch: fetchImpl, serviceAccount })
-  if (rejected) return { ok: false, reason: `Invalid Pub/Sub OIDC token: ${rejected}.`, status: 401 }
-  const body = v.safeParse(pushBodySchema, parsed.output.payload)
-  if (!body.success || body.output.subscription !== subscription) return { ok: false, reason: "Unexpected Pub/Sub subscription.", status: 400 }
-  let notification: unknown
-  try {
-    notification = JSON.parse(decodeBase64Url(body.output.message.data))
-  }
-  catch {
-    return { ok: false, reason: "Invalid Gmail notification.", status: 400 }
-  }
-  const parsedNotification = v.safeParse(notificationSchema, notification)
-  if (!parsedNotification.success) return { ok: false, reason: "Invalid Gmail notification.", status: 400 }
-  return { emailAddress: parsedNotification.output.emailAddress, historyId: parsedNotification.output.historyId, ok: true }
 }
 
 export async function listGmailMessageIds(
@@ -769,15 +672,35 @@ export async function listGmailMessageIds(
 
 /** One page of `messageAdded` history since `startHistoryId`. `inboxIds` are the added messages whose history entry already lists `INBOX`. */
 export async function listGmailHistory(client: GmailClient, options: { pageToken?: string, startHistoryId?: string }): Promise<{ historyId: string, ids: string[], inboxIds: string[], nextPageToken?: string }> {
-  const page = await gmailRequest(client, historyListSchema, {
-    method: "GET", path: "history",
-    query: { historyTypes: ["messageAdded"], pageToken: options.pageToken, startHistoryId: options.startHistoryId },
+  const page = await gmailParsedRequest(client, parseHistoryList, {
+    method: "GET",
+    path: "history",
+    query: {
+      fields: gmailHistoryFields,
+      historyTypes: ["messageAdded"],
+      maxResults: gmailHistoryMaxResults,
+      pageToken: options.pageToken,
+      startHistoryId: options.startHistoryId,
+    },
   })
-  const added = (page.history || []).flatMap(entry => entry.messagesAdded || []).map(({ message }) => message)
+  const ids: string[] = []
+  const inboxIds: string[] = []
+  const history = page.history
+  if (history) {
+    for (let index = 0; index < history.length; index++) {
+      const added = history[index]!.messagesAdded
+      if (!added) continue
+      for (let addedIndex = 0; addedIndex < added.length; addedIndex++) {
+        const { message } = added[addedIndex]!
+        ids.push(message.id)
+        if (message.labelIds?.includes("INBOX")) inboxIds.push(message.id)
+      }
+    }
+  }
   return {
     historyId: page.historyId,
-    ids: added.map(message => message.id),
-    inboxIds: added.filter(message => message.labelIds?.includes("INBOX")).map(message => message.id),
+    ids,
+    inboxIds,
     ...(page.nextPageToken ? { nextPageToken: page.nextPageToken } : {}),
   }
 }
@@ -823,16 +746,27 @@ function unmanagedVisibleLabels(labels: readonly GmailApiLabel[], declared: Reco
 
 async function planLabels(client: GmailClient, declared: Record<string, GmailLabelSettings>, hideUnmanaged: boolean) {
   const labels = await listLabels(client, true)
+  const labelsByName = new Map(labels.map(label => [label.name, label]))
+  const entries = Object.entries(declared)
+  const coloredEntries: { id: string, name: string }[] = []
+  for (const [name, settings] of entries) {
+    const label = labelsByName.get(name)
+    if (label && settings.color) coloredEntries.push({ id: label.id, name })
+  }
+  const fetchedColored = await mapInBatches(coloredEntries, async ({ id, name }) => [
+    name,
+    await gmailRequest(client, labelSchema, { method: "GET", path: `labels/${encodeURIComponent(id)}` }),
+  ] as const)
+  const detailedByName = new Map(fetchedColored)
   const create: string[] = []
   const update: { id: string, name: string }[] = []
   const current: Record<string, unknown> = Object.create(null)
-  for (const [name, settings] of Object.entries(declared)) {
-    let label = labels.find(candidate => candidate.name === name)
+  for (const [name, settings] of entries) {
+    const label = detailedByName.get(name) ?? labelsByName.get(name)
     if (!label) {
       create.push(name)
       continue
     }
-    if (settings.color) label = await gmailRequest(client, labelSchema, { method: "GET", path: `labels/${encodeURIComponent(label.id)}` })
     current[name] = {
       ...(label.color ? { color: label.color } : {}),
       id: label.id,
@@ -861,11 +795,14 @@ export interface GmailSyncProviderOptions {
  */
 export function createGmailChannelSyncProvider(options: GmailSyncProviderOptions): ChannelSyncProvider {
   const hideUnmanaged = options.hideUnmanagedLabels === true
+  const plannedLabels = new WeakMap<ChannelSyncPlan, { create: string[], hide: { id: string, name: string }[], update: { id: string, name: string }[] }>()
   return {
     resourceKey: options.resourceKey,
-    async apply(_plan, fetchImpl) {
+    async apply(plan, fetchImpl) {
       const client = options.client(fetchImpl)
-      const { create, hide, update } = await planLabels(client, options.labels, hideUnmanaged)
+      const cached = plannedLabels.get(plan)
+      if (cached) plannedLabels.delete(plan)
+      const { create, hide, update } = cached ?? await planLabels(client, options.labels, hideUnmanaged)
       const settings = new Map(Object.entries(options.labels))
       for (const name of create) await createLabel(client, name, settings.get(name))
       for (const { id, name } of update) {
@@ -874,7 +811,9 @@ export function createGmailChannelSyncProvider(options: GmailSyncProviderOptions
       for (const { id } of hide) {
         await client({ body: { labelListVisibility: "labelHide" }, method: "PATCH", path: `labels/${encodeURIComponent(id)}` })
       }
-      labelCaches.delete(client)
+      const cacheKey = labelCacheKey(client)
+      labelCaches.delete(cacheKey)
+      labelFetches.delete(cacheKey)
       const watch = options.topic ? await startGmailWatch(client, options.topic) : undefined
       return {
         labels: { created: create, updated: update.map(label => label.name), ...(hideUnmanaged ? { hidden: hide.map(label => label.name) } : {}) },
@@ -890,7 +829,7 @@ export function createGmailChannelSyncProvider(options: GmailSyncProviderOptions
         ...hide.map(label => `Hide unmanaged label "${label.name}" from the label list`),
         ...(options.topic ? [`Start or renew the Gmail watch on ${options.topic}`] : []),
       ]
-      return {
+      const plan: ChannelSyncPlan = {
         action: changes.length ? "update" : "none",
         changes,
         current: { labels: current },
@@ -901,6 +840,8 @@ export function createGmailChannelSyncProvider(options: GmailSyncProviderOptions
         },
         ...(options.topic ? { unverifiable: ["watch"] } : {}),
       }
+      plannedLabels.set(plan, { create, hide, update })
+      return plan
     },
   }
 }
