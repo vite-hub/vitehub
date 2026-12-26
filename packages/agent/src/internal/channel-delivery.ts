@@ -23,6 +23,7 @@ const readDeliveriesConcurrency = 10
 const indexKey = "deliveries:index"
 const indexTrimLeaseKey = "deliveries:index:trim"
 const activeDeliveries = new Map<string, AgentChannelDeliveryTracker>()
+const localDeliveryQueues = new WeakMap<StateAdapter, Map<string, Promise<void>>>()
 let workflowResolver: AgentChannelDeliveryWorkflowResolver | undefined
 let workflowOwnershipResolver: AgentChannelDeliveryWorkflowOwnershipResolver | undefined
 
@@ -356,6 +357,27 @@ function reduceDeliveryStatus(
   )
 }
 
+async function withLocalDeliveryQueue<T>(state: StateAdapter, key: string, run: () => Promise<T>): Promise<T> {
+  let queues = localDeliveryQueues.get(state)
+  if (!queues) {
+    queues = new Map()
+    localDeliveryQueues.set(state, queues)
+  }
+  const previous = queues.get(key)
+  let release!: () => void
+  const current = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  queues.set(key, current)
+  try {
+    if (previous) await previous
+    return await run()
+  } finally {
+    if (queues.get(key) === current) queues.delete(key)
+    release()
+  }
+}
+
 async function acquireDeliveryLock(state: StateAdapter, deliveryId: string) {
   const lockKey = deliveryLockKey(deliveryId)
   for (let attempt = 0; attempt < 500; attempt++) {
@@ -382,97 +404,100 @@ async function appendEvent(
     id: token(),
   }
   try {
-    const lock = await acquireDeliveryLock(state, delivery.id)
-    let trimmed: DeliveryTrimBatch | undefined
-    let ownershipLost = false
-    let heldSince = Date.now()
-    const renewal = setInterval(() => {
-      const asked = Date.now()
-      void state
-        .extendLock(lock, 30_000)
-        .then((extended) => {
-          if (extended) heldSince = asked
-          else ownershipLost = true
-        })
-        .catch(() => {
-          ownershipLost = true
-        })
-    }, journalLockRenewMs)
-    const renewWhenDue = async () => {
-      if (!ownershipLost && Date.now() - heldSince < journalLockRenewMs) return
-      const asked = Date.now()
-      if (ownershipLost || !(await state.extendLock(lock, 30_000))) {
-        ownershipLost = true
-        throw agentDiagnostics.AGENT_R0520({ message: "Lost ownership of the Agent Channel delivery journal lock." })
-      }
-      heldSince = asked
-    }
-    try {
-      await renewWhenDue()
-      if (isNew && event.type === "received") {
-        await Promise.all([
-          state.appendToList(deliveryEventsKey(delivery.id), event, {
-            maxLength: maximumEvents,
-            ttlMs: retentionMs,
-          }),
-          state.setIfNotExists(deliveryRecordKey(delivery.id), delivery, retentionMs),
-        ])
-        await renewWhenDue()
-        trimmed = (await touchDeliveryIndex(state, delivery.id, renewWhenDue, false)).trim
-      } else {
-        const [fetched, events] = await Promise.all([
-          state.get<StoredAgentChannelDelivery>(deliveryRecordKey(delivery.id)),
-          state.getList<AgentChannelDeliveryEvent>(deliveryEventsKey(delivery.id)),
-        ])
-        const current = fetched || delivery
-        const journal = current.journalStatus ? { retrySignaled: current.journalRetrySignaled || false, status: current.journalStatus } : undefined
-        const reduced = reduceDeliveryStatus(events, journal)
-        const persistedTerminal =
-          terminal && !reduced.retrySignaled && reduced.status === input.type ? events.findLast((entry) => entry.type === input.type) : undefined
-        if (persistedTerminal) event = persistedTerminal
-        const trimmedCount = persistedTerminal ? 0 : Math.max(0, events.length + 1 - maximumEvents)
-        const base = reduceDeliveryStatus(events.slice(0, trimmedCount), journal)
-        const stored: StoredAgentChannelDelivery = {
-          ...current,
-          journalRetrySignaled: base.retrySignaled,
-          journalStatus: base.status,
-        }
-        await renewWhenDue()
-        if (!persistedTerminal) {
-          await state.appendToList(deliveryEventsKey(delivery.id), event, {
-            maxLength: maximumEvents,
-            ttlMs: retentionMs,
+    const trimmed = await withLocalDeliveryQueue(state, delivery.id, async () => {
+      const lock = await acquireDeliveryLock(state, delivery.id)
+      let batch: DeliveryTrimBatch | undefined
+      let ownershipLost = false
+      let heldSince = Date.now()
+      const renewal = setInterval(() => {
+        const asked = Date.now()
+        void state
+          .extendLock(lock, 30_000)
+          .then((extended) => {
+            if (extended) heldSince = asked
+            else ownershipLost = true
           })
+          .catch(() => {
+            ownershipLost = true
+          })
+      }, journalLockRenewMs)
+      const renewWhenDue = async () => {
+        if (!ownershipLost && Date.now() - heldSince < journalLockRenewMs) return
+        const asked = Date.now()
+        if (ownershipLost || !(await state.extendLock(lock, 30_000))) {
+          ownershipLost = true
+          throw agentDiagnostics.AGENT_R0520({ message: "Lost ownership of the Agent Channel delivery journal lock." })
         }
-        if (event.type === "received" || event.type === "duplicate") {
-          await renewWhenDue()
-          const touched = await touchDeliveryIndex(state, delivery.id, renewWhenDue, event.type === "duplicate")
-          trimmed = touched.trim
-          if (touched.activeTrimToken) stored.journalReadmittedTrimToken = touched.activeTrimToken
-        }
-        await renewWhenDue()
-        await Promise.all([
-          state.set(sourceKey(stored), stored, retentionMs),
-          state.set(deliveryRecordKey(stored.id), stored, retentionMs),
-        ])
+        heldSince = asked
       }
-    } finally {
-      clearInterval(renewal)
       try {
-        await state.releaseLock(lock)
-      } catch (error) {
-        console.error(
-          JSON.stringify({
-            scope: "vitehub.channel.delivery",
-            event: "journal.lock-release.failed",
-            deliveryId: delivery.id,
-            provider: delivery.provider,
-            sourceId: delivery.sourceId,
-            error: (error instanceof Error ? error.message : String(error)).slice(0, 2_000),
-          }),
-        )
+        await renewWhenDue()
+        if (isNew && event.type === "received") {
+          await Promise.all([
+            state.appendToList(deliveryEventsKey(delivery.id), event, {
+              maxLength: maximumEvents,
+              ttlMs: retentionMs,
+            }),
+            state.setIfNotExists(deliveryRecordKey(delivery.id), delivery, retentionMs),
+          ])
+          await renewWhenDue()
+          batch = (await touchDeliveryIndex(state, delivery.id, renewWhenDue, false)).trim
+        } else {
+          const [fetched, events] = await Promise.all([
+            state.get<StoredAgentChannelDelivery>(deliveryRecordKey(delivery.id)),
+            state.getList<AgentChannelDeliveryEvent>(deliveryEventsKey(delivery.id)),
+          ])
+          const current = fetched || delivery
+          const journal = current.journalStatus ? { retrySignaled: current.journalRetrySignaled || false, status: current.journalStatus } : undefined
+          const reduced = reduceDeliveryStatus(events, journal)
+          const persistedTerminal =
+            terminal && !reduced.retrySignaled && reduced.status === input.type ? events.findLast((entry) => entry.type === input.type) : undefined
+          if (persistedTerminal) event = persistedTerminal
+          const trimmedCount = persistedTerminal ? 0 : Math.max(0, events.length + 1 - maximumEvents)
+          const base = reduceDeliveryStatus(events.slice(0, trimmedCount), journal)
+          const stored: StoredAgentChannelDelivery = {
+            ...current,
+            journalRetrySignaled: base.retrySignaled,
+            journalStatus: base.status,
+          }
+          await renewWhenDue()
+          if (!persistedTerminal) {
+            await state.appendToList(deliveryEventsKey(delivery.id), event, {
+              maxLength: maximumEvents,
+              ttlMs: retentionMs,
+            })
+          }
+          if (event.type === "received" || event.type === "duplicate") {
+            await renewWhenDue()
+            const touched = await touchDeliveryIndex(state, delivery.id, renewWhenDue, event.type === "duplicate")
+            batch = touched.trim
+            if (touched.activeTrimToken) stored.journalReadmittedTrimToken = touched.activeTrimToken
+          }
+          await renewWhenDue()
+          await Promise.all([
+            state.set(sourceKey(stored), stored, retentionMs),
+            state.set(deliveryRecordKey(stored.id), stored, retentionMs),
+          ])
+        }
+      } finally {
+        clearInterval(renewal)
+        try {
+          await state.releaseLock(lock)
+        } catch (error) {
+          console.error(
+            JSON.stringify({
+              scope: "vitehub.channel.delivery",
+              event: "journal.lock-release.failed",
+              deliveryId: delivery.id,
+              provider: delivery.provider,
+              sourceId: delivery.sourceId,
+              error: (error instanceof Error ? error.message : String(error)).slice(0, 2_000),
+            }),
+          )
+        }
       }
-    }
+      return batch
+    })
     if (trimmed) {
       if (waitUntil) {
         waitUntil(

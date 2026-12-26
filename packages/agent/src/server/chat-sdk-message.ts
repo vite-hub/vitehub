@@ -700,8 +700,6 @@ export async function handleChatSdkMessage(
     // SAFETY: Resolved chat trigger invocations provide normalized AgentRunInput payloads.
     const resolvedInvocationInput = invocation.input as AgentRunInput
     if (durableDelivery) {
-      const durableTyping = typing
-      typing = undefined
       const outcome = await runDurableChatDelivery({
         agent,
         batchDeliveryIds,
@@ -720,7 +718,11 @@ export async function handleChatSdkMessage(
         runContext,
         state,
         thread,
-        typing: durableTyping,
+        takeTyping: () => {
+          const handle = typing
+          typing = undefined
+          return handle
+        },
       })
       durableHandoff = outcome.durableHandoff
       return

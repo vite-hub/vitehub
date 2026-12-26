@@ -86,7 +86,7 @@ export interface RunDurableChatDeliveryParams {
   runContext: ViteAgentRouteRuntimeContext
   state: { keyPrefix: string; state: StateAdapter; workflowCustodySupported?: boolean; reconciliationWaitUntil?: AgentWaitUntil }
   thread: Thread
-  typing?: ChatTypingRefresh
+  takeTyping: () => ChatTypingRefresh | undefined
 }
 
 export async function runDurableChatDelivery(params: RunDurableChatDeliveryParams): Promise<{ durableHandoff: boolean }> {
@@ -302,7 +302,7 @@ export async function runDurableChatDelivery(params: RunDurableChatDeliveryParam
     if (steerHandoffLock) await state.state.releaseLock(steerHandoffLock).catch(() => undefined)
     throw error
   }
-  const durableTyping = params.typing || startChatTypingRefresh(thread, context)
+  const durableTyping = params.takeTyping() || startChatTypingRefresh(thread, context)
   const durableTypingTimeout = setTimeout(() => durableTyping.stop(), options?.timeout ?? 28_000)
   const steerStartLocks = [steerLock, steerHandoffLock].filter((lock): lock is Lock => lock != null)
   let steerStartOwnershipLost = false

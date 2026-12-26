@@ -245,11 +245,10 @@ function logChannelDeliveryAliasFailure(delivery: AgentChannelDeliveryTracker, a
 async function terminalChannelDeliveryResponse(
   delivery: AgentChannelDeliveryTracker,
   response: Response,
-  type?: "completed" | "failed" | "rejected",
 ): Promise<Response> {
   const body: unknown = response.status >= 500 ? await response.clone().json().catch(() => undefined) : undefined
   const error = isRuntimeRecord(body) && typeof body.message === "string" ? body.message : undefined
-  await recordChannelDeliveryEvidence(delivery, { ...(error ? { error } : {}), type: type ?? (error ? "failed" : "rejected") })
+  await recordChannelDeliveryEvidence(delivery, { ...(error ? { error } : {}), type: error ? "failed" : "rejected" })
   return response
 }
 

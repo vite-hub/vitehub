@@ -639,6 +639,26 @@ describe("Agent Channel delivery journal", () => {
     expect(getList.mock.calls.filter(([key]) => String(key).endsWith(":events"))).toHaveLength(5)
   })
 
+  it("serializes concurrent same-process delivery events without timer polling", async () => {
+    silenceConsole("info")
+    vi.useFakeTimers()
+    try {
+      const state = stateAdapter()
+      const delivery = await openGithubDelivery(state, "concurrent-events")
+
+      await Promise.all([
+        delivery.event({ type: "invocation.failed", error: "timeout" }),
+        delivery.event({ type: "outbound.failed", error: "timeout" }),
+        delivery.event({ type: "failed", error: "timeout" }),
+      ])
+
+      const [inspected] = await readAgentChannelDeliveries(state)
+      expect(inspected?.events.map((entry) => entry.type)).toEqual(["received", "invocation.failed", "outbound.failed", "failed"])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("trims the index after overlapping admissions", async () => {
     silenceConsole("info")
     const state = stateAdapter()
