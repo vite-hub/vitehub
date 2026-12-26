@@ -113,7 +113,7 @@
     untrack(() => preview.hoveredChanged());
   });
   $effect(() => {
-    void activePath;
+    void [editor, editorPane, activePath];
     untrack(() => preview.activeChanged());
   });
 </script>

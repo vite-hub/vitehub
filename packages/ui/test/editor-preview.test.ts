@@ -105,7 +105,8 @@ describe("EditorPreview", () => {
   });
 
   it("starts from the default props when nothing is bound", async () => {
-    await mounted({ defaultHoveredPath: "1", defaultViewport: "mobile" });
+    await mounted({ defaultHoveredPath: "1", defaultActivePath: "2", defaultViewport: "mobile" });
+    expect(wrapper.find('[data-slot="editor-preview-reveal"]').exists()).toBe(true);
     expect(preview("[data-source-hovered]").text()).toBe("First paragraph.");
     expect(preview("[data-slot=\"browser-frame\"]").html()).toContain("mobile");
   });
@@ -150,6 +151,16 @@ describe("EditorPreview", () => {
     target.element.remove();
     await vi.waitFor(() => expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(false));
     expect(emitted("update:hoveredPath")).toBeUndefined();
+  });
+
+  it("updates Edit when a hovered element changes paths", async () => {
+    await mounted();
+    const target = preview("blockquote");
+    await target.trigger("pointerover");
+    target.element.setAttribute("data-source-path", "1");
+    await vi.waitFor(() => expect(emitted("update:hoveredPath")).toBe("1"));
+    await wrapper.find('[data-slot="editor-preview-edit"]').trigger("click");
+    expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("1");
   });
 
   it("links an element with no path by its text", async () => {

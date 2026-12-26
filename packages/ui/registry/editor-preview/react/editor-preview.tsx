@@ -83,8 +83,9 @@ export function EditorPreview(props: EditorPreviewProps) {
   const [revealAt, setReveal] = useState<EditorPreviewPlace>();
   const [editorPane, setEditorPane] = useState<HTMLDivElement | null>(null);
   const [previewPane, setPreviewPane] = useState<HTMLElement | null>(null);
-  const latest = useRef({ editor, editorPane, previewPane, hoveredPath, activePath, setHoveredPath, setActivePath });
-  latest.current = { editor, editorPane, previewPane, hoveredPath, activePath, setHoveredPath, setActivePath };
+  const current = { editor, editorPane, previewPane, hoveredPath, activePath, setHoveredPath, setActivePath, controlledHover: "hoveredPath" in props };
+  const latest = useRef(current);
+  latest.current = current;
   const [preview] = useState(() => createEditorPreview({
     editor: () => latest.current.editor,
     editorPane: () => latest.current.editorPane,
@@ -92,11 +93,10 @@ export function EditorPreview(props: EditorPreviewProps) {
     hoveredPath: () => latest.current.hoveredPath,
     activePath: () => latest.current.activePath,
     setHoveredPath: (path) => {
-      latest.current.hoveredPath = path;
+      if (!latest.current.controlledHover) latest.current.hoveredPath = path;
       latest.current.setHoveredPath(path);
     },
     setActivePath: (path) => {
-      latest.current.activePath = path;
       latest.current.setActivePath(path);
     },
     setEdit,
@@ -107,7 +107,7 @@ export function EditorPreview(props: EditorPreviewProps) {
   useEffect(() => (editorPane && previewPane ? preview.connect() : undefined), [preview, editorPane, previewPane]);
   useEffect(() => (editor ? preview.connectEditor(editor) : undefined), [preview, editor]);
   useEffect(() => preview.hoveredChanged(), [preview, editor, hoveredPath]);
-  useEffect(() => preview.activeChanged(), [preview, activePath]);
+  useEffect(() => preview.activeChanged(), [preview, editor, editorPane, activePath]);
   useImperativeHandle(ref, () => ({ revealInPreview, focusInEditor }), [revealInPreview, focusInEditor]);
 
   const render: EditorPreviewRender = { value, hoveredPath, activePath };

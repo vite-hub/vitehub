@@ -138,6 +138,7 @@ export interface EditorPreviewCore {
 }
 
 export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore {
+  let originPath: string | undefined;
   let origin: "editor" | "preview" | undefined;
   let editTarget: HTMLElement | undefined;
   let editPath: string | undefined;
@@ -154,10 +155,11 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
 
   function markEditor() {
     const editor = host.editor();
-    if (editor) markSourceBlock(editor, origin === "editor" ? undefined : host.hoveredPath());
+    if (editor) markSourceBlock(editor, origin === "editor" && originPath === host.hoveredPath() ? undefined : host.hoveredPath());
   }
 
   function hover(path: string | undefined, from: "editor" | "preview") {
+    originPath = path;
     origin = path ? from : undefined;
     host.setHoveredPath(path);
     markEditor();
@@ -270,6 +272,8 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     };
   }
 
+  const observed = { childList: true, subtree: true, characterData: true, attributeFilter: ["data-source-path", "data-source-text"] };
+
   function instrumentFrames() {
     const frames = frameRoots();
     for (const [root, remove] of instrumented) {
@@ -284,7 +288,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       root.append(style);
       const remove = instrument(root);
       const observer = new MutationObserver(refresh);
-      observer.observe(root, { childList: true, subtree: true });
+      observer.observe(root, observed);
       instrumented.set(root, () => {
         observer.disconnect();
         remove();
@@ -295,12 +299,20 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
 
   function refresh() {
     instrumentFrames();
-    if (editTarget && !roots().some(root => root.contains(editTarget ?? null))) {
+    const element = editTarget;
+    if (element && (!roots().some(root => root.contains(element)) || !element.matches("[data-source-path], [data-source-text]"))) {
       clearTimeout(leaving);
       if (origin === "preview" && host.hoveredPath() === editPath) hover(undefined, "preview");
       editTarget = undefined;
       editPath = undefined;
       placeEdit();
+    } else if (element) {
+      const path = pathOf(element);
+      if (path !== editPath) {
+        if (origin === "preview" && host.hoveredPath() === editPath) hover(path, "preview");
+        editPath = path;
+        placeEdit();
+      }
     }
     applyMarks();
   }
@@ -331,7 +343,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       instrumented.set(pane, instrument(pane));
       removals.push(listen(pane, "load", refresh, true));
       observer = new MutationObserver(refresh);
-      observer.observe(pane, { childList: true, subtree: true });
+      observer.observe(pane, observed);
       refresh();
     }
     return () => {
@@ -366,7 +378,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     if (element) scrollWithin(element, host.previewPane());
     const editor = host.editor();
     const block = editor && path ? sourceBlock(editor.state.doc, path) : undefined;
-    const dom = block && editor?.view.nodeDOM(block.pos);
+    const dom = block && editor && !editor.isDestroyed && editor.view.nodeDOM(block.pos);
     const editorPane = host.editorPane();
     host.setReveal(dom instanceof HTMLElement && editorPane ? place(editorPane, dom) : undefined);
   }

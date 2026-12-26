@@ -70,7 +70,7 @@ watch(editor, (current, _, onCleanup) => {
   if (current) onCleanup(preview.connectEditor(current));
 }, { immediate: true });
 watch([editor, hoveredPath], preview.hoveredChanged, { flush: "post" });
-watch(activePath, preview.activeChanged, { flush: "post" });
+watch([editor, editorPane, activePath], preview.activeChanged, { flush: "post" });
 watch([editorPane, previewPane], ([editorElement, previewElement], _, onCleanup) => {
   if (editorElement && previewElement) onCleanup(preview.connect());
 }, { flush: "post" });
