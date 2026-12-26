@@ -81,16 +81,24 @@ export function createCloudflareConcurrencyCounter(state: CounterState, env: Rec
   }
   return {
     acquire: async (run: string, limit: number, binding: string): Promise<boolean> => await state.blockConcurrencyWhile(async () => {
-      let holders = await readRuns(state.storage, holdersKey)
-      const released = await readRuns(state.storage, releasedKey)
+      let [holders, released] = await Promise.all([readRuns(state.storage, holdersKey), readRuns(state.storage, releasedKey)])
       if (holders.includes(run) || released.includes(run)) return true
-      if (released.length > 0) await state.storage.put(releasedKey, await live(released, binding))
-      if (holders.length >= limit) {
+      const atLimit = holders.length >= limit
+      const pruneReleased = released.length > 0 && (atLimit || released.length >= Math.max(limit, 16))
+      if (atLimit && pruneReleased) {
+        const [nextReleased, nextHolders] = await Promise.all([live(released, binding), live(holders, binding)])
+        await state.storage.put(releasedKey, nextReleased)
+        holders = nextHolders
+      }
+      else if (pruneReleased) {
+        await state.storage.put(releasedKey, await live(released, binding))
+      }
+      else if (atLimit) {
         holders = await live(holders, binding)
-        if (holders.length >= limit) {
-          await state.storage.put(holdersKey, holders)
-          return false
-        }
+      }
+      if (holders.length >= limit) {
+        await state.storage.put(holdersKey, holders)
+        return false
       }
       await state.storage.put(holdersKey, [...holders, run])
       return true

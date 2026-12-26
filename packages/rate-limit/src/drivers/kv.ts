@@ -102,17 +102,18 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
   const now = options.now ?? Date.now
   const prefix = options.namespace ? `rate-limit-deployment:${keySegment(options.namespace)}` : "rate-limit"
 
-  async function counterKey(window: CounterWindow): Promise<Result<string>> {
-    const [error, value] = await withKVDeadline(storage.get(`${window.key}:generation`))
-    if (error) return [error, undefined]
-    const generation = storedCount(value)
-    return [undefined, generation === 0 ? window.key : `${window.key}:g:${generation}`]
-  }
-
   async function readCounter(window: CounterWindow, fields: readonly (keyof Omit<Counter, "key">)[]): Promise<Result<Counter>> {
-    const [error, key] = await counterKey(window)
-    if (error) return [error, undefined]
-    const values = await Promise.all(fields.map(async field => await withKVDeadline(storage.get(field === "count" ? key : `${key}:${field}`))))
+    const [generationResult, ...speculative] = await Promise.all([
+      withKVDeadline(storage.get(`${window.key}:generation`)),
+      ...fields.map(async field => await withKVDeadline(storage.get(field === "count" ? window.key : `${window.key}:${field}`))),
+    ])
+    const [generationError, generationValue] = generationResult!
+    if (generationError) return [generationError, undefined]
+    const generation = storedCount(generationValue)
+    const key = generation === 0 ? window.key : `${window.key}:g:${generation}`
+    const values = generation === 0
+      ? speculative
+      : await Promise.all(fields.map(async field => await withKVDeadline(storage.get(field === "count" ? key : `${key}:${field}`))))
     const counter: Counter = { count: 0, key, refunds: 0, rejected: 0 }
     for (const [index, field] of fields.entries()) {
       const [readError, value] = values[index]!

@@ -180,6 +180,79 @@ describe("kvRateLimitDriver", () => {
   it("requires a KV store with increment and get", () => {
     expect(() => kvRateLimitDriver({ storage: { increment: async () => [undefined, 1] } as never })).toThrow(expect.objectContaining({ code: "RATE_LIMIT_R0046" }))
   })
+
+  it("speculatively reads generation and gen-0 fields in one wave and falls back after reset", async () => {
+    const values = new Map<string, number>()
+    let waves = 0
+    let scheduled = false
+    let callbacks: Array<() => void> = []
+    const flush = <T>(fn: () => T) => new Promise<T>((resolve) => {
+      callbacks.push(() => resolve(fn()))
+      if (scheduled) return
+      scheduled = true
+      waves += 1
+      queueMicrotask(() => {
+        scheduled = false
+        const batch = callbacks
+        callbacks = []
+        for (const cb of batch) cb()
+      })
+    })
+    const storage: RateLimitKVStorage = {
+      async get(key) {
+        return await flush(() => [undefined, values.get(key) ?? null] as const)
+      },
+      async increment(key, { by = 1 }) {
+        return await flush(() => {
+          const next = (values.get(key) ?? 0) + by
+          values.set(key, next)
+          return [undefined, next] as const
+        })
+      },
+    }
+    const driver = kvRateLimitDriver({ now: () => windowStart, storage })
+    const input = { algorithm: "fixed-window" as const, cost: 1, key: "user", limit: 3, name: "api", windowMs: 60_000 }
+
+    waves = 0
+    await expect(driver.consume(input)).resolves.toMatchObject([undefined, { allowed: true, remaining: 2, used: 1 }])
+    expect(waves).toBe(2)
+
+    waves = 0
+    await expect(driver.peek(input)).resolves.toMatchObject([undefined, { remaining: 2, used: 1 }])
+    expect(waves).toBe(1)
+
+    await driver.reset(input)
+    waves = 0
+    const [, afterReset] = await driver.consume(input)
+    expect(afterReset).toMatchObject({ allowed: true, remaining: 2, used: 1 })
+    expect(waves).toBe(3)
+
+    waves = 0
+    await expect(driver.peek(input)).resolves.toMatchObject([undefined, { remaining: 2, used: 1 }])
+    expect(waves).toBe(2)
+
+    await expect(driver.refund({ ...input, token: afterReset!.refundToken! })).resolves.toEqual([undefined, undefined])
+    await expect(driver.peek(input)).resolves.toMatchObject([undefined, { remaining: 3, used: 0 }])
+  })
+
+  it("returns the KV error when reading generation fails without incrementing", async () => {
+    const cause = kvErrors.KV_OPERATION_FAILED()
+    const base = fakeKV()
+    const increment = vi.spyOn(base, "increment")
+    const storage: RateLimitKVStorage = {
+      ...base,
+      async get(key) {
+        if (key.endsWith(":generation")) return [cause, undefined]
+        return await base.get(key)
+      },
+    }
+    const driver = kvRateLimitDriver({ now: () => windowStart, storage })
+    const input = { algorithm: "fixed-window" as const, cost: 1, key: "user", limit: 2, name: "api", windowMs: 60_000 }
+
+    await expect(driver.consume(input)).resolves.toEqual([cause, undefined])
+    await expect(driver.peek(input)).resolves.toEqual([cause, undefined])
+    expect(increment).not.toHaveBeenCalled()
+  })
 })
 
 describe("kv provider at runtime", () => {

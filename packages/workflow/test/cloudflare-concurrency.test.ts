@@ -102,6 +102,42 @@ describe("the Durable Object counter", () => {
     unavailable = false
     expect(await counter.acquire("waiting", 1, instanceBinding)).toBe(true)
   })
+
+  it("defers external status RPC pruning of released runs until capacity or threshold is reached", async () => {
+    const statuses = new Map<string, string>()
+    let statusCalls = 0
+    const counter = createCloudflareConcurrencyCounter(createDurableObjectState(), {
+      [instanceBinding]: {
+        get: async (id: string) => ({
+          status: async () => {
+            statusCalls++
+            return { status: statuses.get(id) ?? "complete" }
+          },
+        }),
+      },
+    })
+
+    for (let index = 0; index < 15; index++) {
+      const id = `run-${index}`
+      statuses.set(id, "running")
+      expect(await counter.acquire(id, 4, instanceBinding)).toBe(true)
+      await counter.release(id)
+      statuses.set(id, "complete")
+    }
+    expect(statusCalls).toBe(0)
+    expect(await counter.holds("run-0")).toBe(true)
+
+    statuses.set("run-15", "running")
+    expect(await counter.acquire("run-15", 4, instanceBinding)).toBe(true)
+    await counter.release("run-15")
+    statuses.set("run-15", "complete")
+    expect(statusCalls).toBe(0)
+
+    statuses.set("run-16", "running")
+    expect(await counter.acquire("run-16", 4, instanceBinding)).toBe(true)
+    expect(statusCalls).toBe(16)
+    expect(await counter.holds("run-0")).toBe(false)
+  })
 })
 
 describe("Cloudflare runs", () => {

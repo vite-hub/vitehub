@@ -44,8 +44,8 @@ function createSqliteInbox(db: SqliteConnection, namespaceId: string): OpenWorkf
   let ready = false
   const prepare = () => {
     if (ready) return
-    db.exec(`CREATE TABLE IF NOT EXISTS "${table}" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "namespace_id" TEXT NOT NULL, "workflow_run_id" TEXT NOT NULL, "type" TEXT NOT NULL, "data" TEXT NOT NULL, "created_at" TEXT NOT NULL)`)
-    db.exec(`CREATE INDEX IF NOT EXISTS "${table}_run" ON "${table}" ("namespace_id", "workflow_run_id", "id")`)
+    db.exec(`CREATE TABLE IF NOT EXISTS "${table}" ("id" INTEGER PRIMARY KEY, "namespace_id" TEXT NOT NULL, "workflow_run_id" TEXT NOT NULL, "type" TEXT NOT NULL, "data" TEXT NOT NULL, "created_at" TEXT NOT NULL)`)
+    db.exec(`CREATE INDEX IF NOT EXISTS "${table}_run_type" ON "${table}" ("namespace_id", "workflow_run_id", "type", "id")`)
     ready = true
   }
   return {
@@ -73,7 +73,7 @@ function createPostgresInbox(sql: PostgresConnection, namespaceId: string, schem
   const prepare = () => ready ??= sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${`${schema}.${table}`}))`
     await tx`CREATE TABLE IF NOT EXISTS ${events()}.${eventTable()} ("id" BIGSERIAL PRIMARY KEY, "namespace_id" TEXT NOT NULL, "workflow_run_id" TEXT NOT NULL, "type" TEXT NOT NULL, "data" TEXT NOT NULL, "created_at" TIMESTAMPTZ NOT NULL DEFAULT now())`
-    await tx`CREATE INDEX IF NOT EXISTS ${sql(`${table}_run`)} ON ${events()}.${eventTable()} ("namespace_id", "workflow_run_id", "id")`
+    await tx`CREATE INDEX IF NOT EXISTS ${sql(`${table}_run_type`)} ON ${events()}.${eventTable()} ("namespace_id", "workflow_run_id", "type", "id")`
   }).catch((error: unknown) => {
     ready = undefined
     throw error
