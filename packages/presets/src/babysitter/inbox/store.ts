@@ -18,7 +18,7 @@ import type { GitHubPullRequestFilter, GitHubPullRequestFilterContext } from '@v
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
 import { maintainerApproval, type HostHead } from '../approval.ts'
 import { parsePullRequest, parseEvidence, parseThread, parseDelivery, type GitHubDelivery, type GitHubEvidence, type GitHubReviewThread, type GitHubPullRequestRecord } from './types.ts'
-import { abortReason, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestMarks, type PendingIngest } from './ingest.ts'
+import { abortReason, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestDelivery, type IngestMarks, type PendingIngest } from './ingest.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
 
 export type Snapshot = {
@@ -1097,11 +1097,27 @@ export class PullRequestInbox {
       else for (const item of batch) await this.settleIngestBatch([item])
     }
   }
-  private async ingestBatch(batch: PendingIngest[]): Promise<IngestBatchOutcome[]> {
+  /** Replay ordered snapshot evidence. If a batch rolls back, stop at the first failing delivery. */
+  async replaySnapshot(deliveries: Pick<IngestDelivery, 'id' | 'event' | 'payload'>[], signal?: AbortSignal): Promise<void> {
+    await this.init()
+    for (let i = 0; i < deliveries.length; i += maxIngestBatchSize) {
+      signal?.throwIfAborted()
+      const batch = deliveries.slice(i, i + maxIngestBatchSize)
+      if (!this.ingestFlushing && batch.length > 1) {
+        try {
+          await this.ingestBatch(batch.map(item => ({ ...item, payload: parseDelivery(item.payload), signal })), signal)
+          continue
+        } catch {
+          signal?.throwIfAborted()
+        }
+      }
+      for (const item of batch) await this.ingest(item.id, item.event, item.payload, signal)
+    }
+  }
+  private async ingestBatch(batch: IngestDelivery[], transactionSignal = batch.length === 1 ? batch[0]!.signal : undefined): Promise<IngestBatchOutcome[]> {
     if (!batch.some(item => !item.signal?.aborted)) return batch.map(item => ({ aborted: true, error: abortReason(item.signal!) }))
-    const singleSignal = batch.length === 1 ? batch[0]!.signal : undefined
     return await this.storage.transaction(async tx => {
-      singleSignal?.throwIfAborted()
+      transactionSignal?.throwIfAborted()
       await this.syncClock(tx)
       const outcomes = await executeIngestBatch(batch, {
         tx,
@@ -1127,7 +1143,7 @@ export class PullRequestInbox {
         eligible: (repository, pr, snapshot) => this.eligible(repository, pr, snapshot),
         reportInvalidRow: (repository, number, error) => this.reportInvalidRow(repository, number, error),
       })
-      singleSignal?.throwIfAborted()
+      transactionSignal?.throwIfAborted()
       return outcomes
     })
   }

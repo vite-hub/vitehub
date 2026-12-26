@@ -21,12 +21,15 @@ export const maxIngestBatchSize = 64
 
 export type IngestMarks = { parsed: number; transaction: number; persist: number }
 
-export interface PendingIngest {
+export interface IngestDelivery {
   id: string
   event: string
   payload: GitHubDelivery
   signal?: AbortSignal
   marks?: IngestMarks
+}
+
+export interface PendingIngest extends IngestDelivery {
   resolve: (result: GitHubInboxDeliveryResult) => void
   reject: (error: unknown) => void
 }
@@ -72,7 +75,7 @@ export function abortReason(signal: AbortSignal): unknown {
   return signal.reason ?? new DOMException('The operation was aborted.', 'AbortError')
 }
 
-export async function executeIngestBatch(batch: PendingIngest[], context: IngestBatchContext): Promise<IngestBatchOutcome[]> {
+export async function executeIngestBatch(batch: IngestDelivery[], context: IngestBatchContext): Promise<IngestBatchOutcome[]> {
   const { tx, scope, tables: t } = context
   const txStarted = performance.now()
   for (const item of batch) if (item.marks) item.marks.transaction = txStarted
