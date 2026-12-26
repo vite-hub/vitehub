@@ -78,11 +78,13 @@ function resolveQuery(query: AnalyticsQuery): ResolvedAnalyticsQuery {
 
 const encoder = new TextEncoder()
 
-async function importHmacKey(secret: string): Promise<CryptoKey> {
-  return await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
+function importHmacKey(secret: string) {
+  return crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
 }
 
-async function hash(key: CryptoKey, value: string): Promise<string> {
+type HmacKey = Awaited<ReturnType<typeof importHmacKey>>
+
+async function hash(key: HmacKey, value: string): Promise<string> {
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(value)))
   let hex = ""
   for (let index = 0; index < 16; index++) hex += signature[index]!.toString(16).padStart(2, "0")
@@ -105,7 +107,7 @@ export interface AnalyticsInstance extends Analytics {
 
 /** Creates Analytics over a driver, for a script or a test. In an app, import `analytics`. */
 export function createAnalytics(driver: AnalyticsDriver): AnalyticsInstance {
-  let salt: { day: string, key: Promise<CryptoKey> } | undefined
+  let salt: { day: string, key: Promise<HmacKey> } | undefined
 
   const run = async <T>(action: string, task: () => Promise<T>): Promise<Result<T, AnalyticsErrorCode>> => {
     try {
@@ -117,7 +119,7 @@ export function createAnalytics(driver: AnalyticsDriver): AnalyticsInstance {
     }
   }
 
-  const saltKeyOf = (time: number): Promise<CryptoKey> => {
+  const saltKeyOf = (time: number): Promise<HmacKey> => {
     const day = new Date(time).toISOString().slice(0, 10)
     if (salt?.day === day) return salt.key
     const key = driver.salt(day).then(importHmacKey)
