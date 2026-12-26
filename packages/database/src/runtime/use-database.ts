@@ -23,22 +23,31 @@ function readOwnEntry<TEntry extends object>(databases: Readonly<Record<string, 
  */
 export function createUseDatabase<TEntry extends object>(databases: Readonly<Record<string, TEntry>>, names: readonly string[]) {
   const configured = new Set(names)
-  let defaultResolution: ReturnType<typeof resolveDefaultDatabase> | undefined
+  const defaultResolution = resolveDefaultDatabase(names)
+  const entries = new Map<string, WithCapabilities<TEntry>>()
+  function lookup(key: string) {
+    const cached = entries.get(key)
+    if (cached) return cached
+    const entry = readOwnEntry(databases, key)
+    if (!entry) return
+    const result = withCapabilities(entry)
+    entries.set(key, result)
+    return result
+  }
   let sortedNames: string[] | undefined
   return function useDatabase(name?: PropertyKey): WithCapabilities<TEntry> {
     if (name === undefined) {
-      defaultResolution ??= resolveDefaultDatabase(names)
       if (defaultResolution.status === "resolved") {
-        const entry = readOwnEntry(databases, defaultResolution.name)
-        if (entry) return withCapabilities(entry)
+        const entry = lookup(defaultResolution.name)
+        if (entry) return entry
       }
       throw defaultResolution.status === "ambiguous"
         ? databaseErrorDiagnostics.DATABASE_NAME_REQUIRED({ choices: defaultResolution.names })
         : databaseErrorDiagnostics.DATABASE_NOT_FOUND({ choices: [], database: "default" })
     }
     if (typeof name === "string" && configured.has(name)) {
-      const entry = readOwnEntry(databases, name)
-      if (entry) return withCapabilities(entry)
+      const entry = lookup(name)
+      if (entry) return entry
     }
     sortedNames ??= [...names].sort()
     throw databaseErrorDiagnostics.DATABASE_NOT_FOUND({ choices: sortedNames, database: String(name) })

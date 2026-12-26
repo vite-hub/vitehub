@@ -81,18 +81,8 @@ async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
 export function createDatabaseScheduleStorage(db: IdempotencyDatabase): ScheduleStorage {
   const live = () => sql`(expires_at IS NULL OR expires_at > ${Date.now()})`
   const run = async (statement: ReturnType<typeof sql>) => {
-    const state = ready.get(db)
-    if (state && state !== true) await state
-    try {
-      const rows = await queryRows(db, statement)
-      if (ready.get(db) !== true) ready.set(db, true)
-      return rows
-    }
-    catch (error) {
-      if (ready.get(db) === true) throw error
-      await createTable(db).catch(() => { throw error })
-      return await queryRows(db, statement)
-    }
+    if (ready.get(db) !== true) await createTable(db)
+    return await queryRows(db, statement)
   }
   const setMany: ScheduleStorage["setMany"] = async (entries) => {
     if (!entries.length) return

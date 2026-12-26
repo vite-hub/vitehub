@@ -111,6 +111,7 @@ it("uses an indexable literal prefix scan on Postgres even with wildcard charact
   onTestFinished(() => pg.close())
   const db = drizzlePglite({ client: pg })
   const storage = createDatabaseScheduleStorage(db)
+  await pg.exec("CREATE TABLE vitehub_schedule_kv (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, expires_at BIGINT)")
   const base = "history/📅*?[%]_/"
   await storage.setMany([
     [`${base}z`, 1],

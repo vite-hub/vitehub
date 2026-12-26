@@ -45,7 +45,6 @@ it.each(["default", "orders"])("preserves the %s Database alias through Nuxt pre
   const source = await readFile(runtime, "utf8")
   expect(source).toContain(`[${JSON.stringify(name)}]: {`)
   expect(source).toContain("export function useDatabase(name) {")
-  expect(source).toContain("lookupDatabase ??= createUseDatabase(databases, Object.keys(configured()))")
-  expect(source).toContain("return lookupDatabase(name)")
+  expect(source).toContain("resolvedUseDatabase ??= createUseDatabase(configured(), Object.keys(configured()))")
   await expect(readFile(join(buildDir, "nuxt.d.ts"), "utf8")).resolves.toContain("reference")
 }, 40_000)

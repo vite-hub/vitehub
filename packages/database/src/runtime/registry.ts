@@ -63,23 +63,23 @@ type RuntimeDatabaseLookup = RuntimeDatabaseRegistry & {
 } & Record<string, RuntimeDatabaseEntry<Record<string, unknown>>>
 
 function deferred<T extends object>(resolve: () => T, bindMethods = false): T {
-  const bound = bindMethods ? new WeakMap<object, Map<PropertyKey, { bound: unknown, raw: unknown }>>() : undefined
+  let cachedTarget: T | undefined
+  let boundCache: Map<PropertyKey, { bound: Function, raw: Function }> | undefined
   // SAFETY: Every trap forwards to the resolved object, so the proxy behaves as that object.
   return new Proxy({} as T, {
     get: (_, property) => {
       const target = resolve()
       const value: unknown = Reflect.get(target, property, target)
-      if (!bound || property === "$client" || typeof value !== "function") return value
-      let cache = bound.get(target)
-      if (!cache) {
-        cache = new Map()
-        bound.set(target, cache)
+      if (!bindMethods || property === "$client" || typeof value !== "function") return value
+      if (target !== cachedTarget) {
+        cachedTarget = target
+        boundCache = new Map()
       }
-      const entry = cache.get(property)
-      if (entry?.raw === value) return entry.bound
-      const fn = value.bind(target)
-      cache.set(property, { bound: fn, raw: value })
-      return fn
+      const cached = boundCache!.get(property)
+      if (cached && cached.raw === value) return cached.bound
+      const bound = value.bind(target)
+      boundCache!.set(property, { bound, raw: value })
+      return bound
     },
     getOwnPropertyDescriptor: (_, property) => {
       const descriptor = Reflect.getOwnPropertyDescriptor(resolve(), property)
@@ -138,7 +138,7 @@ export type DatabaseSeed<Name extends keyof RuntimeDatabaseLookup = "default"> =
 let cachedRuntime: ReturnType<typeof getRuntimeDatabases> | undefined
 let cachedDatabases: ReturnType<typeof getRuntimeDatabases>["databases"] | undefined
 let cachedConfigured: ReturnType<typeof getRuntimeDatabases>["configured"] | undefined
-let cachedUseDatabase: ((name?: PropertyKey) => RuntimeDatabaseEntry<Record<string, unknown>>) | undefined
+let cachedUseDatabase: ReturnType<typeof createUseDatabase<RuntimeDatabaseEntry<Record<string, unknown>>>> | undefined
 
 /** Returns the default or only Database without a name; unknown or ambiguous names throw with the available choices. */
 export function useDatabase<Name extends DefaultDatabaseName = DefaultDatabaseName>(

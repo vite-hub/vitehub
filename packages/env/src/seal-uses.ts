@@ -70,7 +70,11 @@ export async function takeSealUse(db: SealUsesDatabase, id: string): Promise<boo
   const key = checkId(id)
   const rows = await query(`UPDATE ${table} SET uses = uses - 1 WHERE id = '${key}' AND uses > 0 RETURNING uses`)
   if (!rows.length) return false
-  await query(`DELETE FROM ${table} WHERE id = '${key}' AND uses <= 0`)
+  const remaining: unknown = typeof rows[0] === "object" && rows[0] !== null ? Reflect.get(rows[0], "uses") : undefined
+  const hasUsesLeft = typeof remaining === "bigint"
+    ? remaining > 0n
+    : (typeof remaining === "number" || typeof remaining === "string") && Number(remaining) > 0
+  if (!hasUsesLeft) await query(`DELETE FROM ${table} WHERE id = '${key}' AND uses <= 0`)
   return true
 }
 

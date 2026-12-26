@@ -66,6 +66,18 @@ describe("labeller preset", () => {
     expect(await intercept({ context: { get: () => message } })).toEqual({ label: "Receipts", rule: "receipts" })
   })
 
+  it("checks cheap header and label fields before body and reuses lowercased body across rules", async () => {
+    const agent = configured({ rules: {
+      wrongLabel: { hasLabel: "STARRED", body: "invoice", label: "Work" },
+      wrongList: { listId: "other.example.test", body: "invoice", label: "Work" },
+      wrongHeader: { header: { "x-custom": "match" }, body: "invoice", label: "Work" },
+      firstBody: { body: "missing-phrase", label: "Work" },
+      secondBody: { body: "YOUR INVOICE", not: { body: "exclude-me" }, label: "Receipts" },
+    } })
+    const intercept = (agent as unknown as { intercept: (context: { context: { get: (key: string) => unknown } }) => unknown }).intercept
+    expect(await intercept({ context: { get: () => message } })).toEqual({ label: "Receipts", rule: "secondBody" })
+  })
+
   it("rejects unsafe configuration and keeps destructive defaults off", async () => {
     expect(configured().options.dryRun).toBe(true)
     expect(configured().options.minConfidence).toBe(0.6)
@@ -278,7 +290,27 @@ describe("labeller preset", () => {
     }
     const cleanup = { receipts: { label: "Receipts", olderThan: 30 }, work: { label: "Work", olderThan: 7 } }
     await expect(cleanupLabeller(configured({ cleanup, client, dryRun: false, trashEnabled: true }), { apply: true })).rejects.toMatchObject({ status: 429 })
-    expect(requests).toEqual(["GET messages", "POST messages/batchModify"])
+    expect(requests).toEqual(["GET messages", "GET messages", "POST messages/batchModify"])
+  })
+
+  it("queries cleanup rules concurrently with a minimal fields projection", async () => {
+    let active = 0
+    let maxActive = 0
+    const queries: unknown[] = []
+    const client = async (request: { method: string, path: string, query?: Record<string, unknown> }) => {
+      queries.push(request.query)
+      active++
+      maxActive = Math.max(maxActive, active)
+      await new Promise(resolve => setTimeout(resolve, 25))
+      active--
+      const label = /label:"([^"]+)"/.exec(String(request.query?.q))?.[1]
+      return { messages: [{ id: `${label}-1` }] }
+    }
+    const cleanup = { receipts: { label: "Receipts", olderThan: 30 }, work: { label: "Work", olderThan: 7 } }
+    const result = await cleanupLabeller(configured({ cleanup, client, dryRun: true }))
+    expect(maxActive).toBe(2)
+    expect(result.rules.map(rule => rule.rule)).toEqual(["receipts", "work"])
+    expect(queries.every(query => (query as Record<string, unknown>).fields === "messages(id)")).toBe(true)
   })
 
   it("moves one or two matches without a batch", async () => {
@@ -311,7 +343,7 @@ describe("labeller preset", () => {
       applied: true,
       rules: [{ messageIds: ["m1", "gone", "spam"], query, rule: "promotions" }],
     })
-    expect(queries).toEqual([{ includeSpamTrash: true, maxResults: 500, q: query }])
+    expect(queries).toEqual([{ fields: "messages(id)", includeSpamTrash: true, maxResults: 500, q: query }])
     expect(requests).toEqual(["GET messages", "POST messages/batchModify", "POST messages/m1/trash", "POST messages/gone/trash", "POST messages/spam/trash"])
   })
 

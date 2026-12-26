@@ -346,7 +346,7 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             const alias = ensureRecord(config, "alias")
             alias["#vitehub/database/definition-runtime"] ??= resolveRuntimeModule(resolve(databaseRuntimeDir, "../.."), "runtime/d1")
           }
-          if (runtime && !usesSqlite(runtime)) {
+          if (building && runtime && !usesSqlite(runtime)) {
             const alias = ensureRecord(config, "alias")
             alias["#vitehub/database/libsql"] ??= resolveRuntimeModule(resolve(databaseRuntimeDir, "../.."), "runtime/libsql-disabled")
           }

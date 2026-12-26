@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { defineAgent } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
-import { defineAgentInvocations } from "../src/invocations.ts"
+import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/invocations.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { registerAgentUserData } from "../src/invocations/user-data.ts"
 import { tempDir } from "./support/temp-dir-g.ts"
@@ -44,6 +44,29 @@ async function remaining(invocations: ReturnType<typeof defineAgentInvocations>)
 }
 
 describe("Agent Invocation user data", () => {
+  it("keeps memory journal cursors and other users' records when deleting interleaved runs", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const invocations = defineAgentInvocations({ store })
+    for (const id of ["a", "b", "c", "d", "e"]) {
+      await store.create({
+        authUserId: id === "b" || id === "d" ? "remove" : "keep",
+        createdAt: timestamp, id, observations: [], status: id === "b" ? "running" : "completed", traceId: id, updatedAt: timestamp,
+      })
+    }
+    const first = await store.list({ limit: 2 })
+    expect(first.invocations.map(run => run.id)).toEqual(["e", "d"])
+    expect(await store.claim("b", "owner", 30_000)).toBe(true)
+    expect(await store.putStep("b", "owner", { key: "step", value: "private" })).toBe(true)
+    expect(await invocations.deleteUser("remove")).toEqual(["b", "d"])
+    expect(await invocations.deleteUser("remove")).toEqual([])
+    expect(await store.getSteps("b")).toEqual([])
+    expect(await store.getClaimToken("b")).toBeUndefined()
+    const next = await store.list({ cursor: first.cursor, limit: 2 })
+    expect(next.invocations.map(run => run.id)).toEqual(["c", "a"])
+    expect(await store.delete("c")).toBe("deleted")
+    expect((await store.list()).invocations.map(run => run.id)).toEqual(["e", "a"])
+  })
+
   it("deletes the records of one Auth user and keeps other users, other invokers, and old records", async () => {
     const { client, store, invocations } = await journal()
     const { agent, run } = agentFor(invocations)

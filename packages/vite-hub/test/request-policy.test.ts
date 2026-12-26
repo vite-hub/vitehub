@@ -44,7 +44,7 @@ describe("trustProxy", () => {
   })
 
   it("reads the client address from the last X-Forwarded-For value, which the proxy adds", () => {
-    const request = new Request("http://app.test/api/auth/sign-in/email", { headers: { "x-forwarded-for": "203.0.113.9, 198.51.100.7" } })
+    const request = new Request("http://app.test/api/auth/sign-in/email", { headers: { "x-forwarded-for": "203.0.113.9, 198.51.100.7, , " } })
     Object.defineProperty(request, "ip", { configurable: true, value: "127.0.0.1" })
     const event = new H3Event(request)
     trustProxyHeaders(event)
@@ -222,6 +222,18 @@ describe("runtime proxy trust and public origin", () => {
   it("trusts only the forwarded protocol off the Node host", () => {
     vi.stubEnv("VITEHUB_TRUST_PROXY", "1")
     expect(install({})("http://app.test/", forwarded)).toEqual({ href: "https://app.test/", ip: "10.0.0.2" })
+  })
+
+  it("resolves each request binding even when the event context stays the same", () => {
+    const hooks: unknown[] = []
+    installRequestPolicy({ hooks: { _hooks: { request: hooks }, hook: () => {} } }, { publicOrigin: true })
+    for (const origin of ["https://first.example.com", "https://second.example.com"]) {
+      const req = new Request("https://app.test/")
+      Object.defineProperty(req, "runtime", { value: { cloudflare: { env: { VITEHUB_PUBLIC_URL: origin } } } })
+      const event = { req, url: new URL(req.url), context: { cloudflare: { env: {} } } }
+      for (const hook of hooks) if (typeof hook === "function") hook(event)
+      expect(event.url.origin).toBe(origin)
+    }
   })
 
   it("makes VITEHUB_PUBLIC_URL the request origin, whatever the Host and forwarded headers say", () => {

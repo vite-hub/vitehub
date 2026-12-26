@@ -211,7 +211,7 @@ function renderDatabasesModule(config: ResolvedDBViteConfig | undefined, dev: bo
   ].join("\n"))
 
   return [
-    ...(usesSqlite(config) ? [`import { ${dev ? "resolveDevRemoteConfig, " : ""}resolveRuntimeCloudflareConfig } from ${JSON.stringify(resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/d1"))}`] : []),
+    ...(usesSqlite(config) ? [`import { ${dev ? "resolveDevRemoteConfig, " : ""}resolveRuntimeCloudflareConfig } from ${JSON.stringify(resolveRuntimeModule(computePackageDir(import.meta.url), "internal/cloudflare-config"))}`] : []),
     ...imports,
     ...renderPostgresRuntimeImports(config, module => resolveRuntimeModule(computePackageDir(import.meta.url), module), dev),
     "",
@@ -237,7 +237,7 @@ function renderDatabaseDurabilityModule(config: ResolvedDBViteConfig, dev: boole
   })
   return [
     `import { databaseDurability as report } from ${JSON.stringify(durabilityModuleFile(import.meta.url))}`,
-    `import { resolveDevRemoteConfig, resolveRuntimeCloudflareConfig } from ${JSON.stringify(resolveRuntimeModule(computePackageDir(import.meta.url), "runtime/d1"))}`,
+    `import { resolveDevRemoteConfig, resolveRuntimeCloudflareConfig } from ${JSON.stringify(resolveRuntimeModule(computePackageDir(import.meta.url), "internal/cloudflare-config"))}`,
     ...config.definitions.map((definition, index) => `import definition_${index} from ${JSON.stringify(definition.handler)}`),
     "export function databaseDurability(_input, context) {",
     `  const databases = [${entries.join(",\n")}].map(database => ({`,
