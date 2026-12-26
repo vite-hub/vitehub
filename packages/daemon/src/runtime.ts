@@ -71,6 +71,8 @@ export interface DaemonHost {
   definition: DaemonDefinition
   /** Reads the stored record of the Daemon. */
   read(): Promise<DaemonRecord | undefined>
+  /** Reads the stored record of the Daemon without its `state` JSON payload. */
+  readMetadata?(): Promise<Omit<DaemonRecord, "state"> | undefined>
   heartbeatMs: number
   /** Whether a stop aborts `signal`, runs `onStop`, and waits for `shutdownTimeout`. `false` on Cloudflare. */
   gracefulStop: boolean
@@ -258,7 +260,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
   }
 
   async function supervise(): Promise<void> {
-    const record = await store.read(name).catch((error: unknown) => {
+    const record = await (store.readMetadata ? store.readMetadata(name) : store.read(name)).catch((error: unknown) => {
       report(error)
       return undefined
     })
@@ -287,7 +289,19 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
   }
 
   async function beat(): Promise<void> {
-    const record = await store.read(name)
+    if (!active) return
+    if (store.heartbeat) {
+      const lease = loop?.current()
+      if (!lease) return
+      const result = await store.heartbeat(name, Date.now(), lease)
+      if (!active || !result.written) return
+      if (result.restartRequestedAt !== undefined && result.restartRequestedAt > restartSeenAt) {
+        restartSeenAt = result.restartRequestedAt
+        void restart()
+      }
+      return
+    }
+    const record = await (store.readMetadata ? store.readMetadata(name) : store.read(name))
     if (!active) return
     if (record?.restartRequestedAt !== undefined && record.restartRequestedAt > restartSeenAt) {
       restartSeenAt = record.restartRequestedAt
@@ -340,6 +354,7 @@ export function startDaemonHost(options: DaemonHostOptions): DaemonHost {
     name,
     definition,
     read: () => store.read(name),
+    readMetadata: () => store.readMetadata ? store.readMetadata(name) : store.read(name),
     owner,
     heartbeatMs: timing.heartbeatMs,
     gracefulStop: true,
@@ -461,7 +476,7 @@ export interface DaemonInfo {
 
 const iso = (time: number | undefined) => time === undefined ? undefined : new Date(time).toISOString()
 
-async function toInfo(host: DaemonHost, record: DaemonRecord | undefined): Promise<DaemonInfo> {
+async function toInfo(host: DaemonHost, record: DaemonRecord | undefined, includeState = true): Promise<DaemonInfo> {
   const stale = record?.heartbeatAt === undefined || Date.now() - record.heartbeatAt > 3 * host.heartbeatMs
   const status = host.definition.instances === 0 || !record || (record.status !== "stopped" && stale) ? "stopped" : record.status
   return {
@@ -472,7 +487,7 @@ async function toInfo(host: DaemonHost, record: DaemonRecord | undefined): Promi
     heartbeatAt: iso(record?.heartbeatAt),
     restarts: record?.restarts ?? 0,
     lastError: record?.lastError ? { message: record.lastError.message, at: new Date(record.lastError.at).toISOString() } : undefined,
-    state: record?.state === undefined ? undefined : JSON.parse(record.state),
+    ...(includeState ? { state: record?.state === undefined ? undefined : JSON.parse(record.state) } : {}),
     disabled: host.disabled() ?? (host.role() === "off" ? await host.definition.disabled?.() : undefined),
     gracefulStop: host.gracefulStop,
     shutdownTimeout: host.definition.shutdownTimeout ?? defaultDaemonShutdownTimeout,
@@ -490,8 +505,8 @@ function hostOf(name: string): DaemonHost {
 /** Every Daemon of this server, without its state. */
 export async function listDaemons(): Promise<Omit<DaemonInfo, "state">[]> {
   return await Promise.all([...registry().values()].map(async (host) => {
-    const { state: _state, ...info } = await toInfo(host, await host.read())
-    return info
+    const record = host.readMetadata ? await host.readMetadata() : await host.read()
+    return await toInfo(host, record, false)
   }))
 }
 
