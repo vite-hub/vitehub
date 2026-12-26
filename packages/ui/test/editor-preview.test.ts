@@ -210,6 +210,20 @@ describe("EditorPreview", () => {
     expect(preview("p").attributes("data-source-hovered")).toBeUndefined();
   });
 
+  it("scrolls a reused active block after the preview renders more content above it", async () => {
+    await mounted();
+    editor.commands.focus(sourceBlock(editor.state.doc, "2.0")!.pos + 1);
+    await flushPromises();
+    const active = preview("blockquote").element;
+    expect(active.hasAttribute("data-source-active")).toBe(true);
+    const parent = active.parentElement!;
+    Object.defineProperties(parent, { scrollHeight: { value: 500 }, clientHeight: { value: 100 } });
+    vi.spyOn(parent, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
+    vi.spyOn(active, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 200 - parent.scrollTop, 200, 20));
+    preview("p").element.textContent = "More content above the active block.";
+    await vi.waitFor(() => expect(parent.scrollTop).toBe(136));
+  });
+
   it("follows the caret from the keyboard: the active block, Show in preview, and Enter on a linked element", async () => {
     await mounted();
     editor.commands.focus(sourceBlock(editor.state.doc, "2.0")!.pos + 1);

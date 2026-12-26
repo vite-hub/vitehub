@@ -286,6 +286,12 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
 
   const observed = { childList: true, subtree: true, characterData: true, attributeFilter: ["data-source-path", "data-source-text"] };
 
+  function onPreviewMutation(records: MutationRecord[]) {
+    const contentChanged = records.some(record => record.type !== "childList" || [...record.addedNodes, ...record.removedNodes].some(node => !(node instanceof HTMLElement && node.dataset.slot === "editor-preview-edit")));
+    if (contentChanged) activeTarget = undefined;
+    refresh();
+  }
+
   function instrumentFrames() {
     const frames = frameRoots();
     for (const [root, remove] of instrumented) {
@@ -299,7 +305,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
       const style = Object.assign(root.ownerDocument.createElement("style"), { textContent: sourceLinkCss });
       root.append(style);
       const remove = instrument(root);
-      const observer = new MutationObserver(refresh);
+      const observer = new MutationObserver(onPreviewMutation);
       observer.observe(root, observed);
       instrumented.set(root, () => {
         observer.disconnect();
@@ -359,7 +365,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     if (pane) {
       instrumented.set(pane, instrument(pane));
       removals.push(listen(pane, "load", refresh, true));
-      observer = new MutationObserver(refresh);
+      observer = new MutationObserver(onPreviewMutation);
       observer.observe(pane, observed);
       refresh();
     }
