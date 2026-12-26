@@ -44,9 +44,16 @@ export type DaemonRecordPatch = { [Key in keyof DaemonRecord]?: DaemonRecord[Key
 /** Where ViteHub keeps Daemon records: the `vitehub_daemons` table, or one JSON file per Daemon. */
 export interface DaemonStore {
   read(name: string): Promise<DaemonRecord | undefined>
+  /** Reads the record without its `state` JSON payload. */
+  readMetadata?(name: string): Promise<Omit<DaemonRecord, "state"> | undefined>
   write(name: string, patch: DaemonRecordPatch): Promise<void>
   /** Writes only if the given Lease still owns the record. Returns false if ownership was lost. */
   writeHeld?(name: string, patch: DaemonRecordPatch, lease: LeaseRecord): Promise<boolean>
+  /**
+   * Writes `heartbeatAt` only if the given Lease still owns the record, and returns whether the write succeeded along
+   * with the current `restartRequestedAt`, without reading `state`.
+   */
+  heartbeat?(name: string, heartbeatAt: number, lease: LeaseRecord): Promise<{ written: boolean, restartRequestedAt?: number }>
   /** The store that writes in `tx`, a transaction of the Database of this store. Only a Database store has it. */
   inTransaction?(tx: unknown): DaemonStore
 }

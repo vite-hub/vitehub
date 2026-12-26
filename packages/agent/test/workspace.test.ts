@@ -1700,6 +1700,24 @@ describe("defineAgent workspace option", () => {
     expectFallbackPrompt("client.py:7")
   })
 
+  it("keeps the exact JSON prefix of each tool result when a stream aborts", async () => {
+    const outputs = [
+      "x".repeat(3998) + "😀end",
+      "x".repeat(3998) + "\uD800end",
+      "\"\n\\".repeat(2000),
+      { toJSON: () => ({ text: "y".repeat(5000) }) },
+    ]
+    agentStream.mockResolvedValueOnce(fullStreamOf(
+      ...outputs.map((output, index) => ({ output, toolCallId: String(index), type: "tool-output-available" })),
+      { type: "abort" },
+    ))
+
+    await collectStreamEvents(docsModelAgent())
+
+    const expected = outputs.map(output => JSON.stringify(output).slice(0, 4000)).join("\n\n---\n\n")
+    expectFallbackPrompt(`Workspace tool results:\n${expected}`)
+  })
+
   it("synthesizes streamed answers when tool loops finish with tool calls after pre-tool text", async () => {
     agentStream.mockResolvedValueOnce(fullStreamOf(
       { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" },

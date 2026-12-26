@@ -20,6 +20,8 @@ export const daemonTable = "vitehub_daemons"
 const columns = `(name text primary key, state text, holder text, status text not null, started_at bigint, heartbeat_at bigint,
   restarts integer not null, last_error text, last_error_at bigint, restart_requested_at bigint)`
 
+const metadataColumns = "holder, status, started_at, heartbeat_at, restarts, last_error, last_error_at, restart_requested_at"
+
 async function rows(db: DaemonDatabase, statement: SQL): Promise<Record<string, unknown>[]> {
   const result = db.execute ? await db.execute(statement) : await db.all(statement)
   const records = isRecord(result) ? result.rows : result
@@ -32,11 +34,10 @@ async function rows(db: DaemonDatabase, statement: SQL): Promise<Record<string, 
 const number = (value: unknown) => value === null || value === undefined ? undefined : Number(value)
 const text = (value: unknown) => typeof value === "string" ? value : undefined
 
-function toRecord(row: Record<string, unknown>): DaemonRecord {
+function toMetadata(row: Record<string, unknown>): Omit<DaemonRecord, "state"> {
   const message = text(row.last_error)
   const at = number(row.last_error_at)
   return {
-    state: text(row.state),
     holder: text(row.holder),
     status: row.status === "running" || row.status === "restarting" ? row.status : "stopped",
     startedAt: number(row.started_at),
@@ -45,6 +46,10 @@ function toRecord(row: Record<string, unknown>): DaemonRecord {
     lastError: message !== undefined && at !== undefined ? { message, at } : undefined,
     restartRequestedAt: number(row.restart_requested_at),
   }
+}
+
+function toRecord(row: Record<string, unknown>): DaemonRecord {
+  return { state: text(row.state), ...toMetadata(row) }
 }
 
 function toColumns(patch: DaemonRecordPatch): Map<string, string | number | null> {
@@ -88,17 +93,19 @@ export function createDatabaseDaemonStore(database: () => DaemonDatabase, option
   let ready: Promise<void> | undefined
   function open(): Promise<DaemonDatabase> {
     const db = database()
-    ready ??= rows(db, sql.raw(db.execute
-      ? `do $$ begin perform pg_advisory_xact_lock(hashtext('${daemonTable}')); create table if not exists ${daemonTable} ${columns}; end $$`
-      : `create table if not exists ${daemonTable} ${columns}`)).then(() => undefined)
-    ready.catch(() => {
-      ready = undefined
-    })
+    if (!ready) {
+      ready = rows(db, sql.raw(db.execute
+        ? `do $$ begin perform pg_advisory_xact_lock(hashtext('${daemonTable}')); create table if not exists ${daemonTable} ${columns}; end $$`
+        : `create table if not exists ${daemonTable} ${columns}`)).then(() => undefined)
+      ready.catch(() => {
+        ready = undefined
+      })
+    }
     return ready.then(() => db)
   }
-  async function write(name: string, patch: DaemonRecordPatch, lease?: LeaseRecord, tx?: DaemonDatabase): Promise<boolean> {
+  async function upsert(name: string, patch: DaemonRecordPatch, lease?: LeaseRecord, tx?: DaemonDatabase, returning = "name"): Promise<Record<string, unknown>[]> {
     const changed = toColumns(patch)
-    if (!changed.size) return true
+    if (!changed.size) return [{}]
     const db = tx ?? await open()
     const inserted = new Map<string, string | number | null>([["status", "stopped"], ["restarts", 0], ...changed])
     const names = sql.raw(["name", ...inserted.keys()].join(", "))
@@ -112,30 +119,41 @@ export function createDatabaseDaemonStore(database: () => DaemonDatabase, option
       ? sql`select ${values} from held where expires_at > (extract(epoch from clock_timestamp()) * 1000)::bigint`
       : sql`select ${values} where exists (${held} and expires_at > cast((julianday('now') - 2440587.5) * 86400000 as integer))`
     const lock = held && db.execute ? sql`with held as materialized (${held} for update)` : sql.empty()
-    const written = await rows(db, sql`${lock} insert into ${sql.raw(daemonTable)} (${names}) ${source} on conflict (name) do update set ${updates} returning name`)
-    return written.length !== 0
+    return await rows(db, sql`${lock} insert into ${sql.raw(daemonTable)} (${names}) ${source} on conflict (name) do update set ${updates} returning ${sql.raw(returning)}`)
   }
   async function read(name: string): Promise<DaemonRecord | undefined> {
     const [row] = await rows(await open(), sql`select * from ${sql.raw(daemonTable)} where name = ${name}`)
     return row ? toRecord(row) : undefined
   }
+  async function readMetadata(name: string): Promise<Omit<DaemonRecord, "state"> | undefined> {
+    const [row] = await rows(await open(), sql`select ${sql.raw(metadataColumns)} from ${sql.raw(daemonTable)} where name = ${name}`)
+    return row ? toMetadata(row) : undefined
+  }
+  async function heartbeat(name: string, heartbeatAt: number, lease: LeaseRecord): Promise<{ written: boolean, restartRequestedAt?: number }> {
+    const [row] = await upsert(name, { heartbeatAt }, lease, undefined, "restart_requested_at")
+    if (!row) return { written: false }
+    return { written: true, restartRequestedAt: number(row.restart_requested_at) }
+  }
   const { joinTransaction } = options
   return {
     read,
+    readMetadata,
     async write(name, patch) {
-      await write(name, patch)
+      await upsert(name, patch)
     },
-    writeHeld: (name, patch, lease) => write(name, patch, lease),
+    writeHeld: async (name, patch, lease) => (await upsert(name, patch, lease)).length !== 0,
+    heartbeat,
     ...joinTransaction && {
       inTransaction(tx) {
         joinTransaction(database(), tx)
         invariant(isDaemonDatabase(tx), "a transaction of a Drizzle database runs SQL with execute() or all()")
         return {
           read,
+          readMetadata,
           async write(name, patch) {
-            await write(name, patch, undefined, tx)
+            await upsert(name, patch, undefined, tx)
           },
-          writeHeld: (name, patch, lease) => write(name, patch, lease, tx),
+          writeHeld: async (name, patch, lease) => (await upsert(name, patch, lease, tx)).length !== 0,
         }
       },
     },
