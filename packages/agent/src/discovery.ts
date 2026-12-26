@@ -494,12 +494,11 @@ function resolveImportedBinding(expression: Expression, scope: Scope, imports: R
   }
 }
 
-function webhookRegistrationMayDeclarePaths(expression: Expression, scope: Scope): boolean {
-  const { node, scope: at } = resolveValue(expression, scope)
-  const value = staticValue(node)
-  if (value === undefined || value === false || value === true) return false
+function webhookRegistrationMayDeclarePaths(expression: Expression): boolean {
+  const node = unwrapExpression(expression)
+  if (typeof staticValue(node) === "boolean") return false
   if (node.type === "ArrayExpression") {
-    return node.elements.some(element => !element || element.type === "SpreadElement" || webhookRegistrationMayDeclarePaths(element, at))
+    return node.elements.some(element => !element || element.type === "SpreadElement" || webhookRegistrationMayDeclarePaths(element))
   }
   if (node.type === "ObjectExpression" && literalProperties(node)) {
     return findProperty(node, "path") !== undefined || findProperty(node, "aliases") !== undefined
@@ -507,64 +506,22 @@ function webhookRegistrationMayDeclarePaths(expression: Expression, scope: Scope
   return true
 }
 
-function triggerMayDeclareWebhookPaths(expression: Expression, scope: Scope, imports: ReadonlyMap<string, ImportedBinding>): boolean {
-  const { node, scope: at } = resolveValue(expression, scope)
-  let options: ObjectExpression | undefined
-  let optionsScope = at
-  if (node.type === "ObjectExpression") {
-    options = node
-  }
-  else if (node.type === "CallExpression" && node.callee.type !== "Super") {
-    const imported = resolveImportedBinding(node.callee, at, imports)
-    if (!imported || !channelAdapterModules.has(imported.source) || imported.imported !== "defineChannelTrigger") return true
-    const argument = argumentExpression(node.arguments[0])
-    if (!argument) return true
-    const resolved = resolveValue(argument, at)
-    if (resolved.node.type !== "ObjectExpression") return true
-    options = resolved.node
-    optionsScope = resolved.scope
-  }
-  if (!options || !literalProperties(options)) return true
-  const webhooks = findProperty(options, "webhooks")?.value
-  return webhooks !== undefined && webhookRegistrationMayDeclarePaths(webhooks, optionsScope)
-}
-
 function channelMayDeclareWebhookPaths(expression: Expression, scope: Scope, imports: ReadonlyMap<string, ImportedBinding>): boolean {
-  const { node, scope: at } = resolveValue(expression, scope)
+  const node = unwrapExpression(expression)
   if (node.type !== "CallExpression" || node.callee.type === "Super") return true
-  const imported = resolveImportedBinding(node.callee, at, imports)
+  const imported = resolveImportedBinding(node.callee, scope, imports)
   if (!imported || !channelAdapterModules.has(imported.source)) return true
-  if (webhookPathlessChannelAdapters.has(imported.imported)) return false
-  if (directWebhookPathChannelAdapters.has(imported.imported)) {
-    if (node.arguments.length === 0) return false
-    const argument = argumentExpression(node.arguments[0])
-    return !argument || webhookRegistrationMayDeclarePaths(argument, at)
-  }
-  if (webhookOptionChannelAdapters.has(imported.imported)) {
-    if (node.arguments.length === 0) return false
-    const argument = argumentExpression(node.arguments[0])
-    if (!argument) return true
-    const resolved = resolveValue(argument, at)
-    if (resolved.node.type !== "ObjectExpression" || !literalProperties(resolved.node)) return true
-    const webhooks = findProperty(resolved.node, "webhooks")?.value
-    return webhooks !== undefined && webhookRegistrationMayDeclarePaths(webhooks, resolved.scope)
-  }
-  if (imported.imported === "channelAdapter") {
-    const argument = argumentExpression(node.arguments[1])
-    if (!argument) return true
-    const resolved = resolveValue(argument, at)
-    if (resolved.node.type !== "ObjectExpression" || !literalProperties(resolved.node)) return true
-    const webhooks = findProperty(resolved.node, "webhooks")?.value
-    if (webhooks !== undefined && webhookRegistrationMayDeclarePaths(webhooks, resolved.scope)) return true
-    const triggers = findProperty(resolved.node, "triggers")?.value
-    if (triggers === undefined) return false
-    const resolvedTriggers = resolveValue(triggers, resolved.scope)
-    if (resolvedTriggers.node.type !== "ObjectExpression" || !literalProperties(resolvedTriggers.node)) return true
-    return objectProperties(resolvedTriggers.node).some(property =>
-      !property.value || triggerMayDeclareWebhookPaths(property.value, resolvedTriggers.scope, imports),
-    )
-  }
-  return true
+  const adapter = imported.imported
+  if (webhookPathlessChannelAdapters.has(adapter)) return false
+  const direct = directWebhookPathChannelAdapters.has(adapter)
+  if (adapter !== "channelAdapter" && !direct && !webhookOptionChannelAdapters.has(adapter)) return true
+  if (node.arguments.length === 0) return false
+  const options = argumentExpression(node.arguments[adapter === "channelAdapter" ? 1 : 0])
+  if (!options || options.type !== "ObjectExpression" || !literalProperties(options)) return true
+  if (findProperty(options, "triggers")) return true
+  if (direct) return webhookRegistrationMayDeclarePaths(options)
+  const webhooks = findProperty(options, "webhooks")?.value
+  return webhooks !== undefined && webhookRegistrationMayDeclarePaths(webhooks)
 }
 
 function isUndefinedExpression(node: Expression, scope: Scope): boolean {
@@ -572,7 +529,7 @@ function isUndefinedExpression(node: Expression, scope: Scope): boolean {
 }
 
 function agentOptionsMayDeclareWebhookPaths(options: ObjectExpression, scope: Scope, imports: ReadonlyMap<string, ImportedBinding>): boolean {
-  if (!literalProperties(options)) return true
+  if (!literalProperties(options) || findProperty(options, "configure")) return true
   const parent = findProperty(options, "extends")?.value
   if (parent !== undefined) {
     const resolvedParent = resolveValue(parent, scope)
@@ -584,27 +541,24 @@ function agentOptionsMayDeclareWebhookPaths(options: ObjectExpression, scope: Sc
   }
   const capabilities = findProperty(options, "capabilities")?.value
   if (capabilities !== undefined) {
-    const resolved = resolveValue(capabilities, scope)
-    const empty = isUndefinedExpression(resolved.node, resolved.scope) || (resolved.node.type === "ArrayExpression" && resolved.node.elements.length === 0)
+    const empty = isUndefinedExpression(capabilities, scope) || (capabilities.type === "ArrayExpression" && capabilities.elements.length === 0)
     if (!empty) return true
   }
   const triggers = findProperty(options, "triggers")?.value
   if (triggers !== undefined) {
-    const resolved = resolveValue(triggers, scope)
-    const empty = isUndefinedExpression(resolved.node, resolved.scope) || (resolved.node.type === "ObjectExpression" && resolved.node.properties.length === 0)
+    const empty = isUndefinedExpression(triggers, scope) || (triggers.type === "ObjectExpression" && triggers.properties.length === 0)
     if (!empty) return true
   }
   const channels = findProperty(options, "channels")?.value
   if (channels !== undefined) {
-    const resolved = resolveValue(channels, scope)
-    if (isUndefinedExpression(resolved.node, resolved.scope)) return false
-    if (resolved.node.type === "ArrayExpression") {
-      if (resolved.node.elements.some(element => !element || element.type === "SpreadElement" || typeof staticValue(resolveValue(element, resolved.scope).node) !== "string")) return true
+    if (isUndefinedExpression(channels, scope)) return false
+    if (channels.type === "ArrayExpression") {
+      if (channels.elements.some(element => !element || element.type === "SpreadElement" || typeof staticValue(resolveValue(element, scope).node) !== "string")) return true
     }
-    else if (resolved.node.type === "ObjectExpression") {
-      if (!literalProperties(resolved.node)) return true
-      for (const property of objectProperties(resolved.node)) {
-        if (!property.value || channelMayDeclareWebhookPaths(property.value, resolved.scope, imports)) return true
+    else if (channels.type === "ObjectExpression") {
+      if (!literalProperties(channels)) return true
+      for (const property of objectProperties(channels)) {
+        if (!property.value || channelMayDeclareWebhookPaths(property.value, scope, imports)) return true
       }
     }
     else {
@@ -615,17 +569,15 @@ function agentOptionsMayDeclareWebhookPaths(options: ObjectExpression, scope: Sc
 }
 
 function agentExpressionMayDeclareWebhookPaths(expression: Expression, scope: Scope, imports: ReadonlyMap<string, ImportedBinding>): boolean {
-  const { node, scope: at } = resolveValue(expression, scope)
+  const node = unwrapExpression(expression)
   if (node.type === "ConditionalExpression") {
-    return agentExpressionMayDeclareWebhookPaths(node.consequent, at, imports)
-      || agentExpressionMayDeclareWebhookPaths(node.alternate, at, imports)
+    return agentExpressionMayDeclareWebhookPaths(node.consequent, scope, imports)
+      || agentExpressionMayDeclareWebhookPaths(node.alternate, scope, imports)
   }
-  if (node.type === "ObjectExpression") return agentOptionsMayDeclareWebhookPaths(node, at, imports)
-  if (node.type === "CallExpression" && node.callee.type !== "Super" && isAgentFactory(node.callee, at)) {
+  if (node.type === "ObjectExpression") return agentOptionsMayDeclareWebhookPaths(node, scope, imports)
+  if (node.type === "CallExpression" && node.callee.type !== "Super" && isAgentFactory(node.callee, scope)) {
     const argument = argumentExpression(node.arguments[0])
-    if (!argument) return true
-    const resolved = resolveValue(argument, at)
-    return resolved.node.type !== "ObjectExpression" || agentOptionsMayDeclareWebhookPaths(resolved.node, resolved.scope, imports)
+    return argument?.type !== "ObjectExpression" || agentOptionsMayDeclareWebhookPaths(argument, scope, imports)
   }
   return true
 }

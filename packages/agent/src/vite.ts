@@ -2331,7 +2331,7 @@ async function writeAgentWebhookRouteHandler(
   await writeFileIfChanged(handlerPath, await generateAgentWebhookRouteHandler(definitions, handlerPath, options))
   await writeFileIfChanged(join(root, generatedAgentHttpRoute), `export { default } from "./chat-webhook-route"\n`)
   const declaredWebhookRoutePath = join(root, generatedAgentDeclaredWebhookRouteHandler)
-  if (Object.keys(options.webhookAliases || {}).length > 0 || agentsMayDeclareWebhookPaths(definitions)) {
+  if (options.runtime === "vite" || Object.keys(options.webhookAliases || {}).length > 0 || agentsMayDeclareWebhookPaths(definitions)) {
     await writeFileIfChanged(declaredWebhookRoutePath, [
       `import { declaredWebhookResponse } from "./chat-webhook-route"`,
       "",
@@ -3510,7 +3510,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         resolved
         && hasHostedAgents
         && !denoOutput
-        && (Object.keys(webhookAliases).length > 0 || agentsMayDeclareWebhookPaths(serverAgentDefinitions)),
+        && (environment?.command === "serve" || Object.keys(webhookAliases).length > 0 || agentsMayDeclareWebhookPaths(serverAgentDefinitions)),
       )
       const processHostAgents = resolved && hasHostedAgents
         ? await discoverProcessHostAgentNames(serverAgentDefinitions, processHostModuleResolver(config, environment))
