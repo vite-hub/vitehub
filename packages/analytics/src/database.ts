@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm"
 import { bigint, index as pgIndex, pgTable, text as pgText } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
@@ -24,6 +25,7 @@ export const analyticsEvents = sqliteTable("vitehub_analytics_events", {
 }, table => [
   index("vitehub_analytics_events_name").on(table.name, table.time),
   index("vitehub_analytics_events_time").on(table.time),
+  index("vitehub_analytics_events_user").on(table.user).where(sql`"user" IS NOT NULL`),
 ])
 
 /** The secret that hashes the visitors of one UTC day. ViteHub deletes it after the day. */
@@ -52,6 +54,7 @@ export const analyticsEventsPostgres = pgTable("vitehub_analytics_events", {
 }, table => [
   pgIndex("vitehub_analytics_events_name").on(table.name, table.time),
   pgIndex("vitehub_analytics_events_time").on(table.time),
+  pgIndex("vitehub_analytics_events_user").on(table.user).where(sql`"user" IS NOT NULL`),
 ])
 
 /** The same table for a Postgres Database. */
@@ -73,6 +76,7 @@ function statements(time: "bigint" | "integer"): readonly string[] {
     `CREATE TABLE IF NOT EXISTS "vitehub_analytics_events" (${columns.replace("TIME", time)})`,
     "CREATE INDEX IF NOT EXISTS \"vitehub_analytics_events_name\" ON \"vitehub_analytics_events\" (\"name\",\"created_at\")",
     "CREATE INDEX IF NOT EXISTS \"vitehub_analytics_events_time\" ON \"vitehub_analytics_events\" (\"created_at\")",
+    "CREATE INDEX IF NOT EXISTS \"vitehub_analytics_events_user\" ON \"vitehub_analytics_events\" (\"user\") WHERE \"user\" IS NOT NULL",
     "CREATE TABLE IF NOT EXISTS \"vitehub_analytics_salts\" (\"day\" text PRIMARY KEY NOT NULL, \"salt\" text NOT NULL)",
   ]
 }

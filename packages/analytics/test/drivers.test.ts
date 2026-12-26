@@ -14,6 +14,7 @@ import { createMemoryAnalyticsDriver } from "../src/drivers/memory.ts"
 import { memoryKV } from "./memory-kv.ts"
 
 import type { AnalyticsDriver, AnalyticsEvent, AnalyticsField, AnalyticsInterval, AnalyticsMetric, ResolvedAnalyticsQuery } from "../src/types.ts"
+import type { InArgs, InStatement } from "@libsql/client"
 
 const now = Date.parse("2026-12-22T12:00:00Z")
 const day = 86_400_000
@@ -171,6 +172,159 @@ describe.each(Object.keys(drivers))("%s driver", (name) => {
     expect(today.length).toBeGreaterThan(20)
     expect(await target.driver.salt("2026-12-22")).toBe(today)
     expect(await target.driver.salt("2026-12-23")).not.toBe(today)
+  })
+})
+
+function captureSqliteStatements(client: ReturnType<typeof createClient>, onStatement: (sql: string, args: InArgs) => void): () => void {
+  const original = client.execute.bind(client)
+  const wrapped: typeof client.execute = (statement: InStatement | string, args?: InArgs) => {
+    if (typeof statement === "string") {
+      onStatement(statement, args ?? [])
+      return original(statement, args)
+    }
+    onStatement(statement.sql, statement.args ?? [])
+    return original(statement)
+  }
+  client.execute = wrapped
+  return () => { client.execute = original }
+}
+
+describe("database indexes and bounded retention", () => {
+  it("uses the partial user index for deleteUser on SQLite", async () => {
+    const client = createClient({ url: ":memory:" })
+    try {
+      await client.executeMultiple(analyticsTables.join(";\n"))
+      const driver = createDatabaseAnalyticsDriver(drizzle({ client }))
+      await driver.write(Array.from({ length: 200 }, (_, index) => event({ time: now - day, user: index === 0 ? "alice" : index === 1 ? "bob" : null })))
+      let deleteSql = ""
+      let deleteArgs: InArgs = []
+      const restore = captureSqliteStatements(client, (text, args) => {
+        deleteSql = text
+        deleteArgs = args
+      })
+      await driver.deleteUser!("alice")
+      restore()
+      const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${deleteSql}`, args: deleteArgs })
+      const details = plan.rows.map(row => String(row.detail)).join("\n")
+      expect(details).toContain("USING INDEX vitehub_analytics_events_user")
+      expect(details).not.toContain("SCAN vitehub_analytics_events")
+      expect(await driver.query!(query({ metric: "users" }))).toEqual([{ value: 1 }])
+    }
+    finally {
+      client.close()
+    }
+  })
+
+  it("uses the partial user index for deleteUser on Postgres", async () => {
+    const client = new PGlite()
+    try {
+      await client.exec(analyticsPostgresTables.join(";\n"))
+      const driver = createDatabaseAnalyticsDriver(drizzlePostgres({ client }))
+      await driver.write(Array.from({ length: 500 }, (_, index) => event({ time: now - day, user: index === 0 ? "alice" : index === 1 ? "bob" : null })))
+      await client.exec("ANALYZE vitehub_analytics_events")
+      let deleteSql = ""
+      let deleteParams: unknown[] = []
+      const original = client.query.bind(client)
+      vi.spyOn(client, "query").mockImplementation(async (text, params, options) => {
+        deleteSql = text
+        deleteParams = params ?? []
+        return original(text, params, options)
+      })
+      await driver.deleteUser!("alice")
+      vi.restoreAllMocks()
+      const explained = await client.query<Record<string, string>>(`EXPLAIN ${deleteSql}`, deleteParams)
+      const plan = explained.rows.map(row => Object.values(row)[0]).join("\n")
+      expect(plan).toContain("vitehub_analytics_events_user")
+      expect(plan).not.toContain("Seq Scan")
+      expect(await driver.query!(query({ metric: "users" }))).toEqual([{ value: 1 }])
+    }
+    finally {
+      await client.close()
+    }
+  })
+
+  it("bounds daily retention deletes to 1,000 rows per batch on SQLite", async () => {
+    const client = createClient({ url: ":memory:" })
+    try {
+      await client.executeMultiple(analyticsTables.join(";\n"))
+      const driver = createDatabaseAnalyticsDriver(drizzle({ client }), { retention: "30d" })
+      const expiredTime = Date.parse("2026-10-01T00:00:00Z")
+      const freshTime = Date.parse("2026-12-20T00:00:00Z")
+      const rows = [
+        ...Array.from({ length: 1_250 }, (_, index) => event({ time: expiredTime + index })),
+        ...Array.from({ length: 5 }, (_, index) => event({ time: freshTime + index })),
+      ]
+      for (let offset = 0; offset < rows.length; offset += 250) await driver.write(rows.slice(offset, offset + 250))
+
+      let retentionSql = ""
+      let retentionArgs: InArgs = []
+      const restore = captureSqliteStatements(client, (text, args) => {
+        if (text.toLowerCase().includes('delete from "vitehub_analytics_events"')) {
+          retentionSql = text
+          retentionArgs = args
+        }
+      })
+      await driver.salt("2026-12-22")
+      restore()
+
+      const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${retentionSql}`, args: retentionArgs })
+      const details = plan.rows.map(row => String(row.detail)).join("\n")
+      expect(details).toContain("USING COVERING INDEX vitehub_analytics_events_time")
+      expect(details).toContain("USING INTEGER PRIMARY KEY (rowid=?)")
+
+      const afterFirst = await client.execute("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterFirst.rows[0]?.total)).toBe(255)
+
+      await driver.salt("2026-12-23")
+      const afterSecond = await client.execute("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterSecond.rows[0]?.total)).toBe(5)
+    }
+    finally {
+      client.close()
+    }
+  })
+
+  it("bounds daily retention deletes to 1,000 rows per batch with a Tid Scan on Postgres", async () => {
+    const client = new PGlite()
+    try {
+      await client.exec(analyticsPostgresTables.join(";\n"))
+      const driver = createDatabaseAnalyticsDriver(drizzlePostgres({ client }), { retention: "30d" })
+      const expiredTime = Date.parse("2026-10-01T00:00:00Z")
+      const freshTime = Date.parse("2026-12-20T00:00:00Z")
+      const rows = [
+        ...Array.from({ length: 1_250 }, (_, index) => event({ time: expiredTime + index })),
+        ...Array.from({ length: 2_500 }, (_, index) => event({ time: freshTime + index })),
+      ]
+      for (let offset = 0; offset < rows.length; offset += 500) await driver.write(rows.slice(offset, offset + 500))
+      await client.exec("ANALYZE vitehub_analytics_events")
+
+      let retentionSql = ""
+      let retentionParams: unknown[] = []
+      const original = client.query.bind(client)
+      vi.spyOn(client, "query").mockImplementation(async (text, params, options) => {
+        if (text.toLowerCase().includes('delete from "vitehub_analytics_events"')) {
+          retentionSql = text
+          retentionParams = params ?? []
+        }
+        return original(text, params, options)
+      })
+      await driver.salt("2026-12-22")
+      vi.restoreAllMocks()
+
+      const explained = await client.query<Record<string, string>>(`EXPLAIN ${retentionSql}`, retentionParams)
+      const plan = explained.rows.map(row => Object.values(row)[0]).join("\n")
+      expect(plan).toContain("Tid Scan")
+
+      const afterFirst = await client.query<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterFirst.rows[0]?.total)).toBe(2_750)
+
+      await driver.salt("2026-12-23")
+      const afterSecond = await client.query<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterSecond.rows[0]?.total)).toBe(2_500)
+    }
+    finally {
+      await client.close()
+    }
   })
 })
 
