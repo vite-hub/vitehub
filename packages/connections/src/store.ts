@@ -199,6 +199,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   let activityIndexes: Promise<void> | undefined
   let ready: Promise<void> | undefined
   let lastAgePruneAt: number | undefined
+  let activePrunes = 0
   const activityIndexStatements = () => [
     sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_sequence ON vitehub_env_activity (namespace, sequence) WHERE namespace = 'connections'`,
     ...db.postgres ? [] : [sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_time ON vitehub_env_activity (namespace, json_extract(payload, '$.timestamp')) WHERE namespace = 'connections' AND json_valid(payload)`],
@@ -237,7 +238,17 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     const ageIntervalMs = Math.min(MAX_AGE_PRUNE_INTERVAL_MS, Math.floor(limits.maxAgeMs / 2))
     const pruneByAge = lastAgePruneAt === undefined || now - lastAgePruneAt >= ageIntervalMs || now < lastAgePruneAt
     const pruneByCount = Math.random() * Math.ceil(limits.maxRecords / 100) < 1
-    if (!pruneByAge && !pruneByCount) return
+    if (!pruneByCount && (!pruneByAge || activePrunes > 0)) return
+    activePrunes++
+    try {
+      await deleteExpiredActivity(limits, now, pruneByCount)
+      lastAgePruneAt = now
+    }
+    finally {
+      activePrunes--
+    }
+  }
+  async function deleteExpiredActivity(limits: ResolvedActivityRetention, now: number, pruneByCount: boolean): Promise<void> {
     await (activityIndexes ??= createActivityIndexes().catch((error: unknown) => {
       activityIndexes = undefined
       throw error
@@ -250,7 +261,6 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
       ? sql`(namespace = 'connections' AND sequence <= (SELECT sequence FROM vitehub_env_activity WHERE namespace = 'connections' ORDER BY sequence DESC LIMIT 1 OFFSET ${limits.maxRecords})) OR `
       : sql``
     await db.run(sql`DELETE FROM vitehub_env_activity WHERE ${pastMaxRecords}${olderThanCutoff}`)
-    lastAgePruneAt = now
   }
   const access: EnvAccessStore = retention === false
     ? envStore.access
