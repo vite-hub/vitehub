@@ -302,7 +302,7 @@ export const CommentPanel = defineComponent({
         onClose: () => close(),
         onDelete: async (messageId: string) => {
           const at = indexOf(thread.id);
-          if (!(await state.remove(thread.id, messageId))) close(thread.id, true, at);
+          if (!(await state.remove(thread.id, messageId)) && threadId.value === thread.id) close(thread.id, true, at);
         },
         onEdit: (messageId: string, text: string, ids: string[]) => state.edit(thread.id, messageId, text, ids),
         onReopen: () => state.reopen(thread.id),
