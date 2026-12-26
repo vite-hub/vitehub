@@ -13,21 +13,35 @@ function withCapabilities<TEntry extends object>(entry: TEntry): WithCapabilitie
   return entry as WithCapabilities<TEntry>
 }
 
+function readOwnEntry<TEntry extends object>(databases: Readonly<Record<string, TEntry>>, key: string): TEntry | undefined {
+  return Object.hasOwn(databases, key) ? databases[key] : undefined
+}
+
 /**
  * Creates `useDatabase()` for a runtime registry. Each entry gets `capabilities`, read from its database on each access. `names` are the Databases that have a Definition. `databases` can hold
  * more entries, such as the placeholder `default` that backs the `db` export, but `useDatabase()` only returns these.
  */
 export function createUseDatabase<TEntry extends object>(databases: Readonly<Record<string, TEntry>>, names: readonly string[]) {
+  const configured = new Set(names)
+  let defaultResolution: ReturnType<typeof resolveDefaultDatabase> | undefined
+  let sortedNames: string[] | undefined
   return function useDatabase(name?: PropertyKey): WithCapabilities<TEntry> {
     if (name === undefined) {
-      const resolution = resolveDefaultDatabase(names)
-      if (resolution.status === "resolved") return withCapabilities(databases[resolution.name]!)
-      throw resolution.status === "ambiguous"
-        ? databaseErrorDiagnostics.DATABASE_NAME_REQUIRED({ choices: resolution.names })
+      defaultResolution ??= resolveDefaultDatabase(names)
+      if (defaultResolution.status === "resolved") {
+        const entry = readOwnEntry(databases, defaultResolution.name)
+        if (entry) return withCapabilities(entry)
+      }
+      throw defaultResolution.status === "ambiguous"
+        ? databaseErrorDiagnostics.DATABASE_NAME_REQUIRED({ choices: defaultResolution.names })
         : databaseErrorDiagnostics.DATABASE_NOT_FOUND({ choices: [], database: "default" })
     }
-    if (typeof name === "string" && names.includes(name)) return withCapabilities(databases[name]!)
-    throw databaseErrorDiagnostics.DATABASE_NOT_FOUND({ choices: [...names].sort(), database: String(name) })
+    if (typeof name === "string" && configured.has(name)) {
+      const entry = readOwnEntry(databases, name)
+      if (entry) return withCapabilities(entry)
+    }
+    sortedNames ??= [...names].sort()
+    throw databaseErrorDiagnostics.DATABASE_NOT_FOUND({ choices: sortedNames, database: String(name) })
   }
 }
 

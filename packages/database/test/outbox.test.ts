@@ -281,6 +281,43 @@ describe.each(databases)("outbox on %s", (_, open) => {
     expect(await outbox.list()).toMatchObject([{ options: options.at(-1), state: "sent" }])
   })
 
+  it("prunes expired held rows in batched DELETE statements instead of one query per row", async () => {
+    const { db, stage } = await openOutbox(open)
+    const now = Date.now()
+    const run = (query: ReturnType<typeof sql>) => db.execute ? db.execute(query) : db.all?.(query)
+    await stage({ payload: 1, topic: "init" })
+    const expiredOptions = JSON.stringify({ dedupeUntil: now - 10_000 })
+    const activeOptions = JSON.stringify({ dedupeUntil: now + 60_000 })
+    const values = Array.from({ length: 150 }, (_, index) =>
+      sql`(${`held-${index}`}, 'jobs', ${`k-${index}`}, '{}', ${expiredOptions}, 'sent', 1, ${now - 60_000}, ${now - 60_000}, ${now - 60_000})`)
+    values.push(sql`('kept', 'jobs', 'k-kept', '{}', ${activeOptions}, 'sent', 1, ${now - 60_000}, ${now - 60_000}, ${now - 60_000})`)
+    await run(sql`INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at, sent_at) VALUES ${sql.join(values, sql`, `)}`)
+
+    let calls = 0
+    const execute = db.execute?.bind(db)
+    const all = db.all?.bind(db)
+    const tracked = execute
+      ? {
+          execute: (statement: ReturnType<typeof sql>) => {
+            calls++
+            return execute(statement)
+          },
+        }
+      : {
+          all: (statement: ReturnType<typeof sql>) => {
+            calls++
+            return all ? all(statement) : Promise.resolve([])
+          },
+        }
+    const trackedOutbox = createOutbox(tracked)
+    await trackedOutbox.list({ limit: 1 })
+    calls = 0
+
+    expect(await trackedOutbox.prune(now)).toBe(150)
+    expect(calls).toBeLessThanOrEqual(db.execute ? 4 : 5)
+    expect(await trackedOutbox.list({ topic: "jobs" })).toMatchObject([{ id: "kept", state: "sent" }])
+  })
+
   it("claims a message once, retries with backoff, and stops at the attempt cap", async () => {
     const { outbox, stage } = await openOutbox(open)
     const { id } = await stage({ payload: "x", topic: "jobs" })

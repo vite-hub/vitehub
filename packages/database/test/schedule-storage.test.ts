@@ -1,14 +1,21 @@
+import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
-import { expect, it, onTestFinished, vi } from "vitest"
+import { drizzle as drizzleLibsql } from "drizzle-orm/libsql"
+import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
+import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 
+import { queryRows } from "../src/runtime/idempotency.ts"
 import { createDatabaseScheduleStorage } from "../src/runtime/schedule-storage.ts"
+
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 it("uses the key index to list live Schedule history under a literal prefix", async () => {
   const client = createClient({ url: ":memory:" })
   onTestFinished(() => client.close())
-  const db = drizzle({ client })
+  const db = drizzleLibsql({ client })
   const storage = createDatabaseScheduleStorage(db)
   const base = "history/📅*?[%]_/"
   await storage.setMany([
@@ -29,7 +36,7 @@ it("uses the key index to list live Schedule history under a literal prefix", as
 it("reads keys in input order with getMany, skips expired rows, and chunks over 99 keys", async () => {
   const client = createClient({ url: ":memory:" })
   onTestFinished(() => client.close())
-  const db = drizzle({ client })
+  const db = drizzleLibsql({ client })
   const storage = createDatabaseScheduleStorage(db)
 
   await expect(storage.getMany([])).resolves.toEqual([])
@@ -53,10 +60,9 @@ it("reads keys in input order with getMany, skips expired rows, and chunks over 
 
 it("sweeps expired rows in bounded throttled batches using the expires_at index without failing writes", async () => {
   vi.useFakeTimers({ now: new Date("2026-07-01T00:00:00Z") })
-  onTestFinished(() => { vi.useRealTimers() })
   const client = createClient({ url: ":memory:" })
   onTestFinished(() => client.close())
-  const db = drizzle({ client })
+  const db = drizzleLibsql({ client })
   let failDeletes = false
   const storage = createDatabaseScheduleStorage({
     all: async (statement) => {
@@ -75,13 +81,10 @@ it("sweeps expired rows in bounded throttled batches using the expires_at index 
     await db.all(sql`INSERT INTO vitehub_schedule_kv (id, value, expires_at) VALUES ${sql.join(chunk, sql`, `)}`)
   }
 
-  const plan = await db.all(sql`EXPLAIN QUERY PLAN SELECT id FROM vitehub_schedule_kv WHERE expires_at IS NOT NULL AND expires_at <= ${Date.now()} LIMIT 1000`)
+  const plan = await db.all(sql`EXPLAIN QUERY PLAN SELECT rowid FROM vitehub_schedule_kv WHERE expires_at IS NOT NULL AND expires_at <= ${Date.now()} LIMIT 1000`)
   expect(plan).toContainEqual(expect.objectContaining({ detail: expect.stringContaining("vitehub_schedule_kv_expires_at") }))
 
-  const countExpired = async () => {
-    const [row] = await db.all(sql`SELECT COUNT(*) AS count FROM vitehub_schedule_kv WHERE expires_at IS NOT NULL AND expires_at <= ${Date.now()}`) as Array<{ count: number }>
-    return Number(row!.count)
-  }
+  const countExpired = async () => Number((await queryRows(db, sql`SELECT COUNT(*) AS count FROM vitehub_schedule_kv WHERE expires_at IS NOT NULL AND expires_at <= ${Date.now()}`))[0]?.count)
 
   await storage.set("live/within-throttle", { ok: true })
   expect(await countExpired()).toBe(1_500)
@@ -101,4 +104,63 @@ it("sweeps expired rows in bounded throttled batches using the expires_at index 
   vi.advanceTimersByTime(10 * 60_000)
   await expect(storage.set("live/after-sweep-error", { ok: true })).resolves.toBeUndefined()
   await expect(storage.get("live/after-sweep-error")).resolves.toEqual({ ok: true })
+})
+
+it("uses an indexable literal prefix scan on Postgres even with wildcard characters", async () => {
+  const pg = new PGlite()
+  onTestFinished(() => pg.close())
+  const db = drizzlePglite({ client: pg })
+  const storage = createDatabaseScheduleStorage(db)
+  const base = "history/📅*?[%]_/"
+  await storage.setMany([
+    [`${base}z`, 1],
+    [`${base}a`, 2],
+    [`${base}expired`, 3, { ttl: 0 }],
+    ["history/📅*?[%]_0", 4],
+    ["history/📅*?[%]./other", 5],
+  ])
+  await pg.exec(`
+    INSERT INTO vitehub_schedule_kv (id, value, expires_at)
+    SELECT 'other/' || lpad(g::text, 5, '0'), '1', NULL
+    FROM generate_series(1, 2000) AS g
+  `)
+  await pg.exec("ANALYZE vitehub_schedule_kv")
+
+  const execute = vi.spyOn(db, "execute")
+  await expect(storage.keys(base)).resolves.toEqual([`${base}a`, `${base}z`])
+  const query = execute.mock.calls[0]?.[0]
+  expect(query).toBeDefined()
+  if (!query) return
+  const plan = await queryRows(db, sql`EXPLAIN ${query}`)
+  const text = plan.map(row => String(row["QUERY PLAN"])).join("\n")
+  expect(text).toContain("vitehub_schedule_kv_id_c")
+  expect(text).not.toContain("Seq Scan")
+})
+
+it("sweeps expired Schedule rows in bounded batches on Postgres with an expires_at index", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  const pg = new PGlite()
+  onTestFinished(() => pg.close())
+  const db = drizzlePglite({ client: pg })
+  const storage = createDatabaseScheduleStorage(db)
+  await storage.set("seed", 1)
+
+  const indexes = await queryRows(db, sql`SELECT indexname FROM pg_indexes WHERE tablename = 'vitehub_schedule_kv'`)
+  expect(indexes.map(row => String(row.indexname))).toContain("vitehub_schedule_kv_expires_at")
+
+  const past = Date.now() - 10_000
+  await pg.exec(`
+    INSERT INTO vitehub_schedule_kv (id, value, expires_at)
+    SELECT 'exp/' || g, '1', ${past}
+    FROM generate_series(1, 1200) AS g
+  `)
+
+  vi.advanceTimersByTime(10 * 60_000)
+  await storage.set("live-1", 1)
+  const countRemaining = async () => Number((await queryRows(db, sql`SELECT count(*) AS count FROM vitehub_schedule_kv WHERE expires_at IS NOT NULL`))[0]?.count)
+  expect(await countRemaining()).toBe(200)
+
+  vi.advanceTimersByTime(10 * 60_000)
+  await storage.set("live-2", 2)
+  expect(await countRemaining()).toBe(0)
 })

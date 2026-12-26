@@ -25,34 +25,55 @@ export interface ScheduleStorage {
 const table = sql.raw("vitehub_schedule_kv")
 const sweepInterval = 600_000
 const sweepLimit = 1_000
-const ready = new WeakMap<object, Promise<void>>()
+const ready = new WeakMap<object, true | Promise<void>>()
 const swept = new WeakMap<object, number>()
+const sweeping = new WeakSet<object>()
+
+function prefixEnd(prefix: string): string | undefined {
+  const points = Array.from(prefix)
+  while (points.at(-1) === "\u{10FFFF}") points.pop()
+  const last = points.pop()?.codePointAt(0)
+  if (last === undefined) return undefined
+  return points.join("") + String.fromCodePoint(last === 0xD7FF ? 0xE000 : last + 1)
+}
 
 function createTable(db: IdempotencyDatabase): Promise<void> {
-  let promise = ready.get(db)
-  if (!promise) {
-    promise = (async () => {
-      const expiresAt = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
-      await queryRows(db, sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, expires_at ${expiresAt})`)
-      await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_expires_at ON ${table} (expires_at)`)
-    })()
-    promise.catch(() => ready.delete(db))
-    ready.set(db, promise)
-  }
+  const current = ready.get(db)
+  if (current === true) return Promise.resolve()
+  if (current) return current
+  const promise = (async () => {
+    const expiresAt = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
+    await queryRows(db, sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, expires_at ${expiresAt})`)
+    await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_expires_at ON ${table} (expires_at)`)
+    if (db.execute) await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_id_c ON ${table} (id COLLATE "C")`)
+    ready.set(db, true)
+  })()
+  promise.catch(() => {
+    if (ready.get(db) === promise) ready.delete(db)
+  })
+  ready.set(db, promise)
   return promise
 }
 
 async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
+  if (sweeping.has(db)) return
   const last = swept.get(db)
   if (last !== undefined && now >= last && now - last < sweepInterval) return
+  sweeping.add(db)
   swept.set(db, now)
   try {
-    await queryRows(db, sql`DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} LIMIT ${sweepLimit}) AND expires_at <= ${now}`)
+    const statement = db.execute
+      ? sql`DELETE FROM ${table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} LIMIT ${sweepLimit} FOR UPDATE SKIP LOCKED))`
+      : sql`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} LIMIT ${sweepLimit}) AND expires_at <= ${now}`
+    await queryRows(db, statement)
   }
   catch (error) {
     logFailure({ field: "database", fields: { op: "schedule-kv-sweep" }, message: "Database could not delete expired schedule keys", error }, () => {
       console.warn("[vitehub] Database could not delete expired schedule keys. It tries again in ten minutes.", error)
     })
+  }
+  finally {
+    sweeping.delete(db)
   }
 }
 
@@ -60,8 +81,18 @@ async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
 export function createDatabaseScheduleStorage(db: IdempotencyDatabase): ScheduleStorage {
   const live = () => sql`(expires_at IS NULL OR expires_at > ${Date.now()})`
   const run = async (statement: ReturnType<typeof sql>) => {
-    await createTable(db)
-    return await queryRows(db, statement)
+    const state = ready.get(db)
+    if (state && state !== true) await state
+    try {
+      const rows = await queryRows(db, statement)
+      if (ready.get(db) !== true) ready.set(db, true)
+      return rows
+    }
+    catch (error) {
+      if (ready.get(db) === true) throw error
+      await createTable(db).catch(() => { throw error })
+      return await queryRows(db, statement)
+    }
   }
   const setMany: ScheduleStorage["setMany"] = async (entries) => {
     if (!entries.length) return
@@ -98,10 +129,14 @@ export function createDatabaseScheduleStorage(db: IdempotencyDatabase): Schedule
       return (await run(sql`SELECT 1 AS found FROM ${table} WHERE id = ${key} AND ${live()}`)).length > 0
     },
     async keys(base = "") {
-      const prefix = !db.execute && base.endsWith("/")
-        ? sql`id >= ${base} AND id < ${base.slice(0, -1) + "0"}`
-        : sql`substr(id, 1, ${[...base].length}) = ${base}`
-      const rows = await run(sql`SELECT id FROM ${table} WHERE ${prefix} AND ${live()} ORDER BY id`)
+      const column = db.execute ? sql.raw('id COLLATE "C"') : sql.raw("id")
+      const end = base ? prefixEnd(base) : undefined
+      const where = !base
+        ? live()
+        : end === undefined
+          ? sql`${column} >= ${base} AND ${live()}`
+          : sql`${column} >= ${base} AND ${column} < ${end} AND ${live()}`
+      const rows = await run(sql`SELECT id FROM ${table} WHERE ${where} ORDER BY ${column}`)
       return rows.map(row => String(row.id))
     },
     set: (key, value, options) => setMany([[key, value, options]]),

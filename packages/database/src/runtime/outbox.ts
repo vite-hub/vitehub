@@ -14,6 +14,7 @@
 import { sql } from "drizzle-orm"
 
 import { afterBatchCommit, afterCommit, openTransactionRoot, transactionDatabase } from "./after-commit.ts"
+import { chunkParameters } from "./chunk-parameters.ts"
 import { queryRows } from "./idempotency.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -159,6 +160,7 @@ function createStatements(db: IdempotencyDatabase): SQL[] {
     sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, payload TEXT NOT NULL, options TEXT, state TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt_at ${time} NOT NULL, claimed_until ${time}, last_error TEXT, created_at ${time} NOT NULL, sent_at ${time})`,
     sql`CREATE UNIQUE INDEX IF NOT EXISTS vitehub_outbox_topic_key ON ${table} (topic, idempotency_key)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_due ON ${table} (state, next_attempt_at)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_state_sent_at ON ${table} (state, sent_at)`,
   ]
 }
 
@@ -351,10 +353,14 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       const plain = await query(sql`DELETE FROM ${table} WHERE ${sentBefore} AND (options IS NULL OR NOT ${holds}) RETURNING id`)
       const held = await query(sql`SELECT id, options FROM ${table} WHERE ${sentBefore} AND ${holds}`)
       const now = Date.now()
-      let pruned = plain.length
+      const expiredIds: string[] = []
       for (const row of held) {
         if ((dedupeDeadline(row.options) ?? -Infinity) > now) continue
-        pruned += (await query(sql`DELETE FROM ${table} WHERE id = ${row.id} AND state = 'sent' RETURNING id`)).length
+        expiredIds.push(String(row.id))
+      }
+      let pruned = plain.length
+      for (const ids of chunkParameters(expiredIds, { limit: isPostgres(db) ? 1000 : 100 })) {
+        pruned += (await query(sql`DELETE FROM ${table} WHERE id IN (${sql.join(ids.map(id => sql`${id}`), sql`, `)}) AND state = 'sent' RETURNING id`)).length
       }
       return pruned
     },
