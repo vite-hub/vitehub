@@ -95,8 +95,8 @@ describe("KV Schedule Run Store batching", () => {
     })
 
     expect(nextRun.status).toBe("completed")
-    expect(counts.set).toBe(0)
-    expect(counts.setMany).toBe(4)
+    expect(counts.set).toBe(1)
+    expect(counts.setMany).toBe(3)
 
     for (let index = 0; index < 15; index++) {
       const entry = [...data.entries()].find(([key]) => key.endsWith(`/satt_prev_${index}`))?.[1]
@@ -105,6 +105,39 @@ describe("KV Schedule Run Store batching", () => {
     const newestEntry = [...data.entries()].find(([key]) => key.includes("/newest-run/"))?.[1]
     expect(newestEntry?.ttl).toBeUndefined()
     expect(newestEntry?.value).toMatchObject({ id: nextRun.id })
+  })
+
+  it("keeps the running run as newest when a batch writes everything except the attempt", async () => {
+    const { kv } = createCountedViteHubKV()
+    const store = createKVScheduleRunStore({ kvStore: createScheduleKVStorage(kv) })
+    const at = new Date("2026-06-01T00:00:00.000Z")
+    const previous = await store.createRun({
+      attemptCount: 1,
+      createdAt: at,
+      id: "srun_static_previous",
+      scheduleId: "job",
+      scheduledAt: at,
+      status: "running",
+      target: "job",
+      updatedAt: at,
+    })
+    const setMany = kv.setMany.bind(kv)
+    kv.setMany = async (entries, options) => {
+      const completed = entries.filter(entry => !entry.key.includes("/schedule-run-attempts/"))
+      await setMany(completed, options)
+      return [completed.length === entries.length ? undefined : new Error("attempt failed"), undefined]
+    }
+
+    await expect(executeSchedule({
+      definition: { cron: "*/5 * * * *", run: async () => "ok" },
+      runStore: store,
+      scheduleId: "job",
+      scheduledAt: new Date("2026-06-01T00:05:00.000Z"),
+      source: "static",
+      target: "job",
+    })).rejects.toThrow("attempt failed")
+
+    expect(await store.listRuns({ idPrefix: "srun_static_", limit: 1, scheduleId: "job" })).toEqual([previous])
   })
 
   it("preserves checkpoint and previous run state when setMany fails during retirement", async () => {
