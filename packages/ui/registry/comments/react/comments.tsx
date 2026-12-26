@@ -27,7 +27,7 @@ import {
 } from "@vite-hub/ui/comments/core";
 import type { CommentComposerSubmit, CommentComposerView, CommentThreadAction } from "@vite-hub/ui/comments/core";
 import { createContext, Fragment, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, ReactNode, Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "../../attachment/react/index.ts";
 import { AvatarStack } from "../../avatar-stack/react/index.ts";
 import type { NoEmits } from "../../core/contract.ts";
@@ -53,6 +53,8 @@ import type {
   CommentThreadProps as CommentThreadContract,
   CommentThreadSlots,
 } from "../types.ts";
+import { CommentImageStack, ImageGallery, ThreadPortalsContext } from "./images.tsx";
+import type { CommentStackImage, ThreadPortals } from "./images.tsx";
 import { Button, DropdownMenu, Icon, Modal } from "./parts.tsx";
 import { observe, useChange, useOptionalComments, useRerender, useStable, useTask } from "./state.ts";
 
@@ -66,13 +68,10 @@ export type CommentReplyProps = ReactProps<CommentReplyContract, NoEmits, Commen
 export type CommentThreadProps = ReactProps<CommentThreadContract, CommentThreadEmits, Omit<CommentThreadSlots<ReactNode>, "attachments">> & { replyAttachments?: CommentReplyProps["attachments"]; ref?: Ref<CommentThreadHandle> };
 export type CommentRowProps = ReactProps<CommentRowContract, NoEmits, CommentRowPartSlots>;
 
-// SAFETY: CSSProperties has no index for custom properties, so the literal needs the type.
-const emptyStack = { "--vh-fan-count": 0, "--vh-fan-left": "0px", "--vh-fan-offset": "0px", "--vh-fan-room": "0px" } as CSSProperties;
-
 export function CommentComposer(props: CommentComposerProps) {
   const {
     value, mentions, variant = "comment", placeholder, label, maxlength, attachLabel, submitLabel, submitTitle, busy = false, error,
-    accept, layout = "box", size = "md", frame = "field", extra, actions, "mention-item": mentionItem, "mention-empty": mentionEmpty, ref,
+    accept, layout = "box", size = "md", frame = "field", extra, actions, previewImage, "mention-item": mentionItem, "mention-empty": mentionEmpty, ref,
   } = props;
   const rerender = useRerender();
   const comments = useOptionalComments();
@@ -132,6 +131,16 @@ export function CommentComposer(props: CommentComposerProps) {
   const shown = core.shownValue();
   const list = core.files();
   const fileParts = list.map(core.partOf);
+  const removeFile = (index: number) => core.keepParts(fileParts.filter((_, at) => at !== index));
+  const stackImages: CommentStackImage[] = [];
+  const others: Array<{ file: (typeof fileParts)[number]; index: number; key: string }> = [];
+  const indices = new Map<string, number>();
+  fileParts.forEach((file, index) => {
+    const key = indices.has(file.url) ? `${file.url}#${index}` : file.url;
+    indices.set(key, index);
+    if (file.mediaType.startsWith("image/")) stackImages.push({ key, name: file.filename ?? "Picture", url: file.url });
+    else others.push({ file, index, key });
+  });
 
   useLayoutEffect(() => {
     for (const resolve of waiting.current.splice(0)) resolve();
@@ -216,23 +225,24 @@ export function CommentComposer(props: CommentComposerProps) {
         >
           {core.attachmentsOn() ? (
             <>
-              <div
-                aria-label="Attached 0 pictures"
-                data-slot="comment-image-stack"
-                role="group"
-                style={emptyStack}
-              >
-                <button aria-expanded="false" aria-label="Show 0 pictures" data-slot="comment-image-stack-toggle" type="button" />
-                <div data-slot="comment-image-stack-cards" />
-              </div>
-              {fileParts.length > 0 ? (
+              <CommentImageStack
+                disabled={busy}
+                images={stackImages}
+                onRemove={(key) => {
+                  const index = indices.get(key);
+                  if (index !== undefined) removeFile(index);
+                }}
+                origin={core.takeOrigin}
+                previewImage={previewImage}
+              />
+              {others.length > 0 ? (
                 <AttachmentGroup data-slot="prompt-input-attachments">
-                  {fileParts.map((file, index) => (
-                    <Attachment key={`${file.url}#${index}`} size="xs">
+                  {others.map(({ file, index, key }) => (
+                    <Attachment key={key} size="xs">
                       <AttachmentMedia kind="icon"><Icon name={commentIcons.file} /></AttachmentMedia>
                       <AttachmentContent><AttachmentTitle>{file.filename ?? file.mediaType}</AttachmentTitle></AttachmentContent>
                       <AttachmentActions>
-                        <AttachmentAction disabled={busy} label={`Remove ${file.filename ?? "attachment"}`} onClick={() => core.keepParts(fileParts.filter((_, at) => at !== index))}>
+                        <AttachmentAction disabled={busy} label={`Remove ${file.filename ?? "attachment"}`} onClick={() => removeFile(index)}>
                           <Icon name={commentIcons.close} />
                         </AttachmentAction>
                       </AttachmentActions>
@@ -317,19 +327,22 @@ function ReplyVia({ message, compact }: { message: CommentMessage; compact: bool
 function ReplyAttachments({ message, url }: { message: CommentMessage; url: CommentReplyProps["attachmentUrl"] }) {
   if (message.attachments.length === 0) return null;
   const { images, files } = commentAttachmentItems(message, url);
-  const items = [...images.map((item) => ({ href: item.src, key: item.key, name: item.name })), ...files];
-  if (items.length === 0) return null;
   return (
-    <AttachmentGroup data-slot="comment-reply-attachments">
-      {items.map((item) => (
-        <Attachment key={item.key} size="xs">
-          <AttachmentMedia kind="icon"><Icon name={commentIcons.file} /></AttachmentMedia>
-          <AttachmentContent>
-            <AttachmentTitle>{item.href ? <a href={item.href} rel="noreferrer" target="_blank">{item.name}</a> : item.name}</AttachmentTitle>
-          </AttachmentContent>
-        </Attachment>
-      ))}
-    </AttachmentGroup>
+    <>
+      {images.length > 0 ? <ImageGallery images={images} /> : null}
+      {files.length > 0 ? (
+        <AttachmentGroup data-slot="comment-reply-attachments">
+          {files.map((item) => (
+            <Attachment key={item.key} size="xs">
+              <AttachmentMedia kind="icon"><Icon name={commentIcons.file} /></AttachmentMedia>
+              <AttachmentContent>
+                <AttachmentTitle>{item.href ? <a href={item.href} rel="noreferrer" target="_blank">{item.name}</a> : item.name}</AttachmentTitle>
+              </AttachmentContent>
+            </Attachment>
+          ))}
+        </AttachmentGroup>
+      ) : null}
+    </>
   );
 }
 
@@ -463,6 +476,9 @@ export function CommentThread(props: CommentThreadProps) {
   const comments = useOptionalComments();
   const root = useRef<HTMLElement>(null);
   const confirmation = useRef<HTMLDivElement>(null);
+  const inherited = useContext(ThreadPortalsContext);
+  const [own] = useState<ThreadPortals>(() => new Set());
+  const portals = inherited ?? own;
   const composer = useRef<CommentComposerHandle>(null);
   const [reply, setReply] = useModel(props.reply, defaultReply, props.onReplyChange);
   const [picked, setPicked] = useModel<string[]>(props.mentions, defaultMentions, props.onMentionsChange);
@@ -485,9 +501,9 @@ export function CommentThread(props: CommentThreadProps) {
   useEffect(() => watchThreadOutsidePress({
     close: () => latest.current.onClose?.(),
     enabled: () => !latest.current.preview && (latest.current.dismissible ?? true),
-    portals: () => [confirmation.current ?? undefined],
+    portals: () => [confirmation.current ?? undefined, ...[...portals].map((portal) => portal.current ?? undefined)],
     root: () => root.current,
-  }), []);
+  }), [portals]);
   useChange([refocus], () => composer.current?.focus());
 
   async function send(submit: CommentComposerSubmit) {
@@ -542,126 +558,128 @@ export function CommentThread(props: CommentThreadProps) {
   const failure = task.error ?? error;
 
   return (
-    <section
-      aria-label={commentTitle(thread)}
-      {...deliveryAttributes(thread.delivery)}
-      data-size={size}
-      data-slot="comment-thread"
-      data-status={thread.status}
-      ref={root}
-      role="dialog"
-      tabIndex={-1}
-    >
-      <header data-slot="comment-thread-header">
-        {back ? <Button aria-label="Back to comments" color="neutral" icon={commentIcons.arrowLeft} onClick={close} size="xs" variant="ghost" /> : null}
-        <span data-slot="comment-thread-title">{commentHeading(thread)}</span>
-        <span data-slot="comment-thread-spacer" />
-        {actions !== undefined ? <div data-slot="comment-thread-actions">{renderSlot(actions, { thread })}</div> : null}
-        {items.length ? (
-          <DropdownMenu
-            className={deletable ? "vh-comment-menu vh-comment-menu-delete" : "vh-comment-menu"}
-            items={items}
-            trigger={(trigger) => <Button {...trigger} aria-label="More actions" color="neutral" icon={commentIcons.more} size="xs" variant="ghost" />}
-          />
-        ) : null}
-        {allowed("resolve") ? (
-          <Button
-            aria-label={resolved ? "Reopen" : "Resolve"}
-            color="neutral"
-            icon={resolved ? commentIcons.reopen : commentIcons.check}
-            onClick={() => {
-              if (!root.current || !shakeDirtyComposers(root.current)) void act(resolved ? onReopen : onResolve);
-            }}
-            size="xs"
-            variant="ghost"
-          />
-        ) : null}
-        {back ? null : <Button aria-label="Close" color="neutral" icon={commentIcons.close} onClick={close} size="xs" variant="ghost" />}
-      </header>
-      {deletable ? (
-        <Modal content="vh-comment-confirm" onClose={cancel} open={confirmingThread === thread.id} overlay="vh-comment-backdrop" title="Delete this thread?">
-          <div ref={confirmation}>
-            <header>
-              <strong>Delete this thread?</strong>
-              <p>The comment and every reply to it go away for everyone.</p>
-              <Button aria-label="Close" color="neutral" icon={commentIcons.close} onClick={cancel} size="xs" variant="ghost" />
-            </header>
-            <footer>
-              <Button color="neutral" label="Cancel" onClick={cancel} variant="ghost" />
-              <Button
-                color="error"
-                label="Delete thread"
-                onClick={() => {
-                  if (confirmingThread !== thread.id) return;
-                  cancel();
-                  void act(onDeleteThread);
-                }}
-              />
-            </footer>
-          </div>
-        </Modal>
-      ) : null}
-      <MotionList render={({ props: part, children }) => <div {...part} data-slot="comment-thread-messages">{children}</div>}>
-        {lead}
-        {detached ? <p data-slot="comment-thread-detached" role="status">The place of this comment is no longer on the page.</p> : null}
-        {thread.messages.map((message, index) => (
-          <Fragment key={message.id}>
-            {resolved && message === later[0] ? <ResolvedMarker thread={thread} /> : null}
-            <CommentReply
-              attachmentUrl={attachmentUrl}
-              attachments={replyAttachments}
-              body={body}
-              confirmDelete={index === 0}
-              deletable={allowed("delete", message)}
-              editable={allowed("edit", message)}
-              footer={footer}
-              mention-empty={props["mention-empty"]}
-              mention-item={props["mention-item"]}
-              message={message}
-              onDelete={onDelete}
-              onEdit={onEdit}
-              people={people}
-              size={size}
-              status={status}
-              user={person}
-              users={users}
+    <ThreadPortalsContext value={portals}>
+      <section
+        aria-label={commentTitle(thread)}
+        {...deliveryAttributes(thread.delivery)}
+        data-size={size}
+        data-slot="comment-thread"
+        data-status={thread.status}
+        ref={root}
+        role="dialog"
+        tabIndex={-1}
+      >
+        <header data-slot="comment-thread-header">
+          {back ? <Button aria-label="Back to comments" color="neutral" icon={commentIcons.arrowLeft} onClick={close} size="xs" variant="ghost" /> : null}
+          <span data-slot="comment-thread-title">{commentHeading(thread)}</span>
+          <span data-slot="comment-thread-spacer" />
+          {actions !== undefined ? <div data-slot="comment-thread-actions">{renderSlot(actions, { thread })}</div> : null}
+          {items.length ? (
+            <DropdownMenu
+              className={deletable ? "vh-comment-menu vh-comment-menu-delete" : "vh-comment-menu"}
+              items={items}
+              trigger={(trigger) => <Button {...trigger} aria-label="More actions" color="neutral" icon={commentIcons.more} size="xs" variant="ghost" />}
             />
-          </Fragment>
-        ))}
-        {resolved && later.length === 0 ? <ResolvedMarker thread={thread} /> : null}
-        {after !== undefined ? <div data-slot="comment-thread-after">{renderSlot(after, { thread })}</div> : null}
-      </MotionList>
-      {!mayReply && failure ? <p role="alert">{failure}</p> : null}
-      {mayReply ? (
-        <CommentComposer
-          accept={accept}
-          attachments={attachments}
-          autofocus={false}
-          busy={busy || task.busy}
-          error={failure}
-          extra={composerExtra}
-          files={files}
-          guard={false}
-          layout="row"
-          mention-empty={props["mention-empty"]}
-          mention-item={props["mention-item"]}
-          mentions={picked}
-          onCancel={close}
-          onFilesChange={setFiles}
-          onMentionsChange={setPicked}
-          onSubmit={send}
-          onValueChange={setReply}
-          participants={participants}
-          people={people}
-          ref={composer}
-          size={size}
-          user={person}
-          users={users}
-          value={reply}
-          variant="reply"
-        />
-      ) : null}
-    </section>
+          ) : null}
+          {allowed("resolve") ? (
+            <Button
+              aria-label={resolved ? "Reopen" : "Resolve"}
+              color="neutral"
+              icon={resolved ? commentIcons.reopen : commentIcons.check}
+              onClick={() => {
+                if (!root.current || !shakeDirtyComposers(root.current)) void act(resolved ? onReopen : onResolve);
+              }}
+              size="xs"
+              variant="ghost"
+            />
+          ) : null}
+          {back ? null : <Button aria-label="Close" color="neutral" icon={commentIcons.close} onClick={close} size="xs" variant="ghost" />}
+        </header>
+        {deletable ? (
+          <Modal content="vh-comment-confirm" onClose={cancel} open={confirmingThread === thread.id} overlay="vh-comment-backdrop" title="Delete this thread?">
+            <div ref={confirmation}>
+              <header>
+                <strong>Delete this thread?</strong>
+                <p>The comment and every reply to it go away for everyone.</p>
+                <Button aria-label="Close" color="neutral" icon={commentIcons.close} onClick={cancel} size="xs" variant="ghost" />
+              </header>
+              <footer>
+                <Button color="neutral" label="Cancel" onClick={cancel} variant="ghost" />
+                <Button
+                  color="error"
+                  label="Delete thread"
+                  onClick={() => {
+                    if (confirmingThread !== thread.id) return;
+                    cancel();
+                    void act(onDeleteThread);
+                  }}
+                />
+              </footer>
+            </div>
+          </Modal>
+        ) : null}
+        <MotionList render={({ props: part, children }) => <div {...part} data-slot="comment-thread-messages">{children}</div>}>
+          {lead}
+          {detached ? <p data-slot="comment-thread-detached" role="status">The place of this comment is no longer on the page.</p> : null}
+          {thread.messages.map((message, index) => (
+            <Fragment key={message.id}>
+              {resolved && message === later[0] ? <ResolvedMarker thread={thread} /> : null}
+              <CommentReply
+                attachmentUrl={attachmentUrl}
+                attachments={replyAttachments}
+                body={body}
+                confirmDelete={index === 0}
+                deletable={allowed("delete", message)}
+                editable={allowed("edit", message)}
+                footer={footer}
+                mention-empty={props["mention-empty"]}
+                mention-item={props["mention-item"]}
+                message={message}
+                onDelete={onDelete}
+                onEdit={onEdit}
+                people={people}
+                size={size}
+                status={status}
+                user={person}
+                users={users}
+              />
+            </Fragment>
+          ))}
+          {resolved && later.length === 0 ? <ResolvedMarker thread={thread} /> : null}
+          {after !== undefined ? <div data-slot="comment-thread-after">{renderSlot(after, { thread })}</div> : null}
+        </MotionList>
+        {!mayReply && failure ? <p role="alert">{failure}</p> : null}
+        {mayReply ? (
+          <CommentComposer
+            accept={accept}
+            attachments={attachments}
+            autofocus={false}
+            busy={busy || task.busy}
+            error={failure}
+            extra={composerExtra}
+            files={files}
+            guard={false}
+            layout="row"
+            mention-empty={props["mention-empty"]}
+            mention-item={props["mention-item"]}
+            mentions={picked}
+            onCancel={close}
+            onFilesChange={setFiles}
+            onMentionsChange={setPicked}
+            onSubmit={send}
+            onValueChange={setReply}
+            participants={participants}
+            people={people}
+            ref={composer}
+            size={size}
+            user={person}
+            users={users}
+            value={reply}
+            variant="reply"
+          />
+        ) : null}
+      </section>
+    </ThreadPortalsContext>
   );
 }
 

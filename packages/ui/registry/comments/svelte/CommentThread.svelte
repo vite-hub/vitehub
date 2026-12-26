@@ -16,7 +16,7 @@
   import type { CommentMessage } from "@vite-hub/comments/client";
   import { commentIcons, commentReplySnapshot, commentReplyUnchanged, commentThreadMenu, commentThreadParticipants, commentThreadPeople, defaultCommentCan, runCommentAction, shakeDirtyComposers, watchThreadOutsidePress } from "@vite-hub/ui/comments/core";
   import type { CommentComposerSubmit, CommentThreadAction } from "@vite-hub/ui/comments/core";
-  import { tick, untrack } from "svelte";
+  import { getContext, setContext, tick, untrack } from "svelte";
   import { Marker, MarkerContent } from "../../marker/svelte/index.ts";
   import { MotionList, RollNumber } from "../../motion/svelte/index.ts";
   import { writerName } from "../person.ts";
@@ -27,6 +27,8 @@
   import CommentModal from "./CommentModal.svelte";
   import CommentReply from "./CommentReply.svelte";
   import { useOptionalComments } from "./comments.svelte.ts";
+  import { threadPortals } from "./portals.ts";
+  import type { ThreadPortal } from "./portals.ts";
   import { createTask, stable } from "./reactive.svelte.ts";
 
   const none: never[] = [];
@@ -43,6 +45,8 @@
   let confirmation = $state<HTMLDivElement>();
   let composer = $state<{ focus: () => void }>();
   let confirmingThread = $state<string>();
+  const portals = getContext<Set<ThreadPortal> | undefined>(threadPortals) ?? new Set<ThreadPortal>();
+  setContext(threadPortals, portals);
   const { run, view: task } = createTask();
 
   const replyText = $derived(reply ?? defaultReply);
@@ -71,7 +75,7 @@
   $effect(() => untrack(() => watchThreadOutsidePress({
     close: () => onClose?.(),
     enabled: () => !preview && dismissible,
-    portals: () => [confirmation],
+    portals: () => [confirmation, ...[...portals].map((portal) => portal())],
     root: () => root,
   })));
 

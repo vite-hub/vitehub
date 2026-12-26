@@ -1,19 +1,11 @@
-import { computed, defineComponent, h, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, type PropType, ref } from "vue";
+import { computed, defineComponent, h, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, type PropType, reactive, ref } from "vue";
 import { type MotionRenderProps, RollNumber } from "../components/motion.ts";
 import { useViteHubUIIcons } from "../config.ts";
-import { createMotionList, type MotionList } from "../motion/list.ts";
-import { travel } from "../motion/helpers/travel.ts";
+import { type CommentStackImage, createImageStack, type ImageStackView, pictureLabel, stackBounds, stackVariables } from "./comment-image-stack-core.ts";
 import { useImageZoom } from "./image-gallery.ts";
 import { ViteHubButton } from "../ui-sdk/components.ts";
 
-/** A picture in a comment box: the key that `remove` gives back, its file name, and its preview URL. */
-export interface CommentStackImage {
-  key: string;
-  name: string;
-  url: string;
-}
-
-const closeDelay = 250;
+export type { CommentStackImage } from "./comment-image-stack-core.ts";
 
 /**
  * The pictures of a comment box as one stack of cards beside the text, with their count. Hover or focus fans them out
@@ -38,143 +30,63 @@ export const CommentImageStack = defineComponent({
     const icons = useViteHubUIIcons();
     const root = ref<HTMLElement>();
     const cards = ref<HTMLElement>();
-    const fanned = ref(false);
-    const bounds = ref({ left: 0, width: 0, offset: 0, scrollable: false, below: false });
-    let observer: ResizeObserver | undefined;
-    let list: MotionList | undefined;
-    let closer: ReturnType<typeof setTimeout> | undefined;
-    let hovered = false;
-    let focused = false;
-    let refocus = false;
-    let fanFrom: Map<HTMLElement, DOMRect> | undefined;
+    const view = reactive<ImageStackView>({ bounds: stackBounds(), fanned: false });
     const thumbnails: HTMLElement[] = [];
     const pictures = computed(() => props.images.map(({ key, name, url }) => ({ key, name, src: url })));
     const zoom = useImageZoom(() => pictures.value, (index) => thumbnails[index]);
-
-    const cardElements = () => [...(cards.value?.children ?? [])].filter((child): child is HTMLElement => child instanceof HTMLElement && child.hasAttribute("data-key") && !child.hasAttribute("data-motion-ghost"));
-    function measureBounds() {
-      const stack = root.value;
-      if (!stack) return;
-      const box = stack.closest("[data-slot=comment-composer]") ?? stack;
-      const rect = box.getBoundingClientRect();
-      const left = Math.max(0, rect.left);
-      const documentRoot = stack.ownerDocument.documentElement;
-      const width = Math.max(0, Math.min(documentRoot.clientWidth, rect.right) - left);
-      const stackRect = stack.getBoundingClientRect();
-      const x = left - stackRect.left;
-      const rem = Number.parseFloat(getComputedStyle(documentRoot).fontSize) || 16;
-      const scrollable = width < (props.images.length * 4 + 0.5) * rem;
-      const below = rect.top < 4.5 * rem && documentRoot.clientHeight - rect.bottom > rect.top;
-      const offset = below ? rect.bottom - stackRect.bottom : stackRect.top - rect.top;
-      const previous = bounds.value;
-      if (previous.left !== x || previous.width !== width || previous.offset !== offset || previous.scrollable !== scrollable || previous.below !== below) {
-        bounds.value = { left: x, width, offset, scrollable, below };
-      }
-    }
-    function setFanned(value: boolean) {
-      clearTimeout(closer);
-      if (value && props.images.length === 0) value = false;
-      if (fanned.value === value) return;
-      fanFrom = new Map(cardElements().map((card) => [card, card.getBoundingClientRect()]));
-      if (value) measureBounds();
-      fanned.value = value;
-    }
-    const closeSoon = () => {
-      clearTimeout(closer);
-      closer = setTimeout(() => {
-        if (!focused && !hovered && zoom.current.value === null) setFanned(false);
-      }, closeDelay);
-    };
+    const stack = createImageStack(view, {
+      cards: () => cards.value,
+      count: () => props.images.length,
+      origin: () => props.origin?.(),
+      root: () => root.value,
+      zoomed: () => zoom.current.value !== null,
+    });
+    let disconnect: (() => void) | undefined;
 
     onMounted(() => {
-      if (cards.value) list = createMotionList(cards.value);
-      const box = root.value?.closest("[data-slot=comment-composer]");
-      if (box && typeof ResizeObserver !== "undefined") {
-        observer = new ResizeObserver(() => {
-          if (fanned.value) measureBounds();
-        });
-        observer.observe(box);
-      }
+      disconnect = stack.connect();
     });
-    onBeforeUpdate(() => {
-      if (!fanFrom) list?.measure();
-    });
-    onUpdated(() => {
-      if (props.images.length === 0 && fanned.value) setFanned(false);
-      if (fanned.value) measureBounds();
-      const from = fanFrom;
-      fanFrom = undefined;
-      if (!from) return list?.play({ origin: props.origin?.() ?? undefined });
-      for (const [card, box] of from) if (card.isConnected) void travel(card, { from: box });
-    });
-    onBeforeUnmount(() => {
-      clearTimeout(closer);
-      observer?.disconnect();
-      list?.destroy();
-    });
-
-    const label = computed(() => (props.images.length === 1 ? "1 picture" : `${props.images.length} pictures`));
+    onBeforeUpdate(stack.beforeUpdate);
+    onUpdated(stack.updated);
+    onBeforeUnmount(() => disconnect?.());
 
     return () => {
       const count = props.images.length;
+      const label = pictureLabel(count);
       thumbnails.length = 0;
       return h(
         "div",
         {
-          "data-fanned": fanned.value ? "true" : undefined,
+          "data-fanned": view.fanned ? "true" : undefined,
           "data-slot": "comment-image-stack",
-          onFocusin: (event: FocusEvent) => {
-            focused = true;
-            if (refocus) return;
-            if (event.target instanceof Element && event.target.matches(":focus-visible")) setFanned(true);
-          },
-          onFocusout: (event: FocusEvent) => {
-            if (event.relatedTarget instanceof Node && root.value?.contains(event.relatedTarget)) return;
-            focused = false;
-            closeSoon();
-          },
-          onKeydown: (event: KeyboardEvent) => {
-            if (event.key !== "Escape" || event.defaultPrevented || !fanned.value) return;
-            event.preventDefault();
-            event.stopPropagation();
-            setFanned(false);
-            refocus = true;
-            root.value?.querySelector<HTMLElement>("[data-slot=comment-image-stack-toggle]")?.focus();
-            refocus = false;
-          },
-          onPointerenter: (event: PointerEvent) => {
-            if (event.pointerType !== "mouse") return;
-            hovered = true;
-            setFanned(true);
-          },
-          onPointerleave: (event: PointerEvent) => {
-            if (event.pointerType !== "mouse") return;
-            hovered = false;
-            closeSoon();
-          },
+          onFocusin: stack.on.focusin,
+          onFocusout: stack.on.focusout,
+          onKeydown: stack.on.keydown,
+          onPointerenter: stack.on.pointerenter,
+          onPointerleave: stack.on.pointerleave,
           ref: root,
           role: "group",
-          "aria-label": `Attached ${label.value}`,
-          style: { "--vh-fan-offset": `${bounds.value.offset}px`, "--vh-fan-left": `${bounds.value.left}px`, "--vh-fan-room": `${bounds.value.width}px`, "--vh-fan-count": count },
+          "aria-label": `Attached ${label}`,
+          style: stackVariables(view, count),
         },
         [
           h("button", {
-            "aria-expanded": String(fanned.value),
-            "aria-label": `Show ${label.value}`,
+            "aria-expanded": String(view.fanned),
+            "aria-label": `Show ${label}`,
             "data-slot": "comment-image-stack-toggle",
-            onClick: () => setFanned(hovered || !fanned.value),
+            onClick: stack.on.toggle,
             type: "button",
           }),
           h(
             "div",
-            { "data-slot": "comment-image-stack-cards", "data-scrollable": fanned.value && bounds.value.scrollable ? "true" : undefined, "data-below": bounds.value.below ? "" : undefined, ref: cards },
+            { "data-slot": "comment-image-stack-cards", "data-scrollable": view.fanned && view.bounds.scrollable ? "true" : undefined, "data-below": view.bounds.below ? "" : undefined, ref: cards },
             pictures.value.map((image, index) =>
               h(
                 "div",
                 {
                   "data-key": image.key,
                   "data-slot": "comment-image-stack-card",
-                  inert: fanned.value ? undefined : true,
+                  inert: view.fanned ? undefined : true,
                   key: image.key,
                   style: { "--vh-stack-depth": count - 1 - index },
                 },

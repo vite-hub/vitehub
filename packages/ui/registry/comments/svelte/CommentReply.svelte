@@ -21,6 +21,7 @@
   import CommentButton from "./CommentButton.svelte";
   import CommentComposer from "./CommentComposer.svelte";
   import CommentIcon from "./CommentIcon.svelte";
+  import ImageGallery from "./ImageGallery.svelte";
   import CommentMention from "./CommentMention.svelte";
   import { useOptionalComments } from "./comments.svelte.ts";
   import { provideMentionChips } from "./mention.ts";
@@ -74,11 +75,7 @@
   const mayEdit = $derived(!compact && delivery !== undefined && editable);
   const mayDelete = $derived(!compact && delivery !== undefined && (deletable ?? editable));
   const via = $derived(commentVia(message, compact));
-  const items = $derived.by(() => {
-    if (message.attachments.length === 0) return [];
-    const { images, files } = commentAttachmentItems(message, attachmentUrl);
-    return [...images.map((item) => ({ href: item.src, key: item.key, name: item.name })), ...files];
-  });
+  const sorted = $derived(message.attachments.length === 0 ? { images: [], files: [] } : commentAttachmentItems(message, attachmentUrl));
 </script>
 
 <div
@@ -125,9 +122,11 @@
     {#if !editing && !compact}
       {#if attachments}
         {@render attachments({ message })}
-      {:else if items.length > 0}
+      {:else}
+        {#if sorted.images.length > 0}<ImageGallery images={sorted.images} />{/if}
+        {#if sorted.files.length > 0}
         <AttachmentGroup data-slot="comment-reply-attachments">
-          {#each items as item (item.key)}
+          {#each sorted.files as item (item.key)}
             <Attachment size="xs">
               <AttachmentMedia kind="icon"><CommentIcon name={commentIcons.file} /></AttachmentMedia>
               <AttachmentContent>
@@ -136,6 +135,7 @@
             </Attachment>
           {/each}
         </AttachmentGroup>
+        {/if}
       {/if}
       {#if footer}<div data-slot="comment-reply-footer">{@render footer({ message })}</div>{/if}
     {/if}

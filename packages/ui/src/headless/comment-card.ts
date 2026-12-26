@@ -3,7 +3,6 @@
  * The nearest corner is chosen only after the card fits inside the viewport margins.
  */
 import { find } from "linkifyjs";
-import type { TravelBox } from "../motion/helpers/travel.ts";
 
 export interface CommentCardAnchor {
   rect: { left: number; top: number; right: number; bottom: number };
@@ -55,14 +54,7 @@ export function commentPasteText(field: HTMLTextAreaElement, pasted: string) {
   return inserted ? prefix + inserted + suffix : field.value;
 }
 
-/** The full picture at the scale of its cropped thumbnail. Use this box at both ends of a zoom. */
-export function commentImageCover(box: TravelBox, width: number, height: number): TravelBox {
-  if (!width || !height || !box.width || !box.height) return box;
-  const scale = Math.max(box.width / width, box.height / height);
-  const w = width * scale;
-  const h = height * scale;
-  return { left: box.left + (box.width - w) / 2, top: box.top + (box.height - h) / 2, width: w, height: h };
-}
+export { commentImageCover } from "../internal/image-zoom-core.ts";
 
 export function placeCommentCard({ kind, anchor, size, viewport, inset = {} }: {
   kind: CommentCardKind;
