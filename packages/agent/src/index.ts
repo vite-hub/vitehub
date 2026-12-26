@@ -35,7 +35,7 @@ import { agentInvocationInputSupport, sendAgentInvocationInput } from "./interna
 import { agentInvocationCancellationDriver, type AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
 import { withAgentInvocationResponseOwner } from "./internal/agent-invocation-response-owner.ts"
 import { inlineChatTurn, type InlineChatTurnContext } from "./internal/inline-chat-step-log.ts"
-import { channelItemRetryFailure, installAgentChannelItemReservation, type RetryableChannelItemContext } from "./internal/channel-item-reservation.ts"
+import { channelItemRetryFailure, installAgentChannelItemReservation, reservedAgentInvocationJournal, type ReservedChannelItemContext, type RetryableChannelItemContext } from "./internal/channel-item-reservation.ts"
 
 export { defineFinishEffect } from "./delivery-effects.ts"
 import { createTraceEventLog } from "@vite-hub/runtime"
@@ -62,7 +62,7 @@ import { agentInspectedInvocationContextKey, agentInvocationCallbackContextValue
 import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
-import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, sharedChatInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
+import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, confirmPendingOnRunningSymbol, exclusiveAgentInvocation, sharedChatInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
 import type { Message, StreamEvent } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
@@ -810,17 +810,21 @@ async function getAgentWorkflowClient<
 async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>, context: AgentRuntimeContext<TRuntimeConfig> & RetryableChannelItemContext): Promise<AgentInvocationJournal<TRuntimeConfig> | undefined> {
   if (!agent.invocations) return
   await loadAgentHost()
+  const binding = resolveAgentWorkflowRuntimeBinding<TRuntimeConfig>(agent)
+  const inline = !canDispatchAgentWorkflow(binding, context)
+  const effectiveAgent = agentForInvocationChannel(agent, context, {})
   const journal = await bindAgentInvocations(agent.invocations, { ...context, run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } }, {
     agentName: agentInvocationName(agent, context),
+    cancellationDriver: invocationCancellationDriver(hasAgentDefinition(effectiveAgent) ? asAgentObjectKey(effectiveAgent) : effectiveAgent),
+    ...(inline ? { executionMode: "inline" as const } : {}),
     enforcement: "strict",
     recoverPending: true,
-    ...(context[channelItemRetryFailure] ? { reopenFailed: "retry-pending" } : {}),
+    ...(context[channelItemRetryFailure] ? { reopenFailed: "retry-pending" as const, retryPending: context[channelItemRetryFailure] } : {}),
   })
   if (journal?.claimStatus !== "owned") {
     if (journal?.claimStatus === "conflict") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
     throw agentDiagnostics.AGENT_INVOCATION_CLAIM_UNAVAILABLE()
   }
-  const binding = resolveAgentWorkflowRuntimeBinding<TRuntimeConfig>(agent)
   if (!journal.createdNew) {
     try {
       const stableId = context.run?.runId || ""
@@ -869,7 +873,10 @@ async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig
   }
   return journal
 }
-installAgentChannelItemReservation(reserveAgentChannelItem)
+installAgentChannelItemReservation(
+  reserveAgentChannelItem,
+  (agent, context) => !canDispatchAgentWorkflow(resolveAgentWorkflowRuntimeBinding(agent), context),
+)
 
 async function runAgentAsWorkflow<
   TRuntimeConfig extends AgentRuntimeConfig,
@@ -3711,7 +3718,7 @@ function invocationCancellationDriver(definition: unknown): AgentInvocationCance
   const driver = internal?.[baseAgentDriver]
   const provider = isRuntimeRecord(driver) && typeof driver.provider === "string" ? driver.provider : undefined
   const kind = internal?.[baseAgentDriverKind] ?? "model"
-  const cancellationDriver: { kind: "model" | "provider" | "run", provider?: string } = { kind: kind === "ask" || kind === "external" ? "run" : kind }
+  const cancellationDriver: { kind: "ask" | "model" | "provider" | "run", provider?: string } = { kind: kind === "external" ? "run" : kind }
   if (provider) cancellationDriver.provider = provider
   return agentInvocationCancellationDriver(cancellationDriver)
 }
@@ -3749,24 +3756,41 @@ async function executeAgentInvocation<
   let invocationJournal: AgentInvocationJournal<TRuntimeConfig> | undefined
   // SAFETY: Workflow replay attaches the reserved runId string under agentInvocationRunId on context.
   const boundRunId = (context as AgentRuntimeContext & { [agentInvocationRunId]?: string })[agentInvocationRunId]
+  // SAFETY: Inline Channel replay attaches the already-claimed reservation journal on the runtime context.
+  const reservedJournal = !workflowAttempt && !sharedChat && !queuedAttempt && !boundRunId
+    ? (context as AgentRuntimeContext & ReservedChannelItemContext<TRuntimeConfig>)[reservedAgentInvocationJournal]
+    : undefined
+  const reusableReservation = reservedJournal && typedDefinition
+    && reservedJournal.invocations === typedDefinition.invocations
+    && reservedJournal.journal.agentName === agentInvocationName(typedDefinition, context)
+    && reservedJournal.journal.claimStatus === "owned"
+    ? reservedJournal.journal
+    : undefined
   try {
-    invocationJournal = typedDefinition
-      ? await bindAgentInvocations(typedDefinition.invocations, {
-        ...context,
-        ...(exclusive ? { run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } } : {}),
-        ...(boundRunId ? { run: { ...context.run, runId: boundRunId } } : {}),
-      }, {
-        agentName: agentInvocationName(typedDefinition, context),
-        cancellationDriver: invocationCancellationDriver(typedDefinition),
-        executionMode: workflowAttempt ? "workflow" : "inline",
-        ...(workflowAttempt || sharedChat ? { driverAtMostOnce: true } : {}),
-        ...(exclusive || inheritedClaim ? { enforcement: "strict" } : {}),
-        ...(inheritedClaim ? { replaceClaimToken: inheritedClaim } : {}),
-        ...(queuedAttempt ? { reopenFailed: queuedAttempt.reopenFailed, retryPending: queuedAttempt.retryPending } : {}),
-        ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
-        ...(chatTurn ? { inlineChatTurn: chatTurn } : {}),
-      })
-      : undefined
+    if (reusableReservation) {
+      invocationJournal = reusableReservation
+      const confirmPending = Reflect.get(invocationJournal, confirmPendingOnRunningSymbol)
+      if (typeof confirmPending === "function") confirmPending.call(invocationJournal)
+    }
+    else {
+      invocationJournal = typedDefinition
+        ? await bindAgentInvocations(typedDefinition.invocations, {
+          ...context,
+          ...(exclusive ? { run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } } : {}),
+          ...(boundRunId ? { run: { ...context.run, runId: boundRunId } } : {}),
+        }, {
+          agentName: agentInvocationName(typedDefinition, context),
+          cancellationDriver: invocationCancellationDriver(typedDefinition),
+          executionMode: workflowAttempt ? "workflow" : "inline",
+          ...(workflowAttempt || sharedChat ? { driverAtMostOnce: true } : {}),
+          ...(exclusive || inheritedClaim ? { enforcement: "strict" } : {}),
+          ...(inheritedClaim ? { replaceClaimToken: inheritedClaim } : {}),
+          ...(queuedAttempt ? { reopenFailed: queuedAttempt.reopenFailed, retryPending: queuedAttempt.retryPending } : {}),
+          ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
+          ...(chatTurn ? { inlineChatTurn: chatTurn } : {}),
+        })
+        : undefined
+    }
     if (sharedChat && invocationJournal?.reusedTerminal) throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
     if (workflowAttempt && invocationJournal?.reusedTerminal) {
       const record = await typedDefinition?.invocations?.getSummary(invocationJournal.id)
@@ -3797,7 +3821,14 @@ async function executeAgentInvocation<
     throw error
   }
   if (invocationJournal) {
-    context = invocationJournal.context
+    context = reusableReservation
+      ? {
+          ...context,
+          run: { ...context.run, runId: invocationJournal.context.run?.runId ?? context.run?.runId ?? invocationJournal.id },
+          trace: context.trace || invocationJournal.context.trace,
+          traceLog: invocationJournal.context.traceLog,
+        }
+      : invocationJournal.context
     const callerAbortSignal = agentInvocationCallerAbortSignal(input)
     input = {
       ...input,

@@ -2701,8 +2701,10 @@ describe("Agent Invocations", () => {
     onTestFinished(() => client?.close())
     const memory = client ? createLibsqlAgentInvocationStore({ client }) : createMemoryAgentInvocationStore()
     let releaseResponse!: () => void
+    let delayNextClaim = false
     const claim = vi.fn(async (...args: Parameters<typeof memory.claim>) => {
-      const delayed = claim.mock.calls.length === 3
+      const delayed = delayNextClaim
+      if (delayed) delayNextClaim = false
       if (delayed && settlement === "commit") await new Promise<void>(resolve => { releaseResponse = resolve })
       const owned = await memory.claim(...args)
       if (delayed && settlement === "response") await new Promise<void>(resolve => { releaseResponse = resolve })
@@ -2711,6 +2713,7 @@ describe("Agent Invocations", () => {
     const invocations = defineAgentInvocations({ store: { ...memory, claim } })
     const journal = await requireJournal(invocations, runtime("late-heartbeat-handoff"))
     await journal.running()
+    delayNextClaim = true
     await vi.advanceTimersByTimeAsync(11_000)
     expect(journal.claimStatus).toBe("unavailable")
     const token = await journal.handoffClaim()
