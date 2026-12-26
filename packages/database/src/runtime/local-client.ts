@@ -2,6 +2,7 @@ import { isWebContainer } from "@vite-hub/web-container/env"
 
 import { deferLibsqlClient } from "./deferred-libsql-client.ts"
 import { createLibsqlDrizzle } from "./libsql-drizzle.ts"
+import { resolveLocalSqlitePath } from "./local-path.ts"
 import { withSqliteWriteQueue, withTransactionScopes } from "./sqlite-write-queue.ts"
 import { markFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
 
@@ -16,6 +17,31 @@ function libsqlProtocol(url: string) {
 }
 
 const localSqliteBusyTimeoutMs = 5_000
+const localSqliteWalPragmas = [
+  "PRAGMA synchronous = NORMAL",
+  "PRAGMA journal_size_limit = 67108864",
+  "PRAGMA temp_store = MEMORY",
+  "PRAGMA cache_size = -16000",
+].join("; ")
+
+function isWritableLocalSqliteFile(url: string): boolean {
+  const path = resolveLocalSqlitePath(url)
+  return path !== "" && path !== ":memory:" && !/[?&]mode=(?:memory|ro)(?:[&#]|$)/i.test(url)
+}
+
+async function configureLocalSqliteClient(client: Client, url: string): Promise<void> {
+  if (!isWritableLocalSqliteFile(url)) return
+  if (process.env.VITEHUB_SQLITE_JOURNAL_MODE?.toLowerCase() === "delete") return
+  try {
+    const result = await client.execute("PRAGMA journal_mode = WAL")
+    if (String(result.rows[0]?.journal_mode ?? "").toLowerCase() === "wal") {
+      await client.executeMultiple(localSqliteWalPragmas)
+    }
+  }
+  catch {
+    // Restricted or read-only filesystems may refuse WAL; keep SQLite's default journal mode.
+  }
+}
 
 /**
  * The libSQL client for a local SQLite database. It loads `@libsql/client` on the first query, so an app that reaches
@@ -39,7 +65,9 @@ export function createLocalSqliteClient(config: Config): Client {
     }
     const { createClient } = await import("@libsql/client")
     if (protocol !== "file") return createClient(config)
-    return withSqliteWriteQueue(createClient({ ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs }), config.url)
+    const raw = createClient({ ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs })
+    await configureLocalSqliteClient(raw, config.url)
+    return withSqliteWriteQueue(raw, config.url)
   })
   return client
 }

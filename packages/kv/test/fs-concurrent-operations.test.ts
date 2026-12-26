@@ -1,6 +1,3 @@
-import { writeFile } from "node:fs/promises"
-import { join } from "node:path"
-
 import { lock } from "proper-lockfile"
 import { beforeEach, expect, it, vi } from "vitest"
 
@@ -42,33 +39,60 @@ it("fails each waiting operation on its own when one of them throws", async () =
   expect(read).toEqual({ status: "fulfilled", value: "not a number" })
 })
 
-it("gives each queued clear its own lock hold without splitting adjacent reads", async () => {
+it("runs live read operations lock-free while keeping each clear in its own lock hold", async () => {
   const driver = await openFsLiteDriver(base)
-  await driver.setItem!("first", "value", {})
-  await driver.setItem!("second", "value", {})
+  await driver.setItem!("first", "value", { ttl: 60 })
+  await driver.setItem!("second", "value", { metadata: { tag: "v1" }, ttl: 60 })
   vi.mocked(lock).mockClear()
 
-  const results = await Promise.all([
-    driver.getItem("first"),
-    driver.getItem("first"),
-    driver.getItem("second"),
+  const reads = await Promise.all([
+    driver.getItem("first", {}),
+    driver.getItemRaw?.("first", {}),
+    driver.hasItem("second", {}),
+    driver.getMeta?.("second", {}),
+    driver.expiryItem?.("second"),
+    driver.getItems?.([{ key: "first" }, { key: "second" }]),
+  ])
+  expect(reads[0]).toBe("value")
+  expect(reads[2]).toBe(true)
+  expect(typeof reads[4]).toBe("number")
+  expect(reads[5]).toEqual([{ key: "first", value: "value" }, { key: "second", value: "value" }])
+  expect(lock).not.toHaveBeenCalled()
+
+  await Promise.all([
     driver.clear!("first", {}),
     driver.clear!("second", {}),
-    driver.getItem("second"),
   ])
-
-  expect(results).toEqual(["value", "value", "value", undefined, undefined, null])
-  expect(lock).toHaveBeenCalledTimes(5)
+  expect(lock).toHaveBeenCalledTimes(2)
+  await expect(driver.getItem("second", {})).resolves.toBeNull()
 })
 
-it("gives each concurrent page of 100 keys its own lock hold", async () => {
+it("lists live pages lock-free and batches setItems under one lock hold", async () => {
   const driver = await openFsLiteDriver(base)
   const keys = Array.from({ length: 100 }, (_, index) => `item-${index}`)
-  await Promise.all(keys.map(key => writeFile(join(base, `key-${key}`), "value")))
   vi.mocked(lock).mockClear()
+  await driver.setItems!(keys.map(key => ({ key, value: "value" })), { ttl: 60 })
+  expect(lock).toHaveBeenCalledTimes(1)
 
+  vi.mocked(lock).mockClear()
   const pages = await Promise.all(Array.from({ length: 8 }, () => driver.listKeys({ limit: 100 })))
 
-  for (const page of pages) expect(page.keys.toSorted()).toEqual(keys.toSorted())
-  expect(lock).toHaveBeenCalledTimes(pages.length)
+  for (const page of pages) {
+    expect(page.keys.toSorted()).toEqual(keys.toSorted())
+    expect(page.details?.size).toBe(100)
+  }
+  expect(lock).not.toHaveBeenCalled()
+})
+
+it("acquires the lock only to lazily clean up an expired key on read", async () => {
+  const driver = await openFsLiteDriver(base)
+  await driver.setItem!("short", "gone", { ttl: 0.01 })
+  await new Promise(resolve => setTimeout(resolve, 25))
+  vi.mocked(lock).mockClear()
+
+  await expect(driver.getItem("short", {})).resolves.toBeNull()
+  expect(lock).toHaveBeenCalledTimes(1)
+  vi.mocked(lock).mockClear()
+  await expect(driver.getItem("short", {})).resolves.toBeNull()
+  expect(lock).not.toHaveBeenCalled()
 })

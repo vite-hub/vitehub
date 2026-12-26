@@ -481,17 +481,28 @@ describe("gmail() Channel", () => {
       if (phase !== "initialize") await first.set("mail:mailbox", { historyId: "100" })
       let successor: Lock | null = null
       let busy = phase === "pending"
+      const takeOver = async (threadId: string) => {
+        if (successor) return
+        await second.forceReleaseLock(threadId)
+        successor = await second.acquireLock(threadId, 60_000)
+        await second.set("mail:mailbox", { historyId: "200" })
+        await second.set("mail:sync-pending", "successor-notification")
+      }
       const state = new Proxy(first, {
         get(target, property) {
           if (property === "acquireLock" && busy) return async () => { busy = false; return null }
+          if (property === "acquireLockWith") return async (threadId: string, ttlMs: number, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]) => {
+            if (busy) { busy = false; return { lock: null, values: [] } }
+            if (phase === "pending" && mutations.length > 0) await takeOver(threadId)
+            return await target.acquireLockWith(threadId, ttlMs, mutations, keys)
+          }
           if (property === "mutateWithLock") return async (held: Lock, mutations: readonly AgentStateCacheMutation[]) => {
-            if (!successor) {
-              await second.forceReleaseLock(held.threadId)
-              successor = await second.acquireLock(held.threadId, 60_000)
-              await second.set("mail:mailbox", { historyId: "200" })
-              await second.set("mail:sync-pending", "successor-notification")
-            }
+            await takeOver(held.threadId)
             return await target.mutateWithLock(held, mutations)
+          }
+          if (property === "releaseLockWith") return async (held: Lock, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]) => {
+            await takeOver(held.threadId)
+            return await target.releaseLockWith(held, mutations, keys)
           }
           const value: unknown = Reflect.get(target, property, target)
           return typeof value === "function" ? value.bind(target) : value
@@ -706,6 +717,12 @@ describe("gmail() Channel", () => {
           await target.set("mail:sync-pending", true)
           return null
         }
+        if (property === "acquireLockWith" && busy) return async () => {
+          busy = false
+          await target.set("mail:mailbox", { historyId: "105" })
+          await target.set("mail:sync-pending", true)
+          return { lock: null, values: [] }
+        }
         const value: unknown = Reflect.get(target, property, target)
         return typeof value === "function" ? value.bind(target) : value
       },
@@ -880,14 +897,15 @@ describe("gmail() Channel", () => {
     const options = { bodyLimit: 1000, notificationHistoryId: "200", state: binding,
       dispatch: async () => ({ failed: 0, items: [], nextCursor: null, processed: 0, skipped: 0 }) }
     const failingClient: GmailClient = async () => { throw new Error("Mailbox unavailable") }
-    const release = state.releaseLock.bind(state)
+    const releaseWith = state.releaseLockWith.bind(state)
     let newerRan = false
-    vi.spyOn(state, "releaseLock").mockImplementation(async lock => {
-      await release(lock)
+    vi.spyOn(state, "releaseLockWith").mockImplementation(async (lock, mutations, keys) => {
+      const result = await releaseWith(lock, mutations, keys)
       if (lock.threadId === "mail:sync" && !newerRan) {
         newerRan = true
         await expect(syncGmailMailbox({ ...options, client: failingClient, notificationHistoryId: "300" })).rejects.toThrow("Mailbox unavailable")
       }
+      return result
     })
     const earlier = syncGmailMailbox({ ...options, client: earlierFails ? failingClient : async () => ({ historyId: "200" }) })
     if (earlierFails) await expect(earlier).rejects.toThrow("Mailbox unavailable")

@@ -1,18 +1,59 @@
-import type { LibsqlFile } from "./libsql-file.ts"
+/**
+ * SQL-backed Agent State adapter for SQLite, libSQL (local and remote), and Postgres (via dialect injection).
+ * Provides atomic locks, batched lock+mutation+read round trips (`acquireLockWith`, `releaseLockWith`),
+ * multi-key cache reads (`getMany`), queues, lists, and webhook delivery state.
+ * Schema definitions and SQLite migrations live in `./sqlite-schema.ts`.
+ */
+
 import type { AgentChannelStateWrites } from "../internal/channel-state.ts"
 import type { AgentStateCacheMutation } from "../internal/state-lock.ts"
-import { STATE_DATABASE_NOW as DB_NOW } from "../internal/state-database-clock.ts"
-import { retrySqliteBusy, withSqliteBusyTimeout } from "../internal/sqlite-busy.ts"
+import { retrySqliteBusy } from "../internal/sqlite-busy.ts"
 import { parseAgentStateQueueEntry } from "../internal/state-queue.ts"
-import { FAILED_WEBHOOK_DELIVERY_VALUE, UNSETTLED_WEBHOOK_VALUE, unsettledWebhookIndex } from "../internal/state-webhook-queue.ts"
+import { FAILED_WEBHOOK_DELIVERY_VALUE, UNSETTLED_WEBHOOK_VALUE } from "../internal/state-webhook-queue.ts"
 import { parseWebhookQueueDelivery } from "@vite-hub/channels/server/internal"
 
 import type { WebhookQueueDelivery, WebhookQueueLease, WebhookQueueStateAdapter } from "@vite-hub/channels/server/internal"
 
 import type { Lock, QueueEntry } from "chat"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { createLibsqlAgentStateDriver } from "./libsql-driver.ts"
+import {
+  createTables,
+  execute,
+  numberValue,
+  rows,
+  sqliteAgentStateDialect,
+  tableName,
+  type AgentStateSqlDialect,
+  type AgentStateTables,
+  type LibsqlAgentStateClient,
+  type LibsqlAgentStateOptions,
+  type MaybePromise,
+  type SqliteAgentStateBatchStatement,
+  type SqliteAgentStateDriver,
+  type SqliteAgentStateExecutor,
+  type SqliteAgentStateExtension,
+  type SqliteAgentStateExtensionExecutor,
+  type SqliteAgentStateOptions,
+  type SqliteAgentStateResult,
+  type SqliteAgentStateRow,
+} from "./sqlite-schema.ts"
 
-type MaybePromise<T> = T | Promise<T>
+export {
+  sqliteAgentStateDialect,
+  type AgentStateSqlDialect,
+  type AgentStateTables,
+  type LibsqlAgentStateClient,
+  type LibsqlAgentStateOptions,
+  type SqliteAgentStateBatchStatement,
+  type SqliteAgentStateDriver,
+  type SqliteAgentStateExecutor,
+  type SqliteAgentStateExtension,
+  type SqliteAgentStateExtensionExecutor,
+  type SqliteAgentStateOptions,
+  type SqliteAgentStateResult,
+  type SqliteAgentStateRow,
+}
 
 const SQLITE_STATE_CLEANUP_INTERVAL_MS = 5 * 60 * 1000
 
@@ -20,213 +61,8 @@ function untilHostTime(hostTime: number): number {
   return hostTime - Date.now()
 }
 
-/** The tables of one Agent State store. */
-export interface AgentStateTables {
-  cache: string
-  lists: string
-  locks: string
-  queue: string
-  schemaVersion: string
-  subscriptions: string
-  webhookQueue: string
-}
-
-/**
- * The SQL that differs between the SQLite and Postgres stores. Statements use `?` parameters, and `placeholders`
- * turns them into the parameters of the database.
- */
-export interface AgentStateSqlDialect {
-  readonly name: "sqlite" | "postgresql"
-  /** The database clock in epoch milliseconds. */
-  readonly now: string
-  /** The database clock plus the milliseconds of one `?` parameter, capped at `Number.MAX_SAFE_INTEGER`. */
-  readonly time: string
-  /** Reads the string `field` of the JSON text in `column`. */
-  json(column: string, field: string): string
-  serializeWebhook(delivery: WebhookQueueDelivery): string
-  webhookPayload(value: string): string
-  encodeWebhookKey(value: string): string
-  decodeWebhookKey(value: string): string
-  /** Keeps only the journal identity of a completed webhook delivery. */
-  readonly supersededValue: string
-  /** Matches the keys of Chat user transcript lists. */
-  readonly transcriptKeys: string
-  placeholders(statement: string): string
-  /** Creates the tables of the current schema version in a new store. */
-  migrate(store: { execute: SqliteAgentStateExecutor, tables: AgentStateTables, transaction: <T>(run: (executor: SqliteAgentStateExecutor) => MaybePromise<T>) => Promise<T> }): Promise<void>
-}
-
-export type SqliteAgentStateRow = Record<string, unknown>
-
-export interface SqliteAgentStateResult {
-  rows?: SqliteAgentStateRow[]
-}
-
-export interface SqliteAgentStateExecutor {
-  execute: (statement: string, args?: unknown[]) => MaybePromise<SqliteAgentStateResult | SqliteAgentStateRow[] | void>
-}
-
-export interface SqliteAgentStateDriver extends SqliteAgentStateExecutor {
-  connect?: () => MaybePromise<void>
-  disconnect?: () => MaybePromise<void>
-  transaction?: <T>(run: (executor: SqliteAgentStateExecutor) => MaybePromise<T>) => MaybePromise<T>
-}
-
-export interface SqliteAgentStateOptions {
-  /** Custom drivers or clients must declare whether their storage survives a restart. */
-  durable?: boolean
-  driver: SqliteAgentStateDriver
-  tablePrefix?: string
-  /** Preserve Chat user transcripts, including existing rows, before expiry cleanup. */
-  transcripts?: { retention: "forever" }
-}
-
-/** SQL access for a package that owns tables next to Agent State. */
-export interface SqliteAgentStateExtensionExecutor {
-  execute: (statement: string, args?: unknown[]) => Promise<SqliteAgentStateRow[]>
-}
-
-/**
- * Tables owned by one extension, such as a process host inbox, in the Agent State database.
- * Writes share the adapter's in-process serialization. On SQLite, transactions are `BEGIN IMMEDIATE`. On Postgres,
- * statements take `$1` parameters, and each transaction holds the advisory lock of the store.
- */
-export interface SqliteAgentStateExtension extends SqliteAgentStateExtensionExecutor {
-  /** The SQL dialect of the database. The extension writes its statements for it. */
-  readonly dialect: "sqlite" | "postgresql"
-  /** Prefix for the extension's own tables. It extends the Agent State table prefix. */
-  readonly tablePrefix: string
-  transaction: <T>(run: (executor: SqliteAgentStateExtensionExecutor) => Promise<T>) => Promise<T>
-}
-
-export interface LibsqlAgentStateClient {
-  close?: () => MaybePromise<void>
-  execute: (statement: string | { args?: unknown[]; sql: string }) => MaybePromise<SqliteAgentStateResult>
-  transaction: (mode?: "deferred" | "read" | "write") => MaybePromise<{
-    close?: () => MaybePromise<void>
-    commit: () => MaybePromise<void>
-    execute: (statement: string | { args?: unknown[]; sql: string }) => MaybePromise<SqliteAgentStateResult>
-    rollback: () => MaybePromise<void>
-  }>
-}
-
-export interface LibsqlAgentStateOptions extends Omit<SqliteAgentStateOptions, "driver"> {
-  authToken?: string
-  client?: LibsqlAgentStateClient
-  /** Owned file databases default to WAL. Use delete on volumes without shared-memory support. */
-  journalMode?: "wal" | "delete"
-  url?: string
-}
-
 function randomToken(): string {
   return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
-
-function tableName(prefix: string, name: string): string {
-  const candidate = `${prefix}${name}`
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(candidate)) {
-    throw agentDiagnostics.AGENT_R0849({ message: `[vitehub] Invalid SQLite Agent State table name "${candidate}". Use an alphanumeric tablePrefix.` })
-  }
-  return candidate
-}
-
-function createTables(prefix = "vitehub_agent_state_"): AgentStateTables {
-  return {
-    cache: tableName(prefix, "cache"),
-    lists: tableName(prefix, "lists"),
-    locks: tableName(prefix, "locks"),
-    queue: tableName(prefix, "queue"),
-    schemaVersion: tableName(prefix, "schema_version"),
-    subscriptions: tableName(prefix, "subscriptions"),
-    webhookQueue: tableName(prefix, "webhook_queue"),
-  }
-}
-
-function rows(result: SqliteAgentStateResult | SqliteAgentStateRow[] | void): SqliteAgentStateRow[] {
-  if (Array.isArray(result)) return result
-  if (Array.isArray(result?.rows)) return result.rows
-  return []
-}
-
-function numberValue(value: unknown): number {
-  return typeof value === "bigint" ? Number(value) : Number(value || 0)
-}
-
-async function execute(executor: SqliteAgentStateExecutor, statement: string, args: unknown[] = []): Promise<SqliteAgentStateRow[]> {
-  return rows(await executor.execute(statement, args))
-}
-
-function needsMigration(version: number): boolean {
-  return version === 0 || version === 5
-}
-
-async function migrateSqliteTables({ execute: driver, tables, transaction }: Parameters<AgentStateSqlDialect["migrate"]>[0]): Promise<void> {
-  let currentVersion = 0
-  try {
-    const rows = await execute(driver, `SELECT COALESCE(MAX(version), 0) as version FROM ${tables.schemaVersion}`)
-    currentVersion = numberValue(rows[0]?.version)
-    if (!needsMigration(currentVersion)) return
-  } catch (error) {
-    if (!(error instanceof Error) || !/no such table/i.test(error.message)) throw error
-  }
-  await transaction(async (tx) => {
-    await execute(tx, `CREATE TABLE IF NOT EXISTS ${tables.schemaVersion} (version INTEGER PRIMARY KEY)`)
-    const versionRows = await execute(tx, `SELECT COALESCE(MAX(version), 0) as version FROM ${tables.schemaVersion}`)
-    if (!needsMigration(numberValue(versionRows[0]?.version))) return
-    for (const statement of [
-      `CREATE TABLE IF NOT EXISTS ${tables.subscriptions} (thread_id TEXT PRIMARY KEY)`,
-      `CREATE TABLE IF NOT EXISTS ${tables.locks} (thread_id TEXT PRIMARY KEY, token TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
-      `CREATE TABLE IF NOT EXISTS ${tables.cache} (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER)`,
-      `CREATE INDEX IF NOT EXISTS idx_${tables.locks}_expires ON ${tables.locks}(expires_at)`,
-      `CREATE INDEX IF NOT EXISTS idx_${tables.cache}_expires ON ${tables.cache}(expires_at) WHERE expires_at IS NOT NULL`,
-      `CREATE TABLE IF NOT EXISTS ${tables.queue} (id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL, value TEXT NOT NULL, enqueued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)`,
-      `CREATE INDEX IF NOT EXISTS idx_${tables.queue}_thread ON ${tables.queue}(thread_id, id)`,
-      `CREATE INDEX IF NOT EXISTS idx_${tables.queue}_expires ON ${tables.queue}(expires_at)`,
-      `CREATE TABLE IF NOT EXISTS ${tables.lists} (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL, value TEXT NOT NULL, expires_at INTEGER)`,
-      `CREATE INDEX IF NOT EXISTS idx_${tables.lists}_key ON ${tables.lists}(key, id)`,
-      `CREATE INDEX IF NOT EXISTS idx_${tables.lists}_expires ON ${tables.lists}(expires_at) WHERE expires_at IS NOT NULL`,
-      `CREATE TABLE IF NOT EXISTS ${tables.webhookQueue} (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        scope TEXT NOT NULL,
-        delivery_id TEXT NOT NULL,
-        value TEXT NOT NULL,
-        concurrency_group TEXT NOT NULL,
-        concurrency_key TEXT,
-        concurrency_limit INTEGER NOT NULL,
-        lease_ttl_ms INTEGER NOT NULL,
-        status TEXT NOT NULL,
-        enqueued_at INTEGER NOT NULL,
-        available_at INTEGER NOT NULL,
-        attempts INTEGER NOT NULL DEFAULT 0,
-        lease_token TEXT,
-        lease_expires_at INTEGER,
-        UNIQUE (scope, delivery_id)
-      )`,
-      `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_claim ON ${tables.webhookQueue}(scope, status, available_at, id)`,
-      `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_group ON ${tables.webhookQueue}(concurrency_group, status, lease_expires_at)`,
-      `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_key ON ${tables.webhookQueue}(concurrency_key, status, lease_expires_at) WHERE concurrency_key IS NOT NULL`,
-      `DROP INDEX IF EXISTS idx_${tables.webhookQueue}_active_scope`,
-      unsettledWebhookIndex(tables.webhookQueue),
-      `INSERT INTO ${tables.schemaVersion} (version) VALUES (6)`,
-    ]) await execute(tx, statement)
-  })
-}
-
-/** SQLite and libSQL. The clock is `julianday('now')`. */
-export const sqliteAgentStateDialect: AgentStateSqlDialect = {
-  name: "sqlite",
-  now: DB_NOW,
-  time: `MIN(${DB_NOW} + ?, ${Number.MAX_SAFE_INTEGER})`,
-  json: (column, field) => `json_extract(${column}, '$.${field}')`,
-  serializeWebhook: delivery => JSON.stringify(delivery),
-  webhookPayload: value => value,
-  encodeWebhookKey: value => value,
-  decodeWebhookKey: value => value,
-  supersededValue: `CASE WHEN json_extract(value, '$.channelDeliveryId') IS NULL THEN '{}'
-  ELSE json_object('channelDeliveryId', json_extract(value, '$.channelDeliveryId')) END`,
-  transcriptKeys: "key GLOB 'chat:*:transcripts:user:*' OR key GLOB 'transcripts:user:*'",
-  placeholders: statement => statement,
-  migrate: migrateSqliteTables,
 }
 
 export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter {
@@ -286,15 +122,99 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   async acquireLock(threadId: string, ttlMs: number): Promise<Lock | null> {
     return await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
-      return await this.transaction(async (tx) => {
-        const expiresAt = Date.now() + ttlMs
-        await this.sql(tx, `DELETE FROM ${this.tables.locks} WHERE thread_id = ? AND expires_at <= ${this.dialect.now}`, [threadId])
-        const existing = await this.sql(tx, `SELECT 1 FROM ${this.tables.locks} WHERE thread_id = ? LIMIT 1`, [threadId])
-        if (existing.length > 0) return null
+      const expiresAt = Date.now() + ttlMs
+      const token = randomToken()
+      const acquired = await this.executeWrite(
+        `INSERT INTO ${this.tables.locks} (thread_id, token, expires_at) VALUES (?, ?, ${this.dialect.time})
+          ON CONFLICT (thread_id) DO UPDATE SET token = excluded.token, expires_at = excluded.expires_at
+            WHERE ${this.tables.locks}.expires_at <= ${this.dialect.now}
+          RETURNING thread_id`,
+        [threadId, token, ttlMs],
+      )
+      return acquired.length > 0 ? { expiresAt, threadId, token } : null
+    })
+  }
 
-        const token = randomToken()
-        await this.sql(tx, `INSERT INTO ${this.tables.locks} (thread_id, token, expires_at) VALUES (?, ?, ${this.dialect.time})`, [threadId, token, ttlMs])
-        return { expiresAt, threadId, token }
+  async acquireLockWith(
+    threadId: string,
+    ttlMs: number,
+    mutations: readonly AgentStateCacheMutation[],
+    keys: readonly string[],
+  ): Promise<{ lock: Lock | null, values: unknown[] }> {
+    return await retrySqliteBusy(async () => {
+      await this.cleanupExpiredStateIfDue()
+      const expiresAt = Date.now() + ttlMs
+      const token = randomToken()
+      const acquireSql = `INSERT INTO ${this.tables.locks} (thread_id, token, expires_at) VALUES (?, ?, ${this.dialect.time})
+        ON CONFLICT (thread_id) DO UPDATE SET token = excluded.token, expires_at = excluded.expires_at
+          WHERE ${this.tables.locks}.expires_at <= ${this.dialect.now}
+        RETURNING thread_id`
+      if (this.dialect.name === "sqlite" && this.driver.batch) {
+        const lockExists = `EXISTS (SELECT 1 FROM ${this.tables.locks} WHERE thread_id = ? AND token = ?)`
+        const readStatements = this.cacheReadStatements(keys, lockExists, [threadId, token])
+        const statements: SqliteAgentStateBatchStatement[] = [
+          { args: [threadId, token, ttlMs], sql: acquireSql },
+          ...mutations.map(mutation => this.guardedCacheMutationStatement(mutation, lockExists, [threadId, token])),
+          ...readStatements,
+        ]
+        const results = await this.batch(statements, "write")
+        if ((results[0]?.length ?? 0) === 0) return { lock: null, values: [] }
+        return {
+          lock: { expiresAt, threadId, token },
+          values: this.mapCacheReadResults(keys, results.slice(1 + mutations.length)),
+        }
+      }
+      return await this.transaction(async (tx) => {
+        const acquired = await this.sql(tx, acquireSql, [threadId, token, ttlMs])
+        if (acquired.length === 0) return { lock: null, values: [] }
+        for (const mutation of mutations) await this.applyCacheMutation(tx, mutation)
+        return {
+          lock: { expiresAt, threadId, token },
+          values: await this.readManyCacheKeys(tx, keys),
+        }
+      })
+    })
+  }
+
+  async releaseLockWith(
+    lock: Lock,
+    mutations: readonly AgentStateCacheMutation[],
+    keys: readonly string[],
+  ): Promise<{ committed: boolean, values: unknown[] }> {
+    return await retrySqliteBusy(async () => {
+      await this.cleanupExpiredStateIfDue()
+      if (this.dialect.name === "sqlite" && this.driver.batch) {
+        const lockHeld = `EXISTS (SELECT 1 FROM ${this.tables.locks} WHERE thread_id = ? AND token = ? AND expires_at = ${Number.MAX_SAFE_INTEGER})`
+        const readStatements = this.cacheReadStatements(keys)
+        const statements: SqliteAgentStateBatchStatement[] = [
+          {
+            args: [lock.threadId, lock.token],
+            sql: `UPDATE ${this.tables.locks} SET expires_at = ${Number.MAX_SAFE_INTEGER}
+              WHERE thread_id = ? AND token = ? AND expires_at > ${this.dialect.now}
+              RETURNING thread_id`,
+          },
+          ...mutations.map(mutation => this.guardedCacheMutationStatement(mutation, lockHeld, [lock.threadId, lock.token])),
+          { args: [lock.threadId, lock.token], sql: `DELETE FROM ${this.tables.locks} WHERE thread_id = ? AND token = ?` },
+          ...readStatements,
+        ]
+        const results = await this.batch(statements, "write")
+        return {
+          committed: (results[0]?.length ?? 0) > 0,
+          values: this.mapCacheReadResults(keys, results.slice(2 + mutations.length)),
+        }
+      }
+      return await this.transaction(async (tx) => {
+        const held = await this.sql(
+          tx,
+          `SELECT 1 FROM ${this.tables.locks} WHERE thread_id = ? AND token = ? AND expires_at > ${this.dialect.now}`,
+          [lock.threadId, lock.token],
+        )
+        const committed = held.length > 0
+        if (committed) {
+          for (const mutation of mutations) await this.applyCacheMutation(tx, mutation)
+        }
+        await this.sql(tx, `DELETE FROM ${this.tables.locks} WHERE thread_id = ? AND token = ?`, [lock.threadId, lock.token])
+        return { committed, values: await this.readManyCacheKeys(tx, keys) }
       })
     })
   }
@@ -411,11 +331,8 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   async claimWebhookSteering(delivery: WebhookQueueDelivery, leaseToken: string, leaseExpiresAt: number): Promise<boolean> {
     const inserted = await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
-      return await this.transaction(
-        async (tx) =>
-          await this.sql(
-            tx,
-            `INSERT INTO ${this.tables.webhookQueue} (
+      return await this.executeWrite(
+        `INSERT INTO ${this.tables.webhookQueue} (
           scope, delivery_id, value, concurrency_group, concurrency_key, concurrency_limit,
           lease_ttl_ms, status, enqueued_at, available_at, attempts, lease_token, lease_expires_at
         ) SELECT CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS BIGINT),
@@ -426,22 +343,21 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
           )
           ON CONFLICT DO NOTHING
           RETURNING delivery_id`,
-            [
-              delivery.scope,
-              delivery.deliveryId,
-              this.dialect.serializeWebhook(delivery),
-              delivery.concurrencyGroup,
-              delivery.concurrencyKey || null,
-              delivery.concurrencyLimit,
-              delivery.leaseTtlMs,
-              delivery.enqueuedAt,
-              untilHostTime(delivery.enqueuedAt),
-              leaseToken,
-              untilHostTime(leaseExpiresAt),
-              delivery.scope,
-              delivery.concurrencyKey || null,
-            ],
-          ),
+        [
+          delivery.scope,
+          delivery.deliveryId,
+          this.dialect.serializeWebhook(delivery),
+          delivery.concurrencyGroup,
+          delivery.concurrencyKey || null,
+          delivery.concurrencyLimit,
+          delivery.leaseTtlMs,
+          delivery.enqueuedAt,
+          untilHostTime(delivery.enqueuedAt),
+          leaseToken,
+          untilHostTime(leaseExpiresAt),
+          delivery.scope,
+          delivery.concurrencyKey || null,
+        ],
       )
     })
     return inserted.length > 0
@@ -520,8 +436,8 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     try {
       await this.migrate()
       if (this.preserveTranscripts) {
-        await this.transaction(tx => this.sql(tx, `UPDATE ${this.tables.lists} SET expires_at = NULL
-          WHERE expires_at IS NOT NULL AND (${this.dialect.transcriptKeys})`))
+        await this.executeWrite(`UPDATE ${this.tables.lists} SET expires_at = NULL
+          WHERE expires_at IS NOT NULL AND (${this.dialect.transcriptKeys})`)
       }
       await this.cleanupExpiredState()
     } catch (error) {
@@ -532,6 +448,13 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
 
   async delete(key: string): Promise<void> {
     await this.cleanupExpiredStateIfDue()
+    if (this.dialect.name === "sqlite" && this.driver.batch) {
+      await this.batch([
+        { args: [key], sql: `DELETE FROM ${this.tables.cache} WHERE key = ?` },
+        { args: [key], sql: `DELETE FROM ${this.tables.lists} WHERE key = ?` },
+      ], "write")
+      return
+    }
     await this.transaction(async (tx) => {
       await this.sql(tx, `DELETE FROM ${this.tables.cache} WHERE key = ?`, [key])
       await this.sql(tx, `DELETE FROM ${this.tables.lists} WHERE key = ?`, [key])
@@ -579,9 +502,9 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   }
 
   async completeWebhookDeliverySettlement(scope: string, deliveryId: string): Promise<void> {
-    await retrySqliteBusy(async () => await this.transaction(async tx => {
-      await this.sql(tx, `UPDATE ${this.tables.webhookQueue} SET value = '{}' WHERE scope = ? AND delivery_id = ? AND status = 'completed'`, [scope, deliveryId])
-    }))
+    await retrySqliteBusy(async () => {
+      await this.executeWrite(`UPDATE ${this.tables.webhookQueue} SET value = '{}' WHERE scope = ? AND delivery_id = ? AND status = 'completed'`, [scope, deliveryId])
+    })
   }
 
   /**
@@ -730,25 +653,19 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
 
   async extendLock(lock: Lock, ttlMs: number): Promise<boolean> {
     await this.cleanupExpiredStateIfDue()
-    return await this.transaction(async (tx) => {
-      const updated = await this.sql(
-        tx,
-        `UPDATE ${this.tables.locks} SET expires_at = ${this.dialect.time}
-          WHERE thread_id = ? AND token = ? AND expires_at > ${this.dialect.now}
-          RETURNING thread_id`,
-        [ttlMs, lock.threadId, lock.token],
-      )
-      return updated.length > 0
-    })
+    const updated = await this.executeWrite(
+      `UPDATE ${this.tables.locks} SET expires_at = ${this.dialect.time}
+        WHERE thread_id = ? AND token = ? AND expires_at > ${this.dialect.now}
+        RETURNING thread_id`,
+      [ttlMs, lock.threadId, lock.token],
+    )
+    return updated.length > 0
   }
 
   async extendWebhookDeliveryLease(scope: string, deliveryId: string, leaseToken: string, ttlMs: number): Promise<boolean> {
     await this.cleanupExpiredStateIfDue()
-    const extended = await this.transaction(
-      async (tx) =>
-        await this.sql(
-          tx,
-          `UPDATE ${this.tables.webhookQueue} AS candidate SET lease_expires_at = ${this.dialect.time}
+    const extended = await this.executeWrite(
+      `UPDATE ${this.tables.webhookQueue} AS candidate SET lease_expires_at = ${this.dialect.time}
         WHERE candidate.scope = ? AND candidate.delivery_id = ? AND candidate.status IN ('running', 'steering')
           AND candidate.lease_token = ?
           AND (
@@ -768,15 +685,14 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
             )
           )
         RETURNING delivery_id`,
-          [ttlMs, scope, deliveryId, leaseToken],
-        ),
+      [ttlMs, scope, deliveryId, leaseToken],
     )
     return extended.length > 0
   }
 
   async forceReleaseLock(threadId: string): Promise<void> {
     await this.cleanupExpiredStateIfDue()
-    await this.transaction(async (tx) => await this.sql(tx, `DELETE FROM ${this.tables.locks} WHERE thread_id = ?`, [threadId]))
+    await this.executeWrite(`DELETE FROM ${this.tables.locks} WHERE thread_id = ?`, [threadId])
   }
 
   async get<T = unknown>(
@@ -792,6 +708,11 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     if (typeof value !== "string") return null
     const parsed: unknown = JSON.parse(value)
     return parse(parsed)
+  }
+
+  async getMany(keys: readonly string[]): Promise<unknown[]> {
+    await this.cleanupExpiredStateIfDue()
+    return await this.readManyCacheKeys(this.driver, keys)
   }
 
   async getList<T = unknown>(
@@ -849,7 +770,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   async releaseLock(lock: Lock): Promise<void> {
     await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
-      await this.transaction(async (tx) => await this.sql(tx, `DELETE FROM ${this.tables.locks} WHERE thread_id = ? AND token = ?`, [lock.threadId, lock.token]))
+      await this.executeWrite(`DELETE FROM ${this.tables.locks} WHERE thread_id = ? AND token = ?`, [lock.threadId, lock.token])
     })
   }
 
@@ -862,17 +783,13 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   ): Promise<boolean> {
     const retried = await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
-      return await this.transaction(
-        async (tx) =>
-          await this.sql(
-            tx,
-            `UPDATE ${this.tables.webhookQueue}
+      return await this.executeWrite(
+        `UPDATE ${this.tables.webhookQueue}
         SET status = 'queued', available_at = ${this.dialect.time}, attempts = attempts + ?,
           lease_token = NULL, lease_expires_at = NULL
         WHERE scope = ? AND delivery_id = ? AND status IN ('running', 'steering') AND lease_token = ?
         RETURNING delivery_id`,
-            [untilHostTime(availableAt), options?.incrementAttempts === false ? 0 : 1, scope, deliveryId, leaseToken],
-          ),
+        [untilHostTime(availableAt), options?.incrementAttempts === false ? 0 : 1, scope, deliveryId, leaseToken],
       )
     })
     return retried.length > 0
@@ -918,43 +835,35 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     await this.cleanupExpiredStateIfDue()
     await retrySqliteBusy(
       async () =>
-        await this.transaction(
-          async (tx) =>
-            await this.sql(tx, `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, ${ttlMs ? this.dialect.time : "NULL"}) ${this.cacheUpsert}`, [
-              key,
-              JSON.stringify(value),
-              ...(ttlMs ? [ttlMs] : []),
-            ]),
+        await this.executeWrite(
+          `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, ${ttlMs ? this.dialect.time : "NULL"}) ${this.cacheUpsert}`,
+          [key, JSON.stringify(value), ...(ttlMs ? [ttlMs] : [])],
         ),
     )
   }
 
   async setIfNotExists(key: string, value: unknown, ttlMs?: number): Promise<boolean> {
     await this.cleanupExpiredStateIfDue()
-    return await retrySqliteBusy(
-      async () =>
-        await this.transaction(async (tx) => {
-          const inserted = await this.sql(
-            tx,
-            `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, ${ttlMs ? this.dialect.time : "NULL"})
-              ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at
-                WHERE ${this.tables.cache}.expires_at IS NOT NULL AND ${this.tables.cache}.expires_at <= ${this.dialect.now}
-              RETURNING key`,
-            [key, JSON.stringify(value), ...(ttlMs ? [ttlMs] : [])],
-          )
-          return inserted.length > 0
-        }),
-    )
+    return await retrySqliteBusy(async () => {
+      const inserted = await this.executeWrite(
+        `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, ${ttlMs ? this.dialect.time : "NULL"})
+          ON CONFLICT (key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at
+            WHERE ${this.tables.cache}.expires_at IS NOT NULL AND ${this.tables.cache}.expires_at <= ${this.dialect.now}
+          RETURNING key`,
+        [key, JSON.stringify(value), ...(ttlMs ? [ttlMs] : [])],
+      )
+      return inserted.length > 0
+    })
   }
 
   async subscribe(threadId: string): Promise<void> {
     await this.cleanupExpiredStateIfDue()
-    await this.transaction(async (tx) => await this.sql(tx, `INSERT INTO ${this.tables.subscriptions} (thread_id) VALUES (?) ON CONFLICT DO NOTHING`, [threadId]))
+    await this.executeWrite(`INSERT INTO ${this.tables.subscriptions} (thread_id) VALUES (?) ON CONFLICT DO NOTHING`, [threadId])
   }
 
   async unsubscribe(threadId: string): Promise<void> {
     await this.cleanupExpiredStateIfDue()
-    await this.transaction(async (tx) => await this.sql(tx, `DELETE FROM ${this.tables.subscriptions} WHERE thread_id = ?`, [threadId]))
+    await this.executeWrite(`DELETE FROM ${this.tables.subscriptions} WHERE thread_id = ?`, [threadId])
   }
 
   private ensureConnected(): void {
@@ -975,22 +884,105 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   }
 
   private async deleteExpiredRows(): Promise<void> {
-    const cleanup = async (tx: SqliteAgentStateExecutor) => {
-      const { locks, cache, queue, lists } = this.tables
-      for (const [table, column] of [[locks, "thread_id"], [cache, "key"], [queue, "id"]] as const) {
-        await this.sql(tx, `DELETE FROM ${table} WHERE ${column} IN (
+    const { locks, cache, queue, lists } = this.tables
+    const statements = [
+      ...([[locks, "thread_id"], [cache, "key"], [queue, "id"]] as const).map(
+        ([table, column]) =>
+          `DELETE FROM ${table} WHERE ${column} IN (
           SELECT ${column} FROM ${table} WHERE expires_at <= ${this.dialect.now} ORDER BY expires_at LIMIT 1000
-        ) AND expires_at <= ${this.dialect.now}`)
-      }
-      await this.sql(tx, `DELETE FROM ${lists} WHERE id IN (
+        ) AND expires_at <= ${this.dialect.now}`,
+      ),
+      `DELETE FROM ${lists} WHERE id IN (
         SELECT id FROM ${lists} WHERE key IN (
           SELECT expired.key FROM ${lists} AS expired WHERE expired.expires_at <= ${this.dialect.now}
             AND expired.id = (SELECT MAX(id) FROM ${lists} WHERE key = expired.key) LIMIT 1000
         ) ORDER BY key, id LIMIT 1000
-      )`)
+      )`,
+    ]
+    if (this.dialect.name === "sqlite" && this.driver.batch) {
+      await this.batch(statements.map(sql => ({ sql })), "write")
+      return
+    }
+    const cleanup = async (tx: SqliteAgentStateExecutor) => {
+      for (const statement of statements) await this.sql(tx, statement)
     }
     if (this.dialect.name === "postgresql") await this.transaction(cleanup)
     else await this.serialize(() => cleanup(this.driver))
+  }
+
+  private async applyCacheMutation(tx: SqliteAgentStateExecutor, mutation: AgentStateCacheMutation): Promise<void> {
+    if (mutation.type === "delete") {
+      await this.sql(tx, `DELETE FROM ${this.tables.cache} WHERE key = ?`, [mutation.key])
+      return
+    }
+    await this.sql(
+      tx,
+      `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, ${mutation.ttlMs ? this.dialect.time : "NULL"}) ${this.cacheUpsert}`,
+      [mutation.key, JSON.stringify(mutation.value), ...(mutation.ttlMs ? [mutation.ttlMs] : [])],
+    )
+  }
+
+  private guardedCacheMutationStatement(
+    mutation: AgentStateCacheMutation,
+    guardSql: string,
+    guardArgs: readonly unknown[],
+  ): SqliteAgentStateBatchStatement {
+    if (mutation.type === "delete") {
+      return {
+        args: [mutation.key, ...guardArgs],
+        sql: `DELETE FROM ${this.tables.cache} WHERE key = ? AND ${guardSql}`,
+      }
+    }
+    return {
+      args: [mutation.key, JSON.stringify(mutation.value), ...(mutation.ttlMs ? [mutation.ttlMs] : []), ...guardArgs],
+      sql: `INSERT INTO ${this.tables.cache} (key, value, expires_at)
+        SELECT ?, ?, ${mutation.ttlMs ? this.dialect.time : "NULL"}
+        WHERE ${guardSql}
+        ${this.cacheUpsert}`,
+    }
+  }
+
+  private cacheReadStatements(
+    keys: readonly string[],
+    guardSql?: string,
+    guardArgs: readonly unknown[] = [],
+  ): SqliteAgentStateBatchStatement[] {
+    if (keys.length === 0) return []
+    const unique = [...new Set(keys)]
+    const statements: SqliteAgentStateBatchStatement[] = []
+    for (let offset = 0; offset < unique.length; offset += 500) {
+      const chunk = unique.slice(offset, offset + 500)
+      const placeholders = chunk.map(() => "?").join(", ")
+      statements.push({
+        args: [...chunk, ...guardArgs],
+        sql: `SELECT key, value FROM ${this.tables.cache}
+          WHERE key IN (${placeholders}) AND (expires_at IS NULL OR expires_at > ${this.dialect.now})${guardSql ? ` AND ${guardSql}` : ""}`,
+      })
+    }
+    return statements
+  }
+
+  private mapCacheReadResults(keys: readonly string[], resultSets: readonly SqliteAgentStateRow[][]): unknown[] {
+    if (keys.length === 0) return []
+    const values = new Map<string, unknown>()
+    for (const resultRows of resultSets) {
+      for (const row of resultRows) {
+        if (typeof row.key === "string" && typeof row.value === "string") {
+          values.set(row.key, JSON.parse(row.value))
+        }
+      }
+    }
+    return keys.map(key => values.has(key) ? values.get(key) : null)
+  }
+
+  private async readManyCacheKeys(executor: SqliteAgentStateExecutor, keys: readonly string[]): Promise<unknown[]> {
+    const statements = this.cacheReadStatements(keys)
+    if (statements.length === 0) return []
+    const resultSets: SqliteAgentStateRow[][] = []
+    for (const statement of statements) {
+      resultSets.push(await this.sql(executor, statement.sql, statement.args))
+    }
+    return this.mapCacheReadResults(keys, resultSets)
   }
 
   private parseWebhook(value: string): WebhookQueueDelivery {
@@ -1006,7 +998,33 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   }
 
   private async migrate(): Promise<void> {
-    await this.dialect.migrate({ execute: this.driver, tables: this.tables, transaction: async run => await this.transaction(run) })
+    await this.dialect.migrate({
+      ...(this.dialect.name === "sqlite" && this.driver.batch ? { batch: async (statements, mode) => await this.batch(statements, mode) } : {}),
+      execute: this.driver,
+      tables: this.tables,
+      transaction: async run => await this.transaction(run),
+    })
+  }
+
+  private async executeWrite(statement: string, args: unknown[] = []): Promise<SqliteAgentStateRow[]> {
+    if (this.dialect.name === "postgresql") {
+      return await this.transaction(async tx => await this.sql(tx, statement, args))
+    }
+    return await this.serialize(async () => {
+      this.ensureConnected()
+      return await this.sql(this.driver, statement, args)
+    })
+  }
+
+  private async batch(statements: readonly SqliteAgentStateBatchStatement[], mode: "read" | "write" = "write"): Promise<SqliteAgentStateRow[][]> {
+    if (statements.length === 0) return []
+    const formatted = statements.map(statement => ({ args: statement.args ?? [], sql: this.dialect.placeholders(statement.sql) }))
+    const run = async () => {
+      this.ensureConnected()
+      const results = await this.driver.batch!(formatted, mode)
+      return results.map(result => rows(result))
+    }
+    return mode === "write" ? await this.serialize(run) : await run()
   }
 
   private async sql(executor: SqliteAgentStateExecutor, statement: string, args: unknown[] = []): Promise<SqliteAgentStateRow[]> {
@@ -1053,117 +1071,13 @@ export function createSqliteAgentState(options: SqliteAgentStateOptions): ViteHu
   return new ViteHubSqliteAgentStateAdapter(options)
 }
 
-function libsqlExecute(client: Pick<LibsqlAgentStateClient, "execute">): SqliteAgentStateExecutor["execute"] {
-  return async (statement, args = []) => await client.execute({ args, sql: statement })
-}
-
-const libsqlWriteTails = new Map<string | LibsqlAgentStateClient, Promise<void>>()
-
-async function serializeLibsqlWrite<T>(key: string | LibsqlAgentStateClient | undefined, run: () => Promise<T>): Promise<T> {
-  if (key === undefined) return await run()
-  const previous = libsqlWriteTails.get(key)
-  let release!: () => void
-  const tail = new Promise<void>(resolve => { release = resolve })
-  libsqlWriteTails.set(key, tail)
-  await previous
-  try {
-    return await run()
-  } finally {
-    if (libsqlWriteTails.get(key) === tail) libsqlWriteTails.delete(key)
-    release()
-  }
-}
-
-function libsqlSharedMemoryKey(url: string | undefined): string | undefined {
-  if (!url || !/^file:/i.test(url)) return
-  const [path, query] = url.slice(5).split("?", 2)
-  if (decodeURIComponent(path!) === ":memory:" && new URLSearchParams(query).getAll("cache").at(-1) === "shared") {
-    return "file::memory:?cache=shared"
-  }
-}
-
 export function createLibsqlAgentState(options: LibsqlAgentStateOptions): ViteHubSqliteAgentStateAdapter {
-  if (!options.client && !options.url) {
-    throw agentDiagnostics.AGENT_R0852({ message: "[vitehub] libSQL Agent State requires `url` or `client`." })
-  }
-  const ownsClient = !options.client
-  let client: LibsqlAgentStateClient | undefined
-  let writeKey: string | LibsqlAgentStateClient | undefined
-  let synchronousNormal = false
-  let stopCheckpoints: (() => Promise<void>) | undefined
-  const openClient = async (file: LibsqlFile | undefined) => {
-    if (options.client) return options.client
-    // SAFETY: The WebAssembly SQLite client implements the same execute, batch and close methods as the libSQL client.
-    if (file?.wasm) return file.wasm() as LibsqlAgentStateClient
-    const { createClient } = await import("@libsql/client")
-    const opened = createClient(withSqliteBusyTimeout({ authToken: options.authToken, url: options.url! })) as LibsqlAgentStateClient
-    if (file) {
-      try {
-        const requested = options.journalMode === "delete" ? "delete" : "wal"
-        const result = await retrySqliteBusy(async () => await opened.execute(`PRAGMA journal_mode = ${requested.toUpperCase()}`), 30_000)
-        const actual = rows(result)[0]?.journal_mode
-        if (actual !== requested) throw agentDiagnostics.AGENT_R0947({ requested, actual: String(actual) })
-        synchronousNormal = actual === "wal"
-      } catch (error) {
-        await opened.close?.()
-        throw error
-      }
-    }
-    return opened
-  }
-
+  const driver = createLibsqlAgentStateDriver(options)
   return createSqliteAgentState({
     ...options,
     durable: options.client ? options.durable === true : options.url
       ? !options.url.includes(":memory:") && !/[?&]mode=memory(?:&|$)/.test(options.url) && options.durable !== false
       : options.durable === true,
-    driver: {
-      async connect() {
-        writeKey = options.client ?? libsqlSharedMemoryKey(options.url)
-        const file = !options.client && options.url && /^file:/i.test(options.url)
-          ? await (await import("./libsql-file.ts")).prepareLibsqlFile(options.url)
-          : undefined
-        if (file) writeKey = file.key
-        client ||= await serializeLibsqlWrite(writeKey, () => openClient(file))
-        if (synchronousNormal && file) stopCheckpoints ??= file.startCheckpoints()
-        if (options.url === ":memory:" || /^file:/i.test(options.url || "")) writeKey ??= client
-      },
-      async disconnect() {
-        const closing = client
-        client = undefined
-        const stopping = stopCheckpoints
-        stopCheckpoints = undefined
-        await stopping?.()
-        await serializeLibsqlWrite(writeKey, async () => {
-          if (ownsClient) await closing?.close?.()
-        })
-      },
-      async execute(statement, args) {
-        if (!client) throw agentDiagnostics.AGENT_R0853({ message: "[vitehub] libSQL Agent State is not connected." })
-        const connected = client
-        return await serializeLibsqlWrite(writeKey, async () => await libsqlExecute(connected)(statement, args))
-      },
-      async transaction(run) {
-        if (!client) throw agentDiagnostics.AGENT_R0854({ message: "[vitehub] libSQL Agent State is not connected." })
-        if (!client.transaction) {
-          throw agentDiagnostics.AGENT_R0855({ message: "[vitehub] libSQL Agent State clients must support transactions." })
-        }
-        const connected = client
-        return await serializeLibsqlWrite(writeKey, async () => {
-          if (synchronousNormal) await connected.execute("PRAGMA synchronous = NORMAL")
-          const transaction = await connected.transaction("write")
-          try {
-            const result = await run({ execute: libsqlExecute(transaction) })
-            await transaction.commit()
-            return result
-          } catch (error) {
-            await Promise.resolve(transaction.rollback()).catch(() => undefined)
-            throw error
-          } finally {
-            await transaction.close?.()
-          }
-        })
-      },
-    },
+    driver,
   })
 }
