@@ -540,21 +540,30 @@ describe("gmail() Channel", () => {
 
   it.each([false, true])("renews a long mailbox sync until its deadline and fences its cursor after lease loss: %s", async loseOwnership => {
     const google = await createGoogle()
-    google.history.set("100", { historyId: "105", ids: ["m1", "m2"] })
+    const ids = ["m1", "m2", "m3", "m4", "m5", "m6"]
+    google.history.set("100", { historyId: "105", ids })
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      const id = /\/messages\/(m\d+)$/.exec(url.pathname)?.[1]
+      if (id) return Response.json(apiMessage(id, `Message ${id}`))
+      return await google.fetch(input, init)
+    }
     const { extendLock, loseLease, state, values } = createLeaseState({ historyId: "100" })
     const [gate, release] = createGate()
     const [running, started] = createGate()
-    const dispatch = vi.fn(async () => {
-      started()
-      await gate
-      return { failed: 0, items: [], nextCursor: null, processed: 1, skipped: 0 }
+    const dispatch = vi.fn(async (messages: readonly { id: string }[]) => {
+      if (messages[0]?.id === "m1") {
+        started()
+        await gate
+      }
+      return { failed: 0, items: [], nextCursor: null, processed: messages.length, skipped: 0 }
     })
     vi.useFakeTimers()
-    const options = { bodyLimit: 1000, client: testGmailClient(google.fetch), state: { keyPrefix: "mail:", state } }
+    const options = { bodyLimit: 1000, client: testGmailClient(fetch), state: { keyPrefix: "mail:", state } }
     const sync = syncGmailMailbox({ ...options, dispatch, notificationHistoryId: "105" })
     try {
       await Promise.race([running, sync])
-      expect(dispatch).toHaveBeenCalledOnce()
+      expect(dispatch).toHaveBeenCalledTimes(5)
       if (loseOwnership) loseLease()
       await vi.advanceTimersByTimeAsync(4.5 * 60_000)
       if (loseOwnership) expect(extendLock).toHaveBeenCalledOnce()
@@ -567,9 +576,9 @@ describe("gmail() Channel", () => {
       if (loseOwnership) await expect(sync).rejects.toThrow("Lost ownership")
       else await expect(sync).resolves.toEqual({ finished: false })
       await expect(storedCursor(state)).resolves.toBe(loseOwnership ? "200" : "100")
-      expect(dispatch).toHaveBeenCalledOnce()
+      expect(dispatch).toHaveBeenCalledTimes(5)
       if (!loseOwnership) {
-        expect(values.get("mail:mailbox")?.value).toMatchObject({ progress: { pendingIds: ["m2"] } })
+        expect(values.get("mail:mailbox")?.value).toMatchObject({ progress: { pendingIds: ["m6"] } })
         const next = vi.fn(async () => ({ failed: 0, items: [], nextCursor: null, processed: 1, skipped: 0 }))
         await syncGmailMailbox({ ...options, dispatch: next, notificationHistoryId: "106" })
         expect(next).toHaveBeenCalledOnce()
@@ -1052,11 +1061,11 @@ describe("gmail() Channel", () => {
     })
     const sync = { bodyLimit: 1000, client: testGmailClient(fetch), dispatch, notificationHistoryId: "110", state: { keyPrefix: "mail:", state } }
     await expect(syncGmailMailbox(sync)).rejects.toBe(failure)
-    expect([...delivered]).toEqual(ids.slice(0, failureKind === "body" ? 5 : 2))
+    expect([...delivered].sort()).toEqual(failureKind === "body" ? ids.slice(0, 5) : ["m1", "m2", "m4", "m5"])
     expect(await storedCursor(state)).toBe("100")
     await syncGmailMailbox(sync)
-    expect([...delivered]).toEqual(ids)
-    expect(bodyFetches).toEqual(failureKind === "body" ? [...ids, "m6"] : [...ids.slice(0, 5), ...ids.slice(2)])
+    expect([...delivered].sort()).toEqual(ids)
+    expect(bodyFetches).toEqual(failureKind === "body" ? [...ids, "m6"] : [...ids.slice(0, 5), "m3", "m6"])
     expect(await storedCursor(state)).toBe(mode === "history" ? "110" : "300")
     expect(await storedProgress(state)).toBeNull()
   })
@@ -1355,19 +1364,25 @@ describe("gmail() Channel", () => {
     stubGmailEnv()
     vi.useFakeTimers({ toFake: ["Date"] })
     const google = await createGoogle()
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      const id = /\/messages\/(m\d+)$/.exec(url.pathname)?.[1]
+      if (id) return Response.json(apiMessage(id, `Message ${id}`))
+      return await google.fetch(input, init)
+    }
     const driver = vi.fn(({ input }: { input: { prompt?: unknown } }) => {
-      vi.setSystemTime(Date.now() + 3_000)
+      vi.setSystemTime(Date.now() + 1_100)
       return String(input.prompt)
     })
-    const agent = defineAgent({ channels: { gmail: gmail({ fetch: google.fetch, prompt: message => message.id }) }, driver: { run: driver }, name: "push-budget" })
+    const agent = defineAgent({ channels: { gmail: gmail({ fetch, prompt: message => message.id }) }, driver: { run: driver }, name: "push-budget" })
     const handler = await createDurableGmailWebhookHandler(agent)
     const push = async (historyId: number) => (await handler(await pushRequest(google, historyId, `budget-${historyId}`), "gmail", { agentName: "push-budget", waitUntil: vi.fn() })).status
     expect(await push(100)).toBe(204)
-    google.history.set("100", { historyId: "105", ids: ["m1", "m2", "m3"] })
+    google.history.set("100", { historyId: "105", ids: ["m1", "m2", "m3", "m4", "m5", "m6"] })
     expect(await push(105)).toBe(503)
-    expect(driver.mock.calls.map(([{ input }]) => input.prompt)).toEqual(["m1", "m2"])
+    expect(driver.mock.calls.map(([{ input }]) => input.prompt).sort()).toEqual(["m1", "m2", "m3", "m4", "m5"])
     expect(await push(105)).toBe(204)
-    expect(driver.mock.calls.map(([{ input }]) => input.prompt)).toEqual(["m1", "m2", "m3"])
+    expect(driver.mock.calls.map(([{ input }]) => input.prompt).sort()).toEqual(["m1", "m2", "m3", "m4", "m5", "m6"])
   })
 
   it.each(["default", "injected"] as const)("refreshes OAuth credentials after client secret rotation with %s fetch", async transport => {
@@ -2098,7 +2113,7 @@ describe("gmail() Channel", () => {
     ])
   })
 
-  it.each([false, true])("continues Gmail replay past deleted and empty pages, surviving message: %s", async (survives) => {
+  it.each([[false, false], [false, true], [true, false], [true, true]] as const)("continues Gmail replay past deleted and empty pages, force: %s, surviving message: %s", async (force, survives) => {
     const google = await createGoogleWithEnv()
     const pages: Array<string | null> = []
     const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -2112,11 +2127,23 @@ describe("gmail() Channel", () => {
       }
       return await google.fetch(input, init)
     }
-    const agent = defineAgent({ channels: { gmail: gmail({ fetch }) }, driver: { run: () => "ok" } })
-    const result = await replayChannel(agent, "gmail", { force: true })
+    const agent = defineAgent({ channels: { gmail: gmail({ fetch }) }, driver: { run: () => "ok" }, invocations: defineAgentInvocations({ store: createMemoryAgentInvocationStore() }) })
+    const result = await replayChannel(agent, "gmail", { force })
     expect(result.items.map(item => item.key)).toEqual(survives ? ["m3"] : [])
     expect(pages).toEqual([null, "empty-page", "last-page"])
     expect(result.nextCursor).toBeNull()
+  })
+
+  it.each([false, true])("rejects repeated tokens on empty Gmail pages, force: %s", async (force) => {
+    let pages = 0
+    const client: GmailClient = async () => ++pages <= 2 ? { nextPageToken: "same" } : {}
+    const agent = defineAgent({
+      channels: { gmail: gmail({ client }) },
+      driver: { run: () => "ok" },
+      invocations: defineAgentInvocations({ store: createMemoryAgentInvocationStore() }),
+      runtime: false,
+    })
+    await expect(replayChannel(agent, "gmail", { force })).rejects.toThrow(/cursor/)
   })
 
   it.each([false, true])("continues Gmail ID replay past deleted pages, surviving message: %s", async survives => {
@@ -2861,5 +2888,131 @@ describe("gmail({ connection })", () => {
   it("rejects a Channel with both client and connection, or an empty connection", () => {
     expect(() => gmail({ client: async () => ({}), connection: "google" })).toThrow(/takes client or connection, not both/)
     expect(() => gmail({ connection: " " })).toThrow(/connection must be the non-empty name of a Connection/)
+  })
+
+  it("batches settle writes per concurrency batch of 5 and dispatches messages concurrently", async () => {
+    const ids = Array.from({ length: 12 }, (_, index) => `b${index + 1}`)
+    const client: GmailClient = async (request) => {
+      if (request.path === "history") {
+        return { historyId: "200", history: [{ messagesAdded: ids.map(id => ({ message: { id, labelIds: ["INBOX"] } })) }] }
+      }
+      if (request.path.startsWith("messages/")) return apiMessage(request.path.slice("messages/".length), "Burst")
+      return {}
+    }
+    const { requests, state } = countingCloudflareState()
+    await state.connect()
+    await state.set("mail:mailbox", { historyId: "100" })
+    let inFlight = 0
+    let maxInFlight = 0
+    const delivered: string[] = []
+    const doCalls = await requests(async () => {
+      const result = await syncGmailMailbox({
+        bodyLimit: 1000,
+        client,
+        dispatch: async (messages) => {
+          inFlight += 1
+          if (inFlight > maxInFlight) maxInFlight = inFlight
+          await new Promise(resolve => setTimeout(resolve, 15))
+          inFlight -= 1
+          delivered.push(...messages.map(message => message.id))
+          return { failed: 0, items: messages.map(message => ({ id: `channel:gmail:${message.id}`, key: message.id, status: "completed" as const })), nextCursor: null, processed: messages.length, skipped: 0 }
+        },
+        notificationHistoryId: "200",
+        state: { keyPrefix: "mail:", state },
+      })
+      expect(result.finished).toBe(true)
+    })
+    expect(maxInFlight).toBe(5)
+    expect(delivered.sort()).toEqual([...ids].sort())
+    expect(doCalls.length).toBeLessThanOrEqual(8)
+  })
+
+  it("pre-checks existing Invocations before fetching Gmail messages during non-forced replay and recovery while keeping stale pending recoverable", async () => {
+    const { bindAgentInvocations, pendingAgentInvocationAnnotation } = await import("../src/invocations.ts")
+    const ids = ["m1", "m2", "m3", "m4", "m5", "m6"]
+    const fullFetches: string[] = []
+    const minimalFetches: string[] = []
+    let profileHistoryId = "100"
+    const client: GmailClient = async (request) => {
+      if (request.path === "profile") return { emailAddress: "max@example.com", historyId: profileHistoryId }
+      if (request.path === "history") {
+        if (request.query?.startHistoryId === "100") throw Object.assign(new Error("History expired"), { status: 404 })
+        return { historyId: "300" }
+      }
+      if (request.path === "messages") return { messages: ids.map(id => ({ id })) }
+      if (request.path.startsWith("messages/")) {
+        const id = request.path.slice("messages/".length)
+        if (request.query?.format === "minimal") {
+          minimalFetches.push(id)
+          return { id, labelIds: ["INBOX"] }
+        }
+        fullFetches.push(id)
+        return apiMessage(id, `Msg ${id}`)
+      }
+      return {}
+    }
+    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const ran: string[] = []
+    const channel = gmail({ client })
+    const agent = defineAgent({
+      channels: { gmail: channel },
+      driver: {
+        run: ({ input }) => {
+          ran.push(String(input.prompt).split("\n").find(line => line.startsWith("Subject: ")) ?? "")
+          return "ok"
+        },
+      },
+      invocations,
+      name: "recovery-precheck",
+      runtime: false,
+    })
+
+    await replayChannel(agent, "gmail", { query: { ids: ["m1", "m2", "m3", "m4"] }, limit: 4 })
+    const runtime = { memo: vi.fn(), runtime: "unknown" as const, waitUntil: () => {} }
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const stale = await bindAgentInvocations(invocations, {
+        ...runtime,
+        agentIdentity: { name: "recovery-precheck" },
+        run: { runId: channelMessageRunId("gmail", "m5"), annotations: { [pendingAgentInvocationAnnotation]: true } },
+      }, { recoverPending: true })
+      await stale?.handoffClaim()
+      vi.setSystemTime(Date.now() + 30_001)
+
+      fullFetches.length = 0
+      minimalFetches.length = 0
+      ran.length = 0
+      const replayed = await replayChannel(agent, "gmail", { limit: 6 })
+      expect(replayed.skipped).toBe(4)
+      expect(replayed.processed).toBe(2)
+      expect(replayed.items.map(item => item.key)).toEqual(ids)
+      expect(fullFetches.sort()).toEqual(["m5", "m6"])
+      expect(ran.sort()).toEqual(["Subject: Msg m5", "Subject: Msg m6"])
+
+      const staleTwo = await bindAgentInvocations(invocations, {
+        ...runtime,
+        agentIdentity: { name: "recovery-precheck" },
+        run: { runId: channelMessageRunId("gmail", "m7"), annotations: { [pendingAgentInvocationAnnotation]: true } },
+      }, { recoverPending: true })
+      await staleTwo?.handoffClaim()
+      vi.setSystemTime(Date.now() + 30_001)
+      ids.push("m7")
+
+      const state = await durableState("recovery-precheck")
+      const handler = createChannelWebhookRouteHandler(agent)
+      const routeOptions = { agentName: "recovery-precheck", webhookState: () => state }
+      installChannelsConsoleHost({ agents: { "recovery-precheck": agent }, handlers: { "recovery-precheck": handler }, options: () => routeOptions })
+      await pollGmailChannel(channel)
+      profileHistoryId = "300"
+      fullFetches.length = 0
+      minimalFetches.length = 0
+      ran.length = 0
+      await pollGmailChannel(channel)
+      expect(fullFetches).toEqual(["m7"])
+      expect(minimalFetches).toEqual(["m7"])
+      expect(ran).toEqual(["Subject: Msg m7"])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
