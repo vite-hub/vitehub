@@ -17,10 +17,13 @@ const HTTP_TOKEN_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
 export function normalizeFetchMethod(input: string | undefined): string {
   if (input === undefined || input === "GET") return "GET"
   if (input === "POST" || input === "PUT" || input === "DELETE" || input === "HEAD" || input === "OPTIONS") return input
-  if (!HTTP_TOKEN_PATTERN.test(input)) throw new TypeError(`Invalid HTTP method: ${input}`)
-  const upper = input.toUpperCase()
-  if (FORBIDDEN_FETCH_METHODS.has(upper)) throw new TypeError(`Forbidden HTTP method: ${input}`)
-  return STANDARD_FETCH_METHODS.has(upper) ? upper : input
+  if (HTTP_TOKEN_PATTERN.test(input)) {
+    const upper = input.toUpperCase()
+    if (!FORBIDDEN_FETCH_METHODS.has(upper)) {
+      return STANDARD_FETCH_METHODS.has(upper) ? upper : input
+    }
+  }
+  return new Request("https://invalid.local", { method: input }).method
 }
 
 export interface StoredToken {
