@@ -22,6 +22,7 @@ export interface CloudflareWorkerExecutionContext {
 
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
 const activeEnvStorage = (runtimeGlobal[activeEnvStorageKey] ||= new AsyncLocalStorage<{ env: CloudflareWorkerEnv | undefined }>()) as AsyncLocalStorage<{ env: CloudflareWorkerEnv | undefined }>
+let enterWithUnsupported = typeof activeEnvStorage.enterWith !== "function"
 
 const globalEnvProbe = Symbol("vitehub.cloudflare.global-env-probe")
 
@@ -44,12 +45,13 @@ function readsGlobalEnv(env: CloudflareWorkerEnv): boolean {
 
 export function setActiveCloudflareEnv(env: CloudflareWorkerEnv | undefined): void {
   setInstalledCloudflareEnv(env)
-  if (!env || !readsGlobalEnv(env)) (globalThis as { __env__?: CloudflareWorkerEnv }).__env__ = env
+  if (!env || (Reflect.get(globalThis, "__env__") !== env && !readsGlobalEnv(env))) Reflect.set(globalThis, "__env__", env)
+  if (enterWithUnsupported) return
   try {
     activeEnvStorage.enterWith({ env })
   }
   catch {
-    // Cloudflare Workers validates Node builtins but does not implement enterWith().
+    enterWithUnsupported = true
   }
 }
 

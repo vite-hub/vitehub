@@ -247,6 +247,95 @@ describe("RelativeTime", () => {
     expect(document.querySelector("[role=tooltip]")).toBeNull();
   });
 
+  it("never loads @ui-sdk/vue/tooltip when plain", async () => {
+    vi.resetModules();
+    const loaded = vi.fn();
+    vi.doMock("@ui-sdk/vue/tooltip", () => {
+      loaded();
+      throw new Error("plain RelativeTime must not load @ui-sdk/vue/tooltip");
+    });
+    try {
+      const { RelativeTime: FreshRelativeTime } = await import("../src/components/relative-time.ts");
+      const { provideRelativeNow: freshProvide } = await import("../src/headless/relative-time.ts");
+      process.env.TZ = "UTC";
+      const app = createSSRApp({ render: () => h(FreshRelativeTime, { at: now - 2 * day, plain: true }) });
+      freshProvide(ref(now), app);
+      const html = await renderToString(app);
+      expect(markup(html)).toBe('<time data-slot="relative-time" data-mode="relative" datetime="2026-11-02T12:00:00Z">2 days ago</time>');
+      const container = document.createElement("div");
+      container.innerHTML = html;
+      document.body.append(container);
+      app.mount(container);
+      mounted.push(app);
+      await nextTick();
+      expect(container.querySelector("time")?.textContent).toBe("2 days ago");
+      expect(loaded).not.toHaveBeenCalled();
+    }
+    finally {
+      vi.doUnmock("@ui-sdk/vue/tooltip");
+      vi.resetModules();
+    }
+  });
+
+  it("hydrates cleanly with a cold lazy tooltip chunk and opens the tooltip on hover and focus", async () => {
+    process.env.TZ = "UTC";
+    const ssrApp = createSSRApp({ render: () => h(RelativeTime, { at: now - 2 * day, tabindex: 0 }) });
+    provideRelativeNow(ref(now), ssrApp);
+    const html = await renderToString(ssrApp);
+    expect(markup(html)).toBe('<time tabindex="0" data-mode="relative" data-slot="relative-time" datetime="2026-11-02T12:00:00Z">2 days ago</time>');
+
+    vi.resetModules();
+    const { RelativeTime: ColdRelativeTime } = await import("../src/components/relative-time.ts");
+    const { provideRelativeNow: coldProvide } = await import("../src/headless/relative-time.ts");
+    process.env.TZ = "Europe/Madrid";
+    const warnings: string[] = [];
+    vi.spyOn(console, "warn").mockImplementation((...args) => void warnings.push(args.map(String).join(" ")));
+    vi.spyOn(console, "error").mockImplementation((...args) => void warnings.push(args.map(String).join(" ")));
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.append(container);
+    const client = createSSRApp({ render: () => h(ColdRelativeTime, { at: now - 2 * day, tabindex: 0 }) });
+    coldProvide(ref(now), client);
+    client.mount(container);
+    mounted.push(client);
+
+    await vi.waitFor(() => {
+      const id = container.querySelector("time")?.getAttribute("aria-describedby");
+      expect(id && document.getElementById(id)?.textContent).toBe("Mon, Nov 2, 2026, 1:00 PM GMT+1");
+    });
+    expect(warnings.filter((line) => /hydration/i.test(line))).toEqual([]);
+
+    const time = container.querySelector("time");
+    if (!time) throw new Error("RelativeTime rendered no <time>.");
+    const tooltip = () => document.getElementById(time.getAttribute("aria-describedby") ?? "");
+    expect(tooltip()?.hasAttribute("hidden")).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
+    time.focus();
+    time.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(false);
+    expect(tooltip()?.textContent).toBe("Mon, Nov 2, 2026, 1:00 PM GMT+1");
+
+    time.blur();
+    time.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(true);
+
+    vi.useFakeTimers({ now, toFake: ["setTimeout", "clearTimeout"] });
+    time.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+    vi.advanceTimersByTime(600);
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(false);
+    expect(tooltip()?.textContent).toBe("Mon, Nov 2, 2026, 1:00 PM GMT+1");
+
+    time.dispatchEvent(new PointerEvent("pointerleave", { clientX: 500, clientY: 500, pointerType: "mouse" }));
+    vi.advanceTimersByTime(600);
+    await nextTick();
+    expect(tooltip()?.hasAttribute("hidden")).toBe(true);
+  });
+
   it("renders the UTC date without a clock, then counts from the browser clock", async () => {
     vi.useFakeTimers({ now: now + 10 * 60_000, toFake: ["Date", "setInterval", "clearInterval"] });
     const { html, mismatches, time } = await hydrate(now, { clock: false });

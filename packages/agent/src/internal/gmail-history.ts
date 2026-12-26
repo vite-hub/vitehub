@@ -8,6 +8,18 @@ import type { agentEnvIdentity } from "./env-identity.ts"
 type GmailConnectionHistoryFactory = (context: AgentCallbackContext & { [agentEnvIdentity]: AgentHostIdentity }) => AgentChannelHistoryCollection<GmailMessage>
 export const gmailConnectionHistory: WeakMap<AgentChannelHistoryCollection, GmailConnectionHistoryFactory> = new WeakMap()
 
+export interface GmailHistoryIdsPage {
+  fetchMessages: (ids: readonly string[]) => Promise<GmailMessage[]>
+  ids: string[]
+  nextCursor: string | null
+}
+
+export interface GmailHistoryIdPager {
+  pageIds: (options: { cursor?: string, limit?: number, query: unknown, signal?: AbortSignal }) => Promise<GmailHistoryIdsPage>
+}
+
+export const gmailHistoryIdPages: WeakMap<AgentChannelHistoryCollection, GmailHistoryIdPager> = new WeakMap()
+
 export function gmailMessagePrompt(message: GmailMessage): string {
   const lines = [
     `From: ${message.from}`,
@@ -36,39 +48,43 @@ export function gmailHistoryCollection(
   resolveClient: () => Promise<GmailClient>,
   bodyLimit: number,
 ): AgentChannelHistoryCollection<GmailMessage> {
-  return {
+  const pageIds: GmailHistoryIdPager["pageIds"] = async (options) => {
+    const query = v.parse(historyQuerySchema, options.query)
+    const client = await resolveClient()
+    const fetchMessages = async (ids: readonly string[]) => await getGmailMessages(client, ids, bodyLimit)
+    if (query.ids) {
+      const ids = [...new Set(query.ids)]
+      const start = options.cursor === undefined ? 0 : Number(options.cursor)
+      if (options.cursor !== undefined && !(Number.isSafeInteger(start) && start > 0 && start < ids.length)) throw agentDiagnostics.AGENT_R0936({ message: "[vitehub] Invalid Gmail history cursor." })
+      const end = Math.min(ids.length, start + Math.min(Math.max(options.limit ?? 50, 1), 100))
+      return { fetchMessages, ids: ids.slice(start, end), nextCursor: end < ids.length ? String(end) : null }
+    }
+    let page: { ids: string[], nextPageToken?: string }
+    try {
+      page = await listGmailMessageIds(client, {
+        labelIds: query.labelIds,
+        limit: Math.min(Math.max(options.limit ?? 50, 1), 100),
+        ...(options.cursor ? { pageToken: options.cursor } : {}),
+        query: query.query,
+      })
+    }
+    catch (error) {
+      if (options.cursor && gmailErrorStatus(error) === 400) throw agentDiagnostics.AGENT_R0936({ message: "[vitehub] Invalid Gmail history cursor." })
+      throw error
+    }
+    return { fetchMessages, ids: page.ids, nextCursor: page.nextPageToken ?? null }
+  }
+  const collection: AgentChannelHistoryCollection<GmailMessage> = {
     async page(options) {
-      const query = v.parse(historyQuerySchema, options.query)
-      const client = await resolveClient()
-      if (query.ids) {
-        const ids = [...new Set(query.ids)]
-        let start = options.cursor === undefined ? 0 : Number(options.cursor)
-        if (options.cursor !== undefined && !(Number.isSafeInteger(start) && start > 0 && start < ids.length)) throw agentDiagnostics.AGENT_R0936({ message: "[vitehub] Invalid Gmail history cursor." })
-        while (true) {
-          const end = Math.min(ids.length, start + Math.min(Math.max(options.limit ?? 50, 1), 100))
-          const items = await getGmailMessages(client, ids.slice(start, end), bodyLimit)
-          if (items.length || end === ids.length) return { items, nextCursor: end < ids.length ? String(end) : null }
-          start = end
-        }
-      }
       let cursor = options.cursor
+      const seen = new Set(cursor ? [cursor] : [])
       while (true) {
-        let page: { ids: string[], nextPageToken?: string }
-        try {
-          page = await listGmailMessageIds(client, {
-            labelIds: query.labelIds,
-            limit: Math.min(Math.max(options.limit ?? 50, 1), 100),
-            ...(cursor ? { pageToken: cursor } : {}),
-            query: query.query,
-          })
-        }
-        catch (error) {
-          if (cursor && gmailErrorStatus(error) === 400) throw agentDiagnostics.AGENT_R0936({ message: "[vitehub] Invalid Gmail history cursor." })
-          throw error
-        }
-        const items = await getGmailMessages(client, page.ids, bodyLimit)
-        if (items.length || !page.nextPageToken) return { items, nextCursor: page.nextPageToken ?? null }
-        cursor = page.nextPageToken
+        const idPage = await pageIds({ ...options, ...(cursor !== undefined ? { cursor } : {}) })
+        const items = await idPage.fetchMessages(idPage.ids)
+        if (items.length || !idPage.nextCursor) return { items, nextCursor: idPage.nextCursor }
+        if (seen.has(idPage.nextCursor)) throw agentDiagnostics.AGENT_R0936({ message: "[vitehub] Gmail history returned a repeated pagination cursor." })
+        seen.add(idPage.nextCursor)
+        cursor = idPage.nextCursor
       }
     },
     async parseQuery(input: AgentChannelHistoryQuery): Promise<GmailHistoryQuery> {
@@ -81,4 +97,6 @@ export function gmailHistoryCollection(
     },
     querySchema: historyQuerySchema,
   }
+  gmailHistoryIdPages.set(collection, { pageIds })
+  return collection
 }
