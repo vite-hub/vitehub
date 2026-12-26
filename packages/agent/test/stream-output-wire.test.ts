@@ -358,3 +358,24 @@ describe("Agent SSE wire compaction", () => {
     expect((await reader.read()).done).toBe(true)
   })
 })
+
+it("keeps all reported UI steps when a client cancels with a reason", async () => {
+  const rendered = {
+    toUIMessageStream: () => new ReadableStream({
+      start(controller) {
+        controller.enqueue({ type: "finish-step", usage: { totalTokens: 150 } })
+        controller.enqueue({ type: "finish-step", usage: { totalTokens: 5 } })
+      },
+    }),
+  }
+  const outcomes: unknown[] = []
+  const output = await finalizeUiMessageStreamOutput(rendered, true, (outcome, _text, record) => {
+    outcomes.push([outcome, record?.usage?.totalTokens])
+  })
+  if (!(output.value instanceof ReadableStream)) throw new Error("Expected a UI stream")
+  const reader = output.value.getReader()
+  await reader.read()
+  await reader.read()
+  await reader.cancel("client disconnected")
+  expect(outcomes).toEqual([[{ completed: false, failed: false, reason: "client disconnected" }, 155]])
+})

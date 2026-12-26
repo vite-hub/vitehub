@@ -60,6 +60,9 @@ export interface BlobMediaContext {
 /** A planned image variant: the pathname to read and the transform that the derived cache stores. */
 export interface MediaVariantPlan {
   fallbackOnPhotonRejection: boolean
+  /** Metadata of `source` that the plan already read. */
+  object?: BlobObject
+  sourceHash?: string
   source: string
   transform?: NonNullable<BlobServeResponseOptions["transform"]>
 }
@@ -348,11 +351,27 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     return next
   }
 
+  async function readSource(pathname: string, variant: boolean, options?: BlobDriverReadOptions) {
+    const [head, record] = await Promise.allSettled([driver.head(pathname, options), readRecord(pathname, options)])
+    if (head.status === "rejected") throw head.reason
+    const object = head.value
+    if (!object) return null
+    if (variant) {
+      const type = object.contentType?.split(";")[0]!.trim().toLowerCase()
+      if (!type || !transformableTypes.has(type)) return null
+    }
+    if (record.status === "rejected") throw record.reason
+    const stored = record.value && isFresh(record.value, object) ? record.value : await readRecord(pathname, { ...options, fresh: true })
+    return { object, stored }
+  }
+
   /** Returns the record for an object, reading the object again when the stored record is missing or stale. */
   async function load(pathname: string, options?: BlobDriverReadOptions): Promise<MediaRecord | null> {
-    const object = await driver.head(pathname, options)
-    if (!object) return null
-    const stored = await readRecord(pathname, options)
+    const source = await readSource(pathname, false, options)
+    return source && await currentRecord(pathname, source.object, source.stored, options)
+  }
+
+  async function currentRecord(pathname: string, object: BlobObject, stored: MediaRecord | undefined, options?: BlobDriverReadOptions): Promise<MediaRecord | null> {
     if (stored && isFresh(stored, object)) return stored
     const bytes = await driver.getArrayBuffer(pathname, options)
     if (!bytes) return null
@@ -760,12 +779,12 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }),
     async planVariant(pathname, variant) {
       if (!images && !variant.crop) return undefined
-      const object = await driver.head(pathname)
-      const type = object?.contentType?.split(";")[0]!.trim().toLowerCase()
-      if (!object || !type || !transformableTypes.has(type)) return undefined
       const transformer = images && await selectImageTransformer(images, "variant")
       if (!transformer && !variant.crop) return undefined
-      const record = transformer ? await load(pathname) : await readRecord(pathname)
+      const input = await readSource(pathname, true)
+      if (!input) return undefined
+      const { object, stored } = input
+      const record = transformer ? await currentRecord(pathname, object, stored) : stored
       if (!record) return undefined
       const crop = variant.crop ? record.crops?.[variant.crop] : undefined
       const replacement = crop?.replacement
@@ -791,6 +810,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const key = `image:v1;src=${origin};${region}out=${geometry.width}x${geometry.height};fmt=${format};${quality === undefined ? "" : `q=${quality};`}engine=${transformer.name}`
       return {
         fallbackOnPhotonRejection: images.transformer === "auto" && transformer.name === "photon",
+        ...(replacement ? {} : { object, sourceHash: record.hash }),
         source: source.pathname,
         transform: { key, run: original => transformer.transform(original, operation) },
       }

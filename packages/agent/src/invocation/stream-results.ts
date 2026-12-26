@@ -18,7 +18,7 @@ import {
   appendLatestFinalText,
   usageRecordFromStreamChunk,
 } from "../agent-output.ts"
-import { completeUsageTotals } from "../internal/auxiliary-usage.ts"
+import { completeUsageTotals, streamUsageAfterChunk } from "../internal/auxiliary-usage.ts"
 import { isUIMessageStreamResult } from "../stream-output.ts"
 import type { cancellableAsyncIterableSource } from "../stream-output.ts"
 import { isRuntimeRecord, isRuntimeObject } from "../internal/runtime-type.ts"
@@ -348,13 +348,11 @@ export async function resultWithStreamedTextAndUsage(
     const hasSourceUsageRecord = Object.keys(sourceUsageRecordProperties).length > 0
     const sourceUsage = normalizedAgentUsage(sourceUsageRecordProperties.usage)
     let resolvedUsage = normalized.usage
-    if (resolvedUsage === undefined) {
-      try {
-        if (Reflect.has(result, "totalUsage")) resolvedUsage = Reflect.get(result, "totalUsage")
-      }
-      catch {
-        // Ignore provider totalUsage getters that cannot be read during finalization.
-      }
+    try {
+      resolvedUsage = Reflect.get(result, "totalUsage") ?? resolvedUsage
+    }
+    catch {
+      // Ignore provider totalUsage getters that cannot be read during finalization.
     }
     if (resolvedUsage && typeof resolvedUsage === "object") {
       let then: unknown
@@ -385,7 +383,7 @@ export async function resultWithStreamedTextAndUsage(
     if (normalizedUsage) {
       try {
         const metadataSource = Object.create(result)
-        Object.defineProperty(metadataSource, "usage", {
+        Object.defineProperty(metadataSource, "totalUsage", {
           configurable: true,
           enumerable: true,
           value: normalizedUsage,
@@ -463,6 +461,7 @@ export function withStreamedResult(
     | ((resolveUsage: boolean) => MaybePromise<Extract<StreamEvent, { type: "usage" }>["usageRecord"] | undefined>),
   toolResults?: AgentToolStepItem[],
   tools?: AgentToolSet,
+  onUsage?: (record: AgentUsageRecord) => void,
 ) {
   const toolNames = new Map<string, string>()
   const toolTitles = new Map<string, string>()
@@ -477,11 +476,11 @@ export function withStreamedResult(
   let usageRecord: Extract<StreamEvent, { type: "usage" }>["usageRecord"] | undefined
   let finalizedUsageRecord: AgentUsageRecord | undefined
   return {
-    async finishResult(resultOverride: unknown = result, resolveUsage = true) {
+    async finishResult(resultOverride: unknown = result, resolveUsage = true, bufferedUsage?: AgentUsageRecord) {
       const resolvedFallbackUsageRecord = typeof fallbackUsageRecord === "function"
         ? await fallbackUsageRecord(resolveUsage)
         : fallbackUsageRecord
-      const finishResult = await resultWithStreamedTextAndUsage(resultOverride, explicitTextPhaseSeen ? finalText : unphasedText, usageRecord, resolvedFallbackUsageRecord, resolveUsage, filtered)
+      const finishResult = await resultWithStreamedTextAndUsage(resultOverride, explicitTextPhaseSeen ? finalText : unphasedText, usageRecord ?? bufferedUsage, resolvedFallbackUsageRecord, resolveUsage, filtered)
       finalizedUsageRecord = finishResult && typeof finishResult === "object"
         ? toAgentRunResult(finishResult).usageRecord
         : undefined
@@ -521,9 +520,11 @@ export function withStreamedResult(
           // SAFETY: Stream chunks carrying usageRecord use the internal AgentUsageRecord shape.
           ? (chunk as { usageRecord?: AgentUsageRecord }).usageRecord
           : undefined
-        usageRecord = event?.type === "usage"
+        const reported = event?.type === "usage"
           ? event.usageRecord
-          : attachedUsageRecord ?? usageRecordFromStreamChunk(chunk, result) ?? usageRecord
+          : attachedUsageRecord ?? usageRecordFromStreamChunk(chunk, result)
+        if (reported) usageRecord = streamUsageAfterChunk(chunk, usageRecord, reported)
+        if (usageRecord) onUsage?.(usageRecord)
         yield chunk
         if (event?.type === "error" && !event.recoverable) {
           yield { type: "finish" }

@@ -3,7 +3,6 @@
  * The nearest corner is chosen only after the card fits inside the viewport margins.
  */
 import { find } from "linkifyjs";
-import type { TravelBox } from "../motion/helpers/travel.ts";
 
 export interface CommentCardAnchor {
   rect: { left: number; top: number; right: number; bottom: number };
@@ -55,14 +54,7 @@ export function commentPasteText(field: HTMLTextAreaElement, pasted: string) {
   return inserted ? prefix + inserted + suffix : field.value;
 }
 
-/** The full picture at the scale of its cropped thumbnail. Use this box at both ends of a zoom. */
-export function commentImageCover(box: TravelBox, width: number, height: number): TravelBox {
-  if (!width || !height || !box.width || !box.height) return box;
-  const scale = Math.max(box.width / width, box.height / height);
-  const w = width * scale;
-  const h = height * scale;
-  return { left: box.left + (box.width - w) / 2, top: box.top + (box.height - h) / 2, width: w, height: h };
-}
+export { commentImageCover } from "../internal/image-zoom-core.ts";
 
 export function placeCommentCard({ kind, anchor, size, viewport, inset = {} }: {
   kind: CommentCardKind;
@@ -98,4 +90,47 @@ export function placeCommentCard({ kind, anchor, size, viewport, inset = {} }: {
   const corner: CommentCardCorner = `${y > height / 2 ? "bottom" : "top"}-${x > width / 2 ? "right" : "left"}`;
   const origin = beside ? `0 ${y}px` : `${x}px ${y > height / 2 ? height + gap : -gap}px`;
   return { left, top, width, maxHeight, corner, origin };
+}
+
+export type CommentCardPlacement = ReturnType<typeof placeCommentCard>;
+
+/** Place the card again when the page scrolls, the window resizes, or the card changes height. Returns the cleanup. */
+export function followCommentCard(element: HTMLElement, input: () => { kind: CommentCardKind; anchor: CommentCardAnchor; inset?: CommentCardInset }, apply: (placement: CommentCardPlacement) => void): () => void {
+  const place = () => apply(placeCommentCard({
+    ...input(),
+    size: { width: 0, height: element.offsetHeight },
+    viewport: { width: window.innerWidth, height: window.innerHeight },
+  }));
+  place();
+  const observer = new ResizeObserver(place);
+  observer.observe(element, { box: "border-box" });
+  window.addEventListener("scroll", place, true);
+  window.addEventListener("resize", place);
+  return () => {
+    observer.disconnect();
+    window.removeEventListener("scroll", place, true);
+    window.removeEventListener("resize", place);
+  };
+}
+
+/** The inline style of a card placed beside its anchor, or `undefined` when the host owns the layout. */
+export function commentCardStyle(card: CommentCardPlacement | undefined) {
+  return card ? {
+    "--vh-card-available-height": `${card.maxHeight}px`,
+    position: "fixed" as const,
+    left: `${card.left}px`,
+    top: `${card.top}px`,
+    width: `${card.width}px`,
+    transformOrigin: card.origin,
+  } : undefined;
+}
+
+/** True when a key press on the card asks it to close. */
+export const closesCommentCard = (event: KeyboardEvent) => event.key === "Escape" && !event.defaultPrevented && !event.isComposing;
+
+/** The placeholder and expanded state of a card composer. */
+export function commentCardComposerView(context: PlaceholderContext | undefined, files: number) {
+  const given = context ?? { pin: true };
+  const count = files || given.files;
+  return { expanded: Boolean(count || given.suggesting), placeholder: commentPlaceholder({ ...given, files: count }) };
 }

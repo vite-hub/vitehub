@@ -32,6 +32,7 @@ export function agentHttpError(statusCode: number, message: string) {
 function getHttpErrorStatusCode(error: unknown): number | undefined {
   const statusCode = readAgentErrorProperty(error, "statusCode")
   if (typeof statusCode === "number" && statusCode >= 400 && statusCode <= 599) return statusCode
+  if (readAgentErrorProperty(error, "code") === "QUOTAS_EXCEEDED") return readAgentErrorProperty(error, "status") === 403 ? 403 : 429
   if (chatgptGatewayDiagnostic(error)) return readAgentErrorProperty(error, "code") === "AGENT_R1017" ? 429 : 503
   const code = getViteHubErrorShape(error)?.code
   if (code === "AUTHENTICATION_REQUIRED") return 401

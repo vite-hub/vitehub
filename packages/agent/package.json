@@ -314,6 +314,7 @@
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/internal": "workspace:*",
     "@vite-hub/kv": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
     "@vite-hub/source": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
@@ -360,6 +361,7 @@
     "@vite-hub/email": "workspace:*",
     "drizzle-orm": "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0",
     "@vite-hub/kv": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
     "@types/json-schema": "catalog:ai",
@@ -418,6 +420,9 @@
       "optional": true
     },
     "@vite-hub/kv": {
+      "optional": true
+    },
+    "@vite-hub/quotas": {
       "optional": true
     },
     "@vite-hub/schedule": {

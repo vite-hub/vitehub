@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./comments.css";
+import { commentTriggerName } from "@vite-hub/ui/comments/core";
 import { computed, useTemplateRef } from "vue";
 import { CommentIcon } from "./comment-icon.ts";
 import type { CommentTriggerProps, CommentTriggerSlots } from "./types.ts";
@@ -10,12 +11,9 @@ const props = withDefaults(defineProps<CommentTriggerProps>(), { active: undefin
 defineSlots<CommentTriggerSlots>();
 const control = useTemplateRef<HTMLElement>("control");
 defineExpose({ focus: (options?: FocusOptions) => control.value?.focus(options) });
-const fresh = computed(() => props.active ? 0 : props.unseen);
-const name = computed(() => [
-  "Comments",
-  props.count && `${props.count} open`,
-  fresh.value && `${fresh.value} new since you last looked`,
-].filter(Boolean).join(", "));
+const trigger = computed(() => commentTriggerName(props));
+const fresh = computed(() => trigger.value.fresh);
+const name = computed(() => trigger.value.name);
 </script>
 
 <template>

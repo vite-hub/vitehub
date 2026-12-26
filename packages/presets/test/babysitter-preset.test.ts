@@ -218,7 +218,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
           authorAssociation: preset.authorAssociation ?? "MEMBER", totalCommentsCount: 0, author: current.user, headRepository: { nameWithOwner: "acme/app" },
           labels: { nodes: current.labels }, commits: { nodes: [] }, latestReviews: { nodes: [] }, reviewThreads: { nodes: [] },
         }));
-        return { stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: openPullRequests ? nodes : [], pageInfo } } } }), stderr: "" };
+        return { stdout: JSON.stringify({ data: { r0: { pullRequests: { nodes: openPullRequests ? nodes : [], pageInfo } } } }), stderr: "" };
       }
       const data = text.includes("reviewThreads")
         ? { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo } } } }
@@ -1115,8 +1115,8 @@ describe("Babysitter preset runtime", () => {
       const command = f.command.getMockImplementation()!;
       f.command.mockImplementation((args, request) => args.includes(`repos/${target}/pulls/100`)
         ? Promise.resolve({ stdout: JSON.stringify({ ...source, number: 100, state }), stderr: "" })
-        : args.includes("name=library") && args.some(arg => arg.includes("BabysitterOpenPullRequests"))
-        ? Promise.resolve({ stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } }), stderr: "" })
+        : args.includes("n0=library") && args.some(arg => arg.includes("BabysitterOpenPullRequests"))
+        ? Promise.resolve({ stdout: JSON.stringify({ data: { r0: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } }), stderr: "" })
         : args.some(arg => arg.startsWith(`repos/${target}/pulls?`))
         ? Promise.resolve({ stdout: "", stderr: "" })
         : command(args, request));
@@ -3077,6 +3077,197 @@ describe("Babysitter preset runtime", () => {
       expect(updates()).toHaveLength(1);
       expect(f.passes).toHaveLength(0);
     } finally { await f.runtime.inbox.close(); }
+  }, 30_000);
+
+  it("keeps PRs that wait for a shorter GitHub Actions queue parked, and wakes only the ones that fit", async () => {
+    const f = await fixture(false, false, { merge: "direct", mergeableState: "behind", concurrency: 3 });
+    const command = f.command.getMockImplementation()!;
+    let queued: number | Error = 20;
+    f.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) {
+        if (queued instanceof Error) throw queued;
+        return { stdout: JSON.stringify({ total_count: queued, workflow_runs: [] }), stderr: "" };
+      }
+      return await command(args, request);
+    });
+    const count = (name: string) => f.events.mock.calls.filter(([event]) => event === name).length;
+    const updated = () => f.command.mock.calls.flatMap(([args]) => /pulls\/(\d+)\/update-branch/.exec(args.join(" "))?.[1] ?? []);
+    let time = Date.now();
+    const now = vi.spyOn(Date, "now").mockImplementation(() => time);
+    try {
+      await f.openPullRequest(13, "behind");
+      await f.openPullRequest(14, "behind");
+      await f.reconcile();
+      expect(count("babysitter.branch.update_deferred")).toBe(3);
+
+      time += 11 * 60_000;
+      const requests = f.command.mock.calls.length;
+      for (let tick = 0; tick < 3; tick++) await f.reconcile();
+      const calls = f.command.mock.calls.slice(requests).filter(([args]) => !args.some(arg => arg.includes("BabysitterOpenPullRequests")));
+      expect(calls.map(([args]) => args.at(-1))).toEqual(["repos/acme/app/actions/runs?status=queued&per_page=1"]);
+      expect(count("babysitter.owner.started")).toBe(3);
+
+      await f.runtime.inbox.ingest("comment-while-full", "issue_comment", {
+        repository: { full_name: "acme/app" }, action: "created", issue: { number: 13, pull_request: {} },
+        comment: { id: 700, body: "Please also rename the value.", user: { login: "developer" } },
+      });
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      expect(count("babysitter.owner.started")).toBe(4);
+
+      queued = 19;
+      time += 61_000;
+      await f.reconcile();
+      expect(updated()).toHaveLength(1);
+      expect(count("babysitter.owner.started")).toBe(5);
+
+      queued = new Error("HTTP 502: Bad Gateway");
+      time += 61_000;
+      await f.reconcile("babysitter.ci_queue.read_failed");
+      expect(updated()).toContain("14");
+    } finally { now.mockRestore(); await f.runtime.inbox.close(); }
+  }, 60_000);
+
+  it("keeps a known inherited failure parked during CI recovery while the queue is full", async () => {
+    const f = await fixture(false, false, { merge: { strategy: "direct", bypassInheritedChecks: { "acme/app": ["test"] } }, mergeableState: "behind", options: { ciRecovery: false } });
+    inheritFailure(f, failedLog([" FAIL  test/a.test.ts > adds"]));
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) return { stdout: JSON.stringify({ total_count: 20 }), stderr: "" };
+      return command(args, request);
+    });
+    let time = Date.now();
+    const now = vi.spyOn(Date, "now").mockImplementation(() => time);
+    try {
+      await f.reconcile();
+      expect((await f.runtime.inbox.get("acme/app", 12))?.wait).toMatchObject({ reasonCode: "ci-queue", knownFailures: ["1:failure"] });
+      time += 11 * 60_000;
+      await f.reconcile();
+      expect(f.events.mock.calls.filter(([event]) => event === "babysitter.owner.started")).toHaveLength(1);
+      await f.runtime.inbox.ingest("new-failure", "check_run", { repository: { full_name: "acme/app" }, action: "completed",
+        check_run: { id: 33, name: "lint", head_sha: f.pr().head.sha, status: "completed", conclusion: "failure", app: { id: 15368 }, pull_requests: [{ number: 12 }] } });
+      await f.reconcile();
+      expect(f.events.mock.calls.filter(([event]) => event === "babysitter.owner.started")).toHaveLength(2);
+    } finally { now.mockRestore(); await f.runtime.inbox.close(); }
+  }, 30_000);
+
+  it("treats a PR parked without the ci-queue reason code as before", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ci-queue-legacy-"));
+    roots.push(root);
+    const inboxPath = join(root, "inbox.sqlite");
+    const f = await fixture(false, false, { merge: "direct", mergeableState: "behind", concurrency: 3, inboxPath });
+    const command = f.command.getMockImplementation()!;
+    let reads = 0;
+    f.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) { reads++; return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" }; }
+      return await command(args, request);
+    });
+    const started = () => f.events.mock.calls.filter(([event]) => event === "babysitter.owner.started").length;
+    let time = Date.now();
+    const now = vi.spyOn(Date, "now").mockImplementation(() => time);
+    try {
+      await f.reconcile();
+      expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ wait: { reasonCode: "ci-queue" } });
+      const db = new DatabaseSync(inboxPath);
+      try {
+        const row = db.prepare("SELECT value FROM vitehub_babysitter_pull_requests WHERE number = 12").get() as { value: string };
+        const value = JSON.parse(row.value);
+        value.wait.reasonCode = "automatic";
+        db.prepare("UPDATE vitehub_babysitter_pull_requests SET value = ? WHERE number = 12").run(JSON.stringify(value));
+      } finally { db.close(); }
+      time += 11 * 60_000;
+      const before = started();
+      await f.reconcile();
+      expect(started()).toBe(before + 1);
+      expect(reads).toBeGreaterThan(0);
+    } finally { now.mockRestore(); await f.runtime.inbox.close(); }
+  }, 30_000);
+
+  it("wakes a PR parked for room once its retry time is 30 minutes old, even while the queue stays full", async () => {
+    const f = await fixture(false, false, { merge: "direct", mergeableState: "behind" });
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" };
+      return await command(args, request);
+    });
+    const started = () => f.events.mock.calls.filter(([event]) => event === "babysitter.owner.started").length;
+    let time = Date.now();
+    const now = vi.spyOn(Date, "now").mockImplementation(() => time);
+    try {
+      await f.reconcile();
+      expect(started()).toBe(1);
+      const parked = (await f.runtime.inbox.get("acme/app", 12))?.wait?.retryAt ?? 0;
+      time = parked + 29 * 60_000;
+      await f.reconcile();
+      expect(started()).toBe(1);
+      time = parked + 31 * 60_000;
+      await f.reconcile();
+      expect(started()).toBe(2);
+      expect((await f.runtime.inbox.get("acme/app", 12))?.wait).toMatchObject({ reasonCode: "ci-queue", retryAt: expect.any(Number) });
+      expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.retryAt).toBeGreaterThan(time);
+      await f.reconcile();
+      expect(started()).toBe(2);
+    } finally { now.mockRestore(); await f.runtime.inbox.close(); }
+  }, 30_000);
+
+  it.each(["new head", "label", "successful check", "parent merged"] as const)("handles %s of a PR parked for room while the queue is full", async (cause) => {
+    const parents: unknown[] = [];
+    const f = await fixture(false, false, { merge: "direct", mergeableState: "behind", parents });
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" };
+      if (args.includes("repos/acme/app/pulls/7")) return { stdout: JSON.stringify({ number: 7, state: "closed", merged_at: "2026-11-13T00:00:00Z" }), stderr: "" };
+      return await command(args, request);
+    });
+    const started = () => f.events.mock.calls.filter(([event]) => event === "babysitter.owner.started").length;
+    const woken = () => f.events.mock.calls.filter(([event]) => event === "babysitter.wait.woken").length;
+    try {
+      await f.reconcile();
+      expect(started()).toBe(1);
+      await f.reconcile();
+      expect(started()).toBe(1);
+      const repository = { full_name: "acme/app" };
+      if (cause === "new head") await f.runtime.inbox.ingest("head", "pull_request", { repository, action: "synchronize", pull_request: { ...f.pr(), head: { ...f.pr().head, sha: "b".repeat(40) } } });
+      if (cause === "label") await f.runtime.inbox.ingest("label", "pull_request", { repository, action: "labeled", pull_request: { ...f.pr(), labels: [{ name: "urgent" }] } });
+      if (cause === "successful check") await f.runtime.inbox.ingest("check", "check_run", { repository, action: "completed",
+        check_run: { id: 44, name: "lint", head_sha: f.pr().head.sha, status: "completed", conclusion: "success", app: { id: 15368 }, pull_requests: [{ number: 12 }],
+          html_url: "https://github.com/acme/app/actions/runs/9/job/44" } });
+      if (cause === "parent merged") {
+        parents.push({ state: "closed", merged_at: "2026-10-01T00:00:00Z", head: { ref: "feat/parent", repo: { owner: { login: "acme" } } }, base: { ref: "main" } });
+        await f.runtime.inbox.ingest("retarget", "pull_request", { repository, action: "edited", pull_request: { ...f.pr(), base: { ...f.pr().base, ref: "feat/parent" } } });
+      }
+      await f.reconcile();
+      expect(started() + woken() > 1).toBe(cause !== "label");
+    } finally { await f.runtime.inbox.close(); }
+  }, 30_000);
+
+  it("wakes parked PRs after at most five seconds when the queue read hangs", async () => {
+    const f = await fixture(false, false, { merge: "direct", mergeableState: "behind", concurrency: 3 });
+    const command = f.command.getMockImplementation()!;
+    let hang = false;
+    let hangingReads = 0;
+    f.command.mockImplementation(async (args, request) => {
+      if (args.includes("repos/acme/app/actions/runs?status=queued&per_page=1")) {
+        if (hang) { hangingReads++; await new Promise((_resolve, reject) => request?.signal?.addEventListener("abort", () => reject(request.signal!.reason))); }
+        return { stdout: JSON.stringify({ total_count: 20, workflow_runs: [] }), stderr: "" };
+      }
+      return await command(args, request);
+    });
+    const started = () => f.events.mock.calls.filter(([event]) => event === "babysitter.owner.started").length;
+    let time = Date.now();
+    const now = vi.spyOn(Date, "now").mockImplementation(() => time);
+    try {
+      await f.openPullRequest(13, "behind");
+      await f.reconcile();
+      time += 11 * 60_000;
+      const before = started();
+      hang = true;
+      const at = performance.now();
+      await f.reconcile("babysitter.ci_queue.read_failed");
+      expect(performance.now() - at).toBeLessThan(8_000);
+      expect(hangingReads).toBe(1);
+      expect(started()).toBe(before + 2);
+    } finally { now.mockRestore(); await f.runtime.inbox.close(); }
   }, 30_000);
 
   it("reopens a fork PR instead of updating it when the base changed its files after its checks ran", async () => {

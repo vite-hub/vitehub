@@ -6,13 +6,14 @@
  */
 import type { AgentRunMetadata, AgentRuntimeConfig, AgentFinishEvent, AgentUsage } from "../types.ts"
 import { usageRecordFromStreamChunk, resolveAgentUsageRecordDuringStream, resolveAgentUsageRecord, isAsyncIterable } from "../agent-output.ts"
+import { hasStreamTokenCounts } from "../internal/auxiliary-usage.ts"
 import type { InvocationRunContext } from "./context.ts"
 import { createAgentInvocationExtensions } from "../capability-runtime.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { isUIMessageStreamResult } from "../stream-output.ts"
 import { cloneWithPropertyDescriptors, toReadableAsyncIterableStream } from "../internal/stream-result.ts"
 
-function immediateAgentUsageRecord(
+export function immediateAgentUsageRecord(
   value: unknown,
   run: Partial<AgentRunMetadata> | undefined,
 ): ReturnType<typeof usageRecordFromStreamChunk> {
@@ -27,7 +28,7 @@ function immediateAgentUsageRecord(
     const resolved = usageRecordFromStreamChunk({ type: "usage", usageRecord }, value, run)
     if (resolved) return resolved
   }
-  for (const usage of [record.usage, record.totalUsage]) {
+  for (const usage of [record.totalUsage, record.usage]) {
     if (usage && !isPending(usage)) {
       const resolved = usageRecordFromStreamChunk({ type: "finish", usage }, value, run)
       if (resolved) return resolved
@@ -47,6 +48,7 @@ export function withEagerStreamUsageExtensions<
   const providers = context.finishExtensionProviders.filter(provider => provider.eager)
   if (!providers.length) return stream
   return (async function* () {
+    let observedTokens = false
     let extensionsRun = false
     let sourceCompleted = false
     const runExtensions = async (usageRecord: ReturnType<typeof usageRecordFromStreamChunk>) => {
@@ -74,13 +76,14 @@ export function withEagerStreamUsageExtensions<
       for await (const chunk of stream) {
         const usageRecord = usageRecordFromStreamChunk(chunk, result)
         if (!usageRecord) {
-          if (isRuntimeRecord(chunk) && chunk.type === "finish") {
+          if (!observedTokens && isRuntimeRecord(chunk) && chunk.type === "finish") {
             const fallbackUsage = await runExtensions(await resolveAgentUsageRecordDuringStream(result, context.run))
             if (fallbackUsage) yield { type: "usage", usageRecord: fallbackUsage }
           }
           yield chunk
           continue
         }
+        observedTokens ||= hasStreamTokenCounts(usageRecord)
         const usage = { ...await runExtensions(usageRecord) }
         if (chunk && typeof chunk === "object") {
           const prototype = Object.getPrototypeOf(chunk)

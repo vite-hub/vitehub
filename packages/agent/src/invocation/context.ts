@@ -13,6 +13,7 @@ import { type Message, createMessage } from "../messages.ts"
 import type {
   AgentCapabilityRegistries,
   AgentFinishDeliveryReminder,
+  SettleAgentQuota,
   ResolvedAgentFinishExtensionProvider,
   ResolvedAgentOutputExtensionProvider,
 } from "../capability-runtime.ts"
@@ -21,6 +22,7 @@ import { isUIMessageStreamResult } from "../stream-output.ts"
 import type { AgentTraceContext } from "../trace.ts"
 import type {
   AgentRuntimeConfig,
+  AgentUsageRecord,
   AgentRuntimeContext,
   AgentInput,
   AgentDefinition,
@@ -95,6 +97,8 @@ export function deliveryReminderUsageAttributes(result: unknown): Record<string,
 }
 
 type SharedInvocationContext<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS> = {
+  reserveQuota?: AgentCapabilityRegistries["reserveQuota"]
+  settleQuota?: SettleAgentQuota
   activity?: ActiveAgentActivity
   channels?: AgentChannels<TRuntimeConfig>
   close: () => Promise<void>
@@ -102,6 +106,7 @@ type SharedInvocationContext<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPT
   finalOutputRenderers: AgentCapabilityRegistries["finalOutputRenderers"]
   finishDeliveryEffectProviders: AgentChannelDeliveryFinishEffect[]
   finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
+  pendingReminderUsage?: AgentUsageRecord
   deliveryReminderRunner?: (result: unknown) => Promise<unknown>
   finishExtensionProviders: ResolvedAgentFinishExtensionProvider[]
   errorHook?: (event: AgentErrorHookEvent<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void | AgentChannelDeliveryFinishEffectResult>
@@ -110,6 +115,7 @@ type SharedInvocationContext<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPT
   outputExtensionProviders: ResolvedAgentOutputExtensionProvider[]
   output?: AgentOutputDefinition
   runtimeContext: ResolvedAgentRuntimeContext<TRuntimeConfig>
+  startAfterQuota?: () => Promise<void>
   startTask?: Promise<void>
   telemetry: AgentCapabilityRegistries["telemetry"]
   telemetryAgent: { name?: string, version?: string }

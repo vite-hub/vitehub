@@ -1371,7 +1371,6 @@
       ],
       "events": [],
       "slots": [
-        "*",
         "actions",
         "composer",
         "default",
@@ -2780,6 +2779,8 @@
         "data-view"
       ],
       "types": [
+        "CommentPanelProps",
+        "CommentPanelEmits",
         "CommentPanelSlots"
       ]
     },

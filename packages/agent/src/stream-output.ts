@@ -2,6 +2,7 @@ import { invariant } from "@vite-hub/internal/invariant"
 import { isAsyncIterable } from "./internal/stream-result.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { hasNonAssistantContent, isNonAssistantText } from "./internal/output-content.ts"
+import { streamUsageAfterChunk } from "./internal/auxiliary-usage.ts"
 import { toAgentRunResult, usageRecordFromStreamChunk } from "./agent-output.ts"
 import { aiGatewayAuthenticationDiagnostic, chatgptGatewayDiagnostic, diagnosticErrorText, readAgentErrorProperty } from "./agent-error.ts"
 import { hostReadableStream, isResponse } from "./internal/response.ts"
@@ -21,7 +22,7 @@ interface AgentUIMessageStreamWriter {
 }
 
 type StreamCleanupOutcome =
-  | { completed?: boolean, failed: false }
+  | { completed?: boolean, failed: false, reason?: unknown }
   | { error: unknown, failed: true }
 
 const uiMessageStreamHeaders = {
@@ -621,7 +622,7 @@ export function withReadableStreamCleanup<T>(
       }
     },
     async cancel(reason) {
-      let outcome: StreamCleanupOutcome = reason === undefined ? { completed: false, failed: false } : { error: reason, failed: true }
+      let outcome: StreamCleanupOutcome = { completed: false, failed: false, reason }
       pendingCleanupOutcome = outcome
       let detachedReaderSettlement: Promise<true> | undefined
       try {
@@ -720,13 +721,13 @@ export function normalizeUiMessageStream(
   options: {
     omitUsageEvents?: boolean
     onChunk?: (chunk: unknown) => void
-    onUsageRecord?: (usageRecord: AgentUsageRecord) => void
+    onUsageRecord?: (usageRecord: AgentUsageRecord, chunk: unknown) => void
   } = {},
 ): ReadableStream<unknown> {
   return stream.pipeThrough(new TransformStream<unknown, unknown>({
     transform(chunk, controller) {
       const usageRecord = usageRecordFromStreamChunk(chunk, stream)
-      if (usageRecord) options.onUsageRecord?.(usageRecord)
+      if (usageRecord) options.onUsageRecord?.(usageRecord, chunk)
       if (options.omitUsageEvents && streamEventType(chunk) === "usage" && usageRecord) return
       const normalized = normalizeUiMessageStreamChunk(chunk)
       options.onChunk?.(normalized)
@@ -804,7 +805,7 @@ async function* uiMessageChunksFromEvents(
   events: AsyncIterable<unknown>,
   options: {
     onFilteredText?: (chunk: unknown) => void
-    onUsageRecord?: (usageRecord: AgentUsageRecord) => void
+    onUsageRecord?: (usageRecord: AgentUsageRecord, chunk: unknown) => void
     projection?: AgentUIMessageStreamProjection
   } = {},
 ) {
@@ -822,7 +823,7 @@ async function* uiMessageChunksFromEvents(
   yield { type: "start", messageId }
   for await (const event of events) {
     const usageRecord = usageRecordFromStreamChunk(event, events)
-    if (usageRecord) options.onUsageRecord?.(usageRecord)
+    if (usageRecord) options.onUsageRecord?.(usageRecord, event)
     const type = streamEventType(event)
     if (!type || !isRuntimeRecord(event)) continue
     if (type === "usage" && usageRecord) continue
@@ -922,12 +923,15 @@ export async function finalizeUiMessageStreamOutput(
     throw agentDiagnostics.AGENT_R0858({ message: "[vitehub] Agent stream output \"ui-message-stream\" requires a result with toUIMessageStream()." })
   }
   let streamedUsageRecord: AgentUsageRecord | undefined
+  const onUsageRecord = (record: AgentUsageRecord, chunk: unknown) => {
+    streamedUsageRecord = streamUsageAfterChunk(chunk, streamedUsageRecord, record)
+  }
   const stream = projectUiMessageStream(normalizeUiMessageStream(hasUiMessageStream
     ? rendered.toUIMessageStream({ onError: uiMessageStreamOnErrorText })
     : hasAsyncIterable
       ? ReadableStream.from(withUIMessageStreamErrors(uiMessageChunksFromEvents(rendered, {
           onFilteredText: onNormalizedChunk,
-          onUsageRecord: usageRecord => { streamedUsageRecord = usageRecord },
+          onUsageRecord,
           projection,
         })))
       : createAgentUIMessageStream({
@@ -942,7 +946,7 @@ export async function finalizeUiMessageStreamOutput(
   }), {
     omitUsageEvents: true,
     onChunk: onNormalizedChunk,
-    onUsageRecord: usageRecord => { streamedUsageRecord = usageRecord },
+    onUsageRecord: hasUiMessageStream ? onUsageRecord : undefined,
   }), projection)
   let streamedText = ""
   return {
@@ -955,7 +959,6 @@ export async function finalizeUiMessageStreamOutput(
           detachPendingReaderCancellation,
           onChunk(chunk) {
             streamedText += uiMessageTextDelta(chunk) || ""
-            streamedUsageRecord = usageRecordFromStreamChunk(chunk, rendered) ?? streamedUsageRecord
           },
         })
       : stream,

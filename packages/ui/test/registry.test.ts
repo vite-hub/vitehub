@@ -162,6 +162,23 @@ import { ref } from "vue";
     expect(item("core")?.css).toEqual({ "@layer components": { ":where([data-slot])": { "box-sizing": "border-box" } } });
   });
 
+  it("starts each item stylesheet with the layer order, so a sheet that loads before the core stylesheet cannot put components before base", () => {
+    const order = "@layer theme, base, comark, components, utilities;";
+    expect(read("registry/core/vitehub.css")).toContain(`\n${order}\n`);
+    const sheets = [...items, ...ports.flatMap((port) => registryItems(source, port).items)].flatMap((entry) => entry.files ?? []).filter((file) => file.path.endsWith(".css") && file.content?.includes("@layer components"));
+    expect(sheets.length).toBeGreaterThan(70);
+    for (const sheet of sheets) expect(sheet.content?.startsWith(`${order}\n`), sheet.path).toBe(true);
+  });
+
+  it("loads the core stylesheet before an item stylesheet, so the item's layer cannot come before base", () => {
+    const late = items.filter((entry) => entry.name !== "motion").flatMap((entry) => (entry.files ?? []).filter((file) => file.path.endsWith(".vue")).flatMap((file) => {
+      const imports = importsOf(file.content ?? "").filter((specifier) => specifier.endsWith(".css"));
+      const own = imports.findIndex((specifier) => specifier.startsWith("./") && entry.files?.some((sheet) => sheet.path.endsWith(specifier.slice(1)) && sheet.content?.includes("@layer")));
+      return own !== -1 && !imports.slice(0, own).includes("../core/vitehub.css") ? [file.path] : [];
+    }));
+    expect(late).toEqual([]);
+  });
+
   it("inlines every item stylesheet that styles.css imports, and the core stylesheet is not one of them", () => {
     const imports = [...read("styles.css").matchAll(/^@import "\.\/registry\/([\w-]+)\/[\w-]+\.css";$/gm)].map(([, name]) => name);
     expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "inline-edit", "avatar-stack", "marker", "tooltip", "relative-time", "sidebar", "empty", "filter-search", "device-frame", "browser-frame", "code-block", "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "editor-preview", "comments", "chat", "message-parts", "chat-message", "chat-session", "tool-list", "trace", "trace-run", "agent-session", "document-header", "document-editor", "workbench", "avatar", "badge", "skeleton", "pull-request-view", "ticket-view", "activity-timeline", "line-chart"]);
@@ -207,6 +224,10 @@ describe.each(ports)("@vitehub registry for %s", (port) => {
     expect([...ranges].sort()).toEqual(["@vite-hub/ui@>0.17.1 <1.0.0", "@vite-hub/ui@>=0.6.1 <1.0.0", "@vite-hub/ui@>=0.6.2 <1.0.0"].filter((range) => ranges.has(range)));
     expect(built("motion").dependencies).toEqual(["@vite-hub/ui@>=0.6.1 <1.0.0"]);
     expect(built("code-block").dependencies).toContain("@vite-hub/ui@>0.17.1 <1.0.0");
+  });
+
+  it("adds the peers of comark-ui, so an app that does not install peers can build the item", () => {
+    for (const name of ["markdown", "message-parts"]) expect(built(name).dependencies, name).toEqual(expect.arrayContaining(["comark-ui", "comark", "markshape"]));
   });
 
   it("has the example of each ported item that has one in Vue, so the parity check covers the item", () => {

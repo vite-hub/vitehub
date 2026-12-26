@@ -231,6 +231,8 @@ Checking `page.version !== version` first stops a stale client from reserving ag
 
 ## Commit the real amount
 
+For Agent runs and model tokens, the [`quotas()` Capability](/docs/agents/capabilities/official#plan-quotas) reserves and commits the amounts for you.
+
 `hold.commit(actual)` counts the hold alone. `actual` replaces the amounts of reserved meters. For a `per` meter, such as `tokens: { per: 'month' }` for AI tokens, reserve an estimate and commit the real count:
 
 ```ts fragment

@@ -137,9 +137,11 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     check: async () => (await preflight()).pause ?? await agent.options.admission?.check?.(),
   });
   const warmWorkspaces = agent.options.warmWorkspaces;
+  const installStore = warmWorkspaces ? join(context.dataDir, "pnpm-store") : undefined;
   const resumeThreads = typeof warmWorkspaces === "object" && warmWorkspaces.resumeThreads === true;
   const workspaces = warmWorkspaces ? createPullRequestWorkspaces({
     root: join(context.dataDir, "pr-workspaces"),
+    store: installStore,
     ...(warmWorkspaces === true ? {} : warmWorkspaces),
     ...(resumeThreads ? { deleteSession: (repository: string, number: number, session: string) => host.deleteProviderSession(`${pullRequestThreadId(repository, number)}:${session}`) } : {}),
   }) : undefined;
@@ -151,6 +153,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
   const inboxStorage = context.state.extension("babysitter");
   runtime = createBabysitterRuntime({
     workspaces,
+    installStore,
     agent: worker,
     agentName: context.agentName,
     github,
@@ -196,7 +199,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     return !claim ? "unknown" : claim.status === "terminal" ? "terminal" : "open";
   };
   const sweepWorkspaces = (reason: string) => workspaces?.sweep(workspaceStatus).then(
-    result => host.event("babysitter.workspaces.pruned", { reason, removed: result.removed.length, reasons: result.removed.map(entry => entry.reason), keptBytes: result.keptBytes, kept: result.kept }),
+    result => host.event("babysitter.workspaces.pruned", { reason, removed: result.removed.length, reasons: result.removed.map(entry => entry.reason), keptBytes: result.keptBytes, kept: result.kept, ...(result.store ? { storeBytes: result.store.bytes, storeMeasured: result.store.measured, storeRemoved: result.store.removed } : {}) }),
     error => host.error("babysitter.workspaces.prune_failed", error, { reason }),
   );
   let workspaceSweep: ReturnType<typeof setInterval> | undefined;

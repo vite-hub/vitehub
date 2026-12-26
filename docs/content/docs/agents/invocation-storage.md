@@ -384,6 +384,22 @@ await invocations.prune() // applies the store's maxAge, maxRecords, and maxSize
 
 The SQLite, D1, Postgres, and memory stores support both operations. Custom stores need `store.delete()` and `store.prune()`. Your app owns retention of files that a Capability (a tool or behavior add-on) writes to Blob storage, because they are not keyed by the journal record.
 
+## Delete the records of a user
+
+When a user deletes the account with Auth [`deleteAccount`](/docs/auth/configure#let-users-delete-their-account), ViteHub deletes the Invocation records of that user. It does this in the app-wide journal and in the journal of each Agent. You can also call it yourself:
+
+```ts fragment
+const ids = await invocations.deleteUser(userId)
+```
+
+- A record belongs to a user through `authUserId`. The journal sets it when the Invoker is an `authUser`, or when `invoker.meta.authUserId` names the user. Other Invokers, such as a chat platform user or a tenant, own no record here.
+- `deleteUser()` deletes pending and running records too, with their claims and step logs. Agent signals cancellation in this process immediately and in another process at the next claim renewal. A custom `run` Driver must honor `input.abortSignal` to stop. A late result does not restore the record.
+- A turn that still waits in a hosted Workflow has no `authUserId` yet. `deleteUser()` does not find it, and the turn runs later and keeps its record. After it finishes, call `deleteUser()` again.
+- Records written before ViteHub stored `authUserId` have no owner, so `deleteUser()` cannot find them. Delete them with `prune()`.
+- A custom store needs `store.deleteUser(userId)`, which returns the deleted IDs. Without it, `deleteUser()` fails with `AGENT_R0932`, and Auth keeps the account.
+- The app owns the stores of the [memory Capability](/docs/agents/capabilities/memory). Delete their entries in the Auth `beforeDelete` callback.
+- Chat transcripts are keyed by the chat platform user, not by the Auth user, so they stay.
+
 ## Rerun a recorded prompt
 
 To run a finished Invocation again, read its recorded prompt:
@@ -813,7 +829,7 @@ const record = await invocations.appendObservation(invocationId, {
 
 The observation ID is required, at most 512 characters, and stored once per Invocation, so retries are idempotent. The store assigns the sequence atomically. The append keeps the status and lease, applies the content policy, and returns the stored record, or `undefined` for a missing Invocation. A failed write or full capacity throws. If `redact` drops or fails, it returns the existing record without appending. Confirm your observation ID in the returned record.
 
-Appends use the limits saved with the record, also after a restart. If count, byte, or row capacity would drop evidence, the append rejects without changes. Accepted appends survive later trace pressure until retention removes the Invocation. Retry an unknown result with the same ID. Custom stores must implement `appendObservation` on `AgentInvocationStoreUpdateInput`, or fail explicitly.
+Appends use the limits saved with the record, also after a restart. If count, byte, or row capacity would drop evidence, the append rejects without changes. Accepted appends survive later trace pressure until retention removes the Invocation. Retry an unknown result with the same ID. Custom stores must implement `appendObservation` on `AgentInvocationStoreUpdateInput`, or fail explicitly. Trace ingest sends all observations of a trace as `appendObservations` in one update. `applyAgentInvocationStoreUpdate()` applies them in order and stops at the first one that does not fit. A store that ignores the field still works: ingest appends each observation missing from the returned record with `appendObservation`.
 
 ## Cancel an invocation
 

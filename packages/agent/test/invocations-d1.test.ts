@@ -497,6 +497,25 @@ describe("D1 Agent Invocation store", () => {
     expect((await invocations.list()).invocations.map(record => record.id)).toEqual(["old-running"])
   })
 
+  it("deletes the records of one user with their steps and superseded claims", async () => {
+    const journal = store({ maxAge: false, maxRecords: false })
+    for (const [id, authUserId] of [["mine", "user-1"], ["other", "user-2"]] as const) {
+      await journal.create(invocation(id, { authUserId, status: "running" }))
+      await journal.claim(id, "first", 30_000)
+      await journal.claim(id, "second", 30_000, { expectedClaimIds: ["first"] })
+      expect(await journal.putStep(id, "second", { key: "step", value: "1" })).toBe(true)
+    }
+    const count = async (suffix: string, id: string) => (await database.prepare(`SELECT COUNT(*) AS count FROM ${tablePrefix}invocations_${suffix} WHERE id = ?`).bind(id).all<{ count: number }>()).results[0]?.count
+    expect(await count("superseded_claims", "mine")).toBe(1)
+
+    expect(await journal.deleteUser("user-1")).toEqual(["mine"])
+    expect(await journal.deleteUser("user-1")).toEqual([])
+    expect(await journal.get("mine")).toBeUndefined()
+    expect([await count("steps", "mine"), await count("superseded_claims", "mine")]).toEqual([0, 0])
+    expect([await count("steps", "other"), await count("superseded_claims", "other")]).toEqual([1, 1])
+    expect(await journal.getSteps("other")).toEqual([{ key: "step", value: "1" }])
+  })
+
   it("bounds the rows that retention reads in a full journal", async () => {
     const d1 = await miniflare.getD1Database("DB")
     type Statement = ReturnType<typeof d1.prepare>
