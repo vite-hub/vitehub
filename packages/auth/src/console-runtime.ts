@@ -1,6 +1,16 @@
-import type { AuthContext, BetterAuthOptions, DBAdapter, User, Where } from "better-auth";
+import type { AuthContext, BetterAuthOptions, User, Where } from "better-auth";
 import type { Result } from "@vite-hub/runtime";
 import { authConsoleError, isAuthConsoleRequestError, result, type AuthConsoleErrorCode } from "./console-errors.ts";
+import {
+  chunks,
+  findLastActiveByUser,
+  findManyByIds,
+  findProvidersByUser,
+  findUserSummaries,
+  userSummary,
+  type ConsoleAdapter,
+  type ConsoleRow as Row,
+} from "./console-queries.ts";
 import { defineGrant } from "@vite-hub/runtime/internal/grant";
 import { isRecord } from "@vite-hub/internal/object";
 import { userAgentDevice } from "@vite-hub/internal/runtime/user-agent";
@@ -81,9 +91,6 @@ export interface AuthConsole {
   session(request: Request): Promise<Result<AuthConsoleSessionUser | null, AuthConsoleErrorCode>>;
 }
 
-type ConsoleAdapter = Pick<DBAdapter, "findMany" | "findOne" | "count">;
-
-type Row = Record<string, unknown>;
 const string = (value: unknown): string => (typeof value === "string" ? value : "");
 const date = (value: unknown): string => {
   const parsed =
@@ -105,12 +112,6 @@ const policyReason = (
     : typeof policy === "object"
       ? policy.reason || "Read-only in the Auth Definition."
       : undefined;
-const userSummary = (user: Row) => ({
-  id: string(user.id),
-  name: string(user.name),
-  email: string(user.email),
-  image: typeof user.image === "string" ? user.image : null,
-});
 const publicUser = (row: Row): User => ({
   ...userSummary(row),
   emailVerified: row.emailVerified === true,
@@ -571,12 +572,18 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     const ctx = await context();
     const rows =
       ctx.options.database && ids.length
-        ? await ctx.adapter.findMany<Row>({
-            model: "user",
-            where: [{ field: "id", operator: "in", value: ids }],
-            select: ["id", "name"],
-            limit: ids.length,
-          })
+        ? (
+            await Promise.all(
+              chunks(ids).map((batch) =>
+                ctx.adapter.findMany<Row>({
+                  model: "user",
+                  where: [{ field: "id", operator: "in", value: batch }],
+                  select: ["id", "name"],
+                  limit: batch.length,
+                }),
+              ),
+            )
+          ).flat()
         : [];
     const names = new Map(rows.map((row) => [string(row.id), string(row.name)]));
     const user = (id: string): AuthConsoleEventUser => ({
@@ -664,9 +671,6 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
   }
   async function find(model: string, where: Where[]): Promise<Row | null> {
     return await (await adapter()).findOne<Row>({ model, where });
-  }
-  async function findUserSummary(userId: unknown) {
-    return userSummary((await find("user", equality("id", string(userId)))) ?? { id: userId });
   }
   async function requireOrganization() {
     if (!(await features()).organization) throw authConsoleError(404, "Enable the Better Auth organization plugin.");
@@ -764,10 +768,10 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     else {
       const { offset, limit } = pagination(query);
       result = { offset, limit, total: 0, items: [] };
-      for (let start = 0; start < matches.length; start += 400) {
+      for (const batchIds of chunks(matches)) {
         const batchWhere = [
           ...where,
-          { field: "id", operator: "in" as const, value: matches.slice(start, start + 400) },
+          { field: "id", operator: "in" as const, value: batchIds },
         ];
         const batch = await list(
           "user",
@@ -801,48 +805,34 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     const fields = describeAuthConsoleFields((await context()).options, policy);
     const computed = new Map<string, Readonly<Record<string, AuthConsoleValue>>>();
     const publicUsers = rows.map(publicUser);
-    const [roles] = await Promise.all([
+    const userIds = rows.map((row) => string(row.id));
+    const [roles, providersByUser, lastActiveByUser] = await Promise.all([
       rolesOf(rows),
+      findProvidersByUser(db, userIds),
+      findLastActiveByUser(db, userIds),
       ...Object.entries(policy.columns ?? {}).map(async ([key, column]) => {
         computed.set(key, await column.read(publicUsers));
       }),
     ]);
-    return await Promise.all(
-      rows.map(async (row) => {
-        const userId = string(row.id);
-        const [accounts, recent] = await Promise.all([
-          db.findMany<Row>({
-            model: "account",
-            where: equality("userId", userId),
-            select: ["providerId"],
-            limit: 100,
-          }),
-          db.findMany<Row>({
-            model: "session",
-            where: equality("userId", userId),
-            select: ["updatedAt"],
-            limit: 1,
-            sortBy: { field: "updatedAt", direction: "desc" },
-          }),
-        ]);
-        return {
-          ...userSummary(row),
-          role: roles.get(userId) || "user",
-          banned: row.banned === true,
-          banReason: typeof row.banReason === "string" ? row.banReason : null,
-          banExpires: date(row.banExpires) || null,
-          createdAt: date(row.createdAt),
-          lastActive: date(recent[0]?.updatedAt) || null,
-          providers: [...new Set(accounts.map((account) => string(account.providerId)))],
-          fields: Object.fromEntries(
-            fields.map((field) => [
-              field.key,
-              valueFor(field.computed ? computed.get(field.key)?.[userId] : row[field.key], field),
-            ]),
-          ),
-        };
-      }),
-    );
+    return rows.map((row) => {
+      const userId = string(row.id);
+      return {
+        ...userSummary(row),
+        role: roles.get(userId) || "user",
+        banned: row.banned === true,
+        banReason: typeof row.banReason === "string" ? row.banReason : null,
+        banExpires: date(row.banExpires) || null,
+        createdAt: date(row.createdAt),
+        lastActive: lastActiveByUser.get(userId) || null,
+        providers: [...(providersByUser.get(userId) ?? [])],
+        fields: Object.fromEntries(
+          fields.map((field) => [
+            field.key,
+            valueFor(field.computed ? computed.get(field.key)?.[userId] : row[field.key], field),
+          ]),
+        ),
+      };
+    });
   }
   async function sessions(
     query: AuthConsoleQuery = {},
@@ -851,18 +841,20 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       { field: "expiresAt", operator: "gt", value: new Date() },
       ...(query.userId ? equality("userId", query.userId) : []),
     ]);
+    const usersById = await findUserSummaries(
+      await adapter(),
+      rows.items.map((row) => row.userId),
+    );
     return {
       ...rows,
-      items: await Promise.all(
-        rows.items.map(async (row) => ({
-          id: string(row.id),
-          user: await findUserSummary(row.userId),
-          device: userAgentDevice(string(row.userAgent)),
-          createdAt: date(row.createdAt),
-          expiresAt: date(row.expiresAt),
-          updatedAt: date(row.updatedAt),
-        })),
-      ),
+      items: rows.items.map((row) => ({
+        id: string(row.id),
+        user: usersById.get(string(row.userId)) ?? userSummary({ id: row.userId }),
+        device: userAgentDevice(string(row.userAgent)),
+        createdAt: date(row.createdAt),
+        expiresAt: date(row.expiresAt),
+        updatedAt: date(row.updatedAt),
+      })),
     };
   }
   async function agents(query: AuthConsoleQuery = {}): Promise<AuthConsoleList<AuthConsoleAgent>> {
@@ -877,28 +869,39 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       query,
       query.userId ? equality("userId", query.userId) : [],
     );
+    const db = await adapter();
+    const [clients, usersById] = await Promise.all([
+      findManyByIds(
+        db,
+        oauth ? "oauthClient" : "oauthApplication",
+        "clientId",
+        rows.items.map((row) => string(row.clientId)),
+        ["clientId", "name"],
+      ),
+      findUserSummaries(
+        db,
+        rows.items.map((row) => row.userId),
+      ),
+    ]);
+    const clientNames = new Map(
+      clients.map((client) => [string(client.clientId), string(client.name)]),
+    );
     return {
       ...rows,
-      items: await Promise.all(
-        rows.items.map(async (row) => {
-          const clientId = string(row.clientId);
-          const client = await find(
-            oauth ? "oauthClient" : "oauthApplication",
-            equality("clientId", clientId),
-          );
-          return {
-            id: string(row.id),
-            clientId,
-            name: string(client?.name) || clientId,
-            user: await findUserSummary(row.userId),
-            scopes: Array.isArray(row.scopes)
-              ? strings(row.scopes)
-              : string(row.scopes).split(/[ ,]+/).filter(Boolean),
-            createdAt: date(row.createdAt),
-            lastUsed: date(row.lastUsedAt) || null,
-          };
-        }),
-      ),
+      items: rows.items.map((row) => {
+        const clientId = string(row.clientId);
+        return {
+          id: string(row.id),
+          clientId,
+          name: clientNames.get(clientId) || clientId,
+          user: usersById.get(string(row.userId)) ?? userSummary({ id: row.userId }),
+          scopes: Array.isArray(row.scopes)
+            ? strings(row.scopes)
+            : string(row.scopes).split(/[ ,]+/).filter(Boolean),
+          createdAt: date(row.createdAt),
+          lastUsed: date(row.lastUsedAt) || null,
+        };
+      }),
     };
   }
   function organizationRow(row: Row): AuthConsoleOrganization {
@@ -931,17 +934,19 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
         { field: "expiresAt", value: new Date(), operator: "gt" },
       ]),
     ]);
+    const usersById = await findUserSummaries(
+      await adapter(),
+      members.items.map((member) => member.userId),
+    );
     return {
       ...organizationRow(row),
       membersTotal: members.total,
       invitationsTotal: invitations.total,
-      members: await Promise.all(
-        members.items.map(async (member) => ({
-          id: string(member.id),
-          role: string(member.role),
-          user: await findUserSummary(member.userId),
-        })),
-      ),
+      members: members.items.map((member) => ({
+        id: string(member.id),
+        role: string(member.role),
+        user: usersById.get(string(member.userId)) ?? userSummary({ id: member.userId }),
+      })),
       invitations: invitations.items.map((invitation) => ({
         id: string(invitation.id),
         email: string(invitation.email),
@@ -964,6 +969,14 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
         : { items: [], total: 0 },
       host.impersonation ? impersonationTarget(row, request) : undefined,
     ]);
+    const orgRows = await findManyByIds(
+      await adapter(),
+      "organization",
+      "id",
+      memberships.items.map((membership) => string(membership.organizationId)),
+      ["id", "name", "slug", "createdAt"],
+    );
+    const orgsById = new Map(orgRows.map((org) => [string(org.id), org]));
     return {
       ...(target ? { impersonation: target } : {}),
       emailVerified: row.emailVerified === true,
@@ -978,17 +991,12 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
         createdAt: date(account.createdAt),
       })),
       agents: agentRows,
-      organizations: (
-        await Promise.all(
-          memberships.items.map(async (membership) => {
-            const org = await find(
-              "organization",
-              equality("id", string(membership.organizationId)),
-            );
-            return org ? { ...organizationRow(org), role: string(membership.role) } : undefined;
-          }),
-        )
-      ).filter((org): org is AuthConsoleOrganization & { role: string } => Boolean(org)),
+      organizations: memberships.items
+        .map((membership) => {
+          const org = orgsById.get(string(membership.organizationId));
+          return org ? { ...organizationRow(org), role: string(membership.role) } : undefined;
+        })
+        .filter((org): org is AuthConsoleOrganization & { role: string } => Boolean(org)),
     };
   }
   const actionGrant = defineGrant(

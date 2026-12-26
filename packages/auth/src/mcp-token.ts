@@ -78,9 +78,17 @@ export interface McpOAuthAuth {
     internalAdapter: { findUserById: (id: string) => Promise<unknown> }
     adapter: {
       findOne: (input: { model: string, where: Array<{ field: string, value: string }> }) => Promise<unknown>
-      findMany: (input: { model: string, where: Array<{ field: string, operator?: "lt", value: Date }>, limit?: number }) => Promise<unknown[]>
+      findMany: (input: {
+        model: string
+        where: Array<{ field: string, operator?: "lt", value: Date } | { field: string, operator: "in", value: string[] }>
+        select?: string[]
+        limit?: number
+      }) => Promise<unknown[]>
       count: (input: { model: string, where: Array<{ field: string, value: string }> }) => Promise<number>
-      deleteMany: (input: { model: string, where: Array<{ field: string, value: string }> }) => Promise<number>
+      deleteMany: (input: {
+        model: string
+        where: Array<{ field: string, value: string } | { field: string, operator: "in", value: string[] }>
+      }) => Promise<number>
     }
   }>
   api: {
@@ -143,6 +151,84 @@ export interface VerifyMcpRequestOptions {
 }
 
 const clockToleranceSeconds = 30
+const jwksCacheTtlMs = 60_000
+const d1InChunkSize = 90
+const usageBatchLimit = 1000
+
+interface CachedJwks {
+  jwks: { keys: Array<Record<string, string>> }
+  algorithms: string[]
+  kids: Set<string>
+  fetchedAt: number
+  expiresAt: number
+}
+
+const jwksCache = new WeakMap<McpOAuthAuth, CachedJwks>()
+const jwksInFlight = new WeakMap<McpOAuthAuth, Promise<CachedJwks | undefined>>()
+
+function jwtHeaderKid(token: string): string | undefined {
+  const dot = token.indexOf(".")
+  if (dot <= 0) return undefined
+  const segment = token.slice(0, dot)
+  const padded = segment.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(segment.length / 4) * 4, "=")
+  try {
+    const bytes = Uint8Array.from(atob(padded), char => char.charCodeAt(0))
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes))
+    return isRecord(parsed) && typeof parsed.kid === "string" ? parsed.kid : undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+function parseJwks(jwks: unknown, now: number): CachedJwks | undefined {
+  const keys = isRecord(jwks) && Array.isArray(jwks.keys) ? jwks.keys.filter(isRecord) : []
+  const algorithms = [...new Set(keys.flatMap(key => typeof key.alg === "string" ? [key.alg] : []))]
+  if (!algorithms.length) return undefined
+  const kids = new Set(keys.flatMap(key => typeof key.kid === "string" ? [key.kid] : []))
+  return {
+    // SAFETY: The value has a `keys` array of JSON Web Keys, which is a JSON Web Key Set.
+    jwks: jwks as { keys: Array<Record<string, string>> },
+    algorithms,
+    kids,
+    fetchedAt: now,
+    expiresAt: now + jwksCacheTtlMs,
+  }
+}
+
+async function fetchJwks(auth: McpOAuthAuth): Promise<CachedJwks | undefined> {
+  const pending = jwksInFlight.get(auth)
+  if (pending) return await pending
+  const request = (async () => {
+    const jwks: unknown = await auth.api.getJwks()
+    const parsed = parseJwks(jwks, Date.now())
+    if (parsed) jwksCache.set(auth, parsed)
+    else jwksCache.delete(auth)
+    return parsed
+  })()
+  jwksInFlight.set(auth, request)
+  try {
+    return await request
+  }
+  finally {
+    if (jwksInFlight.get(auth) === request) jwksInFlight.delete(auth)
+  }
+}
+
+async function resolveJwks(auth: McpOAuthAuth, kid: string | undefined): Promise<{ entry: CachedJwks | undefined, fromCache: boolean }> {
+  const cached = jwksCache.get(auth)
+  const now = Date.now()
+  if (cached && now >= cached.fetchedAt && now < cached.expiresAt && (kid === undefined || cached.kids.size === 0 || cached.kids.has(kid))) {
+    return { entry: cached, fromCache: true }
+  }
+  jwksCache.delete(auth)
+  return { entry: await fetchJwks(auth), fromCache: false }
+}
+
+function shouldRefreshJwksOnError(error: unknown): boolean {
+  const code = isRecord(error) ? error.code : undefined
+  return code !== "ERR_JWT_EXPIRED" && code !== "ERR_JWT_CLAIM_VALIDATION_FAILED" && code !== "ERR_JWT_INVALID" && code !== "ERR_JWS_INVALID"
+}
 
 function banned(user: Record<string, unknown>): boolean {
   if (user.banned !== true) return false
@@ -205,47 +291,70 @@ async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthSta
   const refuse = (reason: McpTokenInvalidReason, detail: string, clientId?: string, cause?: unknown): [McpTokenInvalidError, undefined] =>
     [mcpErrors.AUTH_MCP_TOKEN_INVALID({ cause, clientId, detail, reason }), undefined]
   if (!resource?.length) return refuse("wrong_resource", `${path} is not a resource of \`mcpOAuth()\`.`)
-  const jwks: unknown = await auth.api.getJwks()
-  const keys = isRecord(jwks) && Array.isArray(jwks.keys) ? jwks.keys.filter(isRecord) : []
-  const algorithms = [...new Set(keys.flatMap(key => typeof key.alg === "string" ? [key.alg] : []))]
-  if (!algorithms.length) return refuse("no_keys", "the Auth has no signing keys.")
+  const audience = typeof resource === "string" ? resource : [...resource]
+  const verifyWith = (entry: CachedJwks) => verifyJwsAccessToken(token, {
+    jwksFetch: async () => entry.jwks,
+    verifyOptions: { algorithms: entry.algorithms, audience, clockTolerance: clockToleranceSeconds, issuer: state.issuer, requiredClaims: ["exp", "sub"] },
+  })
+  const { entry, fromCache } = await resolveJwks(auth, jwtHeaderKid(token))
+  if (!entry) return refuse("no_keys", "the Auth has no signing keys.")
   let payload: Record<string, unknown>
   try {
-    payload = await verifyJwsAccessToken(token, {
-      // SAFETY: The value has a `keys` array of JSON Web Keys, which is a JSON Web Key Set.
-      jwksFetch: async () => jwks as { keys: Array<Record<string, string>> },
-      verifyOptions: { algorithms, audience: typeof resource === "string" ? resource : [...resource], clockTolerance: clockToleranceSeconds, issuer: state.issuer, requiredClaims: ["exp", "sub"] },
-    })
+    payload = await verifyWith(entry)
   }
   catch (error) {
-    return refuse(verifyFailure(error), error instanceof Error ? error.message : "the signature or a claim does not match.", undefined, error)
+    if (fromCache && shouldRefreshJwksOnError(error)) {
+      jwksCache.delete(auth)
+      const fresh = await fetchJwks(auth)
+      if (!fresh) return refuse("no_keys", "the Auth has no signing keys.")
+      try {
+        payload = await verifyWith(fresh)
+      }
+      catch (retryError) {
+        return refuse(verifyFailure(retryError), retryError instanceof Error ? retryError.message : "the signature or a claim does not match.", undefined, retryError)
+      }
+    }
+    else {
+      return refuse(verifyFailure(error), error instanceof Error ? error.message : "the signature or a claim does not match.", undefined, error)
+    }
   }
   const clientId = typeof payload.azp === "string" ? payload.azp : typeof payload.client_id === "string" ? payload.client_id : undefined
   if (payload.cnf !== undefined) return refuse("sender_constrained", "sender-constrained access tokens are not supported; use a bearer token.", clientId)
 
+  const sub = String(payload.sub)
+  const scope = payload.scope
+  const scopes = typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : Array.isArray(scope) ? scope.filter((entry): entry is string => typeof entry === "string") : []
+  const consentId = payload[mcpConsentClaim]
+  const consentWhere = clientId && consentId !== null
+    ? [{ field: "clientId", value: clientId }, { field: "userId", value: sub }, ...(typeof consentId === "string" ? [{ field: "id", value: consentId }] : [])]
+    : undefined
+  const sid = typeof payload.sid === "string" && !scopes.includes("offline_access") ? payload.sid : undefined
+
   const context = await auth.$context
-  const user = await context.internalAdapter.findUserById(String(payload.sub))
+  const [userRead, clientRead, consentRead, sessionRead] = await Promise.allSettled([
+    context.internalAdapter.findUserById(sub),
+    clientId ? context.adapter.findOne({ model: "oauthClient", where: [{ field: "clientId", value: clientId }] }) : Promise.resolve(undefined),
+    consentWhere ? context.adapter.findOne({ model: "oauthConsent", where: consentWhere }) : Promise.resolve(undefined),
+    sid !== undefined ? context.adapter.findOne({ model: "session", where: [{ field: "id", value: sid }] }) : Promise.resolve(undefined),
+  ])
+
+  const user = lookupValue(userRead)
   if (!isRecord(user) || typeof user.id !== "string" || banned(user)) return refuse("user_gone", "the user does not exist or is banned.", clientId)
   const policy = findAccessPolicyPlugin(context.options.plugins)
   // SAFETY: `findUserById` returns the Auth user record, and its `id` is checked above.
   if (policy && !await policy.allows(user as Parameters<typeof policy.allows>[0], `mcp:${user.id}`)) return refuse("not_allowed", "`access.policy` or `VITEHUB_MEMBERS` does not allow the user.", clientId)
-  const client = clientId ? await context.adapter.findOne({ model: "oauthClient", where: [{ field: "clientId", value: clientId }] }) : undefined
+  const client = lookupValue(clientRead)
   if (!clientId || !isRecord(client) || client.disabled) return refuse("client_disabled", "the OAuth client does not exist or is disabled.", clientId)
   if (client.skipConsent !== true) {
-    const consentId = payload[mcpConsentClaim]
-    const where = [{ field: "clientId", value: clientId }, { field: "userId", value: user.id }]
-    if (typeof consentId === "string") where.push({ field: "id", value: consentId })
-    const consent = consentId === null ? undefined : await context.adapter.findOne({ model: "oauthConsent", where })
+    const consent = lookupValue(consentRead)
     const grantedAt = isRecord(consent) && consent.createdAt instanceof Date ? Math.floor(consent.createdAt.getTime() / 1000) : undefined
     const usesMcpOAuth = context.options.plugins?.some(plugin => plugin.id === mcpRegistrationPluginId)
     const coversToken = typeof consentId === "string" ? isRecord(consent) : consentId === undefined && grantedAt !== undefined
       && typeof payload.iat === "number" && (usesMcpOAuth ? payload.iat > grantedAt : payload.iat >= grantedAt)
     if (!coversToken) return refuse("grant_revoked", "the person disconnected the client after it got the token, or has not granted it access.", clientId)
   }
-  const scope = payload.scope
-  const scopes = typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : Array.isArray(scope) ? scope.filter((entry): entry is string => typeof entry === "string") : []
-  if (typeof payload.sid === "string" && !scopes.includes("offline_access")) {
-    const session = await context.adapter.findOne({ model: "session", where: [{ field: "id", value: payload.sid }] })
+  if (sid !== undefined) {
+    const session = lookupValue(sessionRead)
     if (!isRecord(session) || !(session.expiresAt instanceof Date) || session.expiresAt.getTime() <= Date.now()) return refuse("session_ended", "the session does not exist or has expired.", clientId)
   }
   return [undefined, {
@@ -255,6 +364,11 @@ async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthSta
     // SAFETY: `findUserById` returned the Auth user record whose `id` passed validation above.
     user: user as McpCaller["user"],
   }]
+}
+
+function lookupValue(result: PromiseSettledResult<unknown>): unknown {
+  if (result.status === "rejected") throw result.reason
+  return result.value
 }
 
 function verifyFailure(error: unknown): McpTokenInvalidReason {
@@ -274,6 +388,39 @@ export interface DeleteUnusedMcpClientsOptions {
   limit?: number
 }
 
+function chunkIds(ids: readonly string[]): string[][] {
+  const batches: string[][] = []
+  for (let start = 0; start < ids.length; start += d1InChunkSize) batches.push(ids.slice(start, start + d1InChunkSize))
+  return batches
+}
+
+async function findUsedClientIds(
+  adapter: Awaited<McpOAuthAuth["$context"]>["adapter"],
+  model: string,
+  ids: readonly string[],
+): Promise<Set<string>> {
+  const used = new Set<string>()
+  let remaining = [...ids]
+  while (remaining.length) {
+    const rows = await adapter.findMany({
+      limit: usageBatchLimit,
+      model,
+      select: ["clientId"],
+      where: [{ field: "clientId", operator: "in", value: remaining }],
+    })
+    let found = 0
+    for (const row of rows) {
+      if (isRecord(row) && typeof row.clientId === "string" && !used.has(row.clientId)) {
+        used.add(row.clientId)
+        found++
+      }
+    }
+    if (rows.length < usageBatchLimit || found === 0) break
+    remaining = remaining.filter(id => !used.has(id))
+  }
+  return used
+}
+
 /**
  * Delete OAuth clients that registered more than `olderThan` ago and never completed a sign-in: no consent, no access
  * token, and no refresh token. Open registration lets anyone add clients, so run it from a schedule. Returns the number
@@ -285,15 +432,26 @@ export async function deleteUnusedMcpClients(options: DeleteUnusedMcpClientsOpti
     const { adapter } = await auth.$context
     const cutoff = new Date(Date.now() - (options.olderThan ?? 24 * 60 * 60 * 1000))
     const clients = await adapter.findMany({ limit: options.limit ?? 500, model: "oauthClient", where: [{ field: "createdAt", operator: "lt", value: cutoff }] })
-    let deleted = 0
-    for (const client of clients) {
-      if (!isRecord(client) || typeof client.clientId !== "string") continue
-      const where = [{ field: "clientId", value: client.clientId }]
-      const uses = await Promise.all(["oauthConsent", "oauthAccessToken", "oauthRefreshToken"].map(model => adapter.count({ model, where })))
-      if (uses.some(count => count > 0)) continue
-      await adapter.deleteMany({ model: "oauthClientResource", where })
-      deleted += await adapter.deleteMany({ model: "oauthClient", where })
-    }
+    const clientIds = [...new Set(clients.flatMap(client => isRecord(client) && typeof client.clientId === "string" ? [client.clientId] : []))]
+    if (!clientIds.length) return [undefined, { deleted: 0 }]
+
+    const usageModels = ["oauthConsent", "oauthAccessToken", "oauthRefreshToken"] as const
+    const usedSets = await Promise.all(
+      chunkIds(clientIds).flatMap(batch => usageModels.map(model => findUsedClientIds(adapter, model, batch))),
+    )
+    const used = new Set<string>()
+    for (const set of usedSets) for (const id of set) used.add(id)
+
+    const unusedBatches = chunkIds(clientIds.filter(id => !used.has(id)))
+    if (!unusedBatches.length) return [undefined, { deleted: 0 }]
+
+    await Promise.all(
+      unusedBatches.map(batch => adapter.deleteMany({ model: "oauthClientResource", where: [{ field: "clientId", operator: "in", value: batch }] })),
+    )
+    const counts = await Promise.all(
+      unusedBatches.map(batch => adapter.deleteMany({ model: "oauthClient", where: [{ field: "clientId", operator: "in", value: batch }] })),
+    )
+    const deleted = counts.reduce((sum, count) => sum + count, 0)
     return [undefined, { deleted }]
   }
   catch (error) {
