@@ -87,11 +87,12 @@ describe("Agent Invocation user data", () => {
     const { invocations } = await journal()
     const { run } = agentFor(invocations)
     await run({ id: "user-1", kind: "authUser" })
+    await run({ id: "user-1 ", kind: "authUser" })
     await run({ id: "chat-1", kind: "chat", meta: { authUserId: "user-1 " } })
 
     expect(await invocations.deleteUser("user-1")).toHaveLength(1)
-    expect(await remaining(invocations)).toEqual(["user-1 "])
-    expect(await invocations.deleteUser("user-1 ")).toHaveLength(1)
+    expect(await remaining(invocations)).toEqual(["user-1 ", "user-1 "])
+    expect(await invocations.deleteUser("user-1 ")).toHaveLength(2)
   })
 
   it("persists ownership on later writes if the first ownership update fails", async () => {
