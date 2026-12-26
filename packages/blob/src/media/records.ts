@@ -332,8 +332,8 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (mode === "create" && driver.putIf && driver.capabilities?.createOnly !== false) {
         condition = { type: "create" }
       }
-      else if (mode !== "create" && driver.putIf && driver.capabilities?.ifMatch !== false) {
-        const head = await driver.head(path, { fresh: true })
+      else if (mode !== "create") {
+        const head = driver.putIf && driver.capabilities?.ifMatch !== false ? await driver.head(path, { fresh: true }) : undefined
         const latest = await readRecord(record.pathname, { fresh: true })
         if (!latest) return record
         if (mode === "color") {
@@ -344,11 +344,14 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         else if (JSON.stringify(latest) !== JSON.stringify(mode)) {
           return latest.etag === record.etag && latest.hash === record.hash ? latest : { ...record, ...editorialFields(latest) }
         }
-        if (!head?.etag) return record
+        if (!driver.putIf || !head?.etag) {
+          if (mode !== "color") await writeRecord(record)
+          return record
+        }
         condition = { type: "replace", etag: head.etag }
       }
       else {
-        if (mode !== "color") await writeRecord(record)
+        await writeRecord(record)
         return record
       }
       const { url: _url, ...stored } = record
@@ -437,6 +440,11 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!selected) return { record: stored }
       const bytes = await driver.getArrayBuffer(pathname, options)
       if (!bytes) return null
+      if (await sha256(new Uint8Array(bytes)) !== stored.hash) {
+        if (options?.fresh) return { record: stored }
+        const latest = await load(pathname, { ...options, fresh: true })
+        return latest ? { record: latest } : null
+      }
       const color = await averageImageColor(selected.transformer, new Blob([bytes], { type: selected.type }))
       if (!color) return { record: stored }
       const record: MediaRecord = { ...stored, color }

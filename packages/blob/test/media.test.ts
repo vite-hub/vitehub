@@ -637,14 +637,28 @@ describe("image variants on the fs driver", () => {
     expect(download).not.toHaveBeenCalled()
   })
 
-  it("keeps edits made during a stale record rebuild", async () => {
-    ok(await storage.put("photo.jpg", await photo(400, 200)))
+  it("reloads the source if it changes during color backfill", async () => {
+    ok(await storage.put("changed.jpg", await photo(400, 200)))
+    await (await storage.serve(request(), "changed.jpg", { variant: { width: 380 } })).body?.cancel()
     const { getArrayBuffer } = driver
     vi.spyOn(driver, "getArrayBuffer").mockImplementationOnce(async (path, options) => {
+      ok(await storage.put(path, await photo(100, 300)))
+      return getArrayBuffer.call(driver, path, options)
+    })
+    expect(ok(await storage.media.get("changed.jpg"))).toMatchObject({ width: 100, height: 300 })
+  })
+
+  it.each([true, false])("keeps edits during a stale rebuild with conditional replacement: %s", async (conditional) => {
+    const { putIf: _putIf, ...plain } = driver
+    const adapter = conditional ? driver : plain
+    const store = createBlobStorage(adapter, "default", { images: transformer })
+    ok(await storage.put("photo.jpg", await photo(400, 200)))
+    const { getArrayBuffer } = driver
+    vi.spyOn(adapter, "getArrayBuffer").mockImplementationOnce(async (path, options) => {
       ok(await storage.media.update("photo.jpg", { alt: "Edited" }))
       return getArrayBuffer.call(driver, path, options)
     })
-    await (await storage.serve(request(), "photo.jpg", { variant: { width: 380 } })).body?.cancel()
+    await (await store.serve(request(), "photo.jpg", { variant: { width: 380 } })).body?.cancel()
     expect(ok(await storage.media.get("photo.jpg"))).toMatchObject({ alt: "Edited" })
   })
 
