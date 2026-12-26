@@ -243,9 +243,10 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const insertParams: PostgresValue[] = [input.id, ...values]
 
       if (!count && !runAge) {
+        const record = parseRecord(values.at(-1), "")
         const inserted = await sql.unsafe(insertSql, insertParams)
         if (inserted.length > 0) {
-          return { created: true, record: parseRecord(values.at(-1), inserted[0]!.sequence) }
+          return { created: true, record: { ...record, cursor: String(inserted[0]!.sequence) } }
         }
         const existing = await read(sql, input.id)
         if (existing && !ageRetention.expired(existing.status, existing.updatedAt, now)) {

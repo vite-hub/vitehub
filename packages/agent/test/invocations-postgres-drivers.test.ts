@@ -132,6 +132,11 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
       expect(created).toMatchObject({ created: true, record: { id: "fast", status: "running" } })
       expect(begins).toBe(0)
       expect(recorded).toHaveLength(1)
+      await expect(store.create({
+        ...invocation("invalid"),
+        observations: [{ ...observation, sequence: Number.NaN }],
+      })).rejects.toMatchObject({ code: "AGENT_INVOCATION_STORED_ROW_INVALID" })
+      await expect(store.get("invalid")).resolves.toBeUndefined()
 
       recorded.length = 0
       for (let index = 1; index <= 4; index++) {
