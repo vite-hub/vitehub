@@ -119,7 +119,7 @@ export async function writeCloudflareAssetsMiddleware(
       ...(htmlHandling === "none" ? ["  if (!hasAsset(id)) return"] : [
         '  const path = id.endsWith("/") ? id.slice(0, -1) : id',
         '  const page = path.endsWith(".html") ? path.slice(0, -5) : path',
-        '  if (!hasAsset(id) && !hasAsset(page + "/index.html") && !hasAsset(page + ".html")) return',
+        '  if (!hasAsset(id) && !hasAsset(page + "/index.html") && !hasAsset(page + ".html") && !(page.endsWith("/index") && hasAsset(page.slice(0, -6) + ".html"))) return',
       ]),
       "  const assets = request.runtime?.cloudflare?.env.ASSETS",
       "  if (!assets) return",

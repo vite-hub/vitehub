@@ -6082,7 +6082,9 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     };
     expect(await (await call("https://docs.test/")).text()).toBe("static page");
     expect(await (await call("https://docs.test/docs/guide?tab=1")).text()).toBe("static page");
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(await (await call("https://docs.test/docs/guide/index")).text()).toBe("static page");
+    expect(await (await call("https://docs.test/docs/guide/index.html")).text()).toBe("static page");
+    expect(fetch).toHaveBeenCalledTimes(4);
     fetch.mockClear();
     expect(await call("https://docs.test/api/hits")).toBeUndefined();
     expect(await call("https://docs.test/_vitehub/blob/x.jpg")).toBeUndefined();
