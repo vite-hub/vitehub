@@ -44,6 +44,7 @@ import type {
   ConnectionInspection,
   ConnectionInstancesDefinition,
   ConnectionProvider,
+  ConnectionStatus,
   ConnectionTokenResponse,
   ConnectionValue,
   UseConnectionOptions,
@@ -172,6 +173,8 @@ export interface ConnectionsRuntime {
   rotateKey: () => Promise<EnvStoreRotation>
   /** Store the key of an API key Connection. The provider `verify` check runs first. */
   setKey: (input: { actor: string, key: string, name: string }) => Promise<ConnectionInspection>
+  /** Lightweight connection status and connect timestamp without loading docs or building action catalogs. */
+  status: (name: string) => Promise<{ connectedAt?: Date, status: ConnectionStatus }>
 }
 
 const storedTokenSchema = v.object({
@@ -1049,41 +1052,46 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return docs?.trim() ? { docs } : {}
   }
 
-  async function inspect(name: string): Promise<ConnectionInspection> {
+  async function readConnectionStatus(name: string) {
     const loaded = await definition(name)
     const provider = loaded.provider
-    if (isFederatedProvider(provider)) {
-      return {
-        account: { id: provider.identity },
-        actions: connectionActions(loaded),
-        credential: "federated",
-        ...await connectionDocs(name, loaded),
-        name,
-        provider: provider.id,
-        scopes: { declared: [], granted: [], missing: [] },
-        status: "connected",
-      }
-    }
-    const apiKeyProvider = isApiKeyProvider(provider)
+    if (isFederatedProvider(provider)) return { fallback: false, loaded, state: undefined, status: "connected" as const }
     const hasFallback = isApiKeyProvider(provider) && provider.fallback !== undefined
     let connections: ConnectionStore | undefined
     let storeFailure: { error: unknown } | undefined
-    try {
-      connections = await getStore()
-    }
+    try { connections = await getStore() }
     catch (error) {
       if (!hasFallback) throw error
       if (!isConnectionError(error, ["CONNECTIONS_NOT_CONFIGURED"])) storeFailure = { error }
     }
     const state = await connections?.state.get(name)
-    const declared = isChatGPTProvider(provider) ? [...chatgptScopes] : [...(loaded.scopes ?? [])]
-    const granted = state?.scopes ?? []
     const fallbackRead: { key?: string | undefined, keyError?: string } | undefined = hasFallback && state === undefined
       ? await readFallbackKey(name, loaded).then(key => ({ key }), (error: unknown) => ({ keyError: errorCode(error) ?? "Error" }))
       : undefined
     const fallback = fallbackRead?.key !== undefined
     if (!fallback && storeFailure) throw storeFailure.error
-    const keyError = fallbackRead?.keyError
+    const current: ConnectionStatus = fallback ? "connected" : state?.status ?? "disconnected"
+    return { fallback, keyError: fallbackRead?.keyError, loaded, state, status: current }
+  }
+
+  async function status(name: string): Promise<{ connectedAt?: Date, status: ConnectionStatus }> {
+    const { state, status: current } = await readConnectionStatus(name)
+    return { ...(state?.connectedAt ? { connectedAt: new Date(state.connectedAt) } : {}), status: current }
+  }
+
+  async function inspect(name: string): Promise<ConnectionInspection> {
+    const { fallback, keyError, loaded, state, status: current } = await readConnectionStatus(name)
+    const provider = loaded.provider
+    if (isFederatedProvider(provider)) {
+      return {
+        account: { id: provider.identity }, actions: connectionActions(loaded), credential: "federated",
+        ...await connectionDocs(name, loaded), name, provider: provider.id,
+        scopes: { declared: [], granted: [], missing: [] }, status: "connected",
+      }
+    }
+    const apiKeyProvider = isApiKeyProvider(provider)
+    const declared = isChatGPTProvider(provider) ? [...chatgptScopes] : [...(loaded.scopes ?? [])]
+    const granted = state?.scopes ?? []
     const keySource = fallback || keyError ? "fallback" : apiKeyProvider && state?.status === "connected" ? "stored" : undefined
     return {
       account: state?.accountId ? { id: state.accountId, ...(isBlueskyProvider(provider) ? { handle: state.accountEmail } : { email: state.accountEmail }) } : undefined,
@@ -1106,7 +1114,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         granted,
         missing: state?.status === "connected" ? declared.filter(scope => !granted.includes(scope)) : declared,
       },
-      status: fallback ? "connected" : state?.status ?? "disconnected",
+      status: current,
     }
   }
 
@@ -1684,6 +1692,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       return await store.rotate()
     },
     setKey,
+    status,
   }
   registerChatGPTCredentialUse(runtime, useChatGPT)
   registerChatGPTTransfers(runtime, { export: exportChatGPT, import: importChatGPT, models: chatgptModels })
