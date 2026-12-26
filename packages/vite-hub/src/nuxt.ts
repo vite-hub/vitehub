@@ -1,7 +1,9 @@
 import { addAnalyticsPlugin, addSyncSignOutPlugin } from "./nuxt-client-plugins.ts"
 import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir, withWebPush } from "./storage-config.ts"
 import { applyCloudflareNodeCompatOptOut } from "./cloudflare-compatibility.ts"
+import { resolveCloudflareRunWorkerFirst, writeCloudflareAssetsMiddleware } from "./cloudflare-assets-middleware.ts"
 import { readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
+import { resolveRedirectsPolicy } from "./redirects-vite.ts"
 import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, hasAgentDefinitions, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
 import { isDefaultAgentJournal } from "./agent-invocations-setting.ts"
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
@@ -95,26 +97,6 @@ function configuredProjectRootOption(value: unknown): string | undefined {
   return value && typeof value === "object" && "projectRoot" in value && typeof value.projectRoot === "string"
     ? value.projectRoot
     : undefined
-}
-
-async function writeCloudflareAssetsMiddleware(projectRoot: string): Promise<string> {
-  const file = join(projectRoot, ".vitehub/nitro/cloudflare-assets.mjs");
-  await writeFileIfChanged(
-    file,
-    [
-      'import { defineHandler } from "nitro"',
-      "export default defineHandler(async event => {",
-      "  const request = event.req",
-      '  if (request.method !== "GET" && request.method !== "HEAD") return',
-      "  const assets = request.runtime?.cloudflare?.env.ASSETS",
-      "  if (!assets) return",
-      "  const response = await assets.fetch(request)",
-      "  if (response.status !== 404) return response",
-      "})",
-      "",
-    ].join("\n"),
-  );
-  return file;
 }
 
 function configuredScanDirs(value: unknown): string[] | undefined {
@@ -894,11 +876,43 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
           "nitro:init",
           (instance: {
             options: {
+              baseURL?: string;
+              cloudflare?: unknown;
               dev?: boolean;
+              handlers?: unknown[];
               output: { serverDir: string };
+              publicAssets?: Array<{ baseURL?: string, fallthrough?: boolean }>;
+              rootDir?: string;
             };
+            routing?: { sync?: () => void };
             hooks: { hook: (name: string, callback: () => Promise<void>) => void };
           }) => {
+            instance.hooks.hook("build:before", async () => {
+              if (instance.options.dev) return;
+              const handler = join(projectRoot, ".vitehub/nitro/cloudflare-assets.mjs");
+              const runWorkerFirst = resolveCloudflareRunWorkerFirst(
+                instance.options,
+                rootDir,
+                resolveRedirectsPolicy(options.redirects),
+              );
+              if (runWorkerFirst === false) {
+                if (Array.isArray(instance.options.handlers)) {
+                  const nextHandlers = instance.options.handlers.filter(
+                    entry => !(isRecord(entry) && entry.handler === handler),
+                  );
+                  if (nextHandlers.length !== instance.options.handlers.length) {
+                    instance.options.handlers = nextHandlers;
+                    instance.routing?.sync?.();
+                  }
+                }
+                return;
+              }
+              await writeCloudflareAssetsMiddleware(
+                projectRoot,
+                runWorkerFirst,
+                typeof instance.options.baseURL === "string" ? instance.options.baseURL : nuxt.options.app?.baseURL,
+              );
+            });
             instance.hooks.hook("compiled", async () => {
               if (instance.options.dev) return;
               const config = await findNearestFile(
@@ -1490,7 +1504,11 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }
     if (plan.host === "cloudflare") {
       if (!nuxt.options.dev) {
-        const handler = await writeCloudflareAssetsMiddleware(projectRoot);
+        const handler = await writeCloudflareAssetsMiddleware(
+          projectRoot,
+          true,
+          typeof config.baseURL === "string" ? config.baseURL : nuxt.options.app?.baseURL,
+        );
         const handlers = Array.isArray(config.handlers) ? config.handlers : [];
         if (!handlers.some((entry) => isRecord(entry) && entry.handler === handler))
           config.handlers = [...handlers, { handler, route: "/**", middleware: true }];
