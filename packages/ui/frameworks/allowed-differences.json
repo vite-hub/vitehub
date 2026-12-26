@@ -309,13 +309,6 @@
     "reason": "The Vue comment box puts a ResizeObserver on its picture stack, one for each box, and keeps it while the box is mounted. The React port shows pictures as file chips for now, so it has no stack to observe and holds one observer for each box."
   },
   {
-    "framework": "react",
-    "field": "resources",
-    "match": "media query listeners: 2",
-    "example": "comments-thread",
-    "reason": "The motion engine reads the reduced-motion query once and keeps that listener for the life of the page. After hydration the React list reads it at load, and the Vue list reads it at its first change. Both hold the same two listeners afterwards."
-  },
-  {
     "example": "document-editor",
     "framework": "react",
     "field": "tree",
