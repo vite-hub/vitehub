@@ -286,13 +286,14 @@ const rateLimitMessage = /rate limit/i
 const failedAloneLimit = 3
 
 function recordSoloFailure(cycle: DetectCycle, read: OpenRead, error: unknown) {
+  cycle.solo.delete(read.repository)
   cycle.solo.add(read.repository)
   if (++cycle.failedAlone >= failedAloneLimit) cycle.stopped = { error }
 }
 
 async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: string) => ReadGraphql, issues: boolean, cycle: DetectCycle, signal?: AbortSignal): Promise<void> {
   let pending = reads
-  const readEach = () => runBounded(pending, detectConcurrency, read => readOpenPullRequests([read], graphql, issues, cycle, signal), signal)
+  const readEach = () => runBounded(pending, 1, read => readOpenPullRequests([read], graphql, issues, cycle, signal), signal)
   while (pending.length) {
     signal?.throwIfAborted()
     if (cycle.stopped) {
@@ -376,11 +377,19 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
   const solo = soloRepositories.get(inbox) ?? new Set<string>()
   soloRepositories.set(inbox, solo)
   const cycle: DetectCycle = { solo, failedAlone: 0 }
+  const individual = new Map<string, OpenRead>()
   const batches = [...byOwner.values()].flatMap(reads => {
-    const shared = reads.filter(read => !solo.has(read.repository))
-    return [...reads.filter(read => solo.has(read.repository)).map(read => [read]),
-      ...Array.from({ length: Math.ceil(shared.length / detectBatchSize) }, (_, index) => shared.slice(index * detectBatchSize, (index + 1) * detectBatchSize))]
+    const shared: OpenRead[] = []
+    for (const read of reads) {
+      if (solo.has(read.repository)) individual.set(read.repository, read)
+      else shared.push(read)
+    }
+    return Array.from({ length: Math.ceil(shared.length / detectBatchSize) }, (_, index) => shared.slice(index * detectBatchSize, (index + 1) * detectBatchSize))
   })
+  for (const repository of solo) {
+    const read = individual.get(repository)
+    if (read) batches.push([read])
+  }
   await runBounded(batches, detectConcurrency, async batch => {
     await readOpenPullRequests(batch, graphql, Boolean(inbox.issuePriorityOwner), cycle, signal)
     for (const { repository, open, failure } of batch) {

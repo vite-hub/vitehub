@@ -342,7 +342,7 @@ describe("batched change detection", () => {
     const onError = vi.fn()
     await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000, true, onError)
     expect(onError).toHaveBeenCalledTimes(40)
-    expect(graphql.mock.calls.length).toBeLessThan(repositories.length)
+    expect(graphql.mock.calls.length).toBeLessThanOrEqual(10)
   })
 
   it.each(["network", "query"] as const)("reads a repository that failed alone by itself in the next cycle, and the others in a batch (%s)", async (kind) => {
@@ -363,6 +363,23 @@ describe("batched change detection", () => {
     expect(onError.mock.calls.map(([repository]) => repository)).toEqual(["acme/app-2", "acme/app-2"])
     expect(sizes[0]!.sort()).toEqual([1, 1, 1, 1, 1, 5])
     expect(sizes[1]!.sort()).toEqual([1, 4])
+  })
+
+  it("reads healthy batches before retrying known failures", async () => {
+    const repositories = names("acme", 40)
+    const inbox = openInbox({ repositories, clock: () => 1_000_000 })
+    const failed = new Set<string | null>()
+    let first = true
+    const graphql = () => async (_query: string, variables: Record<string, string | number | null>) => {
+      const asked = queried(variables as Record<string, string | null>)
+      if (first && asked.length === 1) failed.add(asked[0]!)
+      if (first || asked.some(name => failed.has(name))) throw new Error("fetch failed")
+      return openPullRequestsReply(variables as Record<string, string | null>, found)
+    }
+    await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000, true, vi.fn())
+    first = false
+    await detectChangedPullRequests(inbox, graphql, repositories, 2_000_000, true, vi.fn())
+    expect((await inbox.openStatuses()).size).toBe(repositories.length - failed.size)
   })
 
   it("asks again, with only the repositories that have another page", async () => {
