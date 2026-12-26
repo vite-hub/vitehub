@@ -1,7 +1,8 @@
 /*
  * Stores Schedule values as JSON in the Default Database. SQL batches keep
- * related writes together and bound the number of parameters per statement.
+ * related writes together, bound statement parameters, and sweep expired rows.
  */
+import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import { sql } from "drizzle-orm"
 
 import { chunkParameters } from "./chunk-parameters.ts"
@@ -13,6 +14,7 @@ import type { IdempotencyDatabase } from "./idempotency.ts"
 export interface ScheduleStorage {
   delete(key: string): Promise<void>
   get(key: string): Promise<unknown>
+  getMany(keys: readonly string[]): Promise<unknown[]>
   has(key: string): Promise<boolean>
   keys(base?: string): Promise<string[]>
   /** `ttl` is in seconds. Without it, the value stays. */
@@ -21,8 +23,8 @@ export interface ScheduleStorage {
 }
 
 const table = sql.raw("vitehub_schedule_kv")
-const sweepInterval = 60_000
-const sweepBatchSize = 1000
+const sweepInterval = 600_000
+const sweepLimit = 1_000
 const ready = new WeakMap<object, true | Promise<void>>()
 const swept = new WeakMap<object, number>()
 const sweeping = new WeakSet<object>()
@@ -54,15 +56,21 @@ function createTable(db: IdempotencyDatabase): Promise<void> {
 }
 
 async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
-  if (sweeping.has(db) || now - (swept.get(db) ?? 0) < sweepInterval) return
+  if (sweeping.has(db)) return
+  const last = swept.get(db)
+  if (last !== undefined && now >= last && now - last < sweepInterval) return
   sweeping.add(db)
   swept.set(db, now)
   try {
     const statement = db.execute
-      ? sql`DELETE FROM ${table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} LIMIT ${sweepBatchSize} FOR UPDATE SKIP LOCKED)) RETURNING 1`
-      : sql`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} LIMIT ${sweepBatchSize}) RETURNING 1`
-    const rows = await queryRows(db, statement)
-    if (rows.length === sweepBatchSize) swept.set(db, 0)
+      ? sql`DELETE FROM ${table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} LIMIT ${sweepLimit} FOR UPDATE SKIP LOCKED))`
+      : sql`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} LIMIT ${sweepLimit}) AND expires_at <= ${now}`
+    await queryRows(db, statement)
+  }
+  catch (error) {
+    logFailure({ field: "database", fields: { op: "schedule-kv-sweep" }, message: "Database could not delete expired schedule keys", error }, () => {
+      console.warn("[vitehub] Database could not delete expired schedule keys. It tries again in ten minutes.", error)
+    })
   }
   finally {
     sweeping.delete(db)
@@ -97,7 +105,7 @@ export function createDatabaseScheduleStorage(db: IdempotencyDatabase): Schedule
       await run(sql`INSERT INTO ${table} (id, value, expires_at) VALUES ${sql.join(values, sql`, `)}
         ON CONFLICT (id) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at`)
     }
-    await sweep(db, now).catch(() => {})
+    await sweep(db, now)
   }
   return {
     async delete(key) {
@@ -106,6 +114,16 @@ export function createDatabaseScheduleStorage(db: IdempotencyDatabase): Schedule
     async get(key) {
       const [row] = await run(sql`SELECT value FROM ${table} WHERE id = ${key} AND ${live()}`)
       return row ? JSON.parse(String(row.value)) : null
+    },
+    async getMany(keys) {
+      if (!keys.length) return []
+      const found = new Map<string, unknown>()
+      const unique = [...new Set(keys)]
+      for (const chunk of chunkParameters(unique, { reserved: 1 })) {
+        const rows = await run(sql`SELECT id, value FROM ${table} WHERE id IN (${sql.join(chunk.map(key => sql`${key}`), sql`, `)}) AND ${live()}`)
+        for (const row of rows) found.set(String(row.id), JSON.parse(String(row.value)))
+      }
+      return keys.map(key => found.has(key) ? found.get(key) : null)
     },
     async has(key) {
       return (await run(sql`SELECT 1 AS found FROM ${table} WHERE id = ${key} AND ${live()}`)).length > 0
