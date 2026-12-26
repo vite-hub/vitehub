@@ -3,6 +3,7 @@ import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 import { isRecord } from "../object.ts"
 import { deriveViteHubSecret, readViteHubSecret } from "../secret.ts"
 import { getCloudflareEnv } from "./cloudflare-env-lookup.ts"
+import type { MCPInputRequest, MCPElicitation } from "h3-mcp-tools"
 import type { McpFormElicitation, McpServerInfo } from "./mcp-server.ts"
 
 /**
@@ -144,7 +145,7 @@ export interface McpQuestionRun {
   /** The run asked a question that has no answer yet. */
   pending(): boolean
   /** The `input_required` result with the questions that have no answer. */
-  result(): Promise<object>
+  result(): Promise<MCPInputRequest>
 }
 
 const questionKey = (index: number) => `question-${index + 1}`
@@ -166,7 +167,7 @@ export async function startQuestionRun(request: Request, binding: string, params
       return entry.response || !isRecord(response) || !answerActions.has(response.action) ? entry : { ...entry, response }
     })
   }
-  const requests: Record<string, object> = {}
+  const requests: Record<string, MCPElicitation> = {}
   let asked = 0
   return {
     anyInstance: root !== undefined,
@@ -176,10 +177,10 @@ export async function startQuestionRun(request: Request, binding: string, params
       const known = questions[index]
       if (known?.question === question && known.response) return known.response
       questions[index] = { question }
-      requests[questionKey(index)] = { method: "elicitation/create", params: form }
+      requests[questionKey(index)] = { method: "elicitation/create", params: form as MCPElicitation["params"] }
       throw internalErrorDiagnostics.INTERNAL_MCP_INPUT_REQUIRED()
     },
     pending: () => Object.keys(requests).length > 0,
-    result: async () => ({ resultType: "input_required", inputRequests: requests, requestState: await sealQuestions(root, binding, questions.slice(0, asked)) }),
+    result: async () => ({ inputRequests: requests, requestState: await sealQuestions(root, binding, questions.slice(0, asked)) }),
   }
 }
