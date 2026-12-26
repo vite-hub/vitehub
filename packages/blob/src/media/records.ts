@@ -62,6 +62,8 @@ export interface MediaVariantPlan {
   fallbackOnPhotonRejection: boolean
   /** Metadata of `source` that the plan already read. */
   object?: BlobObject
+  /** Bytes of `source` that the plan already read when building a missing or stale media record. */
+  sourceBody?: Blob
   sourceHash?: string
   source: string
   transform?: NonNullable<BlobServeResponseOptions["transform"]>
@@ -322,16 +324,30 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     await writeJson(recordPath(record.pathname), stored)
   }
 
-  async function analyze(bytes: Uint8Array<ArrayBuffer>, contentType: string | undefined) {
+  async function tryWriteRecord(record: MediaRecord): Promise<void> {
+    try {
+      await writeRecord(record)
+    }
+    catch (error) {
+      logFailure({ field: "blob", fields: { op: "media-record-write", store, driver: driver.name }, message: "Blob media record write failed", error }, () => console.error("[vitehub/blob] Media record write failed", error))
+    }
+  }
+
+  async function colorTransformer(input: Pick<MediaRecord, "contentType" | "size" | "width" | "height">) {
+    if (!images || !input.width || !input.height) return undefined
+    const type = input.contentType.split(";")[0]!.trim().toLowerCase()
+    if (!transformableTypes.has(type) && type !== "image/gif") return undefined
+    const transformer = await selectImageTransformer(images, "color").catch(() => undefined)
+    return transformer && transformer.supportsInput?.({ ...input, contentType: type }) !== false ? { transformer, type } : undefined
+  }
+
+  async function analyze(bytes: Uint8Array<ArrayBuffer>, contentType: string | undefined, includeColor = true) {
     const probe = probeImage(bytes)
     const hash = await sha256(bytes)
     let color: string | undefined
-    const type = (contentType || probe?.contentType || "").split(";")[0]!.trim().toLowerCase()
-    if (probe && images && (transformableTypes.has(type) || type === "image/gif")) {
-      const transformer = await selectImageTransformer(images, "color").catch(() => undefined)
-      if (transformer && transformer.supportsInput?.({ ...probe, size: bytes.byteLength }) !== false) {
-        color = await averageImageColor(transformer, new Blob([bytes], { type }))
-      }
+    if (includeColor && probe) {
+      const selected = await colorTransformer({ contentType: contentType || probe.contentType, height: probe.height, size: bytes.byteLength, width: probe.width })
+      if (selected) color = await averageImageColor(selected.transformer, new Blob([bytes], { type: selected.type }))
     }
     return { color, hash, probe }
   }
@@ -361,28 +377,42 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!type || !transformableTypes.has(type)) return null
     }
     if (record.status === "rejected") throw record.reason
-    const stored = record.value && isFresh(record.value, object) ? record.value : await readRecord(pathname, { ...options, fresh: true })
+    const stored = !options?.fresh && record.value && !isFresh(record.value, object)
+      ? await readRecord(pathname, { ...options, fresh: true })
+      : record.value
     return { object, stored }
   }
 
   /** Returns the record for an object, reading the object again when the stored record is missing or stale. */
   async function load(pathname: string, options?: BlobDriverReadOptions): Promise<MediaRecord | null> {
     const source = await readSource(pathname, false, options)
-    return source && await currentRecord(pathname, source.object, source.stored, options)
+    return source ? (await currentRecord(pathname, source.object, source.stored, options))?.record ?? null : null
   }
 
-  async function currentRecord(pathname: string, object: BlobObject, stored: MediaRecord | undefined, options?: BlobDriverReadOptions): Promise<MediaRecord | null> {
-    if (stored && isFresh(stored, object)) return stored
+  async function currentRecord(
+    pathname: string,
+    object: BlobObject,
+    stored: MediaRecord | undefined,
+    options?: BlobDriverReadOptions,
+    { color: includeColor = true }: { color?: boolean } = {},
+  ): Promise<{ bytes?: ArrayBuffer, record: MediaRecord } | null> {
+    if (stored && isFresh(stored, object)) {
+      if (!includeColor || stored.color !== undefined) return { record: stored }
+      const selected = await colorTransformer(stored)
+      if (!selected) return { record: stored }
+      const bytes = await driver.getArrayBuffer(pathname, options)
+      if (!bytes) return null
+      const color = await averageImageColor(selected.transformer, new Blob([bytes], { type: selected.type }))
+      if (!color) return { record: stored }
+      const record: MediaRecord = { ...stored, color }
+      await tryWriteRecord(record)
+      return { record }
+    }
     const bytes = await driver.getArrayBuffer(pathname, options)
     if (!bytes) return null
-    const record = probed(objectRecord(object, stored), object, await analyze(new Uint8Array(bytes), object.contentType))
-    try {
-      await writeRecord(record)
-    }
-    catch (error) {
-      logFailure({ field: "blob", fields: { op: "media-record-write", store, driver: driver.name }, message: "Blob media record write failed", error }, () => console.error("[vitehub/blob] Media record write failed", error))
-    }
-    return record
+    const record = probed(objectRecord(object, stored), object, await analyze(new Uint8Array(bytes), object.contentType, includeColor))
+    await tryWriteRecord(record)
+    return { bytes, record }
   }
 
   async function requireRecord(pathname: string): Promise<MediaRecord> {
@@ -784,8 +814,11 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const input = await readSource(pathname, true)
       if (!input) return undefined
       const { object, stored } = input
-      const record = transformer ? await currentRecord(pathname, object, stored) : stored
-      if (!record) return undefined
+      const current = transformer
+        ? await currentRecord(pathname, object, stored, undefined, { color: false })
+        : stored ? { record: stored } : null
+      if (!current) return undefined
+      const { bytes, record } = current
       const crop = variant.crop ? record.crops?.[variant.crop] : undefined
       const replacement = crop?.replacement
       if (replacement && variant.crop && replacement.pathname !== await cropPath(pathname, variant.crop, replacement.hash, probeFormat(replacement.contentType))) return undefined
@@ -810,7 +843,11 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const key = `image:v1;src=${origin};${region}out=${geometry.width}x${geometry.height};fmt=${format};${quality === undefined ? "" : `q=${quality};`}engine=${transformer.name}`
       return {
         fallbackOnPhotonRejection: images.transformer === "auto" && transformer.name === "photon",
-        ...(replacement ? {} : { object, sourceHash: record.hash }),
+        ...(replacement ? {} : {
+          object,
+          ...(bytes ? { sourceBody: new Blob([bytes], { type: object.contentType ?? "" }) } : {}),
+          sourceHash: record.hash,
+        }),
         source: source.pathname,
         transform: { key, run: original => transformer.transform(original, operation) },
       }

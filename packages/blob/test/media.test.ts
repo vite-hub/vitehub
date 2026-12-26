@@ -546,6 +546,87 @@ describe("image variants on the fs driver", () => {
     })
   })
 
+  it("serves a cold variant of a plain put() with one record read, one source download, one decode, and backfills color on media.get()", async () => {
+    ok(await storage.put("cold.jpg", await photo(1280, 800, { b: 40, g: 120, r: 200 })))
+    transformer.operations.length = 0
+    const get = vi.spyOn(driver, "get")
+    const getArrayBuffer = vi.spyOn(driver, "getArrayBuffer")
+
+    const cold = await storage.serve(request(), "cold.jpg", { variant: { width: 380 } })
+    expect(cold.status).toBe(200)
+    expect(await sharp(new Uint8Array(await cold.arrayBuffer())).metadata()).toMatchObject({ format: "webp", height: 240, width: 384 })
+    expect(get.mock.calls.filter(([pathname]) => pathname === "_vitehub/media/records/cold.jpg.json")).toHaveLength(1)
+    expect(get.mock.calls.filter(([pathname]) => pathname === "cold.jpg")).toHaveLength(0)
+    expect(getArrayBuffer.mock.calls.filter(([pathname]) => pathname === "cold.jpg")).toHaveLength(1)
+    expect(transformer.operations).toEqual([{ format: "webp", height: 240, quality: 75, width: 384 }])
+
+    get.mockClear()
+    getArrayBuffer.mockClear()
+    transformer.operations.length = 0
+    const warm = await storage.serve(request(), "cold.jpg", { variant: { width: 380 } })
+    await warm.body?.cancel()
+    expect(warm.status).toBe(200)
+    expect(getArrayBuffer).not.toHaveBeenCalled()
+    expect(transformer.operations).toEqual([])
+
+    const record = ok(await storage.media.get("cold.jpg"))!
+    expect(record).toMatchObject({
+      color: expect.stringMatching(/^#[0-9a-f]{6}$/),
+      hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+      height: 800,
+      pathname: "cold.jpg",
+      width: 1280,
+    })
+    expect(transformer.operations).toEqual([{ format: "png", height: 1, width: 1 }])
+
+    getArrayBuffer.mockClear()
+    transformer.operations.length = 0
+    expect(ok(await storage.media.get("cold.jpg"))).toEqual(record)
+    expect(getArrayBuffer).not.toHaveBeenCalled()
+    expect(transformer.operations).toEqual([])
+  })
+
+  it("deduplicates concurrent cold variants of a plain put() into one transform", async () => {
+    ok(await storage.put("concurrent.jpg", await photo(1280, 800)))
+    transformer.operations.length = 0
+    const get = vi.spyOn(driver, "get")
+
+    const [first, second] = await Promise.all([
+      storage.serve(request(), "concurrent.jpg", { variant: { width: 380 } }),
+      storage.serve(request(), "concurrent.jpg", { variant: { width: 380 } }),
+    ])
+    const [firstBytes, secondBytes] = await Promise.all([first.arrayBuffer(), second.arrayBuffer()])
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(Buffer.from(firstBytes)).toEqual(Buffer.from(secondBytes))
+    expect(get.mock.calls.filter(([pathname]) => pathname === "concurrent.jpg")).toHaveLength(0)
+    expect(transformer.operations).toEqual([{ format: "webp", height: 240, quality: 75, width: 384 }])
+  })
+
+  it("replans a cold variant when the source changes after the initial metadata read", async () => {
+    ok(await storage.put("raced.jpg", await photo(2000, 1000, { b: 20, g: 20, r: 200 })))
+    const replacement = await photo(1000, 2000, { b: 200, g: 20, r: 20 })
+    const { getArrayBuffer } = driver
+    let replaced = false
+    vi.spyOn(driver, "getArrayBuffer").mockImplementation(async (pathname, options) => {
+      if (pathname === "raced.jpg" && !replaced) {
+        replaced = true
+        await driver.put("raced.jpg", replacement, { contentType: "image/jpeg" })
+      }
+      return getArrayBuffer.call(driver, pathname, options)
+    })
+
+    const response = await storage.serve(request(), "raced.jpg", { variant: { width: 640 } })
+    const image = sharp(new Uint8Array(await response.arrayBuffer()))
+    expect(response.status).toBe(200)
+    expect(await image.metadata()).toMatchObject({ height: 1280, width: 640 })
+    const { channels } = await image.stats()
+    expect(channels[2]!.mean).toBeGreaterThan(channels[0]!.mean)
+    const again = await storage.serve(request(), "raced.jpg", { variant: { width: 640 } })
+    await again.body?.cancel()
+    expect(again.headers.get("etag")).toBe(response.headers.get("etag"))
+  })
+
   it("keeps the new upload metadata when the parallel record read sees the previous image", async () => {
     const previous = await driver.get("_vitehub/media/records/photo.jpg.json")
     ok(await storage.media.put("photo.jpg", await photo(1000, 2000), { alt: "Portrait" }))
