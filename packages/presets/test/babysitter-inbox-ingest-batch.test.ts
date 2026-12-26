@@ -295,7 +295,7 @@ it('rolls back a cancelled bootstrap group without retrying it', async () => {
 it('reads each shared head in bounded groups and preserves delivery order across missing and malformed rows', async () => {
   const probe = tracked()
   const invalid: number[] = []
-  const inbox = openInbox({ storage: probe.storage, repositories: [repository], invalidRow: row => invalid.push(row.number) })
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository], activityAuthors: ['bot[bot]'], invalidRow: row => invalid.push(row.number) })
   const numbers = Array.from({ length: 66 }, (_, i) => 66 - i)
   await inbox.seedMany(repository, numbers.slice(1).map(number => pr(number, { head: { sha: 'shared' } })))
   await probe.base.execute(`UPDATE ${probe.base.tablePrefix}pull_requests SET value='{' WHERE number=42`)
@@ -305,7 +305,9 @@ it('reads each shared head in bounded groups and preserves delivery order across
   }))))
   for (const result of results) expect(result.updated).toEqual(numbers.filter(n => n !== 42))
   expect(invalid).toEqual([42])
-  expect(probe.statements.filter(entry => entry.sql.includes('value, summary FROM') || entry.sql.startsWith('SELECT number, value, summary')).map(entry => entry.args.length - 2)).toEqual([32, 32, 2])
+  const reads = probe.statements.filter(entry => /^SELECT .* FROM \w*pull_requests /.test(entry.sql))
+  expect(reads).toHaveLength(5)
+  expect(reads.slice(2).map(entry => entry.args.length - 2)).toEqual([32, 32, 2])
   expect(Object.keys((await inbox.get(repository, 66))!.checks)).toHaveLength(2)
 })
 

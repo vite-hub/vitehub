@@ -379,7 +379,7 @@ export class PullRequestInbox {
     return row && this.decodeSnapshot(row)
   }
   private async readSnapshotRow(tx: PullRequestInboxExecutor, repository: string, number: number) {
-    const [row] = await tx.execute(`SELECT value, summary FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
+    const [row] = await tx.execute(`SELECT value, summary, status, generation FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
     return row
   }
   private decodeSnapshot(row: PullRequestInboxRow): Snapshot {
@@ -1152,7 +1152,7 @@ export class PullRequestInbox {
         cleanReviewComments: snapshot => this.cleanReviewComments(snapshot),
         readSnapshotRow: (executor, repository, number) => this.readSnapshotRow(executor, repository, number),
         decodeSnapshot: row => this.decodeSnapshot(row),
-        put: (executor, snapshot) => this.put(executor, snapshot),
+        put: (executor, snapshot, prior) => this.put(executor, snapshot, prior),
         empty: (repository, number) => this.empty(repository, number),
         filterContext: pullRequestFilterContext,
         updatePr: (snapshot, pr, ownChanges) => this.updatePr(snapshot, pr, ownChanges),

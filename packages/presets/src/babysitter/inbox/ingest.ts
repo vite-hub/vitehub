@@ -53,7 +53,7 @@ export interface IngestBatchContext {
   cleanReviewComments(snapshot: Snapshot): void
   readSnapshotRow(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<PullRequestInboxRow | undefined>
   decodeSnapshot(row: PullRequestInboxRow): Snapshot
-  put(tx: PullRequestInboxExecutor, snapshot: Snapshot): Promise<void>
+  put(tx: PullRequestInboxExecutor, snapshot: Snapshot, prior: PullRequestInboxRow | null): Promise<void>
   empty(repository: string, number: number): Snapshot
   filterContext(repository: string, pr: GitHubPullRequestRecord | null): ReturnType<typeof import('./store.ts').pullRequestFilterContext>
   updatePr(snapshot: Snapshot, pr: GitHubPullRequestRecord, ownChanges?: GitHubDelivery['changes']): boolean
@@ -89,6 +89,7 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
   }
   const snapshotKey = (repository: string, number: number) => `${repository}\0${number}`
   const snapshots = new Map<string, Snapshot | undefined>()
+  const prior = new Map<string, PullRequestInboxRow | null>()
   const invalidKeys = new Set<string>()
   const dirtyKeys = new Set<string>()
   const modifiedKeys = new Set<string>()
@@ -222,6 +223,7 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
       if (invalidKeys.has(key)) continue
       if (!snapshots.has(key)) {
         const row = rows ? rows.get(number) : await context.readSnapshotRow(tx, repository, number)
+        if (context.activityAuthors.size) prior.set(key, row ? { status: row.status, generation: row.generation } : null)
         try { snapshots.set(key, row && context.decodeSnapshot(row)) }
         catch (error) {
           invalidKeys.add(key)
@@ -354,7 +356,8 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
       snapshots.set(key, s)
       modifiedKeys.add(key)
       if (s.status === 'terminal' || wasTerminal) {
-        await context.put(tx, s)
+        await context.put(tx, s, prior.get(key) ?? null)
+        if (context.activityAuthors.size) prior.set(key, { status: s.status, generation: s.generation })
         dirtyKeys.delete(key)
       } else {
         dirtyKeys.add(key)
@@ -366,7 +369,7 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
   }
   const persistStarted = performance.now()
   for (const marks of pendingMarks) marks.persist = persistStarted
-  for (const key of dirtyKeys) await context.put(tx, snapshots.get(key)!)
+  for (const key of dirtyKeys) await context.put(tx, snapshots.get(key)!, prior.get(key) ?? null)
   if (pendingDeliveries.length) {
     const placeholders = pendingDeliveries.map(() => '(?,?,?,?,?,?)').join(',')
     await tx.execute(`INSERT INTO ${t.deliveries} (scope, id, event, received, payload, result) VALUES ${placeholders}`, pendingDeliveries.flat())
