@@ -28,6 +28,7 @@ export function CommentCard({ kind, anchor, inset, label, onClose, children, ref
   }, [anchor]);
   const card = anchor ? placement : undefined;
   const thread = kind === "thread";
+  const style: CSSProperties | undefined = commentCardStyle(card);
   return (
     <section
       aria-label={label ?? (thread ? "Comment thread" : "New comment")}
@@ -38,7 +39,7 @@ export function CommentCard({ kind, anchor, inset, label, onClose, children, ref
       data-docked={!anchor || anchor.rail ? "" : undefined}
       ref={root}
       role={thread ? "dialog" : undefined}
-      style={commentCardStyle(card) as CSSProperties | undefined}
+      style={style}
       onKeyDown={(event) => {
         if (closesCommentCard(event.nativeEvent)) onClose?.();
       }}
