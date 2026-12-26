@@ -274,18 +274,35 @@ describe("seal and unseal", () => {
   })
 
   it("caches derived AES-GCM keys across repeated seal and unseal calls", async () => {
-    const { createSealing } = await import("../src/seal-value.ts")
-    const derive = vi.fn(async () => "a".repeat(64))
-    const custom = createSealing(derive)
-    const first = await custom.seal("app:cache", { ok: true })
-    expect(await custom.unseal("app:cache", first)).toEqual([undefined, { ok: true }])
-    const second = await custom.seal("app:cache", { ok: false })
-    expect(await custom.unseal("app:cache", second)).toEqual([undefined, { ok: false }])
-    expect(derive).toHaveBeenCalledTimes(1)
+    const deriveBits = vi.spyOn(crypto.subtle, "deriveBits")
+    const importKey = vi.spyOn(crypto.subtle, "importKey")
+    const purpose = `app:cache:${crypto.randomUUID()}`
+    const first = await seal(purpose, { ok: true })
+    expect(await unseal(purpose, first)).toEqual([undefined, { ok: true }])
+    const second = await seal(purpose, { ok: false })
+    expect(await unseal(purpose, second)).toEqual([undefined, { ok: false }])
+    expect(deriveBits).toHaveBeenCalledTimes(1)
+    expect(importKey).toHaveBeenCalledTimes(2)
 
     vi.stubEnv("VITEHUB_SECRET", otherRoot)
-    const third = await custom.seal("app:cache", { rotated: true })
-    expect(await custom.unseal("app:cache", third)).toEqual([undefined, { rotated: true }])
-    expect(derive).toHaveBeenCalledTimes(2)
+    const third = await seal(purpose, { rotated: true })
+    expect(await unseal(purpose, third)).toEqual([undefined, { rotated: true }])
+    expect(deriveBits).toHaveBeenCalledTimes(2)
+    expect(importKey).toHaveBeenCalledTimes(4)
+    deriveBits.mockRestore()
+    importKey.mockRestore()
+  })
+
+  it("does not mix custom createSealing() tenant keys when VITEHUB_SECRET is shared", async () => {
+    const { createSealing } = await import("../src/seal-value.ts")
+    const custom = createSealing(async (_purpose, event) => {
+      const tenant = event?.["~standard"].runtime?.cloudflare?.env?.TENANT
+      return tenant === "b" ? "b".repeat(64) : "a".repeat(64)
+    })
+    const tenantA = cloudflareRequest({ TENANT: "a", VITEHUB_SECRET: root })
+    const tenantB = cloudflareRequest({ TENANT: "b", VITEHUB_SECRET: root })
+    const sealedA = await custom.seal("app:tenant", { secret: "only-a" }, { event: tenantA })
+    expect(await custom.unseal("app:tenant", sealedA, { event: tenantA })).toEqual([undefined, { secret: "only-a" }])
+    expect((await custom.unseal("app:tenant", sealedA, { event: tenantB }))[0]?.code).toBe("ENV_SEAL_INVALID")
   })
 })

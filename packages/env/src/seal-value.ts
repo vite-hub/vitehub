@@ -239,24 +239,16 @@ export function createSealing(derive: SealSecretDerivation): Sealing {
     event: ViteHubContext | undefined,
     root: string | undefined,
   ): Promise<SealKey> {
-    const effectiveRoot = root ?? readRuntimeEnvValue("VITEHUB_SECRET", event)
-    const cacheKey = typeof effectiveRoot === "string" && effectiveRoot.length >= viteHubSecretMinimumLength
-      ? `${root !== undefined ? "r" : "e"}:${effectiveRoot.length}:${effectiveRoot}\0${purpose}`
-      : undefined
-    if (cacheKey !== undefined) {
-      const cached = keyCache.get(cacheKey)
-      if (cached) return cached
-    }
     const hex = await derive(`vitehub:seal:${purpose}`, event, root)
+    const cached = keyCache.get(hex)
+    if (cached) return cached
     const raw = decodeHex(hex)
     const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"])
-    if (cacheKey !== undefined) {
-      if (keyCache.size >= maxCachedKeys) {
-        const oldest = keyCache.keys().next().value
-        if (oldest !== undefined) keyCache.delete(oldest)
-      }
-      keyCache.set(cacheKey, key)
+    if (keyCache.size >= maxCachedKeys) {
+      const oldest = keyCache.keys().next().value
+      if (oldest !== undefined) keyCache.delete(oldest)
     }
+    keyCache.set(hex, key)
     return key
   }
 

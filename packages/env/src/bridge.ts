@@ -319,7 +319,7 @@ export function createEnvBridge(options: EnvBridgeOptions): EnvBridge {
       throw envBridgeError("denied");
     }
     const batchedRead = lookupBatchedAuditRead(options.secrets.read, options.access.append);
-    let resolveSecret: () => Promise<{ value: string; revision?: string } | undefined>;
+    let resolveSecret: (() => Promise<{ value: string; revision?: string } | undefined>) | undefined;
     if (batchedRead) {
       const started = event("started");
       try {
@@ -327,8 +327,9 @@ export function createEnvBridge(options: EnvBridgeOptions): EnvBridge {
       } catch {
         throw envBridgeError("audit_failed");
       }
-      await emitEvent(started);
-    } else {
+      if (resolveSecret) await emitEvent(started);
+    }
+    if (!resolveSecret) {
       await persist(event("started"));
       resolveSecret = () => options.secrets.read(key);
     }

@@ -16,7 +16,7 @@ import type {
 export type BatchedAuditRead = (
   event: EnvActivity,
   key: string,
-) => Promise<() => Promise<{ value: string; revision?: string } | undefined>>;
+) => Promise<(() => Promise<{ value: string; revision?: string } | undefined>) | undefined>;
 
 export type InspectWithPermissions = (
   context: EnvAccessContext,

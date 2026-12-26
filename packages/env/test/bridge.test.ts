@@ -409,4 +409,43 @@ describe("Env access grants", () => {
     expect(await bridge.permissions(agent, "github")).toEqual(["inspect", "use"]);
     expect(grants).toHaveBeenCalledTimes(1);
   });
+
+  it("defers database binding inspection until the first request runs", async () => {
+    const { db } = setup();
+    let activeDb: typeof db | undefined;
+    const lazyDb = new Proxy(
+      {},
+      {
+        get(_target, property) {
+          if (!activeDb) throw new Error("No active Worker request binding.");
+          const value: unknown = Reflect.get(activeDb, property);
+          return typeof value === "function" ? value.bind(activeDb) : value;
+        },
+      },
+    ) as unknown as typeof db;
+    const { createDatabaseEnvStore } = await import("../src/database.ts");
+    const store = createDatabaseEnvStore({ db: lazyDb, encryptionKeys: [new Uint8Array(32).fill(7)] });
+    const bridge = createEnvBridge({ ...store, runtimeActor: agent.actor });
+
+    activeDb = db;
+    await bridge.replace(admin, { key: "gmail", value: "deferred-token", expectedRevision: null });
+    expect(await bridge.use(admin, "gmail", "gmail.fetch", (secret) => secret.unseal())).toBe("deferred-token");
+
+    let activeSequential: { all: typeof db.all; run: typeof db.run } | undefined;
+    const lazySequential = new Proxy(
+      {},
+      {
+        get(_target, property) {
+          if (!activeSequential) throw new Error("No active Worker request binding.");
+          const value: unknown = Reflect.get(activeSequential, property);
+          return typeof value === "function" ? value.bind(activeSequential) : value;
+        },
+      },
+    ) as unknown as typeof db;
+    const sequentialStore = createDatabaseEnvStore({ db: lazySequential, encryptionKeys: [new Uint8Array(32).fill(7)] });
+    const sequentialBridge = createEnvBridge({ ...sequentialStore, runtimeActor: agent.actor });
+
+    activeSequential = { all: db.all.bind(db), run: db.run.bind(db) };
+    expect(await sequentialBridge.use(admin, "gmail", "gmail.fetch", (secret) => secret.unseal())).toBe("deferred-token");
+  });
 });

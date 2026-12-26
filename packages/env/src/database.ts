@@ -508,23 +508,22 @@ export function createDatabaseEnvStore(options: {
       );
     },
   };
-  if (!db.postgres && typeof Reflect.get(options.db, "batch") === "function") {
-    registerBatchedAuditRead(secrets.read, access.append, async (event, key) => {
-      await initialize();
-      const [, rows] = await db.batch([
-        {
-          kind: "run",
-          query: sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES (${namespace}, ${event.key}, ${event.id}, ${JSON.stringify(event)})`,
-        },
-        {
-          kind: "all",
-          query: sql`SELECT payload, revision FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key}`,
-        },
-      ]);
-      const stored = rows?.[0];
-      return () => readSecretFromRow(key, stored);
-    });
-  }
+  registerBatchedAuditRead(secrets.read, access.append, async (event, key) => {
+    if (db.postgres || typeof Reflect.get(options.db, "batch") !== "function") return undefined;
+    await initialize();
+    const [, rows] = await db.batch([
+      {
+        kind: "run",
+        query: sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES (${namespace}, ${event.key}, ${event.id}, ${JSON.stringify(event)})`,
+      },
+      {
+        kind: "all",
+        query: sql`SELECT payload, revision FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key}`,
+      },
+    ]);
+    const stored = rows?.[0];
+    return () => readSecretFromRow(key, stored);
+  });
   return {
     async rotate() {
       await initialize();

@@ -52,6 +52,8 @@ export function runWithCloudflareEnv<T>(env: RuntimeEnv, callback: () => T): T {
 }
 
 let warnedGeneratedSecret = false
+const maxCachedDerivedSecrets = 256
+const derivedSecretCache = new Map<string, string>()
 
 /** Options of `deriveSecret()`. */
 export interface DeriveSecretOptions {
@@ -87,7 +89,17 @@ export async function deriveSecret(purpose: string, options: DeriveSecretOptions
     warnedGeneratedSecret = true
     console.warn("[vitehub] A generated development VITEHUB_SECRET is in use. Set VITEHUB_SECRET for deployments: builds never generate one.")
   }
-  return await deriveViteHubSecret(root, purpose)
+  if (!purpose) return await deriveViteHubSecret(root, purpose)
+  const cacheKey = `${root.length}:${root}\0${purpose}`
+  const cached = derivedSecretCache.get(cacheKey)
+  if (cached !== undefined) return cached
+  const derived = await deriveViteHubSecret(root, purpose)
+  if (derivedSecretCache.size >= maxCachedDerivedSecrets) {
+    const oldest = derivedSecretCache.keys().next().value
+    if (oldest !== undefined) derivedSecretCache.delete(oldest)
+  }
+  derivedSecretCache.set(cacheKey, derived)
+  return derived
 }
 
 function hasRuntimeName(env: RuntimeEnv, name: string): boolean {
