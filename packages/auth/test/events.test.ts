@@ -255,6 +255,8 @@ describe("auth event SQLite store", () => {
     expect(countDeleteSql).toBeDefined()
     expect((sqlite.prepare("SELECT COUNT(*) AS count FROM vitehub_auth_events").get() as { count: number }).count).toBe(154)
     expect((sqlite.prepare("SELECT id FROM vitehub_auth_events ORDER BY time ASC, id ASC LIMIT 1").get() as { id: string }).id).toBe("cap-0500")
+    expect((await store.list({ limit: 200 })).events).toHaveLength(50)
+    expect((await store.aggregate({ from: "2026-10-22T00:00:00.000Z", to: "2026-10-23T00:00:00.000Z" })).totals.signIns).toBe(50)
 
     const countPlan = sqlite.prepare(`EXPLAIN QUERY PLAN ${countDeleteSql}`).all(50, 500) as Array<{ detail: string }>
     const countDetails = countPlan.map(row => row.detail).join("\n")
@@ -265,7 +267,36 @@ describe("auth event SQLite store", () => {
     await store.append(event("cap-new-2", "2026-10-22T10:02:01.000Z"))
     expect((sqlite.prepare("SELECT COUNT(*) AS count FROM vitehub_auth_events").get() as { count: number }).count).toBe(50)
   })
-  it("emits bounded ctid deletes on Postgres without OR predicates", async () => {
+  it("enforces the global maxRecords cap on list() and aggregate() even when sampled physical cleanup is skipped", async () => {
+    vi.useFakeTimers()
+    const baseMs = Date.parse("2026-10-21T10:00:00.000Z")
+    vi.setSystemTime(baseMs + 102 * 1000)
+    vi.spyOn(Math, "random").mockReturnValue(0.99)
+    const { db, queries } = database()
+    const store = createDatabaseAuthEventStore({ db, retention: { maxAgeMs: 86400_000, maxRecords: 101 } })
+
+    for (let i = 0; i < 102; i++) {
+      const userId = i === 0 ? "oldest-user" : "other-user"
+      await store.append(event(`e-${String(i).padStart(3, "0")}`, new Date(baseMs + i * 1000).toISOString(), userId))
+    }
+
+    queries.length = 0
+    const all = await store.list({ limit: 200 })
+    expect(all.events).toHaveLength(101)
+    expect(all.events.map(item => item.id)).not.toContain("e-000")
+    expect(queries).toHaveLength(1)
+
+    queries.length = 0
+    const byOldestUser = await store.list({ userId: "oldest-user" })
+    expect(byOldestUser.events).toEqual([])
+    expect(queries).toHaveLength(1)
+
+    queries.length = 0
+    const metrics = await store.aggregate({ from: "2026-10-21T00:00:00.000Z", to: "2026-10-22T00:00:00.000Z" })
+    expect(metrics.totals).toEqual({ signUps: 0, signIns: 101, activeUsers: 1, methods: { "email-password": 101 } })
+    expect(queries).toHaveLength(1)
+  })
+  it("emits portable bounded deletes on Postgres without OR predicates", async () => {
     const dialect = new PgDialect()
     const executed: string[] = []
     const pgDb: EnvPostgresDatabase = {
@@ -278,9 +309,9 @@ describe("auth event SQLite store", () => {
     await store.append(event("pg-1", new Date().toISOString()))
     const deletes = executed.filter(query => /^\s*DELETE\b/i.test(query))
     expect(deletes).toHaveLength(2)
-    expect(deletes[0]).toContain("ctid = ANY(ARRAY(SELECT ctid FROM vitehub_auth_events WHERE time <")
+    expect(deletes[0]).toContain("WHERE id IN (SELECT id FROM vitehub_auth_events WHERE time <")
     expect(deletes[0]).not.toContain(" OR ")
-    expect(deletes[1]).toContain("ctid = ANY(ARRAY(SELECT ctid FROM vitehub_auth_events WHERE (time, id) <=")
+    expect(deletes[1]).toContain("WHERE id IN (SELECT id FROM vitehub_auth_events WHERE (time, id) <=")
     expect(deletes[1]).not.toContain(" OR ")
   })
 })
