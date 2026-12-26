@@ -254,7 +254,7 @@ describe("app MCP prompts, resources, and server info", () => {
     list: () => Object.keys(files).map(file => ({ uri: `skill://${file}` })),
     handler: (_uri, { variables }) => files[`${variables.name}/${variables.path}`],
   } satisfies McpResourceDefinition
-  const logo = { uri: "assets://logo", mimeType: "image/png", handler: () => new Uint8Array([137, 80, 78, 71]) } satisfies McpResourceDefinition
+  const logo = { uri: "assets://logo", mimeType: "image/png", handler: () => new Uint8Array([0, 137, 80, 78, 71, 0]).subarray(1, 5) } satisfies McpResourceDefinition
   const options = { prompts: { review }, resources: { changelog, logo, skill_file: skillFile } }
 
   it("advertises prompts and resources only when the app has them", async () => {
