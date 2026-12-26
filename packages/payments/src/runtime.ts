@@ -233,7 +233,7 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
   function mismatch(event: PaidEvent, row: PaymentRecord): string | undefined {
     const currency = event.currency?.toLowerCase()
     if (currency !== row.currency) return `in ${currency ?? "an unknown currency"}, not ${row.currency}`
-    const price = event.subtotal ?? event.amount
+    const price = event.amount === null ? null : event.subtotal ?? event.amount
     if (price !== row.amount && !provider.allowAmountDifference) return `of ${price ?? "an unknown amount"}, not ${row.amount}`
     return undefined
   }
@@ -262,7 +262,7 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
       const recorded = await store.refund({ session: event.session, refundedAmount: event.refundedAmount ?? 0, full: event.fullyRefunded }, now())
       if (!recorded && event.fullyRefunded) return json(200, { received: true, ignored: "refunded session" })
     }
-    const paid = { paidAmount: event.amount ?? row.amount, email: event.email, paymentIntent: event.paymentIntent }
+    const paid = { paidAmount: event.amount ?? row.amount, refundedAmount: event.refundedAmount ?? 0, email: event.email, paymentIntent: event.paymentIntent }
     const claimed = await store.claim(event.session, paid, token, now(), claimMs)
     if (!claimed) {
       const current = await store.bySession(event.session)

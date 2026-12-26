@@ -168,6 +168,7 @@ export interface CheckoutPayer {
 }
 
 export interface PaidFields {
+  refundedAmount?: number
   paidAmount: number
   email?: string | null
   paymentIntent?: string | null
@@ -258,10 +259,12 @@ export function createPaymentsStore(database: PaymentsDatabase | (() => Payments
 
   const paidFacts = (session: string, paid: PaidFields, now: number) => {
     const t = table()
+    const refunded = paid.refundedAmount ?? 0
     return {
       paidAmount: sql`coalesce(${t.paidAmount}, ${paid.paidAmount})`,
       ...paid.email ? { email: sql`case when ${t.forgottenAt} is null then coalesce(${t.email}, ${paid.email}) end` } : {},
-      ...paid.paymentIntent ? { paymentIntent: paid.paymentIntent, refundedAmount: sql`case when ${t.paymentIntent} <> ${paid.paymentIntent} then 0 else ${t.refundedAmount} end` } : {},
+      ...paid.paymentIntent ? { paymentIntent: paid.paymentIntent } : {},
+      refundedAmount: sql`case when ${t.paymentIntent} <> ${paid.paymentIntent ?? null} or ${t.refundedAmount} < ${refunded} then ${refunded} else ${t.refundedAmount} end`,
       paidAt: sql`coalesce(${t.paidAt}, ${now})`,
       session,
       sessionUrl: null,

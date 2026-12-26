@@ -369,7 +369,7 @@ describe.each(Object.entries(dialects))("a provider of the app on %s", (_, open)
   })
 
   it("holds a payment without a currency or an amount", async () => {
-    for (const facts of [{ amount: 1990, currency: null }, { amount: null, currency: "eur" }]) {
+    for (const facts of [{ amount: 1990, currency: null }, { amount: null, currency: "eur" }, { amount: null, currency: "eur", subtotal: 1990 }]) {
       const vendor = qrVendor()
       const onPaid = vi.fn()
       const { runtime } = makeRuntime(await open(), onPaid, { provider: vendor.provider })
@@ -378,6 +378,19 @@ describe.each(Object.entries(dialects))("a provider of the app on %s", (_, open)
       expect(onPaid).not.toHaveBeenCalled()
       expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "open", lastError: expect.stringContaining("unknown") })
     }
+  })
+
+  it("keeps a partial refund when a replaced session pays the order", async () => {
+    const vendor = qrVendor()
+    const onPaid = vi.fn()
+    const { runtime } = makeRuntime(await open(), onPaid, { provider: vendor.provider })
+    const [, first] = await runtime.checkout(order())
+    await runtime.fetch(await vendor.failed(first!.session))
+    const [, next] = await runtime.checkout(order())
+    expect(next!.session).not.toBe(first!.session)
+    await runtime.fetch(await vendor.send({ kind: "paid", session: first!.session, amount: 1990, currency: "eur", email: null, paymentIntent: "first", refundedAmount: 500, fullyRefunded: false }))
+    expect(onPaid).toHaveBeenCalledWith(expect.objectContaining({ session: first!.session, refundedAmount: 500 }))
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", refundedAmount: 500 })
   })
 
   it("does not deliver a payment whose full refund came first", async () => {
