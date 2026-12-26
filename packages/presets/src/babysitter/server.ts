@@ -1870,18 +1870,18 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       return repositorySource.known();
     });
     const eventScopedBootstrap = Boolean(filter.actor || filter.action);
-    for (const repository of repositories) {
-      if (eventScopedBootstrap) continue;
+    const bootstrapPrefix = "bootstrap-rest-v1:";
+    const bootstrapRepositories = new Set(eventScopedBootstrap ? [] : repositories);
+    step("bootstrap");
+    const bootstrap = new Map(bootstrapRepositories.size ? await pullRequestInbox.metaEntries(bootstrapPrefix) : []);
+    for (const repository of bootstrapRepositories) {
       step("bootstrap", repository);
-      const key = `bootstrap-rest-v1:${repository}`;
-      // SAFETY: This versioned key is written below only with an ISO timestamp object; absent keys return undefined.
-      const previous = (await pullRequestInbox.meta(key)) as { at: string } | undefined;
-      signal.throwIfAborted();
-      if (previous && Date.now() - Date.parse(previous.at) < 30 * 60_000) continue;
+      const key = bootstrapPrefix + repository;
+      const previous = bootstrap.get(key);
+      if (isRuntimeRecord(previous) && hasRuntimeType(previous.at, "string") && Date.now() - Date.parse(previous.at) < 30 * 60_000) continue;
       const nextKey = `${key}:next`;
-      // SAFETY: This bootstrap retry key is written below only with a numeric epoch timestamp; absent keys return undefined.
-      if ((((await pullRequestInbox.meta(nextKey)) as number | undefined) ?? 0) > Date.now()) continue;
-      signal.throwIfAborted();
+      const next = bootstrap.get(nextKey);
+      if (typeof next === "number" && next > Date.now()) continue;
       await pullRequestInbox.setMeta(nextKey, Date.now() + 2 * 60_000, signal);
       try {
         const prs = await readPulls(repository, { state: "open", limit: 10_000 }, signal);
