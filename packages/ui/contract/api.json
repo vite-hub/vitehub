@@ -1371,7 +1371,6 @@
       ],
       "events": [],
       "slots": [
-        "*",
         "actions",
         "composer",
         "default",
