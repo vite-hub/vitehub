@@ -94,7 +94,7 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
         ? items.filter(object => canonical(object.pathname) !== excludedRecordPath)
         : items
       const found = await mapWithLimit(candidates, legacyScanConcurrency, async (object) => {
-        const record = sanitizeRecord(await readJson(object.pathname))
+        const record = sanitizeRecord(await readJson(object.pathname, { fresh: true }))
         if (!record) return undefined
         if (excludedPath && canonical(record.pathname) === excludedPath) return undefined
         return predicate(record) ? record.pathname : undefined

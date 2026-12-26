@@ -67,6 +67,11 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     ok(await storage.put("legacy.txt", "same"))
     const legacy = { ...ok(await storage.head("legacy.txt")), hash: await sha256Hex("same"), contentType: "text/plain", updatedAt: new Date().toISOString() }
     await driver.put(`${mediaRecordsPrefix}legacy.txt.json`, JSON.stringify(legacy), {})
+    const get = driver.get.bind(driver)
+    vi.spyOn(driver, "get").mockImplementation(async (pathname, options) => {
+      if (pathname === `${mediaRecordsPrefix}legacy.txt.json` && !options?.fresh) return null
+      return get(pathname, options)
+    })
     expect(ok(await storage.media.put("first.txt", "same", { dedupe: true })).pathname).toBe("legacy.txt")
     expect(await driver.head("first.txt")).toBeNull()
     ok(await storage.media.put("new.txt", "same"))
