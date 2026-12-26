@@ -823,16 +823,27 @@ function unmanagedVisibleLabels(labels: readonly GmailApiLabel[], declared: Reco
 
 async function planLabels(client: GmailClient, declared: Record<string, GmailLabelSettings>, hideUnmanaged: boolean) {
   const labels = await listLabels(client, true)
+  const labelsByName = new Map(labels.map(label => [label.name, label]))
+  const entries = Object.entries(declared)
+  const coloredEntries: { id: string, name: string }[] = []
+  for (const [name, settings] of entries) {
+    const label = labelsByName.get(name)
+    if (label && settings.color) coloredEntries.push({ id: label.id, name })
+  }
+  const fetchedColored = await mapInBatches(coloredEntries, async ({ id, name }) => [
+    name,
+    await gmailRequest(client, labelSchema, { method: "GET", path: `labels/${encodeURIComponent(id)}` }),
+  ] as const)
+  const detailedByName = new Map(fetchedColored)
   const create: string[] = []
   const update: { id: string, name: string }[] = []
   const current: Record<string, unknown> = Object.create(null)
-  for (const [name, settings] of Object.entries(declared)) {
-    let label = labels.find(candidate => candidate.name === name)
+  for (const [name, settings] of entries) {
+    const label = detailedByName.get(name) ?? labelsByName.get(name)
     if (!label) {
       create.push(name)
       continue
     }
-    if (settings.color) label = await gmailRequest(client, labelSchema, { method: "GET", path: `labels/${encodeURIComponent(label.id)}` })
     current[name] = {
       ...(label.color ? { color: label.color } : {}),
       id: label.id,
@@ -861,11 +872,14 @@ export interface GmailSyncProviderOptions {
  */
 export function createGmailChannelSyncProvider(options: GmailSyncProviderOptions): ChannelSyncProvider {
   const hideUnmanaged = options.hideUnmanagedLabels === true
+  const plannedLabels = new WeakMap<ChannelSyncPlan, { create: string[], hide: { id: string, name: string }[], update: { id: string, name: string }[] }>()
   return {
     resourceKey: options.resourceKey,
-    async apply(_plan, fetchImpl) {
+    async apply(plan, fetchImpl) {
       const client = options.client(fetchImpl)
-      const { create, hide, update } = await planLabels(client, options.labels, hideUnmanaged)
+      const cached = plannedLabels.get(plan)
+      if (cached) plannedLabels.delete(plan)
+      const { create, hide, update } = cached ?? await planLabels(client, options.labels, hideUnmanaged)
       const settings = new Map(Object.entries(options.labels))
       for (const name of create) await createLabel(client, name, settings.get(name))
       for (const { id, name } of update) {
@@ -890,7 +904,7 @@ export function createGmailChannelSyncProvider(options: GmailSyncProviderOptions
         ...hide.map(label => `Hide unmanaged label "${label.name}" from the label list`),
         ...(options.topic ? [`Start or renew the Gmail watch on ${options.topic}`] : []),
       ]
-      return {
+      const plan: ChannelSyncPlan = {
         action: changes.length ? "update" : "none",
         changes,
         current: { labels: current },
@@ -901,6 +915,8 @@ export function createGmailChannelSyncProvider(options: GmailSyncProviderOptions
         },
         ...(options.topic ? { unverifiable: ["watch"] } : {}),
       }
+      plannedLabels.set(plan, { create, hide, update })
+      return plan
     },
   }
 }

@@ -92,14 +92,11 @@ describe("labeller preset", () => {
   })
 
   it("keeps explicit false action flags disabled for matching rules", async () => {
-    const calls: string[] = []
+    const calls: unknown[] = []
     const message = {
       channel: "gmail",
-      label: async (name: string) => { calls.push(`label:${name}`) },
-      archive: async () => { calls.push("archive") },
-      markRead: async () => { calls.push("read") },
-      star: async () => { calls.push("star") },
-      trash: async () => { calls.push("trash") },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
+      trash: async () => { calls.push(["trash"]) },
     }
     const flags = { archive: false, read: false, star: false, trash: false }
     const agent = configured({
@@ -109,19 +106,19 @@ describe("labeller preset", () => {
     })
     const finish = agent.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
     await finish({ message, result: { label: "Receipts", rule: "receipt" } })
-    expect(calls).toEqual(["label:Receipts"])
+    expect(calls).toEqual([["modify", { addLabels: ["Receipts"], removeLabels: [] }]])
   })
 
   it("still labels when an extension adds its own finish hook", async () => {
-    const calls: string[] = []
-    const message = { channel: "gmail", label: async (name: string) => { calls.push(`label:${name}`) } }
+    const calls: unknown[] = []
+    const message = { channel: "gmail", modify: async (input: unknown) => { calls.push(["modify", input]) } }
     const extension = defineAgent({
       extends: configured({ rules: { receipt: { subject: "invoice", label: "Receipts" } } }),
       hooks: { "agent:finish": () => { calls.push("extension") } },
     })
     const finish = extension.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
     await finish({ message, result: { label: "Receipts", rule: "receipt" } })
-    expect(calls).toEqual(["label:Receipts", "extension"])
+    expect(calls).toEqual([["modify", { addLabels: ["Receipts"], removeLabels: [] }], "extension"])
   })
 
   it("rejects label colors outside Gmail's palette when the Agent is defined", () => {
@@ -132,14 +129,11 @@ describe("labeller preset", () => {
   })
 
   it("only writes for allowlisted labels with finite confidence", async () => {
-    const calls: string[] = []
+    const calls: unknown[] = []
     const message = {
       channel: "gmail",
-      label: async (name: string) => { calls.push(`label:${name}`) },
-      archive: async () => { calls.push("archive") },
-      markRead: async () => { calls.push("read") },
-      star: async () => { calls.push("star") },
-      trash: async () => { calls.push("trash") },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
+      trash: async () => { calls.push(["trash"]) },
     }
     const agent = configured({ actions: { Work: { archive: true, trash: true } }, trashEnabled: false })
     const finish = agent.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
@@ -148,41 +142,48 @@ describe("labeller preset", () => {
     }
     await finish({ message, result: { label: { choice: "Unknown", confidence: 1, probabilities: { Unknown: 1 } } } })
     await finish({ message, result: { label: { choice: "Work", confidence: 0.8, probabilities: { Work: 0.9 } } } })
-    expect(calls).toEqual(["label:Work", "archive"])
+    expect(calls).toEqual([["modify", { addLabels: ["Work"], removeLabels: ["INBOX"] }]])
   })
 
   it("gates Jev writes on answer confidence instead of label probability", async () => {
-    const calls: string[] = []
+    const calls: unknown[] = []
     const message = {
       channel: "gmail",
-      label: async (name: string) => { calls.push(`label:${name}`) },
-      archive: async () => { calls.push("archive") },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
     }
     const agent = configured({ actions: { Work: { archive: true } } })
     const finish = agent.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
     await finish({ message, result: { label: { choice: "Work", confidence: 0.4, probabilities: { Work: 0.99 } } } })
     expect(calls).toEqual([])
     await finish({ message, result: { label: { choice: "Work", confidence: 0.6, probabilities: { Work: 0.5 } } } })
-    expect(calls).toEqual(["label:Work", "archive"])
+    expect(calls).toEqual([["modify", { addLabels: ["Work"], removeLabels: ["INBOX"] }]])
   })
 
-  it("applies label actions to rule-selected labels", async () => {
-    const calls: string[] = []
-    const message = {
-      channel: "gmail",
-      label: async (name: string) => { calls.push(`label:${name}`) },
-      archive: async () => { calls.push("archive") },
-      markRead: async () => { calls.push("read") },
-      star: async () => { calls.push("star") },
-      trash: async () => { calls.push("trash") },
-    }
+  it("combines label, archive, read, and star into one modify call and skips no-op writes", async () => {
+    const calls: unknown[] = []
     const agent = configured({
-      actions: { Receipts: { archive: true, star: true } },
+      actions: { Receipts: { archive: true, read: true, star: true } },
       rules: { receipts: { subject: "invoice", label: "Receipts" } },
     })
     const finish = agent.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
-    await finish({ message, result: { label: "Receipts", rule: "receipts" } })
-    expect(calls).toEqual(["label:Receipts", "archive", "star"])
+    const inboxMessage = {
+      channel: "gmail",
+      data: { labelIds: ["INBOX", "UNREAD"] },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
+      trash: async () => { calls.push(["trash"]) },
+    }
+    await finish({ message: inboxMessage, result: { label: "Receipts", rule: "receipts" } })
+    expect(calls).toEqual([["modify", { addLabels: ["Receipts", "STARRED"], removeLabels: ["INBOX", "UNREAD"] }]])
+
+    calls.length = 0
+    const alreadyDone = {
+      channel: "gmail",
+      data: { labelIds: ["Receipts", "STARRED"] },
+      modify: async (input: unknown) => { calls.push(["modify", input]) },
+      trash: async () => { calls.push(["trash"]) },
+    }
+    await finish({ message: alreadyDone, result: { label: "Receipts", rule: "receipts" } })
+    expect(calls).toEqual([])
   })
 
   it("offers Jev only the labels with a description", () => {
@@ -207,9 +208,7 @@ describe("labeller preset", () => {
     const calls: unknown[] = []
     const message = {
       channel: "gmail",
-      label: async (name: string) => { calls.push(["label", name]) },
       modify: async (input: unknown) => { calls.push(["modify", input]) },
-      archive: async () => { calls.push(["archive"]) },
     }
     const relabel = configured({ relabel: true, actions: { Work: { archive: true } } })
     const finish = relabel.hooks?.["agent:finish"] as unknown as (event: { message: unknown, result: unknown }) => Promise<void>
@@ -217,7 +216,7 @@ describe("labeller preset", () => {
     await finish({ message, result: { label: { choice: "Work", confidence: 0.2 } } })
     await finish({ message, result: { label: "none" } })
     expect(calls).toEqual([
-      ["modify", { addLabels: ["Work"], removeLabels: ["Receipts"] }], ["archive"],
+      ["modify", { addLabels: ["Work"], removeLabels: ["Receipts", "INBOX"] }],
       ["modify", { addLabels: [], removeLabels: ["Receipts", "Work"] }],
       ["modify", { addLabels: [], removeLabels: ["Receipts", "Work"] }],
     ])
