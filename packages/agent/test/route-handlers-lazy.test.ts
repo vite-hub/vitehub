@@ -29,7 +29,26 @@ describe("Agent route handlers", () => {
     expect([...loaded]).toEqual([])
 
     await webhook.channels(new Request("https://app.example/_vitehub/channels"), { agentName: "support" })
-    expect(loaded.has("chat")).toBe(true)
     expect(routeLoads).toHaveBeenCalledOnce()
+    expect(loaded.has("chat")).toBe(false)
+
+    const chatAgent = defineAgent({
+      channels: {
+        slack: {
+          adapter: () => ({
+            initialize: () => {},
+            name: "slack",
+            handleWebhook: async () => new Response("ok", { status: 200 }),
+          }) as never,
+          kind: "chat",
+          webhooks: [{ id: "slack", path: "/webhooks/slack", provider: "slack", secret: false }],
+        },
+      },
+      driver: { run: () => "ok" },
+    })
+    const chatWebhook = handlers.createChannelWebhookRouteHandler(chatAgent as never)
+    const response = await chatWebhook(new Request("https://app.example/webhooks/slack", { method: "POST" }), "slack", { agentName: "support" })
+    expect(response.status).toBe(200)
+    expect(loaded.has("chat")).toBe(true)
   })
 })
