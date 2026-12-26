@@ -13,7 +13,8 @@
  */
 import { sql } from "drizzle-orm"
 
-import { afterBatchCommit, afterCommit, openTransactionRoot, transactionDatabase } from "./after-commit.ts"
+import { afterBatchCommit, afterCommit, openTransactionRoot, schemaDatabaseKey, transactionDatabase } from "./after-commit.ts"
+import { chunkParameters } from "./chunk-parameters.ts"
 import { queryRows } from "./idempotency.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -129,6 +130,8 @@ export interface Outbox {
   claim: (options?: OutboxClaimOptions) => Promise<OutboxEntry[]>
   /** Records the send if the claim still matches. Returns `undefined` if the claim was superseded. */
   settle: (entry: OutboxEntry, options?: OutboxSettleOptions) => Promise<OutboxEntry["state"] | undefined>
+  /** Records a batch of sends in one database round trip when the driver supports `db.batch()`. */
+  settleMany?: (items: ReadonlyArray<{ entry: OutboxEntry, options?: OutboxSettleOptions }>) => Promise<Array<OutboxEntry["state"] | undefined>>
   /** Messages, newest first. A read of an unused outbox returns no messages and leaves the schema unchanged. */
   list: (filter?: OutboxListFilter) => Promise<OutboxEntry[]>
   /** Makes a `failed` message pending again with new attempts. Returns `false` when no failed message has the id. */
@@ -142,14 +145,20 @@ export interface Outbox {
 
 export const outboxTable = "vitehub_outbox"
 const table = sql.raw(outboxTable)
-const claimLeaseMs = 300_000
+export const claimLeaseMs = 300_000
 const retryBaseMs = 30_000
 const retryMaxMs = 3_600_000
 export const defaultOutboxMaxAttempts = 10
 
 const ready = new WeakSet<object>()
 
-function isPostgres(db: IdempotencyDatabase): boolean {
+function schemaDatabase(db: IdempotencyDatabase): object {
+  const instance = transactionDatabase(db)
+  const binding: unknown = Reflect.get(instance, schemaDatabaseKey)
+  return typeof binding === "object" && binding !== null ? binding : instance
+}
+
+function isPostgres(db: IdempotencyDatabase): db is { execute(query: SQL): PromiseLike<unknown> } {
   return typeof db.execute === "function"
 }
 
@@ -163,16 +172,22 @@ function createStatements(db: IdempotencyDatabase): SQL[] {
 }
 
 async function createTable(db: IdempotencyDatabase): Promise<void> {
-  if (ready.has(db)) return
-  for (const statement of createStatements(db)) {
-    if (db.execute) await db.execute(statement)
-    else {
-      const run: unknown = Reflect.get(db, "run")
-      if (typeof run === "function") await Reflect.apply(run, db, [statement])
-      else await db.all(statement)
+  const identity = schemaDatabase(db)
+  if (ready.has(identity)) return
+  const statements = createStatements(db)
+  if (!isPostgres(db)) {
+    const batch: unknown = Reflect.get(db, "batch")
+    const run: unknown = Reflect.get(db, "run")
+    if (typeof batch === "function" && typeof run === "function") {
+      await Reflect.apply(batch, db, [statements.map(statement => Reflect.apply(run, db, [statement]))])
+      ready.add(identity)
+      return
     }
   }
-  ready.add(db)
+  const run: unknown = Reflect.get(db, "run")
+  const execute = isPostgres(db) ? db.execute : typeof run === "function" ? run : db.all
+  for (const statement of statements) await Reflect.apply(execute, db, [statement])
+  ready.add(identity)
 }
 
 async function createTableInTransaction(tx: IdempotencyDatabase, root: object): Promise<void> {
@@ -236,6 +251,25 @@ function backoff(attempts: number): number {
   return Math.min(retryBaseMs * 2 ** Math.max(0, attempts - 1), retryMaxMs)
 }
 
+function buildSettleStatement(
+  entry: OutboxEntry,
+  { error, maxAttempts = defaultOutboxMaxAttempts, now = Date.now() }: OutboxSettleOptions = {},
+): { expectedState: OutboxEntry["state"], statement: SQL } | undefined {
+  if (entry.claimedUntil === undefined) return
+  const claim = sql`id = ${entry.id} AND claimed_until = ${entry.claimedUntil} AND attempts = ${entry.attempts} AND state = 'pending'`
+  if (error === undefined) {
+    return {
+      expectedState: "sent",
+      statement: sql`UPDATE ${table} SET state = 'sent', sent_at = ${now}, claimed_until = NULL, last_error = NULL WHERE ${claim} RETURNING id`,
+    }
+  }
+  const state = entry.attempts >= maxAttempts ? "failed" : "pending"
+  return {
+    expectedState: state,
+    statement: sql`UPDATE ${table} SET state = ${state}, last_error = ${error}, claimed_until = NULL, next_attempt_at = ${now + backoff(entry.attempts)} WHERE ${claim} RETURNING id`,
+  }
+}
+
 function asDatabase(tx: unknown): IdempotencyDatabase {
   if (tx === null || typeof tx !== "object") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
   const execute: unknown = Reflect.get(tx, "execute")
@@ -252,7 +286,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       return await queryRows(db, statement)
     }
     catch (error) {
-      if (ready.has(db)) throw error
+      if (ready.has(schemaDatabase(db))) throw error
       await createTable(db).catch(() => { throw error })
       return await queryRows(db, statement)
     }
@@ -309,21 +343,46 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
         : sql`SELECT id FROM ${table} WHERE ${free} AND id = ${id}`
       const rows = await query(sql`UPDATE ${table} SET claimed_until = ${now + claimLeaseMs}, attempts = attempts + 1
         WHERE id IN (${pick}) AND ${free} RETURNING *`)
-      return rows.map(toEntry).sort((first, second) => first.createdAt - second.createdAt)
+      return rows.map(toEntry).sort((first, second) => first.createdAt - second.createdAt || (first.id < second.id ? -1 : first.id > second.id ? 1 : 0))
     },
     async settle(entry, { error, maxAttempts = defaultOutboxMaxAttempts, now = Date.now() }: OutboxSettleOptions = {}) {
-      if (entry.claimedUntil === undefined) return
-      const claim = sql`id = ${entry.id} AND claimed_until = ${entry.claimedUntil} AND attempts = ${entry.attempts} AND state = 'pending'`
-      if (error === undefined) {
-        const rows = await query(sql`UPDATE ${table} SET state = 'sent', sent_at = ${now}, claimed_until = NULL, last_error = NULL WHERE ${claim} RETURNING id`)
-        return rows.length ? "sent" : undefined
+      const built = buildSettleStatement(entry, { error, maxAttempts, now })
+      if (!built) return
+      const rows = await query(built.statement)
+      return rows.length ? built.expectedState : undefined
+    },
+    async settleMany(items) {
+      if (!items.length) return []
+      const results: Array<OutboxEntry["state"] | undefined> = Array.from({ length: items.length }, () => undefined)
+      const built = items.flatMap((item, index) => {
+        const prepared = buildSettleStatement(item.entry, item.options)
+        return prepared ? [{ ...prepared, index }] : []
+      })
+      if (!built.length) return results
+      if (!isPostgres(db)) {
+        const batch: unknown = Reflect.get(db, "batch")
+        if (typeof batch === "function") {
+          for (let start = 0; start < built.length; start += 50) {
+            const slice = built.slice(start, start + 50)
+            const batchResults: unknown = await Reflect.apply(batch, db, [slice.map(item => db.all(item.statement))])
+            if (Array.isArray(batchResults)) {
+              for (let offset = 0; offset < slice.length; offset++) {
+                const rows: unknown = batchResults[offset]
+                if (Array.isArray(rows) && rows.length > 0) results[slice[offset]!.index] = slice[offset]!.expectedState
+              }
+            }
+          }
+          return results
+        }
       }
-      const state = entry.attempts >= maxAttempts ? "failed" : "pending"
-      const rows = await query(sql`UPDATE ${table} SET state = ${state}, last_error = ${error}, claimed_until = NULL, next_attempt_at = ${now + backoff(entry.attempts)} WHERE ${claim} RETURNING id`)
-      return rows.length ? state : undefined
+      await Promise.all(built.map(async (item) => {
+        const rows = await query(item.statement)
+        if (rows.length > 0) results[item.index] = item.expectedState
+      }))
+      return results
     },
     async list({ id, keyFamily, limit = 100, namespace, state, topic }: OutboxListFilter = {}) {
-      if (!ready.has(db)) {
+      if (!ready.has(schemaDatabase(db))) {
         const exists = isPostgres(db)
           ? sql`SELECT 1 WHERE to_regclass(${outboxTable}) IS NOT NULL`
           : sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${outboxTable}`
@@ -348,13 +407,32 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       if (state === "failed") return (await query(sql`DELETE FROM ${table} WHERE state = 'failed' AND created_at < ${before} AND ${inNamespace(namespace)} RETURNING id`)).length
       const holds = sql.raw(`options LIKE '%"${dedupeUntilKey}"%'`)
       const sentBefore = sql`state = 'sent' AND sent_at < ${before} AND ${inNamespace(namespace)}`
-      const plain = await query(sql`DELETE FROM ${table} WHERE ${sentBefore} AND (options IS NULL OR NOT ${holds}) RETURNING id`)
-      const held = await query(sql`SELECT id, options FROM ${table} WHERE ${sentBefore} AND ${holds}`)
+      const deletePlain = sql`DELETE FROM ${table} WHERE ${sentBefore} AND (options IS NULL OR NOT ${holds}) RETURNING id`
+      const selectHeld = sql`SELECT id, options FROM ${table} WHERE ${sentBefore} AND ${holds}`
+      let plain: Record<string, unknown>[]
+      let held: Record<string, unknown>[]
+      const batch: unknown = !isPostgres(db) && ready.has(schemaDatabase(db)) ? Reflect.get(db, "batch") : undefined
+      if (typeof batch === "function" && !isPostgres(db)) {
+        const batched: unknown = await Reflect.apply(batch, db, [[db.all(deletePlain), db.all(selectHeld)]])
+        // SAFETY: `db.batch([db.all(...), db.all(...)])` resolves to one row array per statement.
+        const [plainRows, heldRows] = batched as [Record<string, unknown>[], Record<string, unknown>[]]
+        plain = plainRows
+        held = heldRows
+      }
+      else {
+        plain = await query(deletePlain)
+        held = await query(selectHeld)
+      }
       const now = Date.now()
-      let pruned = plain.length
+      const expiredIds: string[] = []
       for (const row of held) {
         if ((dedupeDeadline(row.options) ?? -Infinity) > now) continue
-        pruned += (await query(sql`DELETE FROM ${table} WHERE id = ${row.id} AND state = 'sent' RETURNING id`)).length
+        expiredIds.push(String(row.id))
+      }
+      let pruned = plain.length
+      for (const chunk of chunkParameters(expiredIds)) {
+        const placeholders = sql.join(chunk.map(id => sql`${id}`), sql`, `)
+        pruned += (await query(sql`DELETE FROM ${table} WHERE id IN (${placeholders}) AND state = 'sent' RETURNING id`)).length
       }
       return pruned
     },

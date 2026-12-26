@@ -259,3 +259,24 @@ describe("withIdempotency()", () => {
     expect(() => withIdempotency("k", fn, { database: "analytics" })).toThrow(expect.objectContaining({ code: "DATABASE_NOT_FOUND" }))
   })
 })
+
+it("batches idempotency table and index creation into one round trip when db.batch() is available", async () => {
+  const client = createClient({ url: ":memory:" })
+  onTestFinished(() => client.close())
+  const batchCalls: number[] = []
+  const instrumented = new Proxy(client, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target)
+      if (prop === "batch" && typeof value === "function") {
+        return (statements: unknown[], ...rest: unknown[]) => {
+          batchCalls.push(statements.length)
+          return Reflect.apply(value, target, [statements, ...rest])
+        }
+      }
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+  const db = drizzleLibsql({ client: instrumented })
+  expect(await runIdempotent(db, "batched-ddl", () => "ok")).toEqual([undefined, "ok"])
+  expect(batchCalls).toEqual([2])
+})
