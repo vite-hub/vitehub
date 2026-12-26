@@ -327,11 +327,11 @@ describe("SMTP Email driver", () => {
     const driver = smtp({ host: "smtp.example.com" })
 
     await driver.send(message, context)
-    expect(socket.ref).toHaveBeenCalledTimes(1)
+    expect(socket.ref).not.toHaveBeenCalled()
     expect(socket.unref).toHaveBeenCalledTimes(1)
 
     await driver.send(message, context)
-    expect(socket.ref).toHaveBeenCalledTimes(2)
+    expect(socket.ref).toHaveBeenCalledOnce()
     expect(socket.unref).toHaveBeenCalledTimes(2)
     await driver.close?.()
   })
