@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/analytics",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "Record events from the server and the browser and query them back, in the Database or KV of the app, or in PostHog, Umami, Plausible, or Cloudflare.",
   "keywords": [
     "analytics",

@@ -231,6 +231,7 @@ export async function executeMatchingStaticSchedules(options: ExecuteMatchingSta
 async function matchStaticSchedules(
   options: ExecuteMatchingStaticSchedulesOptions,
   matchesTrigger?: (name: string, hostCron: string, trigger: string, hasOverride: boolean) => boolean,
+  triggerCrons?: Readonly<Record<string, string>>,
 ): Promise<unknown[]> {
   if (typeof options.cron !== "string" || !options.cron.trim()) {
     throw createScheduleError("SCHEDULE_INVALID_CRON", {
@@ -241,12 +242,23 @@ async function matchStaticSchedules(
   const scheduledAt = validateScheduledAt(options.scheduledAt)
   const runs: Array<{ logged: () => boolean, name: string, run: Promise<unknown> }> = []
   for (const [name, load] of Object.entries(options.registry)) {
-    const definition = unwrapScheduleDefinition(await load())
-    if (!definition) continue
     const override = options.cronOverrides && Object.hasOwn(options.cronOverrides, name) ? options.cronOverrides[name] : undefined
     const timeZoneCron = override === undefined && options.timeZoneCrons && Object.hasOwn(options.timeZoneCrons, name) ? options.timeZoneCrons[name] : undefined
-    const hostCron = normalizeCron(override ?? timeZoneCron ?? definition.cron)
-    if (!(matchesTrigger ? matchesTrigger(name, hostCron, cron, override !== undefined) : hostCron === cron)) continue
+    const knownHostCron = override ?? timeZoneCron
+    const registered = triggerCrons && Object.hasOwn(triggerCrons, name) ? triggerCrons[name] : undefined
+    if (registered !== undefined) {
+      if (normalizeCron(registered) !== cron) continue
+    }
+    else if (knownHostCron !== undefined) {
+      const normalized = normalizeCron(knownHostCron)
+      if (!(matchesTrigger ? matchesTrigger(name, normalized, cron, override !== undefined) : normalized === cron)) continue
+    }
+    const definition = unwrapScheduleDefinition(await load())
+    if (!definition) continue
+    const hostCron = normalizeCron(knownHostCron ?? definition.cron)
+    if (registered === undefined && knownHostCron === undefined) {
+      if (!(matchesTrigger ? matchesTrigger(name, hostCron, cron, false) : hostCron === cron)) continue
+    }
     if (timeZoneCron !== undefined && !isTimeZoneWakeDue(definition, name, scheduledAt)) continue
     let logged = false
     const run = (options.run ?? executeStaticSchedule)({ cron: matchesTrigger ? hostCron : options.cron, definition, name, onRunLogged: () => { logged = true }, scheduledAt, waitUntil: options.waitUntil })
@@ -279,11 +291,9 @@ export async function executeCloudflareStaticSchedules(
       scheduledAt: scheduled.scheduledAt,
       timeZoneCrons: options.timeZoneCrons,
       waitUntil,
-    }, (name, hostCron, trigger, hasOverride) => {
-      const registered = options.triggerCrons && Object.hasOwn(options.triggerCrons, name) ? options.triggerCrons[name] : undefined
-      if (registered !== undefined) return normalizeCron(registered) === trigger
+    }, (_name, hostCron, trigger, hasOverride) => {
       return hasOverride ? hostCron === trigger : isHostCronTrigger(hostCron, trigger)
-    })
+    }, options.triggerCrons)
   }, hostWaitUntil)
 }
 
