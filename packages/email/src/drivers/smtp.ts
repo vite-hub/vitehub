@@ -120,6 +120,25 @@ function readProperty(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null ? Reflect.get(value, key) : undefined
 }
 
+function preserveRateLimitOnPoolClose(transport: SmtpTransporter): SmtpTransporter {
+  const pool = transport.transporter
+  const fail = readProperty(pool, "_failDeliveryOnConnectionClose")
+  if (typeof fail === "function") {
+    Reflect.set(pool, "_failDeliveryOnConnectionClose", (resource: object) => {
+      const response = readProperty(readProperty(resource, "connection"), "lastServerResponse")
+      const entry = readProperty(resource, "queueEntry")
+      const callback = readProperty(entry, "callback")
+      if (typeof response === "string" && /^421[ -]/.test(response) && typeof callback === "function") {
+        Reflect.set(resource, "queueEntry", false)
+        Reflect.apply(callback, entry, [Object.assign(new Error(response), { responseCode: 421 })])
+        return
+      }
+      Reflect.apply(fail, pool, [resource])
+    })
+  }
+  return transport
+}
+
 function setPoolSocketsRef(transport: unknown, ref: boolean): void {
   const connections = readProperty(readProperty(transport, "transporter"), "_connections")
   if (!Array.isArray(connections)) return
@@ -196,11 +215,12 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
       host,
       maxConnections: DEFAULT_MAX_CONNECTIONS,
       maxMessages: DEFAULT_MAX_MESSAGES,
+      maxRequeues: 0,
       pool: true,
       port,
       secure,
       ...(user ? { auth: { pass, user }, requireTLS: !secure } : {}),
-    }))
+    })).then(preserveRateLimitOnPoolClose)
     return { inFlight: 0, ready, retired: false, waiting: new Set() }
   }
 
@@ -271,7 +291,7 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
           if (context.signal?.aborted) {
             return [emailProviderError("smtp", "CANCELLED", "SMTP send was cancelled.", { retryable: false }), undefined]
           }
-          const { accepted, rejected, messageId } = await entry.transport.sendMail(mail)
+          const { accepted, rejected, messageId } = await entry.transport.sendMail({ ...mail, signal: context.signal })
           if (rejected?.length) {
             return [emailProviderError("smtp", "PROVIDER", "The SMTP server accepted the message for only some recipients. Do not retry the entire message.", {
               cause: { accepted, rejected, messageId },
@@ -284,6 +304,9 @@ export default function smtpEmailDriver(options: SmtpEmailDriverOptions): EmailD
           if (!entry.transport) {
             retireEntry(entry)
             throw error
+          }
+          if (readProperty(error, "code") === "EABORT") {
+            return [emailProviderError("smtp", "CANCELLED", "SMTP send was cancelled.", { retryable: false }), undefined]
           }
           const failure = sendFailure(error)
           if (shouldResetTransport(failure)) retireEntry(entry)

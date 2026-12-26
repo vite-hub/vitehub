@@ -14,6 +14,7 @@ const { default: smtp } = await import("../src/drivers/smtp.ts")
 const poolDefaults = {
   maxConnections: 5,
   maxMessages: 100,
+  maxRequeues: 0,
   pool: true,
 }
 
@@ -111,6 +112,19 @@ describe("SMTP Email driver", () => {
     await expect(queued).resolves.toMatchObject([undefined, { id: "<sent@example.com>" }])
     expect(sendMail).toHaveBeenCalledTimes(6)
     expect(close).toHaveBeenCalledOnce()
+  })
+
+  it("forwards cancellation while Nodemailer queues a message", async () => {
+    const driver = smtp({ host: "smtp.example.com" })
+    const controller = new AbortController()
+    sendMail.mockImplementationOnce(({ signal }: { signal: AbortSignal }) => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(Object.assign(new Error("Aborted"), { code: "EABORT" })))
+    }))
+    const pending = driver.send(message, { ...context, signal: controller.signal })
+    await vi.waitFor(() => expect(sendMail).toHaveBeenCalledOnce())
+    controller.abort()
+    await expect(pending).resolves.toMatchObject([{ code: "CANCELLED", retryable: false }, undefined])
+    await driver.close?.()
   })
 
   it("checks cancellation again after loading the transport", async () => {

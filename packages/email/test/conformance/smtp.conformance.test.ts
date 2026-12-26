@@ -33,7 +33,7 @@ it("does not mark a lost reply after DATA as retryable", async () => {
   await driver.close?.()
 })
 
-it("reuses one TCP connection across sequential sends and recovers after a dropped connection", async () => {
+it("reuses one TCP connection across sequential sends and reports a 421 without retrying", async () => {
   const driver = smtp({ host: "127.0.0.1", port: server.port })
   const client = createEmail({ driver })
   const connectionsBefore = server.connections()
@@ -46,7 +46,12 @@ it("reuses one TCP connection across sequential sends and recovers after a dropp
   expect(server.connections()).toBe(connectionsBefore + 1)
   expect(server.accepted()).toBe(acceptedBefore + 5)
 
-  server.dropConnections()
+  server.failNext()
+  const [limited] = await client.send({ from: "a@example.com", subject: "Limited", text: "Hi", to: "b@example.com" })
+  expect(limited).toMatchObject({ code: "EMAIL_RATE_LIMITED", retryable: true })
+  expect(server.accepted()).toBe(acceptedBefore + 5)
+  expect(server.connections()).toBe(connectionsBefore + 1)
+
   const [recoveredError] = await client.send({ from: "a@example.com", subject: "Recovered", text: "Hi", to: "b@example.com" })
   expect(recoveredError).toBeUndefined()
   expect(server.accepted()).toBe(acceptedBefore + 6)
