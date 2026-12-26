@@ -2,12 +2,14 @@ import { createHash, randomUUID } from "node:crypto"
 import { link, lstat, mkdir, opendir, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import type { TransactionOptions } from "unstorage"
 import createDriver from "unstorage/drivers/fs-lite"
 
 import type { KVDriverPage, KVItemDetails, KVMetadata, KVPageOptions, ResolvedFsLiteKVStoreConfig } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
+import { kvBatchConcurrency } from "./batch.ts"
 import { createKVContinuations } from "./continuations.ts"
 import { requireTtlMilliseconds } from "./ttl.ts"
 
@@ -75,6 +77,14 @@ interface LockedTask {
 
 const maxTasksPerLock = 100
 const folderQueues = new Map<string, LockedTask[]>()
+let lockfilePromise: Promise<typeof import("proper-lockfile")> | undefined
+
+function loadLockfile(): Promise<typeof import("proper-lockfile")> {
+  return lockfilePromise ??= import("proper-lockfile").catch((error: unknown) => {
+    lockfilePromise = undefined
+    throw error
+  })
+}
 
 function queueUnderFolderLock<T>(layout: string, operation: () => Promise<T>, mode: LockedTask["mode"] = "batch"): Promise<T> {
   return new Promise<T>((resolveTask, rejectTask) => {
@@ -111,7 +121,7 @@ async function drainFolderQueue(layout: string, queue: LockedTask[]): Promise<vo
     const tasks = queue.splice(0, count)
     let release: () => Promise<void>
     try {
-      const { lock } = await import("proper-lockfile")
+      const { lock } = await loadLockfile()
       release = await lock(layout, { lockfilePath: join(layout, "lock"), retries: lockRetries })
     }
     catch (error) {
@@ -147,6 +157,50 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   const expiryPath = (key: string) => join(expiries, digestKey(key))
   const metadataPath = (key: string) => join(metadataFolder, digestKey(key))
   const keyRecordPath = (hash: string) => join(keysFolder, hash)
+  let expiriesReady = false
+  let metadataReady = false
+  let keysReady = false
+
+  async function writeAtomically(folder: string, target: string, content: string | Uint8Array, encoding?: BufferEncoding, ensure?: () => Promise<void>, reset?: () => void): Promise<void> {
+    await ensure?.()
+    const temporary = join(folder, `.unstorage-tmp-${randomUUID()}`)
+    try {
+      try {
+        if (encoding) await writeFile(temporary, content, encoding)
+        else await writeFile(temporary, content)
+      }
+      catch (error) {
+        if (!reset || !ensure || !hasCode(error, "ENOENT")) throw error
+        reset()
+        await ensure()
+        if (encoding) await writeFile(temporary, content, encoding)
+        else await writeFile(temporary, content)
+      }
+      await rename(temporary, target)
+    }
+    catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined)
+      throw error
+    }
+  }
+
+  async function ensureExpiries(): Promise<void> {
+    if (expiriesReady) return
+    await mkdir(expiries, { recursive: true })
+    expiriesReady = true
+  }
+
+  async function ensureMetadata(): Promise<void> {
+    if (metadataReady) return
+    await mkdir(metadataFolder, { recursive: true })
+    metadataReady = true
+  }
+
+  async function ensureKeys(): Promise<void> {
+    if (keysReady) return
+    await mkdir(keysFolder, { recursive: true })
+    keysReady = true
+  }
 
   async function itemFileName(key: string): Promise<string> {
     const name = fileName(key)
@@ -163,15 +217,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
 
   async function writeKeyRecord(key: string, name: string): Promise<void> {
     if (!name.startsWith(hashPrefix)) return
-    await mkdir(keysFolder, { recursive: true })
-    const temporary = join(keysFolder, `.tmp-${randomUUID()}`)
-    try {
-      await writeFile(temporary, key, "utf8")
-      await rename(temporary, keyRecordPath(digestKey(key)))
-    }
-    finally {
-      await rm(temporary, { force: true })
-    }
+    await writeAtomically(keysFolder, keyRecordPath(digestKey(key)), key, "utf8", ensureKeys, () => { keysReady = false })
   }
 
   async function readKeyRecord(name: string): Promise<string | undefined> {
@@ -205,10 +251,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       await rm(metadataPath(key), { force: true })
       return
     }
-    await mkdir(metadataFolder, { recursive: true })
-    const temporary = join(metadataFolder, `.tmp-${randomUUID()}`)
-    await writeFile(temporary, JSON.stringify(metadata))
-    await rename(temporary, metadataPath(key))
+    await writeAtomically(metadataFolder, metadataPath(key), JSON.stringify(metadata), "utf8", ensureMetadata, () => { metadataReady = false })
   }
 
   async function forget(key: string, name: string): Promise<void> {
@@ -237,10 +280,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       await rm(expiryPath(key), { force: true })
       return
     }
-    await mkdir(expiries, { recursive: true })
-    const temporary = join(expiries, `.tmp-${randomUUID()}`)
-    await writeFile(temporary, String(expiresAt))
-    await rename(temporary, expiryPath(key))
+    await writeAtomically(expiries, expiryPath(key), String(expiresAt), "utf8", ensureExpiries, () => { expiriesReady = false })
   }
 
   async function live(key: string, name: string): Promise<boolean> {
@@ -251,10 +291,42 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     return false
   }
 
+  async function checkLive(key: string, name: string): Promise<{ alive: boolean, expiresAt: number | undefined }> {
+    const expiresAt = await readExpiry(key)
+    if (expiresAt === undefined || expiresAt > Date.now()) return { alive: true, expiresAt }
+    return await synchronized(async () => {
+      const current = await readExpiry(key)
+      if (current === undefined || current > Date.now()) return { alive: true, expiresAt: current }
+      await rm(join(root, name), { force: true })
+      await forget(key, name)
+      return { alive: false, expiresAt: undefined }
+    })
+  }
+
+  async function writeEntry(key: string, value: unknown, expiresAt: number | undefined, metadata: unknown, raw: boolean): Promise<void> {
+    const name = await itemFileName(key)
+    const temporary = join(root, `.unstorage-tmp-${randomUUID()}`)
+    const payload = raw && ArrayBuffer.isView(value)
+      ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+      : typeof value === "string" ? value : String(value)
+    try {
+      if (typeof payload === "string") await writeFile(temporary, payload, "utf8")
+      else await writeFile(temporary, payload)
+      await writeKeyRecord(key, name)
+      await writeExpiry(key, expiresAt)
+      await writeMetadata(key, metadata)
+      await rename(temporary, join(root, name))
+    }
+    catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined)
+      throw error
+    }
+  }
+
   const base = createDriver(options)
   const locked = <Args extends unknown[], Result>(operation: (...args: Args) => Promise<Result>) => (...args: Args): Promise<Result> => synchronized(() => operation(...args))
 
-  const hasLiveItem = async (key: string, operationOptions: TransactionOptions): Promise<boolean> => {
+  const hasLiveItemLocked = async (key: string, operationOptions: TransactionOptions): Promise<boolean> => {
     const name = await itemFileName(key)
     if (!await base.hasItem(name, operationOptions)) return false
     if (!await live(key, name)) return false
@@ -293,16 +365,44 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }
   }
 
-  async function liveKeys(candidates: readonly (string | undefined)[]): Promise<string[]> {
-    const keys: string[] = []
-    for (let start = 0; start < candidates.length; start += maxTasksPerLock) {
-      await queueUnderFolderLock(layout, async () => {
-        for (const key of candidates.slice(start, start + maxTasksPerLock)) {
-          if (key !== undefined && await live(key, await itemFileName(key))) keys.push(key)
-        }
-      }, "single")
+  async function liveKeys(candidates: readonly (string | undefined)[]): Promise<Array<{ expiresAt: number | undefined, key: string }>> {
+    const present = candidates.filter((key): key is string => key !== undefined)
+    if (present.length === 0) return []
+    const now = Date.now()
+    const checked = await mapWithLimit(present, kvBatchConcurrency, async key => ({
+      expiresAt: await readExpiry(key),
+      key,
+    }))
+    const expiredIndices: number[] = []
+    for (let index = 0; index < checked.length; index++) {
+      const expiresAt = checked[index]!.expiresAt
+      if (expiresAt !== undefined && expiresAt <= now) expiredIndices.push(index)
     }
-    return keys
+    const removed = new Set<number>()
+    if (expiredIndices.length > 0) {
+      for (let start = 0; start < expiredIndices.length; start += maxTasksPerLock) {
+        const batch = expiredIndices.slice(start, start + maxTasksPerLock)
+        await queueUnderFolderLock(layout, async () => {
+          for (const index of batch) {
+            const entry = checked[index]!
+            const name = await itemFileName(entry.key)
+            const current = await readExpiry(entry.key)
+            if (current === undefined || current > Date.now()) {
+              entry.expiresAt = current
+              continue
+            }
+            await rm(join(root, name), { force: true })
+            await forget(entry.key, name)
+            removed.add(index)
+          }
+        }, "single")
+      }
+    }
+    const result: Array<{ expiresAt: number | undefined, key: string }> = []
+    for (let index = 0; index < checked.length; index++) {
+      if (!removed.has(index)) result.push(checked[index]!)
+    }
+    return result
   }
 
   const expired = () => kvErrorDiagnostics.KV_INVALID_CURSOR({ problem: "expired" })
@@ -313,47 +413,93 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
 
   const driver: KVRuntimeDriver = {
     ...base,
-    getItem: locked(async (key, operationOptions) => {
+    getItem: async (key, operationOptions) => {
       const name = await itemFileName(key)
-      if (!await live(key, name)) return null
-      const value = await base.getItem(name, operationOptions)
+      const [expiresAt, value] = await Promise.all([readExpiry(key), base.getItem(name, operationOptions)])
+      if (expiresAt !== undefined && expiresAt <= Date.now()) {
+        if (!(await checkLive(key, name)).alive) return null
+        const fresh = await base.getItem(name, operationOptions)
+        if (fresh instanceof Error) throw fresh
+        return fresh
+      }
       if (value instanceof Error) throw value
       return value
-    }),
-    getItemRaw: locked(async (key, operationOptions) => {
+    },
+    getItemRaw: async (key, operationOptions) => {
       const name = await itemFileName(key)
-      if (!await live(key, name)) return null
-      const value = await base.getItemRaw?.(name, operationOptions)
+      const [expiresAt, value] = await Promise.all([readExpiry(key), base.getItemRaw?.(name, operationOptions)])
+      if (expiresAt !== undefined && expiresAt <= Date.now()) {
+        if (!(await checkLive(key, name)).alive) return null
+        const fresh = await base.getItemRaw?.(name, operationOptions)
+        if (fresh instanceof Error) throw fresh
+        return fresh
+      }
       if (value instanceof Error) throw value
       return value
-    }),
-    getMeta: locked(async (key, operationOptions) => {
+    },
+    getItems: (items, commonOptions) => mapWithLimit(items, kvBatchConcurrency, async item => ({
+      key: item.key,
+      value: await driver.getItem(item.key, { ...commonOptions, ...item.options }),
+    })),
+    getMeta: async (key, operationOptions) => {
       const name = await itemFileName(key)
-      return await live(key, name) ? base.getMeta?.(name, operationOptions) ?? null : null
-    }),
+      const [expiresAt, meta] = await Promise.all([readExpiry(key), base.getMeta?.(name, operationOptions) ?? null])
+      if (expiresAt !== undefined && expiresAt <= Date.now()) {
+        if (!(await checkLive(key, name)).alive) return null
+        return base.getMeta?.(name, operationOptions) ?? null
+      }
+      return meta
+    },
     setItem: locked(async (key, value, operationOptions) => {
-      const name = await itemFileName(key)
-      await writeKeyRecord(key, name)
-      await writeExpiry(key, setExpiry(operationOptions))
-      await writeMetadata(key, Reflect.get(Object(operationOptions), "metadata"))
-      return base.setItem?.(name, value, operationOptions)
+      await writeEntry(key, value, setExpiry(operationOptions), Reflect.get(Object(operationOptions), "metadata"), false)
     }),
     setItemRaw: locked(async (key, value, operationOptions) => {
-      const name = await itemFileName(key)
-      await writeKeyRecord(key, name)
-      await writeExpiry(key, setExpiry(operationOptions))
-      await writeMetadata(key, Reflect.get(Object(operationOptions), "metadata"))
-      return base.setItemRaw?.(name, value, operationOptions)
+      await writeEntry(key, value, setExpiry(operationOptions), Reflect.get(Object(operationOptions), "metadata"), true)
     }),
+    setItems: async (items, commonOptions) => {
+      if (items.length === 0) return
+      const prepared = items.map((item) => {
+        const merged = commonOptions || item.options ? { ...commonOptions, ...item.options } : undefined
+        return {
+          expiresAt: setExpiry(merged),
+          key: item.key,
+          metadata: Reflect.get(Object(merged), "metadata"),
+          value: item.value,
+        }
+      })
+      for (let start = 0; start < prepared.length; start += maxTasksPerLock) {
+        const slice = prepared.slice(start, start + maxTasksPerLock)
+        await queueUnderFolderLock(layout, async () => {
+          const deduped = new Map<string, (typeof slice)[number]>()
+          for (const entry of slice) {
+            deduped.delete(entry.key)
+            deduped.set(entry.key, entry)
+          }
+          await mapWithLimit([...deduped.values()], kvBatchConcurrency, async (entry) => {
+            await writeEntry(entry.key, entry.value, entry.expiresAt, entry.metadata, false)
+          })
+        })
+      }
+    },
     removeItem: locked(async (key, operationOptions) => {
       const name = await itemFileName(key)
       await base.removeItem?.(name, operationOptions)
       await forget(key, name)
     }),
-    expiryItem: locked(async (key) => {
-      if (!await hasLiveItem(key, {})) return undefined
-      return await readExpiry(key) ?? null
-    }),
+    expiryItem: async (key) => {
+      const name = await itemFileName(key)
+      if (!await base.hasItem(name, {})) return undefined
+      const status = await checkLive(key, name)
+      if (!status.alive) return undefined
+      try {
+        if (!(await stat(join(root, name))).isFile()) return undefined
+      }
+      catch (error) {
+        if (hasCode(error, "ENOENT")) return undefined
+        throw error
+      }
+      return status.expiresAt ?? null
+    },
     clear: (prefix = "") => queueUnderFolderLock(layout, async () => {
       const entries = await readdir(root).catch((error: unknown) => {
         if (hasCode(error, "ENOENT")) return []
@@ -367,10 +513,21 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
         }
       }
     }, "single"),
-    hasItem: locked(hasLiveItem),
+    hasItem: async (key, operationOptions) => {
+      const name = await itemFileName(key)
+      if (!await base.hasItem(name, operationOptions)) return false
+      if (!(await checkLive(key, name)).alive) return false
+      try {
+        return (await stat(join(root, name))).isFile()
+      }
+      catch (error) {
+        if (hasCode(error, "ENOENT")) return false
+        throw error
+      }
+    },
     setIfAbsentItem: locked(async (key, value, ttl) => {
       const expiresAt = ttl === undefined ? undefined : Date.now() + requireTtlMilliseconds(ttl)
-      if (await hasLiveItem(key, {})) return false
+      if (await hasLiveItemLocked(key, {})) return false
       const name = fileName(key)
       const path = join(root, name)
       await mkdir(root, { recursive: true })
@@ -430,7 +587,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     getKeys: async () => {
       const candidates: (string | undefined)[] = []
       for await (const key of walk()) candidates.push(key)
-      return await liveKeys(candidates)
+      return (await liveKeys(candidates)).map(entry => entry.key)
     },
     dispose: async () => {
       try { await continuations.dispose() }
@@ -451,11 +608,16 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
           }
           candidates.push(entry.value)
         }
-        const keys = await liveKeys(candidates.filter(key => key?.startsWith(prefix)))
+        const liveEntries = await liveKeys(candidates.filter(key => key?.startsWith(prefix)))
+        const keys = liveEntries.map(entry => entry.key)
         const details = new Map<string, KVItemDetails>()
-        for (const key of keys) {
-          const [expiresAt, metadata] = await Promise.all([readExpiry(key), readMetadata(key)])
-          if (expiresAt !== undefined || metadata !== undefined) details.set(key, { ...expiresAt === undefined ? {} : { expiresAt }, ...metadata === undefined ? {} : { metadata } })
+        const metadataList = await mapWithLimit(liveEntries, kvBatchConcurrency, entry => readMetadata(entry.key))
+        for (let index = 0; index < liveEntries.length; index++) {
+          const { expiresAt, key } = liveEntries[index]!
+          const metadata = metadataList[index]
+          if (expiresAt !== undefined || metadata !== undefined) {
+            details.set(key, { ...expiresAt === undefined ? {} : { expiresAt }, ...metadata === undefined ? {} : { metadata } })
+          }
         }
         page = details.size === 0 ? { keys } : { keys, details }
       }

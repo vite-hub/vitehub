@@ -349,6 +349,9 @@ function withChatStateScope(state: StateAdapter, channelPrefix: string, agentPre
         releaseLockWith: (held: Lock, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]) =>
           leaseState.releaseLockWith!.call(state, lock(held), mutations.map(mutation => ({ ...mutation, key: key(mutation.key) })), keys.map(key)),
       } : {}),
+      ...(typeof leaseState.getMany === "function" ? {
+        getMany: (keys: readonly string[]) => leaseState.getMany!.call(state, keys.map(key)),
+      } : {}),
       ...(typeof leaseState.forCacheLocks === "function" ? {
         forCacheLocks: () => requireAtomicAgentStateLock(withChatStateScope(leaseState.forCacheLocks!.call(state), channelPrefix, agentPrefix)),
       } : {}),
