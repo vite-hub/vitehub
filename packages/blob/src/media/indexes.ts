@@ -116,7 +116,7 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
   }
 
   let initialized = false
-  async function initializeHashes(pathname: string): Promise<void> {
+  async function initializeHashes(pathname?: string): Promise<void> {
     if (initialized) return
     const marker = hashPath("initialized")
     if (!await readJson(marker, { fresh: true })) {
@@ -141,6 +141,7 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
   }
 
   async function findByHash(hash: string, retryLegacy = true): Promise<MediaRecord | undefined> {
+    await initializeHashes()
     const options = { fresh: true }
     const entry = parseHashIndex(await readJson(hashPath(hash), options))
     if (!entry) return undefined
@@ -156,6 +157,12 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
         return record
       }
       dead.add(canonical(pathname))
+    }
+    if (!entry.legacy) {
+      const latest = parseHashIndex(await readJson(hashPath(hash), options))
+      if (latest && !latest.legacy && latest.pathnames.every(item => dead.has(canonical(item)))) {
+        await deleteObjects([hashPath(hash)])
+      }
     }
     if (entry.legacy && retryLegacy) {
       const latest = parseHashIndex(await readJson(hashPath(hash), options))

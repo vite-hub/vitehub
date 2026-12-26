@@ -67,6 +67,8 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     ok(await storage.put("legacy.txt", "same"))
     const legacy = { ...ok(await storage.head("legacy.txt")), hash: await sha256Hex("same"), contentType: "text/plain", updatedAt: new Date().toISOString() }
     await driver.put(`${mediaRecordsPrefix}legacy.txt.json`, JSON.stringify(legacy), {})
+    expect(ok(await storage.media.put("first.txt", "same", { dedupe: true })).pathname).toBe("legacy.txt")
+    expect(await driver.head("first.txt")).toBeNull()
     ok(await storage.media.put("new.txt", "same"))
     ok(await storage.media.remove("new.txt"))
     expect(ok(await storage.media.put("probe.txt", "same", { dedupe: true })).pathname).toBe("legacy.txt")
@@ -118,6 +120,15 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     expect(scans.recordLists()).toHaveLength(0)
     expect(await driver.head(hashFile)).toBeNull()
     expect(ok(await storage.media.put("fresh.txt", "same", { dedupe: true })).pathname).toBe("fresh.txt")
+  })
+
+  it("drops exhausted hash owners before a new upload", async () => {
+    const { driver, storage } = createTestStore()
+    const first = ok(await storage.media.put("first.txt", "same"))
+    ok(await storage.delete("first.txt"))
+    ok(await storage.media.put("second.txt", "same", { dedupe: true }))
+    ok(await storage.media.remove("second.txt"))
+    expect(await driver.head(`${mediaHashesPrefix}${first.hash}.json`)).toBeNull()
   })
 
   it("heals stale primary hash references during dedupe when another copy still exists", async () => {
