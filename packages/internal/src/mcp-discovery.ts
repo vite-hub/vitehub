@@ -34,6 +34,14 @@ export function mcpDiscoveryFetch(send: Send = fetch) {
       "io.modelcontextprotocol/clientCapabilities": {},
     }
     const response = await send(url, { ...init, headers, body: JSON.stringify({ ...message, method, params }) })
+    // SDK 1.x rejects HTTP errors before it can dispatch a JSON-RPC method error.
+    if (!discover && response.status === 404 && response.headers.get("content-type")?.includes("application/json")) {
+      const reply: unknown = await response.clone().json().catch(() => undefined)
+      if (isRecord(reply) && reply.jsonrpc === "2.0" && message.id != null && reply.id === message.id && !("result" in reply)
+        && isRecord(reply.error) && reply.error.code === -32601 && typeof reply.error.message === "string") {
+        return new Response(response.body, { headers: response.headers })
+      }
+    }
     if (!discover || response.status === 401 || response.status === 403) return response
     if ([400, 404, 405].includes(response.status) || (response.ok && response.headers.get("content-type")?.includes("text/event-stream"))) {
       await response.body?.cancel()
