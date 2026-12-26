@@ -4,13 +4,14 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const cores = ["comments-core.ts", "comment-composer-core.ts", "comment-attachments-core.ts"].map(file => resolve(root, "packages/ui/src/internal", file));
+const cores = [...["comments-core.ts", "comment-composer-core.ts", "comment-attachments-core.ts", "comment-thread-core.ts"].map(file => resolve(root, "packages/ui/src/internal", file)), resolve(root, "packages/ui/src/comments-core.ts")];
 
 const specifiers = (source: string) => [...source.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["']([^"']+)["']/g)].map(match => match[1] ?? "");
 const isVue = (specifier: string) => /^(?:vue|@vue\/.+|nuxt|#app|#imports)(?:\/|$)/.test(specifier) || /\.vue$|\/(?:vue|nuxt)$/.test(specifier);
 
 function fileOf(specifier: string, from: string) {
   if (specifier.startsWith(".")) return resolve(dirname(from), specifier);
+  if (specifier === "@vite-hub/ui/comments/core") return resolve(root, "packages/ui/src/comments-core.ts");
   const workspace = /^@vite-hub\/([^/]+)(?:\/(.+))?$/.exec(specifier);
   return workspace ? resolve(root, "packages", workspace[1] ?? "", "src", `${workspace[2] ?? "index"}.ts`) : undefined;
 }

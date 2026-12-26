@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { checkoutSessionForm } from "../src/stripe.ts"
-import { completed, dialects, makeRuntime, order, signedRequest, webhookSecret } from "./setup.ts"
+import { checkoutSessionForm, createStripeProvider } from "../src/stripe.ts"
+import { completed, dialects, makeRuntime, order, signedRequest, stripeServer, webhookSecret } from "./setup.ts"
 
 beforeEach(() => vi.stubEnv("STRIPE_WEBHOOK_SECRET", webhookSecret))
 afterEach(() => vi.unstubAllEnvs())
@@ -21,48 +21,6 @@ function fakeStripe(seen: { keys: string[], bodies: URLSearchParams[], rowsAtCal
   })
 }
 
-function stripeServer(options: { rejectEmail?: string } = {}) {
-  const keys = new Map<string, { body: string, id: string }>()
-  const sessionBodies = new Map<string, URLSearchParams>()
-  const states = new Map<string, string>()
-  const posts: string[] = []
-  const gets: string[] = []
-  let dropNextResponse = false
-  let failGets = false
-  const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-    const path = new URL(String(url)).pathname
-    if (init?.method !== "POST") {
-      const id = path.split("/").at(-1)!
-      gets.push(id)
-      if (failGets) return Response.json({ error: { message: "Stripe is down" } }, { status: 500 })
-      return Response.json({ id, status: states.get(id) ?? "open", payment_status: states.get(id) === "complete" ? "paid" : "unpaid" })
-    }
-    const key = new Headers(init.headers).get("idempotency-key") ?? ""
-    const body = String(init.body)
-    posts.push(key)
-    const known = keys.get(key)
-    if (known && known.body !== body) return Response.json({ error: { type: "idempotency_error", message: "Keys for idempotent requests can only be used with the same parameters they were first used with." } }, { status: 400 })
-    const id = known?.id ?? `cs_test_${keys.size + 1}`
-    keys.set(key, { body, id })
-    if (options.rejectEmail && new URLSearchParams(body).get("customer_email") === options.rejectEmail) return Response.json({ error: { message: "Invalid email address" } }, { status: 400 })
-    sessionBodies.set(id, new URLSearchParams(body))
-    if (dropNextResponse) {
-      dropNextResponse = false
-      throw new TypeError("fetch failed")
-    }
-    return Response.json({ id, url: `https://checkout.stripe.com/c/pay/${id}`, expires_at: 1_800_086_400 })
-  })
-  return {
-    fetcher,
-    posts,
-    gets,
-    states,
-    sessionBodies,
-    dropNextResponse: () => { dropNextResponse = true },
-    failGets: (value: boolean) => { failGets = value },
-  }
-}
-
 const afterExpiry = 1_800_086_401_000
 
 describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
@@ -72,7 +30,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     const seen = { keys: [] as string[], bodies: [] as URLSearchParams[], rowsAtCall: [] as number[] }
     const holder: { runtime?: ReturnType<typeof makeRuntime>["runtime"] } = {}
     const fetcher = fakeStripe(seen, () => holder.runtime!)
-    holder.runtime = makeRuntime(db, () => {}, { fetch: fetcher }).runtime
+    holder.runtime = makeRuntime(db, () => {}, { provider: createStripeProvider(fetcher) }).runtime
     const [a, b] = await Promise.all([holder.runtime.checkout(order()), holder.runtime.checkout(order())])
     expect(a[1]!.session).toBe(b[1]!.session)
     expect(a[1]!.url).toBe(`https://checkout.stripe.com/c/pay/${a[1]!.session}`)
@@ -95,7 +53,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
       if (calls++ === 0) await held
       return Response.json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1", expires_at: 1_800_086_400 })
     })
-    const { runtime } = makeRuntime(await open(), () => {}, { fetch: fetcher })
+    const { runtime } = makeRuntime(await open(), () => {}, { provider: createStripeProvider(fetcher) })
     const late = runtime.checkout(order())
     await vi.waitFor(() => expect(calls).toBe(1), { timeout: 5000 })
     const [, first] = await runtime.checkout(order())
@@ -138,7 +96,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     const { runtime } = makeRuntime(await open(), onPaid)
     const [, checkout] = await runtime.checkout(order())
     for (const action of ["cancel", "pay"]) {
-      const url = new URL(checkout!.url)
+      const url = new URL(checkout!.url!)
       url.searchParams.set(action === "pay" ? "success" : "cancel", "mailto:a@b.com")
       const response = await runtime.fetch(new Request(url, { method: "POST", body: new URLSearchParams({ action }) }))
       expect(response.status).toBe(400)
@@ -151,13 +109,13 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     const onPaid = vi.fn()
     const { runtime } = makeRuntime(await open(), onPaid)
     const [, checkout] = await runtime.checkout(order())
-    expect(checkout!.url.startsWith(`https://shop.test/_vitehub/payments/local/${checkout!.session}?`)).toBe(true)
-    const page = await runtime.fetch(new Request(checkout!.url))
+    expect(checkout!.url!.startsWith(`https://shop.test/_vitehub/payments/local/${checkout!.session}?`)).toBe(true)
+    const page = await runtime.fetch(new Request(checkout!.url!))
     const html = await page.text()
     expect(html).toContain("Printed book")
-    const { pathname, search } = new URL(checkout!.url)
+    const { pathname, search } = new URL(checkout!.url!)
     expect(html).toContain(`action="${`${pathname}${search}`.replaceAll("&", "&#38;")}"`)
-    const paid = await runtime.fetch(new Request(checkout!.url, { method: "POST", body: new URLSearchParams({ action: "pay" }) }))
+    const paid = await runtime.fetch(new Request(checkout!.url!, { method: "POST", body: new URLSearchParams({ action: "pay" }) }))
     expect(paid.status).toBe(303)
     expect(paid.headers.get("location")).toBe(`https://shop.test/done?s=${checkout!.session}`)
     expect(onPaid).toHaveBeenCalledOnce()
@@ -182,7 +140,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fake")
     const stripe = stripeServer()
     const onPaid = vi.fn()
-    const { runtime, clock } = makeRuntime(await open(), onPaid, { fetch: stripe.fetcher })
+    const { runtime, clock } = makeRuntime(await open(), onPaid, { provider: createStripeProvider(stripe.fetcher) })
     const [, first] = await runtime.checkout(order())
     clock.now = afterExpiry
 
@@ -207,7 +165,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
   it("opens a new session when Stripe says the old one expired", async () => {
     vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fake")
     const stripe = stripeServer()
-    const { runtime, clock } = makeRuntime(await open(), () => {}, { fetch: stripe.fetcher })
+    const { runtime, clock } = makeRuntime(await open(), () => {}, { provider: createStripeProvider(stripe.fetcher) })
     const [, first] = await runtime.checkout(order())
     clock.now = afterExpiry
     stripe.states.set(first!.session, "expired")
@@ -221,7 +179,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
   it("recovers when the process stopped after Stripe made the session, and the next call has other parameters", async () => {
     vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fake")
     const stripe = stripeServer()
-    const { runtime } = makeRuntime(await open(), () => {}, { fetch: stripe.fetcher })
+    const { runtime } = makeRuntime(await open(), () => {}, { provider: createStripeProvider(stripe.fetcher) })
     stripe.dropNextResponse()
     const [unreachable] = await runtime.checkout(order())
     expect(unreachable).toMatchObject({ code: "PAYMENTS_STRIPE_UNREACHABLE" })
@@ -235,7 +193,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
   it("sends the new email and name of a retry while the order has no session", async () => {
     vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fake")
     const stripe = stripeServer({ rejectEmail: "buyer@example" })
-    const { runtime } = makeRuntime(await open(), () => {}, { fetch: stripe.fetcher })
+    const { runtime } = makeRuntime(await open(), () => {}, { provider: createStripeProvider(stripe.fetcher) })
     const [refused] = await runtime.checkout({ ...order(), email: "buyer@example" })
     expect(refused).toMatchObject({ code: "PAYMENTS_CHECKOUT_FAILED" })
     const [error, checkout] = await runtime.checkout({ ...order(), name: "Signed book" })
@@ -250,7 +208,7 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
   it("gives two concurrent calls with different emails one session, and stores the email of that session", async () => {
     vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fake")
     const stripe = stripeServer()
-    const { runtime } = makeRuntime(await open(), () => {}, { fetch: stripe.fetcher })
+    const { runtime } = makeRuntime(await open(), () => {}, { provider: createStripeProvider(stripe.fetcher) })
     const [a, b] = await Promise.all([runtime.checkout({ ...order(), email: "a@example.com" }), runtime.checkout({ ...order(), email: "b@example.com" })])
     expect(a[1]!.session).toBe(b[1]!.session)
     const [, row] = await runtime.get("order-1")
@@ -263,10 +221,10 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     const db = await open()
     const [, checkout] = await makeRuntime(db, () => {}).runtime.checkout(order())
     const { runtime: reloaded } = makeRuntime(db, () => {})
-    const paid = await reloaded.fetch(new Request(new URL(checkout!.url, "https://shop.test"), { method: "POST", body: new URLSearchParams({ action: "pay" }) }))
+    const paid = await reloaded.fetch(new Request(new URL(checkout!.url!, "https://shop.test"), { method: "POST", body: new URLSearchParams({ action: "pay" }) }))
     expect(paid.headers.get("location")).toBe(`https://shop.test/done?s=${checkout!.session}`)
     const [, other] = await reloaded.checkout(order("order-2"))
-    const cancelled = await makeRuntime(db, () => {}).runtime.fetch(new Request(new URL(other!.url, "https://shop.test"), { method: "POST", body: new URLSearchParams({ action: "cancel" }) }))
+    const cancelled = await makeRuntime(db, () => {}).runtime.fetch(new Request(new URL(other!.url!, "https://shop.test"), { method: "POST", body: new URLSearchParams({ action: "cancel" }) }))
     expect(cancelled.headers.get("location")).toBe("https://shop.test/cart")
   })
 
@@ -283,14 +241,14 @@ describe.each(Object.entries(dialects))("checkout on %s", (_, open) => {
     vi.stubEnv("STRIPE_SECRET_KEY", "")
     const { runtime } = makeRuntime(await open(false), () => {})
     const [error] = await runtime.checkout(order())
-    expect(error?.message).toContain("the table vitehub_payments is missing")
+    expect(error?.message).toContain("the table vitehub_payments or vitehub_payment_sessions is missing or out of date")
   })
 })
 
 it("passes Stripe options through and keeps the order fields", () => {
   const form = checkoutSessionForm({
     order: "o1", attempt: 1, amount: 1990, currency: "eur", name: "Book", email: null, createdAt: 1700, successUrl: "https://a.test/ok", cancelUrl: "https://a.test/no",
-    params: { "locale": "es", "allow_promotion_codes": true, "custom_text": { submit: { message: "Sold by Shop" } }, "discounts": [{ promotion_code: "promo_1" }], "mode": "subscription" },
+    stripe: { "locale": "es", "allow_promotion_codes": true, "custom_text": { submit: { message: "Sold by Shop" } }, "discounts": [{ promotion_code: "promo_1" }], "mode": "subscription" },
   })
   expect(Object.fromEntries(form)).toMatchObject({
     "locale": "es",
@@ -306,7 +264,7 @@ it("passes Stripe options through and keeps the order fields", () => {
 it("drops the Stripe options that would change the charge or the order fields", () => {
   const form = checkoutSessionForm({
     order: "o1", attempt: 1, amount: 1990, currency: "eur", name: "Book", email: null, createdAt: 1700, successUrl: "https://a.test/ok", cancelUrl: "https://a.test/no",
-    params: {
+    stripe: {
       "line_items": [{ quantity: 1 }, { price: "price_extra", quantity: 3 }],
       "line_items[0][adjustable_quantity][enabled]": true,
       "client_reference_id": "other",
@@ -344,7 +302,7 @@ it("drops the Stripe options that would change the charge or the order fields", 
 it("keeps the vitehub metadata when the Stripe options try to clear it", () => {
   const form = checkoutSessionForm({
     order: "o1", attempt: 1, amount: 1990, currency: "eur", name: "Book", email: null, createdAt: 1700, successUrl: "https://a.test/ok", cancelUrl: "https://a.test/no",
-    params: { "metadata": "", "payment_intent_data[metadata]": "" },
+    stripe: { "metadata": "", "payment_intent_data[metadata]": "" },
   })
   expect(form.has("metadata")).toBe(false)
   expect(form.has("payment_intent_data[metadata]")).toBe(false)
@@ -358,7 +316,7 @@ it("sends an idempotency key that fetch accepts for a non-Latin order id", async
     keys.push(new Headers(init?.headers).get("idempotency-key") ?? "")
     return Response.json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1", expires_at: 1_900_000_000 })
   })
-  const { runtime } = makeRuntime(await dialects.sqlite(), () => {}, { fetch: fetcher })
+  const { runtime } = makeRuntime(await dialects.sqlite(), () => {}, { provider: createStripeProvider(fetcher) })
   const [error] = await runtime.checkout(order("заказ-1"))
   expect(error).toBeUndefined()
   expect(keys[0]).toMatch(/^vitehub-payments:[0-9a-f]{24}:1:[0-9a-f]{24}$/)
@@ -372,7 +330,7 @@ it("sends the same request again while Stripe still runs the first request with 
     if (keys.length === 1) return Response.json({ error: { code: "idempotency_key_in_use", message: "Another request with this key is in progress." } }, { status: 409 })
     return Response.json({ id: "cs_test_1", url: "https://checkout.stripe.com/c/pay/cs_test_1", expires_at: 1_900_000_000 })
   })
-  const { runtime } = makeRuntime(await dialects.sqlite(), () => {}, { fetch: fetcher })
+  const { runtime } = makeRuntime(await dialects.sqlite(), () => {}, { provider: createStripeProvider(fetcher) })
   const [error, checkout] = await runtime.checkout(order())
   expect(error).toBeUndefined()
   expect(checkout!.session).toBe("cs_test_1")
@@ -383,7 +341,7 @@ it("sends the same request again while Stripe still runs the first request with 
 it("does not send the request again for another 409", async () => {
   vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_fake")
   const fetcher = vi.fn(async () => Response.json({ error: { code: "lock_timeout", message: "Could not lock the object." } }, { status: 409 }))
-  const { runtime } = makeRuntime(await dialects.sqlite(), () => {}, { fetch: fetcher })
+  const { runtime } = makeRuntime(await dialects.sqlite(), () => {}, { provider: createStripeProvider(fetcher) })
   const [error] = await runtime.checkout(order())
   expect(error).toMatchObject({ code: "PAYMENTS_CHECKOUT_FAILED" })
   expect(fetcher).toHaveBeenCalledTimes(1)

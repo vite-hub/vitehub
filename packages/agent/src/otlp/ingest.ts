@@ -119,9 +119,11 @@ export async function ingestOtlpTraces(
     const observations = spans
       .flatMap(span => spanObservations(span, runId, options.content))
       .sort((left, right) => left.timestamp < right.timestamp ? -1 : left.timestamp > right.timestamp ? 1 : 0)
+    const batched = await store.update(runId, { appendObservations: observations, otlpAgentName: agentName, otlpHarness: harness, timestamp: updatedAt })
+    const batchedIds = new Set(batched?.observations.map(item => item.attributes?.[AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]))
     for (const appendObservation of observations) {
       const identity = appendObservation.attributes[AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE]
-      const updated = await store.update(runId, { appendObservation, otlpAgentName: agentName, otlpHarness: harness, timestamp: appendObservation.timestamp })
+      const updated = batchedIds.has(identity) || await store.update(runId, { appendObservation, otlpAgentName: agentName, otlpHarness: harness, timestamp: appendObservation.timestamp })
       if (updated && !existing.has(identity) && identity.endsWith(":finish")) addedSpans += 1
     }
     runIds.push(runId)

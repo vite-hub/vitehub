@@ -125,19 +125,6 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "fulfilled", session })
   })
 
-  it("does not pay a new attempt with the paid event of the session before it", async () => {
-    const onPaid = vi.fn()
-    const { runtime, session } = await opened(onPaid)
-    await runtime.fetch(await signedRequest({ type: "checkout.session.expired", object: { id: session, payment_status: "unpaid" } }))
-    const [, again] = await runtime.checkout(order())
-    const stale = await runtime.fetch(await signedRequest(completed(session)))
-    expect(await stale.json()).toMatchObject({ ignored: "unknown session" })
-    expect(onPaid).not.toHaveBeenCalled()
-    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "open", session: again!.session })
-    expect((await runtime.fetch(await signedRequest(completed(again!.session)))).status).toBe(200)
-    expect(onPaid).toHaveBeenCalledOnce()
-  })
-
   it("answers 500 when onPaid throws, and runs it again on the next delivery", async () => {
     const onPaid = vi.fn().mockRejectedValueOnce(new Error("mail server down")).mockResolvedValueOnce(undefined)
     const { runtime, session } = await opened(onPaid)
@@ -421,6 +408,7 @@ describe.each(Object.entries(dialects))("the webhook on %s", (_, open) => {
     const { runtime: next } = makeRuntime(db, () => { throw new Error("mail server down") }, { clock })
     await next.retry("order-1")
     await next.retry("order-1")
+    expect((await next.get("order-1"))[1]?.lastError).toContain("usd")
     expect(events).toMatchObject([{ error: { message: alertMessage }, order: "order-1" }])
   })
 

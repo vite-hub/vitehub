@@ -31,6 +31,7 @@ describe("CI job selection", () => {
     ["packages/ui/registry/button/react/button.tsx", ["registry=compare", "ui-frameworks"]],
     ["packages/ui/registry/button/svelte/Button.svelte", ["registry=compare", "ui-frameworks"]],
     ["packages/ui/frameworks/parity.mjs", ["ui-frameworks"]],
+    ["packages/comments/src/client-files.ts", ["ui-frameworks"]],
     ["packages/kit/src/styles/tokens.css", ["console-pixels", "registry=compare", "ui-frameworks", "ui-sdk"]],
     ["patches/@ui-sdk__vue.patch", ["registry", "ui-frameworks", "ui-sdk"]],
     ["playground/console/vite.config.ts", ["console-pixels"]],

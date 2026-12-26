@@ -32,6 +32,19 @@ it.each([
   expect(run.mock.calls.map(([, count]) => count)).toEqual(instrumented)
 })
 
+it("gives both CI sizes equal time in each slot without dropping slow samples", async () => {
+  let index = 0
+  const apps = await sampleRuns(["small", "large"], 1, 10, async (root, count) => ({
+    counts: count ? root : undefined,
+    listenMs: count ? 0 : ++index % 2 === 0 ? 2132.8 : 2000,
+  }))
+  expect(apps.map(app => app.counts)).toEqual(["small", "large"])
+  for (const { runs } of apps) {
+    expect(runs).toHaveLength(10)
+    expect(runs.filter(run => run.listenMs === 2132.8)).toHaveLength(5)
+  }
+})
+
 it("spreads a late runner slowdown across sizes and keeps each size’s samples separate", async () => {
   let index = 0
   const apps = await sampleRuns(["small", "large"], 1, 9, async (root, count) => ({

@@ -783,7 +783,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         source: { height: source.height, width: source.width },
         variant: aspect ? { ...variant, fit: "cover" } : variant,
       })
-      const format = variant.format ?? "webp"
+      const format = variant.format ?? (transformer.losslessWebp && probeFormat(source.contentType) === "jpeg" ? "jpeg" : "webp")
       const quality = format === "png" || (format === "webp" && transformer.losslessWebp) ? undefined : variant.quality ?? images.quality
       const operation = { ...geometry, format, ...(quality === undefined ? {} : { quality }) }
       const region = geometry.extract ? `region=${geometry.extract.left},${geometry.extract.top},${geometry.extract.width}x${geometry.extract.height};` : ""

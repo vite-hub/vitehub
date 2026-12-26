@@ -6,7 +6,7 @@ navigation.order: 5
 icon: i-lucide-cloud-cog
 ---
 
-Payments calls the Stripe API over `fetch` and stores orders in the app's [Database](/docs/database/hosts). It has no host driver of its own, so it runs on every host that has a Database.
+Payments calls the payment provider over `fetch` and stores orders in the app's [Database](/docs/database/hosts). It has no host driver of its own, so it runs on every host that has a Database.
 
 | Host | Needs |
 | --- | --- |
@@ -18,6 +18,6 @@ Payments calls the Stripe API over `fetch` and stores orders in the app's [Datab
 
 ## Production checks
 
-- Apply the Payments migration to the deployed Database before the first order.
+- Apply the Payments migration to the deployed Database before the first order, and again after an update of ViteHub that changes the tables. Run `vitehub database generate` to see if there is a new one.
 - Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` as server secrets.
 - Point the Stripe webhook at `https://<your-domain>/_vitehub/payments/webhook` (below the app base path if set).

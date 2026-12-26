@@ -312,14 +312,29 @@ export function readUpdateArgs(args: readonly string[]): SetupUpdateArgs {
   return parsed
 }
 
+function latestUrl(name: string, env: NodeJS.ProcessEnv): string {
+  return `${(env.npm_config_registry || defaultRegistry).replace(/\/?$/u, "/")}${name.replace("/", "%2f")}/latest`
+}
+
+/** The `latest` release of the CLI on npm when it is newer than `current`. `undefined` when it is not, or when the registry gives no answer in two seconds. */
+export async function newerRelease(current: string, context: Pick<ViteHubCliContext, "env" | "fetch">): Promise<string | undefined> {
+  try {
+    const response = await (context.fetch ?? fetch)(latestUrl("@vite-hub/cli", context.env), { headers: { accept: "application/json" }, signal: AbortSignal.timeout(2000) })
+    const body: unknown = await response.json()
+    return isRecord(body) && typeof body.version === "string" && semver.gt(body.version, current) ? body.version : undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
 async function resolvePackages(names: readonly string[], preview: string | undefined, context: Pick<ViteHubCliContext, "env" | "fetch">): Promise<{ resolved: Resolved, missing: string[] }> {
   const request = context.fetch ?? fetch
-  const registry = (context.env.npm_config_registry || defaultRegistry).replace(/\/?$/u, "/")
   const url = (name: string) => `${previewBase}/${name}@${preview}`
   const versions = new Map<string, string>()
   const missing: string[] = []
   await Promise.all(names.map(async (name) => {
-    const target = preview ? url(name) : `${registry}${name.replace("/", "%2f")}/latest`
+    const target = preview ? url(name) : latestUrl(name, context.env)
     let response: Response
     try {
       response = await request(target, preview ? { method: "HEAD" } : { headers: { accept: "application/json" } })

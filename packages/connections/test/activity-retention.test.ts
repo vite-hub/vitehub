@@ -152,16 +152,30 @@ describe("Connection activity retention", () => {
     expect(await ids(db)).toEqual([live.id, current.id])
   })
 
-  it("finds the events to prune through indexes, not a scan of the activity table", async () => {
+  it.each([[true, 0.0099], [false, 0.01]])("finds the events to prune through indexes, with the maxRecords cutoff: %s", async (count, random) => {
     const { db } = setup()
     const { prunes, recording } = recordSqlitePrunes(db)
+    vi.spyOn(Math, "random").mockReturnValue(random)
     await createDatabaseConnectionStore({ db: recording, encryptionKeys }).access.append(activityEvent())
     expect(prunes).toHaveLength(1)
+    expect(prunes[0]!.sql.includes("OFFSET")).toBe(count)
     const plan = await db.$client.execute({ args: prunes[0]!.params as Array<string | number>, sql: `EXPLAIN QUERY PLAN ${prunes[0]!.sql}` })
     const details = plan.rows.map(row => String(row.detail))
-    expect(details.some(detail => detail.includes("vitehub_connections_activity_sequence"))).toBe(true)
+    expect(details.some(detail => detail.includes("vitehub_connections_activity_sequence"))).toBe(count)
     expect(details.some(detail => detail.includes("vitehub_connections_activity_time"))).toBe(true)
     expect(details.filter(detail => /^SCAN vitehub_env_activity\b/.test(detail))).toEqual([])
+  })
+
+  it("applies maxRecords above 100 on the event that reads the cutoff", async () => {
+    const { db, store } = setup({ maxRecords: 101 })
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5)
+    const events = Array.from({ length: 150 }, () => activityEvent())
+    for (const item of events) await store.access.append(item)
+    expect(await ids(db)).toHaveLength(150)
+    random.mockReturnValue(0.49)
+    const current = activityEvent()
+    await store.access.append(current)
+    expect(await ids(db)).toEqual([...events.slice(-100).map(item => item.id), current.id])
   })
 
   it("never deletes activity of other namespaces", async () => {
