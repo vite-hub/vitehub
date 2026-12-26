@@ -60,9 +60,17 @@
   const comments = untrack(() => {
     const found = given ?? useOptionalComments();
     if (found) return found;
-    if (!ownSubject) throw new Error("CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `subject`.");
-    const subject = ownSubject;
-    return useComments({ client, hotkey: false, subject, user: ownUser });
+    function currentSubject() {
+      if (!ownSubject) throw new Error("CommentPanel needs a comments state: put it inside CommentLayer, pass `comments`, or pass a `subject`.");
+      return ownSubject;
+    }
+    currentSubject();
+    return useComments({
+      client,
+      hotkey: false,
+      get subject() { return currentSubject(); },
+      get user() { return ownUser; },
+    });
   });
   provideComments(comments);
 

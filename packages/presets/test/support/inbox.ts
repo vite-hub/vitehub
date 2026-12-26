@@ -62,6 +62,18 @@ export function sampleGraphqlPullRequest(repository: string, number: number, pat
   }
 }
 
+export function openPullRequestsReply(variables: Record<string, string | null>, open: (repository: string, after: string | null) => { nodes: unknown[]; next?: string } | undefined) {
+  const data: Record<string, unknown> = {}
+  const errors: Array<{ type: string; path: string[]; message: string }> = []
+  for (let index = 0; variables[`o${index}`] !== undefined; index++) {
+    const repository = `${variables[`o${index}`]}/${variables[`n${index}`]}`
+    const page = open(repository, variables[`a${index}`] ?? null)
+    data[`r${index}`] = page ? { pullRequests: { nodes: page.nodes, pageInfo: { hasNextPage: !!page.next, endCursor: page.next ?? null } } } : null
+    if (!page) errors.push({ type: "NOT_FOUND", path: [`r${index}`], message: `Could not resolve to a Repository with the name '${repository}'.` })
+  }
+  return errors.length ? { data, errors } : { data }
+}
+
 export function issueCommentEvent(repository: string, number: number, comment: Record<string, unknown>, action = "created"): Record<string, unknown> {
   return {
     repository: { full_name: repository },

@@ -1,7 +1,7 @@
 import { createCommentsClient, type CommentMessage, type CommentStatus, type CommentThread as CommentThreadModel, type CommentUser } from "@vite-hub/comments/client";
 import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { useRef, useState } from "react";
-import { CommentCard, CommentCardComposer, type CommentCardComposerHandle, CommentPanel, CommentsProvider, useComments } from "../../.generated/react/components/vitehub/comments/index.ts";
+import { CommentCard, CommentCardComposer, type CommentCardComposerHandle, CommentPanel } from "../../.generated/react/components/vitehub/comments/index.ts";
 
 const ana: CommentUser = { id: "ana", name: "Ana Ruiz", username: "ana" };
 const ben: CommentUser = { id: "ben", name: "Ben Okafor", username: "ben" };
@@ -28,7 +28,7 @@ crypto.randomUUID = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, 
 const client = createCommentsClient({ transport: createMemoryTransport({ now: () => 1_700_000_300_000, threads, user: ana, users: people }), user: ana });
 
 export function CommentsPanelExample() {
-  const comments = useComments({ client, hotkey: false, subject });
+  const [current, setCurrent] = useState({ ...subject, id: "/" });
   const [selected, setSelected] = useState<string | null>(null);
   const [status, setStatus] = useState<CommentStatus>("open");
   const [active, setActive] = useState<string[]>(["web", "mail"]);
@@ -54,23 +54,22 @@ export function CommentsPanelExample() {
   }
 
   return (
-    <CommentsProvider value={comments}>
-      <div data-slot="example-comments-panel" style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxWidth: "28rem" }}>
-        <div>
-          <button type="button" onClick={() => setCard(true)}>New comment</button>
-          <button type="button" onClick={() => { failNext.current = true; }}>Fail next send</button>
-        </div>
-        <p data-slot="example-comments-panel-log" role="status">{log}</p>
-        <p data-slot="example-comments-panel-state">{`thread ${selected ?? "none"}, status ${status}, sources ${active.join(",") || "none"}, picked ${picked}`}</p>
-        {card ? (
-          <CommentCard kind="composer" anchor={anchor} onClose={() => close("Closed.")}>
-            <CommentCardComposer ref={composer} people={people} user={ana} onSubmit={submit} onCancel={() => close("Cancelled.")} />
-          </CommentCard>
-        ) : null}
-        <div data-slot="example-comments-panel-panel" style={{ height: "24rem", display: "flex" }}>
-          <CommentPanel thread={selected} onThreadChange={setSelected} status={status} onStatusChange={setStatus} activeSources={active} onActiveSourcesChange={setActive} people={people} sources={sources} onSelect={item => setPicked(item.id)} />
-        </div>
+    <div data-slot="example-comments-panel" style={{ display: "flex", flexDirection: "column", gap: "0.5rem", maxWidth: "28rem" }}>
+      <div>
+        <button type="button" onClick={() => setCard(true)}>New comment</button>
+        <button type="button" onClick={() => { failNext.current = true; }}>Fail next send</button>
+        <button type="button" onClick={() => setCurrent({ ...subject, id: current.id === "/" ? "/next" : "/" })}>Switch page</button>
       </div>
-    </CommentsProvider>
+      <p data-slot="example-comments-panel-log" role="status">{log}</p>
+      <p data-slot="example-comments-panel-state">{`thread ${selected ?? "none"}, status ${status}, sources ${active.join(",") || "none"}, picked ${picked}`}</p>
+      {card ? (
+        <CommentCard kind="composer" anchor={anchor} onClose={() => close("Closed.")}>
+          <CommentCardComposer ref={composer} people={people} user={ana} onSubmit={submit} onCancel={() => close("Cancelled.")} />
+        </CommentCard>
+      ) : null}
+      <div data-slot="example-comments-panel-panel" style={{ height: "24rem", display: "flex" }}>
+        <CommentPanel client={client} subject={current} thread={selected} onThreadChange={setSelected} status={status} onStatusChange={setStatus} activeSources={active} onActiveSourcesChange={setActive} people={people} sources={sources} onSelect={item => setPicked(item.id)} />
+      </div>
+    </div>
   );
 }

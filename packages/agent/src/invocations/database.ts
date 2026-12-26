@@ -168,7 +168,7 @@ export function databaseChatStreamSql(name = "default"): ChatStreamSql {
  * Agent Invocation store backed by a ViteHub Database. On SQLite, libSQL, and D1 it creates its table on first use.
  * On Postgres it uses the tables of `postgresAgentInvocationTables()`, which the Database migrations create.
  */
-export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocationStoreOptions = {}): AgentInvocationStore {
+export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocationStoreOptions = {}): Required<AgentInvocationStore> {
   const { database: name = "default", ...storeOptions } = options
   d1AgentInvocationRetention(storeOptions)
   const adapters = new WeakMap<object, InvocationDatabase>()

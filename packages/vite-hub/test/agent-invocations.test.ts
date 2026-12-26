@@ -18,7 +18,6 @@ import { getConsoleAgentDefinition, installConsoleAgentDefinitions } from "../sr
 import { vitehub } from "../src/index.ts"
 import { runConfigHook, tempDir, writeFiles } from "./support/temp-dir.ts"
 
-import type { AgentInvocationStore } from "@vite-hub/agent/server"
 import type { Plugin } from "vite"
 
 const libsqlModule = ownModule(import.meta.url, "internal/agent-invocations-libsql")
@@ -44,7 +43,7 @@ async function recordedAgents(agent: { invocations?: unknown }): Promise<string[
 
 function databaseModule() {
   const store = createMemoryAgentInvocationStore()
-  const createDatabaseAgentInvocationStore = vi.fn((_options?: { database?: string }): AgentInvocationStore => store)
+  const createDatabaseAgentInvocationStore = vi.fn((_options?: { database?: string }) => store)
   return { createDatabaseAgentInvocationStore, load: vi.fn(async () => ({ createDatabaseAgentInvocationStore })) }
 }
 

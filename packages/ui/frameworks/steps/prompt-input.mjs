@@ -30,6 +30,12 @@ export default [
     },
   },
   {
+    name: "typing adds no text node, so the browser keeps the styles of the page",
+    run: async (page) => {
+      assert.equal(await page.locator(textarea).evaluate(element => element.childNodes.length), 0)
+    },
+  },
+  {
     name: "Shift+Enter adds a line and does not send",
     run: async (page) => {
       await page.keyboard.press("Shift+Enter")

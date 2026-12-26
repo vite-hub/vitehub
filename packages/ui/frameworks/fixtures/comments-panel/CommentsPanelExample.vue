@@ -7,7 +7,6 @@ import "../../../registry/comments/comments.css";
 import { CommentCard } from "../../../src/components/comment-card.ts";
 import { CommentCardComposer } from "../../../src/components/comment-card-composer.ts";
 import { CommentPanel } from "../../../src/components/comment-panel.ts";
-import { provideComments, useComments } from "../../../src/headless/comments.ts";
 
 const ana: CommentUser = { id: "ana", name: "Ana Ruiz", username: "ana" };
 const ben: CommentUser = { id: "ben", name: "Ben Okafor", username: "ben" };
@@ -32,7 +31,7 @@ const threads = [
 let ids = 0;
 crypto.randomUUID = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`;
 const client = createCommentsClient({ transport: createMemoryTransport({ now: () => 1_700_000_300_000, threads, user: ana, users: people }), user: ana });
-provideComments(useComments({ client, hotkey: false, subject }));
+const current = ref({ ...subject, id: "/" });
 
 const selected = ref<string | null>(null);
 const status = ref<CommentStatus>("open");
@@ -64,6 +63,7 @@ function close(reason: string) {
     <div>
       <button type="button" @click="card = true">New comment</button>
       <button type="button" @click="failNext = true">Fail next send</button>
+      <button type="button" @click="current = { ...subject, id: current.id === '/' ? '/next' : '/' }">Switch page</button>
     </div>
     <p data-slot="example-comments-panel-log" role="status">{{ log }}</p>
     <p data-slot="example-comments-panel-state">{{ `thread ${selected ?? "none"}, status ${status}, sources ${active.join(",") || "none"}, picked ${picked}` }}</p>
@@ -71,7 +71,7 @@ function close(reason: string) {
       <CommentCardComposer ref="composer" :people="people" :user="ana" @submit="submit" @cancel="close('Cancelled.')" />
     </CommentCard>
     <div data-slot="example-comments-panel-panel" style="height: 24rem; display: flex">
-      <CommentPanel v-model:thread="selected" v-model:status="status" v-model:active-sources="active" :people="people" :sources="sources" @select="picked = $event.id" />
+      <CommentPanel :client="client" :subject="current" v-model:thread="selected" v-model:status="status" v-model:active-sources="active" :people="people" :sources="sources" @select="picked = $event.id" />
     </div>
   </div>
 </template>

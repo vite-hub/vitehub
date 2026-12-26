@@ -2,7 +2,7 @@
   import { createCommentsClient } from "@vite-hub/comments/client";
   import type { CommentMessage, CommentStatus, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
   import { createMemoryTransport } from "@vite-hub/comments/testing";
-  import { CommentCard, CommentCardComposer, CommentPanel, provideComments, useComments } from "../../.generated/svelte/components/vitehub/comments/index.ts";
+  import { CommentCard, CommentCardComposer, CommentPanel } from "../../.generated/svelte/components/vitehub/comments/index.ts";
 
   const ana: CommentUser = { id: "ana", name: "Ana Ruiz", username: "ana" };
   const ben: CommentUser = { id: "ben", name: "Ben Okafor", username: "ben" };
@@ -27,7 +27,7 @@
   let ids = 0;
   crypto.randomUUID = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`;
   const client = createCommentsClient({ transport: createMemoryTransport({ now: () => 1_700_000_300_000, threads, user: ana, users: people }), user: ana });
-  provideComments(useComments({ client, hotkey: false, subject }));
+  let current = $state({ ...subject, id: "/" });
 
   let selected = $state<string | null>(null);
   let status = $state<CommentStatus>("open");
@@ -58,6 +58,7 @@
   <div>
     <button type="button" onclick={() => (card = true)}>New comment</button>
     <button type="button" onclick={() => { failNext = true; }}>Fail next send</button>
+    <button type="button" onclick={() => (current = { ...subject, id: current.id === "/" ? "/next" : "/" })}>Switch page</button>
   </div>
   <p data-slot="example-comments-panel-log" role="status">{log}</p>
   <p data-slot="example-comments-panel-state">{`thread ${selected ?? "none"}, status ${status}, sources ${active.join(",") || "none"}, picked ${picked}`}</p>
@@ -67,6 +68,6 @@
     </CommentCard>
   {/if}
   <div data-slot="example-comments-panel-panel" style="height: 24rem; display: flex">
-    <CommentPanel bind:thread={selected} bind:status bind:activeSources={active} {people} {sources} onSelect={(item) => (picked = item.id)} />
+    <CommentPanel {client} subject={current} bind:thread={selected} bind:status bind:activeSources={active} {people} {sources} onSelect={(item) => (picked = item.id)} />
   </div>
 </div>

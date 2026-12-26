@@ -116,12 +116,13 @@ export function normalizeAgentInvoker(value: unknown, label = "Agent Invoker"): 
     throw agentDiagnostics.AGENT_R0636({ message: `[vitehub] ${label} must be an object with a non-empty string id.` })
   }
 
-  const id = stringValue(value.id)
+  const kind = stringValue(value.kind)
+  const rawId = value.id
+  const id = kind === "authUser" && typeof rawId === "string" ? rawId : stringValue(rawId)
   if (!id) {
     throw agentDiagnostics.AGENT_R0637({ message: `[vitehub] ${label} requires a non-empty string id.` })
   }
 
-  const kind = stringValue(value.kind)
   const displayLabel = stringValue(value.label)
   const meta = value.meta
   if (meta !== undefined && !isRecord(meta)) {
@@ -135,6 +136,13 @@ export function normalizeAgentInvoker(value: unknown, label = "Agent Invoker"): 
   if (displayLabel) invoker.label = displayLabel
   if (meta) invoker.meta = Object.defineProperties({}, Object.getOwnPropertyDescriptors(meta))
   return invoker
+}
+
+/** The Auth user that an Invoker stands for: `meta.authUserId`, else the `id` of an `authUser` Invoker. */
+export function agentInvokerAuthUserId(invoker: AgentInvoker): string | undefined {
+  const userId = invoker.meta?.authUserId
+  if (typeof userId === "string" && userId.length > 0) return userId
+  return invoker.kind === "authUser" ? invoker.id : undefined
 }
 
 export function agentInvokerLabel(invoker: AgentInvoker): string | undefined {

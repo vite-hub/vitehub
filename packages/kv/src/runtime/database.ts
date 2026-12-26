@@ -141,6 +141,14 @@ function decodeCursor(cursor: string | undefined): string | undefined {
   throw kvErrorDiagnostics.KV_INVALID_CURSOR({ problem: "invalid" })
 }
 
+function prefixEnd(prefix: string): string | undefined {
+  const points = Array.from(prefix)
+  while (points.at(-1) === "\u{10FFFF}") points.pop()
+  const last = points.pop()?.codePointAt(0)
+  if (last === undefined) return undefined
+  return points.join("") + String.fromCodePoint(last === 0xD7FF ? 0xE000 : last + 1)
+}
+
 /**
  * KV in a table of the app's Database. Each atomic operation is one statement, so two servers that write one key at
  * the same time get one winner. Expiry uses the clock of the Database. Works on Postgres (postgres.js, node-postgres,
@@ -153,29 +161,41 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   let sweptAt = 0
   let sweeping = false
   let sweepFailing = false
+  let utf8: boolean | undefined
+  let keyOrder = `"key"`
+
+  /**
+   * Prefix ranges compare bytes, so Postgres needs an index in that order. It only makes lists faster, so an app role
+   * that does not own the table keeps working without it. The lock makes two servers that start together build it once.
+   */
+  async function preparePostgres(client: KVSqlClient): Promise<void> {
+    const name = `${table}_key_bytes`
+    const [state] = await client.query(`select to_regclass('${name}') as found, pg_encoding_to_char(d.encoding) as encoding, to_jsonb(d)->>'datlocprovider' as provider, d.datcollate as collation from pg_database d where d.datname = current_database()`, [])
+    utf8 = state?.encoding === "UTF8"
+    if (!utf8) return
+    const provider = state?.provider ?? "c"
+    if (provider === "b" || (provider === "c" && /^(?:C|POSIX|C\.UTF-?8)$/i.test(String(state?.collation)))) keyOrder = `"key" collate "C"`
+    if (state?.found) return
+    await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create index if not exists ${name} on ${table} (namespace, "key" collate "C"); exception when insufficient_privilege or read_only_sql_transaction then null; end $$`, [])
+  }
 
   async function ready(): Promise<KVSqlClient> {
     pending ??= (async () => {
       const client = await connect()
       const columns = `(namespace text not null, "key" text not null, value text not null, expires_at bigint, metadata text, primary key (namespace, "key"))`
       const index = `create index if not exists ${table}_expires_at on ${table} (expires_at)`
-      try {
-        await client.query(`select metadata from ${table} limit 0`, [])
-        return client
-      }
-      catch {
-        // Missing table or metadata column triggers schema migration below.
-      }
-      if (client.dialect === "postgresql") {
+      const migrated = await client.query(`select metadata from ${table} limit 0`, []).then(() => true, () => false)
+      if (!migrated && client.dialect === "postgresql") {
         await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create table if not exists ${table} ${columns}; alter table ${table} add column if not exists metadata text; ${index}; end $$`, [])
       }
-      else {
+      else if (!migrated) {
         await client.query(`create table if not exists ${table} ${columns}`, [])
         await client.query(`select metadata from ${table} limit 0`, []).catch(async () => {
           await client.query(`alter table ${table} add column metadata text`, []).catch(() => client.query(`select metadata from ${table} limit 0`, []))
         })
         await client.query(index, [])
       }
+      if (client.dialect === "postgresql") await preparePostgres(client)
       return client
     })()
     pending.catch(() => {
@@ -236,18 +256,21 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   }
 
   async function prefixFilter(prefix: string | undefined, after?: string): Promise<[string, KVSqlParam[]]> {
+    const client = await ready()
+    const postgresql = client.dialect === "postgresql"
     if (!prefix) return ["", []]
-    if (prefix.endsWith(":") && (await ready()).dialect === "sqlite") {
-      const exclusiveEnd = prefix.slice(0, -1) + ";"
-      if (after?.startsWith(prefix)) return [` and "key" < ?`, [exclusiveEnd]]
-      return [` and "key" >= ? and "key" < ?`, [prefix, exclusiveEnd]]
-    }
-    return [` and substr("key", 1, ?) = ?`, [[...prefix].length, prefix]]
+    utf8 ??= (await client.query("select length(cast('a' as blob)) as bytes", []))[0]?.bytes === 1
+    if (!utf8) return [` and substr("key", 1, ?) = ?`, [[...prefix].length, prefix]]
+    const column = postgresql ? `"key" collate "C"` : `"key"`
+    const end = prefixEnd(prefix)
+    const upper: [string, KVSqlParam[]] = end === undefined ? ["", []] : [` and ${column} < ?`, [end]]
+    if (!postgresql && after?.startsWith(prefix)) return upper
+    return [` and ${column} >= ?${upper[0]}`, [prefix, ...upper[1]]]
   }
 
   async function keys(prefix: string | undefined): Promise<string[]> {
     const [filter, params] = await prefixFilter(prefix)
-    const rows = await queryText(`select {text} from ${table} where namespace = ? and ${live}${filter} order by ${table}."key"`, [namespace, ...params], ["key"])
+    const rows = await queryText(`select {text} from ${table} where namespace = ? and ${live}${filter} order by ${table}.${keyOrder}`, [namespace, ...params], ["key"])
     return rows.map(row => String(row.key))
   }
 
@@ -310,7 +333,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
       const after = decodeCursor(cursor)
       const [filter, params] = await prefixFilter(prefix, after)
       const rows = await queryText(
-        `select {text}, expires_at, metadata from ${table} where namespace = ? and ${live}${filter}${after === undefined ? "" : ` and "key" > ?`} order by ${table}."key" limit ?`,
+        `select {text}, expires_at, metadata from ${table} where namespace = ? and ${live}${filter}${after === undefined ? "" : ` and ${keyOrder} > ?`} order by ${table}.${keyOrder} limit ?`,
         [namespace, ...params, ...after === undefined ? [] : [after], limit + 1],
         ["key"],
       )

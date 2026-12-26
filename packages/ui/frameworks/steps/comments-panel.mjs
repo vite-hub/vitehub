@@ -101,4 +101,23 @@ export default quiet([
       assert.equal(await page.locator(card).count(), 0)
     },
   },
+  {
+    name: "switching pages clears the draft and keeps new comments on the second page",
+    run: async (page) => {
+      const switchPage = page.getByRole("button", { name: "Switch page" })
+      const field = page.locator(panelField)
+      await field.fill("First page draft")
+      await switchPage.click()
+      await page.waitForFunction(selector => document.querySelectorAll(selector).length === 0, items)
+      assert.equal(await field.inputValue(), "")
+      await field.fill("Second page note")
+      await field.press("Enter")
+      await page.locator(items).getByText("Second page note").waitFor()
+      await switchPage.click()
+      await page.waitForFunction(selector => document.querySelectorAll(selector).length === 3, items)
+      await switchPage.click()
+      await page.locator(items).getByText("Second page note").waitFor()
+      assert.equal(await page.locator(items).count(), 1)
+    },
+  },
 ])

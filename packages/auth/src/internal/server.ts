@@ -32,6 +32,7 @@ import {
   getAuthForDefinition,
   requestProvider,
   resolveDefaultDefinition,
+  resolveRequestAuthOptions,
 } from "../auth-instance.ts"
 
 import type { AbilityArgs, AbilityAuthorization, AbilityName } from "../abilities.ts"
@@ -143,7 +144,7 @@ export function handleAuthRequest(
 ): Promise<Response> {
   const request = unwrapAuthRequest(input)
   const address = eventClientAddress(event)
-  const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
+  const resolved = resolveRequestAuthOptions(definition, request, event)
   const auth = requestProvider(definition, resolved, request)
   return runWithAuthEvent(event, async () => {
     const response = await (handleSignInRoute(auth, resolved.options, request, address)
@@ -445,7 +446,7 @@ function cachesSessions(options: Record<string, unknown>): boolean {
 async function readRequestSession(input: AuthRequestInput, definition: AuthDefinition, routeIndexes?: number[]) {
   const request = unwrapAuthRequest(input)
   const event = authRequestEvent(input)
-  const resolved = resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })
+  const resolved = resolveRequestAuthOptions(definition, request, event)
   const auth = requestProvider(definition, resolved, request)
   let reads = sessionReads.get(request)
   if (!reads) sessionReads.set(request, reads = new WeakMap())
@@ -1080,11 +1081,7 @@ export function aggregateAuthEvents(window: AuthEventWindow, definition?: AuthDe
  */
 export function getAuthConsoleForRequest(request: Request, event?: ViteHubContext, host?: AuthConsoleHostOptions): AuthConsole {
   const definition = resolveDefaultDefinition()
-  const resolved = resolveAuthOptions(definition, {
-    request,
-    event,
-    env: envResolverFor(definition),
-  });
+  const resolved = resolveRequestAuthOptions(definition, request, event);
   return createAuthConsole(
     requestProvider(definition, resolved, request),
     resolved.options.console as AuthConsoleOptions | undefined,

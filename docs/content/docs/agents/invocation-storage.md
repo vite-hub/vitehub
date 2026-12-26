@@ -384,6 +384,22 @@ await invocations.prune() // applies the store's maxAge, maxRecords, and maxSize
 
 The SQLite, D1, Postgres, and memory stores support both operations. Custom stores need `store.delete()` and `store.prune()`. Your app owns retention of files that a Capability (a tool or behavior add-on) writes to Blob storage, because they are not keyed by the journal record.
 
+## Delete the records of a user
+
+When a user deletes the account with Auth [`deleteAccount`](/docs/auth/configure#let-users-delete-their-account), ViteHub deletes the Invocation records of that user. It does this in the app-wide journal and in the journal of each Agent. You can also call it yourself:
+
+```ts fragment
+const ids = await invocations.deleteUser(userId)
+```
+
+- A record belongs to a user through `authUserId`. The journal sets it when the Invoker is an `authUser`, or when `invoker.meta.authUserId` names the user. Other Invokers, such as a chat platform user or a tenant, own no record here.
+- `deleteUser()` deletes pending and running records too, with their claims and step logs. Agent signals cancellation in this process immediately and in another process at the next claim renewal. A custom `run` Driver must honor `input.abortSignal` to stop. A late result does not restore the record.
+- A turn that still waits in a hosted Workflow has no `authUserId` yet. `deleteUser()` does not find it, and the turn runs later and keeps its record. After it finishes, call `deleteUser()` again.
+- Records written before ViteHub stored `authUserId` have no owner, so `deleteUser()` cannot find them. Delete them with `prune()`.
+- A custom store needs `store.deleteUser(userId)`, which returns the deleted IDs. Without it, `deleteUser()` fails with `AGENT_R0932`, and Auth keeps the account.
+- The app owns the stores of the [memory Capability](/docs/agents/capabilities/memory). Delete their entries in the Auth `beforeDelete` callback.
+- Chat transcripts are keyed by the chat platform user, not by the Auth user, so they stay.
+
 ## Rerun a recorded prompt
 
 To run a finished Invocation again, read its recorded prompt:

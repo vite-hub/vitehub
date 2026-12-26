@@ -166,6 +166,7 @@ export type AgentRuntimeModule =
   | "internal/workspace/internal/runtime/hosted"
   | "internal/workspace/internal/runtime/hosted-vercel-blob"
   | "internal/workspace/runtime"
+  | "invocations/user-data"
   | "operations"
   | "runtime/invocations-dev"
   | "runtime/recovery-leases"
@@ -219,6 +220,7 @@ const generatedAgentEmailRuntime = "agent/email-runtime.js"
 const generatedAgentRegistry = "agent/registry.mjs"
 const generatedAgentRegistryCatalog = "agent/registry-agents.mjs"
 const generatedAgentRegistryDevPlugin = "agent/registry-dev-plugin.ts"
+const generatedAgentUserDataPlugin = "agent/user-data-plugin.mjs"
 const agentRegistryId = "#vitehub/agent/registry"
 const netlifyAgentFunctionName = "vitehub-agent"
 const optionalAskDriverPeer = "advocaat"
@@ -3029,6 +3031,19 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
     await writeAgentRuntimeRegistry(generatedRoot, registryDefinitions, {
       agentHost: outboundOnly ? generatedOutboundChannelInventory : normalized && hasHostedAgents && normalized.runtime !== "deno" ? generatedAgentHttpRoute : undefined,
     })
+    const userDataPlugin = join(generatedRoot, generatedAgentUserDataPlugin)
+    if (!normalized) await rm(userDataPlugin, { force: true })
+    else {
+      await writeFileIfChanged(userDataPlugin, [
+        'import registry from "./registry.mjs"',
+        `import { registerAgentUserData } from ${JSON.stringify(agentRuntimeModule("invocations/user-data"))}`,
+        "",
+        "export default function viteHubAgentUserDataPlugin(nitroApp) {",
+        "  registerAgentUserData(nitroApp, registry)",
+        "}",
+        "",
+      ].join("\n"))
+    }
     await writeFileIfChanged(resolve(viteHubProjectRoot(config), generatedAgentNameTypes), renderAgentNameTypes(registryDefinitions, inlineAgentChannelNames(registryDefinitions, discoverHostedChannels(config, definitionServerDirs))))
     if (normalized && config.command === "serve") {
       const registryEntry = agentRuntimeModule("server/registry")
@@ -3581,6 +3596,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
         guardAgentDevelopmentRoutes(mergeNitroHandlers(nitro, [...nitroHandlers, ...devNitroHandlers]), devNitroHandlers),
         [
           ...(installPreparation ? [join(generatedRoot, generatedAgentPreparationPlugin)] : []),
+          ...(resolved ? [join(generatedRoot, generatedAgentUserDataPlugin)] : []),
           ...(installWebhookQueue || installRecoverySweep ? [join(generatedRoot, generatedAgentWebhookQueuePlugin)] : []),
           ...(installProcessDiscordGateway ? [join(generatedRoot, generatedAgentDiscordGatewayPlugin)] : []),
           ...(processHostAgents.length ? [join(generatedRoot, generatedAgentProcessHostsPlugin)] : []),
