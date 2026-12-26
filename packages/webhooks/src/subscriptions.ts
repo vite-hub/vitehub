@@ -12,7 +12,7 @@
 import { registerHubEventListener } from "@vite-hub/runtime/internal/hub-events"
 
 import { subscriptionAgent } from "./database.ts"
-import { isRunFailedEvent } from "./define.ts"
+import { isExclusiveFailureEvent } from "./define.ts"
 import { jsonStringify, webhooksErrors } from "./errors.ts"
 import { sendToMemberEndpoint, toMemberEndpoint } from "./members.ts"
 import { memberBodyLabel, unsealWebhooksText } from "./sealing.ts"
@@ -229,7 +229,7 @@ async function handleHubEvent(event: HubPackageEvent): Promise<void> {
 }
 
 function takesEvent(name: string): boolean {
-  if (isRunFailedEvent(name)) return false
+  if (isExclusiveFailureEvent(name)) return false
   for (const definition of installedWebhooks()?.webhooks.values() ?? []) if (definition.events.includes(name)) return true
   return memberSubscriptionPolicy()?.events?.matches(name) === true
 }
