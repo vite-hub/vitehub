@@ -106,7 +106,7 @@ export function revertedLines(origin: string, base: string, head: string, result
     const byHead = (p.get(line) ?? 0) - before;
     const kept = r.get(line) ?? 0;
     if (byBase > 0 && kept < before + byBase + Math.min(0, byHead)) {
-      matchesRewrite ??= rewriteMatcher([...r.keys()].filter(line => !o.has(line) && !b.has(line) && !p.has(line)).map(words));
+      matchesRewrite ??= rewriteMatcher(r.keys(), line => !o.has(line) && !b.has(line) && !p.has(line));
       if (!matchesRewrite(line)) dropped.push(line);
     }
     if (byBase < 0 && kept > before + byBase + Math.max(0, byHead)) restored.push(line);
@@ -116,16 +116,20 @@ export function revertedLines(origin: string, base: string, head: string, result
 
 const words = (line: string) => new Set(line.match(/[\p{L}\p{N}_]+/gu));
 const minimumSimilarity = 0.6;
-function rewriteMatcher(rewrites: Set<string>[]) {
-  if (!rewrites.length) return () => false;
+function rewriteMatcher(lines: Iterable<string>, isNew: (line: string) => boolean) {
+  const rewrites: Set<string>[] = [];
   const byWord = new Map<string, Set<string>[]>();
-  for (const rewrite of rewrites) {
+  for (const line of lines) {
+    if (!isNew(line)) continue;
+    const rewrite = words(line);
+    rewrites.push(rewrite);
     for (const word of rewrite) {
       const bucket = byWord.get(word);
       if (bucket) bucket.push(rewrite);
       else byWord.set(word, [rewrite]);
     }
   }
+  if (!rewrites.length) return () => false;
   return (line: string) => {
     const tokens = words(line);
     const required = Math.ceil(tokens.size * minimumSimilarity);
