@@ -51,11 +51,23 @@ function createTable(db: IdempotencyDatabase): Promise<void> {
   if (!promise) {
     promise = (async () => {
       const expiresAt = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
+      const statements = [
+        sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, claim TEXT, result TEXT, expires_at ${expiresAt} NOT NULL)`,
+        sql`CREATE INDEX IF NOT EXISTS vitehub_idempotency_keys_expires_at ON ${table} (expires_at)`,
+      ]
+      if (!db.execute) {
+        const batch: unknown = Reflect.get(db, "batch")
+        const run: unknown = Reflect.get(db, "run")
+        if (typeof batch === "function" && typeof run === "function") {
+          const runBatch = () => Reflect.apply(batch, db, [statements.map(statement => Reflect.apply(run, db, [statement]))])
+          await Promise.resolve(runBatch()).catch(() => runBatch())
+          return
+        }
+      }
       const create = async (statement: SQL) => {
         await queryRows(db, statement).catch(() => queryRows(db, statement))
       }
-      await create(sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, claim TEXT, result TEXT, expires_at ${expiresAt} NOT NULL)`)
-      await create(sql`CREATE INDEX IF NOT EXISTS vitehub_idempotency_keys_expires_at ON ${table} (expires_at)`)
+      for (const statement of statements) await create(statement)
     })()
     promise.catch(() => ready.delete(db))
     ready.set(db, promise)

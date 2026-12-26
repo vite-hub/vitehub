@@ -124,6 +124,52 @@ describe("database request stats", () => {
     expect(set.mock.calls[0]![0]).toMatchObject({ database: { calls: 3, maxConcurrent: 1 } })
   })
 
+  it("leaves D1 statements untouched when no request stats are active, and tracks concurrent requests accurately", async () => {
+    class Statement {
+      constructor(readonly query: string, readonly params: unknown[] = []) {}
+      bind(...params: unknown[]) { return new Statement(this.query, params) }
+      async all() { return { results: [] } }
+      async raw() { return [] }
+      async run() { return {} }
+      async first() { return null }
+    }
+    const rawStatements: Statement[] = []
+    const binding = {
+      prepare: (query: string) => {
+        const statement = new Statement(query)
+        rawStatements.push(statement)
+        return statement
+      },
+      batch: async (statements: unknown[]) => statements.map(() => ({ results: [] })),
+    }
+    const d1 = trackD1Database(binding)
+
+    const idleStatement = d1.prepare("select 1")
+    expect(idleStatement).toBe(rawStatements[0])
+    expect(Object.hasOwn(idleStatement, "all")).toBe(false)
+    expect(Object.hasOwn(idleStatement, "bind")).toBe(false)
+    await idleStatement.bind(1).all()
+
+    const first = requestWithLogger()
+    const second = requestWithLogger()
+    await Promise.all([
+      runWithDatabaseRequestStats(first.event, async () => {
+        await d1.prepare("select ?").bind(1).all()
+        await wait(5)
+        await d1.prepare("select ?").bind(2).all()
+      }),
+      runWithDatabaseRequestStats(second.event, async () => {
+        await d1.batch([d1.prepare("insert ?").bind(1)])
+      }),
+    ])
+    expect(first.set.mock.calls[0]![0]).toMatchObject({ database: { calls: 2, maxConcurrent: 1 } })
+    expect(second.set.mock.calls[0]![0]).toMatchObject({ database: { calls: 1, maxConcurrent: 1 } })
+
+    const afterStatement = d1.prepare("select 2")
+    expect(Object.hasOwn(afterStatement, "all")).toBe(false)
+    expect(Object.hasOwn(afterStatement, "bind")).toBe(false)
+  })
+
   it("counts a postgres.js query once, when it runs, also inside a transaction", async () => {
     const run = vi.fn()
     const query = (_sql: string) => {

@@ -18,8 +18,11 @@ interface RequestStatsState {
 }
 
 const storageKey = Symbol.for("vitehub.database.request-stats")
+const activeKey = Symbol.for("vitehub.database.request-stats.active")
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
 const storage = (runtimeGlobal[storageKey] ||= new AsyncLocalStorage<RequestStatsState>()) as AsyncLocalStorage<RequestStatsState>
+// SAFETY: Only this module reads and writes `activeKey` on `globalThis`, always as `{ count: number }`.
+const activeCounter = (runtimeGlobal[activeKey] ||= { count: 0 }) as { count: number }
 
 /**
  * Nitro middleware: runs the rest of the request with its own database stats, and sets them on the request's wide event
@@ -34,10 +37,12 @@ export function runWithDatabaseRequestStats(event: unknown, next: () => unknown)
     if (state.stats.calls) log.set({ database: { ...state.stats, ms: Math.round(state.stats.ms) } })
   }
   return storage.run(state, async () => {
+    activeCounter.count++
     try {
       return await next()
     }
     finally {
+      activeCounter.count--
       report()
     }
   })
@@ -45,6 +50,7 @@ export function runWithDatabaseRequestStats(event: unknown, next: () => unknown)
 
 /** Runs one call to a database and counts it for the active request. Outside a measured request, it only runs it. */
 export function trackDatabaseCall<T>(call: () => PromiseLike<T>): Promise<T> {
+  if (activeCounter.count === 0) return Promise.resolve(call())
   const state = storage.getStore()
   if (!state) return Promise.resolve(call())
   if (state.inFlight++ === 0) state.since = performance.now()
@@ -121,10 +127,40 @@ function trackD1Statement<TStatement extends D1StatementLike>(statement: TStatem
 
 /** A Cloudflare D1 binding that counts every statement run and every batch for the active request. */
 export function trackD1Database<TDatabase extends object>(database: TDatabase): TDatabase {
-  return proxyMethods(database, (target, property, value) => {
-    if (property === "prepare") return (query: string) => trackD1Statement(Reflect.apply(value, target, [query]))
-    if (property === "batch" || property === "exec") return trackedMethod(target, value)
-  })
+  const wrapper: object = Object.create(database)
+  const rawPrepare: unknown = Reflect.get(database, "prepare", database)
+  if (typeof rawPrepare === "function") {
+    // SAFETY: `prepare` on a D1 binding accepts a SQL string and returns a D1 statement.
+    const prepare = rawPrepare.bind(database) as (query: string) => D1StatementLike
+    Reflect.set(wrapper, "prepare", (query: string) => {
+      const statement = prepare(query)
+      return activeCounter.count === 0 ? statement : trackD1Statement(statement)
+    })
+  }
+  const rawBatch: unknown = Reflect.get(database, "batch", database)
+  if (typeof rawBatch === "function") {
+    // SAFETY: `batch` on a D1 binding accepts a list of statements and returns a promise of results.
+    const batch = rawBatch.bind(database) as (statements: readonly unknown[]) => Promise<unknown>
+    Reflect.set(wrapper, "batch", (statements: readonly unknown[]) =>
+      activeCounter.count === 0
+        ? batch(statements)
+        : trackDatabaseCall(() => batch(statements)))
+  }
+  const rawExec: unknown = Reflect.get(database, "exec", database)
+  if (typeof rawExec === "function") {
+    // SAFETY: `exec` on a D1 binding accepts a SQL string and returns a promise of the execution summary.
+    const exec = rawExec.bind(database) as (query: string) => Promise<unknown>
+    Reflect.set(wrapper, "exec", (query: string) =>
+      activeCounter.count === 0
+        ? exec(query)
+        : trackDatabaseCall(() => exec(query)))
+  }
+  for (const name of ["dump", "withSession", "getBookmark"]) {
+    const value: unknown = Reflect.get(database, name, database)
+    if (typeof value === "function") Reflect.set(wrapper, name, value.bind(database))
+  }
+  // SAFETY: `wrapper` inherits from `database` and overrides only the tracked D1 methods with matching signatures.
+  return wrapper as TDatabase
 }
 
 const LIBSQL_CALLS = new Set(["execute", "batch", "migrate", "executeMultiple", "commit", "rollback"])

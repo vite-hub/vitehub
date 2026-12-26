@@ -1,11 +1,11 @@
 import { drizzle as drizzleProxy } from "drizzle-orm/sqlite-proxy"
 
 import { assertD1Statement } from "./d1-limits.ts"
+import { resolveCloudflareD1HttpConnection } from "./d1-http-config.ts"
 import { keepOwnClient, trackDatabaseCall } from "./request-stats.ts"
 import { createSqlProxyExecutors, sqliteProxyCodecs, toSqlRow } from "./sqlite-proxy.ts"
 import { addSqliteQuery } from "./sqlite-query.ts"
 
-import { resolveConfigValue } from "../config-value.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { createD1QueryAt, defaultD1MigrationsTable, hasObjectTag } from "../internal/d1-ledger.ts"
 
@@ -50,17 +50,6 @@ function cloudflareD1HttpError(response: Response, label = "request", ...sources
   return databaseErrorDiagnostics.DATABASE_D1_REQUEST_FAILED({ detail: detail || undefined, label, status: response.status })
 }
 
-function validateD1HttpUrl(value: string, name: string) {
-  try {
-    const url = new URL(value)
-    if (url.protocol === "http:" || url.protocol === "https:") return value
-  }
-  catch {
-    // Malformed URL falls through to the diagnostic error below.
-  }
-  throw databaseErrorDiagnostics.DATABASE_INVALID_D1_HTTP_URL({ database: name })
-}
-
 function isD1HttpPayload(value: unknown): value is D1HttpPayload {
   if (!hasObjectTag(value)) return false
   const result = "result" in value ? value.result : undefined
@@ -72,29 +61,6 @@ function isRowMatrix(value: unknown): value is unknown[][] {
   return Array.isArray(value) && value.every(row => Array.isArray(row))
 }
 
-function resolveCloudflareD1HttpConnection(config: RuntimeDrizzleDatabaseConfig, databaseId: string) {
-  const http = config.cloudflare?.http
-  if (!http) return
-
-  if (http === true) {
-    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
-    const token = process.env.CLOUDFLARE_API_TOKEN?.trim()
-    if (!accountId || !token) {
-      throw databaseErrorDiagnostics.DATABASE_MISSING_D1_HTTP_CONFIG({ database: config.name, missing: "the `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` environment variables" })
-    }
-    const database = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/d1/database/${encodeURIComponent(databaseId)}`
-    return { queryUrl: `${database}/query`, token, url: `${database}/raw` }
-  }
-
-  const token = resolveConfigValue(http.authToken)?.trim()
-  const url = resolveConfigValue(http.url)?.trim()
-  if (!token || !url) {
-    throw databaseErrorDiagnostics.DATABASE_MISSING_D1_HTTP_CONFIG({ database: config.name, missing: "`cloudflare.http.url` and `cloudflare.http.authToken`" })
-  }
-  const valid = validateD1HttpUrl(url, config.name)
-  return { queryUrl: valid, token, url: valid }
-}
-
 /**
  * `db.$client` of a D1 HTTP database. `query` sends SQL that can hold several statements, as one D1 batch, and returns
  * the rows of the last statement. Migrations on start use it.
@@ -104,13 +70,6 @@ export interface D1HttpClient {
   protocol: "d1-http"
   query: D1Query
   target: string
-}
-
-function migrationTarget(endpoint: string): string {
-  const url = new URL(endpoint)
-  url.hash = ""
-  if (url.origin === "https://api.cloudflare.com") url.pathname = url.pathname.replace(/\/(?:raw|query)$/, "")
-  return url.href
 }
 
 /** A Drizzle database that sends each query to a D1 `/raw` endpoint or a proxy with the same protocol. */
@@ -196,17 +155,13 @@ export function createCloudflareD1HttpResolver<TSchema extends Record<string, un
   let cached: { database: RuntimeDrizzleDatabase<TSchema, TRelations>, token: string, url: string } | undefined
   const requestWithDeadline: typeof fetch = (input, init) => request(input, { ...init, signal: AbortSignal.timeout(d1HttpRequestTimeoutMs) })
   return () => {
-    const databaseId = resolveConfigValue(config.cloudflare?.databaseId)?.trim()
-    if (!databaseId) {
-      throw databaseErrorDiagnostics.DATABASE_MISSING_D1_HTTP_CONFIG({ database: config.name, missing: "`cloudflare.databaseId`" })
-    }
-    const { queryUrl, token, url } = resolveCloudflareD1HttpConnection(config, databaseId)!
+    const { queryUrl, target, token, url } = resolveCloudflareD1HttpConnection(config)
     if (cached?.url === url && cached.token === token) return cached.database
     const client: D1HttpClient = {
       migrationsTable: config.cloudflare?.migrationsTable ?? defaultD1MigrationsTable,
       protocol: "d1-http",
       query: createD1QueryAt(queryUrl, token, problem => databaseErrorDiagnostics.DATABASE_D1_MIGRATION_FAILED({ database: config.name, problem }), requestWithDeadline),
-      target: migrationTarget(queryUrl),
+      target,
     }
     const connection = createCloudflareD1HttpConnectionDb({ token, url }, relations, request)
     // SAFETY: In `all` object mode the raw endpoint returns a list of row objects, or an empty list for a rowless statement.

@@ -378,7 +378,11 @@ describe.each(databases)("event deliveries on %s", (_, make) => {
 
 describe("events in a D1 batch", () => {
   it("can stage after rowless D1 HTTP setup responses", async () => {
-    const request: typeof fetch = async () => Response.json({ success: true, result: [{ success: true }] })
+    const request: typeof fetch = async (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as { batch?: unknown[] }
+      const count = Array.isArray(payload.batch) ? payload.batch.length : 1
+      return Response.json({ success: true, result: Array.from({ length: count }, () => ({ success: true })) })
+    }
     const db = createCloudflareD1HttpResolver({
       cloudflare: { databaseId: "notes-id", http: { authToken: "token", url: "https://d1.example.com/raw" } },
       name: "default",
@@ -452,4 +456,58 @@ it("stages all listeners only when the previous SQLite write changed one row (#6
   await batch(sql`INSERT INTO notes VALUES ('sent') ON CONFLICT DO NOTHING RETURNING title`)
   expect(await events.deliveries()).toEqual([])
   expect(await outbox.list({ namespace: "vitehub-event-keys" })).toEqual([])
+})
+
+it("batches claims and settles in sweep() with ordering and partial-failure isolation", async () => {
+  const baseClient = createClient({ url: ":memory:" })
+  let roundTrips = 0
+  const instrumentedClient = new Proxy(baseClient, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target)
+      if ((prop === "execute" || prop === "batch") && typeof value === "function") {
+        return (...args: unknown[]) => {
+          roundTrips++
+          return Reflect.apply(value, target, args)
+        }
+      }
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+  const config = { connection: { url: ":memory:" }, dialect: "sqlite", name: "default" } as RuntimeDrizzleDatabaseConfig
+  const db = createDrizzleSqliteAdapter(config, {}, {
+    libsql: { createClient: () => instrumentedClient, drizzle: createLibsqlDrizzle },
+    missingConnection: "a URL",
+    requireRemoteUrl: false,
+  }) as unknown as TestDatabase
+  const outbox = createOutbox(db)
+  const events = createEvents(db, outbox)
+
+  const seen: string[] = []
+  installEventListeners({
+    audit: on("note.saved", ({ data }) => {
+      seen.push(data.note)
+      if (data.note === "n5") throw new Error("boom")
+    }),
+  })
+  const now = Date.now()
+  await db.transaction(async (tx) => {
+    for (let index = 0; index < 12; index++) {
+      await outbox.stage(tx, {
+        idempotencyKey: `evt_batch_${index}`,
+        payload: { data: { note: `n${index}` }, emittedAt: now - 10_000 + index, id: `evt_batch_${index}`, name: "note.saved" },
+        topic: `${eventsNamespace}:audit`,
+      }, () => {}, { createdAt: now - 10_000 + index })
+    }
+  })
+
+  roundTrips = 0
+  const result = await events.sweep({ limit: 50, now: now + 1000 })
+  expect(result).toEqual({ failed: 0, pending: 1, pruned: 0, sent: 11 })
+  expect(seen).toEqual(Array.from({ length: 12 }, (_, index) => `n${index}`))
+  expect(roundTrips).toBeLessThanOrEqual(8)
+
+  const deliveries = await events.deliveries()
+  expect(deliveries.filter(item => item.state === "sent")).toHaveLength(11)
+  expect(deliveries.filter(item => item.state === "pending")).toMatchObject([{ event: "evt_batch_5", attempts: 1, state: "pending" }])
+  baseClient.close()
 })
