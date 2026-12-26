@@ -2,6 +2,7 @@ import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError, browserSessionStateError, settleBrowserSession } from "../errors.ts"
 import { cdp } from "../controllers/cdp.ts"
 import { attachCDPPage } from "./cdp-page.ts"
+import { getCloudflareTerminator } from "./connections.ts"
 import { withBrowserTimeout } from "./timeout.ts"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
@@ -65,6 +66,10 @@ class ManagedBrowserPageSession<TConnection> implements BrowserPageSession {
     if (this.closed) return
     const closing = (async () => {
       const errors: unknown[] = []
+      const terminate = getCloudflareTerminator(this.control.client)
+      if (terminate) {
+        await boundedCleanup(terminate(), "terminate the browser session during cleanup").catch(() => {})
+      }
       try {
         await boundedCleanup(this.control.release(), "release the browser controller during session cleanup")
       }
@@ -158,6 +163,10 @@ class BrowserDefinitionBrowserImpl implements BrowserDefinitionBrowser {
     catch (error) {
       const errors = [error]
       if (control) {
+        const terminate = getCloudflareTerminator(control.client)
+        if (terminate) {
+          await boundedCleanup(terminate(), "terminate the browser session after setup failure").catch(() => {})
+        }
         try {
           await boundedCleanup(control.release(), "release the browser controller after setup failure")
         }

@@ -4,6 +4,7 @@ import { cdp } from "../controllers/cdp.ts"
 import { browserErrorDiagnostics } from "../error-diagnostics.ts"
 import { browserProviderError, sessionErrorCause } from "../errors.ts"
 import { attachCDPPage } from "./cdp-page.ts"
+import { getCloudflareTerminator } from "./connections.ts"
 import { linksExpression, markdownExpression, scrapeExpression } from "./page-actions.injected.ts"
 import { withBrowserTimeout } from "./timeout.ts"
 
@@ -179,6 +180,10 @@ export async function readPageAction(client: BrowserClient<CDPBrowserConnection>
       }, action, input)
     }
     finally {
+      const terminate = getCloudflareTerminator(control.client)
+      if (terminate) {
+        await withBrowserTimeout(terminate(), () => browserProviderError("cdp", "terminate the browser session")).catch(() => {})
+      }
       await control.release()
     }
   }

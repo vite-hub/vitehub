@@ -11,9 +11,10 @@ import { cloudflareBrowserCapabilities, localBrowserCapabilities } from "../src/
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
 import { attachManagedCDP } from "../src/internal/connections.ts"
 import { hostBrowserDriver } from "../src/internal/host-driver.ts"
-import { blockedBrowserUrl } from "../src/internal/network-guard.ts"
+import { blockedBrowserUrl, createPublicHostCache } from "../src/internal/network-guard.ts"
 import { defineBrowser } from "../src/runtime.ts"
 
+import type { LookupAddress, LookupAllOptions } from "node:dns"
 import type { CDPClient } from "../src/controllers/cdp.ts"
 import type { BrowserCapabilities } from "../src/capabilities.ts"
 import type { CDPBrowserConnection } from "../src/internal/connections.ts"
@@ -202,6 +203,100 @@ describe("network: \"public\" on a CDP page", () => {
 
   it("fails clearly on Kitesurf, which cannot intercept requests", async () => {
     await expect(attachCDPPage(fakeClient("kitesurf").client, { network: "public" })).rejects.toMatchObject({ code: "BROWSER_NETWORK_UNSUPPORTED" })
+  })
+
+  it("caches verified public host lookups per session and coalesces concurrent requests", async () => {
+    const promises: { lookup: (hostname: string, options: LookupAllOptions) => Promise<LookupAddress[]> } = dns
+    const lookup = vi.spyOn(promises, "lookup").mockResolvedValue([{ address: "93.184.216.34", family: 4 }])
+    syncBuiltinESMExports()
+    try {
+      const first = fakeClient()
+      await attachCDPPage(first.client, { network: "public" })
+      for (let i = 0; i < 5; i++) {
+        first.emit("Fetch.requestPaused", { request: { url: `https://cdn.example.test/asset-${i}.js` }, requestId: `r-${i}` })
+      }
+      await vi.waitFor(() => expect(first.sent("Fetch.continueRequest")).toHaveLength(5))
+      expect(lookup).toHaveBeenCalledTimes(1)
+
+      first.emit("Fetch.requestPaused", { request: { url: "https://cdn.example.test/later.js" }, requestId: "r-later" })
+      await vi.waitFor(() => expect(first.sent("Fetch.continueRequest")).toHaveLength(6))
+      expect(lookup).toHaveBeenCalledTimes(1)
+
+      const second = fakeClient()
+      await attachCDPPage(second.client, { network: "public" })
+      second.emit("Fetch.requestPaused", { request: { url: "https://cdn.example.test/fresh.js" }, requestId: "r-second" })
+      await vi.waitFor(() => expect(second.sent("Fetch.continueRequest")).toHaveLength(1))
+      expect(lookup).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      lookup.mockRestore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  it("never caches private or failed host lookups and re-checks after TTL expiry", async () => {
+    vi.useFakeTimers()
+    try {
+      let answer: string | undefined
+      const resolveHost = vi.fn(async () => answer)
+      const cache = createPublicHostCache(resolveHost, 5_000, 2)
+
+      expect(await cache("rebind.test")).toBeUndefined()
+      expect(await cache("rebind.test")).toBeUndefined()
+      expect(resolveHost).toHaveBeenCalledTimes(1)
+
+      answer = "rebind.test resolves to 127.0.0.1, a loopback address"
+      vi.advanceTimersByTime(5_001)
+      expect(await cache("rebind.test")).toBe(answer)
+      expect(resolveHost).toHaveBeenCalledTimes(2)
+
+      expect(await cache("rebind.test")).toBe(answer)
+      expect(resolveHost).toHaveBeenCalledTimes(3)
+
+      answer = undefined
+      expect(await cache("a.test")).toBeUndefined()
+      expect(await cache("b.test")).toBeUndefined()
+      expect(await cache("c.test")).toBeUndefined()
+      expect(resolveHost).toHaveBeenCalledTimes(6)
+      expect(await cache("b.test")).toBeUndefined()
+      expect(await cache("c.test")).toBeUndefined()
+      expect(resolveHost).toHaveBeenCalledTimes(6)
+      expect(await cache("a.test")).toBeUndefined()
+      expect(resolveHost).toHaveBeenCalledTimes(7)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("skips redundant per-request DNS checks when an in-process egress proxy enforces connections", async () => {
+    const promises: { lookup: (hostname: string, options: LookupAllOptions) => Promise<LookupAddress[]> } = dns
+    const lookup = vi.spyOn(promises, "lookup").mockResolvedValue([{ address: "93.184.216.34", family: 4 }])
+    syncBuiltinESMExports()
+    try {
+      const fake = fakeClient()
+      const clientWithProxy: CDPClient = {
+        ...fake.client,
+        onNetworkBlocked: () => () => {},
+      }
+      await attachCDPPage(clientWithProxy, { network: "public" })
+
+      fake.emit("Fetch.requestPaused", { request: { url: "https://cdn.example.test/app.js" }, requestId: "pub-1" })
+      fake.emit("Fetch.requestPaused", { request: { url: "http://127.0.0.1/secret" }, requestId: "priv-1" })
+      fake.emit("Fetch.requestPaused", { request: { url: "file:///etc/passwd" }, requestId: "file-1" })
+      fake.emit("Target.attachedToTarget", { sessionId: "sw-1", targetInfo: { type: "service_worker" } })
+      fake.emit("Fetch.requestPaused", { request: { url: "https://cdn.example.test/sw.js" }, requestId: "sw-req" }, "sw-1")
+
+      await vi.waitFor(() => {
+        expect(fake.sent("Fetch.continueRequest")).toEqual([{ params: { requestId: "pub-1" }, sessionId: "page-session" }])
+        expect(fake.sent("Fetch.failRequest")).toHaveLength(3)
+      })
+      expect(lookup).not.toHaveBeenCalled()
+    }
+    finally {
+      lookup.mockRestore()
+      syncBuiltinESMExports()
+    }
   })
 })
 
