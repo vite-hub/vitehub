@@ -4,12 +4,18 @@ import type { EmailMessage } from "../src/types.ts"
 
 const sendMail = vi.fn()
 const close = vi.fn()
-const createTransport = vi.fn(() => ({ close, sendMail }))
+const createTransport = vi.fn((): { close: typeof close, sendMail: typeof sendMail, transporter?: unknown } => ({ close, sendMail }))
 
 vi.mock("nodemailer", () => ({ createTransport }))
 
 const { createEmail } = await import("../src/client.ts")
 const { default: smtp } = await import("../src/drivers/smtp.ts")
+
+const poolDefaults = {
+  maxConnections: 5,
+  maxMessages: 100,
+  pool: true,
+}
 
 const message: EmailMessage = {
   attachments: [{ content: new Uint8Array([1, 2, 3]), filename: "report.bin" }],
@@ -26,11 +32,12 @@ const message: EmailMessage = {
 const context = { attempt: 1, driver: "smtp", meta: {} }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.clearAllMocks()
 })
 
 describe("SMTP Email driver", () => {
-  it("sends the portable message through nodemailer and returns its message id", async () => {
+  it("sends the portable message through a pooled nodemailer transporter and returns its message id", async () => {
     sendMail.mockResolvedValueOnce({ messageId: "<1@example.com>" })
     const driver = smtp({ host: "smtp.example.com", pass: "secret", port: "2525", user: "mailer" })
 
@@ -39,6 +46,7 @@ describe("SMTP Email driver", () => {
     expect(error).toBeUndefined()
     expect(sent).toMatchObject({ driver: "smtp", id: "<1@example.com>" })
     expect(createTransport).toHaveBeenCalledWith({
+      ...poolDefaults,
       auth: { pass: "secret", user: "mailer" },
       host: "smtp.example.com",
       port: 2525,
@@ -56,13 +64,37 @@ describe("SMTP Email driver", () => {
       to: ["ada@example.com", "\"Grace\" <grace@example.com>"],
     }))
     expect(sendMail.mock.calls[0]?.[0].attachments[0].content).toEqual(Buffer.from([1, 2, 3]))
+    expect(close).not.toHaveBeenCalled()
+
+    await driver.close?.()
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it("reuses one pooled transporter across sequential and concurrent sends", async () => {
+    sendMail.mockResolvedValue({ messageId: "<pooled@example.com>" })
+    const driver = smtp({ host: "smtp.example.com" })
+
+    await Promise.all([
+      driver.send(message, context),
+      driver.send(message, context),
+      driver.send(message, context),
+    ])
+    await driver.send(message, context)
+    await driver.send(message, context)
+
+    expect(createTransport).toHaveBeenCalledOnce()
+    expect(sendMail).toHaveBeenCalledTimes(5)
+    expect(close).not.toHaveBeenCalled()
+
+    await driver.close?.()
     expect(close).toHaveBeenCalledOnce()
   })
 
   it("leaves omitted recipient fields undefined and escapes quoted display names", async () => {
     sendMail.mockResolvedValueOnce({ messageId: "<3@example.com>" })
+    const driver = smtp({ host: "smtp.example.com" })
 
-    await smtp({ host: "smtp.example.com" }).send({
+    await driver.send({
       from: "hello@example.com",
       subject: "Hi",
       text: "Hi",
@@ -74,34 +106,45 @@ describe("SMTP Email driver", () => {
     expect(mail.cc).toBeUndefined()
     expect(mail.bcc).toBeUndefined()
     expect(mail.replyTo).toBeUndefined()
+    await driver.close?.()
   })
 
   it("reads secure and the default port from string options", async () => {
     sendMail.mockResolvedValue({ messageId: "<2@example.com>" })
+    const first = smtp({ host: "smtp.example.com", secure: "true" })
+    const second = smtp({ host: "smtp.example.com", port: 465 })
+    const third = smtp({ host: "smtp.example.com" })
 
-    await smtp({ host: "smtp.example.com", secure: "true" }).send(message, context)
-    await smtp({ host: "smtp.example.com", port: 465 }).send(message, context)
-    await smtp({ host: "smtp.example.com" }).send(message, context)
+    await first.send(message, context)
+    await second.send(message, context)
+    await third.send(message, context)
 
     expect(createTransport.mock.calls).toEqual([
-      [{ host: "smtp.example.com", port: 465, secure: true }],
-      [{ host: "smtp.example.com", port: 465, secure: true }],
-      [{ host: "smtp.example.com", port: 587, secure: false }],
+      [{ ...poolDefaults, host: "smtp.example.com", port: 465, secure: true }],
+      [{ ...poolDefaults, host: "smtp.example.com", port: 465, secure: true }],
+      [{ ...poolDefaults, host: "smtp.example.com", port: 587, secure: false }],
     ])
+    await first.close?.()
+    await second.close?.()
+    await third.close?.()
   })
 
   it("requires STARTTLS for login unless the connection already uses TLS", async () => {
     const auth = { user: "mailer", pass: "secret" }
     const host = "smtp.example.com"
     sendMail.mockResolvedValue({ messageId: "<tls@example.com>" })
+    const starttls = smtp({ host, ...auth })
+    const implicitTls = smtp({ host, ...auth, port: 465 })
 
-    await smtp({ host, ...auth }).send(message, context)
-    await smtp({ host, ...auth, port: 465 }).send(message, context)
+    await starttls.send(message, context)
+    await implicitTls.send(message, context)
 
     expect(createTransport.mock.calls).toEqual([
-      [{ auth, host, port: 587, requireTLS: true, secure: false }],
-      [{ auth, host, port: 465, requireTLS: false, secure: true }],
+      [{ ...poolDefaults, auth, host, port: 587, requireTLS: true, secure: false }],
+      [{ ...poolDefaults, auth, host, port: 465, requireTLS: false, secure: true }],
     ])
+    await starttls.close?.()
+    await implicitTls.close?.()
   })
 
   it.each([
@@ -114,23 +157,168 @@ describe("SMTP Email driver", () => {
   })
 
   it.each([
-    [{ code: "EAUTH", responseCode: 535 }, "AUTH", false],
-    [{ code: "ECONNECTION" }, "NETWORK", false],
-    [{ code: "ETIMEDOUT" }, "TIMEOUT", false],
-    [{ code: "EENVELOPE", responseCode: 550 }, "INVALID_OPTIONS", false],
-    [{ code: "ECONNECTION", responseCode: 421 }, "RATE_LIMIT", true],
-    [{ code: "EENVELOPE", responseCode: 450 }, "RATE_LIMIT", true],
-    [{ code: "EENVELOPE", responseCode: 451 }, "RATE_LIMIT", true],
-    [{ code: "EENVELOPE", responseCode: 452 }, "RATE_LIMIT", true],
-    [{ code: "EMESSAGE", responseCode: 451 }, "RATE_LIMIT", true],
-    [{ code: "EMESSAGE", responseCode: 554 }, "PROVIDER", false],
-  ])("maps nodemailer error %o to %s", async (failure, code, retryable) => {
+    [{ code: "EAUTH", responseCode: 535 }, "AUTH", false, true],
+    [{ code: "ECONNECTION" }, "NETWORK", false, true],
+    [{ code: "ETIMEDOUT" }, "TIMEOUT", false, true],
+    [{ code: "EENVELOPE", responseCode: 550 }, "INVALID_OPTIONS", false, false],
+    [{ code: "ECONNECTION", responseCode: 421 }, "RATE_LIMIT", true, true],
+    [{ code: "EENVELOPE", responseCode: 450 }, "RATE_LIMIT", true, false],
+    [{ code: "EENVELOPE", responseCode: 451 }, "RATE_LIMIT", true, false],
+    [{ code: "EENVELOPE", responseCode: 452 }, "RATE_LIMIT", true, false],
+    [{ code: "EMESSAGE", responseCode: 451 }, "RATE_LIMIT", true, false],
+    [{ code: "EMESSAGE", responseCode: 554 }, "PROVIDER", false, false],
+  ])("maps nodemailer error %o to %s", async (failure, code, retryable, resetsPool) => {
     sendMail.mockRejectedValueOnce(Object.assign(new Error("SMTP failed"), failure))
+    const driver = smtp({ host: "smtp.example.com" })
 
-    const [error] = await smtp({ host: "smtp.example.com" }).send(message, context)
+    const [error] = await driver.send(message, context)
 
     expect(error).toMatchObject({ code, driver: "smtp", retryable })
+    if (resetsPool) expect(close).toHaveBeenCalledOnce()
+    else expect(close).not.toHaveBeenCalled()
+    await driver.close?.()
+  })
+
+  it("resets the cached transporter after a fatal connection error and recovers on the next send", async () => {
+    sendMail
+      .mockRejectedValueOnce(Object.assign(new Error("Connection closed"), { code: "ECONNECTION" }))
+      .mockResolvedValueOnce({ messageId: "<recovered@example.com>" })
+    const driver = smtp({ host: "smtp.example.com" })
+
+    const [firstError] = await driver.send(message, context)
+    expect(firstError).toMatchObject({ code: "NETWORK", driver: "smtp" })
     expect(close).toHaveBeenCalledOnce()
+
+    const [secondError, sent] = await driver.send(message, context)
+    expect(secondError).toBeUndefined()
+    expect(sent).toMatchObject({ driver: "smtp", id: "<recovered@example.com>" })
+    expect(createTransport).toHaveBeenCalledTimes(2)
+    await driver.close?.()
+  })
+
+  it("waits for concurrent sends on a retiring transporter before closing it", async () => {
+    let finishSecond: ((value: { messageId: string }) => void) | undefined
+    sendMail
+      .mockRejectedValueOnce(Object.assign(new Error("Socket dropped"), { code: "ESOCKET" }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = resolve }))
+      .mockResolvedValueOnce({ messageId: "<fresh@example.com>" })
+    const driver = smtp({ host: "smtp.example.com" })
+
+    const first = driver.send(message, context)
+    const second = driver.send(message, context)
+    const [firstError] = await first
+    expect(firstError).toMatchObject({ code: "NETWORK" })
+    expect(close).not.toHaveBeenCalled()
+
+    const [thirdError, thirdSent] = await driver.send(message, context)
+    expect(thirdError).toBeUndefined()
+    expect(thirdSent).toMatchObject({ id: "<fresh@example.com>" })
+    expect(createTransport).toHaveBeenCalledTimes(2)
+
+    finishSecond?.({ messageId: "<second@example.com>" })
+    const [secondError, secondSent] = await second
+    expect(secondError).toBeUndefined()
+    expect(secondSent).toMatchObject({ id: "<second@example.com>" })
+    expect(close).toHaveBeenCalledOnce()
+    await driver.close?.()
+    expect(close).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps the pooled transporter after a per-message rejection", async () => {
+    sendMail
+      .mockRejectedValueOnce(Object.assign(new Error("Mailbox unavailable"), { code: "EENVELOPE", responseCode: 550 }))
+      .mockResolvedValueOnce({ messageId: "<next@example.com>" })
+    const driver = smtp({ host: "smtp.example.com" })
+
+    const [firstError] = await driver.send(message, context)
+    const [secondError, sent] = await driver.send(message, context)
+
+    expect(firstError).toMatchObject({ code: "INVALID_OPTIONS" })
+    expect(secondError).toBeUndefined()
+    expect(sent).toMatchObject({ id: "<next@example.com>" })
+    expect(createTransport).toHaveBeenCalledOnce()
+    expect(close).not.toHaveBeenCalled()
+    await driver.close?.()
+  })
+
+  it("closes the idle transporter with an unref'd timer and reopens lazily on the next send", async () => {
+    vi.useFakeTimers()
+    sendMail.mockResolvedValue({ messageId: "<idle@example.com>" })
+    const unref = vi.fn()
+    const realSetTimeout = globalThis.setTimeout
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation((handler, timeout, ...args) => {
+      const timer = realSetTimeout(handler, timeout, ...args)
+      timer.unref = () => {
+        unref()
+        return timer
+      }
+      return timer
+    })
+    const driver = smtp({ host: "smtp.example.com" })
+
+    try {
+      await driver.send(message, context)
+      expect(unref).toHaveBeenCalledOnce()
+      expect(close).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(close).not.toHaveBeenCalled()
+
+      await driver.send(message, context)
+      expect(createTransport).toHaveBeenCalledOnce()
+      expect(unref).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(close).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(close).toHaveBeenCalledOnce()
+
+      await driver.send(message, context)
+      expect(createTransport).toHaveBeenCalledTimes(2)
+      await driver.close?.()
+    }
+    finally {
+      setTimeoutSpy.mockRestore()
+    }
+  })
+
+  it("unrefs idle pooled sockets after sending and refs them again on reuse", async () => {
+    const socket = { ref: vi.fn(), unref: vi.fn() }
+    createTransport.mockReturnValueOnce({
+      close,
+      sendMail,
+      transporter: { _connections: [{ connection: { _socket: socket } }] },
+    })
+    sendMail.mockResolvedValue({ messageId: "<sock@example.com>" })
+    const driver = smtp({ host: "smtp.example.com" })
+
+    await driver.send(message, context)
+    expect(socket.ref).toHaveBeenCalledTimes(1)
+    expect(socket.unref).toHaveBeenCalledTimes(1)
+
+    await driver.send(message, context)
+    expect(socket.ref).toHaveBeenCalledTimes(2)
+    expect(socket.unref).toHaveBeenCalledTimes(2)
+    await driver.close?.()
+  })
+
+  it("makes close() idempotent and allows lazy recreation on later sends", async () => {
+    sendMail.mockResolvedValue({ messageId: "<reopen@example.com>" })
+    const driver = smtp({ host: "smtp.example.com" })
+
+    await driver.close?.()
+    expect(close).not.toHaveBeenCalled()
+
+    await driver.send(message, context)
+    await driver.close?.()
+    await driver.close?.()
+    expect(close).toHaveBeenCalledOnce()
+
+    await driver.send(message, context)
+    expect(createTransport).toHaveBeenCalledTimes(2)
+    await driver.close?.()
+    expect(close).toHaveBeenCalledTimes(2)
   })
 
   it.each([
@@ -155,9 +343,11 @@ describe("SMTP Email driver", () => {
 
   it("sends through createEmail()", async () => {
     sendMail.mockResolvedValueOnce({ messageId: "<3@example.com>" })
+    const driver = smtp({ host: "smtp.example.com" })
 
-    await expect(createEmail({ driver: smtp({ host: "smtp.example.com" }) }).send(message))
+    await expect(createEmail({ driver }).send(message))
       .resolves.toEqual([undefined, { driver: "smtp", id: "<3@example.com>" }])
+    await driver.close?.()
   })
 
   it("adds unsubscribe headers on direct sends and through createEmail()", async () => {
@@ -168,12 +358,14 @@ describe("SMTP Email driver", () => {
     await expect(driver.send(subscription, context)).resolves.toEqual([undefined, expect.anything()])
     await expect(createEmail({ driver }).send(subscription)).resolves.toEqual([undefined, expect.anything()])
     expect(sendMail).toHaveBeenCalledTimes(2)
+    expect(createTransport).toHaveBeenCalledOnce()
     expect(sendMail.mock.calls[0]?.[0].headers).toEqual({
       "X-Trace-Id": "trace-1",
       "List-Unsubscribe": "<https://example.com/unsubscribe>",
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     })
     expect(sendMail.mock.calls[1]?.[0].headers).toEqual(sendMail.mock.calls[0]?.[0].headers)
+    await driver.close?.()
   })
 
   it("reports rejected recipients without suggesting a retry of the entire message", async () => {
@@ -181,7 +373,8 @@ describe("SMTP Email driver", () => {
     const rejected = ["grace@example.com"]
     const messageId = "<partial@example.com>"
     sendMail.mockResolvedValueOnce({ accepted, rejected, messageId })
-    const email = createEmail({ driver: smtp({ host: "smtp.example.com" }) })
+    const driver = smtp({ host: "smtp.example.com" })
+    const email = createEmail({ driver })
 
     await expect(email.send(message)).resolves.toEqual([
       expect.objectContaining({
@@ -193,7 +386,8 @@ describe("SMTP Email driver", () => {
       }),
       undefined,
     ])
-    expect(close).toHaveBeenCalledOnce()
+    expect(close).not.toHaveBeenCalled()
+    await driver.close?.()
   })
 })
 
