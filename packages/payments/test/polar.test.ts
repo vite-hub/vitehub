@@ -31,7 +31,7 @@ it("checks Polar on return, delivers once with tax and reads cumulative refunds 
   const { runtime, fetcher, onPaid, current } = await shop()
   expect(fetcher.mock.calls[0]![0]).toBe("https://sandbox-api.polar.sh/v1/checkouts/")
   expect(JSON.parse(String(fetcher.mock.calls[0]![1]?.body))).toMatchObject({
-    prices: { book: [{ amount_type: "fixed", price_amount: 1990, price_currency: "eur" }] },
+    prices: { book: [{ amount_type: "fixed", tax_behavior: "exclusive", price_amount: 1990, price_currency: "eur" }] },
     success_url: "https://shop.test/done?s={CHECKOUT_ID}", return_url: order().cancelUrl, allow_discount_codes: false,
   })
   current(paid)

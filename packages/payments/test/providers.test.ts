@@ -380,6 +380,19 @@ describe.each(Object.entries(dialects))("a provider of the app on %s", (_, open)
     }
   })
 
+  it("skips delivery when a replaced session reports a full refund by amount alone", async () => {
+    const vendor = qrVendor()
+    const onPaid = vi.fn()
+    const { runtime } = makeRuntime(await open(), onPaid, { provider: vendor.provider })
+    const [, first] = await runtime.checkout(order())
+    await runtime.fetch(await vendor.failed(first!.session))
+    const [, next] = await runtime.checkout(order())
+    expect(next!.session).not.toBe(first!.session)
+    await runtime.fetch(await vendor.send({ kind: "paid", session: first!.session, amount: 1990, currency: "eur", email: null, paymentIntent: "first", refundedAmount: 1990 }))
+    expect(onPaid).not.toHaveBeenCalled()
+    expect((await runtime.get("order-1"))[1]).toMatchObject({ status: "open", session: next!.session, refundedAmount: 0 })
+  })
+
   it("keeps a partial refund when a replaced session pays the order", async () => {
     const vendor = qrVendor()
     const onPaid = vi.fn()

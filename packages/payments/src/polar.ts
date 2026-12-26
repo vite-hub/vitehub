@@ -79,7 +79,7 @@ export function polar({ sandbox = false } = {}): PaymentProvider {
       const product = requiredEnv("POLAR_PRODUCT_ID")
       const result = await call("/checkouts/", checkout, JSON.stringify({
         products: [product],
-        prices: { [product]: [{ amount_type: "fixed", price_amount: input.amount, price_currency: input.currency }] },
+        prices: { [product]: [{ amount_type: "fixed", tax_behavior: "exclusive", price_amount: input.amount, price_currency: input.currency }] },
         currency: input.currency,
         allow_discount_codes: false,
         customer_email: input.email,

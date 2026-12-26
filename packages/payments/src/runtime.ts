@@ -259,8 +259,10 @@ export function createPaymentsRuntime(options: PaymentsRuntimeOptions): Payments
     }
     const token = crypto.randomUUID()
     if (event.refundedAmount || event.fullyRefunded) {
-      const recorded = await store.refund({ session: event.session, refundedAmount: event.refundedAmount ?? 0, full: event.fullyRefunded }, now())
-      if (!recorded && event.fullyRefunded) return json(200, { received: true, ignored: "refunded session" })
+      const refundedAmount = event.refundedAmount ?? 0
+      const full = event.fullyRefunded ?? refundedAmount >= (event.amount ?? row.amount)
+      const recorded = await store.refund({ session: event.session, refundedAmount, full }, now())
+      if (!recorded && full) return json(200, { received: true, ignored: "refunded session" })
     }
     const paid = { paidAmount: event.amount ?? row.amount, refundedAmount: event.refundedAmount ?? 0, email: event.email, paymentIntent: event.paymentIntent }
     const claimed = await store.claim(event.session, paid, token, now(), claimMs)
