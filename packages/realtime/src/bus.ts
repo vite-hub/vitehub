@@ -328,12 +328,24 @@ const postgresChannel = "vitehub_realtime"
 const maxNotifyPayload = 7_900
 const maxInlineMessageBytes = Math.floor((maxNotifyPayload - 1) / 4) * 3
 const postgresMessageRetentionSeconds = 300
+const postgresMessageRetentionBatchSize = 500
 const postgresConnections = 6
 const postgresLockedSaves = 3
 const postgresSetupLock = 0x76687274
 
+function isPostgresPermissionError(error: unknown): boolean {
+  let current: unknown = error
+  const seen = new Set<unknown>()
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current)
+    if (Reflect.get(current, "code") === "42501") return true
+    current = Reflect.get(current, "cause")
+  }
+  return false
+}
+
 interface PostgresClient {
-  <T extends readonly object[] = Array<Record<string, unknown>>>(strings: TemplateStringsArray, ...values: unknown[]): Promise<T & { count: number }>
+  (strings: TemplateStringsArray, ...values: unknown[]): Promise<Array<Record<string, unknown>> & { count: number }>
   begin<T>(task: (transaction: PostgresClient) => Promise<T>): Promise<T>
   listen(channel: string, onnotify: (payload: string) => void, onlisten?: () => void): Promise<{ unlisten(): Promise<void> }>
   end(options?: { timeout?: number }): Promise<void>
@@ -395,6 +407,15 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
       await transaction`select pg_advisory_xact_lock(${postgresSetupLock})`
       await transaction`create table if not exists vitehub_realtime_rooms (namespace text not null, room_key text not null, epoch text not null, digest text, state bytea not null, pending boolean not null default false, updated_at timestamptz not null default now(), primary key (namespace, room_key))`
       await transaction`create table if not exists vitehub_realtime_messages (id bigserial primary key, payload bytea not null, created_at timestamptz not null default now())`
+      await transaction`savepoint vitehub_realtime_messages_index`
+      try {
+        await transaction`create index if not exists vitehub_realtime_messages_created_at on vitehub_realtime_messages (created_at)`
+        await transaction`release savepoint vitehub_realtime_messages_index`
+      }
+      catch (error) {
+        await transaction`rollback to savepoint vitehub_realtime_messages_index`
+        if (!isPostgresPermissionError(error)) throw error
+      }
     })
   }
   catch (error) {
@@ -436,7 +457,7 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
       const [row] = await sql`insert into vitehub_realtime_messages (payload) values (${payload}) returning id`
       await sql`select pg_notify(${channel}, ${`r${String(row?.id)}`})`
       if (++published % 100 === 1) {
-        await sql`delete from vitehub_realtime_messages where created_at < now() - make_interval(secs => ${postgresMessageRetentionSeconds})`
+        await sql`delete from vitehub_realtime_messages where id = any(array(select id from vitehub_realtime_messages where created_at < now() - make_interval(secs => ${postgresMessageRetentionSeconds}) limit ${postgresMessageRetentionBatchSize}))`
       }
     }),
     subscribe: (listener, resubscribed) => delivery.subscribe(listener, resubscribed),
