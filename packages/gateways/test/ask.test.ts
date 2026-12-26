@@ -186,4 +186,98 @@ describe("gateway.ask()", () => {
     expect({ ...typesafe({ apiKey: "k" }) }).toEqual({ apiKey: "k", baseURL: {}, name: "typesafe" })
     expect(Object.keys(vercel({ apiKey: "k" }))).toEqual(["name", "baseURL", "apiKey"])
   })
+
+  it("runs multi-batch ask.each() requests with bounded concurrency and preserves key and usage order", async () => {
+    const items = Array.from({ length: 12 }, (_, index) => `k${index}`)
+    const largeQuestions = ask.each(items, {
+      key: item => item,
+      question: item => ask.if(`Evaluate ${item}: ${"x".repeat(22_000)}`),
+    })
+    let active = 0
+    let maxActive = 0
+    let callIndex = 0
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const current = callIndex++
+      active++
+      maxActive = Math.max(maxActive, active)
+      const body = JSON.parse(String(init?.body)) as { questions: Record<string, unknown> }
+      const delay = (6 - current) * 15
+      await new Promise(resolve => setTimeout(resolve, Math.max(delay, 5)))
+      active--
+      const keys = Object.keys(body.questions)
+      return Response.json({
+        answers: Object.fromEntries(keys.map(name => [name, { type: "noul", noul: 0.9 }])),
+        model: "jev-test",
+        usage: { input_tokens: 100 + current, output_tokens: keys.length },
+      })
+    })
+    const usages: unknown[] = []
+    const [error, answers] = await typesafe({ apiKey: "ts-key", fetch }).ask("ticket", largeQuestions, { onUsage: usage => usages.push(usage) })
+    expect(error).toBeUndefined()
+    expect(fetch).toHaveBeenCalledTimes(6)
+    expect(maxActive).toBeGreaterThan(1)
+    expect(maxActive).toBeLessThanOrEqual(5)
+    expect(Object.keys(answers!)).toEqual(items)
+    expect(usages).toEqual([
+      { model: "jev-test", provider: "typesafe", usage: { inputTokens: 100, outputTokens: 2, totalTokens: 102 } },
+      { model: "jev-test", provider: "typesafe", usage: { inputTokens: 101, outputTokens: 2, totalTokens: 103 } },
+      { model: "jev-test", provider: "typesafe", usage: { inputTokens: 102, outputTokens: 2, totalTokens: 104 } },
+      { model: "jev-test", provider: "typesafe", usage: { inputTokens: 103, outputTokens: 2, totalTokens: 105 } },
+      { model: "jev-test", provider: "typesafe", usage: { inputTokens: 104, outputTokens: 2, totalTokens: 106 } },
+      { model: "jev-test", provider: "typesafe", usage: { inputTokens: 105, outputTokens: 2, totalTokens: 107 } },
+    ])
+  })
+
+  it("cancels sibling multi-batch requests on a partial provider error and does not start remaining batches", async () => {
+    const items = Array.from({ length: 14 }, (_, index) => `k${index}`)
+    const largeQuestions = ask.each(items, {
+      key: item => item,
+      question: item => ask.if(`Evaluate ${item}: ${"x".repeat(22_000)}`),
+    })
+    let abortedSiblings = 0
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { questions: Record<string, unknown> }
+      if (Object.hasOwn(body.questions, "k2")) {
+        return Response.json({ error: { message: "bad key" } }, { status: 401 })
+      }
+      return await new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          resolve(Response.json({
+            answers: Object.fromEntries(Object.keys(body.questions).map(name => [name, { type: "noul", noul: 0.9 }])),
+          }))
+        }, 500)
+        init?.signal?.addEventListener("abort", () => {
+          clearTimeout(timer)
+          abortedSiblings++
+          reject(init.signal?.reason)
+        }, { once: true })
+      })
+    })
+    const [error, answers] = await typesafe({ apiKey: "ts-key", fetch }).ask("ticket", largeQuestions)
+    expect(answers).toBeUndefined()
+    expect(error).toMatchObject({ code: "GATEWAYS_R0008", providerStatus: 401, status: 503 })
+    expect(fetch).toHaveBeenCalledTimes(5)
+    expect(abortedSiblings).toBe(4)
+  })
+
+  it("propagates caller abort signals across multi-batch ask.each() requests", async () => {
+    const items = Array.from({ length: 12 }, (_, index) => `k${index}`)
+    const largeQuestions = ask.each(items, {
+      key: item => item,
+      question: item => ask.if(`Evaluate ${item}: ${"x".repeat(22_000)}`),
+    })
+    const controller = new AbortController()
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      return await new Promise<Response>((_resolve, reject) => {
+        if (init?.signal?.aborted) {
+          reject(init.signal.reason)
+          return
+        }
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true })
+        if (fetch.mock.calls.length === 2) controller.abort(new Error("caller cancelled"))
+      })
+    })
+    await expect(askAiGateway(typesafe({ apiKey: "ts-key", fetch }), "ticket", largeQuestions, { signal: controller.signal })).rejects.toThrow("caller cancelled")
+    expect(fetch.mock.calls.length).toBeLessThanOrEqual(5)
+  })
 })

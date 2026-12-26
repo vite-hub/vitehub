@@ -47,14 +47,30 @@ it("reports a refused Gmail OAuth refresh with a code, the HTTP status, and a fi
 
 describe("listGmailHistory()", () => {
   it("reports which added messages history already lists under INBOX, without changing ids", async () => {
-    const client = async () => ({ historyId: "9", nextPageToken: "next", history: [
-      { messagesAdded: [{ message: { id: "inbox", labelIds: ["INBOX", "UNREAD"] } }, { message: { id: "sent", labelIds: ["SENT"] } }] },
-      { messagesAdded: [{ message: { id: "unknown" } }, { message: { id: "empty", labelIds: [] } }] },
-      {},
-    ] })
+    const queries: unknown[] = []
+    const client = async (request: { query?: Record<string, unknown> }) => {
+      queries.push(request.query)
+      return { historyId: "9", nextPageToken: "next", history: [
+        { messagesAdded: [{ message: { id: "inbox", labelIds: ["INBOX", "UNREAD"] } }, { message: { id: "sent", labelIds: ["SENT"] } }] },
+        { messagesAdded: [{ message: { id: "unknown" } }, { message: { id: "empty", labelIds: [] } }] },
+        {},
+      ] }
+    }
     await expect(listGmailHistory(client, { startHistoryId: "1" })).resolves.toEqual({
       historyId: "9", ids: ["inbox", "sent", "unknown", "empty"], inboxIds: ["inbox"], nextPageToken: "next",
     })
+    expect(queries).toEqual([{
+      fields: "history(messagesAdded(message(id,labelIds))),historyId,nextPageToken",
+      historyTypes: ["messageAdded"],
+      maxResults: 500,
+      pageToken: undefined,
+      startHistoryId: "1",
+    }])
+  })
+
+  it("rejects malformed history payloads", async () => {
+    const client = async () => ({ historyId: "9", history: [{ messagesAdded: [{ message: { id: 123 } }] }] })
+    await expect(listGmailHistory(client, { startHistoryId: "1" })).rejects.toMatchObject({ code: "CHANNEL_GMAIL_RESPONSE_INVALID" })
   })
 })
 
@@ -102,6 +118,34 @@ describe("Gmail message body", () => {
     { name: "a style block", mimeType: "text/html", content: `ab<style>${"a{}".repeat(20_000)}</style>cd`, limit: 4, text: "ab c" },
   ])("reads more of the body when its decoded start ends inside $name", async ({ mimeType, content, limit, text }) => {
     expect(await bodyText(mimeType, content, limit)).toBe(text)
+  })
+
+  it("keeps <header> content intact while stripping <head>, <style>, <script>, and handling unclosed <script>", async () => {
+    const html = `<html><head><title>Meta</title><style>body{color:red}</style></head><body><header><nav>Top Nav</nav></header><p>Main body</p><head><title>Quoted</title></head><script>ignored()</script><script>tail`
+    expect(await bodyText("text/html", html, 200)).toBe("Top Nav Main body\ntail")
+  })
+
+  it("does not re-decode a large HTML email past its first chunk because of a <header> element", async () => {
+    const atob = vi.spyOn(globalThis, "atob")
+    onTestFinished(() => atob.mockRestore())
+    const html = `<header>Banner text</header><main>${"<p>Body paragraph content.</p>".repeat(12_000)}</main>`
+    expect(await bodyText("text/html", html, 30)).toBe("Banner text Body paragraph con")
+    expect(atob.mock.calls.map(([data]) => data.length)).toEqual([65_536])
+  })
+
+  it.each([
+    { name: "missing threadId", payload: { id: "m1" } },
+    { name: "non-string labelId", payload: { id: "m1", labelIds: [1], threadId: "t1" } },
+    { name: "invalid header entry", payload: { id: "m1", payload: { headers: [{ name: "From", value: 42 }] }, threadId: "t1" } },
+    { name: "non-numeric part size", payload: { id: "m1", payload: { body: { size: "10" } }, threadId: "t1" } },
+  ])("rejects malformed Gmail message JSON ($name)", async ({ payload }) => {
+    const client = async () => payload
+    await expect(getGmailMessage(client, "m1", 100)).rejects.toMatchObject({ code: "CHANNEL_GMAIL_RESPONSE_INVALID" })
+  })
+
+  it("throws on malformed base64url body payloads", async () => {
+    const client = async () => ({ id: "m1", threadId: "t1", payload: { body: { data: "!!!not-base64!!!" }, mimeType: "text/plain" } })
+    await expect(getGmailMessage(client, "m1", 100)).rejects.toThrow()
   })
 })
 

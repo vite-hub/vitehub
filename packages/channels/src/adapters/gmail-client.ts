@@ -3,9 +3,10 @@ import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { channelErrors } from "../error-diagnostics.ts"
-import { bodyText, flattenParts, messageBodyPart } from "./gmail-body.ts"
+import { bodyTextFromPart } from "./gmail-body.ts"
+import { inspectPayload, parseApiMessage, parseApiThread, parseHistoryList, readMessageHeaders } from "./gmail-parse.ts"
 import type { ChannelSyncPlan, ChannelSyncProvider } from "../sync/definition.ts"
-import type { GmailApiPart } from "./gmail-body.ts"
+import type { GmailApiMessage, GmailParseResult } from "./gmail-parse.ts"
 
 export { readGmailPush, verifyGoogleOidcToken } from "./gmail-oidc.ts"
 export type { GmailPushResult, GoogleOidcExpectation } from "./gmail-oidc.ts"
@@ -93,30 +94,13 @@ export function gmailSettings(namespace: Record<string, unknown>, env: (name: st
   return settings
 }
 
-const partSchema: v.GenericSchema<GmailApiPart> = v.object({
-  body: v.optional(v.object({ attachmentId: v.optional(v.string()), data: v.optional(v.string()), size: v.optional(v.number()) })),
-  filename: v.optional(v.string()),
-  headers: v.optional(v.array(v.object({ name: v.string(), value: v.string() }))),
-  mimeType: v.optional(v.string()),
-  parts: v.optional(v.array(v.lazy(() => partSchema))),
-})
+const gmailMessageFields = "id,threadId,labelIds,snippet,internalDate,payload"
+const gmailThreadFields = "id,messages(id,threadId,labelIds,snippet,internalDate,payload)"
+const gmailHistoryFields = "history(messagesAdded(message(id,labelIds))),historyId,nextPageToken"
+const gmailHistoryMaxResults = 500
 
-const apiMessageSchema = v.object({
-  id: v.string(),
-  internalDate: v.optional(v.string()),
-  labelIds: v.optional(v.array(v.string())),
-  payload: v.optional(partSchema),
-  snippet: v.optional(v.string()),
-  threadId: v.string(),
-})
-
-const historyListSchema = v.object({
-  history: v.optional(v.array(v.object({
-    messagesAdded: v.optional(v.array(v.object({ message: v.object({ id: v.string(), labelIds: v.optional(v.array(v.string())) }) }))),
-  }))),
-  historyId: v.string(),
-  nextPageToken: v.optional(v.string()),
-})
+const attachmentDataSchema = v.object({ data: v.string() })
+const minimalMessageSchema = v.object({ labelIds: v.optional(v.array(v.string())) })
 
 const messageListSchema = v.object({
   messages: v.optional(v.array(v.object({ id: v.string() }))),
@@ -137,7 +121,6 @@ const labelSchema = v.object({
 const labelListSchema = v.object({ labels: v.optional(v.array(labelSchema)) })
 const profileSchema = v.object({ emailAddress: v.string(), historyId: v.string() })
 const watchSchema = v.object({ expiration: v.string(), historyId: v.string() })
-const threadSchema = v.object({ id: v.string(), messages: v.optional(v.array(apiMessageSchema)) })
 const tokenSchema = v.object({ access_token: v.string(), expires_in: v.optional(v.number()) })
 
 type GmailApiLabel = v.InferOutput<typeof labelSchema>
@@ -418,28 +401,13 @@ async function gmailRequest<TSchema extends v.GenericSchema>(client: GmailClient
   return parsed.output
 }
 
-const omittedHeaders = new Set([
-  "arc-authentication-results",
-  "arc-message-signature",
-  "arc-seal",
-  "authentication-results",
-  "dkim-signature",
-  "received",
-  "received-spf",
-  "x-gm-message-state",
-  "x-google-dkim-signature",
-  "x-google-smtp-source",
-  "x-received",
-])
-
-function headerMap(parts: GmailApiPart[]): Record<string, string> {
-  const headers: Record<string, string> = {}
-  for (const { name, value } of parts[0]?.headers || []) {
-    const key = name.toLowerCase()
-    if (omittedHeaders.has(key) || Object.hasOwn(headers, key)) continue
-    headers[key] = value
+async function gmailParsedRequest<T>(client: GmailClient, parse: (value: unknown) => GmailParseResult<T>, request: GmailRequest): Promise<T> {
+  const body = await client(request)
+  const parsed = parse(body)
+  if (!parsed.ok) {
+    throw channelErrors.CHANNEL_GMAIL_RESPONSE_INVALID({ issues: parsed.issue, request: `${request.method} ${request.path}` })
   }
-  return headers
+  return parsed.value
 }
 
 /** Splits an address list header at commas outside quotes, comments, and angle brackets. */
@@ -493,37 +461,43 @@ function messageDate(internalDate: string | undefined, header: string | undefine
   return sent && !Number.isNaN(sent.getTime()) ? sent.toISOString() : ""
 }
 
-async function toGmailMessage(client: GmailClient, message: v.InferOutput<typeof apiMessageSchema>, bodyLimit: number): Promise<GmailMessage> {
-  const parts = flattenParts(message.payload)
-  const bodyParts = flattenParts(message.payload, true)
-  const part = messageBodyPart(bodyParts)
-  if (!part?.body?.data && part?.body?.attachmentId) {
-    const attachment = await gmailRequest(client, v.object({ data: v.string() }), { method: "GET", path: `messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(part.body.attachmentId)}` })
-    part.body.data = attachment.data
+async function toGmailMessage(client: GmailClient, message: GmailApiMessage, bodyLimit: number): Promise<GmailMessage> {
+  const { attachments, bodyPart } = inspectPayload(message.payload)
+  let bodyData = bodyPart?.body?.data
+  if (!bodyData && bodyPart?.body?.attachmentId) {
+    const attachment = await gmailRequest(client, attachmentDataSchema, { method: "GET", path: `messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(bodyPart.body.attachmentId)}` })
+    bodyData = attachment.data
   }
-  const rawHeaders = headerMap(parts)
-  const headers = Object.fromEntries(Object.entries(rawHeaders).map(([name, value]) => [name, value.slice(0, 1_000)]))
+  const { cc, date, from, headers, subject, to } = readMessageHeaders(message.payload)
   return {
-    attachments: parts.flatMap(part => part.filename
-      ? [{ attachmentId: part.body?.attachmentId, filename: part.filename, mimeType: part.mimeType || "application/octet-stream", size: part.body?.size ?? 0 }]
-      : []),
-    body: bodyText(bodyParts, bodyLimit),
-    cc: splitAddresses(rawHeaders.cc),
-    date: messageDate(message.internalDate, headers.date),
-    from: rawHeaders.from ?? "",
+    attachments,
+    body: bodyTextFromPart(bodyPart, bodyData, bodyLimit),
+    cc: splitAddresses(cc),
+    date: messageDate(message.internalDate, date),
+    from,
     headers,
     id: message.id,
-    labelIds: message.labelIds || [],
+    labelIds: message.labelIds ? message.labelIds.slice() : [],
     snippet: message.snippet ?? "",
-    subject: rawHeaders.subject ?? "",
+    subject,
     threadId: message.threadId,
-    to: splitAddresses(rawHeaders.to),
+    to: splitAddresses(to),
   }
 }
 
 async function optionalGmailRequest<TSchema extends v.GenericSchema>(client: GmailClient, schema: TSchema, request: GmailRequest): Promise<v.InferOutput<TSchema> | undefined> {
   try {
     return await gmailRequest(client, schema, request)
+  }
+  catch (error) {
+    if (gmailErrorStatus(error) === 404) return undefined
+    throw error
+  }
+}
+
+async function optionalGmailParsedRequest<T>(client: GmailClient, parse: (value: unknown) => GmailParseResult<T>, request: GmailRequest): Promise<T | undefined> {
+  try {
+    return await gmailParsedRequest(client, parse, request)
   }
   catch (error) {
     if (gmailErrorStatus(error) === 404) return undefined
@@ -541,13 +515,19 @@ async function mapInBatches<T, R>(items: readonly T[], run: (item: T) => Promise
 
 /** Reads one message. Returns `undefined` when Gmail no longer has it. */
 export async function getGmailMessage(client: GmailClient, id: string, bodyLimit: number): Promise<GmailMessage | undefined> {
-  const message = await optionalGmailRequest(client, apiMessageSchema, { method: "GET", path: `messages/${encodeURIComponent(id)}`, query: { format: "full" } })
+  const message = await optionalGmailParsedRequest(client, parseApiMessage, {
+    method: "GET",
+    path: `messages/${encodeURIComponent(id)}`,
+    query: { fields: gmailMessageFields, format: "full" },
+  })
   return message ? await toGmailMessage(client, message, bodyLimit) : undefined
 }
 
 export async function getGmailInboxMessage(client: GmailClient, id: string, bodyLimit: number): Promise<GmailMessage | undefined> {
-  const metadata = await optionalGmailRequest(client, v.object({ labelIds: v.optional(v.array(v.string())) }), {
-    method: "GET", path: `messages/${encodeURIComponent(id)}`, query: { fields: "labelIds", format: "minimal" },
+  const metadata = await optionalGmailRequest(client, minimalMessageSchema, {
+    method: "GET",
+    path: `messages/${encodeURIComponent(id)}`,
+    query: { fields: "labelIds", format: "minimal" },
   })
   return metadata?.labelIds?.includes("INBOX") ? await getGmailMessage(client, id, bodyLimit) : undefined
 }
@@ -557,7 +537,11 @@ export async function getGmailMessages(client: GmailClient, ids: readonly string
 }
 
 export async function getGmailThread(client: GmailClient, threadId: string, bodyLimit: number): Promise<GmailMessage[]> {
-  const thread = await gmailRequest(client, threadSchema, { method: "GET", path: `threads/${encodeURIComponent(threadId)}`, query: { format: "full" } })
+  const thread = await gmailParsedRequest(client, parseApiThread, {
+    method: "GET",
+    path: `threads/${encodeURIComponent(threadId)}`,
+    query: { fields: gmailThreadFields, format: "full" },
+  })
   return await mapInBatches(thread.messages || [], message => toGmailMessage(client, message, bodyLimit))
 }
 
@@ -682,20 +666,35 @@ export async function listGmailMessageIds(
 
 /** One page of `messageAdded` history since `startHistoryId`. `inboxIds` are the added messages whose history entry already lists `INBOX`. */
 export async function listGmailHistory(client: GmailClient, options: { pageToken?: string, startHistoryId?: string }): Promise<{ historyId: string, ids: string[], inboxIds: string[], nextPageToken?: string }> {
-  const page = await gmailRequest(client, historyListSchema, {
-    method: "GET", path: "history",
+  const page = await gmailParsedRequest(client, parseHistoryList, {
+    method: "GET",
+    path: "history",
     query: {
-      fields: "history(messagesAdded(message(id,labelIds))),historyId,nextPageToken",
+      fields: gmailHistoryFields,
       historyTypes: ["messageAdded"],
+      maxResults: gmailHistoryMaxResults,
       pageToken: options.pageToken,
       startHistoryId: options.startHistoryId,
     },
   })
-  const added = (page.history || []).flatMap(entry => entry.messagesAdded || []).map(({ message }) => message)
+  const ids: string[] = []
+  const inboxIds: string[] = []
+  const history = page.history
+  if (history) {
+    for (let index = 0; index < history.length; index++) {
+      const added = history[index]!.messagesAdded
+      if (!added) continue
+      for (let addedIndex = 0; addedIndex < added.length; addedIndex++) {
+        const { message } = added[addedIndex]!
+        ids.push(message.id)
+        if (message.labelIds?.includes("INBOX")) inboxIds.push(message.id)
+      }
+    }
+  }
   return {
     historyId: page.historyId,
-    ids: added.map(message => message.id),
-    inboxIds: added.filter(message => message.labelIds?.includes("INBOX")).map(message => message.id),
+    ids,
+    inboxIds,
     ...(page.nextPageToken ? { nextPageToken: page.nextPageToken } : {}),
   }
 }

@@ -142,15 +142,40 @@ function matchesText(value: string | readonly string[], pattern: LabellerPattern
   }))
 }
 
-function matches(message: GmailMessage, rule: LabellerRule): boolean {
-  return matchesText(message.from, rule.from)
-    && matchesText(message.to, rule.to)
-    && matchesText(message.subject, rule.subject)
-    && matchesText(message.body || message.snippet, rule.body)
-    && matchesText(message.headers["list-id"] || "", rule.listId)
-    && matchesText(message.labelIds, rule.hasLabel)
-    && Object.entries(rule.header || {}).every(([name, value]) => matchesText(message.headers[name.toLowerCase()] || "", value))
-    && (!rule.not || !matches(message, rule.not))
+interface MessageMatchCache {
+  bodyLower?: string
+}
+
+function matchesBody(message: GmailMessage, pattern: LabellerPattern | undefined, cache: MessageMatchCache): boolean {
+  const patterns = patternList(pattern)
+  if (!patterns) return true
+  const body = message.body || message.snippet
+  return patterns.some((candidate) => {
+    try {
+      const regex = compilePattern(candidate)
+      if (regex) return regex.test(body)
+      cache.bodyLower ??= body.toLowerCase()
+      return cache.bodyLower.includes(candidate.toLowerCase())
+    }
+    catch {
+      return false
+    }
+  })
+}
+
+function matches(message: GmailMessage, rule: LabellerRule, cache: MessageMatchCache): boolean {
+  if (rule.hasLabel !== undefined && !matchesText(message.labelIds, rule.hasLabel)) return false
+  if (rule.listId !== undefined && !matchesText(message.headers["list-id"] || "", rule.listId)) return false
+  if (rule.from !== undefined && !matchesText(message.from, rule.from)) return false
+  if (rule.to !== undefined && !matchesText(message.to, rule.to)) return false
+  if (rule.subject !== undefined && !matchesText(message.subject, rule.subject)) return false
+  if (rule.header !== undefined && !Object.entries(rule.header).every(([name, value]) => {
+    const headerName = name.toLowerCase()
+    const headerValue = Object.hasOwn(message.headers, headerName) ? message.headers[headerName] : undefined
+    return matchesText(headerValue || "", value)
+  })) return false
+  if (rule.body !== undefined && !matchesBody(message, rule.body, cache)) return false
+  return !rule.not || !matches(message, rule.not, cache)
 }
 
 function explicitAction(rule: LabellerRule | undefined): LabellerAction {
@@ -239,8 +264,9 @@ function validateOptions(options: LabellerOptions): void {
 }
 
 function decision(message: GmailMessage, rules: Readonly<Record<string, LabellerRule>>): LabellerDecision | undefined {
+  const cache: MessageMatchCache = {}
   for (const [name, rule] of Object.entries(rules || {})) {
-    if (matches(message, rule)) return { label: rule.label || "none", rule: name }
+    if (matches(message, rule, cache)) return { label: rule.label || "none", rule: name }
   }
 }
 
@@ -385,13 +411,15 @@ export async function cleanupLabeller(agent: LabellerAgent, options: CleanupLabe
   const rules = Object.entries(agent.options.cleanup)
   if (!rules.length) return { applied: apply, rules: [] }
   const client = await gmailClient(channel, options.runtime ? { runtime: options.runtime } : {})
-  const results: LabellerCleanupRuleResult[] = []
-  for (const [rule, { label, olderThan }] of rules) {
+  const pages = await Promise.all(rules.map(async ([rule, { label, olderThan }]) => {
     const query = `label:"${label}" older_than:${olderThan}d -is:starred -in:trash`
-    const page = v.parse(messageList, await client({ method: "GET", path: "messages", query: { includeSpamTrash: true, maxResults: cleanupLimit, q: query } }))
-    const messageIds = (page.messages ?? []).map(message => message.id)
-    if (apply && messageIds.length) await trashMessages(client, messageIds)
-    results.push({ messageIds, query, rule })
+    const page = v.parse(messageList, await client({ method: "GET", path: "messages", query: { fields: "messages(id)", includeSpamTrash: true, maxResults: cleanupLimit, q: query } }))
+    return { messageIds: (page.messages ?? []).map(message => message.id), query, rule }
+  }))
+  if (apply) {
+    for (const { messageIds } of pages) {
+      if (messageIds.length) await trashMessages(client, messageIds)
+    }
   }
-  return { applied: apply, rules: results }
+  return { applied: apply, rules: pages }
 }
