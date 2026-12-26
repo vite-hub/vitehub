@@ -55,6 +55,7 @@ export const payments = sqliteTable("vitehub_payments", {
   uniqueIndex("vitehub_payments_session").on(table.session),
   index("vitehub_payments_intent").on(table.paymentIntent),
   index("vitehub_payments_status").on(table.status, table.updatedAt),
+  index("vitehub_payments_updated").on(desc(table.updatedAt)),
   index("vitehub_payments_user").on(table.user),
 ])
 
@@ -97,6 +98,7 @@ export const paymentsPostgres = pgTable("vitehub_payments", {
   pgUniqueIndex("vitehub_payments_session").on(table.session),
   pgIndex("vitehub_payments_intent").on(table.paymentIntent),
   pgIndex("vitehub_payments_status").on(table.status, table.updatedAt),
+  pgIndex("vitehub_payments_updated").on(table.updatedAt.desc().nullsFirst()),
   pgIndex("vitehub_payments_user").on(table.user),
 ])
 
