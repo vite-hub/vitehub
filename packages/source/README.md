@@ -27,6 +27,8 @@ const [keysError, keys = []] = await reader.keys()
 const [readError, first] = await reader.read(keys[0]!)
 ```
 
+`mcpResources()` tries `server/discover` for new HTTP connections and uses `initialize` for older servers. Existing sessions and SSE connections keep their transport.
+
 See [Source server API](https://vitehub.dev/docs/source/server-api#source-reader-api) for the `[error, value]` reader methods, `capabilities`, `loadCapabilities()`, and `list()`. See [Source configuration](https://vitehub.dev/docs/source/configure#source-loader-options) for `glob()`, `files()`, `file()`, `markdown()`, `github()`, `mcpResources()`, `defineSource()`, key caching, path separators, and build-time bundling. See [Source limits and errors](https://vitehub.dev/docs/source/limits-and-errors#production-checks) for path and symlink rules.
 
 ### GitHub Source helpers for other packages

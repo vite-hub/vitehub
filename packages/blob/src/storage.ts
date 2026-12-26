@@ -586,7 +586,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           return new Response(read.body, { headers })
         }
 
-        const meta = plan?.object ?? await driver.head(normalizedPath)
+        const planned = attempt === start ? plan : undefined
+        const meta = planned?.object ?? await driver.head(normalizedPath)
         if (!meta) {
           await clearDerived(normalizedPath)
           return
@@ -595,14 +596,19 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
         let etag = meta.etag ? `"${await hashCacheKey([meta.etag, meta.contentType])}"` : undefined
         let sourceVersion = meta.etag
         let cachePath: string | undefined
-        let originalBody: Blob | null | undefined
+        let originalBody: Blob | null | undefined = planned?.sourceBody
         if (options.transform) {
           const sourcePath = canonical(normalizedPath)
           if (!sourceVersion) {
-            originalBody = await driver.get(normalizedPath)
-            if (!originalBody) return
-            sourceVersion = await hashBlob(originalBody)
-            if (plan?.sourceHash && plan.sourceHash !== sourceVersion) return false
+            if (originalBody && planned?.sourceHash) {
+              sourceVersion = planned.sourceHash
+            }
+            else {
+              originalBody = await driver.get(normalizedPath)
+              if (!originalBody) return
+              sourceVersion = await hashBlob(originalBody)
+              if (planned?.sourceHash && planned.sourceHash !== sourceVersion) return false
+            }
           }
           const fingerprint = await hashCacheKey([
             sourcePath, sourceVersion, meta.contentType, options.transform.key,
@@ -611,10 +617,21 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           cachePath = `${await derivedCachePrefix(sourcePath)}${await hashCacheKey(options.transform.key)}`
         }
 
+        async function plannedSourceChanged() {
+          if (!planned?.sourceBody) return false
+          if (meta?.etag) {
+            const snapshot = await driver.head(normalizedPath, { fresh: true })
+            return snapshot?.etag !== meta.etag || snapshot?.contentType !== meta.contentType
+          }
+          const current = await driver.get(normalizedPath)
+          return !current || await hashBlob(current) !== sourceVersion
+        }
+
         const headers = responseHeaders(options, normalizedPath)
         if (etag) headers.set("ETag", etag)
         if (!options.transform) sandboxActiveContent(headers, options, meta.contentType || guessContentType(normalizedPath))
         if (["GET", "HEAD"].includes(request.method) && matchesETag(request.headers.get("if-none-match"), etag)) {
+          if (await plannedSourceChanged()) return false
           if (options.transform) sandboxActiveContent(headers, options)
           return notModified(headers)
         }
@@ -675,6 +692,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           body = await driver.get(normalizedPath)
         }
         const transform = options.transform
+        if (body && transform && await plannedSourceChanged()) return false
         if (body && !transform) {
           const snapshot = await driver.head(normalizedPath)
           if (!snapshot) return
@@ -697,6 +715,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
               const sameVersion = meta.etag
                 ? current?.etag === meta.etag
                 : currentBody && await hashBlob(currentBody) === sourceVersion
+              if (planned?.sourceBody && (!sameVersion || current?.contentType !== meta.contentType)) return false as const
               if (current && current.contentType === meta.contentType && sameVersion) {
                 try {
                   if (hadCached) await driver.delete([key])

@@ -1,4 +1,4 @@
-import { acquireLockWith, releaseLockWith, requireAtomicAgentStateLock, type AgentStateCacheMutation, type AtomicAgentStateLockAdapter } from "./state-lock.ts"
+import { acquireLockWith, getManyCacheValues, releaseLockWith, requireAtomicAgentStateLock, type AgentStateCacheMutation, type AtomicAgentStateLockAdapter } from "./state-lock.ts"
 
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 
@@ -172,10 +172,9 @@ async function updateSkippedMessages(
 export async function readGmailChannelStatus(binding: AgentChannelStateBinding): Promise<AgentChannelStatus> {
   const state = mailboxState(binding)
   const keys = mailboxKeys(binding.keyPrefix)
-  const [record, skipped] = await Promise.all([
-    state.get<GmailMailboxRecord>(keys.mailbox),
-    state.get<AgentChannelSkippedMessage[]>(keys.skipped),
-  ])
+  const values = await getManyCacheValues(state, [keys.mailbox, keys.skipped])
+  // SAFETY: Only this module writes the mailbox and skipped keys, with GmailMailboxRecord and AgentChannelSkippedMessage[].
+  const [record, skipped] = values as [GmailMailboxRecord | null, AgentChannelSkippedMessage[] | null]
   const health = record?.health
   const stuckSince = record?.syncStartedAt && Date.now() - Date.parse(record.syncStartedAt) > stuckSyncMs ? record.syncStartedAt : undefined
   return {
@@ -216,7 +215,6 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
   const record = lease.record
   const cursor = record.historyId
   if (notification !== undefined && cursor && !isNewerHistoryId(notification, cursor)) return "current"
-  if (!record.syncStartedAt) await lease.write({ ...record, syncStartedAt: new Date().toISOString() })
   if (!cursor) {
     const historyId = typeof sync.notificationHistoryId === "string" ? sync.notificationHistoryId : await sync.notificationHistoryId()
     await lease.write({ ...finishedRecord(lease.record), historyId, progress: undefined }, [{ key: keys.seen, type: "delete" }])
@@ -229,8 +227,12 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
   }
   const seen = new Set(resumable ? await state.get<string[]>(keys.seen) ?? [] : [])
   let seenStored = resumable
+  const ensureSyncStarted = async (): Promise<void> => {
+    if (!lease.record.syncStartedAt) await lease.write({ ...lease.record, syncStartedAt: new Date().toISOString() })
+  }
   const save = async (next: GmailSyncProgress, saveSeen = false): Promise<void> => {
-    await lease.write({ ...lease.record, progress: next }, saveSeen || !seenStored ? [{ key: keys.seen, type: "set", value: [...seen] }] : [])
+    const syncStartedAt = lease.record.syncStartedAt ?? new Date().toISOString()
+    await lease.write({ ...lease.record, progress: next, syncStartedAt }, saveSeen || !seenStored ? [{ key: keys.seen, type: "set", value: [...seen] }] : [])
     seenStored = true
     progress = next
   }
@@ -296,6 +298,7 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
     }
     return true
   }
+  if (progress.retryIds.length || progress.pendingIds.length) await ensureSyncStarted()
   if (!await dispatchMessageIds(progress.retryIds, true)) return await stop()
   while (!progress.done) {
     if (!progress.pageLoaded) {
