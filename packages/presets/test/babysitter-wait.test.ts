@@ -29,6 +29,20 @@ describe("Babysitter check waits", () => {
     expect(shouldKeepWaiting(await parked(), "unknown", policy)).toBe(true);
   });
 
+  it("ignores base advances only for queue waits and still wakes for retargeting and feedback", async () => {
+    const snapshot = await parked();
+    snapshot.pr!.base = { ref: "main", sha: "first" };
+    const reasonCode = "ci-queue";
+    snapshot.wait = { headSha: head, ...createCheckWait(snapshot, policy, reasonCode), kind: "external", reasonCode };
+    snapshot.pr!.base = { ref: "main", sha: "second" };
+    expect(wakeReasons(snapshot, "pending", policy)).toEqual([]);
+    snapshot.pr!.base = { ref: "release", sha: "second" };
+    expect(wakeReasons(snapshot, "pending", policy)).toEqual(["feedback-changed"]);
+    snapshot.pr!.base = { ref: "main", sha: "second" };
+    snapshot.comments["9"] = { id: 9, body: "Please fix", user: { login: "reviewer" } };
+    expect(wakeReasons(snapshot, "pending", policy)).toEqual(["feedback-changed"]);
+  });
+
   it("names every reason a parked PR wakes", async () => {
     expect(wakeReasons(await parked(), "pending", policy)).toEqual([]);
     const snapshot = await parked(s => {

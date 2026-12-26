@@ -90,7 +90,7 @@ function withoutFindings(review: GitHubEvidence, policy: ContextPolicy): boolean
   return !body || policy.noFindingsReviews.some(prefix => body.startsWith(prefix));
 }
 
-function repairContextKey(s: Snapshot, policy: ContextPolicy): string {
+function repairContextKey(s: Snapshot, policy: ContextPolicy, reasonCode?: string): string {
   const pr = s.pr;
   const settled = reviewPushBudgetSpent(s, policy);
   const severeSettled = severeReviewSettled(s, policy);
@@ -105,7 +105,7 @@ function repairContextKey(s: Snapshot, policy: ContextPolicy): string {
     const identities = items.filter(value => !fromWorker(value) && !commentIds(value).some(id => ownCommentIds.has(id))).map(commentIds).sort();
     return { ...metadata, id: node_id ?? thread.id, comments: identities };
   }).filter(thread => !settled || thread.comments.length);
-  return hash({ title: pr?.title, body: pr?.body, draft: pr?.draft, state: pr?.state, base: [pr?.base?.sha, pr?.base?.ref],
+  return hash({ title: pr?.title, body: pr?.body, draft: pr?.draft, state: pr?.state, base: [reasonCode === "ci-queue" ? conflicted(s) : pr?.base?.sha, pr?.base?.ref],
     comments: stableFeedback(external(s.comments)), reviews: stableFeedback(reviews),
     reviewComments: stableFeedback(external(s.reviewComments)), threads: stableFeedback(threads) });
 }
@@ -272,8 +272,8 @@ export function dailyPassExemption(s: Snapshot, requiredChecks: GitHubRequiredCh
 }
 
 /** The wait that a pass parks on: feedback the model saw and failures it already knew. */
-export function createCheckWait(observed: Snapshot, policy: ContextPolicy): Omit<PullRequestWait, "headSha"> {
-  return { reason: "checks", evidenceKey: repairContextKey(observed, policy), knownFailures: failureKeys(observed) };
+export function createCheckWait(observed: Snapshot, policy: ContextPolicy, reasonCode?: string): Omit<PullRequestWait, "headSha"> {
+  return { reason: "checks", evidenceKey: repairContextKey(observed, policy, reasonCode), knownFailures: failureKeys(observed) };
 }
 
 /**
@@ -284,27 +284,31 @@ export function shouldKeepWaiting(s: Snapshot, requiredChecks: GitHubRequiredChe
   return wakeReasons(s, requiredChecks, policy).length === 0;
 }
 
+export function hasNewFailure(s: Snapshot, policy: BabysitterWaitPolicy): boolean {
+  const known = new Set(s.wait?.knownFailures ?? []);
+  return actionableFailureKeys(s, policy).some(key => !known.has(key));
+}
+
 /** Why a parked PR needs a model pass or a direct merge. Empty means it keeps waiting. */
 export function wakeReasons(s: Snapshot, requiredChecks: GitHubRequiredCheckState, policy: BabysitterWaitPolicy, repairOwnPush = false): string[] {
   const wait = s.wait;
   if (!wait) return ["no-wait"];
   if (s.pr?.state !== "open") return ["not-open"];
   if (wait.headSha !== s.pr.head?.sha) return [];
-  const known = new Set(wait.knownFailures ?? []);
   if (wait.defer === "checks") {
     if (repairOwnPush) return ["new-failure"];
     const conflict = s.pr.mergeable === false || s.pr.mergeable_state === "dirty";
     if (!conflict && checksStillRunning(s, Date.now(), policy)) return [];
-    const failure = actionableFailureKeys(s, policy).some(key => !known.has(key));
+    const failure = hasNewFailure(s, policy);
     return [...conflict ? ["merge-conflict"] : [], ...failure ? ["new-failure"] : [], ...conflict || failure ? [] : ["gates-settled"]];
   }
   const reasons: string[] = [];
-  if (wait.evidenceKey !== repairContextKey(s, policy)) reasons.push("feedback-changed");
-  if (wait.reasonCode === "ci-queue" && actionableFailureKeys(s, policy).some(key => !known.has(key))) reasons.push("new-failure");
+  if (wait.evidenceKey !== repairContextKey(s, policy, wait.reasonCode)) reasons.push("feedback-changed");
+  if (wait.reasonCode === "ci-queue" && hasNewFailure(s, policy)) reasons.push("new-failure");
   if (wait.kind === "external" || wait.wake) return reasons;
   if (s.pr.mergeable === false || s.pr.mergeable_state === "dirty") reasons.push("merge-conflict");
   if (hasActionableThread(s, policy)) reasons.push("unresolved-thread");
-  if (actionableFailureKeys(s, policy).some(key => !known.has(key))) reasons.push("new-failure");
+  if (hasNewFailure(s, policy)) reasons.push("new-failure");
   if (reasons.length) return reasons;
   if (requiredChecks === "failed") return [];
   if (reviewCheckRunning(s, policy) || requiredChecks === "pending") return [];
