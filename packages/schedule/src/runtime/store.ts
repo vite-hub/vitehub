@@ -681,6 +681,11 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
           : undefined
         const { expiresAt, oneShot } = existingRun
         const storedRun = { ...serializeScheduleRun(nextRun), ...(oneShot ? { oneShot } : {}), ...(expiresAt === undefined ? {} : { expiresAt }) }
+        async function writeRunLast(writes: KVWrite[]) {
+          const terminal = writes.pop()!
+          await writeMany(writes)
+          await store.set(...terminal)
+        }
         if (expiresAt === undefined && isFinished(nextRun) && !isFinished(existingRun) && (oneShot || (newest && newest.id !== run.id))) {
           await withExpiringRunWrites(
             storedRun,
@@ -690,7 +695,7 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
               lockedAttemptId: attemptId,
               ...(nextAttempt ? { updatedAttempt: serializeScheduleRunAttempt(nextAttempt) } : {}),
             },
-            writes => writeMany(writes),
+            writeRunLast,
           )
           return cloneScheduleRun(nextRun)
         }
@@ -704,7 +709,7 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
           ])
         }
         writes.push([key, storedRun, ttlUntil(expiresAt)])
-        await writeMany(writes)
+        await writeRunLast(writes)
         return cloneScheduleRun(nextRun)
       }))
     },
@@ -838,15 +843,12 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
       const history = await readHistory()
       const cache: ReadCache = { ids: new Map(), runs: new Map() }
       const matches = options.map(query => matchingHistory(history, query))
-      if (store.getMany && options.length > 1) {
-        await prefetchBatchSlices(options, matches, cache)
-        const results: ScheduleRunRecord[][] = []
-        for (let index = 0; index < options.length; index++) {
-          results.push(await listRuns(options[index]!, matches[index]!, cache))
-        }
-        return results
+      if (store.getMany && options.length > 1) await prefetchBatchSlices(options, matches, cache)
+      const results: ScheduleRunRecord[][] = []
+      for (let index = 0; index < options.length; index++) {
+        results.push(await listRuns(options[index]!, matches[index]!, cache))
       }
-      return await mapInBatches(options.map((query, index) => [query, matches[index]!] as const), ([query, matching]) => listRuns(query, matching, cache))
+      return results
     },
     async updateAttempt(id, patch) {
       const key = attemptKey(id)

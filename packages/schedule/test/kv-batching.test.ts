@@ -95,7 +95,7 @@ describe("KV Schedule Run Store batching", () => {
     })
 
     expect(nextRun.status).toBe("completed")
-    expect(counts.set).toBe(1)
+    expect(counts.set).toBe(2)
     expect(counts.setMany).toBe(3)
 
     for (let index = 0; index < 15; index++) {
@@ -314,7 +314,7 @@ describe("KV Schedule Run Store batching", () => {
     })
 
     expect(run).toMatchObject({ attemptCount: 16, status: "completed" })
-    expect(counts.set).toBe(1)
+    expect(counts.set).toBe(2)
     expect(counts.setMany).toBe(3)
     const attempts = await store.listAttempts(runId)
     expect(attempts).toHaveLength(16)
