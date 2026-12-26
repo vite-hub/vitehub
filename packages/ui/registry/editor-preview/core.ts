@@ -160,7 +160,7 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
 
   function hover(path: string | undefined, from: "editor" | "preview") {
     originPath = path;
-    origin = path ? from : undefined;
+    origin = path || (from === "preview" && editTarget) ? from : undefined;
     host.setHoveredPath(path);
     markEditor();
   }
@@ -331,7 +331,10 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     const editorPane = host.editorPane();
     if (editorPane) {
       removals.push(
-        listen(editorPane, "focusin", syncActive),
+        listen(editorPane, "focusin", (event) => {
+          const editor = host.editor();
+          if (editor && !editor.isDestroyed && event.target instanceof Node && editor.view.dom.contains(event.target)) syncActive();
+        }),
         listen(editorPane, "focusout", onEditorFocusOut),
         listen(editorPane, "pointerleave", () => hover(undefined, "editor")),
         listen(editorPane, "pointerover", onEditorOver),

@@ -106,7 +106,10 @@ describe("EditorPreview", () => {
 
   it("starts from the default props when nothing is bound", async () => {
     await mounted({ defaultHoveredPath: "1", defaultActivePath: "2", defaultViewport: "mobile" });
-    expect(wrapper.find('[data-slot="editor-preview-reveal"]').exists()).toBe(true);
+    const reveal = wrapper.find<HTMLButtonElement>('[data-slot="editor-preview-reveal"]');
+    reveal.element.focus();
+    await reveal.trigger("click");
+    expect(preview("blockquote").attributes("data-source-revealed")).toBe("");
     expect(preview("[data-source-hovered]").text()).toBe("First paragraph.");
     expect(preview("[data-slot=\"browser-frame\"]").html()).toContain("mobile");
   });
@@ -168,6 +171,17 @@ describe("EditorPreview", () => {
     await preview("[data-source-text]").trigger("pointerover");
     expect(emitted("update:hoveredPath")).toBe("3");
     expect(block(3).hasAttribute("data-source-hovered")).toBe(true);
+  });
+
+  it("restores hover when preview text matches again", async () => {
+    await mounted();
+    const target = preview("[data-source-text]");
+    await target.trigger("pointerover");
+    expect(emitted("update:hoveredPath")).toBe("3");
+    target.element.textContent = "No match";
+    await vi.waitFor(() => expect(emitted("update:hoveredPath")).toBeUndefined());
+    target.element.textContent = "First paragraph.";
+    await vi.waitFor(() => expect(emitted("update:hoveredPath")).toBe("1"));
   });
 
   it("outlines the element of a hovered block, and leaves the editor block alone", async () => {
