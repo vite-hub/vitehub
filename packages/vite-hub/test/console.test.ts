@@ -2518,7 +2518,7 @@ describe("Agent invocation console", () => {
       })
     }
     const get = vi.spyOn(store, "get")
-    const getSummary = vi.spyOn(store, "getSummary")
+    const getSummaries = vi.spyOn(store, "getSummaries")
     installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
     const result = await listConsoleInvocations({ id: ["inv-1", "inv-2"] })
     expect(result).toMatchObject({
@@ -2530,10 +2530,9 @@ describe("Agent invocation console", () => {
         expect.not.objectContaining({ observations: expect.anything() }),
       ],
     })
-    expect(getSummary).toHaveBeenCalledTimes(2)
-    expect(get).toHaveBeenCalledTimes(2)
-    expect(get).toHaveBeenNthCalledWith(1, "inv-1", { observationNames: ["agent.invocation.finish"] })
-    expect(get).toHaveBeenNthCalledWith(2, "inv-2", { observationNames: ["agent.invocation.finish"] })
+    expect(getSummaries).toHaveBeenCalledTimes(1)
+    expect(getSummaries).toHaveBeenCalledWith(["inv-1", "inv-2"])
+    expect(get).not.toHaveBeenCalled()
   })
 
   it("gives framework Agent Definitions without a store the app-wide journal, never a Console journal", () => {

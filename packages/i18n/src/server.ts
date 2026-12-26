@@ -61,10 +61,14 @@ export interface I18nServerOptions {
   workspace?: I18nServerWorkspaceOptions
 }
 
-interface CachedCatalog {
-  revision: string
+interface Catalog {
   body: string
   etag: string
+}
+
+interface CachedCatalog {
+  revision: string
+  value: Catalog | Promise<Catalog>
 }
 
 interface ServerState {
@@ -254,10 +258,23 @@ function canonicalMessages(messages: Messages): Messages {
   return Object.fromEntries(Object.entries(messages).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
 }
 
-async function catalogEntry(state: ServerState, live: LiveTranslations, locale: string): Promise<CachedCatalog> {
+async function catalogEntry(state: ServerState, live: LiveTranslations, locale: string): Promise<Catalog> {
   const revision = live.revision
   const cached = state.catalogs.get(locale)
-  if (cached && cached.revision === revision) return cached
+  if (cached?.revision === revision) return cached.value
+  const entry: CachedCatalog = { revision, value: buildCatalog(state, live, locale, revision) }
+  state.catalogs.set(locale, entry)
+  try {
+    entry.value = await entry.value
+    return entry.value
+  }
+  catch (error) {
+    if (state.catalogs.get(locale) === entry) state.catalogs.delete(locale)
+    throw error
+  }
+}
+
+async function buildCatalog(state: ServerState, live: LiveTranslations, locale: string, revision: string): Promise<Catalog> {
   const messages = canonicalMessages(live.clientMessages(locale))
   const body = JSON.stringify({ revision, messages })
   const digest = await globalThis.crypto.subtle.digest(
@@ -265,9 +282,7 @@ async function catalogEntry(state: ServerState, live: LiveTranslations, locale: 
     utf8Encoder.encode(`${clientIdsKey(state.options.workspace?.clientIds)}\n${body}`),
   )
   const hash = Array.from(new Uint8Array(digest).subarray(0, 16), byte => byte.toString(16).padStart(2, "0")).join("")
-  const entry: CachedCatalog = { revision, body, etag: `"${revision}-${hash}"` }
-  state.catalogs.set(locale, entry)
-  return entry
+  return { body, etag: `"${revision}-${hash}"` }
 }
 
 function ifNoneMatchNames(header: string | null, etag: string): boolean {

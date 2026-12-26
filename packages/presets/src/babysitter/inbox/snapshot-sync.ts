@@ -159,21 +159,27 @@ async function probeSnapshot(inbox: PullRequestInbox, read: ReadGitHubSnapshot, 
   }
   signal?.throwIfAborted()
   if (snapshot.threads) await inbox.refreshThreads(s, snapshot.threads, signal)
-  const ingest = async (event: string, payload: GitHubDelivery) => {
+  const delivery = (event: string, payload: GitHubDelivery) => {
     signal?.throwIfAborted()
     const full = { repository: { full_name: s.repository }, ...payload }
     const pr = full.pull_request as { number?: number, head?: { sha?: string } } | undefined
     const identity = event === 'pull_request' || !pr ? full : { ...full, pull_request: { number: pr.number, head: pr.head?.sha } }
     const id = `reconcile:${createHash('sha256').update(JSON.stringify([event, identity])).digest('hex')}`
-    await inbox.ingest(id, event, full, signal)
+    return { id, event, payload: full }
+  }
+  const ingest = async (event: string, payload: GitHubDelivery) => {
+    const item = delivery(event, payload)
+    await inbox.ingest(item.id, item.event, item.payload, signal)
   }
   await ingest('pull_request', { action: snapshot.pr.state === 'closed' ? 'closed' : 'synchronize', pull_request: snapshot.pr })
   if (snapshot.pr.state !== 'open') return
-  for (const comment of Object.values(snapshot.comments ?? {})) await ingest('issue_comment', { action: 'edited', issue: { number: s.number, pull_request: {} }, comment })
-  for (const review of Object.values(snapshot.reviews ?? {})) await ingest('pull_request_review', { action: 'submitted', pull_request: snapshot.pr, review })
-  for (const comment of Object.values(snapshot.reviewComments ?? {})) await ingest('pull_request_review_comment', { action: 'edited', pull_request: snapshot.pr, comment })
-  for (const check_run of Object.values(snapshot.checks ?? {})) await ingest('check_run', { action: check_run.status, check_run })
-  for (const status of Object.values(snapshot.statuses ?? {}) ) await ingest('status', { ...status, sha: snapshot.pr.head?.sha })
+  const evidence: ReturnType<typeof delivery>[] = []
+  for (const comment of Object.values(snapshot.comments ?? {})) evidence.push(delivery('issue_comment', { action: 'edited', issue: { number: s.number, pull_request: {} }, comment }))
+  for (const review of Object.values(snapshot.reviews ?? {})) evidence.push(delivery('pull_request_review', { action: 'submitted', pull_request: snapshot.pr, review }))
+  for (const comment of Object.values(snapshot.reviewComments ?? {})) evidence.push(delivery('pull_request_review_comment', { action: 'edited', pull_request: snapshot.pr, comment }))
+  for (const check_run of Object.values(snapshot.checks ?? {})) evidence.push(delivery('check_run', { action: check_run.status, check_run }))
+  for (const status of Object.values(snapshot.statuses ?? {})) evidence.push(delivery('status', { ...status, sha: snapshot.pr.head?.sha }))
+  await inbox.replaySnapshot(evidence, signal)
   for (const [key, item] of Object.entries(s.checks)) {
     const kind = key.slice(0, key.indexOf(':'))
     if ((kind !== 'workflow_run' && kind !== 'check_suite') || item.deleted || item.status === 'completed' || item.head_sha !== snapshot.pr.head?.sha) continue
