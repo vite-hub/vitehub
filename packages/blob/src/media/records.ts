@@ -325,7 +325,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     await writeJson(recordPath(record.pathname), stored)
   }
 
-  async function saveAnalysis(record: MediaRecord, mode: "create" | "color" | MediaRecord): Promise<MediaRecord> {
+  async function saveAnalysis(record: MediaRecord, mode: "create" | "color" | MediaRecord): Promise<MediaRecord | null> {
     const path = recordPath(record.pathname)
     try {
       let condition: BlobDriverPutCondition
@@ -335,9 +335,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       else if (mode !== "create") {
         const head = driver.putIf && driver.capabilities?.ifMatch !== false ? await driver.head(path, { fresh: true }) : undefined
         const latest = await readRecord(record.pathname, { fresh: true })
-        if (!latest) return record
+        if (!latest) return mode === "color" ? null : record
         if (mode === "color") {
-          if (latest.etag !== record.etag || latest.hash !== record.hash) return record
+          if (latest.etag !== record.etag || latest.hash !== record.hash) return null
           if (latest.color) return latest
           record = { ...latest, color: record.color }
         }
@@ -361,9 +361,16 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const { url: _url, ...stored } = record
       const saved = await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, condition)
       if (!saved) {
+        const existing = mode === "create" && driver.capabilities?.ifMatch !== false
+          ? await driver.head(path, { fresh: true })
+          : undefined
         const winner = await readRecord(record.pathname, { fresh: true })
         if (winner && winner.etag === record.etag && winner.hash === record.hash) return { ...winner, color: winner.color ?? record.color }
-        if (winner && mode !== "color") return { ...record, ...editorialFields(winner) }
+        if (mode === "color") return null
+        if (winner) return { ...record, ...editorialFields(winner) }
+        if (existing?.etag) {
+          await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, { type: "replace", etag: existing.etag })
+        }
       }
     }
     catch (error) {
@@ -444,21 +451,21 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!selected) return { record: stored }
       const bytes = await driver.getArrayBuffer(pathname, options)
       if (!bytes) return null
-      if (await sha256(new Uint8Array(bytes)) !== stored.hash) {
-        if (options?.fresh) return { record: stored }
-        const latest = await load(pathname, { ...options, fresh: true })
-        return latest ? { record: latest } : null
+      if (await sha256(new Uint8Array(bytes)) === stored.hash) {
+        const color = await averageImageColor(selected.transformer, new Blob([bytes], { type: selected.type }))
+        if (!color) return { record: stored }
+        const saved = await saveAnalysis({ ...stored, color }, "color")
+        if (saved) return { record: saved }
       }
-      const color = await averageImageColor(selected.transformer, new Blob([bytes], { type: selected.type }))
-      if (!color) return { record: stored }
-      const record: MediaRecord = { ...stored, color }
-      return { record: await saveAnalysis(record, "color") }
+      if (options?.fresh) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Blob ${pathname} changed during color analysis.` })
+      const latest = await load(pathname, { ...options, fresh: true })
+      return latest ? { record: latest } : null
     }
     const bytes = await driver.getArrayBuffer(pathname, options)
     if (!bytes) return null
     const eagerColor = includeColor || !driver.putIf || driver.capabilities?.ifMatch === false
     const record = probed(objectRecord(object, stored), object, await analyze(new Uint8Array(bytes), object.contentType, eagerColor))
-    return { bytes, record: await saveAnalysis(record, stored ?? "create") }
+    return { bytes, record: await saveAnalysis(record, stored ?? "create") ?? record }
   }
 
   async function requireRecord(pathname: string): Promise<MediaRecord> {

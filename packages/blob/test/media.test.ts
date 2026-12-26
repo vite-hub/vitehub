@@ -703,6 +703,43 @@ describe("image variants on the fs driver", () => {
     expect(ok(await storage.media.get("photo.jpg"))).toMatchObject({ focal: { x: 0.9, y: 0.5 } })
   })
 
+  it("reloads a concurrent upload before applying an edit during color backfill", async () => {
+    ok(await storage.put("edit.jpg", await photo(400, 200)))
+    await (await storage.serve(request(), "edit.jpg", { variant: { width: 380 } })).body?.cancel()
+    const { getArrayBuffer } = driver
+    vi.spyOn(driver, "getArrayBuffer").mockImplementationOnce(async (path, options) => {
+      const bytes = await getArrayBuffer.call(driver, path, options)
+      ok(await storage.media.put(path, await photo(100, 300), { alt: "Portrait" }))
+      return bytes
+    })
+    ok(await storage.media.update("edit.jpg", { caption: "Edited" }))
+    expect(ok(await storage.media.get("edit.jpg"))).toMatchObject({ alt: "Portrait", caption: "Edited", width: 100, height: 300 })
+  })
+
+  it("does not serve a cold variant deleted during transformation without ETags", async () => {
+    const { head } = driver
+    vi.spyOn(driver, "head").mockImplementation(async (path) => {
+      const object = await head.call(driver, path)
+      return object && { ...object, etag: undefined }
+    })
+    const { transform } = transformer
+    vi.spyOn(transformer, "transform").mockImplementationOnce(async (input, operation) => {
+      await driver.delete(["photo.jpg"])
+      return transform(input, operation)
+    })
+    const response = await storage.serve(request(), "photo.jpg", { variant: { width: 380 } })
+    expect(response.status).toBe(404)
+  })
+
+  it("repairs malformed sidecars so warm variants skip source analysis", async () => {
+    await driver.put("_vitehub/media/records/photo.jpg.json", "{", { contentType: "application/json" })
+    const serve = () => storage.serve(request(), "photo.jpg", { variant: { width: 380 } })
+    await (await serve()).body?.cancel()
+    const download = vi.spyOn(driver, "getArrayBuffer")
+    await (await serve()).body?.cancel()
+    expect(download).not.toHaveBeenCalled()
+  })
+
   it("keeps newer edits when a cached record needs color", async () => {
     const record = ok(await storage.media.get("photo.jpg"))!
     const cached = new Blob([JSON.stringify({ ...record, color: undefined })])

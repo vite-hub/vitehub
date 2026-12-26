@@ -659,7 +659,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
               const sameVersion = meta.etag
                 ? current?.etag === meta.etag
                 : currentBody && await hashBlob(currentBody) === sourceVersion
-              if (current && !meta.etag && planned?.sourceBody && !sameVersion) return false as const
+              if (!meta.etag && planned?.sourceBody && !sameVersion) return false as const
               if (current && current.contentType === meta.contentType && sameVersion) {
                 try {
                   if (cached) await driver.delete([key])
