@@ -10,6 +10,30 @@ function nameHeader(name: string) {
   return `=?base64?${btoa(binary)}?=`
 }
 
+async function streamedReply(response: Response, id: unknown) {
+  if (!response.body) return
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ""
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) return
+      buffer += value
+      const events = buffer.split(/(?:\r\n|\r(?!\n)|\n){2}/)
+      buffer = events.pop() ?? ""
+      for (const event of events) {
+        const data = event.split(/\r\n|\r|\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5)).join("\n")
+        if (!data.trim()) continue
+        const reply: unknown = JSON.parse(data)
+        if (isRecord(reply) && reply.id === id && ("result" in reply || "error" in reply)) return reply
+      }
+    }
+  }
+  finally {
+    await reader.cancel()
+  }
+}
+
 /** Let an SDK 1.x HTTP connection discover a stateless server while retaining SDK auth and response validation. */
 export function mcpDiscoveryFetch(send: Send = fetch) {
   let stateless = false
@@ -35,16 +59,20 @@ export function mcpDiscoveryFetch(send: Send = fetch) {
     }
     const response = await send(url, { ...init, headers, body: JSON.stringify({ ...message, method, params }) })
     if (!discover || response.status === 401 || response.status === 403) return response
-    if ([400, 404, 405].includes(response.status) || (response.ok && response.headers.get("content-type")?.includes("text/event-stream"))) {
+    if ([400, 404, 405].includes(response.status)) {
       await response.body?.cancel()
       return send(url, init)
     }
-    if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) return response
-    const reply: unknown = await response.json()
+    const contentType = response.headers.get("content-type")
+    const streamed = contentType?.includes("text/event-stream")
+    if (!response.ok || (!streamed && !contentType?.includes("application/json"))) return response
+    const reply: unknown = streamed ? await streamedReply(response, message.id) : await response.json()
+    if (streamed && reply === undefined) return send(url, init)
     if (!isRecord(reply)) return Response.json(reply)
     if (isRecord(reply.error) && (reply.error.code === -32601 || reply.error.code === -32022)) return send(url, init)
     const result = reply.result
-    if (isRecord(result) && Array.isArray(result.supportedVersions) && result.supportedVersions.includes(version)) {
+    if (isRecord(result) && Array.isArray(result.supportedVersions)) {
+      if (!result.supportedVersions.includes(version)) return send(url, init)
       stateless = true
       result.serverInfo = isRecord(result._meta) ? result._meta["io.modelcontextprotocol/serverInfo"] : undefined
       result.serverInfo ??= { name: new URL(url).hostname, version: "unknown" }
