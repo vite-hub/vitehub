@@ -1492,6 +1492,28 @@ describe("comment boundaries", () => {
     expect(navigate).toHaveBeenCalledWith("/about?comment=2");
   });
 
+  it("skips thread permission checks while typing and still reacts to permission changes", async () => {
+    const allowed = ref(true);
+    const can = vi.fn(() => allowed.value);
+    const wrapper = mountTest(CommentThread, { attachTo: document.body, global, props: { can, thread: thread(1), user: ana } });
+    const field = wrapper.get("textarea");
+    field.element.focus();
+    can.mockClear();
+    await field.setValue("A draft");
+    expect(can).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field.element);
+
+    await wrapper.setProps({ thread: thread(1, { messages: [...thread(1).messages, ...thread(2, { id: "thread-1" }).messages] }) });
+    expect(wrapper.findAll("[data-slot=comment-reply]")).toHaveLength(2);
+    expect(document.activeElement).toBe(field.element);
+    allowed.value = false;
+    await nextTick();
+    expect(wrapper.find("textarea").exists()).toBe(false);
+    allowed.value = true;
+    await nextTick();
+    expect(wrapper.get("textarea").element.value).toBe("A draft");
+  });
+
   it("keeps a reply until a submit handler is available", async () => {
     const wrapper = mountTest(CommentThread, { attachTo: document.body, global, props: { thread: thread(1), user: ana } });
     const field = wrapper.get("textarea");
