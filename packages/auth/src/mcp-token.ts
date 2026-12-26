@@ -6,6 +6,7 @@ import { authForRequest } from "./auth-instance.ts"
 import { clientRequestOrigin } from "./client-request.ts"
 import { mcpConsentClaim, mcpOAuthResources, mcpRegistrationPluginId } from "./mcp-config.ts"
 import { trustsProxyHeaders } from "./runtime-options.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecord } from "@vite-hub/internal/object"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
@@ -143,6 +144,69 @@ export interface VerifyMcpRequestOptions {
 }
 
 const clockToleranceSeconds = 30
+const jwksCacheTtlMs = 5 * 60 * 1000
+const mcpCleanupConcurrency = 10
+
+interface CachedJwks {
+  jwks: { keys: Array<Record<string, string>> }
+  algorithms: string[]
+  fingerprint: string
+  fetchedAt: number
+}
+
+interface JwksCacheSlot {
+  entry?: CachedJwks
+  pending?: Promise<CachedJwks | undefined>
+}
+
+const jwksCache = new WeakMap<McpOAuthAuth, JwksCacheSlot>()
+
+const keyMismatchErrorCodes = new Set([
+  "ERR_JWKS_NO_MATCHING_KEY",
+  "ERR_JWS_SIGNATURE_VERIFICATION_FAILED",
+  "ERR_JOSE_ALG_NOT_ALLOWED",
+])
+
+function isKeyMismatchError(error: unknown): boolean {
+  return isRecord(error) && typeof error.code === "string" && keyMismatchErrorCodes.has(error.code)
+}
+
+function parseJwks(raw: unknown, fetchedAt: number): CachedJwks | undefined {
+  const keys = isRecord(raw) && Array.isArray(raw.keys) ? raw.keys.filter(isRecord) : []
+  const algorithms = [...new Set(keys.flatMap(key => typeof key.alg === "string" ? [key.alg] : []))]
+  if (!algorithms.length) return undefined
+  // SAFETY: `raw` has a `keys` array of JSON Web Keys, which is a JSON Web Key Set.
+  return { algorithms, fetchedAt, fingerprint: JSON.stringify(keys), jwks: raw as { keys: Array<Record<string, string>> } }
+}
+
+function getJwksSlot(auth: McpOAuthAuth): JwksCacheSlot {
+  let slot = jwksCache.get(auth)
+  if (!slot) jwksCache.set(auth, slot = {})
+  return slot
+}
+
+async function fetchFreshJwks(auth: McpOAuthAuth, slot: JwksCacheSlot): Promise<CachedJwks | undefined> {
+  if (slot.pending) return await slot.pending
+  const fetchedAt = Date.now()
+  const pending = Promise.resolve(auth.api.getJwks()).then((raw) => {
+    const parsed = parseJwks(raw, fetchedAt)
+    slot.entry = parsed
+    return parsed
+  }).finally(() => {
+    if (slot.pending === pending) slot.pending = undefined
+  })
+  slot.pending = pending
+  return await pending
+}
+
+async function resolveJwks(auth: McpOAuthAuth): Promise<{ cached: boolean, value: CachedJwks | undefined }> {
+  const slot = getJwksSlot(auth)
+  const now = Date.now()
+  if (slot.entry && now >= slot.entry.fetchedAt && now - slot.entry.fetchedAt < jwksCacheTtlMs) {
+    return { cached: true, value: slot.entry }
+  }
+  return { cached: false, value: await fetchFreshJwks(auth, slot) }
+}
 
 function banned(user: Record<string, unknown>): boolean {
   if (user.banned !== true) return false
@@ -205,47 +269,87 @@ async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthSta
   const refuse = (reason: McpTokenInvalidReason, detail: string, clientId?: string, cause?: unknown): [McpTokenInvalidError, undefined] =>
     [mcpErrors.AUTH_MCP_TOKEN_INVALID({ cause, clientId, detail, reason }), undefined]
   if (!resource?.length) return refuse("wrong_resource", `${path} is not a resource of \`mcpOAuth()\`.`)
-  const jwks: unknown = await auth.api.getJwks()
-  const keys = isRecord(jwks) && Array.isArray(jwks.keys) ? jwks.keys.filter(isRecord) : []
-  const algorithms = [...new Set(keys.flatMap(key => typeof key.alg === "string" ? [key.alg] : []))]
-  if (!algorithms.length) return refuse("no_keys", "the Auth has no signing keys.")
+  const resolved = await resolveJwks(auth)
+  if (!resolved.value) return refuse("no_keys", "the Auth has no signing keys.")
+  const audience = typeof resource === "string" ? resource : [...resource]
+  const verifyWith = (entry: CachedJwks) => verifyJwsAccessToken(token, {
+    jwksFetch: async () => entry.jwks,
+    verifyOptions: { algorithms: entry.algorithms, audience, clockTolerance: clockToleranceSeconds, issuer: state.issuer, requiredClaims: ["exp", "sub"] },
+  })
   let payload: Record<string, unknown>
   try {
-    payload = await verifyJwsAccessToken(token, {
-      // SAFETY: The value has a `keys` array of JSON Web Keys, which is a JSON Web Key Set.
-      jwksFetch: async () => jwks as { keys: Array<Record<string, string>> },
-      verifyOptions: { algorithms, audience: typeof resource === "string" ? resource : [...resource], clockTolerance: clockToleranceSeconds, issuer: state.issuer, requiredClaims: ["exp", "sub"] },
-    })
+    payload = await verifyWith(resolved.value)
   }
   catch (error) {
-    return refuse(verifyFailure(error), error instanceof Error ? error.message : "the signature or a claim does not match.", undefined, error)
+    if (!resolved.cached || !isKeyMismatchError(error)) {
+      return refuse(verifyFailure(error), error instanceof Error ? error.message : "the signature or a claim does not match.", undefined, error)
+    }
+    const slot = getJwksSlot(auth)
+    if (slot.entry === resolved.value) slot.entry = undefined
+    const refreshed = slot.entry ?? await fetchFreshJwks(auth, slot)
+    if (!refreshed) return refuse("no_keys", "the Auth has no signing keys.")
+    if (refreshed.fingerprint === resolved.value.fingerprint) {
+      return refuse(verifyFailure(error), error instanceof Error ? error.message : "the signature or a claim does not match.", undefined, error)
+    }
+    try {
+      payload = await verifyWith(refreshed)
+    }
+    catch (retryError) {
+      return refuse(verifyFailure(retryError), retryError instanceof Error ? retryError.message : "the signature or a claim does not match.", undefined, retryError)
+    }
   }
   const clientId = typeof payload.azp === "string" ? payload.azp : typeof payload.client_id === "string" ? payload.client_id : undefined
   if (payload.cnf !== undefined) return refuse("sender_constrained", "sender-constrained access tokens are not supported; use a bearer token.", clientId)
 
   const context = await auth.$context
-  const user = await context.internalAdapter.findUserById(String(payload.sub))
+  const userId = String(payload.sub)
+  const consentId = payload[mcpConsentClaim]
+  const canQueryConsent = Boolean(clientId) && (typeof consentId === "string" || consentId === undefined)
+  const consentWhere = (resolvedUserId: string) => [
+    { field: "clientId", value: clientId! },
+    { field: "userId", value: resolvedUserId },
+    ...(typeof consentId === "string" ? [{ field: "id", value: consentId }] : []),
+  ]
+  const scope = payload.scope
+  const scopes = typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : Array.isArray(scope) ? scope.filter((entry): entry is string => typeof entry === "string") : []
+  const sessionId = typeof payload.sid === "string" && !scopes.includes("offline_access") ? payload.sid : undefined
+
+  const [userResult, clientResult, consentResult, sessionResult] = await Promise.allSettled([
+    context.internalAdapter.findUserById(userId),
+    clientId ? context.adapter.findOne({ model: "oauthClient", where: [{ field: "clientId", value: clientId }] }) : Promise.resolve(undefined),
+    canQueryConsent ? context.adapter.findOne({ model: "oauthConsent", where: consentWhere(userId) }) : Promise.resolve(undefined),
+    sessionId ? context.adapter.findOne({ model: "session", where: [{ field: "id", value: sessionId }] }) : Promise.resolve(undefined),
+  ])
+
+  if (userResult.status === "rejected") throw userResult.reason
+  const user = userResult.value
   if (!isRecord(user) || typeof user.id !== "string" || banned(user)) return refuse("user_gone", "the user does not exist or is banned.", clientId)
   const policy = findAccessPolicyPlugin(context.options.plugins)
   // SAFETY: `findUserById` returns the Auth user record, and its `id` is checked above.
   if (policy && !await policy.allows(user as Parameters<typeof policy.allows>[0], `mcp:${user.id}`)) return refuse("not_allowed", "`access.policy` or `VITEHUB_MEMBERS` does not allow the user.", clientId)
-  const client = clientId ? await context.adapter.findOne({ model: "oauthClient", where: [{ field: "clientId", value: clientId }] }) : undefined
+  if (clientResult.status === "rejected") throw clientResult.reason
+  const client = clientResult.value
   if (!clientId || !isRecord(client) || client.disabled) return refuse("client_disabled", "the OAuth client does not exist or is disabled.", clientId)
   if (client.skipConsent !== true) {
-    const consentId = payload[mcpConsentClaim]
-    const where = [{ field: "clientId", value: clientId }, { field: "userId", value: user.id }]
-    if (typeof consentId === "string") where.push({ field: "id", value: consentId })
-    const consent = consentId === null ? undefined : await context.adapter.findOne({ model: "oauthConsent", where })
+    let consent: unknown
+    if (canQueryConsent) {
+      if (user.id !== userId) {
+        consent = await context.adapter.findOne({ model: "oauthConsent", where: consentWhere(user.id) })
+      }
+      else {
+        if (consentResult.status === "rejected") throw consentResult.reason
+        consent = consentResult.value
+      }
+    }
     const grantedAt = isRecord(consent) && consent.createdAt instanceof Date ? Math.floor(consent.createdAt.getTime() / 1000) : undefined
     const usesMcpOAuth = context.options.plugins?.some(plugin => plugin.id === mcpRegistrationPluginId)
     const coversToken = typeof consentId === "string" ? isRecord(consent) : consentId === undefined && grantedAt !== undefined
       && typeof payload.iat === "number" && (usesMcpOAuth ? payload.iat > grantedAt : payload.iat >= grantedAt)
     if (!coversToken) return refuse("grant_revoked", "the person disconnected the client after it got the token, or has not granted it access.", clientId)
   }
-  const scope = payload.scope
-  const scopes = typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : Array.isArray(scope) ? scope.filter((entry): entry is string => typeof entry === "string") : []
-  if (typeof payload.sid === "string" && !scopes.includes("offline_access")) {
-    const session = await context.adapter.findOne({ model: "session", where: [{ field: "id", value: payload.sid }] })
+  if (sessionId) {
+    if (sessionResult.status === "rejected") throw sessionResult.reason
+    const session = sessionResult.value
     if (!isRecord(session) || !(session.expiresAt instanceof Date) || session.expiresAt.getTime() <= Date.now()) return refuse("session_ended", "the session does not exist or has expired.", clientId)
   }
   return [undefined, {
@@ -285,16 +389,15 @@ export async function deleteUnusedMcpClients(options: DeleteUnusedMcpClientsOpti
     const { adapter } = await auth.$context
     const cutoff = new Date(Date.now() - (options.olderThan ?? 24 * 60 * 60 * 1000))
     const clients = await adapter.findMany({ limit: options.limit ?? 500, model: "oauthClient", where: [{ field: "createdAt", operator: "lt", value: cutoff }] })
-    let deleted = 0
-    for (const client of clients) {
-      if (!isRecord(client) || typeof client.clientId !== "string") continue
-      const where = [{ field: "clientId", value: client.clientId }]
+    const clientIds = clients.flatMap(client => isRecord(client) && typeof client.clientId === "string" ? [client.clientId] : [])
+    const counts = await mapWithLimit(clientIds, mcpCleanupConcurrency, async (clientId) => {
+      const where = [{ field: "clientId", value: clientId }]
       const uses = await Promise.all(["oauthConsent", "oauthAccessToken", "oauthRefreshToken"].map(model => adapter.count({ model, where })))
-      if (uses.some(count => count > 0)) continue
+      if (uses.some(count => count > 0)) return 0
       await adapter.deleteMany({ model: "oauthClientResource", where })
-      deleted += await adapter.deleteMany({ model: "oauthClient", where })
-    }
-    return [undefined, { deleted }]
+      return await adapter.deleteMany({ model: "oauthClient", where })
+    })
+    return [undefined, { deleted: counts.reduce((sum, count) => sum + count, 0) }]
   }
   catch (error) {
     return [mcpErrors.AUTH_MCP_CLEANUP_FAILED({ cause: error }), undefined]

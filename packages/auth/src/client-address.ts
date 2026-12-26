@@ -59,7 +59,7 @@ type ApiInput = { headers?: ConstructorParameters<typeof Headers>[0], request?: 
 function withoutClientAddress(input: ApiInput): ApiInput {
   if (!input || typeof input !== "object") return input
   let result = input
-  if (input.headers) {
+  if (input.headers && (!(input.headers instanceof Headers) || input.headers.has(clientAddressHeader))) {
     const headers = new Headers(input.headers)
     if (headers.has(clientAddressHeader)) {
       headers.delete(clientAddressHeader)

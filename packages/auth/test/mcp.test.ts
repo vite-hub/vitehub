@@ -500,6 +500,137 @@ describe("deleteUnusedMcpClients", () => {
     const names = auth.database.prepare("select name from oauthClient order by name").all() as Array<{ name: string }>
     expect(names.map(row => row.name)).toEqual(["Claude Code", "Fresh"])
   })
+
+  it("processes clients with bounded concurrency and parallel usage counts", async () => {
+    const auth = await setup()
+    const { clientId: used } = await signInAgent(auth)
+    const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
+    const templateRow = auth.database.prepare("select * from oauthClient where clientId = ?").get(used) as Record<string, unknown>
+    const columns = Object.keys(templateRow)
+    const insert = auth.database.prepare(`insert into oauthClient (${columns.join(", ")}) values (${columns.map(() => "?").join(", ")})`)
+    auth.database.prepare("update oauthClient set createdAt = ? where clientId = ?").run(old, used)
+    for (let i = 0; i < 20; i++) {
+      const row: Record<string, unknown> = { ...templateRow, clientId: `unused-client-${i}`, id: `unused-id-${i}`, name: `Unused-${i}`, createdAt: old }
+      insert.run(...columns.map(column => row[column] as string | number | null))
+    }
+
+    const context = await auth.auth.$context
+    const originalCount = context.adapter.count.bind(context.adapter)
+    let inFlight = 0
+    let maxInFlight = 0
+    context.adapter.count = async (input) => {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      try {
+        return await originalCount(input)
+      }
+      finally {
+        inFlight--
+      }
+    }
+
+    const [error, result] = await deleteUnusedMcpClients({ auth: auth.auth })
+    expect(error).toBeUndefined()
+    expect(result).toEqual({ deleted: 20 })
+    expect(maxInFlight).toBeGreaterThan(3)
+    expect(maxInFlight).toBeLessThanOrEqual(30)
+    const remaining = auth.database.prepare("select clientId from oauthClient").all() as Array<{ clientId: string }>
+    expect(remaining).toEqual([{ clientId: used }])
+  })
+})
+
+describe("MCP verification caching and parallel DB checks", () => {
+  it("caches getJwks() across verifications, refreshes after TTL, and skips cache-bust on non-key failures", async () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] })
+    const auth = await setup()
+    const { accessToken } = await signInAgent(auth)
+    const getJwksSpy = vi.spyOn(auth.auth.api, "getJwks")
+
+    for (let i = 0; i < 5; i++) {
+      const [error, caller] = await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth })
+      expect(error).toBeUndefined()
+      expect(caller?.user.email).toBe("ada@example.com")
+    }
+    expect(getJwksSpy).toHaveBeenCalledTimes(1)
+
+    expect((await verifyMcpRequest(mcpRequest(accessToken, `${app}/other`), { auth: auth.auth }))[0]).toMatchObject({ code: "AUTH_MCP_TOKEN_INVALID", data: { reason: "wrong_resource" } })
+    expect((await verifyMcpRequest(mcpRequest("not-a-jwt"), { auth: auth.auth }))[0]).toMatchObject({ code: "AUTH_MCP_TOKEN_INVALID", data: { reason: "malformed" } })
+    expect(getJwksSpy).toHaveBeenCalledTimes(1)
+
+    vi.setSystemTime(Date.now() + 5 * 60 * 1000 + 1)
+    expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth }))[0]).toBeUndefined()
+    expect(getJwksSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it("invalidates the cached JWKS and retries once immediately on key rotation (kid miss)", async () => {
+    const auth = await setup()
+    const { accessToken } = await signInAgent(auth)
+    const realJwks = await auth.auth.api.getJwks() as { keys: Array<Record<string, unknown>> }
+
+    const { publicKey } = generateKeyPairSync("ed25519")
+    const staleKey = { ...publicKey.export({ format: "jwk" }), alg: "EdDSA", kid: "stale-rotated-out-kid", use: "sig" }
+    let rotated = false
+    const getJwks = vi.fn(async () => rotated ? realJwks : { keys: [staleKey] })
+    const rotatingAuth: McpOAuthAuth = { ...auth.auth, api: { ...auth.auth.api, getJwks } }
+
+    const [firstError] = await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth })
+    expect(firstError).toMatchObject({ code: "AUTH_MCP_TOKEN_INVALID", data: { reason: "malformed" } })
+    expect(getJwks).toHaveBeenCalledTimes(1)
+
+    rotated = true
+    const [secondError, caller] = await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth })
+    expect(secondError).toBeUndefined()
+    expect(caller?.user.email).toBe("ada@example.com")
+    expect(getJwks).toHaveBeenCalledTimes(2)
+
+    const [thirdError] = await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth })
+    expect(thirdError).toBeUndefined()
+    expect(getJwks).toHaveBeenCalledTimes(2)
+  })
+
+  it("runs post-JWT DB checks in parallel while preserving exact error precedence", async () => {
+    let allowed = true
+    const auth = await setup({}, false, { allow: () => allowed, recheck: "0s" })
+    const { accessToken, clientId, cookie } = await signInAgent(auth, "ada@example.com", {}, "openid profile email")
+    const context = await auth.auth.$context
+
+    const originalFindOne = context.adapter.findOne.bind(context.adapter)
+    let inFlight = 0
+    let maxInFlight = 0
+    context.adapter.findOne = async (input) => {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await new Promise(resolve => setTimeout(resolve, 15))
+      try {
+        return await originalFindOne(input)
+      }
+      finally {
+        inFlight--
+      }
+    }
+    const [okError] = await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth })
+    expect(okError).toBeUndefined()
+    expect(maxInFlight).toBeGreaterThanOrEqual(4)
+    context.adapter.findOne = originalFindOne
+
+    expect((await auth.post("/sign-out", {}, { cookie })).status).toBe(200)
+    auth.database.prepare("delete from oauthConsent where clientId = ?").run(clientId)
+    expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth }))[0]?.data).toEqual({ clientId, reason: "grant_revoked" })
+
+    auth.database.prepare("update oauthClient set disabled = 1 where clientId = ?").run(clientId)
+    expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth }))[0]?.data).toEqual({ clientId, reason: "client_disabled" })
+
+    allowed = false
+    expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth }))[0]?.data).toEqual({ clientId, reason: "not_allowed" })
+
+    for (const table of ["session", "account", "user"]) auth.database.prepare(`delete from ${table}`).run()
+    context.adapter.findOne = async (input) => {
+      if (input.model === "oauthConsent") throw new Error("consent read failed")
+      return await originalFindOne(input)
+    }
+    expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth }))[0]?.data).toEqual({ clientId, reason: "user_gone" })
+  })
 })
 
 describe("checkCaller", () => {
