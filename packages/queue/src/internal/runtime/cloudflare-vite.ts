@@ -9,9 +9,9 @@ import { createCloudflareRuntimeEvent, createQueueJob, runWithActiveCloudflareEn
 import { createCloudflareQueueRuntimeClient } from "./cloudflare-client.ts"
 import { runQueueJob } from "../run-handler.ts"
 import type { VitehubApp } from "@vite-hub/internal/runtime/app"
-import { loadQueueDefinition, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "./state.ts"
+import { getQueueRuntimeClientFactory, getQueueRuntimeConfig, getQueueRuntimeRegistry, loadQueueDefinition, runWithQueueRuntimeEvent, setQueueRuntimeConfig, setQueueRuntimeRegistry } from "./state.ts"
 
-import type { CloudflareQueueMessageBatch, QueueDefinitionRegistry, ResolvedQueueOptions } from "../../types.ts"
+import type { CloudflareQueueMessageBatch, QueueDefinition, QueueDefinitionRegistry, ResolvedQueueOptions } from "../../types.ts"
 import { queueErrorDiagnostics } from "../../error-diagnostics.ts"
 
 export type CloudflareWorkerApp = VitehubApp
@@ -36,9 +36,15 @@ export function createQueueCloudflareWorker(options: QueueCloudflareWorkerOption
     ? cloudflareQueueDefinitionNames(Object.keys(registry), queueConfig.namePrefix)
     : undefined
 
+  const batchHandlers = new Map<string, { definition: QueueDefinition, handler: (batch: CloudflareQueueMessageBatch) => Promise<void> }>()
+
   const applyRuntimeState = () => {
-    setQueueRuntimeConfig(queueConfig, createCloudflareQueueRuntimeClient)
-    setQueueRuntimeRegistry(registry)
+    if (getQueueRuntimeConfig() !== queueConfig || getQueueRuntimeClientFactory() !== createCloudflareQueueRuntimeClient) {
+      setQueueRuntimeConfig(queueConfig, createCloudflareQueueRuntimeClient)
+    }
+    if (getQueueRuntimeRegistry() !== registry) {
+      setQueueRuntimeRegistry(registry)
+    }
   }
 
   return {
@@ -75,14 +81,23 @@ export function createQueueCloudflareWorker(options: QueueCloudflareWorkerOption
           throw queueErrorDiagnostics.QUEUE_DEFINITION_NOT_FOUND({ queue: definitionName })
         }
 
-        await createCloudflareQueueBatchHandler({
-          concurrency: definition.concurrency,
-          deadLetter: definition.deadLetter,
-          onError: definition.onError,
-          retries: definition.retries,
-          onMessage: (message, currentBatch) => runWithQueueRuntimeEvent(runtimeEvent, () => runQueueJob(definition, createQueueJob(message, currentBatch), definitionName)),
-          queue: definitionName,
-        })(batch)
+        let cached = batchHandlers.get(definitionName)
+        if (!cached || cached.definition !== definition) {
+          cached = {
+            definition,
+            handler: createCloudflareQueueBatchHandler({
+              concurrency: definition.concurrency,
+              deadLetter: definition.deadLetter,
+              onError: definition.onError,
+              retries: definition.retries,
+              onMessage: (message, currentBatch) => runQueueJob(definition, createQueueJob(message, currentBatch), definitionName),
+              queue: definitionName,
+            }),
+          }
+          batchHandlers.set(definitionName, cached)
+        }
+
+        await runWithQueueRuntimeEvent(runtimeEvent, () => cached.handler(batch))
       })
     },
   }
