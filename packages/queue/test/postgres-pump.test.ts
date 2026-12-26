@@ -67,16 +67,6 @@ const jobs = (count: number) => Array.from({ length: count }, (_, index) => ({ i
 const eventually = { timeout: 10_000 }
 
 describe("postgres queue pump", () => {
-  it("makes the whole immediate batch due together in send order", async () => {
-    const pool = new CountingPool({ pglite })
-    const engine = start({ busy: { run: async () => {} } }, pool)
-    await engine.enqueue("busy", jobs(3))
-
-    const { rows } = await pool.query(`select count(distinct run_at)::int as deadlines,
-      array_agg(message_id order by created_at) as ids from pump_${tables}`)
-    expect(rows).toEqual([{ deadlines: 1, ids: ["job-0", "job-1", "job-2"] }])
-  })
-
   it("claims again only the queue whose job ended", async () => {
     const pool = new CountingPool({ pglite })
     const run = vi.fn(async () => {})

@@ -1,3 +1,4 @@
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { readElicitation, toElicitation } from "@vite-hub/forms"
 import { mcpArgumentsInvalid, mcpElicitationMissing, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
@@ -331,17 +332,11 @@ function toMcpPrompt(listed: Omit<McpPrompt, "get">, definition: McpPromptDefini
   }
 }
 
-function base64(bytes: Uint8Array): string {
-  let binary = ""
-  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
-  return btoa(binary)
-}
-
 function toMcpResourceContents(uri: string, definition: McpResourceDefinition, value: McpResourceValue): McpResourceContents[] | undefined {
   if (value === undefined || value === null) return undefined
   const fields = { ...(definition.mimeType ? { mimeType: definition.mimeType } : {}), ...(definition._meta ? { _meta: definition._meta } : {}) }
   if (typeof value === "string") return [{ uri, ...fields, text: value }]
-  if (value instanceof Uint8Array) return [{ uri, ...fields, blob: base64(value) }]
+  if (value instanceof Uint8Array) return [{ uri, ...fields, blob: bytesToBase64(value) }]
   return value.contents
 }
 

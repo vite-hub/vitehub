@@ -28,8 +28,11 @@ export const postgresQueueTable = "vitehub_queue_jobs"
 /** Seconds that a claim holds a job. A running job renews it; a claim that is not renewed can be taken again. */
 export const postgresQueueLockSeconds = 30
 
-/** Milliseconds between two checks for due jobs. A send on any instance wakes the workers at once with `NOTIFY`. */
+/** Milliseconds between two checks for due jobs when `LISTEN` is unavailable. A send on any instance wakes the workers at once with `NOTIFY`. */
 export const postgresQueuePollIntervalMs = 1000
+
+/** Milliseconds between fallback checks while `LISTEN` is connected and no earlier job wakeup is scheduled. */
+export const postgresQueueIdlePollIntervalMs = 30_000
 
 /** Milliseconds that `close()` waits for running jobs. */
 export const postgresQueueDrainTimeoutMs = 10_000
@@ -165,6 +168,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   const rules: LocalQueueDeliveryRules = { ...localQueueDeliveryRules.postgres, unsupportedOptions: queueUnsupportedEnqueueOptions(queueCapabilities("postgres")) }
   const lockSeconds = options.lockSeconds ?? postgresQueueLockSeconds
   const pollIntervalMs = options.pollIntervalMs ?? postgresQueuePollIntervalMs
+  const useListenBackoff = options.pollIntervalMs === undefined
+  const idlePollIntervalMs = useListenBackoff ? Math.max(pollIntervalMs, postgresQueueIdlePollIntervalMs) : pollIntervalMs
   const drainTimeoutMs = options.drainTimeoutMs ?? postgresQueueDrainTimeoutMs
   const workerId = options.workerId ?? `${hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`
   const channel = table
@@ -210,7 +215,9 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   let ready: Promise<void> | undefined
   let started: Promise<void> | undefined
   let unlisten: (() => Promise<void>) | undefined
+  let listenLive = false
   let timer: ReturnType<typeof setTimeout> | undefined
+  let timerDeadline: number | undefined
   let pumping: Promise<void> | undefined
   let pendingAll = false
   const pendingQueues = new Set<string>()
@@ -267,15 +274,72 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     return ready
   }
 
-  function arm(ms: number) {
+  function clearTimer() {
     if (timer) clearTimeout(timer)
     timer = undefined
+    timerDeadline = undefined
+  }
+
+  function arm(ms: number) {
+    clearTimer()
     if (closed) return
+    const delay = Math.max(0, Math.ceil(ms))
+    timerDeadline = performance.now() + delay
     timer = setTimeout(() => {
       timer = undefined
+      timerDeadline = undefined
       wake()
-    }, ms)
+    }, delay)
     timer.unref?.()
+  }
+
+  function armSooner(ms: number) {
+    if (closed) return
+    const delay = Math.max(0, Math.ceil(ms))
+    const deadline = performance.now() + delay
+    if (timer && timerDeadline !== undefined && timerDeadline <= deadline) return
+    arm(delay)
+  }
+
+  function backoffWait(nextWakeMs: number | undefined): number {
+    if (nextWakeMs === undefined) return idlePollIntervalMs
+    const clamped = nextWakeMs > 0 ? Math.max(5, Math.ceil(nextWakeMs) + 2) : 50
+    return Math.min(idlePollIntervalMs, clamped)
+  }
+
+  function parseWaitMs(value: unknown): number | undefined {
+    if (value === null || value === undefined) return undefined
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+
+  async function probeQueues(queues: readonly string[]): Promise<{ due: boolean, queue: string, waitMs: number | undefined }[] | undefined> {
+    if (!queues.length) return []
+    const runningIds = uuidArrayText([...running.keys()])
+    const { rows } = await run(sql`
+      select q as queue,
+        exists (select 1 from ${t} where queue = q and run_at <= now() and ${isPending} and id <> all(${runningIds}::text::uuid[])) as due,
+        extract(epoch from (least(
+          (select run_at from ${t} where queue = q and status = 'pending' and run_at > now() and id <> all(${runningIds}::text::uuid[]) order by run_at asc limit 1),
+          (select min(locked_until) from ${t} where queue = q and run_at <= now() and status = 'running' and locked_until >= now() and id <> all(${runningIds}::text::uuid[]))
+        ) - now())) * 1000 as wait_ms
+      from jsonb_array_elements_text(${JSON.stringify(queues)}::text::jsonb) as q`)
+    if (!rows.length) return undefined
+    return rows.map(row => ({ due: Boolean(row.due), queue: String(row.queue), waitMs: parseWaitMs(row.wait_ms) }))
+  }
+
+  async function nextWakeDelay(queues: readonly string[]): Promise<number | undefined> {
+    if (!queues.length) return undefined
+    const runningIds = uuidArrayText([...running.keys()])
+    const { rows: [row] } = await run(sql`
+      select extract(epoch from (min(next_at) - now())) * 1000 as wait_ms from (
+        select least(
+          (select run_at from ${t} where queue = q and status = 'pending' and id <> all(${runningIds}::text::uuid[]) order by run_at asc limit 1),
+          (select min(locked_until) from ${t} where queue = q and run_at <= now() and status = 'running' and id <> all(${runningIds}::text::uuid[]))
+        ) as next_at
+        from jsonb_array_elements_text(${JSON.stringify(queues)}::text::jsonb) as q
+      ) as upcoming`)
+    return parseWaitMs(row?.wait_ms)
   }
 
   function wake(queue?: string) {
@@ -296,16 +360,25 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   }
 
   async function pump() {
-    let wait = pollIntervalMs
     const all = pendingAll
     const woken = new Set(pendingQueues)
     pendingAll = false
     pendingQueues.clear()
+    const backoffActive = useListenBackoff && listenLive
+    let wait = backoffActive ? idlePollIntervalMs : pollIntervalMs
+    let shortenTo: number | undefined
+    let deadline = Infinity
+    const recordWake = (ms: number | undefined, requestedAt: number) => {
+      if (ms === undefined) return
+      const startAt = ms > 0 ? requestedAt : performance.now()
+      deadline = Math.min(deadline, startAt + backoffWait(ms))
+    }
     try {
       if (closed) return
       await options.refreshConnection?.()
       if (closed) return
       await ensureTable()
+      const candidates: { free: number, queue: string }[] = []
       for (const queue of options.queues()) {
         if (closed) return
         if (!all && !woken.has(queue)) continue
@@ -316,19 +389,54 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
         if (limit === undefined) continue
         const free = limit - (runningPerQueue.get(queue) ?? 0)
         if (free <= 0) continue
+        candidates.push({ free, queue })
+      }
+      let toClaim = candidates
+      if (all && backoffActive && candidates.length > 0) {
+        const requestedAt = performance.now()
+        const probes = await probeQueues(candidates.map(entry => entry.queue))
+        if (probes !== undefined) {
+          const byQueue = new Map(probes.map(probe => [probe.queue, probe]))
+          toClaim = []
+          for (const candidate of candidates) {
+            const probe = byQueue.get(candidate.queue)
+            if (!probe || probe.due) toClaim.push(candidate)
+            else recordWake(probe.waitMs, requestedAt)
+          }
+        }
+      }
+      const queuesWithCapacity: string[] = []
+      for (const { free, queue } of toClaim) {
+        if (closed) return
         const claimedAt = performance.now()
-        for (const row of await claim(queue, free)) start(row, claimedAt)
+        const claimed = await claim(queue, free)
+        if (claimed.length < free) queuesWithCapacity.push(queue)
+        for (const row of claimed) start(row, claimedAt)
+      }
+      if (useListenBackoff && listenLive && queuesWithCapacity.length > 0) {
+        const requestedAt = performance.now()
+        recordWake(await nextWakeDelay(queuesWithCapacity), requestedAt)
+      }
+      if (!useListenBackoff || !listenLive) {
+        wait = pollIntervalMs
       }
     }
     catch (error) {
-      wait = Math.max(wait, 5000)
+      wait = Math.max(pollIntervalMs, 5000)
+      shortenTo = wait
       console.error(`[vitehub:queue] The postgres provider cannot read the jobs in ${base}. It retries on the next poll.`, error)
     }
     finally {
       queueMicrotask(() => {
         pumping = undefined
         if (closed) return
+        if (Number.isFinite(deadline)) {
+          const remaining = Math.max(0, deadline - performance.now())
+          wait = Math.min(wait, remaining)
+          shortenTo = Math.min(shortenTo ?? Infinity, remaining)
+        }
         if (all || !timer) arm(wait)
+        else if (shortenTo !== undefined) armSooner(shortenTo)
         if (pendingAll || pendingQueues.size) pumping = pump()
       })
     }
@@ -464,7 +572,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     try {
       if (retryLater) {
         await run(sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retryLater.delaySeconds}), locked_by = null,
-          locked_until = null, updated_at = now() ${claimFence(row)}`)
+          locked_until = null, updated_at = now() ${claimFence(row)} returning pg_notify(${channel}, queue)`)
         return
       }
       if (!failure) {
@@ -479,7 +587,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       }
       await run(sql`update ${t} set status = 'pending', run_at = now() + make_interval(secs => ${retries.delayMs(row.attempts) / 1000}),
         last_error = ${JSON.stringify(report)}::text::jsonb, locked_by = null, locked_until = null, updated_at = now()
-        ${claimFence(row)}`)
+        ${claimFence(row)} returning pg_notify(${channel}, queue)`)
     }
     catch (storeError) {
       console.error(`[vitehub:queue] The postgres provider cannot update a job in ${base}. The job runs again when its claim ends.`, storeError)
@@ -575,9 +683,9 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     const jobs = prepared.filter(({ entry }) => entry.idempotencyKey === undefined || (firstOfKey.get(entry.idempotencyKey) === entry.id && !accepted.has(entry.idempotencyKey)))
     if (jobs.length > 0) {
       const inserted = await query(`with inserted as (
-        insert into "${table}" (id, message_id, queue, payload, run_at, created_at, idempotency_key)
+        insert into "${table}" (id, message_id, queue, payload, run_at, idempotency_key)
         select (job->>'id')::uuid, job->>'messageId', $1::text, (job->>'payload')::jsonb,
-          statement_timestamp() + make_interval(secs => (job->>'secs')::double precision), now() + (n - 1) * interval '1 microsecond', job->>'key'
+          statement_timestamp() + make_interval(secs => (job->>'secs')::double precision) + (n - 1) * interval '1 microsecond', job->>'key'
         from jsonb_array_elements($2::text::jsonb) with ordinality as sent(job, n) order by n
         on conflict (queue, idempotency_key) where idempotency_key is not null and status <> 'dead'
         do update set updated_at = "${table}".updated_at
@@ -630,8 +738,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     async close() {
       if (closed) return
       closed = true
-      if (timer) clearTimeout(timer)
-      timer = undefined
+      listenLive = false
+      clearTimer()
       await started
       await pumping
       let drainTimer: ReturnType<typeof setTimeout> | undefined
@@ -749,9 +857,27 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       if (closed) return Promise.resolve()
       started ??= (async () => {
         try {
-          unlisten = await (await db()).listen(channel, queue => wake(queue || undefined))
+          const stop = await (await db()).listen(channel, queue => wake(queue || undefined), {
+            onDisconnect() {
+              if (!listenLive) return
+              listenLive = false
+              wake()
+            },
+            onReconnect() {
+              if (closed) return
+              listenLive = true
+              wake()
+            },
+          })
+          if (closed) {
+            await stop().catch(() => {})
+            return
+          }
+          unlisten = stop
+          listenLive = true
         }
         catch (error) {
+          listenLive = false
           console.warn(`[vitehub:queue] The postgres provider cannot LISTEN on ${base}. It checks for jobs every ${pollIntervalMs} ms.`, error)
         }
         wake()

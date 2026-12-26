@@ -586,9 +586,8 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     expect(sent!.filter(result => result.status === "queued")).toHaveLength(unkeyedOrFirstOfKey.length)
     expect(sent![60]).toEqual({ messageId: sent![0]!.messageId, status: "duplicate" })
     expect(new Set(sent!.map(result => result.messageId)).size).toBe(unkeyedOrFirstOfKey.length)
-    const [batchTimes] = await sql!`select count(distinct run_at) as deadlines, count(distinct created_at) as positions from ${sql!(name)} where run_at < now() + interval '1 minute'`
-    expect(Number(batchTimes!.deadlines)).toBe(1)
-    expect(Number(batchTimes!.positions)).toBe(unkeyedOrFirstOfKey.length)
+    const [ties] = await sql!`select count(*) - count(distinct run_at) as n from ${sql!(name)} where run_at < now() + interval '1 minute'`
+    expect(Number(ties!.n)).toBe(0)
 
     await consumer.start()
     await until(async () => seen.length, count => count === unkeyedOrFirstOfKey.length)

@@ -312,7 +312,7 @@ describe("mcpResources", () => {
     expect(transport.close).toHaveBeenCalledOnce()
   })
 
-  it("discovers an HTTP server and reads resources without a session", async () => {
+  it.each(["json", "stream"])("reads resources after %s discovery without a session", async (format) => {
     const methods: string[] = []
     const fetch = async (_url: string | URL, init?: RequestInit) => {
       const { id, method, params } = JSON.parse(String(init?.body))
@@ -325,11 +325,74 @@ describe("mcpResources", () => {
       const result = method === "server/discover"
         ? { capabilities: initialize.capabilities, supportedVersions: ["2026-07-28"], _meta: { "io.modelcontextprotocol/serverInfo": initialize.serverInfo } }
         : method === "resources/list" ? { resources: [resource] } : { contents: [{ text: "hello", uri: resource.uri }] }
+      if (format === "stream" && method === "server/discover") {
+        const reply = JSON.stringify({ jsonrpc: "2.0", id, result })
+        return new Response(`: ping\r\n\r\ndata: ${reply}\r\n\r\n`, { headers: { "content-type": "Text/Event-Stream; charset=utf-8" } })
+      }
       return Response.json({ jsonrpc: "2.0", id, result })
     }
     const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", fetch } } })
     await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "hello" })
     expect(methods).toEqual(["server/discover", "resources/list", "resources/read"])
+  })
+
+  it("resumes only the first resource page before fetching the next page and reading", async () => {
+    const tokens: string[] = []
+    const methods: string[] = []
+    const fetch = async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === "GET") {
+        methods.push("resume")
+        const headers = new Headers(init.headers)
+        expect(headers.get("last-event-id")).toBe("cursor")
+        expect(headers.get("mcp-protocol-version")).toBe("2026-07-28")
+        const reply = JSON.stringify({ jsonrpc: "2.0", id: 42, result: { resources: [], nextCursor: "next" } })
+        return new Response(`data: ${reply}\n\n`, { headers: { "content-type": "text/event-stream" } })
+      }
+      const { id, method, params } = JSON.parse(String(init?.body))
+      methods.push(method)
+      if (method === "resources/list") {
+        expect(params.cursor).toBe("next")
+        return Response.json({ jsonrpc: "2.0", id, result: { resources: [resource] } })
+      }
+      if (method === "resources/read") {
+        const reply = JSON.stringify({ jsonrpc: "2.0", id, result: { contents: [{ text: "hello", uri: resource.uri }] } })
+        return new Response(`id: read-token\ndata: ${reply}\n\n`, { headers: { "content-type": "text/event-stream" } })
+      }
+      expect(method).toBe("server/discover")
+      const result = { capabilities: initialize.capabilities, supportedVersions: ["2026-07-28"] }
+      return Response.json({ jsonrpc: "2.0", id, result }, { headers: { "content-type": "Application/JSON; charset=utf-8" } })
+    }
+    const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", fetch } }, request: { resumptionToken: "cursor", onresumptiontoken: token => tokens.push(token) } })
+    await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "hello" })
+    expect(tokens).toEqual([])
+    expect(methods).toEqual(["server/discover", "resume", "resources/list", "resources/read"])
+  })
+
+  it.each([-32601, -32600, -32000, "legacy versions"])("initializes an HTTP session after discovery reports %s", async (reason) => {
+    const methods: string[] = []
+    const fetch = async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === "GET") return new Response(null, { status: 405 })
+      const { id, method, params } = JSON.parse(String(init?.body))
+      methods.push(method)
+      if (method === "server/discover") {
+        return typeof reason === "number"
+          ? Response.json({ jsonrpc: "2.0", id, error: { code: reason, message: "Discovery unavailable" } })
+          : Response.json({ jsonrpc: "2.0", id, result: { supportedVersions: [LATEST_PROTOCOL_VERSION], capabilities: initialize.capabilities } })
+      }
+      const headers = new Headers(init?.headers)
+      expect(headers.has("mcp-method")).toBe(false)
+      expect(headers.get("mcp-protocol-version")).not.toBe("2026-07-28")
+      if (method === "initialize") {
+        expect(params.protocolVersion).toBe(LATEST_PROTOCOL_VERSION)
+        return Response.json({ jsonrpc: "2.0", id, result: initialize }, { headers: { "mcp-session-id": "legacy" } })
+      }
+      expect(headers.get("mcp-session-id")).toBe("legacy")
+      if (method === "notifications/initialized") return new Response(null, { status: 202 })
+      return Response.json({ jsonrpc: "2.0", id, result: { resources: [resource] } })
+    }
+    const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", fetch } } })
+    await expect(source.getKeys({ rootDir: "/tmp" })).resolves.toEqual(["mock/resource.txt"])
+    expect(methods).toEqual(["server/discover", "initialize", "notifications/initialized", "resources/list"])
   })
 
   it("resumes HTTP sessions without another handshake", async () => {

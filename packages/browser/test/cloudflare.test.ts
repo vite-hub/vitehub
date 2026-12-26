@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest"
 
+import { createBrowser } from "../src/client.ts"
+import { cdp } from "../src/controllers/cdp.ts"
 import { cloudflareBrowserTerminated } from "../src/internal/connections.ts"
 import { cloudflareBrowser } from "../src/drivers/cloudflare.ts"
+import { defineBrowser, executeBrowserDefinition } from "../src/runtime.ts"
+import { ok } from "./result.ts"
 
 const chromium = { require: ["liveHandoff"] } as const
 
@@ -264,5 +268,139 @@ describe("cloudflareBrowser", () => {
 
     expect(driver.connect).toHaveBeenCalledTimes(2)
     expect(send).toHaveBeenCalledTimes(2)
+  })
+
+  it("terminates over the existing CDP transport on Definition close without opening a second connection", async () => {
+    const sentMethods: string[] = []
+    class FakeCloudflareSocket extends EventTarget {
+      readyState = 1
+      accept = vi.fn()
+      close = vi.fn(() => {
+        if (this.readyState === 3) return
+        this.readyState = 3
+        this.dispatchEvent(new Event("close"))
+      })
+
+      send(raw: string) {
+        const { id, method } = JSON.parse(raw) as { id: number, method: string }
+        sentMethods.push(method)
+        const result = method === "Target.getTargets"
+          ? { targetInfos: [{ targetId: "page-1", type: "page" }] }
+          : method === "Target.attachToTarget"
+            ? { sessionId: "session-1" }
+            : method === "Page.getFrameTree"
+              ? { frameTree: { frame: { id: "frame-1" } } }
+              : {}
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, result }) }))
+      }
+    }
+    const socket = new FakeCloudflareSocket()
+    const binding = { fetch: vi.fn(async () => ({ webSocket: socket })) }
+    const driver = {
+      acquire: vi.fn(async () => ({ sessionId: "00000000-0000-4000-8000-000000000000" })),
+      connect: vi.fn(),
+    }
+
+    const client = createBrowser({ driver: cloudflareBrowser({ binding, driver }) })
+    await executeBrowserDefinition(defineBrowser({
+      async run(_input: undefined, { browser }) {
+        const session = await ok(browser.open({ require: ["fullChromium"] }))
+        await session.close()
+      },
+    }), undefined, { client })
+
+    expect(binding.fetch).toHaveBeenCalledOnce()
+    expect(sentMethods).toContain("Browser.close")
+    expect(driver.connect).not.toHaveBeenCalled()
+    expect(socket.close).toHaveBeenCalledOnce()
+  })
+
+  it("keeps live handoff non-terminating when releasing the CDP controller", async () => {
+    const sentMethods: string[] = []
+    class FakeCloudflareSocket extends EventTarget {
+      readyState = 1
+      accept = vi.fn()
+      close = vi.fn(() => {
+        if (this.readyState === 3) return
+        this.readyState = 3
+        this.dispatchEvent(new Event("close"))
+      })
+
+      send(raw: string) {
+        const { id, method } = JSON.parse(raw) as { id: number, method: string }
+        sentMethods.push(method)
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, result: {} }) }))
+      }
+    }
+    const binding = { fetch: vi.fn(async () => ({ webSocket: new FakeCloudflareSocket() })) }
+    const send = vi.fn()
+    const driver = {
+      acquire: vi.fn(async () => ({ sessionId: "00000000-0000-4000-8000-000000000000" })),
+      connect: vi.fn(async () => ({
+        close: vi.fn(),
+        newBrowserCDPSession: async () => ({ detach: vi.fn(), send }),
+      })),
+    }
+
+    const browser = createBrowser({ driver: cloudflareBrowser({ binding, driver }) })
+    const session = await ok(browser.open({ require: ["liveHandoff"] }))
+    const control = await ok(session.attach(cdp()))
+    await control.release()
+
+    expect(sentMethods).not.toContain("Browser.close")
+    expect(driver.connect).not.toHaveBeenCalled()
+
+    const ref = await ok(session.handoff({ audience: "next-worker", mode: "live" }))
+    const claimed = await ok(browser.claim(ref, { audience: "next-worker" }))
+    await claimed.close()
+
+    expect(driver.connect).toHaveBeenCalledOnce()
+    expect(send).toHaveBeenCalledWith("Browser.close")
+  })
+
+  it("falls back to driver.connect() if the existing CDP transport dropped before Definition close", async () => {
+    class DroppingCloudflareSocket extends EventTarget {
+      readyState = 1
+      accept = vi.fn()
+      close = vi.fn(() => {
+        if (this.readyState === 3) return
+        this.readyState = 3
+        this.dispatchEvent(new Event("close"))
+      })
+
+      send(raw: string) {
+        const { id, method } = JSON.parse(raw) as { id: number, method: string }
+        const result = method === "Target.getTargets"
+          ? { targetInfos: [{ targetId: "page-1", type: "page" }] }
+          : method === "Target.attachToTarget"
+            ? { sessionId: "session-1" }
+            : method === "Page.getFrameTree"
+              ? { frameTree: { frame: { id: "frame-1" } } }
+              : {}
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, result }) }))
+      }
+    }
+    const socket = new DroppingCloudflareSocket()
+    const binding = { fetch: vi.fn(async () => ({ webSocket: socket })) }
+    const fallbackSend = vi.fn()
+    const driver = {
+      acquire: vi.fn(async () => ({ sessionId: "00000000-0000-4000-8000-000000000000" })),
+      connect: vi.fn(async () => ({
+        close: vi.fn(),
+        newBrowserCDPSession: async () => ({ detach: vi.fn(), send: fallbackSend }),
+      })),
+    }
+
+    const client = createBrowser({ driver: cloudflareBrowser({ binding, driver }) })
+    await executeBrowserDefinition(defineBrowser({
+      async run(_input: undefined, { browser }) {
+        const session = await ok(browser.open({ require: ["fullChromium"] }))
+        socket.close()
+        await session.close()
+      },
+    }), undefined, { client })
+
+    expect(driver.connect).toHaveBeenCalledOnce()
+    expect(fallbackSend).toHaveBeenCalledWith("Browser.close")
   })
 })

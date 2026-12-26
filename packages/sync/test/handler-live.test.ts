@@ -1,5 +1,5 @@
 import { numeric, sqliteTable, text } from "drizzle-orm/sqlite-core"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { defineSync } from "../src/define.ts"
 import { liveResponse, wakeLiveStreams } from "../src/live.ts"
@@ -7,6 +7,7 @@ import { syncLiveRoute } from "../src/protocol.ts"
 import { createSyncHandler, handleSyncRequest } from "../src/runtime.ts"
 import { createHarness, origin, readEvents, teamsOf } from "./handler-harness.ts"
 
+import type { InStatement } from "@libsql/client"
 import type { SyncPullResponse, SyncWireError } from "../src/protocol.ts"
 import type { SyncServices } from "../src/runtime.ts"
 import type { SyncContext } from "../src/types.ts"
@@ -46,6 +47,85 @@ function dataOf<T>(event: ParsedEvent | "timeout" | "end"): T {
 }
 
 describe("live", () => {
+  it.each([false, true])("shares only the log read and counts each stream's check (Workers: %s)", async (worker) => {
+    const app = await setup({ interval: 60_000, calls: 6 })
+    const streams = []
+    for (const caller of [alice, carol]) {
+      const held = await app.start(caller)
+      const events = readEvents((await app.live(caller, [as(held)])).response)
+      await opened(events)
+      streams.push(events)
+    }
+    const rows = [{ id: "n1", teamId: "a", body: "A" }, { id: "n2", teamId: "c", body: "C" }]
+    await app.db.insert(notes).values(rows)
+    const before = app.calls()
+    if (worker) vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
+    try {
+      wakeLiveStreams(app.db, "notes")
+      for (const [index, events] of streams.entries()) {
+        expect(dataOf<PullData>(await events.next(2000)).pull.rows).toEqual([rows[index]])
+      }
+      wakeLiveStreams(app.db, "notes")
+      for (const events of streams) expect(await events.next(2000)).toBe("end")
+      expect(app.calls() - before).toBe(worker ? 4 : 3)
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("reads again after a write while a dropped stream still waits for an older result", async () => {
+    const app = await setup({ interval: 60_000 })
+    const held = as(await app.start(alice))
+    const other = { ...app.services, db: () => app.db }
+    const dropped = await app.live(alice, [held], other)
+    const active = readEvents((await app.live(alice, [held])).response)
+    await opened(readEvents(dropped.response))
+    await opened(active)
+
+    const execute = app.client.execute.bind(app.client)
+    let release = () => {}
+    const delay = new Promise<void>((resolve) => { release = resolve })
+    const read = vi.spyOn(app.client, "execute").mockImplementationOnce(async (statement: InStatement) => {
+      const result = await execute(statement)
+      await delay
+      return result
+    })
+    try {
+      wakeLiveStreams(other.db, "notes")
+      await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+      dropped.abort()
+      await app.db.insert(notes).values({ id: "n1", teamId: "a", body: "New" })
+      wakeLiveStreams(app.db, "notes")
+      expect(dataOf<PullData>(await active.next(2000)).pull.rows).toMatchObject([{ body: "New" }])
+    }
+    finally {
+      release()
+      read.mockRestore()
+      await active.cancel()
+    }
+  })
+
+  it("keeps separate Databases behind one resolver independent", async () => {
+    const apps = await Promise.all([setup({ interval: 60_000 }), setup({ interval: 60_000 })])
+    let current = apps[0]
+    const db = () => current.db
+    const streams = []
+    for (const app of apps) {
+      current = app
+      const stream = await app.live(alice, [as(await app.start(alice))], { ...app.services, db })
+      const events = readEvents(stream.response)
+      await opened(events)
+      streams.push(events)
+    }
+    await apps[1].db.insert(notes).values({ id: "n1", teamId: "a", body: "Second" })
+    const before = apps[0].calls()
+    wakeLiveStreams(db, "notes")
+    expect(dataOf<PullData>(await streams[1]!.next(2000)).pull.rows).toMatchObject([{ body: "Second" }])
+    expect(apps[0].calls() - before).toBe(1)
+    for (const events of streams) await events.cancel()
+  })
+
   it("streams a pull at once when another caller pushes in this process", async () => {
     const app = await setup({ interval: 60_000, seconds: 30 })
     const held = await app.start(alice)

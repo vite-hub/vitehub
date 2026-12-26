@@ -10,6 +10,7 @@ import { compressedJsonResponse } from "./compress.ts"
 import { syncChanges, syncMutations, syncState } from "./database.ts"
 import { describeSyncTable, isSyncDefinition, syncTableVersion } from "./define.ts"
 import { syncErrors } from "./errors.ts"
+import { liveChanges } from "./live-changes.ts"
 import { liveResponse, wakeLiveStreams } from "./live.ts"
 import { syncPushBytes, syncPushLimit } from "./protocol.ts"
 import { allows, column, decode, mergeSubset, readSubset, readWhere, rowInScope, scopeSql } from "./scope.ts"
@@ -964,11 +965,12 @@ export async function handleSyncLiveRequest(request: Request, services: SyncLive
   let seen = 0
   let calls = 0
   const budget = services.live?.calls ?? 40
+  const interval = services.live?.interval ?? 1000
   return liveResponse({
     key: services.db,
     tables: [...new Set(entries.map(entry => entry.scoped.table.name))],
     signal: request.signal,
-    interval: services.live?.interval ?? 1000,
+    interval,
     seconds: services.live?.seconds ?? 25,
     async check(first) {
       if (!entries.length) return { events: refusals, end: true }
@@ -980,9 +982,8 @@ export async function handleSyncLiveRequest(request: Request, services: SyncLive
         seen = head?.seq ?? 0
       }
       else {
-        const changed = await db.select({ table: syncChanges.tableName, seq: max(syncChanges.seq) }).from(syncChanges).where(gt(syncChanges.seq, seen)).groupBy(syncChanges.tableName)
-        const tables = new Set(changed.map(change => change.table))
-        for (const change of changed) seen = Math.max(seen, change.seq ?? 0)
+        const { tables, cursor } = await liveChanges(db, seen, interval)
+        seen = cursor
         due = entries.filter(entry => entry.more || tables.has(entry.scoped.table.name))
       }
       const events: SyncLiveEvent<true>[] = first ? [...refusals, { type: "open" }] : []

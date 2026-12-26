@@ -39,3 +39,11 @@ export function authRequestEvent<TInput extends AuthRequestInput>(input: TInput)
 export function authCloudflareEnv(event?: ViteHubContext): Record<string, unknown> | undefined {
   return (event ? getStandardContext(event).runtime?.cloudflare?.env : undefined) ?? getActiveCloudflareEnv()
 }
+
+/** An enumerable request binding overrides the process variable even when its value is undefined. */
+export function authEnvValue(name: string, event?: ViteHubContext): unknown {
+  const bindings = authCloudflareEnv(event)
+  if (bindings && Object.prototype.propertyIsEnumerable.call(bindings, name)) return Reflect.get(bindings, name)
+  const env = globalThis.process?.env
+  return env && Object.prototype.propertyIsEnumerable.call(env, name) ? Reflect.get(env, name) : undefined
+}
