@@ -49,12 +49,12 @@ interface LegacyConsoleRuntimeState {
 interface GranularConsoleRuntimeState {
   descriptor: ConsoleRuntimeDescriptor
   entryPending: Map<number, Promise<ConsoleOperationContribution>>
+  installedEntryCount?: number
   installerPending?: Promise<ConsoleOperationsInstaller>
   kind: "granular"
   loadedEntries: Map<number, ConsoleOperationContribution>
   partLoaded: Set<ConsoleRuntimePart>
   partPending: Map<ConsoleRuntimePart, Promise<void>>
-  registryInstalled: boolean
 }
 
 type ConsoleRuntimeState = LegacyConsoleRuntimeState | GranularConsoleRuntimeState
@@ -86,7 +86,6 @@ export function installConsoleRuntime(runtime: (() => Promise<() => void>) | Con
         loadedEntries: new Map(),
         partLoaded: new Set(),
         partPending: new Map(),
-        registryInstalled: false,
       }
   installOperationRegistryLoader(loadConsoleOperations)
 }
@@ -144,18 +143,17 @@ function syncOperationsRegistry(state: GranularConsoleRuntimeState, installer: C
     ...(allLoaded && sections?.length ? { sections } : {}),
     ...(viewers?.length ? { viewers } : {}),
   })
-  state.registryInstalled = true
+  state.installedEntryCount = contributions.length
 }
 
 async function ensureOperationEntries(state: GranularConsoleRuntimeState, indices: readonly number[]): Promise<ConsoleOperationsInstaller | undefined> {
   const missing = indices.filter(index => !state.loadedEntries.has(index))
-  const needsInstall = missing.length > 0 || !state.registryInstalled
   const [installer] = await Promise.all([
     loadInstaller(state),
     ...missing.map(index => loadEntry(state, index)),
   ])
   if (scope[runtimeKey] !== state) return undefined
-  if (needsInstall) syncOperationsRegistry(state, installer)
+  if (state.installedEntryCount !== state.loadedEntries.size) syncOperationsRegistry(state, installer)
   return installer
 }
 

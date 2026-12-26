@@ -20,7 +20,7 @@ import { getConsoleInvocations } from "../src/console/runtime/server/invocations
 import * as operationContributions from "../src/console/runtime/server/operation-contributions.ts"
 import { defineConsoleOperation } from "../src/console/runtime/server/operations.ts"
 import { handleConsoleRpcRequest } from "../src/console/runtime/server/rpc.ts"
-import { installConsoleRuntime } from "../src/console/runtime/server/runtime.ts"
+import { installConsoleRuntime, loadConsoleOperation } from "../src/console/runtime/server/runtime.ts"
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { requestEvent } from "./console-event.ts"
 import { consoleTestKey } from "./support/console-signature.ts"
@@ -231,6 +231,44 @@ describe("Console per-namespace and per-agent lazy loading", () => {
     expect(envLoad).toHaveBeenCalledOnce()
     expect(operationContributions.consoleOperationRegistry().get("kv.get")).toBeDefined()
     expect(operationContributions.consoleOperationRegistry().get("env.get")).toBeDefined()
+  })
+
+  it("publishes an imported namespace while the catalog waits for another module", async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const env = defineOperation({
+      description: "Read env.",
+      input: v.strictObject({}),
+      kind: "read",
+      mcp: { catalog: true },
+      name: "env.get",
+      run: () => ({ entries: [] }),
+      section: "env",
+    })
+    installConsoleRuntime({
+      operations: {
+        entries: [
+          { load: async () => ({ operations: [env] }), namespaces: ["env"] },
+          {
+            load: async () => {
+              await gate
+              throw new Error("Import failed")
+            },
+            namespaces: ["kv"],
+          },
+        ],
+        loadInstaller: async () => operationContributions,
+      },
+    })
+
+    await loadConsoleOperation("sections.viewer")
+    const catalog = loadConsoleOperation("project.get")
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await loadConsoleOperation("env.get")
+    const registered = operationContributions.consoleOperationRegistry().get("env.get")
+    release()
+    await expect(catalog).rejects.toThrow("Import failed")
+    expect(registered).toBeDefined()
   })
 
   it("loads lazy Agent Definitions on demand, deduplicates concurrent loads, and triggers VITE_HUB_R0047", async () => {
