@@ -6,8 +6,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { JSONSchemaDocument, MCPContent, MCPInputRequest } from "h3-mcp-tools"
 import type { McpServer, McpTool, McpToolResult } from "./mcp-server.ts"
 
-// ViteHub validates the raw arguments before dispatch so the caller gets field-level errors.
-const argumentsSchema: StandardSchemaV1<Record<string, unknown>, Record<string, unknown>> = {
+const validatedArgumentsSchema: StandardSchemaV1<Record<string, unknown>, Record<string, unknown>> = {
   "~standard": { version: 1, vendor: "vitehub", validate: value => isRecord(value) ? { value } : { issues: [{ message: "Expected an object." }] } },
 }
 
@@ -29,7 +28,7 @@ export async function dispatchMcpTools(
       annotations: tool.annotations,
       _meta: tool._meta,
       // SAFETY: The catalog validates each input document at registration.
-      validate: { input: { schema: argumentsSchema, jsonSchema: tool.inputSchema as JSONSchemaDocument } },
+      validate: { input: { schema: validatedArgumentsSchema, jsonSchema: tool.inputSchema as JSONSchemaDocument } },
       async handler(call) {
         try {
           const result = await invoke(tool, call.arguments)
