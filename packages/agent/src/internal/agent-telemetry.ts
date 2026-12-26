@@ -3,11 +3,14 @@ import { normalizeWorkspaceSourcesMetadata } from "@vite-hub/workspace/source-me
 import { isRuntimeRecord } from "./runtime-type.ts"
 import { redactCredentialText } from "./credential-redaction.ts"
 import { agentInvocationConfigurationUpdatedContextKey } from "../invocation-context.ts"
+import { inspectAgentTools } from "../tool-inspection.ts"
 import type {
+  AgentDriverKind,
   AgentInspectionValue,
   AgentCapabilityInspection,
   AgentInvocationContextStore,
   AgentTelemetryConfiguration,
+  AgentToolSet,
 } from "../types.ts"
 
 interface AgentTelemetryConfigurationState {
@@ -346,4 +349,87 @@ export function agentTelemetryWorkspaceSources(sources: WorkspaceDefinition["sou
       : undefined
     return repository ? { id: key, repository } : key
   })
+}
+
+export interface BuildAgentTelemetryConfigurationInput {
+  activeWorkspace?: ReadonlyWorkspaceFacade
+  activeWorkspaceDefinition?: WorkspaceDefinition
+  agent?: { name?: string, version?: string }
+  capabilities: ReadonlyArray<{ id: string, inspection?: AgentCapabilityInspection, metadata?: unknown }>
+  channels?: Record<string, { kind: string }>
+  configuredDriverProvider?: string
+  driverContributions: ReadonlyArray<{ capabilityId: string, kind: string, names?: readonly string[] }>
+  driverKind: AgentDriverKind
+  instructions?: string
+  runtimeName: string
+  telemetryMetadata: ReadonlyArray<{ capabilityId: string, metadata: unknown }>
+  toolOriginalNames: ReadonlyMap<string, string>
+  tools?: AgentToolSet
+  workspaceMode: "read" | "write"
+}
+
+export async function buildAgentTelemetryConfiguration(
+  input: BuildAgentTelemetryConfigurationInput,
+): Promise<AgentTelemetryConfiguration> {
+  const capabilityTelemetryMetadata = new Map<string, Record<string, AgentInspectionValue>>()
+  const addCapabilityTelemetryMetadata = (id: string, metadata: unknown) => {
+    if (!capabilityTelemetryMetadata.has(id)) capabilityTelemetryMetadata.set(id, {})
+    const safeMetadata = safeAgentTelemetryMetadata(metadata)
+    if (!safeMetadata) return
+    capabilityTelemetryMetadata.set(id, { ...capabilityTelemetryMetadata.get(id), ...safeMetadata })
+  }
+  for (const capability of input.capabilities) {
+    addCapabilityTelemetryMetadata(capability.id, capability.metadata)
+  }
+  for (const contribution of input.telemetryMetadata) {
+    addCapabilityTelemetryMetadata(contribution.capabilityId, contribution.metadata)
+  }
+  const toolOwners = new Map(input.driverContributions
+    .filter(contribution => contribution.kind === "Capability tools")
+    .flatMap(contribution => (contribution.names || []).map(name => [name, contribution.capabilityId] as const)))
+  const inspectedTools = inspectAgentTools(input.tools)?.map(tool => ({
+    ...tool,
+    ...(toolOwners.has(input.toolOriginalNames.get(tool.name) ?? tool.name) ? { capabilityId: toolOwners.get(input.toolOriginalNames.get(tool.name) ?? tool.name) } : {}),
+  }))
+  const workspaceRevision = input.activeWorkspace && input.driverKind !== "provider"
+    ? await observeAgentWorkspaceRevision(input.activeWorkspace)
+    : undefined
+  return {
+    agent: {
+      ...(input.agent?.name ? { name: input.agent.name } : {}),
+      ...(input.agent?.version ? { version: input.agent.version } : {}),
+    },
+    capabilities: [...capabilityTelemetryMetadata.entries()]
+      .map(([id, metadata]) => {
+        const inspection = input.capabilities.find(capability => capability.id === id)?.inspection
+        return { id, ...(inspection ? { inspection } : {}), ...(Object.keys(metadata).length ? { metadata } : {}) }
+      })
+      .sort((left, right) => left.id.localeCompare(right.id)),
+    ...(input.channels
+      ? {
+          channels: Object.entries(input.channels)
+            .map(([id, channel]) => ({ id, kind: channel.kind }))
+            .sort((left, right) => left.id.localeCompare(right.id)),
+        }
+      : {}),
+    driver: {
+      kind: input.driverKind,
+      ...(input.configuredDriverProvider ? { provider: input.configuredDriverProvider } : {}),
+    },
+    ...(input.instructions ? { instructions: [input.instructions] } : {}),
+    runtime: {
+      name: input.runtimeName,
+    },
+    ...(inspectedTools ? { tools: inspectedTools } : {}),
+    ...(input.activeWorkspaceDefinition
+      ? {
+          workspace: {
+            mode: input.workspaceMode,
+            ...(input.activeWorkspaceDefinition.name ? { name: input.activeWorkspaceDefinition.name } : {}),
+            ...(workspaceRevision ? { ref: workspaceRevision.ref, revision: workspaceRevision.id } : {}),
+            ...(input.activeWorkspaceDefinition.sources ? { sources: agentTelemetryWorkspaceSources(input.activeWorkspaceDefinition.sources) } : {}),
+          },
+        }
+      : {}),
+  }
 }
