@@ -1,5 +1,5 @@
 ---
-description: Remove credentials from a Connection request URL.
+description: Remove embedded username and password credentials from a Connection fetch URL and configure authentication on the provider.
 ---
 
 ## How to fix it
