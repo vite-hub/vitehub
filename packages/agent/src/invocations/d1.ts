@@ -60,6 +60,8 @@ function tableName(prefix = "vitehub_agent_") {
   return table
 }
 
+const legacySummary = "json_type(summary, '$.usageIncomplete') IS NULL"
+
 /** Idempotent statements that create the journal table. The store applies them on first use unless `migrate` is false. */
 export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOptions, "tablePrefix"> = {}): readonly string[] {
   const table = tableName(options.tablePrefix)
@@ -83,6 +85,7 @@ export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOpti
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_status_sequence ON ${table} (agent_name, status, sequence DESC)`,
     `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name ON ${table} (json_extract(summary, '$.annotations.triggeredBy'), agent_name) WHERE json_type(summary, '$.annotations.triggeredBy') = 'text'`,
+    `CREATE INDEX IF NOT EXISTS ${table}_legacy_capabilities ON ${table} (agent_name) WHERE ${legacySummary}`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids ON ${table} (agent_name, json_extract(summary, '$.capabilityIds')) WHERE json_extract(summary, '$.capabilityIds') IS NOT NULL`,
     `CREATE TABLE IF NOT EXISTS ${table}_superseded_claims (
       id TEXT NOT NULL,
@@ -366,8 +369,12 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         values.push(listOptions.agentName.trim())
       }
       if (listOptions.capabilityId?.trim()) {
-        filters.push("json_extract(summary, '$.capabilityIds') IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(json_extract(summary, '$.capabilityIds')) WHERE value = ?)")
-        values.push(listOptions.capabilityId.trim())
+        filters.push(`(EXISTS (SELECT 1 FROM json_each(json_extract(summary, '$.capabilityIds')) WHERE value = ?)
+          OR (${legacySummary} AND EXISTS (
+            SELECT 1 FROM json_each(record, '$.observations')
+            WHERE json_extract(value, '$.attributes."capability.id"') = ?
+          )))`)
+        values.push(listOptions.capabilityId.trim(), listOptions.capabilityId.trim())
       }
       if (listOptions.triggeredBy?.trim()) {
         filters.push("json_type(summary, '$.annotations.triggeredBy') = 'text' AND trim(json_extract(summary, '$.annotations.triggeredBy'), ?) = ?")
@@ -391,13 +398,19 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
     async listCapabilityIds(agentName) {
       const db = await database()
       const selectedAgent = agentName?.trim()
-      const result = await db.prepare(`SELECT DISTINCT trim(capability.value) AS capability_id
+      const result = await db.prepare(`SELECT trim(capability.value) AS capability_id
         FROM ${table}, json_each(json_extract(summary, '$.capabilityIds')) AS capability
         WHERE json_extract(summary, '$.capabilityIds') IS NOT NULL
           AND capability.type = 'text'
           AND trim(capability.value) <> ''${selectedAgent ? " AND agent_name = ?" : ""}
+        UNION
+        SELECT trim(json_extract(observation.value, '$.attributes."capability.id"')) AS capability_id
+        FROM ${table}, json_each(record, '$.observations') AS observation
+        WHERE ${legacySummary}
+          AND json_type(observation.value, '$.attributes."capability.id"') = 'text'
+          AND trim(json_extract(observation.value, '$.attributes."capability.id"')) <> ''${selectedAgent ? " AND agent_name = ?" : ""}
         ORDER BY capability_id`)
-        .bind(...(selectedAgent ? [selectedAgent] : [])).all<{ capability_id: string }>()
+        .bind(...(selectedAgent ? [selectedAgent, selectedAgent] : [])).all<{ capability_id: string }>()
       return result.results.map(row => row.capability_id)
     },
     async listTriggeredBy(agentName) {

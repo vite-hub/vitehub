@@ -169,7 +169,6 @@ describe("batched invocation reads, persisted summary usage, and D1 indexes", { 
     const legacySummary = {
       agentName: "alpha",
       annotations: { triggeredBy: "LegacyUser" },
-      capabilityIds: ["legacy-cap"],
       completedAt: timestamp,
       createdAt: timestamp,
       id: "legacy-row",
@@ -180,6 +179,12 @@ describe("batched invocation reads, persisted summary usage, and D1 indexes", { 
     const legacyRecord = {
       ...legacySummary,
       observations: [{
+        attributes: { "capability.id": "legacy-cap" },
+        name: "agent.tool.call",
+        sequence: 0,
+        timestamp,
+        type: "run",
+      }, {
         attributes: { "usage.record": { usage: { totalTokens: 77 } } },
         name: "agent.invocation.finish",
         sequence: 1,
