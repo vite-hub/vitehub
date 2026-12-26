@@ -26,6 +26,7 @@ function isMotionOff(element: Element): boolean {
 </script>
 
 <script setup lang="ts">
+import "./motion.css";
 import { type ComponentPublicInstance, createTextVNode, onBeforeUnmount, shallowRef, type VNode, watch } from "vue";
 import { elementOf } from "./element.ts";
 import type { RollNumberProps, RollNumberSlots } from "./types.ts";
@@ -60,6 +61,12 @@ function setElement(value: Element | ComponentPublicInstance | null) {
   element.value = next;
 }
 
+function setPlainText(root: HTMLElement, value: number, text: string) {
+  if (root.textContent !== text) root.textContent = text;
+  shownValue = value;
+  shownText = text;
+}
+
 function applyRoll(roll: RollNumberFn, root: HTMLElement, value: number, prevValue: number, prevText: string) {
   if (seededRoot !== root) {
     roll(root, prevValue, () => prevText);
@@ -82,20 +89,24 @@ watch(() => [element.value, props.value, props.text, props.format] as const, ([r
     return;
   }
   if (!root.isConnected || typeof requestAnimationFrame !== "function" || isMotionOff(root)) {
-    if (root.textContent !== nextText) root.textContent = nextText;
-    shownValue = value;
-    shownText = nextText;
+    setPlainText(root, value, nextText);
     return;
   }
-  void loadRollNumber().then((roll) => {
-    if (!active || generation !== runId || element.value !== root) return;
-    applyRoll(roll, root, value, prevValue, prevText);
-  });
+  void loadRollNumber().then(
+    (roll) => {
+      if (!active || generation !== runId || element.value !== root) return;
+      applyRoll(roll, root, value, prevValue, prevText);
+    },
+    () => {
+      if (!active || generation !== runId || element.value !== root) return;
+      setPlainText(root, value, nextText);
+    },
+  );
 }, { flush: "post" });
 </script>
 
 <template>
-  <slot name="render" :props="{ ...$attrs, 'data-slot': 'roll-number', style: [$attrs.style, { fontVariantNumeric: 'tabular-nums' }], ref: setElement }" :children="createTextVNode(seed)">
-    <span v-bind="$attrs" :ref="setElement" data-slot="roll-number" :style="{ fontVariantNumeric: 'tabular-nums' }">{{ seed }}</span>
+  <slot name="render" :props="{ ...$attrs, 'data-slot': 'roll-number', ref: setElement }" :children="createTextVNode(seed)">
+    <span v-bind="$attrs" :ref="setElement" data-slot="roll-number">{{ seed }}</span>
   </slot>
 </template>

@@ -197,4 +197,58 @@ describe("RollNumber lazy motion loading", () => {
       vi.resetModules();
     }
   });
+
+  it("falls back to plain text without an unhandled rejection if the motion chunk fails to load", async () => {
+    vi.resetModules();
+    let attempt = 0;
+    const motionCalls: Array<{ text: string; value: number }> = [];
+    const mockRollNumber = vi.fn((element: HTMLElement, value: number, format: (value: number) => string = String) => {
+      const next = format(value);
+      motionCalls.push({ text: next, value });
+      element.textContent = next;
+    });
+    vi.doMock("../src/motion.ts", () => {
+      attempt++;
+      if (attempt === 1) return Promise.reject(new Error("chunk failed"));
+      return { rollNumber: mockRollNumber };
+    });
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { default: FreshRollNumber } = await import("../registry/motion/RollNumber.vue");
+      const value = ref(10);
+      const wrapper = mount(() => h(FreshRollNumber, { value: value.value }), { attachTo: document.body });
+      const unmountingValue = ref(1);
+      const unmounting = mount(() => h(FreshRollNumber, { value: unmountingValue.value }), { attachTo: document.body });
+      await nextTick();
+      expect(wrapper.text()).toBe("10");
+
+      value.value = 11;
+      unmountingValue.value = 2;
+      await nextTick();
+      unmounting.unmount();
+
+      await vi.waitFor(() => expect(wrapper.text()).toBe("11"));
+      expect(unhandled).toEqual([]);
+      expect(motionCalls).toEqual([]);
+
+      value.value = 12;
+      await nextTick();
+      await vi.waitFor(() => expect(wrapper.text()).toBe("12"));
+      expect(motionCalls).toEqual([
+        { text: "11", value: 11 },
+        { text: "12", value: 12 },
+      ]);
+      expect(unhandled).toEqual([]);
+      wrapper.unmount();
+    }
+    finally {
+      process.off("unhandledRejection", onUnhandled);
+      vi.doUnmock("../src/motion.ts");
+      vi.resetModules();
+    }
+  });
 });
