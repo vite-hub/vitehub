@@ -13,7 +13,7 @@ import { isBabysitterCheckRun } from '../check-run.ts'
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
 import { checksStillRunning } from '../wait.ts'
 import type { ProgressGrant } from './budgets.ts'
-import type { PullRequestInboxExecutor, PullRequestInboxRow } from './storage.ts'
+import { readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow } from './storage.ts'
 import type { GitHubInboxDeliveryResult, Snapshot } from './store.ts'
 import type { GitHubDelivery, GitHubEvidence, GitHubPullRequestRecord } from './types.ts'
 
@@ -202,11 +202,26 @@ export async function executeIngestBatch(batch: IngestDelivery[], context: Inges
         }
       }
     }
-    for (const number of numbers) {
+    const ordered = [...numbers]
+    let rows: Map<number, PullRequestInboxRow> | undefined
+    for (const [index, number] of ordered.entries()) {
+      if (ordered.length > 1 && index % snapshotBatchSize === 0) {
+        const missing = ordered.slice(index, index + snapshotBatchSize).filter(n => {
+          const key = snapshotKey(repository, n)
+          return !snapshots.has(key) && !invalidKeys.has(key)
+        })
+        rows = undefined
+        if (missing.length > 1) {
+          try { rows = await readSnapshotRows(tx, t.pullRequests, scope, repository, missing) }
+          catch (error) {
+            if (!(error instanceof Error && /(?:response|result).*too large/i.test(error.message))) throw error
+          }
+        }
+      }
       const key = snapshotKey(repository, number)
       if (invalidKeys.has(key)) continue
       if (!snapshots.has(key)) {
-        const row = await context.readSnapshotRow(tx, repository, number)
+        const row = rows ? rows.get(number) : await context.readSnapshotRow(tx, repository, number)
         try { snapshots.set(key, row && context.decodeSnapshot(row)) }
         catch (error) {
           invalidKeys.add(key)
