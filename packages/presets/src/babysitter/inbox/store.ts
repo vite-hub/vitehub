@@ -524,16 +524,22 @@ export class PullRequestInbox {
     const value = await this.meta(key)
     return isRuntimeNumber(value) ? value : undefined
   }
+  private metaRangeQuery(prefix: string): [string, unknown[]] {
+    const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)
+    return [`SELECT key, value FROM ${this.tables.meta} WHERE scope=? AND key>=? AND key<? AND substr(key, 1, ?)=? ORDER BY key`, [this.scope, prefix, end, prefix.length, prefix]]
+  }
   /** Metadata entries whose keys start with `prefix`. */
   async metaEntries(prefix: string): Promise<Array<[string, unknown]>> {
-    const end = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1)
-    const rows = await this.read(`SELECT key, value FROM ${this.tables.meta} WHERE scope=? AND key>=? AND key<? AND substr(key, 1, ?)=? ORDER BY key`, [this.scope, prefix, end, prefix.length, prefix])
+    const rows = await this.read(...this.metaRangeQuery(prefix))
     return rows.map(row => [stringValue(row.key), JSON.parse(stringValue(row.value))])
   }
   /** Reads the entries whose keys start with `prefix` and writes what `update` returns, in one transaction. */
   async updateMetaEntries<T>(prefix: string, update: (entries: Array<[string, unknown]>) => { write?: [string, unknown]; result: T }, signal?: AbortSignal): Promise<T> {
     return await this.transaction(async tx => {
-      const rows = await tx.execute(`SELECT key, value FROM ${this.tables.meta} WHERE scope=? AND substr(key, 1, ?)=? ORDER BY key`, [this.scope, prefix.length, prefix])
+      // Keep the original comparison for empty or non-ASCII prefixes without a safe range end.
+      const rows = /^[ -~]+$/.test(prefix)
+        ? await tx.execute(...this.metaRangeQuery(prefix))
+        : await tx.execute(`SELECT key, value FROM ${this.tables.meta} WHERE scope=? AND substr(key, 1, ?)=? ORDER BY key`, [this.scope, prefix.length, prefix])
       const { write, result } = update(rows.map(row => [stringValue(row.key), JSON.parse(stringValue(row.value))]))
       if (write) await this.setMetaIn(tx, write[0], write[1])
       return result
@@ -640,7 +646,7 @@ export class PullRequestInbox {
     invariant(Number.isInteger(limit) && limit >= 1 && Number.isFinite(leaseMs) && leaseMs > 0, 'the status recovery passes a fixed positive delivery limit and lease')
     return await this.transaction(async tx => {
       const now = this.clock()
-      const rows = await tx.execute(`SELECT value FROM ${this.tables.meta} WHERE scope=? AND substr(key, 1, ?)=?`, [this.scope, statusOutboxPrefix.length, statusOutboxPrefix])
+      const rows = await tx.execute(...this.metaRangeQuery(statusOutboxPrefix))
       const candidates = rows.flatMap(row => {
         const parsed = v.safeParse(statusDeliverySchema, JSON.parse(stringValue(row.value)))
         return parsed.success && parsed.output.nextAt <= now && (parsed.output.leaseUntil ?? 0) <= now && this.repositories.includes(parsed.output.repository) ? [parsed.output] : []

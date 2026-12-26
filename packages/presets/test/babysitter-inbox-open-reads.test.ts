@@ -161,3 +161,21 @@ it('reads only the due wait across status recovery and wait evaluation on a norm
   expect(reads).toEqual([0, 1])
   expect((await inbox.get(first, 1))?.status).toBe('ready')
 })
+
+it('bounds status claims and metadata updates by scope and key', async () => {
+  const { inbox, statements, execute } = await recorded(() => 1_000_000)
+  const keys = ['item%_', 'item%_😀', 'item%`', 'itemXX', '末\uffff:1']
+  for (const key of keys) await inbox.setMeta(key, true)
+  const matching = (prefix: string) => inbox.updateMetaEntries(prefix, entries => ({ result: entries.map(([key]) => key) }))
+  statements.length = 0
+  expect(await inbox.claimStatusDeliveries()).toEqual([])
+  expect(await matching('item%_')).toEqual(keys.slice(0, 2))
+  const reads = statements.filter(([sql]) => /^SELECT .* FROM \w+_meta /.test(sql))
+  expect(reads).toHaveLength(2)
+  for (const [sql, args] of reads) {
+    const plan = await execute(`EXPLAIN QUERY PLAN ${sql}`, args)
+    expect(plan[0]?.detail).toContain('(scope=? AND key>? AND key<?)')
+  }
+  expect(await matching('')).toEqual(keys)
+  expect(await matching('末\uffff')).toEqual(keys.slice(-1))
+})
