@@ -212,7 +212,8 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
   let unlisten: (() => Promise<void>) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let pumping: Promise<void> | undefined
-  let pumpAgain = false
+  let pendingAll = false
+  const pendingQueues = new Set<string>()
   let closed = false
 
   async function existingTables(query: PostgresQueueQuery) {
@@ -270,17 +271,18 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     if (timer) clearTimeout(timer)
     timer = undefined
     if (closed) return
-    timer = setTimeout(wake, ms)
+    timer = setTimeout(() => {
+      timer = undefined
+      wake()
+    }, ms)
     timer.unref?.()
   }
 
-  function wake() {
+  function wake(queue?: string) {
     if (closed) return
-    if (pumping) {
-      pumpAgain = true
-      return
-    }
-    pumping = pump()
+    if (queue) pendingQueues.add(queue)
+    else pendingAll = true
+    if (!pumping) pumping = pump()
   }
 
   async function queueConcurrency(queue: string): Promise<number | undefined> {
@@ -295,6 +297,10 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
 
   async function pump() {
     let wait = pollIntervalMs
+    const all = pendingAll
+    const woken = new Set(pendingQueues)
+    pendingAll = false
+    pendingQueues.clear()
     try {
       if (closed) return
       await options.refreshConnection?.()
@@ -302,6 +308,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       await ensureTable()
       for (const queue of options.queues()) {
         if (closed) return
+        if (!all && !woken.has(queue)) continue
         const limit = await queueConcurrency(queue).catch((error: unknown) => {
           console.error(`[vitehub:queue] The postgres provider cannot load the Queue Definition "${queue}".`, error)
           return undefined
@@ -315,18 +322,14 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     }
     catch (error) {
       wait = Math.max(wait, 5000)
-      console.error(`[vitehub:queue] The postgres provider cannot read the jobs in ${base}. It tries again in ${Math.round(wait / 1000)} s.`, error)
+      console.error(`[vitehub:queue] The postgres provider cannot read the jobs in ${base}. It retries on the next poll.`, error)
     }
     finally {
       queueMicrotask(() => {
         pumping = undefined
-        if (pumpAgain && !closed) {
-          pumpAgain = false
-          wake()
-        }
-        else {
-          arm(wait)
-        }
+        if (closed) return
+        if (all || !timer) arm(wait)
+        if (pendingAll || pendingQueues.size) pumping = pump()
       })
     }
   }
@@ -352,7 +355,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     const delivery = deliver(row, claimedAt).finally(() => {
       running.delete(row.id)
       runningPerQueue.set(row.queue, (runningPerQueue.get(row.queue) ?? 1) - 1)
-      wake()
+      wake(row.queue)
     })
     running.set(row.id, delivery)
   }
@@ -746,7 +749,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
       if (closed) return Promise.resolve()
       started ??= (async () => {
         try {
-          unlisten = await (await db()).listen(channel, () => wake())
+          unlisten = await (await db()).listen(channel, queue => wake(queue || undefined))
         }
         catch (error) {
           console.warn(`[vitehub:queue] The postgres provider cannot LISTEN on ${base}. It checks for jobs every ${pollIntervalMs} ms.`, error)
