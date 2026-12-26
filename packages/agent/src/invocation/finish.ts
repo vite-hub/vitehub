@@ -281,7 +281,8 @@ export async function finishAgentInvocation<
     try {
       const reported = usage ?? invocationUsageWithAuxiliaryCalls(context.context,
         outcome.usage ?? immediateAgentUsageRecord(outcome.result, context.run) ?? (error === undefined ? undefined : await Promise.race([
-          resolveAgentUsageRecord(error, context.run).catch(() => undefined),
+          resolveAgentUsageRecord(outcome.result, context.run).catch(() => undefined)
+            .then(record => record ?? resolveAgentUsageRecord(error, context.run).catch(() => undefined)),
           new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 0)),
         ])))
       const previous = context.pendingReminderUsage

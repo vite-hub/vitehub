@@ -214,7 +214,6 @@ import { createActiveAgentActivity, type ActiveAgentActivity } from "./invocatio
 import {
   channelMessageData,
   activeAgentChannel,
-  setChannelDeliverySupportContext,
   applyChannelDeliveryEffectIntents,
 } from "./invocation/channel-delivery.ts"
 import {
@@ -288,7 +287,8 @@ import {
   resultWithUsageRecord,
   withStreamResultProperties,
 } from "./invocation/stream-results.ts"
-import { hasTitleDeliveryEffectProvider, deliverUnpreparedWorkflowFailure } from "./invocation/finish-delivery.ts"
+import { quotaAdmission } from "./internal/quota-admission.ts"
+import { startInvocationCapabilities, deliverUnpreparedWorkflowFailure } from "./invocation/finish-delivery.ts"
 import {
   shouldWrapInvocationOutput,
   finishAgentInvocation,
@@ -2385,7 +2385,9 @@ async function createAgentInvocationContext<
     const invocation = {
       ...callbackContext,
       channels: definition?.channels,
-      reserveQuota: capabilities.registries.reserveQuota,
+      reserveQuota: capabilities.registries.reserveQuota && quotaAdmission(invocationContext, capabilities.registries.reserveQuota),
+      // SAFETY: assigned below only when startup must wait for quota admission.
+      startAfterQuota: undefined as (() => Promise<void>) | undefined,
       close: capabilities.close,
       context: invocationContext,
       executionBudget,
@@ -2457,24 +2459,9 @@ async function createAgentInvocationContext<
     }
     const startCapabilities = capabilities.start
     if (!invocation.handledResponse && !invocation.intercepted && startCapabilities) {
-      try {
-        if (invocation.messages.some(message => message.role === "user") && hasTitleDeliveryEffectProvider(invocation.finishDeliveryEffectProviders)) {
-          await setChannelDeliverySupportContext(invocation.channels, invocation.context, invocation.runtimeContext, invocation.input, invocation.run)
-        }
-        invocation.startTask = (async () => {
-          const deliveryEffectIntents = await startCapabilities()
-          try {
-            await applyChannelDeliveryEffectIntents(invocation, deliveryEffectIntents)
-          }
-          catch (error) {
-            await traceAgentInvocationError(toTraceContext(invocation), error, { owner: "agent", phase: "delivery" })
-          }
-        })().catch(error => traceAgentInvocationError(toTraceContext(invocation), error, { owner: "vitehub", phase: "setup" }))
-        runtimeContext.waitUntil?.(invocation.startTask)
-      }
-      catch (error) {
-        await traceAgentInvocationError(toTraceContext(invocation), error, { owner: "vitehub", phase: "setup" })
-      }
+      const start = () => startInvocationCapabilities(invocation, startCapabilities)
+      if (invocation.reserveQuota) invocation.startAfterQuota = start
+      else await start()
     }
     return invocation
   }
@@ -2593,7 +2580,10 @@ async function executeAgentInvocationWithCapacityLease<
     if (invocationJournal && !invocationJournal.reusedTerminal && !invocationJournal.driverStarted()) {
       throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Invocation running state" })
     }
-    if (invocation.reserveQuota) invocation.settleQuota = await invocation.reserveQuota()
+    if (invocation.reserveQuota) {
+      invocation.settleQuota = await invocation.reserveQuota()
+      await invocation.startAfterQuota?.()
+    }
     const scope = agentInvocationScope(invocation)
     if (customRun) {
       result = await runInAgentInvocationScope(scope, () => agent.run(invocation))
@@ -3591,7 +3581,7 @@ async function executeAgentInvocationWithCapacityLease<
           const cancellations = await Promise.allSettled([...eagerStreamSources.values()].map(({ cancel }) => cancel(outcome.failed ? outcome.error : undefined)))
           const rejected = cancellations.find((result): result is PromiseRejectedResult => result.status === "rejected")
           if (rejected) outcome = { error: rejected.reason, failed: true }
-          const finishResult = await streamed.finishResult(rendered, !outcome.failed && outcome.completed === true)
+          const finishResult = await streamed.finishResult(rendered, !outcome.failed && outcome.completed === true, bufferedUsage)
           const finishUsageRecord = streamed.finishUsage() ?? bufferedUsage
           if (!outcome.failed && !outcome.completed) {
             const usage = finishUsageRecord

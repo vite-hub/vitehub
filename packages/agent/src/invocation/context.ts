@@ -115,6 +115,7 @@ type SharedInvocationContext<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPT
   outputExtensionProviders: ResolvedAgentOutputExtensionProvider[]
   output?: AgentOutputDefinition
   runtimeContext: ResolvedAgentRuntimeContext<TRuntimeConfig>
+  startAfterQuota?: () => Promise<void>
   startTask?: Promise<void>
   telemetry: AgentCapabilityRegistries["telemetry"]
   telemetryAgent: { name?: string, version?: string }

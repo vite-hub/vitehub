@@ -5,7 +5,7 @@ import { installQuotas } from "@vite-hub/quotas/runtime"
 import { drizzle } from "drizzle-orm/libsql"
 import { beforeEach, expect, it, vi } from "vitest"
 
-import { capabilityFinishDeliveryReminderSymbol } from "../src/capability-runtime.ts"
+import { capabilityFinishDeliveryReminderSymbol, capabilityInvocationStartSymbol } from "../src/capability-runtime.ts"
 import { quotas } from "../src/capabilities.ts"
 import { combineCallRecords, isAsyncIterable, sumCallUsage } from "../src/agent-output.ts"
 import { defineChatCapability } from "../src/chat-trigger.ts"
@@ -45,9 +45,12 @@ async function counts(subject = "alice") {
 
 it("reserves both meters before concurrent calls and commits the reported tokens", async () => {
   const run = vi.fn(() => ({ text: "ok", usage: { totalTokens: 12 } }))
-  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run } })
+  const start = vi.fn(() => {})
+  const observer = Object.assign(defineCapability({ id: "observer" }), { [capabilityInvocationStartSymbol]: start })
+  const agent = defineAgent({ capabilities: [observer, quotas(limits)], driver: { run } })
   const results = await Promise.allSettled([runAgentWithContext(agent, runtime, input), runAgentWithContext(agent, runtime, input)])
   expect(results).toContainEqual(expect.objectContaining({ status: "rejected", reason: expect.objectContaining({ code: "QUOTAS_EXCEEDED", status: 429 }) }))
+  expect(start).toHaveBeenCalledOnce()
   expect(run).toHaveBeenCalledOnce()
   expect(await counts()).toEqual([1, 12])
 })
@@ -294,7 +297,7 @@ it.each(["stream", "fullStream"])("counts buffered usage when the caller closes 
     yield { type: "text-delta", text: "first" }
     yield { type: "text-delta", text: "second" }
   }
-  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ [property]: chunks() }) } })
+  const agent = defineAgent({ capabilities: [quotas(limits)], driver: { run: () => ({ [property]: chunks(), usageRecord: { model: "test-model" } }) } })
   const stream = await streamAgentInline(agent, runtime, input)
   if (!isAsyncIterable(stream)) throw new Error("Expected an Agent stream")
   for await (const _chunk of stream) break

@@ -478,11 +478,11 @@ export function withStreamedResult(
   let usageRecord: Extract<StreamEvent, { type: "usage" }>["usageRecord"] | undefined
   let finalizedUsageRecord: AgentUsageRecord | undefined
   return {
-    async finishResult(resultOverride: unknown = result, resolveUsage = true) {
+    async finishResult(resultOverride: unknown = result, resolveUsage = true, bufferedUsage?: AgentUsageRecord) {
       const resolvedFallbackUsageRecord = typeof fallbackUsageRecord === "function"
         ? await fallbackUsageRecord(resolveUsage)
         : fallbackUsageRecord
-      const finishResult = await resultWithStreamedTextAndUsage(resultOverride, explicitTextPhaseSeen ? finalText : unphasedText, usageRecord, resolvedFallbackUsageRecord, resolveUsage, filtered)
+      const finishResult = await resultWithStreamedTextAndUsage(resultOverride, explicitTextPhaseSeen ? finalText : unphasedText, usageRecord ?? bufferedUsage, resolvedFallbackUsageRecord, resolveUsage, filtered)
       finalizedUsageRecord = finishResult && typeof finishResult === "object"
         ? toAgentRunResult(finishResult).usageRecord
         : undefined

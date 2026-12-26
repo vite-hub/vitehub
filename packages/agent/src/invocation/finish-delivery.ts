@@ -20,7 +20,8 @@ import type {
   AgentRunInput,
   AgentHookObserverHooks,
 } from "../types.ts"
-import type { InvocationRunContext } from "./context.ts"
+import { type InvocationRunContext, toTraceContext } from "./context.ts"
+import { traceAgentInvocationError } from "../trace.ts"
 import { channelMessageContextKey, channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
 import {
   activeAgentChannel,
@@ -378,4 +379,28 @@ export async function deliverUnpreparedWorkflowFailure<TRuntimeConfig extends Ag
       runtimeContext: createResolvedRuntimeContext(context),
     } as never, intents)
   }, input.abortSignal)
+}
+
+export async function startInvocationCapabilities<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS>(
+  invocation: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>,
+  startCapabilities: () => Promise<AgentChannelDeliveryEffectIntent[]>,
+) {
+  try {
+    if (invocation.messages.some(message => message.role === "user") && hasTitleDeliveryEffectProvider(invocation.finishDeliveryEffectProviders)) {
+      await setChannelDeliverySupportContext(invocation.channels, invocation.context, invocation.runtimeContext, invocation.input, invocation.run)
+    }
+    invocation.startTask = (async () => {
+      const deliveryEffectIntents = await startCapabilities()
+      try {
+        await applyChannelDeliveryEffectIntents(invocation, deliveryEffectIntents)
+      }
+      catch (error) {
+        await traceAgentInvocationError(toTraceContext(invocation), error, { owner: "agent", phase: "delivery" })
+      }
+    })().catch(error => traceAgentInvocationError(toTraceContext(invocation), error, { owner: "vitehub", phase: "setup" }))
+    invocation.runtimeContext.waitUntil?.(invocation.startTask)
+  }
+  catch (error) {
+    await traceAgentInvocationError(toTraceContext(invocation), error, { owner: "vitehub", phase: "setup" })
+  }
 }
