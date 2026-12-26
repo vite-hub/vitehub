@@ -118,7 +118,8 @@
     setFailure: (value) => (failure = value),
   });
 
-  onChange(() => `${comments.subject.kind}\u0000${comments.subject.id}`, sender.reset);
+  const subjectKey = $derived(`${comments.subject.kind}\u0000${comments.subject.id}`);
+  onChange(() => subjectKey, sender.reset);
 
   $effect(() => {
     const id = opened?.id;
@@ -126,7 +127,7 @@
   });
 
   let shownOpened: CommentThreadModel | undefined = untrack(() => opened);
-  $effect(() => {
+  $effect.pre(() => {
     const current = opened;
     untrack(() => {
       const previous = shownOpened;

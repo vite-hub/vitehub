@@ -18,7 +18,7 @@ import {
   toggledCommentSources,
 } from "@vite-hub/ui/comments/core";
 import type { CommentComposerSubmit, CommentPanelDraft, CommentSelection } from "@vite-hub/ui/comments/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComponentType, ReactNode, SVGProps } from "react";
 import { renderSlot, useModel } from "../../core/react/props.ts";
 import type { ReactProps } from "../../core/react/props.ts";
@@ -132,6 +132,17 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
     latest.current.threadId = id;
     setThreadValue(id);
   }
+  const expandedIndex = useRef(-1);
+  const removedRow = useRef({ focused: false, at: -1 });
+  const trackExpandedRow = useCallback((row: HTMLLIElement | null) => {
+    if (!row) return;
+    return () => {
+      removedRow.current = { focused: row.contains(document.activeElement), at: expandedIndex.current };
+    };
+  }, []);
+  useLayoutEffect(() => {
+    if (inline && openedId) expandedIndex.current = commentPanelRowIndex(root.current, openedId);
+  });
   const shownOpened = useRef(opened);
   useEffect(() => {
     const previous = shownOpened.current;
@@ -139,8 +150,7 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
     if (previous === opened) return;
     if (opened && opened.id !== latest.current.threadId) setThread(opened.id);
     if (inline && !opened && previous && latest.current.threadId === previous.id) {
-      const focused = root.current?.querySelector("[data-slot='comment-thread']")?.contains(document.activeElement) === true;
-      close(previous.id, focused);
+      close(previous.id, removedRow.current.focused, removedRow.current.at);
     }
   });
 
@@ -224,7 +234,7 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
   const item = (thread: CommentThreadModel) => {
     const scope = rowSlotScope(thread);
     return (
-      <li {...(inline ? { "data-thread-id": thread.id } : {})} key={commentThreadKey(thread)}>
+      <li ref={pinned?.id === thread.id ? trackExpandedRow : undefined} {...(inline ? { "data-thread-id": thread.id } : {})} key={commentThreadKey(thread)}>
         {pinned?.id === thread.id ? threadView(thread) : (
           <button
             {...(inline ? { "aria-expanded": "false" as const } : {})}

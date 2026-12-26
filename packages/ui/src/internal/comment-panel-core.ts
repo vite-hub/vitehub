@@ -55,7 +55,7 @@ export function commentPanelFocusTarget(root: Element | null, id: string | undef
   const rows = [...(root?.querySelectorAll<HTMLElement>("[data-slot='comment-panel-item']") ?? [])];
   return rows.find((row) => row.dataset.threadId === id)
     ?? rows[Math.min(Math.max(at, 0), rows.length - 1)]
-    ?? root?.querySelector<HTMLElement>("[data-slot='comment-panel-filter'][aria-checked='true']")
+    ?? root?.querySelector<HTMLElement>("[data-slot='comment-panel-filters'] [role='radio'][aria-checked='true']")
     ?? undefined;
 }
 
