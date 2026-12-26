@@ -242,6 +242,15 @@ describe("media records on the fs driver", () => {
     expect(pages()).toBe(0)
   })
 
+  it("recovers an unindexed pre-upgrade record after removing a newer owner", async () => {
+    ok(await storage.put("older.txt", "same"))
+    const older = ok(await storage.media.get("older.txt"))!
+    await driver.delete([`_vitehub/media/hashes/${older.hash}.json`])
+    ok(await storage.media.put("newer.txt", "same"))
+    ok(await storage.media.remove("newer.txt"))
+    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("older.txt")
+  })
+
   it("indexes a plain upload when media analysis saves its record", async () => {
     ok(await storage.media.put("a.txt", "same"))
     ok(await storage.put("b.txt", "same"))

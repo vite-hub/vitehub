@@ -92,6 +92,19 @@ describe("media on Vercel Blob", () => {
     vercel.resetVersion()
   })
 
+  it.each(["private", "public"] as const)("updates fresh hash memberships on a %s store", async (access) => {
+    const storage = createBlobStorage(createBundledVercelBlobDriver({ access, driver: "vercel", token: "token" }), "default", { images: false })
+    const first = ok(await storage.media.put("a.txt", "same"))
+    const path = `_vitehub/media/hashes/${first.hash}.json`
+    vercel.staleReads.set(path, new Uint8Array(vercel.objects.get(path)!.body))
+    ok(await storage.media.put("b.txt", "same"))
+    ok(await storage.media.put("c.txt", "same"))
+    ok(await storage.media.move("c.txt", "d.txt"))
+    ok(await storage.media.remove("a.txt"))
+    const entry = JSON.parse(new TextDecoder().decode(vercel.objects.get(path)!.body))
+    expect(entry.pathnames).toEqual(["d.txt", "b.txt"])
+  })
+
   it.each(["private", "public"] as const)("deduplicates on a %s store even when the cached hash pointer is stale", async (access) => {
     const storage = createBlobStorage(createBundledVercelBlobDriver({ access, driver: "vercel", token: "token" }), "default", { images: false })
     const first = ok(await storage.media.put("first.txt", "same bytes", { dedupe: true }))

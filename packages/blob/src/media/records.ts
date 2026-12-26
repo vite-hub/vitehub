@@ -505,10 +505,16 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
   async function findByHash(hash: string): Promise<MediaRecord | undefined> {
     const options = { fresh: true }
     const candidates = await hashIndex.candidates(hash, options)
-    if (!candidates) return undefined
-    for (const pathname of candidates) {
+    for (const pathname of candidates ?? []) {
       const record = await load(pathname, options)
       if (record?.hash === hash) return record
+    }
+    for await (const pathname of hashIndex.matchingPaths(hash)) {
+      if (candidates?.includes(pathname)) continue
+      const record = await load(pathname, options)
+      if (record?.hash !== hash) continue
+      await hashIndex.add(hash, pathname, true)
+      return record
     }
     return undefined
   }

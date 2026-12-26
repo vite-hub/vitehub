@@ -1,8 +1,8 @@
 /**
  * Content-hash deduplication index for `blob.media` (`_vitehub/media/hashes/<hash>.json`).
  * Stores `{ pathname, pathnames }` so `put`, `move`, and `remove` update the index in O(1) while serializing
- * concurrent updates to the same hash in-process. Falls back to a bounded-concurrency scan of media records only
- * when removing the owner of a legacy `{ pathname }`-only hash entry. Does not read or write media payloads.
+ * concurrent updates to the same hash in-process. Falls back to a bounded-concurrency scan of media records on
+ * deduplication misses and legacy owner removal. Does not read or write media payloads.
  */
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
@@ -87,32 +87,39 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
     }
   }
 
-  async function repair(hash: string, excluding: string): Promise<void> {
-    const excluded = canonical(excluding)
+  async function* matchingPaths(hash: string) {
     let cursor: string | null = null
     do {
       const page = await listRecordPage(cursor)
       for (let index = 0; index < page.items.length; index += mediaConcurrency) {
         const batch = page.items.slice(index, index + mediaConcurrency)
-        const records = await Promise.all(batch.map(async object => sanitizeRecord(await readJson(object.pathname))))
-        const match = records.find(record => record && canonical(record.pathname) !== excluded && record.hash === hash)
-        if (match) {
-          await writeJson(hashPath(hash), { pathname: match.pathname })
-          return
+        const records = await Promise.all(batch.map(async object => sanitizeRecord(await readJson(object.pathname, { fresh: true }))))
+        for (const record of records) {
+          if (record?.hash === hash) yield record.pathname
         }
       }
       cursor = page.cursor
     } while (cursor)
+  }
+
+  async function repair(hash: string, excluding: string): Promise<void> {
+    const excluded = canonical(excluding)
+    for await (const pathname of matchingPaths(hash)) {
+      if (canonical(pathname) === excluded) continue
+      await writeJson(hashPath(hash), { pathname })
+      return
+    }
     await driver.delete([hashPath(hash)])
   }
 
   return {
+    matchingPaths,
     async candidates(hash: string, options?: BlobDriverReadOptions): Promise<string[] | undefined> {
       return hashEntryPathnames(await readJson(hashPath(hash), options))
     },
     async add(hash: string, pathname: string, refreshLegacy = false): Promise<void> {
       await withHashLock(hash, async () => {
-        const entry = await readJson(hashPath(hash))
+        const entry = await readJson(hashPath(hash), { fresh: true })
         const target = canonical(pathname)
         if (hasPathnamesList(entry)) {
           const existing = entry.pathnames.filter(isString)
@@ -134,7 +141,7 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
     },
     async move(hash: string, from: string, to: string): Promise<void> {
       await withHashLock(hash, async () => {
-        const entry = await readJson(hashPath(hash))
+        const entry = await readJson(hashPath(hash), { fresh: true })
         const fromKey = canonical(from)
         const toKey = canonical(to)
         if (!hasPathnamesList(entry)) {
@@ -148,7 +155,7 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
     },
     async remove(hash: string, pathname: string): Promise<void> {
       await withHashLock(hash, async () => {
-        const entry = await readJson(hashPath(hash))
+        const entry = await readJson(hashPath(hash), { fresh: true })
         if (!isRecord(entry)) return
         const target = canonical(pathname)
         if (hasPathnamesList(entry)) {
