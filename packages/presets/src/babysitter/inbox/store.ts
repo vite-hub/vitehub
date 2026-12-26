@@ -1602,14 +1602,22 @@ export class PullRequestInbox {
     }
     return tracked
   }
-  async summary(): Promise<GitHubInboxSummary[]> {
+  /** Queue diagnostics count all active PRs and open terminal PRs that may be suppressed. */
+  async summary(view: 'all' | 'queue' = 'all'): Promise<GitHubInboxSummary[]> {
     if (!this.repositories.length) return []
     const repositories = this.repositoryFilter()
+    const table = this.tables.pullRequests
+    const columns = 'scope, repository, number, summary, state, dirty_at, base_ref, base_repo'
+    const source = view === 'queue' ? `(
+      SELECT ${columns} FROM ${this.openRows()} WHERE status IN ${notTerminal}
+      UNION ALL
+      SELECT ${columns} FROM ${table} INDEXED BY ${table}_head WHERE status='terminal' AND state='open'
+    )` : table
     const rows = await this.read(`SELECT p.repository, p.number, p.summary, p.state, p.dirty_at, (SELECT parent.number FROM ${this.tables.pullRequests} parent
       WHERE parent.scope=p.scope AND parent.repository=p.repository AND parent.number<>p.number
         AND parent.state='open' AND parent.head_ref=p.base_ref
         AND parent.head_repo = COALESCE(p.base_repo, p.repository) COLLATE NOCASE ORDER BY +parent.number LIMIT 1) AS stack_parent
-      FROM ${this.tables.pullRequests} p WHERE p.scope=? AND p.${repositories.sql} ORDER BY p.repository, p.number`, [this.scope, ...repositories.args])
+      FROM ${source} p WHERE p.scope=? AND p.${repositories.sql} ORDER BY p.repository, p.number`, [this.scope, ...repositories.args])
     return rows.flatMap(row => {
       const parsed = this.parseRow(row, parseSummary, 'summary')
       if (!parsed) return []
