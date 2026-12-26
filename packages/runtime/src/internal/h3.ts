@@ -116,11 +116,28 @@ class H3StandardProps implements ViteHubStandardProps {
     if (this.#runtime) return this.#runtime
     const env = getCloudflareEnv(this.#event, { fallback: false })
     const context = getCloudflareExecutionContext(this.#event)
-    const clientAddress = firstAddress(this.#request, requestAddressPaths)
-    return this.#runtime = {
-      ...(env || context ? { cloudflare: { ...(env ? { env } : {}), ...(context ? { context } : {}) } } : {}),
-      ...(clientAddress ? { clientAddress } : {}),
-    }
+    const request = this.#request
+    let clientAddressResolved = false
+    let clientAddress: string | undefined
+    const runtime: ViteHubRuntime = env || context
+      ? { cloudflare: { ...(env ? { env } : {}), ...(context ? { context } : {}) } }
+      : {}
+    Object.defineProperty(runtime, "clientAddress", {
+      configurable: true,
+      enumerable: true,
+      get() {
+        if (!clientAddressResolved) {
+          clientAddressResolved = true
+          clientAddress = firstAddress(request, requestAddressPaths)
+        }
+        return clientAddress
+      },
+      set(value: string | undefined) {
+        clientAddressResolved = true
+        clientAddress = value
+      },
+    })
+    return this.#runtime = runtime
   }
 
   get waitUntil(): WaitUntil | undefined {

@@ -1,7 +1,15 @@
+/*
+ * Owns runtime contexts, execution authority descriptors, capability handles, waitUntil controllers,
+ * trace event logs, and OpenTelemetry span/log projections.
+ *
+ * Trace attribute projection lives in `internal/trace-attributes.ts`, and trace activity/payload
+ * snapshotting lives in `internal/trace-payload.ts`.
+ */
 import { isRuntimeObject } from "./internal/runtime-type.ts"
 import { ViteHubError } from "./errors.ts"
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { normalizeTraceAttributes } from "./internal/trace-attributes.ts"
+import { normalizedTraceActivity, normalizedTracePayload } from "./internal/trace-payload.ts"
 
 import type { ViteHubContext } from "./standard-context.ts"
 
@@ -371,348 +379,6 @@ function timestamp(value: Date | string | undefined): string {
   return new Date().toISOString()
 }
 
-function normalizedTraceActivity(activity: TraceActivityContext | undefined): TraceActivityContext | undefined {
-  if (!activity || typeof activity !== "object") return
-  try {
-    if (Array.isArray(activity)) return
-    const owner = Object.getOwnPropertyDescriptor(activity, "owner")
-    const phase = Object.getOwnPropertyDescriptor(activity, "phase")
-    if (!owner || !("value" in owner) || !phase || !("value" in phase)) return
-    if (owner.value !== "agent" && owner.value !== "vitehub") return
-    if (!["delivery", "execution", "setup", "teardown"].includes(phase.value)) return
-    return { owner: owner.value, phase: phase.value }
-  }
-  catch {
-    return
-  }
-}
-
-function reflectedMapEntries(value: unknown): Array<[unknown, unknown]> | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return
-  try {
-    return Array.from(Map.prototype.entries.call(value))
-  }
-  catch {
-    return
-  }
-}
-
-function reflectedSetValues(value: unknown): unknown[] | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return
-  try {
-    return Array.from(Set.prototype.values.call(value))
-  }
-  catch {
-    return
-  }
-}
-
-function isCryptoKey(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false
-  const CryptoKeyConstructor = Object.getOwnPropertyDescriptor(globalThis, "CryptoKey")?.value
-  return typeof CryptoKeyConstructor === "function" && value instanceof CryptoKeyConstructor
-}
-
-interface WebAssemblyIntrinsics {
-  Memory?: new (descriptor: { initial: number, maximum: number, shared: boolean }) => { buffer: ArrayBufferLike }
-  Module?: (abstract new (...args: never[]) => object) & { exports: (module: object) => unknown }
-}
-
-function webAssembly(): WebAssemblyIntrinsics | undefined {
-  // SAFETY: Node, Bun, Deno, workerd, and browsers define this standard global with the declared members.
-  return (globalThis as { WebAssembly?: WebAssemblyIntrinsics }).WebAssembly
-}
-
-function isWebAssemblyModule(value: unknown): boolean {
-  const Module = webAssembly()?.Module
-  if (!value || typeof value !== "object" || !Module) return false
-  if (value instanceof Module) return true
-  if (Array.isArray(value)) return false
-  try {
-    Module.exports(value)
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
-function captureSharedBufferByteLength(): (() => unknown) | undefined {
-  try {
-    const Memory = webAssembly()?.Memory
-    const sample = typeof SharedArrayBuffer === "function"
-      ? new SharedArrayBuffer(0)
-      : Memory && new Memory({ initial: 0, maximum: 1, shared: true }).buffer
-    return sample ? Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sample), "byteLength")?.get : undefined
-  }
-  catch {
-    return
-  }
-}
-
-const sharedBufferByteLength = /* @__PURE__ */ captureSharedBufferByteLength()
-
-function isSharedArrayBuffer(value: unknown): boolean {
-  if (!sharedBufferByteLength || !value || typeof value !== "object" || Array.isArray(value)) return false
-  try {
-    sharedBufferByteLength.call(value)
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
-function containsSharedArrayBuffer(value: unknown, seen = new Set<object>()): boolean {
-  if (!value || typeof value !== "object") return false
-  if (isSharedArrayBuffer(value)) return true
-  const WebAssemblyMemory = webAssembly()?.Memory
-  if (WebAssemblyMemory && value instanceof WebAssemblyMemory) {
-    return isSharedArrayBuffer(value.buffer)
-  }
-  if (seen.has(value)) return false
-  seen.add(value)
-  if (ArrayBuffer.isView(value)) return containsSharedArrayBuffer(value.buffer, seen)
-  const mapEntries = reflectedMapEntries(value)
-  if (mapEntries) {
-    return mapEntries.some(([key, entry]) => containsSharedArrayBuffer(key, seen) || containsSharedArrayBuffer(entry, seen))
-  }
-  const setValues = reflectedSetValues(value)
-  if (setValues) return setValues.some(entry => containsSharedArrayBuffer(entry, seen))
-  return Reflect.ownKeys(value).some((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    return descriptor !== undefined && "value" in descriptor && containsSharedArrayBuffer(descriptor.value, seen)
-  })
-}
-
-function reflectedRegExpState(value: unknown): { flags: string, lastIndex: number, source: string } | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return
-  try {
-    const source = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")?.get?.call(value)
-    const flags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags")?.get?.call(value)
-    const lastIndex = Reflect.get(value, "lastIndex")
-    if (typeof source !== "string" || typeof flags !== "string" || typeof lastIndex !== "number") return
-    return { flags, lastIndex, source }
-  }
-  catch {
-    return
-  }
-}
-
-function reflectedArrayBufferViewState(value: unknown): { byteLength: number, kind: string } | undefined {
-  if (!ArrayBuffer.isView(value)) return
-  try {
-    const bufferConstructor = Object.getOwnPropertyDescriptor(globalThis, "Buffer")?.value ?? globalThis.Buffer
-    const isBuffer = typeof bufferConstructor === "function"
-      ? Object.getOwnPropertyDescriptor(bufferConstructor, "isBuffer")?.value
-      : undefined
-    const isNodeBuffer = typeof isBuffer === "function"
-      && Reflect.apply(isBuffer, bufferConstructor, [value]) === true
-    const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype)
-    if (isNodeBuffer) {
-      const byteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength")?.get?.call(value)
-      return typeof byteLength === "number" ? { byteLength, kind: "Buffer" } : undefined
-    }
-    const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)?.get?.call(value)
-    if (typeof typedArrayTag === "string") {
-      const byteLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength")?.get?.call(value)
-      return typeof byteLength === "number" ? { byteLength, kind: typedArrayTag } : undefined
-    }
-    const dataViewByteLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength")?.get?.call(value)
-    return typeof dataViewByteLength === "number" ? { byteLength: dataViewByteLength, kind: "DataView" } : undefined
-  }
-  catch {
-    return
-  }
-}
-
-interface ReflectedBlobState {
-  intrinsicSymbols: ReadonlySet<symbol>
-  lastModified?: number
-  name?: string
-  size: number
-  type: string
-}
-
-function reflectedBlobState(value: unknown): ReflectedBlobState | undefined {
-  const BlobConstructor = globalThis.Blob
-  if (typeof BlobConstructor !== "function" || !(value instanceof BlobConstructor)) return
-  try {
-    const FileConstructor = globalThis.File
-    const file = typeof FileConstructor === "function" && value instanceof FileConstructor ? value : undefined
-    const intrinsic = file ? new FileConstructor([], "") : new BlobConstructor([])
-    const size = Object.getOwnPropertyDescriptor(BlobConstructor.prototype, "size")?.get?.call(value)
-    const type = Object.getOwnPropertyDescriptor(BlobConstructor.prototype, "type")?.get?.call(value)
-    if (typeof size !== "number" || typeof type !== "string") return
-    const state: ReflectedBlobState = {
-      intrinsicSymbols: new Set(Reflect.ownKeys(intrinsic).filter((key): key is symbol =>
-        typeof key === "symbol" && Object.getOwnPropertyDescriptor(intrinsic, key)?.enumerable === true
-      )),
-      size,
-      type,
-    }
-    if (file) {
-      const lastModified = Object.getOwnPropertyDescriptor(FileConstructor.prototype, "lastModified")?.get?.call(file)
-      const name = Object.getOwnPropertyDescriptor(FileConstructor.prototype, "name")?.get?.call(file)
-      if (typeof lastModified !== "number" || typeof name !== "string") return
-      state.lastModified = lastModified
-      state.name = name
-    }
-    return state
-  }
-  catch {
-    return
-  }
-}
-
-function containsUnsafeStructuredCloneState(value: unknown, seen = new Set<object>()): boolean {
-  if (!value || typeof value !== "object" || seen.has(value)) return false
-  if (isCryptoKey(value) || isWebAssemblyModule(value)) return true
-  seen.add(value)
-  for (const key of Reflect.ownKeys(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    if (!descriptor?.enumerable) continue
-    if (!("value" in descriptor) || containsUnsafeStructuredCloneState(descriptor.value, seen)) return true
-  }
-  for (const key of ["cause", "errors"] as const) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    if (descriptor && (!("value" in descriptor) || containsUnsafeStructuredCloneState(descriptor.value, seen))) return true
-  }
-  const mapEntries = reflectedMapEntries(value)
-  if (mapEntries) {
-    for (const [key, entry] of mapEntries) {
-      if (containsUnsafeStructuredCloneState(key, seen) || containsUnsafeStructuredCloneState(entry, seen)) return true
-    }
-  }
-  else {
-    const setValues = reflectedSetValues(value)
-    if (setValues) {
-      for (const entry of setValues) {
-        if (containsUnsafeStructuredCloneState(entry, seen)) return true
-      }
-    }
-  }
-  return false
-}
-
-function preservesEnumerableFields(source: unknown, snapshot: unknown, seen = new Map<object, object>()): boolean {
-  if (!source || typeof source !== "object") return true
-  if (!snapshot || typeof snapshot !== "object") return false
-  if (seen.has(source)) return seen.get(source) === snapshot
-  seen.set(source, snapshot)
-
-  const sourceView = reflectedArrayBufferViewState(source)
-  if (sourceView) {
-    const snapshotView = reflectedArrayBufferViewState(snapshot)
-    if (!snapshotView || sourceView.kind !== snapshotView.kind || sourceView.byteLength !== snapshotView.byteLength) return false
-  }
-  if (source instanceof Date && (!(snapshot instanceof Date) || !Object.is(source.getTime(), snapshot.getTime()))) return false
-  const sourceRegExp = reflectedRegExpState(source)
-  if (sourceRegExp) {
-    const snapshotRegExp = reflectedRegExpState(snapshot)
-    if (!snapshotRegExp
-      || sourceRegExp.source !== snapshotRegExp.source
-      || sourceRegExp.flags !== snapshotRegExp.flags
-      || sourceRegExp.lastIndex !== snapshotRegExp.lastIndex) return false
-  }
-  const sourceBlob = reflectedBlobState(source)
-  if (sourceBlob) {
-    const snapshotBlob = reflectedBlobState(snapshot)
-    if (!snapshotBlob
-      || sourceBlob.size !== snapshotBlob.size
-      || sourceBlob.type !== snapshotBlob.type
-      || sourceBlob.name !== snapshotBlob.name
-      || sourceBlob.lastModified !== snapshotBlob.lastModified) return false
-  }
-  const sourceAggregateErrors = Object.getOwnPropertyDescriptor(source, "errors")
-  if (sourceAggregateErrors && "value" in sourceAggregateErrors) {
-    const snapshotAggregateErrors = Object.getOwnPropertyDescriptor(snapshot, "errors")
-    if (!snapshotAggregateErrors
-      || !("value" in snapshotAggregateErrors)
-      || !preservesEnumerableFields(sourceAggregateErrors.value, snapshotAggregateErrors.value, seen)) return false
-  }
-  if (source instanceof AggregateError) {
-    if (!(snapshot instanceof AggregateError)
-      || source.name !== snapshot.name
-      || source.message !== snapshot.message
-      || !preservesEnumerableFields(source.errors, snapshot.errors, seen)
-      || !preservesEnumerableFields(source.cause, snapshot.cause, seen)) return false
-  }
-  else if (source instanceof DOMException) {
-    if (!(snapshot instanceof DOMException)
-      || source.name !== snapshot.name
-      || source.message !== snapshot.message
-      || source.code !== snapshot.code) return false
-  }
-  else if (source instanceof Error) {
-    if (!(snapshot instanceof Error)
-      || source.name !== snapshot.name
-      || source.message !== snapshot.message
-      || !preservesEnumerableFields(source.cause, snapshot.cause, seen)) return false
-  }
-
-  for (const key of Reflect.ownKeys(source)) {
-    const sourceDescriptor = Object.getOwnPropertyDescriptor(source, key)
-    if (!sourceDescriptor?.enumerable) continue
-    if (typeof key === "symbol") {
-      if (sourceBlob?.intrinsicSymbols.has(key)) continue
-      return false
-    }
-    if (!("value" in sourceDescriptor)) return false
-    const snapshotDescriptor = Object.getOwnPropertyDescriptor(snapshot, key)
-    if (!snapshotDescriptor || !("value" in snapshotDescriptor)) return false
-    if (!preservesEnumerableFields(sourceDescriptor.value, snapshotDescriptor.value, seen)) return false
-  }
-  const sourceMapEntries = reflectedMapEntries(source)
-  if (sourceMapEntries) {
-    const snapshotEntries = reflectedMapEntries(snapshot)
-    if (!snapshotEntries || sourceMapEntries.length !== snapshotEntries.length) return false
-    return sourceMapEntries.every(([key, value], index) => {
-      const snapshotEntry = snapshotEntries[index]
-      return snapshotEntry !== undefined
-        && preservesEnumerableFields(key, snapshotEntry[0], seen)
-        && preservesEnumerableFields(value, snapshotEntry[1], seen)
-    })
-  }
-  const sourceSetValues = reflectedSetValues(source)
-  if (sourceSetValues) {
-    const snapshotValues = reflectedSetValues(snapshot)
-    if (!snapshotValues || sourceSetValues.length !== snapshotValues.length) return false
-    return sourceSetValues.every((value, index) => preservesEnumerableFields(value, snapshotValues[index], seen))
-  }
-  return true
-}
-
-function normalizedTracePayload(payload: TraceEventPayload | undefined): TraceEventPayload | undefined {
-  if (payload === undefined) return
-  if (!payload || typeof payload !== "object") return { visibility: "private" }
-  try {
-    if (Array.isArray(payload)) return { visibility: "private" }
-    const visibility = Object.getOwnPropertyDescriptor(payload, "visibility")
-    if (!visibility || !("value" in visibility)) return { visibility: "private" }
-    if (visibility.value === "public") {
-      const value = Object.getOwnPropertyDescriptor(payload, "value")
-      if (value && "value" in value && !containsUnsafeStructuredCloneState(value.value)) {
-        const snapshot = structuredClone(value.value)
-        if (preservesEnumerableFields(value.value, snapshot) && !containsSharedArrayBuffer(snapshot)) {
-          return { value: snapshot, visibility: "public" }
-        }
-      }
-    }
-    if (visibility.value === "summary") {
-      const summary = Object.getOwnPropertyDescriptor(payload, "summary")
-      if (summary && "value" in summary && typeof summary.value === "string") {
-        return { summary: summary.value, visibility: "summary" }
-      }
-    }
-    if (visibility.value === "redacted") return { visibility: "redacted" }
-  }
-  catch {
-    return { visibility: "private" }
-  }
-  return { visibility: "private" }
-}
-
 function traceEventAttributes(
   event: Pick<TraceEvent, "activity" | "attributes" | "payload">,
   content: TraceEventContentPolicy,
@@ -759,7 +425,12 @@ function snapshotTraceContext({ id, parentId, sampled }: TraceContext): TraceCon
   return trace
 }
 
-function normalizeTraceEvent(event: TraceEvent, sequence: number, content: TraceEventContentPolicy): TraceEventLogEntry {
+/** Normalize one trace event into a log entry without allocating a TraceEventLog. */
+export function normalizeTraceEvent(
+  event: TraceEvent,
+  sequence = 1,
+  content: TraceEventContentPolicy = "metadata",
+): TraceEventLogEntry {
   const { activity: rawActivity, attributes: _attributes, payload: rawPayload, ...rest } = event
   const activity = normalizedTraceActivity(rawActivity)
   const payload = normalizedTracePayload(rawPayload)
@@ -794,7 +465,9 @@ export function createTraceEventLog(options: TraceEventLogOptions = {}): TraceEv
     if (entry.activity) copy.activity = { ...entry.activity }
     if (entry.attributes) copy.attributes = { ...entry.attributes }
     if (entry.payload) {
-      copy.payload = structuredClone(entry.payload)
+      copy.payload = entry.payload.visibility === "public"
+        ? { value: structuredClone(entry.payload.value), visibility: "public" }
+        : { ...entry.payload }
       if (copy.payload.visibility === "public" && copy.attributes) {
         copy.attributes["vitehub.payload.value"] = copy.payload.value
       }

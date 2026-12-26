@@ -77,20 +77,35 @@ class RequestStandardProps implements ViteHubStandardProps {
     const cloudflare = readPath(this.req, ["runtime", "cloudflare"])
     const env = readPath(cloudflare, ["env"])
     const context = readPath(cloudflare, ["context"])
-    const clientAddress = firstAddress(this.req, requestAddressPaths)
-    return this.#runtime = {
-      ...(isObjectLike(env) || isObjectLike(context)
-        ? {
-            cloudflare: {
-              // SAFETY: Nitro and srvx store the Worker bindings and ExecutionContext under `runtime.cloudflare`.
-              ...(isObjectLike(env) ? { env: env as Record<string, unknown> } : {}),
-              // SAFETY: Nitro and srvx expose the Worker ExecutionContext under `runtime.cloudflare.context`.
-              ...(isObjectLike(context) ? { context: context as NonNullable<ViteHubRuntime["cloudflare"]>["context"] } : {}),
-            },
-          }
-        : {}),
-      ...(clientAddress ? { clientAddress } : {}),
-    }
+    const request = this.req
+    let clientAddressResolved = false
+    let clientAddress: string | undefined
+    const runtime: ViteHubRuntime = isObjectLike(env) || isObjectLike(context)
+      ? {
+          cloudflare: {
+            // SAFETY: Nitro and srvx store the Worker bindings and ExecutionContext under `runtime.cloudflare`.
+            ...(isObjectLike(env) ? { env: env as Record<string, unknown> } : {}),
+            // SAFETY: Nitro and srvx expose the Worker ExecutionContext under `runtime.cloudflare.context`.
+            ...(isObjectLike(context) ? { context: context as NonNullable<ViteHubRuntime["cloudflare"]>["context"] } : {}),
+          },
+        }
+      : {}
+    Object.defineProperty(runtime, "clientAddress", {
+      configurable: true,
+      enumerable: true,
+      get() {
+        if (!clientAddressResolved) {
+          clientAddressResolved = true
+          clientAddress = firstAddress(request, requestAddressPaths)
+        }
+        return clientAddress
+      },
+      set(value: string | undefined) {
+        clientAddressResolved = true
+        clientAddress = value
+      },
+    })
+    return this.#runtime = runtime
   }
 
   get waitUntil(): WaitUntil | undefined {

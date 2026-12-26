@@ -8,13 +8,12 @@ import { agentInvocationName } from "../internal/agent-invocation-name.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import {
   type TraceEventLogEntry,
-  createTraceEventLog,
   type OpenTelemetrySpanView,
   type OpenTelemetryLogRecordView,
   deriveTraceRuns,
   normalizeRuntimeDiagnosticError,
 } from "@vite-hub/runtime"
-import { isTraceContentAttributeKey, traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
+import { isTraceContentAttributeKey, normalizeTraceEvent, traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
 import { getAgentTelemetryConfiguration } from "../internal/agent-telemetry.ts"
 import { type AgentCapabilityRegistries, normalizeCapabilities } from "../capability-runtime.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
@@ -117,8 +116,7 @@ export function agentContentTraceLog(
   const traceLog = {
     async append(event: Parameters<NonNullable<ResolvedAgentRuntimeContext["traceLog"]>["append"]>[0]) {
       const correlated = agentInvocationTraceEvent(event, invocationId, runId, trace)
-      const normalized = await createTraceEventLog({ content: "content" }).append(correlated)
-      const entry = { ...normalized, sequence: count + 1 }
+      const entry = normalizeTraceEvent(correlated, count + 1, "content")
       pendingEntries.push(entry)
       if (count < maxEntries / 2) firstEntries.push(entry)
       else tailEntries[(count - maxEntries / 2) % tailEntries.length] = entry

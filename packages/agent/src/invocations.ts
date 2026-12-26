@@ -38,7 +38,7 @@ export { AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE, confirmPendingOnRunningSymbo
 import { searchableAgentInvocationText } from "./invocations/search.ts"
 import { createTraceEventLog, isRuntimeDiagnostic, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
-import { isTraceContentAttributeKey } from "@vite-hub/runtime/internal/trace"
+import { isTraceContentAttributeKey, normalizeTraceEvent } from "@vite-hub/runtime/internal/trace"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
 import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
@@ -1978,21 +1978,31 @@ function journalTraceLog(
     [agentInvocationJournalTraceLogSymbol]: true,
     async append(event: TraceEvent) {
       const auxiliaryTitle = event.attributes?.["vitehub.auxiliary.kind"] === "title"
-      const safeEntryPromise = Promise.resolve(createTraceEventLog({ content: auxiliaryTitle ? "metadata" : content }).append(event))
-      void safeEntryPromise.catch(() => {})
+      let safeEntry: TraceEventLogEntry | undefined
+      let safeEntryError: unknown
+      let hasSafeEntryError = false
+      try {
+        safeEntry = normalizeTraceEvent(event, 1, auxiliaryTitle ? "metadata" : content)
+      }
+      catch (error) {
+        safeEntryError = error
+        hasSafeEntryError = true
+      }
       const metadataContentValues = captureMetadataContentValues(event, metadataContent)
       let entry: TraceEventLogEntry
       try {
         entry = await traceLog.append(event)
       }
       catch {
-        entry = await safeEntryPromise
+        if (hasSafeEntryError) throw safeEntryError
+        entry = safeEntry!
       }
       try {
-        const safeEntry = await safeEntryPromise
-        safeEntry.timestamp = entry.timestamp
-        if (content === "metadata" && !auxiliaryTitle) restoreMetadataContentValues(safeEntry, metadataContentValues)
-        observations.append(safeEntry)
+        if (hasSafeEntryError) throw safeEntryError
+        const bufferedEntry = safeEntry!
+        bufferedEntry.timestamp = entry.timestamp
+        if (content === "metadata" && !auxiliaryTitle) restoreMetadataContentValues(bufferedEntry, metadataContentValues)
+        observations.append(bufferedEntry)
       }
       catch {
         console.warn("[vitehub] Could not buffer an Agent Invocation observation. The trace append is not affected.")
@@ -3109,7 +3119,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       if (!existing) return undefined
       const limits = observationLimits(existing.observationLimits)
       const metadataContentValues = captureMetadataContentValues(event, metadataContent)
-      const entry = await createTraceEventLog({ content }).append(event)
+      const entry = normalizeTraceEvent(event, 1, content)
       if (content === "metadata") restoreMetadataContentValues(entry, metadataContentValues)
       const observation = redact(entry)
       if (!observation) return existing

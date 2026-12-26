@@ -46,7 +46,7 @@ import { installAgentRunners, type RunAgentInlineOptions } from "./internal/agen
 import { agentRunError, type AgentErrorCode } from "./run-errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import type { UIMessage, UIMessageStreamOnEndCallback } from "ai"
-import { agentTelemetryWorkspaceSources, getAgentTelemetryConfiguration, observeAgentWorkspaceRevision, safeAgentTelemetryMetadata, setAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
+import { agentTelemetryWorkspaceSources, getAgentTelemetryConfiguration, markAgentTelemetryConfiguration, observeAgentWorkspaceRevision, safeAgentTelemetryMetadata, setAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
@@ -150,6 +150,7 @@ import type {
   AgentRuntimeContext,
   AgentRuntimeContextInput,
   AgentSettings,
+  AgentTelemetryConfiguration,
   AgentToolDefinition,
   AgentToolSchema,
   AgentToolSet,
@@ -1935,6 +1936,8 @@ async function createAgentInvocationContext<
   let runtimeContext: ResolvedAgentRuntimeContext<TRuntimeConfig> & { runEvents?: AgentRunEventPublisher } = tracedRuntimeContext
   let invoker = createFallbackAgentInvoker(context.run)
   let capabilityPreparationPending = true
+  let initialTelemetryConfiguration: AgentTelemetryConfiguration | undefined
+  let telemetryConfigurationCommitted = false
   let failureTelemetry = initialTelemetry
   let failureActivity: TraceActivityContext = { owner: "vitehub", phase: "setup" }
   let failureTraced = false
@@ -2111,15 +2114,18 @@ async function createAgentInvocationContext<
     if (!telemetryContentTraceLogWrapped && runtimeContext.traceLog && failureTelemetry.some(({ registration }) => agentTelemetryUsesContent(registration))) {
       runtimeContext = { ...runtimeContext, traceLog: agentContentTraceLog(runtimeContext.traceLog, telemetryInvocationId, context.run?.runId, runtimeContext.trace) }
     }
-    if (failureTelemetry.length || invocationJournal) await setAgentTelemetryConfiguration(invocationContext, {
-      agent: definition?.name ? { name: definition.name } : {},
-      capabilities: resolvedCapabilityDefinitions.map(capability => ({
-        id: capability.id,
-        ...(capability.inspection ? { inspection: capability.inspection } : {}),
-      })),
-      driver: { kind: driverKind },
-      runtime: { name: runtimeContext.runtime },
-    })
+    if (failureTelemetry.length || invocationJournal) {
+      initialTelemetryConfiguration = {
+        agent: definition?.name ? { name: definition.name } : {},
+        capabilities: resolvedCapabilityDefinitions.map(capability => ({
+          id: capability.id,
+          ...(capability.inspection ? { inspection: capability.inspection } : {}),
+        })),
+        driver: { kind: driverKind },
+        runtime: { name: runtimeContext.runtime },
+      }
+      markAgentTelemetryConfiguration(invocationContext)
+    }
     if (invocationJournal) {
       const journalTraceLog = invocationJournal.context.traceLog
       const journalKeepsInspection = invocationJournal.configuration === "content" || Boolean(journalTraceLog
@@ -2344,6 +2350,7 @@ async function createAgentInvocationContext<
       const workspaceRevision = activeWorkspace && driverKind !== "provider"
         ? await observeAgentWorkspaceRevision(activeWorkspace)
         : undefined
+      telemetryConfigurationCommitted = true
       await setAgentTelemetryConfiguration(invocationContext, {
         agent: {
           ...(definition?.name ? { name: definition.name } : {}),
@@ -2382,6 +2389,10 @@ async function createAgentInvocationContext<
             }
           : {}),
       })
+    }
+    else if (initialTelemetryConfiguration) {
+      telemetryConfigurationCommitted = true
+      await setAgentTelemetryConfiguration(invocationContext, initialTelemetryConfiguration)
     }
 
     telemetryScheduler = createAgentTelemetryScheduler(
@@ -2476,6 +2487,10 @@ async function createAgentInvocationContext<
     return invocation
   }
   catch (error) {
+    if (initialTelemetryConfiguration && !telemetryConfigurationCommitted) {
+      telemetryConfigurationCommitted = true
+      await setAgentTelemetryConfiguration(invocationContext, initialTelemetryConfiguration)
+    }
     capabilityPreparationPending = false
     await invocationContext.get(agentInvocationConfigurationUpdatedContextKey)?.()
     if (!failureTraced) {
