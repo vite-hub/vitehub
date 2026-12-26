@@ -120,7 +120,8 @@ export function createRoomTargets(openRooms: ReadonlyMap<string, { peers: Set<We
   }
 
   function socketsForTag(durable: DurableSockets, tag: string): DurableSocket[] {
-    if (typeof durable.getTags === "function" && untaggedChecked.get(durable) !== false) {
+    if (typeof durable.getTags !== "function") return durable.getWebSockets()
+    if (untaggedChecked.get(durable) !== false) {
       const all = durable.getWebSockets()
       if (all.length === 0) {
         untaggedChecked.set(durable, false)

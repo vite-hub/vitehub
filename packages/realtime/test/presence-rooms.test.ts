@@ -468,6 +468,7 @@ describe("rooms of a definition without a document", () => {
 
     expect(durableTargets([key], durable)).toEqual([])
     active.push(tagged, legacy, unrelated)
+    expect(durableTargets([key], { getWebSockets }).map(target => target.id)).toEqual(["tagged", "legacy"])
     invalidateSocketScan()
     expect(durableTargets([key], durable).map(target => target.id)).toEqual(["tagged", "legacy"])
 
