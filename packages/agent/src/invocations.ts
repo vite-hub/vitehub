@@ -1854,6 +1854,16 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       return [...new Set([...records.values()].flatMap(record => record.agentName?.trim() || []))]
         .sort()
     },
+    listTriggeredBy(agentName) {
+      const selectedAgent = agentName?.trim()
+      const labels = new Set<string>()
+      for (const record of records.values()) {
+        if (selectedAgent && record.agentName !== selectedAgent) continue
+        const label = record.annotations?.triggeredBy
+        if (typeof label === "string" && label.trim()) labels.add(label.trim())
+      }
+      return [...labels].sort()
+    },
     listCapabilityIds(agentName) {
       const selectedAgent = agentName?.trim()
       return [...new Set([...records.values()]
