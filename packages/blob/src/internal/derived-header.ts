@@ -1,4 +1,12 @@
 const maxDerivedHeaderBytes = 64 * 1024
+const derivedHeaderOverheadBytes = 1024
+
+/** Returns whether a transform key's cached header fits within the streaming header bound. */
+export function fitsDerivedStreamHeader(key: string, fingerprint: string): boolean {
+  if (key.length * 6 + fingerprint.length + derivedHeaderOverheadBytes <= maxDerivedHeaderBytes) return true
+  const encoded = new TextEncoder().encode(JSON.stringify({ fingerprint, key, type: "" }))
+  return encoded.byteLength + derivedHeaderOverheadBytes <= maxDerivedHeaderBytes
+}
 
 function toBytes(value: unknown): Uint8Array | undefined {
   return ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined

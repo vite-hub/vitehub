@@ -284,7 +284,7 @@ describe("Blob response transforms", () => {
     expect(await derivedCacheCount()).toBe(1)
   })
 
-  it.each(["x".repeat(8192), "€".repeat(3000)])("reuses and inspects cached transforms with long keys (%#)", async (key) => {
+  it.each(["x".repeat(8192), "€".repeat(3000), "€".repeat(22_000)])("reuses and inspects cached transforms with long keys (%#)", async (key) => {
     const settings = { transform: { key, run } }
     const app = new H3().all("/photo", event => storage.serve(event.req, "private/original", settings))
     for (let count = 0; count < 2; count++) {

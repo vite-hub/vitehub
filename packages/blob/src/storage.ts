@@ -26,7 +26,7 @@ import { checkBlobReadSize, readBlobBytes } from "./internal/bounded-read.ts"
 import { matchesETag, parseByteRange, selectByteRange } from "./internal/serve-request.ts"
 import { edgeCacheKey, keepInEdgeCache, matchEdgeCache } from "./internal/edge-cache.ts"
 import isBlob from "./internal/is-blob.ts"
-import { readDerivedHeader, readDerivedStreamHeader } from "./internal/derived-header.ts"
+import { fitsDerivedStreamHeader, readDerivedHeader, readDerivedStreamHeader } from "./internal/derived-header.ts"
 import { withHostPathnameLimits } from "./internal/host-limits.ts"
 import { emitBlobUpload } from "./internal/upload-event.ts"
 import { assertValidPathname, checkBlobPath, checkPathname, decodePathname, isInternalPath, isReservedPath, pathnameIssue, resolvedParts } from "./internal/pathname.ts"
@@ -648,7 +648,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
         let hadCached = false
         let body: Blob | null = null
         const getStream = driver.getStream
-        if (cachePath && getStream) {
+        if (cachePath && getStream && options.transform && fitsDerivedStreamHeader(options.transform.key, etag!)) {
           const cachedStream = await (async () => {
             try {
               const read = await getStream.call(driver, cachePath)
