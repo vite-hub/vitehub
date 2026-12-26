@@ -544,6 +544,23 @@ describe("Gmail HTTP Batch API", () => {
     },
   )
 
+  it("retries only unauthorized Connection parts as individual GETs", async () => {
+    const gets: string[] = []
+    const client = createGmailConnectionClient({
+      async fetch(input, init) {
+        if (init.method === "POST") return buildBatchResponse([
+          { body: rawApiMessage("m1", "One", "Body 1"), status: 200 },
+          { body: { error: { code: 401 } }, status: 401 },
+        ])
+        gets.push(new URL(input).pathname)
+        return Response.json(rawApiMessage("m2", "Two", "Body 2"))
+      },
+    }, "google")
+    const messages = await getGmailMessages(client, ["m1", "m2"], 1000)
+    expect(gets).toEqual(["/gmail/v1/users/me/messages/m2"])
+    expect(messages.map(message => message.id)).toEqual(["m1", "m2"])
+  })
+
   it.each(["envelope", "part"])("refreshes the OAuth token once when a batch %s answers 401", async (source) => {
     let tokenCount = 0
     let batchAttempts = 0

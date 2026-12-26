@@ -4,6 +4,8 @@
  * Invariants: handles CRLF and LF delimiters, quoted or unquoted multipart boundaries, and UTF-8 bodies without losing part ordering.
  * Does not: perform network I/O, authenticate requests, or map HTTP errors to diagnostics. `gmail-client.ts` owns those.
  */
+import { isRecord } from "@vite-hub/internal/object"
+
 import type { GmailRequest } from "./gmail-client.ts"
 
 export const gmailBatchUrl = "https://gmail.googleapis.com/batch/gmail/v1"
@@ -148,4 +150,13 @@ export function parseGmailBatchResponse(
     resolved.push(part)
   }
   return resolved
+}
+
+export function isGmailQuotaError(body: unknown): boolean {
+  if (!isRecord(body) || !isRecord(body.error)) return false
+  if (body.error.status === "RESOURCE_EXHAUSTED") return true
+  const errors = body.error.errors
+  return Array.isArray(errors) && errors.some((entry: unknown) =>
+    isRecord(entry) && typeof entry.reason === "string" && /^(?:userRateLimitExceeded|rateLimitExceeded|dailyLimitExceeded|quotaExceeded)$/.test(entry.reason),
+  )
 }

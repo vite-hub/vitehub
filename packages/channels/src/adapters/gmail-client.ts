@@ -3,7 +3,7 @@ import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { channelErrors } from "../error-diagnostics.ts"
-import { encodeGmailBatchRequest, gmailBatchFullChunkSize, gmailBatchLightChunkSize, gmailBatchUrl, parseGmailBatchResponse, type GmailBatchExecutor, type GmailBatchPartResponse } from "./gmail-batch.ts"
+import { encodeGmailBatchRequest, gmailBatchFullChunkSize, gmailBatchLightChunkSize, gmailBatchUrl, isGmailQuotaError, parseGmailBatchResponse, type GmailBatchExecutor, type GmailBatchPartResponse } from "./gmail-batch.ts"
 import { bodyTextFromPart } from "./gmail-body.ts"
 import { inspectPayload, parseApiMessage, parseApiThread, parseHistoryList, readMessageHeaders } from "./gmail-parse.ts"
 import type { ChannelSyncPlan, ChannelSyncProvider } from "../sync/definition.ts"
@@ -306,15 +306,6 @@ function requestUrl(request: GmailRequest): string {
   return url.toString()
 }
 
-function isGmailQuotaError(body: unknown): boolean {
-  if (!isRecord(body) || !isRecord(body.error)) return false
-  if (body.error.status === "RESOURCE_EXHAUSTED") return true
-  const errors = body.error.errors
-  return Array.isArray(errors) && errors.some((entry: unknown) =>
-    isRecord(entry) && typeof entry.reason === "string" && /^(?:userRateLimitExceeded|rateLimitExceeded|dailyLimitExceeded|quotaExceeded)$/.test(entry.reason),
-  )
-}
-
 const batchFallbackHttpStatuses = new Set([404, 405, 501])
 const batchFallbackConnectionCodes = new Set(["CONNECTIONS_APPROVAL_REQUIRED", "CONNECTIONS_DENIED", "CONNECTIONS_ORIGIN_NOT_ALLOWED"])
 const clientBatchExecutors = new WeakMap<GmailClient, GmailBatchExecutor>()
@@ -415,11 +406,10 @@ function labelCacheKey(client: GmailClient): object {
  * answer becomes `CHANNEL_GMAIL_REQUEST_FAILED`, as with the OAuth client.
  */
 export function createGmailConnectionClient(connection: GmailConnectionFetch, name: string, options?: { labelCacheKey?: object }): GmailClient {
-  const client: GmailClient = async (request) => {
+  const send = async (request: GmailRequest) => {
     const label = `Gmail ${request.method} ${request.path.split("?")[0]}`
-    let response: Response
     try {
-      response = await connection.fetch(requestUrl(request), {
+      return await connection.fetch(requestUrl(request), {
         ...(request.body ? { body: JSON.stringify(request.body), headers: { "content-type": "application/json" } } : {}),
         method: request.method,
         signal: withTimeout(),
@@ -431,6 +421,10 @@ export function createGmailConnectionClient(connection: GmailConnectionFetch, na
       const status = connectionErrorStatus.get(parsed.output.code) ?? 503
       throw Object.assign(channelErrors.CHANNEL_GMAIL_CONNECTION_FAILED({ cause: error, connection: name, detail: parsed.output.message, request: label }), { status })
     }
+  }
+  const client: GmailClient = async (request) => {
+    const response = await send(request)
+    const label = `Gmail ${request.method} ${request.path.split("?")[0]}`
     const body = await responseJson(response)
     if (!response.ok) throw gmailRequestError(label, response.status, googleErrorMessage(body))
     return body
@@ -454,7 +448,14 @@ export function createGmailConnectionClient(connection: GmailConnectionFetch, na
       const status = connectionErrorStatus.get(parsed.output.code) ?? 503
       throw Object.assign(channelErrors.CHANNEL_GMAIL_CONNECTION_FAILED({ cause: error, connection: name, detail: parsed.output.message, request: "Gmail POST batch" }), { status })
     }
-    return await parseBatchHttpResponse(response, requests.length)
+    const batch = await parseBatchHttpResponse(response, requests.length)
+    if (batch.fallback) return batch
+    const unauthorized = batch.parts.flatMap((part, index) => part.status === 401 ? [index] : [])
+    await mapInBatches(unauthorized, async (index) => {
+      const retry = await send(requests[index]!)
+      batch.parts[index] = { body: await responseJson(retry), ok: retry.ok, status: retry.status }
+    })
+    return batch
   })
   return client
 }
