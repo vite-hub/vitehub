@@ -1752,7 +1752,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const queue = await Promise.race([
-      Promise.resolve().then(() => pullRequestInbox.summary()).then(items => babysitterQueueHealth(items, now)),
+      Promise.resolve().then(() => pullRequestInbox.summary("queue")).then(items => babysitterQueueHealth(items, now)),
       new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 5_000); timer.unref?.(); }),
     ]).catch(() => undefined).finally(() => clearTimeout(timer));
     return {
