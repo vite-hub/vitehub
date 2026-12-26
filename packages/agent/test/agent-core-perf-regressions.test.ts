@@ -123,6 +123,9 @@ describe("messages brand guards and incremental text-delta validation", () => {
     expect(messages[0]?.parts[2]).toEqual({ type: "text", id: "t1", text: `Hello ${Array.from({ length: 20 }, (_, i) => i).join(" ")}` })
     expect(() => validateMessage(messages[0]!)).not.toThrow()
 
+    const previous = structuredClone(messages)
+    expect(() => applyStreamEvent(messages, { type: "text-delta", id: "t1", messageId: "msg-1", text: undefined as unknown as string })).toThrow()
+    expect(messages).toEqual(previous)
     expect(() => applyStreamEvent(messages, { type: "text-delta", id: "t2", messageId: "msg-1", text: undefined as unknown as string })).toThrow()
     expect(() => applyStreamEvent(messages, { type: "text-delta", id: "t1", messageId: "msg-1", role: "invalid" as "assistant", text: "x" })).toThrow()
 
@@ -255,6 +258,8 @@ describe("toJsonCompatibleValue fast paths and bad conditions", () => {
     expect(toJsonCompatibleValue(Number.NEGATIVE_INFINITY)).toBeNull()
     expect(Object.is(toJsonCompatibleValue(-0), 0)).toBe(true)
     expect(toJsonCompatibleValue(123n)).toBe("123")
+    const callable = Object.assign(() => 1, { toJSON: () => "serialized" })
+    expect(toJsonCompatibleValue(callable)).toBe("serialized")
     expect(toJsonCompatibleValue(() => 1)).toContain("1")
     expect(toJsonCompatibleValue(Symbol("s"))).toBe("Symbol(s)")
 

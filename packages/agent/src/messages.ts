@@ -668,6 +668,7 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
   if ("role" in event && event.role) message.role = event.role
 
   if (event.type === "text-delta") {
+    if (typeof event.text !== "string") throw messageDiagnostics.AGENT_R0654({ message: "[vitehub:messages] text part requires text." })
     const last = message.parts.at(-1)
     if (last?.type === "text" && (!event.id || last.id === event.id)) {
       last.text += event.text

@@ -191,7 +191,6 @@ export function toJsonCompatibleValue(value: unknown): unknown {
   if (value === undefined || value === null) return null
   if (typeof value === "string" || typeof value === "boolean") return value
   if (typeof value === "number") return Number.isFinite(value) ? (value === 0 ? 0 : value) : null
-  if (typeof value === "bigint" || typeof value === "function" || typeof value === "symbol") return String(value)
   try {
     return JSON.parse(JSON.stringify(value))
   }
