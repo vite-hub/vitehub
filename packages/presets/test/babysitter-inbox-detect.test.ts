@@ -330,17 +330,22 @@ describe("batched change detection", () => {
     }
   })
 
-  it("stops asking in a cycle after three repositories fail alone, as in an outage", async () => {
+  const failures = {
+    network: () => { throw new Error("fetch failed") },
+    query: () => ({ errors: [{ message: "Query has exceeded the node limit" }] }),
+  }
+
+  it.each(["network", "query"] as const)("stops asking in a cycle after three repositories fail alone (%s)", async (kind) => {
     const repositories = names("acme", 40)
     const inbox = openInbox({ repositories, clock: () => 1_000_000 })
-    const graphql = vi.fn(() => async () => { throw new Error("fetch failed") })
+    const graphql = vi.fn(() => async () => failures[kind]())
     const onError = vi.fn()
     await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000, true, onError)
     expect(onError).toHaveBeenCalledTimes(40)
     expect(graphql.mock.calls.length).toBeLessThan(repositories.length)
   })
 
-  it("reads a repository that failed alone by itself in the next cycle, and the others in a batch", async () => {
+  it.each(["network", "query"] as const)("reads a repository that failed alone by itself in the next cycle, and the others in a batch (%s)", async (kind) => {
     const repositories = names("acme", 5)
     const inbox = openInbox({ repositories, clock: () => 1_000_000 })
     const sizes: number[][] = [[], []]
@@ -348,7 +353,7 @@ describe("batched change detection", () => {
     const graphql = () => async (_query: string, variables: Record<string, string | number | null>) => {
       const asked = queried(variables as Record<string, string | null>)
       sizes[cycle]!.push(asked.length)
-      if (asked.includes("app-2")) throw new Error("fetch failed")
+      if (asked.includes("app-2")) return failures[kind]()
       return openPullRequestsReply(variables as Record<string, string | null>, found)
     }
     const onError = vi.fn()

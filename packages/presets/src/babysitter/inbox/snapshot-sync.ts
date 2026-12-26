@@ -285,6 +285,11 @@ interface DetectCycle { solo: Set<string>; failedAlone: number; stopped?: { erro
 const rateLimitMessage = /rate limit/i
 const failedAloneLimit = 3
 
+function recordSoloFailure(cycle: DetectCycle, read: OpenRead, error: unknown) {
+  cycle.solo.add(read.repository)
+  if (++cycle.failedAlone >= failedAloneLimit) cycle.stopped = { error }
+}
+
 async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: string) => ReadGraphql, issues: boolean, cycle: DetectCycle, signal?: AbortSignal): Promise<void> {
   let pending = reads
   const readEach = () => runBounded(pending, detectConcurrency, read => readOpenPullRequests([read], graphql, issues, cycle, signal), signal)
@@ -308,10 +313,7 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
       }
       if (pending.length > 1 && isTransientNetworkError(error)) { await readEach(); return }
       for (const read of pending) read.failure = { error }
-      if (pending.length === 1 && isTransientNetworkError(error)) {
-        cycle.solo.add(pending[0]!.repository)
-        if (++cycle.failedAlone >= failedAloneLimit) cycle.stopped = { error }
-      }
+      if (pending.length === 1 && isTransientNetworkError(error)) recordSoloFailure(cycle, pending[0]!, error)
       return
     }
     signal?.throwIfAborted()
@@ -322,7 +324,8 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
     }
     const errors = response.output.errors ?? []
     const unscoped = errors.filter(error => typeof error.path?.[0] !== 'string' || !/^r\d+$/.test(error.path[0]))
-    if (pending.length > 1 && unscoped.length && !unscoped.some(error => rateLimitMessage.test(error.message))) { await readEach(); return }
+    const retryableQueryError = unscoped.length > 0 && !unscoped.some(error => rateLimitMessage.test(error.message))
+    if (pending.length > 1 && retryableQueryError) { await readEach(); return }
     const data = isRuntimeRecord(response.output.data) ? response.output.data : {}
     const next: OpenRead[] = []
     pending.forEach((read, index) => {
@@ -336,9 +339,13 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
         if (read.after) { read.cursors.add(read.after); next.push(read) }
       } catch (error) {
         read.failure = { error }
+        if (retryableQueryError) recordSoloFailure(cycle, read, error)
       }
     })
-    if (reads.length === 1 && !reads[0]!.failure) { cycle.failedAlone = 0; cycle.solo.delete(reads[0]!.repository) }
+    if (pending.length === 1 && !pending[0]!.failure) {
+      cycle.failedAlone = 0
+      if (!next.length) cycle.solo.delete(pending[0]!.repository)
+    }
     pending = next
   }
 }
