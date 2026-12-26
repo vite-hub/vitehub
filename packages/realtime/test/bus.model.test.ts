@@ -894,3 +894,72 @@ describe("Realtime rooms that close while a browser connects", () => {
     expect(new Set(closed)).toEqual(new Set([1013]))
   })
 })
+
+describe("Postgres bus message index and bounded retention delete", () => {
+  function createRecordingPostgres(options: { indexError?: unknown } = {}) {
+    const queries: Array<{ text: string, values: unknown[] }> = []
+    let nextId = 0
+    const run = async (text: string, values: unknown[]) => {
+      queries.push({ text, values })
+      if (text.startsWith("create index if not exists vitehub_realtime_messages_created_at") && options.indexError) {
+        throw options.indexError
+      }
+      if (text.startsWith("insert into vitehub_realtime_messages")) {
+        return Object.assign([{ id: String(++nextId) }], { count: 1 })
+      }
+      return Object.assign([], { count: 0 })
+    }
+    const sql = Object.assign(
+      (strings: TemplateStringsArray, ...values: unknown[]) => run(strings.join("?"), values),
+      {
+        begin: async <T>(task: (transaction: typeof sql) => Promise<T>) => await task(sql),
+        end: async () => {},
+        listen: async () => ({ unlisten: async () => {} }),
+        options: postgres().options,
+      },
+    )
+    return { queries, sql }
+  }
+
+  it("creates vitehub_realtime_messages_created_at inside a savepoint and bounds retention deletes to 500 rows", async () => {
+    const { queries, sql } = createRecordingPostgres()
+    const bus = await createPostgresRealtimeBus({ client: sql, namespace: "retention-test" })
+    try {
+      expect(queries.map(entry => entry.text)).toContain("savepoint vitehub_realtime_messages_index")
+      expect(queries.map(entry => entry.text)).toContain("create index if not exists vitehub_realtime_messages_created_at on vitehub_realtime_messages (created_at)")
+      expect(queries.map(entry => entry.text)).toContain("release savepoint vitehub_realtime_messages_index")
+
+      const large = new Uint8Array(9_000).fill(7)
+      await bus.publish({ type: "update", room: "docs:a", epoch: "e1", data: large })
+      await bus.publish({ type: "update", room: "docs:a", epoch: "e1", data: large })
+
+      const deletes = queries.filter(entry => entry.text.startsWith("delete from vitehub_realtime_messages"))
+      expect(deletes).toHaveLength(1)
+      expect(deletes[0]!.text).toContain("where id = any(array(select id from vitehub_realtime_messages where created_at < now() - make_interval(secs => ?) limit ?))")
+      expect(deletes[0]!.values).toEqual([300, 500])
+    }
+    finally {
+      await bus.close()
+    }
+  })
+
+  it.each([
+    { label: "direct 42501", error: Object.assign(new Error("must be owner of table"), { code: "42501" }) },
+    { label: "nested cause 42501", error: new Error("query failed", { cause: Object.assign(new Error("permission denied"), { code: "42501" }) }) },
+  ])("tolerates DML-only roles when creating the message index ($label)", async ({ error }) => {
+    const { queries, sql } = createRecordingPostgres({ indexError: error })
+    const bus = await createPostgresRealtimeBus({ client: sql, namespace: "dml-only" })
+    try {
+      expect(queries.map(entry => entry.text)).toContain("rollback to savepoint vitehub_realtime_messages_index")
+    }
+    finally {
+      await bus.close()
+    }
+  })
+
+  it("rethrows non-permission errors when creating the message index", async () => {
+    const { queries, sql } = createRecordingPostgres({ indexError: Object.assign(new Error("disk full"), { code: "53100" }) })
+    await expect(createPostgresRealtimeBus({ client: sql, namespace: "index-error" })).rejects.toThrow("disk full")
+    expect(queries.map(entry => entry.text)).toContain("rollback to savepoint vitehub_realtime_messages_index")
+  })
+})

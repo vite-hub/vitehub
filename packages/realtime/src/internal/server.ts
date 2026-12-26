@@ -91,7 +91,7 @@ import {
   routePrefix,
   toDurableRequestReply,
 } from "../request.ts"
-import { createRoomTargets, liveSocketMs } from "./room-targets.ts"
+import { createRoomTargets, durableDocumentTag, durableTagsForRoom, liveSocketMs, pendingDurableSocketTags } from "./room-targets.ts"
 import type { DurableSockets, LocalNotify, LocalRequestOptions, RealtimeRoomRequestResult } from "../request.ts"
 import { hasNativeCloudflareSql } from "../cloudflare-sql.ts"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -709,6 +709,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
   let pendingBus: Promise<RealtimeBus | undefined> | undefined
   const openRooms = new Map<string, Room>()
+  const initializedSql = new WeakSet<RealtimeRoomSql>()
   const remoteOwners = new Map<string, object>()
   const repairRequestedAt = new WeakMap<Room, number>()
   const syncing = new WeakSet<Room>()
@@ -1198,8 +1199,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
             const loaded = await resolved.adapter.load(context)
             return { loaded, guard: await verifyDocument(editor, loaded), shared: undefined }
           })()
-      if (sql) {
+      if (sql && !initializedSql.has(sql)) {
         documentTables(sql)
+        initializedSql.add(sql)
       }
       const stored = sql?.exec("SELECT epoch, digest, dirty, update_blob, editor_version FROM vitehub_realtime_documents WHERE room_key = ?", key).toArray()[0]
       const storedDigest = text(stored?.digest) ?? null
@@ -1798,7 +1800,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   ): Promise<{ count: number, keys: string[] }> {
     const keys = await targetKeys(definitionName, documentId, user)
     if (keys.length === 0) return { count: 0, keys }
-    const targets = durable ? durableTargets(keys, durable) : keys.flatMap(key => requestTargets(key, undefined))
+    const targets = durable ? durableTargets(keys, durable, durableDocumentTag(definitionName, documentId)) : keys.flatMap(key => requestTargets(key, undefined))
     let count = 0
     for (const target of targets) {
       try {
@@ -1982,6 +1984,10 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         ? getDocumentRoom(request.definitionName, request.documentId, request.resolved, resolveRealtimeRoomSql(event))
         : getEventsRoom(realtimeRoomKey(request.definitionName, request.documentId, request.scope), false, resolveRealtimeRoomSql(event)))
     if (room.peers.size === 0 && memoryRoomKeys.has(room.key)) inactiveMemoryRoomKeys.add(room.key)
+    pendingDurableSocketTags().set(
+      event.req,
+      durableTagsForRoom(room.key, request.scope !== undefined ? { definitionName: request.definitionName, documentId: request.documentId } : undefined),
+    )
     const fields = request.fields
 
     function publishClaim(client: number) {
