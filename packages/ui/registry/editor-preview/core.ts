@@ -1,11 +1,3 @@
-/*
- * Framework-free behaviour of EditorPreview: source paths, the editor plugin that outlines a block,
- * and the link between an editor pane and a preview pane.
- * `createEditorPreview(host)` reads the current editor, panes and paths through the host getters,
- * and writes paths and button places through the host setters, so each framework keeps its own state.
- * `connect()` adds every listener, observer and timer and returns the cleanup that removes all of them;
- * it can run again after the cleanup. The framework renders the buttons and calls the change hooks.
- */
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, Selection } from "@tiptap/pm/state";
