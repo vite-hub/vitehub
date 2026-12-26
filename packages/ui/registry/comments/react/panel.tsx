@@ -205,7 +205,7 @@ function PanelView(props: CommentPanelProps & { state: CommentsState }) {
       onClose={() => close()}
       onDelete={async (messageId) => {
         const at = indexOf(thread.id);
-        if (!(await state.remove(thread.id, messageId))) close(thread.id, true, at);
+        if (!(await state.remove(thread.id, messageId)) && latest.current.threadId === thread.id) close(thread.id, true, at);
       }}
       onEdit={(messageId, text, ids) => state.edit(thread.id, messageId, text, ids)}
       onReopen={() => state.reopen(thread.id)}

@@ -200,7 +200,7 @@
       onClose={() => close()}
       onDelete={async (messageId) => {
         const at = indexOf(thread.id);
-        if (!(await comments.remove(thread.id, messageId))) close(thread.id, true, at);
+        if (!(await comments.remove(thread.id, messageId)) && threadId === thread.id) close(thread.id, true, at);
       }}
       onEdit={(messageId, text, ids) => comments.edit(thread.id, messageId, text, ids)}
       onReopen={() => comments.reopen(thread.id)}

@@ -15,7 +15,7 @@ const none: never[] = [];
 
 export type CommentCardProps = ReactProps<CommentCardContract, CommentCardEmits> & Omit<HTMLAttributes<HTMLElement>, "children"> & { children?: ReactNode; ref?: Ref<HTMLElement> };
 
-export function CommentCard({ kind, anchor, inset, label, onClose, children, ref, ...rest }: CommentCardProps) {
+export function CommentCard({ kind, anchor, inset, label, onClose, children, ref, style, onKeyDown, ...rest }: CommentCardProps) {
   const root = useRef<HTMLElement>(null);
   const [placement, setPlacement] = useState<CommentCardPlacement>();
   const { top, right, bottom, left } = inset ?? {};
@@ -27,7 +27,7 @@ export function CommentCard({ kind, anchor, inset, label, onClose, children, ref
   }, [anchor, kind, top, right, bottom, left]);
   const card = anchor ? placement : undefined;
   const thread = kind === "thread";
-  const style: CSSProperties | undefined = commentCardStyle(card);
+  const placementStyle: CSSProperties | undefined = commentCardStyle(card);
   return (
     <section
       aria-label={label ?? (thread ? "Comment thread" : "New comment")}
@@ -38,8 +38,9 @@ export function CommentCard({ kind, anchor, inset, label, onClose, children, ref
       data-docked={!anchor || anchor.rail ? "" : undefined}
       ref={root}
       role={thread ? "dialog" : undefined}
-      style={style}
+      style={{ ...style, ...placementStyle }}
       onKeyDown={(event) => {
+        onKeyDown?.(event);
         if (closesCommentCard(event.nativeEvent)) onClose?.();
       }}
       {...rest}

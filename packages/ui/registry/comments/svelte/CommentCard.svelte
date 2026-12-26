@@ -14,7 +14,7 @@
   import type { CommentCardPlacement } from "@vite-hub/ui/comments/core";
   import { styleText } from "./style.ts";
 
-  let { kind, anchor, inset, label, onClose, children, ...rest }: CommentCardProps = $props();
+  let { kind, anchor, inset, label, onClose, children, style, onkeydown, ...rest }: CommentCardProps = $props();
 
   let root = $state<HTMLElement>();
   let placement = $state<CommentCardPlacement>();
@@ -39,8 +39,9 @@
   data-docked={!anchor || anchor.rail ? "" : undefined}
   bind:this={root}
   role={thread ? "dialog" : undefined}
-  style={styleText(commentCardStyle(card))}
+  style={[style, styleText(commentCardStyle(card))].filter(Boolean).join("; ") || undefined}
   onkeydown={(event) => {
+    onkeydown?.(event);
     if (closesCommentCard(event)) onClose?.();
   }}
   {...rest}
