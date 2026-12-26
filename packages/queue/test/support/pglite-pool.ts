@@ -1,7 +1,7 @@
 import type { PGlite, Results } from "@electric-sql/pglite"
 
 type Row = Record<string, unknown>
-type Notification = { channel?: string, message?: string }
+type Notification = { channel?: string, payload?: string }
 interface PGlitePoolOptions { pglite: PGlite }
 
 const locks = new WeakMap<PGlite, Promise<void>>()
@@ -45,7 +45,7 @@ class PGliteClient {
 
   async query(text: string) {
     const channel = /^listen "(.+)"$/.exec(text)?.[1]
-    if (channel) this.unlisten = await this.options.pglite.listen(channel, message => this.notify?.({ channel, message }))
+    if (channel) this.unlisten = await this.options.pglite.listen(channel, message => this.notify?.({ channel, payload: message }))
     return { rowCount: 0, rows: [] }
   }
 }
