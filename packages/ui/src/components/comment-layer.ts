@@ -1,9 +1,8 @@
 import type { AnchorPoint, CommentsClient, ResolvedAnchor, CommentSubject, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUpdated, type PropType, reactive, ref, shallowRef, watch } from "vue";
 import { type CommentCan, draftPositionKey, provideComments, useComments, type CommentDraft, type CommentsState } from "../headless/comments.ts";
-import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
-import { consumedPointerEvents } from "../internal/comment-outside.ts";
+import { type CommentBox, createLayerGesture, layerPinAnchor, layerPointStyle, layerSpots, marginMinWidth, marginPositions, missingCommentLayerSubject, pinShape } from "../internal/comment-layer-core.ts";
 import { CommentPageIsland, type CommentPageIslandComposerScope, isPageIslandThread } from "../internal/comment-page-island.ts";
 import { excerpt } from "../../registry/comments/person.ts";
 import CommentRow from "../../registry/comments/CommentRow.vue";
@@ -18,30 +17,8 @@ import { CommentList, CommentPin, CommentToolbar } from "../../registry/comments
 import type { CommentUpload } from "../internal/comment-attachments-core.ts";
 import { type CommentAttachmentUrl, CommentThread } from "./comment-thread.ts";
 
-const pinShape = (kind: CommentThreadModel["anchor"]["kind"]) => (kind === "area" || kind === "image" ? "round" : "point");
-
-const clickSlop = 6;
-const pinSpacing = 32;
-const minimumArea = 8;
-const marginMinWidth = 900;
-const marginGap = 8;
-const marginCardHeight = 72;
-const marginOpenHeight = 420;
-
 /** Where a thread opens: in a card beside its pin, or in a column of cards on the right edge of the screen. */
 export type CommentPlacement = "pin" | "margin";
-
-type Box = { left: number; top: number; width: number; height: number };
-
-function containerOf(box: Box): Element | undefined {
-  const center = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-  const under = document.elementsFromPoint(center.x, center.y).find((element) => !element.closest("[data-comments-ui]") && !element.localName.startsWith("vitehub-") && element !== document.documentElement);
-  for (let element: Element | null = under ?? null; element && element !== document.documentElement; element = element.parentElement) {
-    const rect = element.getBoundingClientRect();
-    if (rect.left <= box.left + 1 && rect.top <= box.top + 1 && rect.right >= box.left + box.width - 1 && rect.bottom >= box.top + box.height - 1) return element;
-  }
-  return undefined;
-}
 
 export const CommentLayer = defineComponent({
   name: "CommentLayer",
@@ -69,9 +46,7 @@ export const CommentLayer = defineComponent({
   setup(props, { slots }) {
     const { client, subject } = props;
     if (!props.comments && !subject) {
-      throw uiErrorDiagnostics.UI_R0002({
-        message: "CommentLayer needs a `subject`, or the `comments` state from useComments().",
-      });
+      throw missingCommentLayerSubject();
     }
     const layer = ref<HTMLElement | null>(null);
     const uiRoot = () => {
@@ -101,50 +76,8 @@ export const CommentLayer = defineComponent({
     ));
     const drawn = computed(() => pinned.value.filter((thread) => state.shown.value.has(thread.id) || state.leaving.value.has(thread.id)));
 
-    let down: { x: number; y: number; draw: boolean } | null = null;
-    const drawing = ref<Box | null>(null);
-    const boxFrom = (start: { x: number; y: number }, event: PointerEvent): Box => ({
-      left: Math.min(start.x, event.clientX),
-      top: Math.min(start.y, event.clientY),
-      width: Math.abs(event.clientX - start.x),
-      height: Math.abs(event.clientY - start.y),
-    });
-    const press = (event: PointerEvent) => {
-      drawing.value = null;
-      down = consumedPointerEvents.has(event) || event.button !== 0 ? null : { x: event.clientX, y: event.clientY, draw: event.pointerType !== "touch" };
-      if (down?.draw && event.target instanceof Element) event.target.setPointerCapture?.(event.pointerId);
-    };
-    const move = (event: PointerEvent) => {
-      if (!down?.draw) return;
-      if (!drawing.value && Math.hypot(event.clientX - down.x, event.clientY - down.y) <= clickSlop) return;
-      drawing.value = boxFrom(down, event);
-    };
-    const release = (event: PointerEvent) => {
-      const start = down;
-      const drawn = drawing.value;
-      down = null;
-      drawing.value = null;
-      if (!start) return;
-      if (drawn) {
-        const box = boxFrom(start, event);
-        const element = box.width >= minimumArea && box.height >= minimumArea ? containerOf(box) : undefined;
-        if (!element) return;
-        event.preventDefault();
-        try {
-          state.startDraft(element, { area: box, point: { x: box.left, y: box.top } });
-        } catch {
-          // Unanchorable area target ignores the drag gesture.
-        }
-        return;
-      }
-      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > clickSlop) return;
-      event.preventDefault();
-      try {
-        state.startDraft({ x: event.clientX, y: event.clientY });
-      } catch {
-        // Unanchorable point target ignores the click gesture.
-      }
-    };
+    const drawing = ref<CommentBox | null>(null);
+    const { press, move, release, cancel } = createLayerGesture(state.startDraft, (box) => { drawing.value = box; });
 
     let returnTo: string | null = null;
     let restoring = false;
@@ -201,15 +134,7 @@ export const CommentLayer = defineComponent({
       },
       { flush: "sync" },
     );
-    const place = ({ x, y }: AnchorPoint) => ({ left: `${x}px`, top: `${y}px` });
-    const pinAnchor = ({ x, y }: AnchorPoint, id?: string) => ({
-      attach: "pin" as const,
-      get rect() {
-        const selector = id ? `[data-thread-id="${CSS.escape(id)}"]` : "[data-draft]";
-        return layer.value?.querySelector(`[data-slot="comment-pin"]${selector}`)?.getBoundingClientRect()
-          ?? { left: x, top: y, right: x, bottom: y };
-      },
-    });
+    const pinAnchor = (point: AnchorPoint, id?: string) => layerPinAnchor(() => layer.value, point, id);
     let marginList: MotionList | undefined;
     const moveMargin = () => {
       const element = layer.value;
@@ -355,29 +280,7 @@ export const CommentLayer = defineComponent({
       }, threadSlots());
 
     const marginLayout = (spots: Map<string, ResolvedAnchor>, draftY?: number) => {
-      type Entry = { key: string; y: number; thread?: CommentThreadModel; active: boolean };
-      const entries: Entry[] = pinned.value.flatMap((thread) => {
-        const spot = state.shown.value.has(thread.id) ? spots.get(thread.id) : undefined;
-        return spot ? [{ active: state.openId.value === thread.id, key: thread.id, thread, y: spot.y }] : [];
-      });
-      if (draftY !== undefined) entries.push({ active: true, key: draftPositionKey, y: draftY });
-      entries.sort((a, b) => a.y - b.y);
-      const height = (entry: Entry) => cardHeights.get(entry.key) ?? (entry.active ? marginOpenHeight : marginCardHeight);
-      const tops: number[] = [];
-      let below = -Infinity;
-      for (const entry of entries) {
-        const top = Math.max(entry.y - 16, below + marginGap);
-        tops.push(top);
-        below = top + height(entry);
-      }
-      const edge = window.innerHeight - marginGap * 2;
-      entries.forEach((entry, index) => {
-        if (!entry.active || tops[index]! + height(entry) <= edge) return;
-        tops[index] = Math.max(marginGap * 2, edge - height(entry));
-        for (let before = index - 1; before >= 0; before--) tops[before] = Math.min(tops[before]!, tops[before + 1]! - marginGap - height(entries[before]!));
-        for (let after = index + 1; after < entries.length; after++) tops[after] = Math.max(tops[after]!, tops[after - 1]! + marginGap + height(entries[after - 1]!));
-      });
-      const at = new Map(entries.map((entry, index) => [entry.key, tops[index]!]));
+      const { at, entries, tops } = marginPositions(pinned.value, state.shown.value, state.openId.value, spots, cardHeights, draftY);
       const cards = entries.flatMap((entry, index) => {
         const thread = entry.thread;
         if (!thread || entry.active) return [];
@@ -408,19 +311,7 @@ export const CommentLayer = defineComponent({
     };
 
     return () => {
-      const spots = new Map<string, ResolvedAnchor>();
-      for (const thread of drawn.value) {
-        const position = state.positions.value.get(thread.id);
-        if (!position || position.detached || position.clipped || thread.anchor.kind === "page") continue;
-        const taken = (y: number) => [...spots.values()].some((spot) => Math.abs(spot.x - position.x) < pinSpacing && Math.abs(spot.y - y) < pinSpacing);
-        let y = position.y;
-        while (taken(y)) y += pinSpacing;
-        if (y !== position.y && y > window.innerHeight - pinSpacing) {
-          y = position.y - pinSpacing;
-          while (taken(y)) y -= pinSpacing;
-        }
-        spots.set(thread.id, { ...position, y });
-      }
+      const spots = layerSpots(drawn.value, state.positions.value);
       const items = drawn.value.flatMap((thread) => {
         const position = spots.get(thread.id);
         if (!position) return [];
@@ -436,7 +327,7 @@ export const CommentLayer = defineComponent({
               "data-slot": "comment-layer-item",
               inert: leaving || undefined,
               key: commentThreadKey(thread),
-              style: place(position),
+              style: layerPointStyle(position),
             },
             [
               h(CommentPin, {
@@ -504,7 +395,7 @@ export const CommentLayer = defineComponent({
             "data-draft": "true",
             "data-kind": pointDraft.anchor.kind,
             "data-slot": "comment-layer-item",
-            style: place(point),
+            style: layerPointStyle(point),
           }, [
             h(CommentPin, { author: user.value, "data-shape": pinShape(pointDraft.anchor.kind), draft: true }),
             h("div", draftColumn, h(CommentCard, {
@@ -521,10 +412,7 @@ export const CommentLayer = defineComponent({
           state.active.value
             ? h("div", {
                 "data-slot": "comment-layer-overlay",
-                onPointercancel: () => {
-                  down = null;
-                  drawing.value = null;
-                },
+                onPointercancel: cancel,
                 onPointerdown: press,
                 onPointermove: move,
                 onPointerup: release,
