@@ -507,9 +507,11 @@ export class PullRequestInbox {
     return row ? JSON.parse(stringValue(row.value)) : undefined
   }
   private async setMetaIn(tx: PullRequestInboxExecutor, key: string, value: unknown): Promise<void> {
-    await tx.execute(`INSERT OR REPLACE INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)`, [this.scope, key, JSON.stringify(value)])
+    const upsert = `INSERT INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)
+      ON CONFLICT(scope, key) DO UPDATE SET value=excluded.value WHERE value IS NOT excluded.value`
+    await tx.execute(upsert, [this.scope, key, JSON.stringify(value)])
     if (key.startsWith(ciEvidencePrefix) && isRuntimeRecord(value) && isRuntimeNumber(value.fetchedAt))
-      await tx.execute(`INSERT OR REPLACE INTO ${this.tables.meta} (scope, key, value) VALUES (?,?,?)`, [this.scope, ciEvidenceAtPrefix + key.slice(ciEvidencePrefix.length), JSON.stringify(value.fetchedAt)])
+      await tx.execute(upsert, [this.scope, ciEvidenceAtPrefix + key.slice(ciEvidencePrefix.length), JSON.stringify(value.fetchedAt)])
   }
   async meta(key: string): Promise<unknown> {
     await this.init()
