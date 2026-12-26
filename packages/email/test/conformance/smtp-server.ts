@@ -1,10 +1,12 @@
 import { createServer } from "node:net"
 
-import type { AddressInfo } from "node:net"
+import type { AddressInfo, Socket } from "node:net"
 
 export interface FakeSmtpServer {
   readonly accepted: () => number
   readonly close: () => Promise<void>
+  readonly connections: () => number
+  readonly dropConnections: () => void
   readonly dropReplyNext: () => void
   readonly failNext: () => void
   readonly port: number
@@ -12,9 +14,14 @@ export interface FakeSmtpServer {
 
 export async function startFakeSmtpServer(): Promise<FakeSmtpServer> {
   let accepted = 0
+  let connections = 0
   let failing = false
   let dropping = false
+  const sockets = new Set<Socket>()
   const server = createServer((socket) => {
+    connections++
+    sockets.add(socket)
+    socket.on("close", () => sockets.delete(socket))
     let data = false
     let buffer = ""
     socket.write("220 fake ESMTP\r\n")
@@ -40,7 +47,7 @@ export async function startFakeSmtpServer(): Promise<FakeSmtpServer> {
         if (command === "EHLO" || command === "HELO") socket.write("250 fake\r\n")
         else if (command === "MAIL" && failing) {
           failing = false
-          socket.write("421 4.7.0 Try again later\r\n")
+          socket.write("451 4.7.0 Try again later\r\n")
         }
         else if (command === "MAIL" || command === "RCPT") socket.write("250 ok\r\n")
         else if (command === "DATA") {
@@ -56,7 +63,16 @@ export async function startFakeSmtpServer(): Promise<FakeSmtpServer> {
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
   return {
     accepted: () => accepted,
-    close: () => new Promise<void>(resolve => server.close(() => resolve())),
+    close: () => {
+      for (const socket of sockets) socket.destroy()
+      sockets.clear()
+      return new Promise<void>(resolve => server.close(() => resolve()))
+    },
+    connections: () => connections,
+    dropConnections: () => {
+      for (const socket of sockets) socket.destroy()
+      sockets.clear()
+    },
     dropReplyNext: () => { dropping = true },
     failNext: () => { failing = true },
     port: (server.address() as AddressInfo).port,
