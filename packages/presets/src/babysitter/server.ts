@@ -54,7 +54,7 @@ import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, cre
 import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type ProgressOutcome } from "./inbox/budgets.ts";
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderInfrastructureError, isProviderRateLimit } from "./provider-quota.ts";
 import { baseFixedSinceFailure, staleBaseOverlap, type BaseFreshnessReader } from "./base-freshness.ts";
-import { createCiQueueLimit, queuedRunLimit } from "./ci-queue.ts";
+import { createCiQueueLimit, queuedRunLimit, queueParkLimitMs } from "./ci-queue.ts";
 import { currentActionRuns, failedOwnActions, inheritedBypassSafety, inheritedCheckEvaluation, jobFailureFacts, parseFailedActionOutput, sameActionFailure, unrelatedFailureWait, type FailedActionOutput, type FailureCause, type InheritedCheckEvaluation, type JobFailureFacts } from "./ci-attribution.ts";
 import { nonDefaultBase, stackRetargetBase, resolveStackRetargetBase, directMergeBranchSafety, sameRepositoryBranches, stackChildBaseDeletion, foldParent, foldMethod, headInBaseRepository, inGitHubStack, isForkHead, nativeStackCleanupBlocker, nativeStackTrunkBlocker, openStackParent, runsOnPush } from "./stack.ts";
 import { babysitterModelAdmission, type BabysitterAdmissionResult } from "./admission.ts";
@@ -1612,7 +1612,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const nextReadKey = `dependency-next:${snapshot.repository}#${snapshot.number}`;
       const probeDue = snapshot.wait?.wake && ((await pullRequestInbox.metaNumber(nextReadKey)) ?? 0) <= Date.now();
       const retryDue = (snapshot.wait?.retryAt ?? Infinity) <= Date.now();
-      const waitsForCi = retryDue && snapshot.wait?.reasonCode === "ci-queue" &&
+      const waitsForCi = retryDue && snapshot.wait?.reasonCode === "ci-queue" && (snapshot.wait.retryAt ?? 0) > Date.now() - queueParkLimitMs &&
         !await ciHasRoom(snapshot.repository, snapshot.number, signal, true, queueDeadline ??= AbortSignal.timeout(5_000));
       if (!parentMerged && !probeDue && snapshot.generation <= snapshot.handled && (!retryDue || waitsForCi)) continue;
       const checkSignal = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
