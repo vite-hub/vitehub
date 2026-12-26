@@ -5337,6 +5337,11 @@ describe("agent message protocol", () => {
     retained.append("a".repeat(8_000))
     retained.append("b".repeat(8_000))
     expect(retained.value()).toBe(`${"a".repeat(4_000)}${"b".repeat(8_000)}`)
+    retained.append("c".repeat(9_000))
+    expect(retained.value()).toBe(`${"b".repeat(3_000)}${"c".repeat(9_000)}`)
+    retained.append("d".repeat(30_000))
+    retained.append("😀")
+    expect(retained.value()).toBe(`${"d".repeat(11_998)}😀`)
     const agent = defineAgent({
       channels: {
         work: channelAdapter("work", {

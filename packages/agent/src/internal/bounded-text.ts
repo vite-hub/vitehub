@@ -5,12 +5,18 @@ export interface BoundedTextAccumulator {
 
 export function createBoundedTextAccumulator(limit: number): BoundedTextAccumulator {
   let retained = ""
+  let trimAt = limit
   return {
     append(text) {
-      retained = `${retained}${text}`.slice(-limit)
+      const detachedTail = limit === Infinity ? text : (" " + text.slice(-limit)).slice(1)
+      retained += detachedTail
+      if (retained.length > trimAt) {
+        retained = retained.slice(-limit)
+        trimAt = limit + 512
+      }
     },
     value() {
-      return retained
+      return retained.slice(-limit)
     },
   }
 }
