@@ -4,6 +4,7 @@ export const document = {
   frontmatter: {},
   meta: {},
   nodes: [
+    ["typeset-styles", {}],
     ["pre", { language: "ts", filename: "src/app.ts", lines: true, numbers: 1 }, ["code", { class: "language-ts" },
       ["span", { class: "line ck-del", "data-line": "1" }, "old\n"],
       ["span", { class: "line ck-ins", "data-line": "2" }, "new\n"],
