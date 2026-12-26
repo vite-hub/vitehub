@@ -339,6 +339,7 @@ describe("firehose()", () => {
     expect(setSpy).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["1", "2"])
+    expect(vi.getTimerCount()).toBe(0)
     controller.abort()
     expect((await done)[0]).toBeUndefined()
     expect(setSpy).toHaveBeenCalledTimes(2)
