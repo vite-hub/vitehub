@@ -48,6 +48,15 @@ function hasCode(error: unknown, ...codes: string[]): boolean {
   return error instanceof Error && "code" in error && typeof error.code === "string" && codes.includes(error.code)
 }
 
+async function removeSidecar(path: string): Promise<void> {
+  try {
+    await unlink(path)
+  }
+  catch (error) {
+    if (!hasCode(error, "ENOENT", "ENOTDIR")) throw error
+  }
+}
+
 async function openLayout(root: string): Promise<string> {
   await mkdir(root, { recursive: true })
   for (const entry of await readdir(root, { withFileTypes: true })) {
@@ -203,9 +212,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   }
 
   async function readMetadata(key: string): Promise<KVMetadata | undefined> {
-    if (!existsSync(metadataFolder)) return undefined
     const path = metadataPath(key)
-    if (!existsSync(path)) return undefined
     const text = await readFile(path, "utf8").catch((error: unknown) => {
       if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined
       throw error
@@ -217,7 +224,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
 
   async function writeMetadata(key: string, metadata: unknown): Promise<void> {
     if (metadata === undefined) {
-      if (existsSync(metadataFolder) && existsSync(metadataPath(key))) await rm(metadataPath(key), { force: true })
+      await removeSidecar(metadataPath(key))
       return
     }
     if (!existsSync(metadataFolder)) await mkdir(metadataFolder, { recursive: true })
@@ -244,9 +251,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   }
 
   async function readExpiry(key: string): Promise<number | undefined> {
-    if (!existsSync(expiries)) return undefined
     const path = expiryPath(key)
-    if (!existsSync(path)) return undefined
     const text = await readFile(path, "utf8").catch((error: unknown) => {
       if (hasCode(error, "ENOENT", "ENOTDIR")) return undefined
       throw error
@@ -259,7 +264,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
 
   async function writeExpiry(key: string, expiresAt: number | undefined): Promise<void> {
     if (expiresAt === undefined) {
-      if (existsSync(expiries) && existsSync(expiryPath(key))) await rm(expiryPath(key), { force: true })
+      await removeSidecar(expiryPath(key))
       return
     }
     if (!existsSync(expiries)) await mkdir(expiries, { recursive: true })
@@ -322,7 +327,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
   async function readItem(key: string, operationOptions: TransactionOptions = {}): Promise<StorageValue> {
     const plain = fileName(key)
     const name = plain.startsWith(hashPrefix) ? await itemFileName(key) : plain
-    if (existsSync(expiries) && await checkExpiredLockFree(key)) return null
+    if (await checkExpiredLockFree(key)) return null
     if (!nativeFs) {
       const value = await base.getItem(name, operationOptions)
       if (value instanceof Error) throw value
@@ -357,12 +362,13 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       if (raw) await writeFile(temporary, toWriteData(value))
       else await writeFile(temporary, typeof value === "string" ? value : String(value), "utf8")
       const previousExpiry = await readExpiry(key)
-      if (previousExpiry !== undefined && previousExpiry <= Date.now()) await rm(join(root, name), { force: true })
+      const extendsLifetime = previousExpiry !== undefined && (expiresAt === undefined || expiresAt > previousExpiry)
       await writeKeyRecord(key, name)
-      await writeExpiry(key, expiresAt)
+      if (!extendsLifetime) await writeExpiry(key, expiresAt)
       await writeMetadata(key, metadata)
       await rename(temporary, join(root, name))
       renamed = true
+      if (extendsLifetime) await writeExpiry(key, expiresAt)
     }
     finally {
       if (!renamed) await rm(temporary, { force: true })
@@ -418,7 +424,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     getItem: readItem,
     getItems: async (items, commonOptions) => {
       if (items.length === 0) return []
-      if (items.some(item => item.options !== undefined)) {
+      if (items.some(item => item.options !== undefined && item.options !== commonOptions)) {
         return mapWithLimit(items, kvBatchConcurrency, async item => ({
           key: item.key,
           value: await readItem(item.key, { ...commonOptions, ...item.options }),
