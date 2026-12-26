@@ -224,7 +224,7 @@ export function createPullRequestWorkspaces(options: {
       await mkdir(root, { recursive: true });
       if (installStoreActivity(store).running === 0) {
         const trash = join(root, `.trash-store-${randomUUID()}`);
-        try { renameSync(store, trash); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+        renameSync(store, trash);
         removed = true;
         storeSeen = { bytes: 0, finished: installStoreActivity(store).finished, at: now() };
         await removeTree(trash);
