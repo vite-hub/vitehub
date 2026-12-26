@@ -967,7 +967,6 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     this.ensureConnected()
     const now = Date.now()
     if (this.nextCleanupAt > now) return
-    // Recheck in order. A failed sweep rejects its caller and leaves the next caller free to retry.
     const cleanup = this.cleanupTail.then(() => {
       if (this.nextCleanupAt <= now) return this.cleanupExpiredState()
     })

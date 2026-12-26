@@ -450,7 +450,7 @@ describe("SQLite Agent State Provider", () => {
     Reflect.set(state, "nextCleanupAt", 0)
     const reads = await Promise.allSettled([state.get("first"), state.get("second"), state.get("third")])
     expect(reads.map(read => read.status)).toEqual(["rejected", "fulfilled", "fulfilled"])
-    expect(sweeps).toBe(3) // Connect, failed sweep, retry.
+    expect(sweeps).toBe(3)
     await state.disconnect()
   })
 
