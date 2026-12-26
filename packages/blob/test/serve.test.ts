@@ -284,7 +284,7 @@ describe("Blob response transforms", () => {
     expect(await derivedCacheCount()).toBe(1)
   })
 
-  it.each(["x".repeat(8192), "€".repeat(3000)])("reuses and inspects cached transforms with long keys (%#)", async (key) => {
+  it.each(["x".repeat(8192), "€".repeat(3000), "€".repeat(22_000)])("reuses and inspects cached transforms with long keys (%#)", async (key) => {
     const settings = { transform: { key, run } }
     const app = new H3().all("/photo", event => storage.serve(event.req, "private/original", settings))
     for (let count = 0; count < 2; count++) {
@@ -630,12 +630,12 @@ describe("Blob response transforms", () => {
   })
 
   it("serves a fresh derivative when reading the cache fails", async () => {
-    const get = driver.get.bind(driver)
+    const getStream = driver.getStream!.bind(driver)
     const failure = new Error("Cache read unavailable")
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
-    vi.spyOn(driver, "get").mockImplementation(async pathname => {
+    vi.spyOn(driver, "getStream").mockImplementation(async (pathname, streamOptions) => {
       if (pathname.startsWith("_vitehub/derived/")) throw failure
-      return get(pathname)
+      return getStream(pathname, streamOptions)
     })
 
     const response = await storage.serve(request(), "private/original", options)
@@ -644,6 +644,118 @@ describe("Blob response transforms", () => {
     expect(run).toHaveBeenCalledTimes(1)
     expect(response.headers.get("cache-control")).toBe(options.cacheControl)
     expect(log).toHaveBeenCalledWith("[vitehub/blob] Transform cache read failed", failure)
+  })
+
+  it("streams derived cache hits via getStream without buffering through driver.get", async () => {
+    await serveAndDrain("private/original", options)
+    const get = vi.spyOn(driver, "get")
+    const getStream = vi.spyOn(driver, "getStream")
+
+    const response = await storage.serve(request(), "private/original", options)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-length")).toBe("6")
+    expect(response.headers.get("content-type")).toBe("text/plain")
+    expect(await response.text()).toBe("public")
+    expect(get).not.toHaveBeenCalled()
+    expect(getStream).toHaveBeenCalledOnce()
+
+    const head = await storage.serve(request(undefined, "HEAD"), "private/original", options)
+    expect(head.status).toBe(200)
+    expect(head.body).toBeNull()
+    expect(head.headers.get("content-length")).toBe("6")
+    expect(head.headers.get("content-type")).toBe("text/plain")
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it("peels split-chunk and multibyte UTF-8 derived headers while streaming the body", async () => {
+    const key = "€".repeat(32)
+    const settings = { transform: { key, run } }
+    await serveAndDrain("private/original", settings)
+    const getStream = driver.getStream!.bind(driver)
+    vi.spyOn(driver, "getStream").mockImplementation(async (pathname, streamOptions) => {
+      const read = await getStream(pathname, streamOptions)
+      if (!read || !pathname.startsWith("_vitehub/derived/")) return read
+      const raw = new Uint8Array(await new Response(read.body).arrayBuffer())
+      let offset = 0
+      return {
+        ...read,
+        body: new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (offset >= raw.byteLength) {
+              controller.close()
+              return
+            }
+            const next = Math.min(offset + 2, raw.byteLength)
+            controller.enqueue(raw.subarray(offset, next))
+            offset = next
+          },
+        }),
+      }
+    })
+
+    const response = await storage.serve(request(), "private/original", settings)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-length")).toBe("6")
+    expect(response.headers.get("content-type")).toBe("text/plain")
+    expect(await response.text()).toBe("public")
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  it("cancels the cached stream immediately on fingerprint mismatch or oversized header", async () => {
+    await serveAndDrain("private/original", options)
+    const cancel = vi.fn()
+    let pulls = 0
+
+    vi.spyOn(driver, "getStream").mockImplementationOnce(async (pathname) => {
+      const header = new TextEncoder().encode(`${JSON.stringify({ fingerprint: '"stale"', key: "public-v1", type: "text/plain" })}\n`)
+      return {
+        body: new ReadableStream<Uint8Array>({
+          cancel,
+          pull(controller) {
+            pulls++
+            if (pulls === 1) controller.enqueue(header)
+            else controller.enqueue(new Uint8Array(4096))
+          },
+        }, { highWaterMark: 0 }),
+        object: { contentType: "application/octet-stream", etag: '"c1"', metadata: {}, pathname, size: header.byteLength + 4096, uploadedAt: new Date(0) },
+      }
+    })
+    const refreshed = await storage.serve(request(), "private/original", options)
+    expect(await refreshed.text()).toBe("public")
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(pulls).toBe(1)
+    expect(run).toHaveBeenCalledTimes(2)
+
+    const cancelOversized = vi.fn()
+    let oversizedPulls = 0
+    vi.spyOn(driver, "getStream").mockImplementationOnce(async (pathname) => ({
+      body: new ReadableStream<Uint8Array>({
+        cancel: cancelOversized,
+        pull(controller) {
+          oversizedPulls++
+          controller.enqueue(new Uint8Array(16 * 1024).fill(0x78))
+        },
+      }, { highWaterMark: 0 }),
+      object: { contentType: "application/octet-stream", etag: '"c2"', metadata: {}, pathname, size: 1024 * 1024, uploadedAt: new Date(0) },
+    }))
+    const recovered = await storage.serve(request(), "private/original", options)
+    expect(await recovered.text()).toBe("public")
+    expect(cancelOversized).toHaveBeenCalledOnce()
+    expect(oversizedPulls).toBeLessThanOrEqual(5)
+    expect(run).toHaveBeenCalledTimes(3)
+  })
+
+  it("falls back to driver.get for derived cache reads on drivers without getStream", async () => {
+    await serveAndDrain("private/original", options)
+    const nonStreamingDriver = { ...driver, getStream: undefined }
+    const nonStreamingStorage = createBlobStorage(nonStreamingDriver)
+    const get = vi.spyOn(nonStreamingDriver, "get")
+
+    const response = await nonStreamingStorage.serve(request(), "private/original", options)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe("public")
+    expect(get).toHaveBeenCalledOnce()
+    expect(run).toHaveBeenCalledOnce()
   })
 
   it("serves the fresh derivative even when caching fails", async () => {

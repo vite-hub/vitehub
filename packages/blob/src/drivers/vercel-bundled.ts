@@ -4,10 +4,11 @@ import { isPlainObject } from "@vite-hub/internal/object"
 import { readVercelOidcTokenFile } from "@vite-hub/internal/runtime/vercel-oidc"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
-import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobDriverSignOptions, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedVercelBlobStoreConfig } from "../types.ts"
+import type { BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobDriverSignOptions, BlobDriverStreamOptions, BlobObject, BlobPutBody, BlobPutOptions, BlobSignedRequest, ResolvedVercelBlobStoreConfig } from "../types.ts"
 import { vercelCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
+import { byteRangeBounds } from "../internal/byte-range.ts"
 import { readBlobDownloadTimeout } from "../internal/download-timeout.ts"
 import isBlob from "../internal/is-blob.ts"
 import { orderedMultipartParts } from "../internal/multipart-parts.ts"
@@ -99,6 +100,62 @@ function resolveBlobAccess(url: string, fallback: "private" | "public") {
   return fallback
 }
 
+function sliceByteStream(stream: ReadableStream<Uint8Array>, start: number, end: number): ReadableStream<Uint8Array> {
+  const reader = stream.getReader()
+  let offset = 0
+  let finished = false
+  const finish = async (cancelReason?: unknown) => {
+    if (finished) return
+    finished = true
+    try {
+      await reader.cancel(cancelReason)
+    }
+    finally {
+      reader.releaseLock()
+    }
+  }
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        while (offset <= end) {
+          const { done, value } = await reader.read()
+          if (done) {
+            finished = true
+            reader.releaseLock()
+            controller.close()
+            return
+          }
+          if (value.byteLength === 0) continue
+          const chunkStart = offset
+          const chunkEnd = offset + value.byteLength
+          offset = chunkEnd
+          if (chunkEnd <= start) continue
+          const sliceStart = Math.max(0, start - chunkStart)
+          const sliceEnd = Math.min(value.byteLength, end - chunkStart + 1)
+          controller.enqueue(sliceStart === 0 && sliceEnd === value.byteLength ? value : value.subarray(sliceStart, sliceEnd))
+          if (offset > end) {
+            await finish()
+            controller.close()
+          }
+          return
+        }
+        await finish()
+        controller.close()
+      }
+      catch (error) {
+        if (!finished) {
+          finished = true
+          reader.releaseLock()
+        }
+        throw error
+      }
+    },
+    cancel(reason) {
+      return finish(reason)
+    },
+  }, { highWaterMark: 0 })
+}
+
 const vercelBlobApiVersion = "12"
 
 async function vercelClientToken(readWriteToken: string, payload: Record<string, unknown>): Promise<string> {
@@ -153,25 +210,29 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     return oidcToken ? { oidcToken } : {}
   }
 
+  function download(source: string, credentials: Awaited<ReturnType<typeof auth>>, abortSignal: AbortSignal | undefined, fresh = false) {
+    const access = resolveBlobAccess(source, options.access)
+    let url = source
+    if (fresh && access === "public") {
+      const uncached = new URL(url)
+      uncached.searchParams.set("vitehubCacheBust", crypto.randomUUID())
+      url = uncached.href
+    }
+    return get(url, {
+      ...credentials,
+      abortSignal,
+      access,
+      ...(fresh ? { useCache: false, headers: { "cache-control": "no-cache, no-store" } } : {}),
+    })
+  }
+
   function openRead(pathname: string, maxBytes?: number, fresh?: boolean) {
     const abortSignal = downloadTimeoutMs > 0 ? AbortSignal.timeout(downloadTimeoutMs) : undefined
     return ignoreNotFound(async () => {
       const credentials = await auth()
       const metadata = await head(pathname, { ...credentials, abortSignal })
       if (maxBytes !== undefined) checkBlobReadSize(pathname, maxBytes, metadata.size)
-      const access = resolveBlobAccess(metadata.url, options.access)
-      let url = metadata.url
-      if (fresh && access === "public") {
-        const uncached = new URL(url)
-        uncached.searchParams.set("vitehubCacheBust", crypto.randomUUID())
-        url = uncached.href
-      }
-      return await get(url, {
-        ...credentials,
-        abortSignal,
-        access,
-        ...(fresh ? { useCache: false, headers: { "cache-control": "no-cache, no-store" } } : {}),
-      })
+      return await download(metadata.url, credentials, abortSignal, fresh)
     }, null)
   }
 
@@ -289,6 +350,30 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       if (!result.stream) return new Blob([])
       const bytes = await readBlobBytes(pathname, maxBytes, result.stream, result.blob.size)
       return new Blob([bytes], { type: result.blob.contentType ?? "" })
+    },
+    async getStream(pathname, { etag, range }: BlobDriverStreamOptions = {}) {
+      const abortSignal = downloadTimeoutMs > 0 ? AbortSignal.timeout(downloadTimeoutMs) : undefined
+      return ignoreNotFound(async () => {
+        const credentials = await auth()
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const metadata = await head(pathname, { ...credentials, abortSignal })
+          const object = { ...toBlobObject(metadata), size: metadata.size }
+          if (etag && object.etag !== etag) return false
+          const bounds = range ? byteRangeBounds(range, object.size) : object.size > 0 ? { start: 0, end: object.size - 1 } : undefined
+          if (!bounds) return { body: new Blob([]).stream(), object }
+          const result = await download(metadata.url, credentials, abortSignal, attempt > 0)
+          if (!result) return null
+          if (!result.stream) return { body: new Blob([]).stream(), object }
+          if (result.blob.etag && metadata.etag && result.blob.etag !== metadata.etag) {
+            await result.stream.cancel()
+            if (etag && attempt === 2) return false
+            continue
+          }
+          const body = range ? sliceByteStream(result.stream, bounds.start, bounds.end) : result.stream
+          return { body, object }
+        }
+        throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
+      }, null)
     },
     head: pathname => ignoreNotFound(async () => toBlobObject(await head(pathname, await auth())), null),
     async url(pathname) {

@@ -503,10 +503,10 @@ function toBlobObject(entry: FsBlobEntry): BlobObject {
   }
 }
 
-async function readEntry(root: string, pathname: string): Promise<FsBlobEntry | null> {
+async function readEntry(root: string, pathname: string, resolvedPayload?: { path: string, stats: BigIntStats }): Promise<FsBlobEntry | null> {
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const payload = await resolvePayload(root, pathname)
+      const payload = attempt === 0 && resolvedPayload ? resolvedPayload : await resolvePayload(root, pathname)
       if (!payload) return null
       const { path, stats } = payload
       const version = fileVersion(stats)
@@ -935,7 +935,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       try {
         for (let attempt = 0; attempt < 3; attempt++) {
           const payload = await resolvePayload(root, pathname)
-          const entry = payload && await readEntry(root, pathname)
+          const entry = payload && await readEntry(root, pathname, payload)
           if (!payload || !entry) return null
           const object = toBlobObject(entry)
           if (etag && object.etag !== etag) return false
@@ -977,12 +977,12 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
     }),
     copy: (from, to) => oneWriteAtATime(to, async () => {
       await ready()
-      const source = await readEntry(root, from)
-      const sourcePath = source && (await resolvePayload(root, from))?.path
-      if (!source || !sourcePath) return null
+      const resolved = await resolvePayload(root, from)
+      const source = resolved && await readEntry(root, from, resolved)
+      if (!resolved || !source) return null
       return publish(to, async (temporary) => {
         const payload = await resolvePayload(root, from)
-        await copyFile(payload?.path ?? sourcePath, temporary, constants.COPYFILE_EXCL)
+        await copyFile(payload?.path ?? resolved.path, temporary, constants.COPYFILE_EXCL)
         return sha256File(temporary)
       }, source.meta)
     }),
