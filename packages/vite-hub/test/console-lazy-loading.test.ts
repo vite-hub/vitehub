@@ -403,6 +403,25 @@ describe("Console per-namespace and per-agent lazy loading", () => {
     expect(loadActions).toHaveBeenCalledTimes(2)
   })
 
+  it("generates valid lazy loaders for default-exported operation modules", async () => {
+    const root = await tempDir("vitehub-lazy-default-export-")
+    const plugin = join(root, "app.mjs")
+    await writeConsoleAppModule({
+      blobStores: [],
+      catalog: {
+        agents: [],
+        content: {},
+        operations: [{ export: "default", module: join(root, "server/operations/reports.ts"), path: "reports", plugin: "vite-hub/operations" }],
+      },
+      file: plugin,
+      projectRoot: root,
+      sections: [],
+    })
+    const generated = await readFile(plugin, "utf8")
+    expect(generated).not.toContain("({ default })")
+    expect(generated).toContain("({ default: vitehubConsoleOperations0 }) => ({ default: vitehubConsoleOperations0 })")
+  })
+
   it("deep-copies operation-view descriptors in installConsoleDefinitions without mutating installed state", () => {
     const source: ConsoleContributedSection = {
       description: "Reports",

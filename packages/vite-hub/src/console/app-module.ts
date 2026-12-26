@@ -209,8 +209,9 @@ function renderConsoleAppModule(
     }),
     ...operations.map((operation, index) => {
       const binding = `vitehubConsoleOperations${index}`
+      const picked = `${operation.export}: ${binding}`
       const schedulePart = schedulesEnabled && (operation.namespaces?.some(ns => ns === "schedule" || ns === "schedules") || operation.plugin === "@vite-hub/schedule/vite")
-      return `{ ${operation.namespaces ? `namespaces: ${JSON.stringify(operation.namespaces)}, ` : ""}${schedulePart ? `parts: ["schedules"], ` : ""}load: async () => { const { ${operation.export}: ${binding} } = await ${renderPickedImport(operation.module, operation.export)}; return { operations: ${binding}, ${operation.path ? `path: ${JSON.stringify(operation.path)}, ` : ""}plugin: ${JSON.stringify(operation.plugin)} } } }`
+      return `{ ${operation.namespaces ? `namespaces: ${JSON.stringify(operation.namespaces)}, ` : ""}${schedulePart ? `parts: ["schedules"], ` : ""}load: async () => { const { ${picked} } = await ${renderPickedImport(operation.module, picked)}; return { operations: ${binding}, ${operation.path ? `path: ${JSON.stringify(operation.path)}, ` : ""}plugin: ${JSON.stringify(operation.plugin)} } } }`
     }),
   ]
   const runtimeParts = [
@@ -257,7 +258,7 @@ function renderConsoleAppModule(
             `    definitions: async () => {`,
             `      const [{ installConsoleDefinitions }] = await Promise.all([${renderPickedImport(generatedModules.consoleDefinitions, "installConsoleDefinitions")}])`,
             `      return () => {`,
-            `        installConsoleDefinitions(${JSON.stringify(projectRoot)}, ${JSON.stringify(catalog.content)}, ${JSON.stringify(contributedSections)}${runtimeReaders.length ? `, { ${runtimeReaders.map((reader, index) => `${JSON.stringify(reader.section)}: async () => { const { ${reader.export}: vitehubConsoleRuntimeReader${index} } = await ${renderPickedImport(reader.module, reader.export)}; return vitehubConsoleRuntimeReader${index}() }`).join(", ")} }` : ""})`,
+            `        installConsoleDefinitions(${JSON.stringify(projectRoot)}, ${JSON.stringify(catalog.content)}, ${JSON.stringify(contributedSections)}${runtimeReaders.length ? `, { ${runtimeReaders.map((reader, index) => `${JSON.stringify(reader.section)}: async () => { const { ${reader.export}: vitehubConsoleRuntimeReader${index} } = await ${renderPickedImport(reader.module, reader.export === "default" ? `default: vitehubConsoleRuntimeReader${index}` : reader.export)}; return vitehubConsoleRuntimeReader${index}() }`).join(", ")} }` : ""})`,
             `      }`,
             `    },`,
           ].join("\n"),
@@ -269,7 +270,7 @@ function renderConsoleAppModule(
             `    documents: async () => {`,
             `      const [{ installConsoleDocuments }] = await Promise.all([${renderPickedImport(generatedModules.consoleDocuments, "installConsoleDocuments")}])`,
             `      return () => {`,
-            `        installConsoleDocuments(${JSON.stringify(projectRoot)}, { ${documentEditors.map((editor, index) => `${JSON.stringify(editor.section)}: { loadActions: async () => { const { ${editor.export}: vitehubConsoleDocumentActions${index} } = await ${renderPickedImport(editor.module, editor.export)}; return vitehubConsoleDocumentActions${index} }, load: () => import(${JSON.stringify(pathToFileURL(editor.entry).href)}) }`).join(", ")} })`,
+            `        installConsoleDocuments(${JSON.stringify(projectRoot)}, { ${documentEditors.map((editor, index) => `${JSON.stringify(editor.section)}: { loadActions: async () => { const { ${editor.export}: vitehubConsoleDocumentActions${index} } = await ${renderPickedImport(editor.module, editor.export === "default" ? `default: vitehubConsoleDocumentActions${index}` : editor.export)}; return vitehubConsoleDocumentActions${index} }, load: () => import(${JSON.stringify(pathToFileURL(editor.entry).href)}) }`).join(", ")} })`,
             `      }`,
             `    },`,
           ].join("\n"),
