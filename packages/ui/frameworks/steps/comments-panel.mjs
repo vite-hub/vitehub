@@ -57,7 +57,7 @@ export default quiet([
       const field = `${panel} [data-slot="comment-thread"] [data-slot="prompt-input-textarea"]`
       await page.locator(field).first().fill("On it.")
       await page.locator(field).first().press("Enter")
-      await page.waitForFunction(selector => [...document.querySelectorAll(selector)].some(node => node.textContent?.includes("On it.")), `${panel} [data-slot="comment-reply"]`, { timeout: 5000 }).catch(() => assert.fail("the reply did not land"))
+      await page.locator(`${panel} [data-slot="comment-reply"] p`).filter({ hasText: /^On it\.$/ }).first().waitFor()
       await page.getByRole("button", { name: "Back to comments" }).click()
       await state(page, "thread none, status open, sources web,mail, picked thread-1")
       await page.waitForFunction(() => document.activeElement?.getAttribute("data-thread-id") === "thread-1", undefined, { timeout: 5000 }).catch(async () => assert.fail(`focus after Back is on ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))}`))
