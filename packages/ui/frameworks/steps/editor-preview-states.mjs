@@ -30,7 +30,17 @@ const away = async (page) => {
   }
 }
 
-export const ready = page => page.waitForFunction(() => document.querySelectorAll(".ProseMirror").length === 4 && document.querySelector('[data-slot="example-frame"] iframe')?.contentDocument?.querySelector("[data-source-hovered]"), undefined, { timeout: 60_000 })
+export const ready = async page => {
+  await page.waitForFunction(() => document.querySelectorAll(".ProseMirror").length === 4 && document.querySelector('[data-slot="example-frame"] iframe')?.contentDocument?.querySelector("[data-source-hovered]"), undefined, { timeout: 60_000 })
+  await until(page, selector => {
+    const pane = document.querySelector(selector)
+    const block = pane.querySelector(".ProseMirror > :nth-child(3)")
+    const reveal = pane.querySelector('[data-slot="editor-preview-reveal"]')
+    if (!block || !reveal) return false
+    const top = block.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop
+    return top > 0 && reveal.style.getPropertyValue("--vh-editor-preview-top") === `${top}px`
+  }, editorPane("frame"))
+}
 
 export default quiet([
   {

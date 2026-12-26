@@ -363,12 +363,15 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     const onTransaction = ({ transaction }: EditorEvents["transaction"]) => {
       if (transaction.before !== editor.state.doc && editTarget?.hasAttribute("data-source-text")) refresh();
     };
+    const layout = new ResizeObserver(placeReveal);
+    layout.observe(editor.view.dom);
     editor.registerPlugin(sourceLinkPlugin());
     editor.on("transaction", onTransaction);
     editor.on("selectionUpdate", syncActive);
     if (editTarget?.hasAttribute("data-source-text")) refresh();
     markEditor();
     return () => {
+      layout.disconnect();
       editor.off("transaction", onTransaction);
       editor.off("selectionUpdate", syncActive);
       if (!editor.isDestroyed) editor.unregisterPlugin(sourceLinkKey);
@@ -385,6 +388,11 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     const path = host.activePath();
     const element = target(path);
     if (element) scrollWithin(element, host.previewPane());
+    placeReveal();
+  }
+
+  function placeReveal() {
+    const path = host.activePath();
     const editor = host.editor();
     const block = editor && path ? sourceBlock(editor.state.doc, path) : undefined;
     const dom = block && editor && !editor.isDestroyed && editor.view.nodeDOM(block.pos);
