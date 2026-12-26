@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, compile, createSSRApp, h, nextTick, ref } from "vue";
 import { RelativeTime } from "../src/components/relative-time.ts";
 import { injectRelativeNow, provideRelativeNow } from "../src/headless/relative-time.ts";
-import { describeTime } from "../src/internal/describe-time.ts";
+import { describeTime, getDescribeTimeCacheSizes, MAX_FORMATTER_CACHE_SIZE } from "../src/internal/describe-time.ts";
 import { startRelativeClock } from "../src/internal/relative-now.ts";
 
 const now = Date.parse("2026-11-04T12:00:00Z");
@@ -66,6 +66,65 @@ describe("describeTime, as comark-time has it", () => {
       expect(describeTime(at, settings)).toMatchObject({ datetime: "2026-11-02T09:30:00.123Z", label: "2 days ago", mode: "relative" });
     },
   );
+
+  it("matches fresh Intl formatters across locales, styles, timezones, years, and wall times", () => {
+    const cases = [
+      { at: "2026-11-02T09:30:00Z", locale: "en-US", style: "long" as const, threshold: "3w", timeZone: "America/New_York" },
+      { at: "2026-10-10T09:30:00Z", locale: "es-ES", style: "short" as const, threshold: "3w", timeZone: "Europe/Madrid" },
+      { at: "2025-03-15T18:45:00Z", locale: "fr-FR", style: "narrow" as const, threshold: "3w", timeZone: "Asia/Tokyo" },
+      { at: "2026-11-02 10:30:00", locale: "en-US", style: "long" as const, threshold: "1d", timeZone: "Europe/Madrid" },
+      { at: "2025-10-13", locale: "ja-JP", style: "long" as const, threshold: "3w", timeZone: "Asia/Tokyo" },
+    ];
+    for (const c of cases) {
+      const first = describeTime(c.at, { locale: c.locale, now, style: c.style, threshold: c.threshold, timeZone: c.timeZone });
+      const second = describeTime(c.at, { locale: c.locale, now, style: c.style, threshold: c.threshold, timeZone: c.timeZone });
+      expect(second).toEqual(first);
+      expect(first).toBeDefined();
+    }
+    const absoluteSameYear = describeTime("2026-10-10T09:30:00Z", { locale: "es-ES", now, style: "short", threshold: "3w", timeZone: "Europe/Madrid" });
+    expect(absoluteSameYear?.mode).toBe("absolute");
+    expect(absoluteSameYear?.label).toBe(
+      new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", timeZone: "Europe/Madrid" }).format(Date.parse("2026-10-10T09:30:00Z")),
+    );
+    const absolutePrevYear = describeTime("2025-03-15T18:45:00Z", { locale: "fr-FR", now, style: "narrow", threshold: "3w", timeZone: "Asia/Tokyo" });
+    expect(absolutePrevYear?.mode).toBe("absolute");
+    expect(absolutePrevYear?.label).toBe(
+      new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", timeZone: "Asia/Tokyo", year: "numeric" }).format(Date.parse("2025-03-15T18:45:00Z")),
+    );
+  });
+
+  it("picks up process.env.TZ changes when timeZone is omitted", () => {
+    process.env.TZ = "UTC";
+    expect(describeTime("2026-10-13T23:30:00Z", { locale: "en", now })?.label).toBe("Oct 13");
+    process.env.TZ = "Asia/Tokyo";
+    expect(describeTime("2026-10-13T23:30:00Z", { locale: "en", now })?.label).toBe("Oct 14");
+    process.env.TZ = "Europe/Madrid";
+    expect(describeTime("2026-11-02T09:30:00Z", { locale: "en", now })?.tip).toBe("Mon, Nov 2, 2026, 10:30 AM GMT+1");
+  });
+
+  it("throws on invalid locale or timeZone without poisoning the cache", () => {
+    expect(() => describeTime(now, { locale: "not_a_valid_locale!!!", now })).toThrow(RangeError);
+    expect(() => describeTime(now, { now, timeZone: "Mars/Olympus_Mons" })).toThrow(RangeError);
+    expect(describeTime("2026-11-02T09:30:00Z", settings)?.label).toBe("2 days ago");
+  });
+
+  it("keeps Intl formatter caches bounded under 1,000 distinct locale and timezone pairs", () => {
+    const locales = [
+      "en-US", "en-GB", "es-ES", "fr-FR", "de-DE", "ja-JP", "ko-KR", "zh-CN", "pt-BR", "it-IT",
+      "nl-NL", "sv-SE", "pl-PL", "tr-TR", "ar-SA", "hi-IN", "uk-UA", "cs-CZ", "da-DK", "fi-FI",
+    ];
+    const zones = Intl.supportedValuesOf("timeZone").slice(0, 50);
+    for (const locale of locales) {
+      for (const tz of zones) {
+        expect(describeTime("2026-11-02T09:30:00Z", { locale, now, timeZone: tz })).toBeDefined();
+      }
+    }
+    const sizes = getDescribeTimeCacheSizes();
+    expect(sizes.dateTime).toBeLessThanOrEqual(MAX_FORMATTER_CACHE_SIZE);
+    expect(sizes.relativeTime).toBeLessThanOrEqual(MAX_FORMATTER_CACHE_SIZE);
+    expect(sizes.dateTime).toBeGreaterThan(0);
+    expect(sizes.relativeTime).toBeGreaterThan(0);
+  });
 });
 
 const markup = (html: string) => html.replaceAll(/<!--.*?-->/g, "");
