@@ -353,9 +353,8 @@ const webhookPruneIntervalMs = 60_000
 const prunedAt = new WeakMap<WebhookDeliveryStore, number>()
 
 /**
- * Deletes one batch of finished deliveries that are older than the retention. Each wake of the Queue and each member
- * send runs it, at most once per minute per store, so the table stops growing without pruning on every delivery. A
- * failure is logged and does not stop the delivery.
+ * Deletes one batch of finished deliveries that are older than the retention. After a full batch, the next wake or member send
+ * continues pruning. Otherwise the store waits one minute. A failure is logged and does not stop the delivery.
  */
 export async function pruneWebhookDeliveries(installed: InstalledWebhooks, now = Date.now()): Promise<number> {
   const { sentMs, deadMs } = installed.retention
@@ -364,12 +363,13 @@ export async function pruneWebhookDeliveries(installed: InstalledWebhooks, now =
   if (last !== undefined && now >= last && now - last < webhookPruneIntervalMs) return 0
   prunedAt.set(installed.store, now)
   try {
-    return await installed.store.prune({
+    const count = await installed.store.prune({
       sentBefore: sentMs === null ? null : now - sentMs,
       deadBefore: deadMs === null ? null : now - deadMs,
       limit: webhookPruneBatch,
-      memberEndpoints: installed.endpoints !== undefined,
     })
+    if (count === webhookPruneBatch && prunedAt.get(installed.store) === now) prunedAt.delete(installed.store)
+    return count
   }
   catch (error) {
     console.error("[vitehub] Webhooks did not delete old deliveries.", error)

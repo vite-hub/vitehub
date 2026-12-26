@@ -238,7 +238,7 @@ export interface WebhookDeliveryStore {
    * the delivery from history. Sent and cancelled deliveries expire at `sentBefore`, dead ones at `deadBefore`, and
    * `null` keeps that kind. Returns how many deliveries it pruned.
    */
-  prune: (options: { sentBefore: number | null, deadBefore: number | null, limit: number, memberEndpoints?: boolean }) => Promise<number>
+  prune: (options: { sentBefore: number | null, deadBefore: number | null, limit: number }) => Promise<number>
   /** The newest delivery of each member endpoint, by its `webhook` value `@<endpoint id>`. */
   memberResults: (webhooks: readonly string[]) => Promise<Map<string, MemberLastDelivery>>
 }
@@ -408,7 +408,7 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
     }),
     due: (id, now) => updatePending(id, "flush a delivery", { dueAt: now, updatedAt: now }),
     cancel: (id, now) => updatePending(id, "cancel a delivery", { state: "cancelled", updatedAt: now }),
-    prune: ({ sentBefore, deadBefore, limit, memberEndpoints = true }) => guarded("prune old deliveries", async () => {
+    prune: ({ sentBefore, deadBefore, limit }) => guarded("prune old deliveries", async () => {
       const claimedBefore = (state: "sent" | "dead", before: number | null) => before === null ? undefined : and(eq(t.state, state), lt(t.dueAt, before), lt(t.updatedAt, before))
       const sent = claimedBefore("sent", sentBefore)
       const dead = claimedBefore("dead", deadBefore)
@@ -416,11 +416,9 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
       const connection = db()
       const keepResult = sql`${t.key} IS NOT NULL AND ${t.webhook} LIKE '@%'`
       const live = ne(t.body, expiredBody)
-      const retained = !memberEndpoints || sentBefore === null
-        ? []
-        : await connection.update(t).set({ body: expiredBody }).where(inArray(t.id,
-            connection.select({ id: t.id }).from(t).where(and(sent, live, keepResult)).limit(limit),
-          )).returning({ id: t.id })
+      const retained = sentBefore === null ? [] : await connection.update(t).set({ body: expiredBody }).where(inArray(t.id,
+        connection.select({ id: t.id }).from(t).where(and(sent, live, keepResult)).limit(limit),
+      )).returning({ id: t.id })
       if (retained.length === limit) return limit
       const finished = or(
         sent && and(sent, not(keepResult)),

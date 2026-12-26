@@ -103,7 +103,7 @@ it("finds old sent, cancelled and dead deliveries by updated time, so a wake doe
   expect(plans).toEqual([byUpdatedTime, byUpdatedTime, byUpdatedTime, byUpdatedTime])
 })
 
-it("throttles pruning to once per minute per store and runs again when due", async () => {
+it("drains full batches on the next wake and throttles partial batches for one minute", async () => {
   const store = install()
   const prune = vi.spyOn(store, "prune")
   for (let index = 0; index < 150; index++) await insert(`whd_old_${String(index).padStart(3, "0")}`, "sent", 8)
@@ -117,17 +117,21 @@ it("throttles pruning to once per minute per store and runs again when due", asy
   vi.spyOn(Date, "now").mockReturnValue(now + 59_999)
   const third = await store.record({ id: "whd_c", webhook: "orders", key: null, event: "order.paid", body: "{}", dueAt: now, now: now + 59_999 })
   await deliverWebhookWake(third)
-  expect(prune).toHaveBeenCalledTimes(1)
-  expect(await ids()).toHaveLength(53)
-
-  vi.spyOn(Date, "now").mockReturnValue(now + 60_000)
-  const fourth = await store.record({ id: "whd_d", webhook: "orders", key: null, event: "order.paid", body: "{}", dueAt: now, now: now + 60_000 })
-  await deliverWebhookWake(fourth)
   expect(prune).toHaveBeenCalledTimes(2)
+  expect(await ids()).toHaveLength(3)
+
+  vi.spyOn(Date, "now").mockReturnValue(now + 119_998)
+  await deliverWebhookWake(third)
+  expect(prune).toHaveBeenCalledTimes(2)
+
+  vi.spyOn(Date, "now").mockReturnValue(now + 119_999)
+  const fourth = await store.record({ id: "whd_d", webhook: "orders", key: null, event: "order.paid", body: "{}", dueAt: now, now: now + 119_999 })
+  await deliverWebhookWake(fourth)
+  expect(prune).toHaveBeenCalledTimes(3)
   expect(await ids()).toEqual(["whd_a", "whd_b", "whd_c", "whd_d"])
 })
 
-it("skips the member payload redaction query when member endpoints are off and claims pending before expired", async () => {
+it("claims pending before expired and skips pruning on the second wake", async () => {
   const db = drizzle({ client })
   const store = createDrizzleWebhookStore(db)
   const wake = vi.fn().mockResolvedValue([undefined, undefined])
@@ -143,10 +147,7 @@ it("skips the member payload redaction query when member endpoints are off and c
   const claimExpired = vi.spyOn(store, "claimExpired")
   const execute = vi.spyOn(client, "execute")
   await deliverWebhookWake(first)
-  const statements: InStatement[] = execute.mock.calls.map(([statement]) => statement)
-  const firstSql = statements.map(statement => typeof statement === "string" ? statement : statement.sql)
-  expect(firstSql).toHaveLength(3)
-  expect(firstSql.some(sql => sql.includes("LIKE '@%'") && sql.startsWith("update"))).toBe(false)
+  expect(execute.mock.calls).toHaveLength(4)
   expect(claimExpired).not.toHaveBeenCalled()
 
   execute.mockClear()
@@ -203,4 +204,18 @@ it("keeps a member send's key without retaining the payload or exposing it in hi
   expect(await store.list()).toEqual([])
   expect((await getWebhookDelivery(sent!.id))[0]?.code).toBe("WEBHOOKS_DELIVERY_NOT_FOUND")
   expect((await client.execute("SELECT length(body) AS size FROM vitehub_webhook_deliveries")).rows.map(row => row.size)).toEqual([0])
+})
+
+it("redacts old keyed payloads after member endpoints are disabled", async () => {
+  install()
+  await createMemberEndpoint({ owner: "user_mei", name: "Claude Code", agent: "claude-code", kind: "inbox" })
+  const [, sent] = await sendToMemberEndpoint("user_mei", { threads: ["thr_1"] }, { event: "comments.send", key: "inbox" })
+  vi.spyOn(Date, "now").mockReturnValue(now + 8 * day)
+  const store = createDrizzleWebhookStore(drizzle({ client }))
+  installWebhooks({ store, webhooks: { orders: defineWebhook({ url: "WEBHOOK_ORDERS_URL", secret: "WEBHOOK_ORDERS_SECRET" }) } })
+  await wakeOne(store)
+
+  expect((await getWebhookDelivery(sent!.id))[0]?.code).toBe("WEBHOOKS_DELIVERY_NOT_FOUND")
+  const result = await client.execute({ sql: "SELECT body, key, state FROM vitehub_webhook_deliveries WHERE id = ?", args: [sent!.id] })
+  expect(result.rows[0]).toMatchObject({ body: "", key: "inbox", state: "sent" })
 })
