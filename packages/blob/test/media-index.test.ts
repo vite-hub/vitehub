@@ -83,10 +83,10 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     expect(JSON.parse(await (await driver.get(marker))!.text())).toEqual({ initialized: true })
   })
 
-  it("finds unindexed owners beyond the first batch and resets progress after deletion", async () => {
+  it("finds later owners and resumes from the last batch on the next miss", async () => {
     const { driver, storage } = createTestStore()
     const marker = `${mediaHashesPrefix}initialized.json`
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 36; i++) {
       const record = ok(await storage.media.put(`item-${String(i).padStart(2, "0")}.txt`, `value-${i}`))
       await driver.delete([`${mediaHashesPrefix}${record.hash}.json`])
     }
@@ -95,6 +95,20 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     expect(ok(await upgraded.media.put("probe.txt", "value-17", { dedupe: true })).pathname).toBe("item-17.txt")
     expect(await driver.head("probe.txt")).toBeNull()
     expect(await driver.head(marker)).not.toBeNull()
+    const scans = spyRecordScans(driver)
+    ok(await upgraded.media.put("x.txt", "unknown", { dedupe: true }))
+    expect(scans.recordGets().length).toBeLessThanOrEqual(5)
+    scans.reset()
+    ok(await upgraded.media.put("y.txt", "another", { dedupe: true }))
+    expect(scans.recordLists()).toHaveLength(0)
+  })
+
+  it("resets incomplete progress when deletion shifts page offsets", async () => {
+    const { driver, storage } = createTestStore()
+    ok(await storage.media.put("item-00.txt", "value"))
+    const marker = `${mediaHashesPrefix}initialized.json`
+    await driver.put(marker, JSON.stringify({ cursor: "offset" }), {})
+    const upgraded = createBlobStorage(driver, "default", { images: false })
     ok(await upgraded.media.remove("item-00.txt"))
     expect(await driver.head(marker)).toBeNull()
   })

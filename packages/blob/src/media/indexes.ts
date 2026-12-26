@@ -1,6 +1,6 @@
 /*
  * Track media owners by hash and crop path. Advance legacy hash backfill by one
- * page on an index miss. A legacy pointer stays incomplete until a full repair.
+ * page on a write miss. Dedupe resumes until it finds an owner or reaches the end.
  */
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
@@ -111,13 +111,13 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
     return uniquePathnames(matches)
   }
 
-  async function repairHashIndex(hash: string, excluding?: string): Promise<void> {
+  async function repairHashIndex(hash: string, excluding: string): Promise<void> {
     const remaining = await scanMatchingRecords(record => record.hash === hash, excluding)
     if (remaining.length) {
       await writeJson(hashPath(hash), { pathname: remaining[0]!, pathnames: remaining })
       return
     }
-    if (excluding) await deleteObjects([hashPath(hash)])
+    await deleteObjects([hashPath(hash)])
   }
 
   let initialized = false
@@ -202,11 +202,12 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
   }
 
   async function findUnindexedOwner(hash: string): Promise<MediaRecord | undefined> {
-    if (initialized) return undefined
-    const progress = await readJson(hashPath("initialized"), { fresh: true })
-    if (isRecord(progress) && progress.initialized === true) return undefined
-    await repairHashIndex(hash)
-    return findByHash(hash, false)
+    while (!initialized) {
+      await advanceBackfill()
+      const owner = await findByHash(hash, false)
+      if (owner) return owner
+    }
+    return undefined
   }
 
   async function addHashReference(hash: string, pathname: string, advance = true): Promise<void> {
