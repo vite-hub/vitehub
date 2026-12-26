@@ -525,6 +525,11 @@ export class PullRequestInbox {
     await this.init()
     return await this.metaIn({ execute: (statement, args) => this.storage.execute(statement, args) }, key)
   }
+  async metaByKeys(keys: readonly string[]): Promise<Map<string, unknown>> {
+    if (!keys.length) return new Map()
+    const rows = await this.read(`SELECT key, value FROM ${this.tables.meta} WHERE scope=? AND key IN (SELECT value FROM json_each(?))`, [this.scope, JSON.stringify(keys)])
+    return new Map(rows.map(row => [stringValue(row.key), JSON.parse(stringValue(row.value))]))
+  }
   /** A numeric metadata value, such as a timestamp; anything else reads as undefined. */
   async metaNumber(key: string): Promise<number | undefined> {
     const value = await this.meta(key)
