@@ -388,7 +388,7 @@ function normalizedTraceActivity(activity: TraceActivityContext | undefined): Tr
 }
 
 function reflectedMapEntries(value: unknown): Array<[unknown, unknown]> | undefined {
-  if (!value || typeof value !== "object") return
+  if (!value || typeof value !== "object" || Array.isArray(value)) return
   try {
     return Array.from(Map.prototype.entries.call(value))
   }
@@ -398,7 +398,7 @@ function reflectedMapEntries(value: unknown): Array<[unknown, unknown]> | undefi
 }
 
 function reflectedSetValues(value: unknown): unknown[] | undefined {
-  if (!value || typeof value !== "object") return
+  if (!value || typeof value !== "object" || Array.isArray(value)) return
   try {
     return Array.from(Set.prototype.values.call(value))
   }
@@ -427,6 +427,7 @@ function isWebAssemblyModule(value: unknown): boolean {
   const Module = webAssembly()?.Module
   if (!value || typeof value !== "object" || !Module) return false
   if (value instanceof Module) return true
+  if (Array.isArray(value)) return false
   try {
     Module.exports(value)
     return true
@@ -452,7 +453,7 @@ function captureSharedBufferByteLength(): (() => unknown) | undefined {
 const sharedBufferByteLength = /* @__PURE__ */ captureSharedBufferByteLength()
 
 function isSharedArrayBuffer(value: unknown): boolean {
-  if (!sharedBufferByteLength || !value || typeof value !== "object") return false
+  if (!sharedBufferByteLength || !value || typeof value !== "object" || Array.isArray(value)) return false
   try {
     sharedBufferByteLength.call(value)
     return true
@@ -485,7 +486,7 @@ function containsSharedArrayBuffer(value: unknown, seen = new Set<object>()): bo
 }
 
 function reflectedRegExpState(value: unknown): { flags: string, lastIndex: number, source: string } | undefined {
-  if (!value || typeof value !== "object") return
+  if (!value || typeof value !== "object" || Array.isArray(value)) return
   try {
     const source = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")?.get?.call(value)
     const flags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags")?.get?.call(value)
