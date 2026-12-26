@@ -604,7 +604,7 @@ describe("Console MCP client", () => {
       methods.push(method)
       expect(request.headers.get("authorization")).toBe("Bearer pasted-token")
       expect(request.headers.get("mcp-method")).toBe(method)
-      if (method === "prompts/list") return Response.json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }, { status: 404 })
+      if (method === "prompts/list") return Response.json({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } }, { headers: { "content-type": "Application/JSON; charset=utf-8" }, status: 404 })
       if (method === "resources/list") return Response.json({ error: "not_found" }, { status: 404 })
       if (method === "tools/call") expect(request.headers.get("mcp-name")).toBe("echo")
       const result = method === "server/discover"
@@ -616,10 +616,10 @@ describe("Console MCP client", () => {
     expect(connection.server).toMatchObject({ name: "fixture", protocolVersion: "2026-07-28" })
     valueOf(await call(scope, "mcp-client.call", { arguments: { text: "hello" }, id: connection.id, tool: "echo" }))
     expect(methods).toEqual(["server/discover", "server/discover", "tools/call"])
-    const prompts = await call(scope, "mcp-client.items", { id: connection.id, kind: "prompts" })
-    expect(valueOf(prompts)).toMatchObject({ connection: { status: "connected" }, items: [] })
     const resources = await call(scope, "mcp-client.items", { id: connection.id, kind: "resources" })
     expect(resources.error).toMatchObject({ code: "CONSOLE_MCP_UNREACHABLE" })
+    const prompts = await call(scope, "mcp-client.items", { id: connection.id, kind: "prompts" })
+    expect(valueOf(prompts)).toMatchObject({ connection: { status: "connected" }, items: [] })
   })
 
   it("opens a new MCP session for each operation, so request ids never repeat in a session", async () => {

@@ -759,8 +759,8 @@ const listMethods: Readonly<Record<ConsoleMcpListKind, { field: string, method: 
 export async function listConsoleMcpItems(scope: ConsoleMcpScope, input: { id: string, kind: ConsoleMcpListKind }): Promise<ConsoleMcpPage & { connection: ConsoleMcpConnection }> {
   return withConnection(scope, input.id, async (connection) => {
     const { field, method } = listMethods[input.kind]
-    try {
-      const { cursor, items } = await withClient(scope, connection, async (client) => {
+    const { cursor, items } = await withClient(scope, connection, async (client) => {
+      try {
         const items: Record<string, unknown>[] = []
         let cursor: string | undefined
         for (let page = 0; page < maximumPages; page++) {
@@ -771,14 +771,14 @@ export async function listConsoleMcpItems(scope: ConsoleMcpScope, input: { id: s
           if (!cursor) break
         }
         return { cursor, items }
-      })
-      if (cursor) throw consoleErrorDiagnostics.CONSOLE_MCP_LIST_TOO_LONG({ kind: input.kind })
-      return { connection: describe(connection), items }
-    }
-    catch (error) {
-      if (error instanceof McpError && error.code === -32601) return { connection: describe(connection), items: [] }
-      throw error
-    }
+      }
+      catch (error) {
+        if (error instanceof McpError && error.code === -32601) return { cursor: undefined, items: [] }
+        throw error
+      }
+    })
+    if (cursor) throw consoleErrorDiagnostics.CONSOLE_MCP_LIST_TOO_LONG({ kind: input.kind })
+    return { connection: describe(connection), items }
   })
 }
 
