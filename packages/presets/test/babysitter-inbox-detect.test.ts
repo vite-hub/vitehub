@@ -1,4 +1,4 @@
-import { NotFoundError } from "@vite-hub/forge"
+import { ForgeApiError, NotFoundError, RateLimitedError } from "@vite-hub/forge"
 import { describe, expect, it, vi } from "vitest"
 import { looksMergeReady } from "../src/babysitter/inbox/store.ts"
 import { detectChangedPullRequests, openPullRequestFingerprint, probeChangedSnapshots } from "../src/babysitter/inbox/snapshot-sync.ts"
@@ -283,18 +283,81 @@ describe("batched change detection", () => {
     expect([...(await inbox.openStatuses()).keys()].sort()).toEqual(["acme/app-1", "acme/app-2"])
   })
 
-  it("reports every repository of a batch whose request failed, and asks the next batch", async () => {
-    const repositories = [...names("acme", 12)]
+  const queried = (variables: Record<string, string | null>) => Object.entries(variables).filter(([key]) => key.startsWith("n")).map(([, name]) => name)
+  const found = (repository: string) => ({ nodes: [sampleGraphqlPullRequest(repository, 1)] })
+
+  it("reads each repository of a batch alone when the batch request drops, and loses none", async () => {
+    const repositories = names("acme", 12)
     const inbox = openInbox({ repositories, clock: () => 1_000_000 })
-    let calls = 0
+    const sizes: number[] = []
     const graphql = () => async (_query: string, variables: Record<string, string | number | null>) => {
-      if (calls++ === 0) throw new Error("socket hang up")
-      return openPullRequestsReply(variables as Record<string, string | null>, repository => ({ nodes: [sampleGraphqlPullRequest(repository, 1)] }))
+      sizes.push(queried(variables as Record<string, string | null>).length)
+      if (sizes.length === 1) throw new Error("socket hang up")
+      return openPullRequestsReply(variables as Record<string, string | null>, found)
     }
     const onError = vi.fn()
     await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000, true, onError)
-    expect(onError.mock.calls.map(([repository]) => repository).sort()).toEqual(repositories.slice(0, 10).sort())
-    expect([...(await inbox.openStatuses()).keys()].sort()).toEqual(repositories.slice(10).sort())
+    expect(onError).not.toHaveBeenCalled()
+    expect(sizes.filter(size => size === 10)).toHaveLength(1)
+    expect(sizes.filter(size => size === 1)).toHaveLength(10)
+    expect((await inbox.openStatuses()).size).toBe(12)
+  })
+
+  it("asks a batch again alone when GitHub answers with a query error that names no repository", async () => {
+    const repositories = names("acme", 3)
+    const inbox = openInbox({ repositories, clock: () => 1_000_000 })
+    const sizes: number[] = []
+    const graphql = () => async (_query: string, variables: Record<string, string | number | null>) => {
+      const count = queried(variables as Record<string, string | null>).length
+      sizes.push(count)
+      return count > 1 ? { errors: [{ message: "Query has exceeded the node limit" }] } : openPullRequestsReply(variables as Record<string, string | null>, found)
+    }
+    const onError = vi.fn()
+    await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000, true, onError)
+    expect(onError).not.toHaveBeenCalled()
+    expect(sizes).toEqual([3, 1, 1, 1])
+  })
+
+  it("does not split a batch for a rate limit or a failed login", async () => {
+    for (const failure of [new RateLimitedError("API rate limit exceeded", 403, ""), new ForgeApiError("Bad credentials", 401, "")]) {
+      const repositories = names("acme", 12)
+      const inbox = openInbox({ repositories, clock: () => 1_000_000 })
+      const graphql = vi.fn(() => async () => { throw failure })
+      const onError = vi.fn()
+      await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000, true, onError)
+      expect(graphql).toHaveBeenCalledTimes(2)
+      expect(onError).toHaveBeenCalledTimes(12)
+    }
+  })
+
+  it("stops asking in a cycle after three repositories fail alone, as in an outage", async () => {
+    const repositories = names("acme", 40)
+    const inbox = openInbox({ repositories, clock: () => 1_000_000 })
+    const graphql = vi.fn(() => async () => { throw new Error("fetch failed") })
+    const onError = vi.fn()
+    await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000, true, onError)
+    expect(onError).toHaveBeenCalledTimes(40)
+    expect(graphql.mock.calls.length).toBeLessThan(repositories.length)
+  })
+
+  it("reads a repository that failed alone by itself in the next cycle, and the others in a batch", async () => {
+    const repositories = names("acme", 5)
+    const inbox = openInbox({ repositories, clock: () => 1_000_000 })
+    const sizes: number[][] = [[], []]
+    let cycle = 0
+    const graphql = () => async (_query: string, variables: Record<string, string | number | null>) => {
+      const asked = queried(variables as Record<string, string | null>)
+      sizes[cycle]!.push(asked.length)
+      if (asked.includes("app-2")) throw new Error("fetch failed")
+      return openPullRequestsReply(variables as Record<string, string | null>, found)
+    }
+    const onError = vi.fn()
+    await detectChangedPullRequests(inbox, graphql, repositories, 1_000_000, true, onError)
+    cycle = 1
+    await detectChangedPullRequests(inbox, graphql, repositories, 2_000_000, true, onError)
+    expect(onError.mock.calls.map(([repository]) => repository)).toEqual(["acme/app-2", "acme/app-2"])
+    expect(sizes[0]!.sort()).toEqual([1, 1, 1, 1, 1, 5])
+    expect(sizes[1]!.sort()).toEqual([1, 4])
   })
 
   it("asks again, with only the repositories that have another page", async () => {

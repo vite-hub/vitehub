@@ -6,6 +6,7 @@ import { forgeErrorStatus, NotFoundError, repoRef, type GitHubProvider } from '@
 import { isBabysitterCheckRun } from '../check-run.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
 import { isRuntimeRecord } from '../../internal/runtime-type.ts'
+import { isTransientNetworkError } from '../transient.ts'
 
 /** Reads every page of a GitHub REST list endpoint, or `[resource]` when `projection` is `"."`. */
 export type ReadGitHubSnapshot = (path: string, projection?: string, signal?: AbortSignal) => Promise<unknown[]>
@@ -246,6 +247,7 @@ export function openPullRequestChecksSettled(pr: OpenPullRequest): boolean {
   const state = pr.commits.nodes[0]?.commit.statusCheckRollup?.state
   return typeof state === 'string' && !runningRollup.has(state)
 }
+const soloRepositories = new WeakMap<PullRequestInbox, Set<string>>()
 const changeDetectionInFlight = new WeakMap<PullRequestInbox, { signal?: AbortSignal }>()
 const detectConcurrency = 4
 const detectBatchSize = 10
@@ -279,10 +281,19 @@ interface OpenRead { repository: string; owner: string; name: string; open: Map<
 
 const installationNotFound = (error: unknown) => isRuntimeRecord(error) && forgeErrorStatus(error.cause) === 404
 
-async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: string) => ReadGraphql, issues: boolean, signal?: AbortSignal): Promise<void> {
+interface DetectCycle { solo: Set<string>; failedAlone: number; stopped?: { error: unknown } }
+const rateLimitMessage = /rate limit/i
+const failedAloneLimit = 3
+
+async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: string) => ReadGraphql, issues: boolean, cycle: DetectCycle, signal?: AbortSignal): Promise<void> {
   let pending = reads
+  const readEach = () => runBounded(pending, detectConcurrency, read => readOpenPullRequests([read], graphql, issues, cycle, signal), signal)
   while (pending.length) {
     signal?.throwIfAborted()
+    if (cycle.stopped) {
+      for (const read of pending) read.failure = cycle.stopped
+      return
+    }
     const variables: Record<string, string | null> = {}
     pending.forEach((read, index) => Object.assign(variables, { [`o${index}`]: read.owner, [`n${index}`]: read.name, [`a${index}`]: read.after }))
     let raw: unknown
@@ -295,7 +306,12 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
         pending = pending.slice(1)
         continue
       }
+      if (pending.length > 1 && isTransientNetworkError(error)) { await readEach(); return }
       for (const read of pending) read.failure = { error }
+      if (pending.length === 1 && isTransientNetworkError(error)) {
+        cycle.solo.add(pending[0]!.repository)
+        if (++cycle.failedAlone >= failedAloneLimit) cycle.stopped = { error }
+      }
       return
     }
     signal?.throwIfAborted()
@@ -305,6 +321,8 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
       return
     }
     const errors = response.output.errors ?? []
+    const unscoped = errors.filter(error => typeof error.path?.[0] !== 'string' || !/^r\d+$/.test(error.path[0]))
+    if (pending.length > 1 && unscoped.length && !unscoped.some(error => rateLimitMessage.test(error.message))) { await readEach(); return }
     const data = isRuntimeRecord(response.output.data) ? response.output.data : {}
     const next: OpenRead[] = []
     pending.forEach((read, index) => {
@@ -320,6 +338,7 @@ async function readOpenPullRequests(reads: OpenRead[], graphql: (repository: str
         read.failure = { error }
       }
     })
+    if (reads.length === 1 && !reads[0]!.failure) { cycle.failedAlone = 0; cycle.solo.delete(reads[0]!.repository) }
     pending = next
   }
 }
@@ -347,9 +366,16 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
     if (!owner || !name) continue
     byOwner.set(owner, [...byOwner.get(owner) ?? [], { repository, owner, name, open: new Map(), cursors: new Set(), after: null }])
   }
-  const batches = [...byOwner.values()].flatMap(reads => Array.from({ length: Math.ceil(reads.length / detectBatchSize) }, (_, index) => reads.slice(index * detectBatchSize, (index + 1) * detectBatchSize)))
+  const solo = soloRepositories.get(inbox) ?? new Set<string>()
+  soloRepositories.set(inbox, solo)
+  const cycle: DetectCycle = { solo, failedAlone: 0 }
+  const batches = [...byOwner.values()].flatMap(reads => {
+    const shared = reads.filter(read => !solo.has(read.repository))
+    return [...reads.filter(read => solo.has(read.repository)).map(read => [read]),
+      ...Array.from({ length: Math.ceil(shared.length / detectBatchSize) }, (_, index) => shared.slice(index * detectBatchSize, (index + 1) * detectBatchSize))]
+  })
   await runBounded(batches, detectConcurrency, async batch => {
-    await readOpenPullRequests(batch, graphql, Boolean(inbox.issuePriorityOwner), signal)
+    await readOpenPullRequests(batch, graphql, Boolean(inbox.issuePriorityOwner), cycle, signal)
     for (const { repository, open, failure } of batch) {
     try {
     if (failure) throw failure.error
