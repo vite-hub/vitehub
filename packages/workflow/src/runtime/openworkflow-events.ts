@@ -44,7 +44,7 @@ function createSqliteInbox(db: SqliteConnection, namespaceId: string): OpenWorkf
   let ready = false
   const prepare = () => {
     if (ready) return
-    db.exec(`CREATE TABLE IF NOT EXISTS "${table}" ("id" INTEGER PRIMARY KEY, "namespace_id" TEXT NOT NULL, "workflow_run_id" TEXT NOT NULL, "type" TEXT NOT NULL, "data" TEXT NOT NULL, "created_at" TEXT NOT NULL)`)
+    db.exec(`CREATE TABLE IF NOT EXISTS "${table}" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "namespace_id" TEXT NOT NULL, "workflow_run_id" TEXT NOT NULL, "type" TEXT NOT NULL, "data" TEXT NOT NULL, "created_at" TEXT NOT NULL)`)
     db.exec(`CREATE INDEX IF NOT EXISTS "${table}_run_type" ON "${table}" ("namespace_id", "workflow_run_id", "type", "id")`)
     ready = true
   }

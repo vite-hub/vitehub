@@ -141,7 +141,7 @@ it("does not pause or resume", async () => {
   expect(resumeError).toMatchObject({ code: "WORKFLOW_OPERATION_UNSUPPORTED" })
 })
 
-it("indexes workflow events by (namespace_id, workflow_run_id, type, id) without AUTOINCREMENT", async () => {
+it("indexes workflow events by (namespace_id, workflow_run_id, type, id)", async () => {
   const db = new DatabaseSync(":memory:")
   const inbox = createOpenWorkflowEventInbox({ db }, { backend: "sqlite", namespaceId: "default" })
   await inbox.put("run-1", "other", '{"n":1}')
@@ -149,6 +149,15 @@ it("indexes workflow events by (namespace_id, workflow_run_id, type, id) without
 
   const plan = db.prepare(`EXPLAIN QUERY PLAN DELETE FROM "vitehub_workflow_events" WHERE "id" = (SELECT "id" FROM "vitehub_workflow_events" WHERE "namespace_id" = ? AND "workflow_run_id" = ? AND "type" = ? ORDER BY "id" LIMIT 1) RETURNING "data"`).all("default", "run-1", "approved").map(row => String(row.detail))
   expect(plan.some(detail => detail.includes("vitehub_workflow_events_run_type"))).toBe(true)
-  expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'sqlite_sequence'").get()).toBeUndefined()
   expect(await inbox.take("run-1", "approved")).toBe('{"n":2}')
+})
+
+it("keeps a later event when a sender discards an event already taken", async () => {
+  const db = new DatabaseSync(":memory:")
+  const inbox = createOpenWorkflowEventInbox({ db }, { backend: "sqlite", namespaceId: "default" })
+  const id = await inbox.put("run-1", "approved", '{"n":1}')
+  expect(await inbox.take("run-1", "approved")).toBe('{"n":1}')
+  await inbox.put("run-1", "other", '{"n":2}')
+  await inbox.discard("run-1", id)
+  expect(await inbox.take("run-1", "other")).toBe('{"n":2}')
 })
