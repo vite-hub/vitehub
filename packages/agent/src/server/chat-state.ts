@@ -340,8 +340,22 @@ function withChatStateScope(state: StateAdapter, channelPrefix: string, agentPre
     Object.assign(scoped, {
       mutateWithLock: (held: Lock, mutations: readonly AgentStateCacheMutation[]) => leaseState.mutateWithLock!.call(state, lock(held), mutations.map(mutation => ({ ...mutation, key: key(mutation.key) }))),
       ...(typeof leaseState.acquireLockWith === "function" ? {
-        acquireLockWith: async (threadId: string, ttlMs: number, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]) => {
-          const result = await leaseState.acquireLockWith!.call(state, key(threadId), ttlMs, mutations.map(mutation => ({ ...mutation, key: key(mutation.key) })), keys.map(key))
+        acquireLockWith: async (
+          threadId: string,
+          ttlMs: number,
+          mutations: readonly AgentStateCacheMutation[],
+          keys: readonly string[],
+          onContentionMutations?: readonly AgentStateCacheMutation[],
+        ) => {
+          const scopedContention = onContentionMutations?.map(mutation => ({ ...mutation, key: key(mutation.key) }))
+          const result = await leaseState.acquireLockWith!.call(
+            state,
+            key(threadId),
+            ttlMs,
+            mutations.map(mutation => ({ ...mutation, key: key(mutation.key) })),
+            keys.map(key),
+            scopedContention,
+          )
           return { ...result, lock: result.lock ? { ...result.lock, threadId } : null }
         },
       } : {}),

@@ -3,6 +3,7 @@ import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { channelErrors } from "../error-diagnostics.ts"
+import { encodeGmailBatchRequest, gmailBatchFullChunkSize, gmailBatchLightChunkSize, gmailBatchUrl, parseGmailBatchResponse, type GmailBatchExecutor, type GmailBatchPartResponse } from "./gmail-batch.ts"
 import { bodyTextFromPart } from "./gmail-body.ts"
 import { inspectPayload, parseApiMessage, parseApiThread, parseHistoryList, readMessageHeaders } from "./gmail-parse.ts"
 import type { ChannelSyncPlan, ChannelSyncProvider } from "../sync/definition.ts"
@@ -305,6 +306,24 @@ function requestUrl(request: GmailRequest): string {
   return url.toString()
 }
 
+const batchFallbackHttpStatuses = new Set([403, 404, 405, 501])
+const batchFallbackConnectionCodes = new Set(["CONNECTIONS_APPROVAL_REQUIRED", "CONNECTIONS_DENIED", "CONNECTIONS_ORIGIN_NOT_ALLOWED"])
+const clientBatchExecutors = new WeakMap<GmailClient, GmailBatchExecutor>()
+
+async function parseBatchHttpResponse(response: Response, expectedCount: number): Promise<{ fallback: true } | { fallback: false, parts: GmailBatchPartResponse[] }> {
+  if (!response.ok) {
+    if (batchFallbackHttpStatuses.has(response.status)) return { fallback: true }
+    const body = await responseJson(response)
+    throw gmailRequestError("Gmail POST batch", response.status, googleErrorMessage(body))
+  }
+  const text = await response.text()
+  const parts = parseGmailBatchResponse(text, response.headers.get("content-type"), expectedCount)
+  if (!parts) {
+    throw channelErrors.CHANNEL_GMAIL_RESPONSE_INVALID({ issues: "Invalid multipart batch response", request: "POST batch" })
+  }
+  return { fallback: false, parts }
+}
+
 /**
  * Gmail client that authenticates with a Google OAuth refresh token and calls Gmail REST over `fetch`.
  * It runs on Node.js, Cloudflare Workers, and Vercel.
@@ -332,6 +351,21 @@ export function createGmailOAuthClient(credentials: GmailOAuthCredentials, fetch
     }
     return body
   }
+  clientBatchExecutors.set(client, async (requests) => {
+    const encoded = encodeGmailBatchRequest(requests, requestUrl)
+    const send = async (refresh: boolean) => await fetchImpl(gmailBatchUrl, {
+      body: encoded.body,
+      headers: {
+        authorization: `Bearer ${await accessToken(credentials, fetchImpl, cacheKey, refresh)}`,
+        "content-type": encoded.contentType,
+      },
+      method: "POST",
+      signal: withTimeout(),
+    })
+    let response = await send(false)
+    if (response.status === 401) response = await send(true)
+    return await parseBatchHttpResponse(response, requests.length)
+  })
   if (fetchImpl === globalThis.fetch) oauthClients.set(cacheKey, client)
   return client
 }
@@ -389,6 +423,26 @@ export function createGmailConnectionClient(connection: GmailConnectionFetch, na
     return body
   }
   if (options?.labelCacheKey) clientLabelCacheKeys.set(client, options.labelCacheKey)
+  clientBatchExecutors.set(client, async (requests) => {
+    const encoded = encodeGmailBatchRequest(requests, requestUrl)
+    let response: Response
+    try {
+      response = await connection.fetch(gmailBatchUrl, {
+        body: encoded.body,
+        headers: { "content-type": encoded.contentType },
+        method: "POST",
+        signal: withTimeout(),
+      })
+    }
+    catch (error) {
+      const parsed = v.safeParse(connectionErrorSchema, error)
+      if (!parsed.success) throw error
+      if (batchFallbackConnectionCodes.has(parsed.output.code)) return { fallback: true }
+      const status = connectionErrorStatus.get(parsed.output.code) ?? 503
+      throw Object.assign(channelErrors.CHANNEL_GMAIL_CONNECTION_FAILED({ cause: error, connection: name, detail: parsed.output.message, request: "Gmail POST batch" }), { status })
+    }
+    return await parseBatchHttpResponse(response, requests.length)
+  })
   return client
 }
 
@@ -533,7 +587,53 @@ export async function getGmailInboxMessage(client: GmailClient, id: string, body
 }
 
 export async function getGmailMessages(client: GmailClient, ids: readonly string[], bodyLimit: number): Promise<GmailMessage[]> {
-  return (await mapInBatches(ids, id => getGmailMessage(client, id, bodyLimit))).filter(message => message !== undefined)
+  if (!ids.length) return []
+  if (ids.length === 1) {
+    const message = await getGmailMessage(client, ids[0]!, bodyLimit)
+    return message ? [message] : []
+  }
+  const executor = clientBatchExecutors.get(client)
+  if (!executor) {
+    return (await mapInBatches(ids, id => getGmailMessage(client, id, bodyLimit))).filter(message => message !== undefined)
+  }
+  const messages: GmailMessage[] = []
+  for (let start = 0; start < ids.length; start += gmailBatchFullChunkSize) {
+    const chunkIds = ids.slice(start, start + gmailBatchFullChunkSize)
+    if (chunkIds.length === 1) {
+      const message = await getGmailMessage(client, chunkIds[0]!, bodyLimit)
+      if (message) messages.push(message)
+      continue
+    }
+    const requests: GmailRequest[] = chunkIds.map(id => ({
+      method: "GET",
+      path: `messages/${encodeURIComponent(id)}`,
+      query: { fields: gmailMessageFields, format: "full" },
+    }))
+    const batch = await executor(requests)
+    if (batch.fallback) {
+      const remaining = await mapInBatches(ids.slice(start), id => getGmailMessage(client, id, bodyLimit))
+      for (const message of remaining) {
+        if (message) messages.push(message)
+      }
+      break
+    }
+    const apiMessages: GmailApiMessage[] = []
+    for (let index = 0; index < batch.parts.length; index++) {
+      const part = batch.parts[index]!
+      const req = requests[index]!
+      if (!part.ok) {
+        if (part.status === 404) continue
+        throw gmailRequestError(`Gmail ${req.method} ${req.path.split("?")[0]}`, part.status, googleErrorMessage(part.body))
+      }
+      const parsed = parseApiMessage(part.body)
+      if (!parsed.ok) {
+        throw channelErrors.CHANNEL_GMAIL_RESPONSE_INVALID({ issues: parsed.issue, request: `${req.method} ${req.path}` })
+      }
+      apiMessages.push(parsed.value)
+    }
+    messages.push(...await mapInBatches(apiMessages, message => toGmailMessage(client, message, bodyLimit)))
+  }
+  return messages
 }
 
 export async function getGmailThread(client: GmailClient, threadId: string, bodyLimit: number): Promise<GmailMessage[]> {
@@ -744,6 +844,43 @@ function unmanagedVisibleLabels(labels: readonly GmailApiLabel[], declared: Reco
     && !names.some(name => name.startsWith(`${label.name}/`)))
 }
 
+async function fetchDetailedLabels(client: GmailClient, coloredEntries: readonly { id: string, name: string }[]): Promise<Array<readonly [string, GmailApiLabel]>> {
+  const fetchOne = async ({ id, name }: { id: string, name: string }) => [
+    name,
+    await gmailRequest(client, labelSchema, { method: "GET", path: `labels/${encodeURIComponent(id)}` }),
+  ] as const
+  if (coloredEntries.length < 2) return await mapInBatches(coloredEntries, fetchOne)
+  const executor = clientBatchExecutors.get(client)
+  if (!executor) return await mapInBatches(coloredEntries, fetchOne)
+  const fetched: Array<readonly [string, GmailApiLabel]> = []
+  for (let start = 0; start < coloredEntries.length; start += gmailBatchLightChunkSize) {
+    const chunk = coloredEntries.slice(start, start + gmailBatchLightChunkSize)
+    if (chunk.length === 1) {
+      fetched.push(await fetchOne(chunk[0]!))
+      continue
+    }
+    const requests: GmailRequest[] = chunk.map(({ id }) => ({ method: "GET", path: `labels/${encodeURIComponent(id)}` }))
+    const batch = await executor(requests)
+    if (batch.fallback) {
+      fetched.push(...await mapInBatches(coloredEntries.slice(start), fetchOne))
+      break
+    }
+    for (let index = 0; index < batch.parts.length; index++) {
+      const part = batch.parts[index]!
+      const req = requests[index]!
+      if (!part.ok) {
+        throw gmailRequestError(`Gmail ${req.method} ${req.path.split("?")[0]}`, part.status, googleErrorMessage(part.body))
+      }
+      const parsed = v.safeParse(labelSchema, part.body)
+      if (!parsed.success) {
+        throw channelErrors.CHANNEL_GMAIL_RESPONSE_INVALID({ issues: v.summarize(parsed.issues), request: `${req.method} ${req.path}` })
+      }
+      fetched.push([chunk[index]!.name, parsed.output] as const)
+    }
+  }
+  return fetched
+}
+
 async function planLabels(client: GmailClient, declared: Record<string, GmailLabelSettings>, hideUnmanaged: boolean) {
   const labels = await listLabels(client, true)
   const labelsByName = new Map(labels.map(label => [label.name, label]))
@@ -753,10 +890,7 @@ async function planLabels(client: GmailClient, declared: Record<string, GmailLab
     const label = labelsByName.get(name)
     if (label && settings.color) coloredEntries.push({ id: label.id, name })
   }
-  const fetchedColored = await mapInBatches(coloredEntries, async ({ id, name }) => [
-    name,
-    await gmailRequest(client, labelSchema, { method: "GET", path: `labels/${encodeURIComponent(id)}` }),
-  ] as const)
+  const fetchedColored = await fetchDetailedLabels(client, coloredEntries)
   const detailedByName = new Map(fetchedColored)
   const create: string[] = []
   const update: { id: string, name: string }[] = []
