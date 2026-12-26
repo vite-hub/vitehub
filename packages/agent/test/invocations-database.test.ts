@@ -70,7 +70,7 @@ describe("createDatabaseAgentInvocationStore", () => {
 
     await expect(store.create(input)).resolves.toMatchObject({ created: true, record: { id: input.id, cursor: "1" } })
     expect(useDatabase).toHaveBeenCalledWith("journal")
-    expect(queries).toHaveLength(16)
+    expect(queries).toHaveLength(17)
     expect(queries[0]).toBe(probe)
     expect(queries.slice(1, 9).every(query => /^CREATE (?:TABLE|INDEX)/i.test(query))).toBe(true)
   })

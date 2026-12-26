@@ -205,6 +205,10 @@ describe("batched invocation reads, persisted summary usage, and D1 indexes", { 
     expect(await store.listCapabilityIds("alpha")).toEqual(["legacy-cap", "search"])
     expect((await store.list({ agentName: "alpha", capabilityId: "legacy-cap" })).invocations.map(item => item.id)).toEqual(["legacy-row"])
 
+    await store.create({ ...baseInput("overflow"), agentName: "beta", capabilityIds: Array.from({ length: 256 }, (_, i) => `cap-${i}`) })
+    expect(await store.listCapabilityIds("beta")).toContain("search")
+    expect((await store.list({ agentName: "beta", capabilityId: "search" })).invocations.map(item => item.id)).toEqual(["overflow"])
+
     const legacy = await store.getSummary("legacy-row")
     expect(legacy?.usage).toBeUndefined()
     expect(legacy?.usageIncomplete).toBeUndefined()
