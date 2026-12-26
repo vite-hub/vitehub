@@ -238,7 +238,7 @@ describe("hubKV", () => {
       await configureResolved(config)
       expect(options.handlers).toEqual([{ handler: middleware, middleware: true, route: "/**" }, auth])
 
-      const buildOptions = { dev: false, handlers: [{ handler: middleware, middleware: true, route: "/**" }, auth] }
+      const buildOptions = { dev: false, preset: "cloudflare-module", handlers: [{ handler: middleware, middleware: true, route: "/**" }, auth] }
       const buildPlugin = hubKV({ binding: "KV", driver: "cloudflare" })
       const buildResolved = testHook(buildPlugin.configResolved, (_value: { command: "build", plugins: Array<{ name: string }>, root: string }): void | Promise<void> => undefined)
       if (setupOrder === "before") buildPlugin.nitro.setup({ options: buildOptions })

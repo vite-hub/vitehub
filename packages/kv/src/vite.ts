@@ -450,7 +450,11 @@ export function hubKV(options?: KVOptions, input: KVViteInput = {}): KVVitePlugi
           runtimeConfig = undefined
         }
         if (runtimeConfig) reconcileNitroCloudflareKV(nitroOptions, runtimeConfig.kv, ownedNitroNamespaces, readProvisionStateSync(projectRoot), nitro.options.dev ?? command === "serve")
-        else configureNitroStorage(nitroOptions, resolveKVViteConfig(options, resolutionInput()).kv)
+        else {
+          const { kv } = resolveKVViteConfig(options, resolutionInput())
+          configureNitroCloudflareRequestEnv(nitroOptions, kv, nitro.options.dev ?? command === "serve")
+          configureNitroStorage(nitroOptions, kv)
+        }
         nitro.hooks?.hook("prerender:config", (config: KVPrerenderConfig) => {
           const prerender = resolveKVViteConfig(options, { hosting: hosting(), prerender: true })
           if (hasStoreDriver(prerender.kv, "deno-kv")) return
