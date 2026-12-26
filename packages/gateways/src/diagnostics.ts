@@ -58,6 +58,10 @@ export const gatewayDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ problem }: { problem: "finite" | "range" }) => problem === "finite" ? "ask.if threshold must be a finite number" : "ask.if threshold must be between 0 and 1",
       fix: "Pass `ask.if(instructions, { threshold })` a number from 0 to 1, or omit `threshold` to use 0.5.",
     },
+    GATEWAYS_BINDING_MISSING: {
+      why: ({ binding, gateway }: { binding: string, gateway: string }) => `[vitehub] Gateway "${gateway}" found no Cloudflare binding "${binding}" with a fetch() method.`,
+      fix: ({ binding, gateway }: { binding: string, gateway: string }) => `Add { "binding": "${binding}", "provider": "${gateway}" } with its provider IDs to \`federated_credentials\` in the Wrangler config. The binding exists only in a deployed Worker, so pass \`apiKey\` in local development.`,
+    },
     GATEWAYS_JEV_INPUT_TOO_LARGE: {
       why: ({ question }: { question?: string }) => question === undefined
         ? "[vitehub] Jev shared state exceeds the safe per-question input budget."

@@ -30,6 +30,9 @@ export const aiGatewayResponsesRoute: unique symbol = Symbol.for("vitehub.aiGate
 
 export const aiGatewaySdkOnly: unique symbol = Symbol.for("vitehub.aiGateway.sdkOnly")
 
+/** The name of the Cloudflare `federated_credentials` binding that sends the model requests of a gateway. */
+export const aiGatewayBinding: unique symbol = Symbol.for("vitehub.aiGateway.binding")
+
 /**
  * Marks a gateway whose Chat Completions endpoint accepts a JSON schema in `response_format`. A symbol key, so key
  * checks and copies skip it. `languageModel()` then sends the output schema on `api: "chat"`, not plain `json_object`.
