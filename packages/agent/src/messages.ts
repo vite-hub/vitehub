@@ -1,4 +1,4 @@
-import { isRuntimeRecord } from "./internal/runtime-type.ts"
+import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
 import type { AgentUsageRecord } from "./types.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
 
@@ -49,8 +49,9 @@ const typedArrayByteLengthGetter = /* @__PURE__ */ (() => Object.getOwnPropertyD
 
 /** Brand checks that work for values created in another JavaScript realm. */
 export function isBlobValue(value: unknown): value is Blob {
-  if (!blobSizeGetter) return false
+  if (!blobSizeGetter || isUnbrandedValue(value) || ArrayBuffer.isView(value)) return false
   try {
+    if (Array.isArray(value)) return false
     Reflect.apply(blobSizeGetter, value, [])
     return true
   } catch {
@@ -59,8 +60,10 @@ export function isBlobValue(value: unknown): value is Blob {
 }
 
 export function isArrayBufferValue(value: unknown): value is ArrayBuffer {
-  if (!arrayBufferByteLengthGetter) return false
+  if (!arrayBufferByteLengthGetter || isUnbrandedValue(value) || ArrayBuffer.isView(value)) return false
   try {
+    if (Array.isArray(value)) return false
+    if (typeof globalThis.Blob === "function" && value instanceof globalThis.Blob) return false
     Reflect.apply(arrayBufferByteLengthGetter, value, [])
     return true
   } catch {
@@ -74,7 +77,7 @@ export function arrayBufferByteLength(value: ArrayBuffer): number {
 }
 
 export function isUint8ArrayValue(value: unknown): value is Uint8Array {
-  if (!typedArrayTagGetter || !typedArrayByteLengthGetter) return false
+  if (!typedArrayTagGetter || !typedArrayByteLengthGetter || !ArrayBuffer.isView(value)) return false
   try {
     return Reflect.apply(typedArrayTagGetter, value, []) === "Uint8Array"
       && Reflect.apply(typedArrayByteLengthGetter, value, []) >= 0
@@ -188,13 +191,11 @@ export type MessagePart =
 export const isAttachmentBlob: (value: unknown) => value is Blob = isBlobValue
 
 export function isAttachmentData(value: unknown): value is AttachmentData {
-  return typeof value === "string"
-    ? value.length > 0
-    : isArrayBufferValue(value)
-      ? value.byteLength > 0
-      : isAttachmentBlob(value)
-        ? true
-        : isUint8ArrayValue(value) && value.byteLength > 0
+  if (typeof value === "string") return value.length > 0
+  if (isUnbrandedValue(value)) return false
+  if (ArrayBuffer.isView(value)) return isUint8ArrayValue(value) && uint8ArrayByteLength(value) > 0
+  if (isArrayBufferValue(value)) return arrayBufferByteLength(value) > 0
+  return isAttachmentBlob(value)
 }
 
 export function isAttachmentPart(value: unknown): value is AttachmentPart {
@@ -403,7 +404,9 @@ function createId(prefix: string): string {
 }
 
 function isDateValue(value: unknown): value is Date {
+  if (isUnbrandedValue(value) || ArrayBuffer.isView(value)) return false
   try {
+    if (Array.isArray(value)) return false
     Date.prototype.getTime.call(value)
     return true
   }
@@ -532,16 +535,56 @@ function assertSerializable(value: unknown, field: string): void {
   if (!value || typeof value !== "object") {
     return
   }
-  if (isDateValue(value)) {
-    throw messageDiagnostics.AGENT_R0651({ message: `[vitehub:messages] ${field} must be serialized before storing.` })
-  }
   if (Array.isArray(value)) {
     value.forEach((item, index) => assertSerializable(item, `${field}[${index}]`))
     return
   }
+  if (isDateValue(value)) {
+    throw messageDiagnostics.AGENT_R0651({ message: `[vitehub:messages] ${field} must be serialized before storing.` })
+  }
   for (const [key, item] of Object.entries(value)) {
     assertSerializable(item, `${field}.${key}`)
   }
+}
+
+interface ValidatedMessageFingerprint {
+  createdAt: string | undefined
+  id: string
+  lastPart: MessagePart | undefined
+  metadata: MessageMetadata | undefined
+  partCount: number
+  role: MessageRole
+}
+
+const validatedMessages = new WeakMap<Message, ValidatedMessageFingerprint>()
+
+function isValidMessageRole(role: unknown): role is MessageRole {
+  return role === "assistant" || role === "system" || role === "tool" || role === "user"
+}
+
+function recordValidatedMessage(message: Message): void {
+  validatedMessages.set(message, {
+    createdAt: message.createdAt,
+    id: message.id,
+    lastPart: message.parts.at(-1),
+    metadata: message.metadata,
+    partCount: message.parts.length,
+    role: message.role,
+  })
+}
+
+function isValidatedMessageUnchanged(message: Message | undefined): boolean {
+  if (!message) return false
+  const snapshot = validatedMessages.get(message)
+  return Boolean(
+    snapshot
+    && snapshot.id === message.id
+    && snapshot.role === message.role
+    && snapshot.createdAt === message.createdAt
+    && snapshot.metadata === message.metadata
+    && snapshot.partCount === message.parts.length
+    && snapshot.lastPart === message.parts.at(-1),
+  )
 }
 
 export function validateMessage(message: Message): void {
@@ -633,17 +676,19 @@ export function validateMessage(message: Message): void {
         throw messageDiagnostics.AGENT_R0664({ message: `[vitehub:messages] Unsupported message part type: ${String((part as { type?: unknown }).type)}.` })
     }
   }
+  recordValidatedMessage(message)
 }
 
-function findOrCreateMessage(messages: Message[], event: StreamEvent): Message {
+function findOrCreateMessage(messages: Message[], event: StreamEvent): { created: boolean, index: number, message: Message } {
   const fallback = messages.at(-1)
   const id = event.messageId || (fallback?.role === "assistant" ? fallback.id : createId("msg"))
-  let message = messages.find(item => item.id === id)
-  if (!message) {
-    message = createMessage({ id, parts: [], role: "assistant" })
-    messages.push(message)
+  const index = messages.findIndex(item => item.id === id)
+  if (index !== -1) {
+    return { created: false, index, message: messages[index]! }
   }
-  return message
+  const message = createMessage({ id, parts: [], role: "assistant" })
+  messages.push(message)
+  return { created: true, index: messages.length - 1, message }
 }
 
 export function applyStreamEvent(messages: Message[], event: StreamEvent): Message[] {
@@ -655,16 +700,25 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
     return next
   }
 
-  const message = findOrCreateMessage(next, event)
+  const { created, index, message } = findOrCreateMessage(next, event)
+  const sourceValid = created || isValidatedMessageUnchanged(messages[index])
   if ("role" in event && event.role) message.role = event.role
 
   if (event.type === "text-delta") {
     const last = message.parts.at(-1)
     if (last?.type === "text" && (!event.id || last.id === event.id)) {
       last.text += event.text
+      if (sourceValid && typeof event.text === "string" && isValidMessageRole(message.role)) {
+        recordValidatedMessage(message)
+        return next
+      }
     }
     else {
       message.parts.push(omitUndefined({ id: event.id, text: event.text, type: "text" }) as TextPart)
+      if (sourceValid && typeof event.text === "string" && (event.id === undefined || typeof event.id === "string") && isValidMessageRole(message.role)) {
+        recordValidatedMessage(message)
+        return next
+      }
     }
   }
   else if ("data" in event && (event.type === "data" || event.type.startsWith("data-"))) {

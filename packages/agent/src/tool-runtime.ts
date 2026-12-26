@@ -187,9 +187,55 @@ function consumeToolApprovalGrant(policy: AgentToolPolicyOwner, toolName: string
   return true
 }
 
-export function toJsonCompatibleValue(value: unknown): unknown {
-  if (value === undefined) return null
+function isPureJsonValue(value: unknown, ancestors: object[], budget: { remaining: number }): boolean {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true
+  if (typeof value === "number") return Number.isFinite(value) && !Object.is(value, -0)
+  if (typeof value !== "object") return false
+  if (--budget.remaining < 0 || ancestors.includes(value)) return false
+  let prototype: unknown
   try {
+    prototype = Object.getPrototypeOf(value)
+  }
+  catch {
+    return false
+  }
+  if (prototype === Array.prototype && Array.isArray(value)) {
+    if ("toJSON" in value || Object.keys(value).length !== value.length) return false
+    ancestors.push(value)
+    for (let index = 0; index < value.length; index++) {
+      if (!(index in value) || !isPureJsonValue(value[index], ancestors, budget)) {
+        ancestors.pop()
+        return false
+      }
+    }
+    ancestors.pop()
+    return true
+  }
+  if (prototype === Object.prototype) {
+    if ("toJSON" in value) return false
+    ancestors.push(value)
+    // SAFETY: Plain objects with Object.prototype can be indexed by their own enumerable string keys.
+    const record = value as Record<string, unknown>
+    for (const key in record) {
+      if (!Object.hasOwn(record, key)) continue
+      if (!isPureJsonValue(record[key], ancestors, budget)) {
+        ancestors.pop()
+        return false
+      }
+    }
+    ancestors.pop()
+    return true
+  }
+  return false
+}
+
+export function toJsonCompatibleValue(value: unknown): unknown {
+  if (value === undefined || value === null) return null
+  if (typeof value === "string" || typeof value === "boolean") return value
+  if (typeof value === "number") return Number.isFinite(value) ? (value === 0 ? 0 : value) : null
+  if (typeof value === "bigint" || typeof value === "function" || typeof value === "symbol") return String(value)
+  try {
+    if (isPureJsonValue(value, [], { remaining: 10_000 })) return value
     return JSON.parse(JSON.stringify(value))
   }
   catch {
