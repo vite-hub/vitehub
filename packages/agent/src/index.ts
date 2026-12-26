@@ -16,7 +16,7 @@ import { asUnknownBoundary, isRuntimeObject, isRuntimeRecord } from "./internal/
 import agentRegistry, { loadAgentHost } from "#vitehub/agent/registry"
 import { acquireAgentCapacity, agentCapacityScope, inspectAgentCapacity } from "./internal/agent-capacity.ts"
 import { channelDriverSourceSymbol, setChannelDriverAgentDeriver } from "./internal/channel-driver.ts"
-import { hasRecordedDriverUsage } from "./internal/auxiliary-usage.ts"
+import { hasRecordedDriverUsage, streamUsageAfterChunk } from "./internal/auxiliary-usage.ts"
 import { normalizeAgentDriver } from "./internal/agent-driver.ts"
 import { agentOutputEventObserverContextKey, progressSummaryOutputContextKey } from "./internal/agent-output-events.ts"
 import { openAgentInvocationLifecycle } from "./internal/invocation-lifecycle.ts"
@@ -215,7 +215,6 @@ import { createActiveAgentActivity, type ActiveAgentActivity } from "./invocatio
 import {
   channelMessageData,
   activeAgentChannel,
-  setChannelDeliverySupportContext,
   applyChannelDeliveryEffectIntents,
 } from "./invocation/channel-delivery.ts"
 import {
@@ -290,7 +289,8 @@ import {
   resultWithUsageRecord,
   withStreamResultProperties,
 } from "./invocation/stream-results.ts"
-import { hasTitleDeliveryEffectProvider, deliverUnpreparedWorkflowFailure } from "./invocation/finish-delivery.ts"
+import { quotaAdmission } from "./internal/quota-admission.ts"
+import { startInvocationCapabilities, deliverUnpreparedWorkflowFailure } from "./invocation/finish-delivery.ts"
 import {
   shouldWrapInvocationOutput,
   finishAgentInvocation,
@@ -2389,6 +2389,9 @@ async function createAgentInvocationContext<
     const invocation = {
       ...callbackContext,
       channels: definition?.channels,
+      reserveQuota: capabilities.registries.reserveQuota && quotaAdmission(invocationContext, capabilities.registries.reserveQuota),
+      // SAFETY: assigned below only when startup must wait for quota admission.
+      startAfterQuota: undefined as (() => Promise<void>) | undefined,
       close: capabilities.close,
       context: invocationContext,
       executionBudget,
@@ -2460,24 +2463,9 @@ async function createAgentInvocationContext<
     }
     const startCapabilities = capabilities.start
     if (!invocation.handledResponse && !invocation.intercepted && startCapabilities) {
-      try {
-        if (invocation.messages.some(message => message.role === "user") && hasTitleDeliveryEffectProvider(invocation.finishDeliveryEffectProviders)) {
-          await setChannelDeliverySupportContext(invocation.channels, invocation.context, invocation.runtimeContext, invocation.input, invocation.run)
-        }
-        invocation.startTask = (async () => {
-          const deliveryEffectIntents = await startCapabilities()
-          try {
-            await applyChannelDeliveryEffectIntents(invocation, deliveryEffectIntents)
-          }
-          catch (error) {
-            await traceAgentInvocationError(toTraceContext(invocation), error, { owner: "agent", phase: "delivery" })
-          }
-        })().catch(error => traceAgentInvocationError(toTraceContext(invocation), error, { owner: "vitehub", phase: "setup" }))
-        runtimeContext.waitUntil?.(invocation.startTask)
-      }
-      catch (error) {
-        await traceAgentInvocationError(toTraceContext(invocation), error, { owner: "vitehub", phase: "setup" })
-      }
+      const start = () => startInvocationCapabilities(invocation, startCapabilities)
+      if (invocation.reserveQuota) invocation.startAfterQuota = start
+      else await start()
     }
     return invocation
   }
@@ -2596,6 +2584,10 @@ async function executeAgentInvocationWithCapacityLease<
     if (invocationJournal && !invocationJournal.reusedTerminal && !invocationJournal.driverStarted()) {
       throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Invocation running state" })
     }
+    if (invocation.reserveQuota) {
+      invocation.settleQuota = await invocation.reserveQuota()
+      await invocation.startAfterQuota?.()
+    }
     const scope = agentInvocationScope(invocation)
     if (customRun) {
       result = await runInAgentInvocationScope(scope, () => agent.run(invocation))
@@ -2619,7 +2611,6 @@ async function executeAgentInvocationWithCapacityLease<
   catch (error) {
     return await lifecycle.fail({ error, status: "error" }, error, executionFailureMessage)
   }
-
   let reminderTranscript: Message[] | undefined
   if (invocation.finishDeliveryReminderProviders.length) {
     try {
@@ -2627,8 +2618,8 @@ async function executeAgentInvocationWithCapacityLease<
         while (isSettledAgentResult(result)) {
           const reminder = provider.next(invocation.context)
           if (!reminder) break
+          invocation.pendingReminderUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(result)
           invocation.input.abortSignal?.throwIfAborted()
-          const previousUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(result)
           const previousText = finalTextFromAgentOutput(result)?.trim() || undefined
           reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
           await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
@@ -2662,7 +2653,9 @@ async function executeAgentInvocationWithCapacityLease<
             if (options.kind === "run" && !options.renderOutput) reminderContext.nativeStructuredOutput = false
             result = await runInAgentInvocationScope(agentInvocationScope(invocation), () => adapter!.generate(reminderContext as never))
           }
-          if (!hasRecordedDriverUsage(invocation.context) && isSettledAgentResult(result)) result = await includeReminderUsage(previousUsage, result)
+          if (!isSettledAgentResult(result)) break
+          if (!hasRecordedDriverUsage(invocation.context)) result = await includeReminderUsage(invocation.pendingReminderUsage, result)
+          invocation.pendingReminderUsage = undefined
         }
       }
     }
@@ -2670,7 +2663,6 @@ async function executeAgentInvocationWithCapacityLease<
       return await lifecycle.fail({ error, status: "error" }, error, executionFailureMessage)
     }
   }
-
   if (invocation.finishDeliveryReminderProviders.length) {
     invocation.deliveryReminderRunner = async (settledResult) => {
       let nextResult = settledResult
@@ -2682,8 +2674,9 @@ async function executeAgentInvocationWithCapacityLease<
           if (!reminder) break
           firstReminder = false
           reminderResultSettled = false
+          if (invocation.pendingReminderUsage && !hasRecordedDriverUsage(invocation.context)) nextResult = await includeReminderUsage(invocation.pendingReminderUsage, nextResult)
+          invocation.pendingReminderUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(nextResult)
           invocation.input.abortSignal?.throwIfAborted()
-          const previousUsage = hasRecordedDriverUsage(invocation.context) ? undefined : await resolveAgentUsageRecord(nextResult)
           const previousText = finalTextFromAgentOutput(nextResult)?.trim() || undefined
           reminderTranscript = deliveryReminderTranscript(invocation, reminderTranscript, previousText, reminder.instruction)
           await traceAgentChannelDeliveryReminder(toTraceContext(invocation), {
@@ -2715,7 +2708,8 @@ async function executeAgentInvocationWithCapacityLease<
             nextResult = settled.result
             reminderResultSettled = true
           }
-          if (!hasRecordedDriverUsage(invocation.context)) nextResult = await includeReminderUsage(previousUsage, nextResult)
+          if (!hasRecordedDriverUsage(invocation.context)) nextResult = await includeReminderUsage(invocation.pendingReminderUsage, nextResult)
+          invocation.pendingReminderUsage = undefined
         }
       }
       return nextResult
@@ -2727,25 +2721,31 @@ async function executeAgentInvocationWithCapacityLease<
     custom: boolean,
     context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>,
   ): Promise<{ result: unknown } | undefined> {
+    let observed: AgentUsageRecord | undefined
+    const observe = (record: AgentUsageRecord) => { observed = record }
     let stream: AsyncIterable<unknown> | undefined
     if (isAsyncIterable(value)) {
-      stream = custom ? value : streamAgentOutputToEvents(value)
+      stream = custom ? value : streamAgentOutputToEvents(value, observe)
     }
-    else if (hasTraceableStreamResult(value)) {
-      stream = streamAgentOutputToEvents(value)
-    }
+    else if (hasTraceableStreamResult(value)) stream = streamAgentOutputToEvents(value, observe)
     else {
       const normalized = normalizeUIMessageStreamResponse(value)
       if (normalized) stream = toReadableAsyncIterableStream(uiMessageStreamFromResponse(normalized))
     }
     if (!stream) return
-    const streamed = withStreamedResult(stream, value, undefined, context.toolResults, context.tools)
-    for await (const _chunk of streamed.stream) {  }
-    const finished = await streamed.finishResult(value)
-    if (isAsyncIterable(finished)) {
-      return { result: { ...finished } }
+    const streamed = withStreamedResult(stream, value, undefined, context.toolResults, context.tools, observe)
+    try {
+      for await (const chunk of streamed.stream) {
+        if (isRuntimeRecord(chunk) && chunk.type === "error" && !chunk.recoverable) throw agentDiagnostics.AGENT_R0438({ message: String(chunk.error) })
+      }
     }
-    return { result: finished }
+    catch (error) {
+      const previous = context.pendingReminderUsage
+      if (observed && !hasRecordedDriverUsage(context.context)) context.pendingReminderUsage = previous ? { calls: [previous, observed] } : observed
+      throw error
+    }
+    const finished = await streamed.finishResult(value)
+    return { result: isAsyncIterable(finished) ? { ...finished } : finished }
   }
 
   if (options.onSessionLog && !customRun && definition && baseAgentDriverKind in definition
@@ -2831,6 +2831,7 @@ async function executeAgentInvocationWithCapacityLease<
       const shouldPreserveStreamResult = (hasTraceableStreamResult(rendered) || isUIMessageStreamResult(rendered))
         && !(options.renderOutput && invocation.output)
         && (options.holdCapacity === true
+          || invocation.settleQuota
           || (hasFinishConsumer(invocation)
             && rendered !== rawDriverResult
             && (rawDriverHasDeferredUsage || isUIMessageStreamResult(rendered)))
@@ -2970,7 +2971,8 @@ async function executeAgentInvocationWithCapacityLease<
                       onChunk(chunk) {
                         collectToolResult(chunk)
                         streamedText += uiMessageTextDelta(chunk) || ""
-                        streamedUsageRecord = usageRecordFromStreamChunk(chunk, rendered) ?? streamedUsageRecord
+                        const reported = usageRecordFromStreamChunk(chunk, rendered)
+                        if (reported) streamedUsageRecord = streamUsageAfterChunk(chunk, streamedUsageRecord, reported)
                       },
                     },
                   )
@@ -3037,6 +3039,7 @@ async function executeAgentInvocationWithCapacityLease<
         let finishing = false
         let preserved: object
         const preservedStreams = new Map<AsyncIterable<unknown>, AsyncIterable<unknown>>()
+        let activeUsage: AgentUsageRecord | undefined
         const preservedSource = (stream: AsyncIterable<unknown>) => {
           const existing = preservedSources.get(stream)
           if (existing) return existing
@@ -3058,7 +3061,7 @@ async function executeAgentInvocationWithCapacityLease<
           finishing = true
           finishTask ||= (async () => {
             const outcome = await cancelPreservedSources({ error: reason, failed: true })
-            await finishStreamAgentInvocation(invocation, lifecycle, preserved, finishOutcomeFromCleanup(outcome), runFailureMessage, outputExtensions)
+            await finishStreamAgentInvocation(invocation, lifecycle, preserved, { ...finishOutcomeFromCleanup(outcome), usage: activeUsage }, runFailureMessage, outputExtensions)
           })()
           void finishTask.catch(() => {})
         }
@@ -3067,7 +3070,7 @@ async function executeAgentInvocationWithCapacityLease<
           if (existing) return existing
           const source = preservedSource(renderedStream)
           const enrichedStream = withEagerStreamUsageExtensions(source.stream, invocation, rendered)
-          const streamed = withStreamedResult(enrichedStream, rendered, driverUsageFallback, invocation.toolResults, invocation.tools)
+          const streamed = withStreamedResult(enrichedStream, rendered, driverUsageFallback, invocation.toolResults, invocation.tools, (usage) => { activeUsage = usage })
           const tracedStream = maybeTraceUnknownStream(streamed.stream, invocation)
           const value = withCapabilityCleanup(tracedStream, async (outcome) => {
             invocation.input.abortSignal?.removeEventListener("abort", onAbort)
@@ -3204,7 +3207,7 @@ async function executeAgentInvocationWithCapacityLease<
                   : withEagerStreamUsageExtensions(normalizedStream, invocation, rendered)
                 const streamed = existingStream
                   ? undefined
-                  : withStreamedResult(enrichedStream, rendered, driverUsageFallback, invocation.toolResults, invocation.tools)
+                  : withStreamedResult(enrichedStream, rendered, driverUsageFallback, invocation.toolResults, invocation.tools, (usage) => { activeUsage = usage })
                 const tracedStream = existingStream
                   ? enrichedStream
                   : invocation.runtimeContext.traceLog || invocation.activity
@@ -3313,7 +3316,7 @@ async function executeAgentInvocationWithCapacityLease<
           }
         }
         preserved = resultWithPreservedProperties(renderedTarget, descriptors)
-        if (!streamProperties.length && !textStreamDescriptor && !isUIMessageStreamResult(rendered)) {
+        if (!streamProperties.length && !lazyPrimaryDescriptors.size && !textStreamDescriptor && !isUIMessageStreamResult(rendered)) {
           return {
             finishResult: preserved,
             value: preserved,
@@ -3463,7 +3466,7 @@ async function executeAgentInvocationWithCapacityLease<
       const collectToolResult = shouldWrapOutput ? agentToolResultStreamCollector(invocation.toolResults) : undefined
       let filteredText = false
       const finishUiMessageStream = async (outcome: CapabilityCleanupOutcome, streamedText?: string, streamedUsageRecord?: AgentUsageRecord) => {
-        const reason = outcome.failed ? outcome.error : undefined
+        const reason = outcome.failed ? outcome.error : outcome.reason
         const uiSources = [...uiMessageSources.values()]
         await Promise.allSettled(uiSources.map(source => source.cancel(reason)))
         const settleUiSources = outcome.failed || outcome.completed || options.holdCapacity === true || !rendererSource
@@ -3578,10 +3581,11 @@ async function executeAgentInvocationWithCapacityLease<
         value,
       }
     }
-    const stream = isStreamResult
-      ? streamAgentOutputToEvents(streamResult)
+    let bufferedUsage: AgentUsageRecord | undefined
+    const stream = customRun && !isStreamResult
       // SAFETY: Custom driver.run stream outputs yield normalized StreamEvent values directly.
-      : customRun ? rendered as AsyncIterable<StreamEvent> : streamAgentOutputToEvents(rendered)
+      ? rendered as AsyncIterable<StreamEvent>
+      : streamAgentOutputToEvents(isStreamResult ? streamResult : rendered, record => { bufferedUsage = record })
     const shouldWrapOutput = shouldHoldInvocationOutput()
     const source = shouldWrapOutput ? cancellableAsyncIterableSource(stream) : undefined
     const streamed = withStreamedResult(withEagerStreamUsageExtensions(source?.stream ?? stream, invocation, rendered), rendered, driverUsageFallback, invocation.toolResults, invocation.tools)
@@ -3592,8 +3596,8 @@ async function executeAgentInvocationWithCapacityLease<
           const cancellations = await Promise.allSettled([...eagerStreamSources.values()].map(({ cancel }) => cancel(outcome.failed ? outcome.error : undefined)))
           const rejected = cancellations.find((result): result is PromiseRejectedResult => result.status === "rejected")
           if (rejected) outcome = { error: rejected.reason, failed: true }
-          const finishResult = await streamed.finishResult(rendered, !outcome.failed && outcome.completed === true)
-          const finishUsageRecord = streamed.finishUsage()
+          const finishResult = await streamed.finishResult(rendered, !outcome.failed && outcome.completed === true, bufferedUsage)
+          const finishUsageRecord = streamed.finishUsage() ?? bufferedUsage
           if (!outcome.failed && !outcome.completed) {
             const usage = finishUsageRecord
               ? await resolveAgentUsageRecord({ usageRecord: finishUsageRecord }, invocation.run)
@@ -3619,7 +3623,7 @@ async function executeAgentInvocationWithCapacityLease<
                       : undefined,
                     usageResolved: true,
                   }
-                : finishOutcome,
+                : { ...finishOutcome, usage: finishUsageRecord },
               streamFailureMessage,
               outputExtensions,
             )
@@ -3666,9 +3670,7 @@ async function executeAgentInvocationWithCapacityLease<
                 invocation,
                 lifecycle,
                 response,
-                finishOutcome.status === "success"
-                  ? { ...finishOutcome, usage, usageResolved: true }
-                  : finishOutcome,
+                { ...finishOutcome, usage, usageResolved: true },
                 streamFailureMessage,
                 outputExtensions,
               )

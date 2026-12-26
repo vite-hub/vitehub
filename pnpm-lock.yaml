@@ -1331,6 +1331,9 @@ importers:
       '@vite-hub/kv':
         specifier: workspace:*
         version: link:../kv
+      '@vite-hub/quotas':
+        specifier: workspace:*
+        version: link:../quotas
       '@vite-hub/schedule':
         specifier: workspace:*
         version: link:../schedule
