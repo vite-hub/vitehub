@@ -336,22 +336,33 @@ describe("mcpResources", () => {
     expect(methods).toEqual(["server/discover", "resources/list", "resources/read"])
   })
 
-  it("resumes a resource list stream after stateless discovery", async () => {
+  it("resumes only the first resource page before fetching the next page and reading", async () => {
+    const methods: string[] = []
     const fetch = async (_url: string | URL, init?: RequestInit) => {
       if (init?.method === "GET") {
+        methods.push("resume")
         const headers = new Headers(init.headers)
         expect(headers.get("last-event-id")).toBe("cursor")
         expect(headers.get("mcp-protocol-version")).toBe("2026-07-28")
-        const reply = JSON.stringify({ jsonrpc: "2.0", id: 42, result: { resources: [resource] } })
+        const reply = JSON.stringify({ jsonrpc: "2.0", id: 42, result: { resources: [], nextCursor: "next" } })
         return new Response(`data: ${reply}\n\n`, { headers: { "content-type": "text/event-stream" } })
       }
-      const { id, method } = JSON.parse(String(init?.body))
+      const { id, method, params } = JSON.parse(String(init?.body))
+      methods.push(method)
+      if (method === "resources/list") {
+        expect(params.cursor).toBe("next")
+        return Response.json({ jsonrpc: "2.0", id, result: { resources: [resource] } })
+      }
+      if (method === "resources/read") {
+        return Response.json({ jsonrpc: "2.0", id, result: { contents: [{ text: "hello", uri: resource.uri }] } })
+      }
       expect(method).toBe("server/discover")
       const result = { capabilities: initialize.capabilities, supportedVersions: ["2026-07-28"] }
       return Response.json({ jsonrpc: "2.0", id, result }, { headers: { "content-type": "Application/JSON; charset=utf-8" } })
     }
     const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", fetch } }, request: { resumptionToken: "cursor" } })
-    await expect(source.getKeys({ rootDir: "/tmp" })).resolves.toEqual(["mock/resource.txt"])
+    await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "hello" })
+    expect(methods).toEqual(["server/discover", "resume", "resources/list", "resources/read"])
   })
 
   it.each(["unsupported method", "legacy versions"])("initializes an HTTP session after discovery reports %s", async (reason) => {
