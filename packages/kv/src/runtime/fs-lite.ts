@@ -303,8 +303,19 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     })
   }
 
-  async function writeEntry(key: string, value: unknown, expiresAt: number | undefined, metadata: unknown, raw: boolean): Promise<void> {
+  const base = createDriver(options)
+  const usesFilesystemBase = base.name === "fs-lite"
+
+  async function writeEntry(key: string, value: unknown, expiresAt: number | undefined, metadata: unknown, raw: boolean, operationOptions?: TransactionOptions): Promise<void> {
     const name = await itemFileName(key)
+    if (!usesFilesystemBase) {
+      await writeKeyRecord(key, name)
+      await writeExpiry(key, expiresAt)
+      await writeMetadata(key, metadata)
+      if (raw) await base.setItemRaw?.(name, value, operationOptions ?? {})
+      else await base.setItem?.(name, String(value), operationOptions ?? {})
+      return
+    }
     const temporary = join(root, `.unstorage-tmp-${randomUUID()}`)
     const payload = raw && ArrayBuffer.isView(value)
       ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
@@ -322,8 +333,6 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       throw error
     }
   }
-
-  const base = createDriver(options)
   const locked = <Args extends unknown[], Result>(operation: (...args: Args) => Promise<Result>) => (...args: Args): Promise<Result> => synchronized(() => operation(...args))
 
   const hasLiveItemLocked = async (key: string, operationOptions: TransactionOptions): Promise<boolean> => {
@@ -451,10 +460,10 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
       return meta
     },
     setItem: locked(async (key, value, operationOptions) => {
-      await writeEntry(key, value, setExpiry(operationOptions), Reflect.get(Object(operationOptions), "metadata"), false)
+      await writeEntry(key, value, setExpiry(operationOptions), Reflect.get(Object(operationOptions), "metadata"), false, operationOptions)
     }),
     setItemRaw: locked(async (key, value, operationOptions) => {
-      await writeEntry(key, value, setExpiry(operationOptions), Reflect.get(Object(operationOptions), "metadata"), true)
+      await writeEntry(key, value, setExpiry(operationOptions), Reflect.get(Object(operationOptions), "metadata"), true, operationOptions)
     }),
     setItems: async (items, commonOptions) => {
       if (items.length === 0) return
@@ -464,6 +473,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
           expiresAt: setExpiry(merged),
           key: item.key,
           metadata: Reflect.get(Object(merged), "metadata"),
+          options: merged,
           value: item.value,
         }
       })
@@ -476,7 +486,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
             deduped.set(entry.key, entry)
           }
           await mapWithLimit([...deduped.values()], kvBatchConcurrency, async (entry) => {
-            await writeEntry(entry.key, entry.value, entry.expiresAt, entry.metadata, false)
+            await writeEntry(entry.key, entry.value, entry.expiresAt, entry.metadata, false, entry.options)
           })
         })
       }
