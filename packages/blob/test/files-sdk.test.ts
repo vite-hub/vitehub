@@ -48,6 +48,42 @@ describe("files-sdk driver", () => {
     expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ cursor }))
   })
 
+  it("streams full and ranged downloads with as: stream without buffering via arrayBuffer", async () => {
+    const calls: Array<{ opts: Record<string, unknown>, pathname: string }> = []
+    const payload = new TextEncoder().encode("0123456789")
+    class FakeFiles {
+      async head(pathname: string) {
+        return { contentType: "text/plain", etag: '"e1"', key: pathname, lastModified: Date.now(), metadata: {}, size: payload.byteLength }
+      }
+      async download(pathname: string, opts: Record<string, unknown> = {}) {
+        calls.push({ opts, pathname })
+        const range = opts.range as { end: number, start: number } | undefined
+        const slice = range ? payload.subarray(range.start, range.end + 1) : payload
+        return {
+          arrayBuffer: () => { throw new Error("must not buffer via arrayBuffer") },
+          blob: () => { throw new Error("must not buffer via blob") },
+          size: slice.byteLength,
+          stream: () => new Blob([slice]).stream(),
+          type: "text/plain",
+        }
+      }
+    }
+    const driver = createFilesSdkDriver({ bucket: "bucket", driver: "s3" }, () => ({} as never), FakeFiles as never)
+
+    const full = await driver.getStream!("video.bin")
+    expect(full).toBeTruthy()
+    expect(full && await new Response(full.body).text()).toBe("0123456789")
+
+    const partial = await driver.getStream!("video.bin", { range: { length: 4, offset: 2 } })
+    expect(partial).toBeTruthy()
+    expect(partial && await new Response(partial.body).text()).toBe("2345")
+
+    expect(calls).toEqual([
+      { opts: { as: "stream" }, pathname: "video.bin" },
+      { opts: { as: "stream", range: { end: 5, start: 2 } }, pathname: "video.bin" },
+    ])
+  })
+
   it("creates the client again on the next call after a failed creation", async () => {
     class FakeFiles {
       async head(pathname: string) {

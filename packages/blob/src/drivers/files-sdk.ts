@@ -193,7 +193,7 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
         const size = object.size ?? 0
         const bounds = range ? byteRangeBounds(range, size) : size > 0 ? { start: 0, end: size - 1 } : undefined
         if (!bounds) return { body: new Blob([]).stream(), object: { ...object, size } }
-        const file = await client.download(pathname, range ? { range: bounds } : {})
+        const file = await client.download(pathname, { as: "stream", ...(range ? { range: bounds } : {}) })
         return { body: file.stream(), object: { ...object, size } }
       })
     },
