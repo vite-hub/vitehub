@@ -1,6 +1,6 @@
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/api-postgres"
 import postgres from "postgres"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { postgresAgentInvocationTables } from "../src/invocations/postgres.ts"
 import { createPostgresAgentInvocationStore } from "../src/invocations/postgres-store.ts"
@@ -79,6 +79,44 @@ describe.skipIf(!url)("Postgres Agent Invocation observation cache", () => {
     expect(await rows()).toBe(30)
     expect(fullReads).toBeGreaterThan(0)
     expect(fullReads).toBeLessThanOrEqual(30)
+  })
+
+  it("includes an append committed while completion waits for the row lock", async () => {
+    const journal = store()
+    await journal.update("run", { appendObservation: event(1), timestamp })
+    const complete = () => journal.update("run", { status: "completed", timestamp })
+    let completion: ReturnType<typeof complete> | undefined
+    await sql.begin(async (transaction) => {
+      const writer = createPostgresAgentInvocationStore({
+        client: () => ({ ...client(), begin: run => run(counted(transaction as unknown as AgentInvocationPostgresQuery)) }),
+        maxAge: false,
+        maxRecords: false,
+        tablePrefix,
+      })
+      await writer.update("run", { appendObservation: event(2), timestamp })
+      completion = complete()
+      await vi.waitFor(async () => {
+        const [row] = await transaction.unsafe(`SELECT EXISTS (
+          SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+        ) AS waiting`)
+        expect(row?.waiting).toBe(true)
+      })
+    })
+    await completion
+    expect(await rows()).toBe(0)
+    expect(await stored(store())).toEqual([1, 2])
+  })
+
+  it("isolates cached observations from append and duplicate results", async () => {
+    const journal = store()
+    for (const index of [1, 1]) {
+      const result = await journal.update("run", { appendObservation: event(index), timestamp })
+      const attributes = result?.observations[0]?.attributes
+      expect(attributes?.index).toBe(1)
+      Object.assign(attributes!, { index: 99 })
+    }
+    await journal.update("run", { status: "completed", timestamp })
+    expect(await stored(store())).toEqual([1])
   })
 
   it("rereads after a claim is taken over mid-run and fences the old owner", async () => {
