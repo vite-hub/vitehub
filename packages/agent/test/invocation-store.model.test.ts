@@ -489,7 +489,10 @@ describe("Agent Invocation stores against one model", () => {
     ] as const) {
       await store.create({ agentName: "support", ...fields, createdAt: at(0), id, observations: [], status: "completed", traceId: id, updatedAt: at(0) })
     }
-    const first = await store.list(options)
+    const sample = await store.list({ agentName: "support", limit: 1 })
+    expect(sample.invocations.map(row => row.id)).toEqual(["missing"])
+    expect(sample.cursor).toBeDefined()
+    const first = await store.list({ ...options, cursor: sample.cursor })
     expect(first.invocations.map(row => row.id)).toEqual(["second"])
     expect(first.cursor).toBeDefined()
     const second = await store.list({ ...options, cursor: first.cursor })

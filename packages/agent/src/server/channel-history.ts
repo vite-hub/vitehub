@@ -548,10 +548,17 @@ function channelInvocationPrompt(record: JournalObservations): string | undefine
 async function* channelJournalSummaries(agent: AgentInput<ViteAgentRouteRuntimeContext>, context: ViteAgentRouteRuntimeContext, conversation?: AgentInvocationListOptions["conversation"]) {
   if (!agent.invocations) return
   const agentName = routeAgentInvocationName(agent, context.agentIdentity)
+  let sawUnrelatedRecord = false
   let cursor: string | undefined
   do {
-    const page = await agent.invocations.list({ ...(conversation ? { conversation } : {}), ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
-    for (const summary of page.invocations) yield summary
+    const page = await agent.invocations.list({ ...(sawUnrelatedRecord && conversation ? { conversation } : {}), ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
+    for (const summary of page.invocations) {
+      if (conversation && (summary.origin !== conversation.origin || summary.threadId !== conversation.threadId)) {
+        sawUnrelatedRecord = true
+        continue
+      }
+      yield summary
+    }
     cursor = page.cursor
   } while (cursor)
 }
@@ -570,7 +577,6 @@ export async function channelConversationInvocations(
   if (!agent.invocations) return { invocations, readable: true }
   try {
     for await (const summary of channelJournalSummaries(agent, context, { origin, threadId })) {
-      if (summary.origin !== origin || summary.threadId !== threadId) continue
       const record = await agent.invocations.get(summary.id)
       if (!record) continue
       const start = record.observations.find(observation => observation.name === "agent.invocation.start")
