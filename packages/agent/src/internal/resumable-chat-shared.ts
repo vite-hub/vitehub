@@ -1,7 +1,7 @@
 import { invariant } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { bytesToBase64 } from "./base64.ts"
+import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { chatStreamSqlSource } from "./chat-stream-sql.ts"
 import { agentChatSubmissionIdHeader } from "./routes.ts"
 
