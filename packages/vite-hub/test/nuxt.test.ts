@@ -5945,13 +5945,15 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   expect(handler).toMatch(/cloudflare-assets\.mjs$/);
     expect(instance.options.handlers[0]?.handler).toBe("application.mjs");
     expect(await readFile(handler, "utf8")).toContain('from "nitro"');
+    const manifest = resolve(root, "public-assets.mjs");
+    await writeSource(manifest, 'export const hasAsset = id => ["/guide/index.html"].includes(id)');
     const bundle = await build({
       entryPoints: [handler],
       bundle: true,
       write: false,
       platform: "node",
       format: "esm",
-      alias: { nitro: fileURLToPath(import.meta.resolve("h3")) },
+      alias: { nitro: fileURLToPath(import.meta.resolve("h3")), "#nitro/virtual/public-assets": manifest },
     });
     const { default: serve } = await import(
       `data:text/javascript;base64,${Buffer.from(bundle.outputFiles![0]!.text).toString("base64")}`
@@ -6059,13 +6061,15 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await callbacks.get("build:before")!();
     const handler = instance.options.handlers.at(-1)!.handler;
     expect(handler).toMatch(/cloudflare-assets\.mjs$/);
+    const manifest = resolve(root, "public-assets.mjs");
+    await writeSource(manifest, 'export const hasAsset = id => ["/index.html", "/docs/guide.html", "/docs/private/secret", "/api/hits"].includes(id)');
     const bundle = await build({
       entryPoints: [handler],
       bundle: true,
       write: false,
       platform: "node",
       format: "esm",
-      alias: { nitro: fileURLToPath(import.meta.resolve("h3")) },
+      alias: { nitro: fileURLToPath(import.meta.resolve("h3")), "#nitro/virtual/public-assets": manifest },
     });
     const { default: serve } = await import(
       `data:text/javascript;base64,${Buffer.from(bundle.outputFiles![0]!.text).toString("base64")}`
@@ -6128,13 +6132,15 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await callbacks.get("build:before")!();
     const handler = instance.options.handlers.at(-1)!.handler;
     expect(handler).toMatch(/cloudflare-assets\.mjs$/);
+    const manifest = resolve(root, "public-assets.mjs");
+    await writeSource(manifest, 'export const hasAsset = id => ["/guide/index.html", "/_nuxt/app.js", "/_vitehub/blob/x.jpg"].includes(id)');
     const bundle = await build({
       entryPoints: [handler],
       bundle: true,
       write: false,
       platform: "node",
       format: "esm",
-      alias: { nitro: fileURLToPath(import.meta.resolve("h3")) },
+      alias: { nitro: fileURLToPath(import.meta.resolve("h3")), "#nitro/virtual/public-assets": manifest },
     });
     const { default: serve } = await import(
       `data:text/javascript;base64,${Buffer.from(bundle.outputFiles![0]!.text).toString("base64")}`
@@ -6148,6 +6154,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(await (await call("https://example.com/guide")).text()).toBe("static");
     expect(fetch).toHaveBeenCalledOnce();
     fetch.mockClear();
+    fetch.mockResolvedValue(new Response("<html>SPA</html>"));
+    expect(await call("https://example.com/api/name")).toBeUndefined();
     expect(await call("https://example.com/_nuxt/app.js")).toBeUndefined();
     expect(await call("https://example.com/_vitehub/blob/x.jpg")).toBeUndefined();
     expect(fetch).not.toHaveBeenCalled();
