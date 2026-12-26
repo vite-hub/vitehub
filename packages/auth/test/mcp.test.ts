@@ -419,7 +419,15 @@ describe("AUTH_MCP_TOKEN_INVALID reasons", () => {
     expect(await refusal(auth, accessToken)).toEqual({ clientId, reason: "client_disabled" })
 
     allowed = false
-    expect(await refusal(auth, accessToken)).toEqual({ clientId, reason: "not_allowed" })
+    const ctx = await auth.auth.$context
+    const failingAuth: McpOAuthAuth = {
+      ...auth.auth,
+      $context: Promise.resolve({
+        ...ctx,
+        adapter: { ...ctx.adapter, findOne: async () => { throw new Error("Client lookup failed") } },
+      }),
+    }
+    expect(await refusal(auth, accessToken, { auth: failingAuth })).toEqual({ clientId, reason: "not_allowed" })
 
     for (const table of ["session", "account", "user"]) auth.database.prepare(`delete from ${table}`).run()
     expect(await refusal(auth, accessToken)).toEqual({ clientId, reason: "user_gone" })

@@ -768,10 +768,10 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     else {
       const { offset, limit } = pagination(query);
       result = { offset, limit, total: 0, items: [] };
-      for (let start = 0; start < matches.length; start += 400) {
+      for (const batchIds of chunks(matches)) {
         const batchWhere = [
           ...where,
-          { field: "id", operator: "in" as const, value: matches.slice(start, start + 400) },
+          { field: "id", operator: "in" as const, value: batchIds },
         ];
         const batch = await list(
           "user",

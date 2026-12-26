@@ -331,26 +331,30 @@ async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthSta
   const sid = typeof payload.sid === "string" && !scopes.includes("offline_access") ? payload.sid : undefined
 
   const context = await auth.$context
-  const [user, client, consent, session] = await Promise.all([
+  const [userRead, clientRead, consentRead, sessionRead] = await Promise.allSettled([
     context.internalAdapter.findUserById(sub),
     clientId ? context.adapter.findOne({ model: "oauthClient", where: [{ field: "clientId", value: clientId }] }) : Promise.resolve(undefined),
     consentWhere ? context.adapter.findOne({ model: "oauthConsent", where: consentWhere }) : Promise.resolve(undefined),
-    sid ? context.adapter.findOne({ model: "session", where: [{ field: "id", value: sid }] }) : Promise.resolve(undefined),
+    sid !== undefined ? context.adapter.findOne({ model: "session", where: [{ field: "id", value: sid }] }) : Promise.resolve(undefined),
   ])
 
+  const user = lookupValue(userRead)
   if (!isRecord(user) || typeof user.id !== "string" || banned(user)) return refuse("user_gone", "the user does not exist or is banned.", clientId)
   const policy = findAccessPolicyPlugin(context.options.plugins)
   // SAFETY: `findUserById` returns the Auth user record, and its `id` is checked above.
   if (policy && !await policy.allows(user as Parameters<typeof policy.allows>[0], `mcp:${user.id}`)) return refuse("not_allowed", "`access.policy` or `VITEHUB_MEMBERS` does not allow the user.", clientId)
+  const client = lookupValue(clientRead)
   if (!clientId || !isRecord(client) || client.disabled) return refuse("client_disabled", "the OAuth client does not exist or is disabled.", clientId)
   if (client.skipConsent !== true) {
+    const consent = lookupValue(consentRead)
     const grantedAt = isRecord(consent) && consent.createdAt instanceof Date ? Math.floor(consent.createdAt.getTime() / 1000) : undefined
     const usesMcpOAuth = context.options.plugins?.some(plugin => plugin.id === mcpRegistrationPluginId)
     const coversToken = typeof consentId === "string" ? isRecord(consent) : consentId === undefined && grantedAt !== undefined
       && typeof payload.iat === "number" && (usesMcpOAuth ? payload.iat > grantedAt : payload.iat >= grantedAt)
     if (!coversToken) return refuse("grant_revoked", "the person disconnected the client after it got the token, or has not granted it access.", clientId)
   }
-  if (sid) {
+  if (sid !== undefined) {
+    const session = lookupValue(sessionRead)
     if (!isRecord(session) || !(session.expiresAt instanceof Date) || session.expiresAt.getTime() <= Date.now()) return refuse("session_ended", "the session does not exist or has expired.", clientId)
   }
   return [undefined, {
@@ -360,6 +364,11 @@ async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthSta
     // SAFETY: `findUserById` returned the Auth user record whose `id` passed validation above.
     user: user as McpCaller["user"],
   }]
+}
+
+function lookupValue(result: PromiseSettledResult<unknown>): unknown {
+  if (result.status === "rejected") throw result.reason
+  return result.value
 }
 
 function verifyFailure(error: unknown): McpTokenInvalidReason {

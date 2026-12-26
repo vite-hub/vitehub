@@ -442,6 +442,7 @@ describe("Auth Console with real Better Auth plugins", () => {
           ...ctx.adapter,
           count: (input) => {
             queries++;
+            inspect(input.where);
             return ctx.adapter.count(input);
           },
           findOne: (input) => {
@@ -471,6 +472,12 @@ describe("Auth Console with real Better Auth plugins", () => {
     const firstBatched = usersPage.items.find((entry) => entry.id === "batched-000");
     expect(firstBatched?.providers).toEqual(["credential"]);
     expect(firstBatched?.lastActive).toBe(new Date(now - 1000).toISOString());
+
+    reset();
+    const filtered = await data(countedApi.users({ search: "batched", offset: 85, limit: 15 }));
+    expect(filtered.total).toBe(105);
+    expect(filtered.items).toHaveLength(15);
+    expect(maxInParams).toBeLessThanOrEqual(90);
 
     reset();
     const sessionsPage = await data(countedApi.sessions({ limit: 100 }));
