@@ -10,7 +10,7 @@ export interface AiGatewayEnvField {
 }
 
 /** The presets that read the environment. */
-export type AiGatewayEnvPreset = "alibaba" | "anthropic" | "cliproxy" | "cloudflare" | "cloudflareAccess" | "deepseek" | "emulate" | "google" | "litellm" | "minimax" | "moonshot" | "ollama" | "openai" | "openrouter" | "typesafe" | "vercel" | "zai"
+export type AiGatewayEnvPreset = "alibaba" | "anthropic" | "cliproxy" | "cloudflare" | "cloudflareAccess" | "deepseek" | "emulate" | "google" | "litellm" | "minimax" | "moonshot" | "ollama" | "openai" | "openrouter" | "trustedrouter" | "typesafe" | "vercel" | "zai"
 
 export const aiGatewayEnv: Readonly<Record<AiGatewayEnvPreset, Readonly<Record<string, AiGatewayEnvField>>>> = {
   alibaba: { apiKey: { names: ["DASHSCOPE_API_KEY"], secret: true, description: "Alibaba Cloud Model Studio API key for Qwen model requests." } },
@@ -34,6 +34,7 @@ export const aiGatewayEnv: Readonly<Record<AiGatewayEnvPreset, Readonly<Record<s
   ollama: { apiKey: { names: ["OLLAMA_API_KEY"], secret: true, description: "Ollama API key for a server that asks for one." }, url: { names: ["OLLAMA_URL"], description: "URL of the Ollama server, http://localhost:11434 when it is not set." } },
   openai: { apiKey: { names: ["OPENAI_API_KEY"], secret: true, description: "OpenAI API key for OpenAI model requests." } },
   openrouter: { apiKey: { names: ["OPENROUTER_API_KEY"], secret: true, description: "OpenRouter API key for model requests through OpenRouter." } },
+  trustedrouter: { apiKey: { names: ["TRUSTEDROUTER_API_KEY"], secret: true, description: "TrustedRouter API key for model requests through TrustedRouter." } },
   typesafe: { apiKey: { names: ["TYPESAFE_API_KEY"], secret: true, description: "TypeSafe API key for Jev questions, such as the ask() of an Agent." }, model: { names: ["TYPESAFE_DEFAULT_MODEL"], description: "Jev model that answers ask(), jev-latest when it is not set." } },
   vercel: {
     apiKey: { names: ["AI_GATEWAY_API_KEY"], secret: true, description: "Vercel AI Gateway API key for model requests and Jev questions." },

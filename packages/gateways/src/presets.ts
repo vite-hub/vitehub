@@ -97,7 +97,7 @@ function requiredEnv<TPreset extends AiGatewayEnvPreset>(
   }
 }
 
-function apiKeyFromEnv(gateway: "alibaba" | "anthropic" | "cliproxy" | "deepseek" | "google" | "litellm" | "minimax" | "moonshot" | "openai" | "openrouter" | "typesafe" | "vercel" | "zai"): AiGatewaySecret {
+function apiKeyFromEnv(gateway: "alibaba" | "anthropic" | "cliproxy" | "deepseek" | "google" | "litellm" | "minimax" | "moonshot" | "openai" | "openrouter" | "trustedrouter" | "typesafe" | "vercel" | "zai"): AiGatewaySecret {
   // SAFETY: The environment holds a string or a sealed secret for these fields, which resolveAiGatewaySecret accepts.
   return requiredEnv(gateway, "apiKey", (names) => {
     throw gatewayDiagnostics.GATEWAYS_R0002({ message: `[vitehub] Gateway "${gateway}" needs an API key. Set ${names}, or pass apiKey.` })
@@ -346,6 +346,18 @@ export function openrouter(options?: AiGatewayPresetOptions): AiModelGateway<Hos
     baseURL: { "codex": "https://openrouter.ai/api/v1", "claude-code": "https://openrouter.ai/api", "openai-compatible": "https://openrouter.ai/api/v1" },
     apiKey: apiKeyFromEnv("openrouter"),
   }, options))
+}
+
+/**
+ * [TrustedRouter](https://trustedrouter.com/docs?utm_source=vitehub). Serves Codex and Claude Code. Reads
+ * `TRUSTEDROUTER_API_KEY`. Requests carry `X-Title: ViteHub`; set `X-Title` in `headers` to send your app name.
+ */
+export function trustedrouter(options?: AiGatewayPresetOptions): AiModelGateway<HostedRoutes> {
+  return modelGateway<HostedRoutes>(preset({
+    name: "trustedrouter",
+    baseURL: { "codex": "https://api.trustedrouter.com/v1", "claude-code": "https://api.trustedrouter.com", "openai-compatible": "https://api.trustedrouter.com/v1" },
+    apiKey: apiKeyFromEnv("trustedrouter"),
+  }, { ...options, headers: { "X-Title": "ViteHub", ...options?.headers } }))
 }
 
 /**
