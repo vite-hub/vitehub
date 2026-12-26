@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GitHubRequiredCheckPolicy } from "../src/github/index.ts";
 import type { Snapshot } from "../src/babysitter/inbox/store.ts";
-import { failedOwnActions, inheritedBypassSafety, inheritedCheckEvaluation, jobFailureFacts, parseFailedActionOutput, sameActionFailure, unrelatedFailureWait } from "../src/babysitter/ci-attribution.ts";
+import { failedOwnActions, inheritedBypassSafety, inheritedCheckEvaluation, parseFailedActionOutput, parseJobFailure, sameActionFailure, unrelatedFailureWait } from "../src/babysitter/ci-attribution.ts";
 import { approvedIfOutside, directMergeReadiness, resolveBabysitterMerge, snapshotCheckEvidence } from "../src/babysitter/merge.ts";
 import { missingRequiredChecks } from "../src/babysitter/wait.ts";
 
@@ -40,7 +40,22 @@ describe("Babysitter CI attribution", () => {
     expect(sameActionFailure(own, undefined)).toBe(false);
   });
 
+  it("preserves exact step, output and infrastructure text when caching a small part of a long log", () => {
+    const runner = "The runner has received a shutdown signal. ".padEnd(199, "x") + "🚀";
+    const line = "FAIL test/雪\uD800.test.ts";
+    const step = "pnpm test \uDC00";
+    const result = parseJobFailure("setup\n".repeat(1000) + log([runner, line, line], step));
+    expect(result.facts).toEqual({ gate: false, infrastructure: runner.slice(0, 200) });
+    expect(result.output).toEqual({ step: `##[group]Run ${step}`, lines: new Set([runner, line]) });
+  });
+
+  it("keeps all output when the failed step fills the log", () => {
+    const line = "FAIL " + "x".repeat(300_000);
+    expect(parseJobFailure(log([line])).output?.lines).toEqual(new Set([line]));
+  });
+
   it("finds runner and network errors, and gate jobs that only report other jobs", () => {
+    const jobFailureFacts = (text: string) => parseJobFailure(text).facts;
     expect(jobFailureFacts(log(["##[error]Error: Unexpected HTTP response: 504"]))).toEqual({ infrastructure: "Error: Unexpected HTTP response: 504", gate: false });
     expect(jobFailureFacts("2026-11-09T00:00:00Z ##[error]The runner has received a shutdown signal.")).toMatchObject({ infrastructure: "The runner has received a shutdown signal." });
     expect(jobFailureFacts(log(["Error: connect ECONNREFUSED 127.0.0.1:3000"]))).toEqual({ gate: false });
