@@ -9,6 +9,7 @@ import { isRuntimeNumber, isRuntimeString } from '../../internal/runtime-type.ts
 import { isRuntimeRecord } from '../../internal/runtime-type.ts'
 import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
+import { nonDefaultBase } from '../stack.ts'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import type { ClaimState } from './claim-state.ts'
 import { isStatusDeliveryCurrent, statusContentKey, statusProjectionText, statusAcknowledgementSchema, statusDeliverySchema, statusOutboxPrefix, statusSentPrefix, statusWriterPrefix, statusTargetKey, workerBlockerPrefix, type StatusDelivery } from './status-delivery.ts'
@@ -470,7 +471,8 @@ export class PullRequestInbox {
     if (!s.lease) delete s.prospectivePush
     this.compactTerminal(s)
     const head = s.pr?.head?.sha
-    const value = JSON.stringify(s), summary = JSON.stringify(summaryOf(s))
+    const waitUntil = s.wait && !s.wait.wake && !(s.pr && nonDefaultBase(s.pr)) ? s.wait.retryAt ?? Number.MAX_SAFE_INTEGER : undefined
+    const value = JSON.stringify(s), summary = JSON.stringify({ ...summaryOf(s), waitUntil })
     const stored = this.stored.get(s)
     if (stored?.value !== value || stored.summary !== summary) {
       const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
@@ -1483,11 +1485,28 @@ export class PullRequestInbox {
   }
   /** Waiting PRs that received events since the host last evaluated their wait. */
   async waitsToEvaluate(includeExternal = false, includeIdle = false): Promise<Snapshot[]> {
+    const waits = await this.waitingSnapshots(includeExternal || includeIdle ? '' : 'AND generation>handled')
+    return waits.filter(snapshot => snapshot.generation > snapshot.handled || includeExternal && (snapshot.wait?.wake || snapshot.wait?.retryAt !== undefined) || includeIdle && !snapshot.wait?.wake)
+  }
+  /** Skip unchanged waits until their retry time. Stacks, external probes and older summaries have no waitUntil. */
+  async dueWaits(now: number): Promise<Snapshot[]> {
+    return await this.waitingSnapshots(`AND (generation>handled OR COALESCE(
+      CASE WHEN json_valid(summary) THEN json_extract(summary, '$.waitUntil') END <= ?, 1))`, [now])
+  }
+  async workerBlockerCandidates(): Promise<Snapshot[]> {
+    return await this.waitingSnapshots(`AND CASE
+      WHEN NOT json_valid(summary) THEN 1
+      WHEN json_type(summary, '$.wait') IS NOT 'object' THEN 1
+      ELSE json_extract(summary, '$.wait.kind')='external'
+        AND json_extract(summary, '$.wait.wake') IS NULL
+        AND json_extract(summary, '$.wait.retryAt') IS NULL END`)
+  }
+  private async waitingSnapshots(condition: string, args: number[] = []): Promise<Snapshot[]> {
     if (!this.repositories.length) return []
     const repositories = this.repositoryFilter()
     const rows = await this.read(`SELECT repository, number, value FROM ${this.openRows()} WHERE scope=? AND status IN ${notTerminal} AND ${repositories.sql}
-      AND waiting=1 AND lease IS NULL ${includeExternal || includeIdle ? '' : 'AND generation>handled'} ORDER BY dirty_at, number, repository`, [this.scope, ...repositories.args])
-    return rows.flatMap(row => this.parseRow(row, value => this.cleanSnapshot(parseSnapshot(value))) ?? []).filter(snapshot => snapshot.generation > snapshot.handled || includeExternal && (snapshot.wait?.wake || snapshot.wait?.retryAt !== undefined) || includeIdle && !snapshot.wait?.wake)
+      AND waiting=1 AND lease IS NULL ${condition} ORDER BY dirty_at, number, repository`, [this.scope, ...repositories.args, ...args])
+    return rows.flatMap(row => this.parseRow(row, value => this.cleanSnapshot(parseSnapshot(value))) ?? [])
   }
   /** Records that the host evaluated a wait's new events and the wait still holds. */
   async acknowledgeWait(observed: Snapshot, signal?: AbortSignal, mergeBlocker?: string, diagnosis?: { retryAt: number; action?: string }): Promise<boolean> {

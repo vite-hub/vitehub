@@ -1605,7 +1605,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   async function evaluateWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
     signal.throwIfAborted();
     let queueDeadline: AbortSignal | undefined;
-    for (const snapshot of await pullRequestInbox.waitsToEvaluate(true, true)) {
+    for (const snapshot of await pullRequestInbox.dueWaits(Date.now())) {
       step("waits", `${snapshot.repository}#${snapshot.number}`);
       const parentMerged = await stackParentMerged(snapshot, signal);
       signal.throwIfAborted();
