@@ -6,7 +6,7 @@
  */
 
 import type { AgentChannelStateWrites } from "../internal/channel-state.ts"
-import type { AgentStateCacheMutation } from "../internal/state-lock.ts"
+import type { AcquireLockWithResult, AgentStateCacheMutation } from "../internal/state-lock.ts"
 import { retrySqliteBusy } from "../internal/sqlite-busy.ts"
 import { parseAgentStateQueueEntry } from "../internal/state-queue.ts"
 import { FAILED_WEBHOOK_DELIVERY_VALUE, UNSETTLED_WEBHOOK_VALUE } from "../internal/state-webhook-queue.ts"
@@ -140,7 +140,8 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     ttlMs: number,
     mutations: readonly AgentStateCacheMutation[],
     keys: readonly string[],
-  ): Promise<{ lock: Lock | null, values: unknown[] }> {
+    onContentionMutations?: readonly AgentStateCacheMutation[],
+  ): Promise<AcquireLockWithResult> {
     return await retrySqliteBusy(async () => {
       await this.cleanupExpiredStateIfDue()
       const expiresAt = Date.now() + ttlMs
@@ -149,24 +150,32 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         ON CONFLICT (thread_id) DO UPDATE SET token = excluded.token, expires_at = excluded.expires_at
           WHERE ${this.tables.locks}.expires_at <= ${this.dialect.now}
         RETURNING thread_id`
+      const contention = onContentionMutations ?? []
       if (this.dialect.name === "sqlite" && this.driver.batch) {
         const lockExists = `EXISTS (SELECT 1 FROM ${this.tables.locks} WHERE thread_id = ? AND token = ?)`
+        const lockMissing = `NOT ${lockExists}`
         const readStatements = this.cacheReadStatements(keys, lockExists, [threadId, token])
         const statements: SqliteAgentStateBatchStatement[] = [
           { args: [threadId, token, ttlMs], sql: acquireSql },
           ...mutations.map(mutation => this.guardedCacheMutationStatement(mutation, lockExists, [threadId, token])),
+          ...contention.map(mutation => this.guardedCacheMutationStatement(mutation, lockMissing, [threadId, token])),
           ...readStatements,
         ]
         const results = await this.batch(statements, "write")
-        if ((results[0]?.length ?? 0) === 0) return { lock: null, values: [] }
+        if ((results[0]?.length ?? 0) === 0) {
+          return contention.length > 0 ? { contentionApplied: true, lock: null, values: [] } : { lock: null, values: [] }
+        }
         return {
           lock: { expiresAt, threadId, token },
-          values: this.mapCacheReadResults(keys, results.slice(1 + mutations.length)),
+          values: this.mapCacheReadResults(keys, results.slice(1 + mutations.length + contention.length)),
         }
       }
       return await this.transaction(async (tx) => {
         const acquired = await this.sql(tx, acquireSql, [threadId, token, ttlMs])
-        if (acquired.length === 0) return { lock: null, values: [] }
+        if (acquired.length === 0) {
+          for (const mutation of contention) await this.applyCacheMutation(tx, mutation)
+          return contention.length > 0 ? { contentionApplied: true, lock: null, values: [] } : { lock: null, values: [] }
+        }
         for (const mutation of mutations) await this.applyCacheMutation(tx, mutation)
         return {
           lock: { expiresAt, threadId, token },

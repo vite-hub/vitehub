@@ -118,6 +118,21 @@ describe("atomic State cache lease mutations", () => {
       await expect(state.get("cursor")).resolves.toBe("100")
 
       reset()
+      const contendedWithPending = await acquireLockWith(
+        atomic,
+        "mail",
+        60_000,
+        [{ key: "cursor", type: "set", value: "999" }],
+        ["cursor"],
+        [{ key: "pending", type: "set", value: true }],
+      )
+      expect(calls).toEqual({ batch: 1, execute: 0, transaction: 0 })
+      expect(contendedWithPending).toEqual({ contentionApplied: true, lock: null, values: [] })
+      await expect(state.get("cursor")).resolves.toBe("100")
+      await expect(state.get("pending")).resolves.toBe(true)
+      await state.delete("pending")
+
+      reset()
       const released = await releaseLockWith(atomic, acquired.lock!, [{ key: "cursor", type: "set", value: "105" }], ["cursor", "pending"])
       expect(calls).toEqual({ batch: 1, execute: 0, transaction: 0 })
       expect(released).toEqual({ committed: true, values: ["105", null] })
@@ -252,5 +267,20 @@ describe("atomic State cache lease mutations", () => {
     expect(new Set(names)).toEqual(new Set(["existing-cache"]))
     await state.acquireLock("ordinary-thread", 60_000)
     expect(names.at(-1)).toBe("thread:ordinary-thread")
+  })
+
+  it("applies onContentionMutations atomically on Cloudflare DO and reports contentionApplied", async () => {
+    const { actor } = await durableState()
+    const namespace = { idFromName: (name: string) => name, get: () => actor }
+    const state = requireAtomicAgentStateLock(createCloudflareAgentState({ namespace }))
+    await state.connect()
+    const first = await acquireLockWith(state, "mail", 60_000, [], [], [{ key: "pending", type: "set", value: true }])
+    expect(first.lock).not.toBeNull()
+    expect(first.contentionApplied).toBeUndefined()
+    await expect(state.get("pending")).resolves.toBeNull()
+
+    const contended = await acquireLockWith(state, "mail", 60_000, [], [], [{ key: "pending", type: "set", value: true }])
+    expect(contended).toEqual({ contentionApplied: true, lock: null, values: [] })
+    await expect(state.get("pending")).resolves.toBe(true)
   })
 })

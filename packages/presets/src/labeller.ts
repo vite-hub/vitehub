@@ -8,7 +8,7 @@ import type { GmailChannelOptions, GmailClient, GmailLabelSettings, GmailMessage
 import { channelMessageContextKey } from "@vite-hub/agent/channels"
 import * as v from "valibot"
 import { hasRuntimeType, isRuntimeObject } from "@vite-hub/runtime/internal/runtime-type"
-import { presetsErrorDiagnostics } from "./error-diagnostics.ts"
+import { labellerErrorDiagnostics } from "./labeller-error-diagnostics.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 
 export interface LabellerLabel extends GmailLabelSettings {}
@@ -86,12 +86,12 @@ const maxHeaderValueLength = 1_000
 const reservedLabels = new Set(["NONE", "INBOX", "TRASH", "SPAM", "UNREAD", "STARRED", "IMPORTANT", "SENT", "DRAFT", "ALL", "CATEGORY_PERSONAL", "CATEGORY_SOCIAL", "CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_FORUMS"])
 
 function validateLabels(labels: Readonly<Record<string, LabellerLabel>>): void {
-  if (!isRuntimeObject(labels) || Array.isArray(labels)) throw presetsErrorDiagnostics.PRESETS_LABELLER_LABELS_INVALID()
+  if (!isRuntimeObject(labels) || Array.isArray(labels)) throw labellerErrorDiagnostics.PRESETS_LABELLER_LABELS_INVALID()
   for (const [name, value] of Object.entries(labels)) {
     if (!name.trim() || name.length > 225 || /\p{Cc}/u.test(name) || reservedLabels.has(name.toUpperCase())) {
-      throw presetsErrorDiagnostics.PRESETS_LABELLER_LABEL_NAME_INVALID({ name })
+      throw labellerErrorDiagnostics.PRESETS_LABELLER_LABEL_NAME_INVALID({ name })
     }
-    if (!isRuntimeObject(value) || Array.isArray(value)) throw presetsErrorDiagnostics.PRESETS_LABELLER_LABEL_SETTINGS_INVALID({ name })
+    if (!isRuntimeObject(value) || Array.isArray(value)) throw labellerErrorDiagnostics.PRESETS_LABELLER_LABEL_SETTINGS_INVALID({ name })
   }
 }
 
@@ -99,7 +99,7 @@ function patternList(value: LabellerPattern | undefined): readonly string[] | un
   if (value === undefined) return
   const values = Array.isArray(value) ? value : [value]
   if (!values.length || values.some(item => !hasRuntimeType(item, "string") || item.length === 0 || item.length > maxPatternLength)) {
-    throw presetsErrorDiagnostics.PRESETS_LABELLER_PATTERN_INVALID({ max: maxPatternLength })
+    throw labellerErrorDiagnostics.PRESETS_LABELLER_PATTERN_INVALID({ max: maxPatternLength })
   }
   return values
 }
@@ -108,7 +108,7 @@ function compilePattern(value: string): RegExp | undefined {
   const regex = /^\/(.*)\/([a-z]*)$/.exec(value)
   if (!regex) return
   if (regex[1]!.length > maxPatternLength || /[^imsu]/.test(regex[2]!)) {
-    throw presetsErrorDiagnostics.PRESETS_LABELLER_REGEX_FLAGS_INVALID()
+    throw labellerErrorDiagnostics.PRESETS_LABELLER_REGEX_FLAGS_INVALID()
   }
   const source = regex[1]!
   for (let index = 0; index < source.length; index++) {
@@ -116,15 +116,15 @@ function compilePattern(value: string): RegExp | undefined {
     if (character === "\\") {
       const escaped = source[++index]
       if (!escaped || !"\\^$.*+?()[]{}|/".includes(escaped)) {
-        throw presetsErrorDiagnostics.PRESETS_LABELLER_REGEX_ESCAPE_INVALID()
+        throw labellerErrorDiagnostics.PRESETS_LABELLER_REGEX_ESCAPE_INVALID()
       }
     }
     else if ("()[]{}*+?".includes(character)) {
-      throw presetsErrorDiagnostics.PRESETS_LABELLER_REGEX_SYNTAX_UNSUPPORTED()
+      throw labellerErrorDiagnostics.PRESETS_LABELLER_REGEX_SYNTAX_UNSUPPORTED()
     }
   }
   try { return new RegExp(source, regex[2]!) }
-  catch { throw presetsErrorDiagnostics.PRESETS_LABELLER_REGEX_INVALID() }
+  catch { throw labellerErrorDiagnostics.PRESETS_LABELLER_REGEX_INVALID() }
 }
 
 type CompiledPattern = RegExp | string
@@ -216,14 +216,14 @@ function selectedConfidence(result: LabellerResult): number | undefined {
 function validateAction(name: string, action: LabellerAction): void {
   for (const key of ["archive", "read", "star", "trash"] as const) {
     if (action[key] !== undefined && !hasRuntimeType(action[key], "boolean")) {
-      throw presetsErrorDiagnostics.PRESETS_LABELLER_ACTION_FLAG_INVALID({ name, key })
+      throw labellerErrorDiagnostics.PRESETS_LABELLER_ACTION_FLAG_INVALID({ name, key })
     }
   }
 }
 
 function compileRule(name: string, rule: LabellerRule, labels: Readonly<Record<string, LabellerLabel>>, depth = 0): CompiledLabellerRule {
-  if (depth > 8) throw presetsErrorDiagnostics.PRESETS_LABELLER_RULE_NESTING_TOO_DEEP()
-  if (!isRuntimeObject(rule)) throw presetsErrorDiagnostics.PRESETS_LABELLER_RULE_INVALID({ name })
+  if (depth > 8) throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_NESTING_TOO_DEEP()
+  if (!isRuntimeObject(rule)) throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_INVALID({ name })
   validateAction(`rule "${name}"`, rule)
   const from = compilePatterns(rule.from)
   const to = compilePatterns(rule.to)
@@ -236,16 +236,16 @@ function compileRule(name: string, rule: LabellerRule, labels: Readonly<Record<s
   if (headerEntries.length) {
     headers = []
     for (const [header, value] of headerEntries) {
-      if (!header.trim() || header.length > maxHeaderValueLength) throw presetsErrorDiagnostics.PRESETS_LABELLER_RULE_HEADER_INVALID({ name })
+      if (!header.trim() || header.length > maxHeaderValueLength) throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_HEADER_INVALID({ name })
       const compiled = compilePatterns(value)
       if (compiled) headers.push([header.toLowerCase(), compiled])
     }
   }
   if (rule.label !== undefined && (!Object.hasOwn(labels, rule.label) || !rule.label.trim())) {
-    throw presetsErrorDiagnostics.PRESETS_LABELLER_RULE_LABEL_UNDECLARED({ name })
+    throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_LABEL_UNDECLARED({ name })
   }
   if (rule.label === undefined && (rule.archive === true || rule.read === true || rule.star === true || rule.trash === true)) {
-    throw presetsErrorDiagnostics.PRESETS_LABELLER_RULE_LABEL_MISSING({ name })
+    throw labellerErrorDiagnostics.PRESETS_LABELLER_RULE_LABEL_MISSING({ name })
   }
   const not = rule.not ? compileRule(`${name}.not`, rule.not, labels, depth + 1) : undefined
   return {
@@ -264,36 +264,36 @@ function compileRule(name: string, rule: LabellerRule, labels: Readonly<Record<s
 
 function validateAndCompileOptions(options: LabellerOptions): readonly CompiledLabellerRule[] {
   for (const key of ["dryRun", "hideUnmanagedLabels", "relabel", "trashEnabled"] as const) {
-    if (!hasRuntimeType(options[key], "boolean")) throw presetsErrorDiagnostics.PRESETS_LABELLER_OPTION_NOT_BOOLEAN({ key })
+    if (!hasRuntimeType(options[key], "boolean")) throw labellerErrorDiagnostics.PRESETS_LABELLER_OPTION_NOT_BOOLEAN({ key })
   }
   validateLabels(options.labels)
   const labelCount = Object.keys(options.labels).length
-  if (labelCount < 1 || labelCount > 254) throw presetsErrorDiagnostics.PRESETS_LABELLER_LABEL_COUNT_INVALID()
+  if (labelCount < 1 || labelCount > 254) throw labellerErrorDiagnostics.PRESETS_LABELLER_LABEL_COUNT_INVALID()
   if (!Number.isSafeInteger(options.bodyLimit) || options.bodyLimit < 1 || options.bodyLimit > maxBodyLimit) {
-    throw presetsErrorDiagnostics.PRESETS_LABELLER_BODY_LIMIT_INVALID({ max: maxBodyLimit })
+    throw labellerErrorDiagnostics.PRESETS_LABELLER_BODY_LIMIT_INVALID({ max: maxBodyLimit })
   }
   if (!Number.isFinite(options.minConfidence) || options.minConfidence < 0 || options.minConfidence > 1) {
-    throw presetsErrorDiagnostics.PRESETS_LABELLER_MIN_CONFIDENCE_INVALID()
+    throw labellerErrorDiagnostics.PRESETS_LABELLER_MIN_CONFIDENCE_INVALID()
   }
-  if (!isRuntimeObject(options.rules) || Array.isArray(options.rules)) throw presetsErrorDiagnostics.PRESETS_LABELLER_RULES_INVALID()
+  if (!isRuntimeObject(options.rules) || Array.isArray(options.rules)) throw labellerErrorDiagnostics.PRESETS_LABELLER_RULES_INVALID()
   const compiledRules: CompiledLabellerRule[] = []
   for (const [name, rule] of Object.entries(options.rules || {})) compiledRules.push(compileRule(name, rule, options.labels))
-  if (!isRuntimeObject(options.actions) || Array.isArray(options.actions)) throw presetsErrorDiagnostics.PRESETS_LABELLER_ACTIONS_INVALID()
+  if (!isRuntimeObject(options.actions) || Array.isArray(options.actions)) throw labellerErrorDiagnostics.PRESETS_LABELLER_ACTIONS_INVALID()
   for (const [label, action] of Object.entries(options.actions || {})) {
-    if (!Object.hasOwn(options.labels, label)) throw presetsErrorDiagnostics.PRESETS_LABELLER_ACTION_LABEL_UNDECLARED({ label })
-    if (!isRuntimeObject(action) || Array.isArray(action)) throw presetsErrorDiagnostics.PRESETS_LABELLER_ACTION_INVALID({ label })
+    if (!Object.hasOwn(options.labels, label)) throw labellerErrorDiagnostics.PRESETS_LABELLER_ACTION_LABEL_UNDECLARED({ label })
+    if (!isRuntimeObject(action) || Array.isArray(action)) throw labellerErrorDiagnostics.PRESETS_LABELLER_ACTION_INVALID({ label })
     validateAction(`action "${label}"`, action)
   }
-  if (!isRuntimeObject(options.cleanup) || Array.isArray(options.cleanup)) throw presetsErrorDiagnostics.PRESETS_LABELLER_CLEANUP_INVALID()
+  if (!isRuntimeObject(options.cleanup) || Array.isArray(options.cleanup)) throw labellerErrorDiagnostics.PRESETS_LABELLER_CLEANUP_INVALID()
   for (const [name, rule] of Object.entries(options.cleanup)) {
     if (!isRuntimeObject(rule) || !hasRuntimeType(rule.label, "string") || !Object.hasOwn(options.labels, rule.label)) {
-      throw presetsErrorDiagnostics.PRESETS_LABELLER_CLEANUP_LABEL_UNDECLARED({ name })
+      throw labellerErrorDiagnostics.PRESETS_LABELLER_CLEANUP_LABEL_UNDECLARED({ name })
     }
     if (/["\\\p{Cc}]/u.test(rule.label)) {
-      throw presetsErrorDiagnostics.PRESETS_LABELLER_CLEANUP_LABEL_NAME_INVALID({ name })
+      throw labellerErrorDiagnostics.PRESETS_LABELLER_CLEANUP_LABEL_NAME_INVALID({ name })
     }
     if (!Number.isSafeInteger(rule.olderThan) || rule.olderThan < 1) {
-      throw presetsErrorDiagnostics.PRESETS_LABELLER_CLEANUP_OLDER_THAN_INVALID({ name })
+      throw labellerErrorDiagnostics.PRESETS_LABELLER_CLEANUP_OLDER_THAN_INVALID({ name })
     }
   }
   return compiledRules
@@ -337,7 +337,7 @@ export const labeller: LabellerAgent = defineAgent({
       materializingTemplate = false
       return defineAgent({
         channels: { gmail: gmail({ dryRun: true }) },
-        driver: { run: (): LabellerResult => { throw presetsErrorDiagnostics.PRESETS_LABELLER_LABEL_COUNT_INVALID() } },
+        driver: { run: (): LabellerResult => { throw labellerErrorDiagnostics.PRESETS_LABELLER_LABEL_COUNT_INVALID() } },
         intercept: (): LabellerDecision | undefined => undefined,
       })
     }
@@ -453,7 +453,7 @@ async function trashMessages(client: GmailClient, ids: string[]) {
  */
 export async function cleanupLabeller(agent: LabellerAgent, options: CleanupLabellerOptions = {}): Promise<CleanupLabellerResult> {
   const channel = agent.channels?.gmail
-  if (!channel) throw presetsErrorDiagnostics.PRESETS_LABELLER_CLEANUP_AGENT_INVALID()
+  if (!channel) throw labellerErrorDiagnostics.PRESETS_LABELLER_CLEANUP_AGENT_INVALID()
   const apply = options.apply === true && agent.options.dryRun === false && agent.options.trashEnabled === true
   const rules = Object.entries(agent.options.cleanup)
   if (!rules.length) return { applied: apply, rules: [] }

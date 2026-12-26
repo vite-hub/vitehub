@@ -1,4 +1,4 @@
-import { defineDiagnostics } from "nostics"
+import { defineDiagnostics } from "./lazy-diagnostics.ts"
 import { agentDiagnosticOptions } from "./agent-diagnostic-options.ts"
 
 export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
