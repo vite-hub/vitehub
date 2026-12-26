@@ -83,6 +83,19 @@ describe("Gmail message body", () => {
   })
 
   it.each([
+    [1, "\r\n"],
+    [2, "\r\n"],
+    [3, "\r\n"],
+    [76, "\r\n"],
+    [20_000, "\n"],
+  ])("reads a long body whose base64 has a line break every %i characters", async (width, newline) => {
+    const content = "Line of text\r\n".repeat(20_000)
+    const data = Buffer.from(content).toString("base64").replace(new RegExp(`.{${width}}`, "g"), `$&${newline}`)
+    const client = async () => ({ id: "m1", threadId: "thread-1", payload: { mimeType: "text/plain", body: { data } } })
+    expect((await getGmailMessage(client, "m1", 20))?.body).toBe("Line of text\nLine of")
+  })
+
+  it.each([
     { name: "a multi-byte character", mimeType: "text/plain", content: `${" ".repeat(49_150)}a\u00E9b`, limit: 2, text: "a\u00E9" },
     { name: "an entity", mimeType: "text/html", content: `${" ".repeat(49_150)}a&nbsp;b`, limit: 2, text: "a " },
     { name: "a tag", mimeType: "text/html", content: `ab<a title="${"x".repeat(60_000)}">cd`, limit: 4, text: "ab c" },
