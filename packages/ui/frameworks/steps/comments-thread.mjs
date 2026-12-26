@@ -14,8 +14,6 @@ const typed = async (page, selector, text) => {
   await page.locator(selector).first().pressSequentially(text)
 }
 
-// Hydration can defer the first motion preference read until the list changes.
-// Start the page-lifetime listener before comparing mounted resources.
 export const ready = page => page.evaluate(() => import("/steps/thread-motion.mjs"))
 
 export default quiet([
