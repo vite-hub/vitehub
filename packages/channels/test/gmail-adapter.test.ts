@@ -500,13 +500,13 @@ describe("Gmail HTTP Batch API", () => {
     })
   })
 
-  it("rethrows outer 429 from the batch endpoint without fanning out to individual GETs", async () => {
+  it.each([429, 403])("rethrows outer quota errors (%i) without fanning out to individual GETs", async (status) => {
     let singleCalls = 0
     const fetchImpl: typeof globalThis.fetch = async (input) => {
       const url = new URL(String(input))
       if (url.href === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "tok", expires_in: 3600 })
       if (url.pathname === "/batch/gmail/v1") {
-        return Response.json({ error: { code: 429, message: "Too Many Requests" } }, { status: 429 })
+        return Response.json({ error: { code: status, errors: [{ reason: "userRateLimitExceeded" }], message: "Too Many Requests" } }, { status })
       }
       singleCalls += 1
       return Response.json(rawApiMessage("m1", "Ok", "Body"))
@@ -514,7 +514,7 @@ describe("Gmail HTTP Batch API", () => {
     const client = createGmailOAuthClient({ clientId: "c", clientSecret: "s", refreshToken: "r" }, fetchImpl)
     await expect(getGmailMessages(client, ["m1", "m2"], 1000)).rejects.toMatchObject({
       code: "CHANNEL_GMAIL_REQUEST_FAILED",
-      status: 429,
+      status,
     })
     expect(singleCalls).toBe(0)
   })

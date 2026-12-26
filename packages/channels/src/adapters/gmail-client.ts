@@ -306,7 +306,16 @@ function requestUrl(request: GmailRequest): string {
   return url.toString()
 }
 
-const batchFallbackHttpStatuses = new Set([403, 404, 405, 501])
+function isGmailQuotaError(body: unknown): boolean {
+  if (!isRecord(body) || !isRecord(body.error)) return false
+  if (body.error.status === "RESOURCE_EXHAUSTED") return true
+  const errors = body.error.errors
+  return Array.isArray(errors) && errors.some((entry: unknown) =>
+    isRecord(entry) && typeof entry.reason === "string" && /^(?:userRateLimitExceeded|rateLimitExceeded|dailyLimitExceeded|quotaExceeded)$/.test(entry.reason),
+  )
+}
+
+const batchFallbackHttpStatuses = new Set([404, 405, 501])
 const batchFallbackConnectionCodes = new Set(["CONNECTIONS_APPROVAL_REQUIRED", "CONNECTIONS_DENIED", "CONNECTIONS_ORIGIN_NOT_ALLOWED"])
 const clientBatchExecutors = new WeakMap<GmailClient, GmailBatchExecutor>()
 
@@ -314,6 +323,7 @@ async function parseBatchHttpResponse(response: Response, expectedCount: number)
   if (!response.ok) {
     if (batchFallbackHttpStatuses.has(response.status)) return { fallback: true }
     const body = await responseJson(response)
+    if (response.status === 403 && !isGmailQuotaError(body)) return { fallback: true }
     throw gmailRequestError("Gmail POST batch", response.status, googleErrorMessage(body))
   }
   const text = await response.text()
