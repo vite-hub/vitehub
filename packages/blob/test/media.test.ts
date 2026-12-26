@@ -242,6 +242,14 @@ describe("media records on the fs driver", () => {
     expect(pages()).toBe(0)
   })
 
+  it("shares legacy discovery across distinct deduplicated uploads", async () => {
+    const pages = countSingleItemPages("_vitehub/media/records/")
+    for (const name of ["first", "second", "third"]) {
+      ok(await storage.media.put(`${name}.txt`, name, { dedupe: true }))
+    }
+    expect(pages()).toBe(1)
+  })
+
   it("recovers an unindexed pre-upgrade record after removing a newer owner", async () => {
     ok(await storage.put("older.txt", "same"))
     const older = ok(await storage.media.get("older.txt"))!

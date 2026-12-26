@@ -486,8 +486,8 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     return { bytes, record: await saveAnalysis(record, stored ?? "create") ?? record }
   }
 
-  async function requireRecord(pathname: string): Promise<MediaRecord> {
-    const record = await load(pathname)
+  async function requireRecord(pathname: string, options?: BlobDriverReadOptions): Promise<MediaRecord> {
+    const record = await load(pathname, options)
     if (!record) throw blobError("BLOB_NOT_FOUND", "media", store, { detail: `Blob ${pathname} was not found in store ${store}.` })
     return record
   }
@@ -509,7 +509,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const record = await load(pathname, options)
       if (record?.hash === hash) return record
     }
-    for await (const pathname of hashIndex.matchingPaths(hash)) {
+    for (const pathname of await hashIndex.legacyCandidates(hash)) {
       if (candidates?.includes(pathname)) continue
       const record = await load(pathname, options)
       if (record?.hash !== hash) continue
@@ -552,7 +552,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
   }
 
   async function removeMedia(pathname: string): Promise<void> {
-    const record = await readRecord(pathname)
+    const record = await readRecord(pathname, { fresh: true })
     unwrap(await context.storage.delete(pathname))
     for (const crop of Object.values(record?.crops ?? {})) {
       if (crop.replacement) await removeReplacement(crop.replacement, pathname)
@@ -566,8 +566,8 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     if (!object) throw blobError("BLOB_NOT_FOUND", "media", store, { detail: `Blob ${from} was not found in store ${store}.` })
     if (canonical(from) === canonical(to)) return await requireRecord(from)
     if (!overwrite && await driver.head(to)) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Blob ${to} already exists in store ${store}.` })
-    const destination = overwrite ? await readRecord(to) : undefined
-    const record = await requireRecord(from)
+    const destination = overwrite ? await readRecord(to, { fresh: true }) : undefined
+    const record = await requireRecord(from, { fresh: true })
     const moved = await copyObject(from, to)
     let crops: Record<string, MediaCrop> | undefined
     for (const [name, crop] of Object.entries(record.crops ?? {})) {
@@ -657,7 +657,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     }
     const contentType = putOptions.contentType ?? blobType ?? analysis.probe?.contentType
     const object = unwrap(await context.storage.put(pathname, bytes, { ...putOptions, ...(contentType ? { contentType } : {}) }))
-    const previous = await readRecord(object.pathname)
+    const previous = await readRecord(object.pathname, { fresh: true })
     const now = new Date().toISOString()
     const record = probed({ ...objectRecord(object, previous), updatedAt: now }, object, analysis)
     if (!previous) record.createdAt = now

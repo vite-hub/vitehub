@@ -87,7 +87,7 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
     }
   }
 
-  async function* matchingPaths(hash: string) {
+  async function* storedRecords() {
     let cursor: string | null = null
     do {
       const page = await listRecordPage(cursor)
@@ -95,7 +95,7 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
         const batch = page.items.slice(index, index + mediaConcurrency)
         const records = await Promise.all(batch.map(async object => sanitizeRecord(await readJson(object.pathname, { fresh: true }))))
         for (const record of records) {
-          if (record?.hash === hash) yield record.pathname
+          if (record) yield record
         }
       }
       cursor = page.cursor
@@ -104,7 +104,8 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
 
   async function repair(hash: string, excluding: string): Promise<void> {
     const excluded = canonical(excluding)
-    for await (const pathname of matchingPaths(hash)) {
+    for await (const { pathname, hash: storedHash } of storedRecords()) {
+      if (storedHash !== hash) continue
       if (canonical(pathname) === excluded) continue
       await writeJson(hashPath(hash), { pathname })
       return
@@ -112,8 +113,27 @@ export function createMediaHashIndex(context: MediaHashIndexContext) {
     await driver.delete([hashPath(hash)])
   }
 
+  let legacyPaths: Promise<Map<string, string[]>> | undefined
+
+  async function collectLegacyPaths() {
+    const paths = new Map<string, string[]>()
+    for await (const { pathname, hash } of storedRecords()) {
+      if (!hash) continue
+      const matches = paths.get(hash)
+      if (matches) matches.push(pathname)
+      else paths.set(hash, [pathname])
+    }
+    return paths
+  }
+
   return {
-    matchingPaths,
+    async legacyCandidates(hash: string) {
+      legacyPaths ??= collectLegacyPaths().catch((error) => {
+        legacyPaths = undefined
+        throw error
+      })
+      return (await legacyPaths).get(hash) ?? []
+    },
     async candidates(hash: string, options?: BlobDriverReadOptions): Promise<string[] | undefined> {
       return hashEntryPathnames(await readJson(hashPath(hash), options))
     },

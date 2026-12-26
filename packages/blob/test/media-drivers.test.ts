@@ -94,7 +94,11 @@ describe("media on Vercel Blob", () => {
 
   it.each(["private", "public"] as const)("updates fresh hash memberships on a %s store", async (access) => {
     const storage = createBlobStorage(createBundledVercelBlobDriver({ access, driver: "vercel", token: "token" }), "default", { images: false })
+    ok(await storage.media.put("a.txt", "old"))
+    const recordPath = "_vitehub/media/records/a.txt.json"
+    const staleRecord = new Uint8Array(vercel.objects.get(recordPath)!.body)
     const first = ok(await storage.media.put("a.txt", "same"))
+    vercel.staleReads.set(recordPath, staleRecord)
     const path = `_vitehub/media/hashes/${first.hash}.json`
     vercel.staleReads.set(path, new Uint8Array(vercel.objects.get(path)!.body))
     ok(await storage.media.put("b.txt", "same"))
