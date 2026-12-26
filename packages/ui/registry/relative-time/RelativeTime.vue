@@ -19,6 +19,7 @@ const RelativeTimeLoading = defineComponent({
       threshold: props.threshold,
       format: props.format,
       locale: props.locale,
+      includeTip: false,
     }));
     return () => {
       const current = time.value;
@@ -41,7 +42,7 @@ import type { RelativeTimeProps } from "./types.ts";
 defineOptions({ inheritAttrs: false });
 const { at, threshold = "3w", format = "long", locale = "en", plain = false } = defineProps<RelativeTimeProps>();
 const attrs = useAttrs();
-const { time } = useRelativeTime(() => ({ at, threshold, format, locale }));
+const { time } = useRelativeTime(() => ({ at, threshold, format, locale, includeTip: false }));
 </script>
 
 <template>

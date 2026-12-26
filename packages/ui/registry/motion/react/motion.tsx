@@ -39,14 +39,14 @@ export function MorphText({ text, render, ref, ...rest }: MorphTextProps) {
   return render ? renderSlot(render, { props: part, children: seed }) : <span {...part}>{seed}</span>;
 }
 
-export function RollNumber({ value, format, text, render, ref, style, ...rest }: RollNumberProps) {
+export function RollNumber({ value, format, text, render, ref, ...rest }: RollNumberProps) {
   const show = (next: number) => text ?? (format ?? String)(next);
   const [seed] = useState(() => show(value));
   const [element, attach] = useMotionElement(ref, show(value));
   useEffect(() => {
     if (element.current) rollNumber(element.current, value, (next) => text ?? (format ?? String)(next));
   }, [element, value, text, format]);
-  const part = { ...rest, "data-slot": "roll-number", style: { ...style, fontVariantNumeric: "tabular-nums" }, ref: attach };
+  const part = { ...rest, "data-slot": "roll-number", ref: attach };
   return render ? renderSlot(render, { props: part, children: seed }) : <span {...part}>{seed}</span>;
 }
 

@@ -16,6 +16,7 @@ export const RelativeTime = defineComponent({
     const { time, tip } = useRelativeTime(() => ({
       at: props.at,
       format: props.format,
+      includeTip: !props.plain,
       locale: props.locale,
       threshold: props.threshold,
     }));
