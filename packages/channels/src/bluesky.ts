@@ -154,6 +154,7 @@ const labels = new Set<string>(["porn", "sexual", "nudity", "graphic-media"])
 const postCollection = "app.bsky.feed.post"
 const defaultJetstream = "wss://jetstream2.us-east.bsky.network/subscribe"
 const queueCompactThreshold = 1024
+const queueLimit = 4096
 
 function invalid(detail: string): Error {
   return blueskyErrors.BLUESKY_POST_INVALID({ detail })
@@ -480,6 +481,10 @@ async function* socketMessages(url: URL, signal: AbortSignal): AsyncGenerator<un
   const onMessage = (event: MessageEvent) => {
     if (ended) return
     queue.push(event.data)
+    if (queue.length - head >= queueLimit) {
+      ended = true
+      socket.close()
+    }
     notify()
   }
   const end = () => {

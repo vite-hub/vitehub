@@ -474,7 +474,7 @@ describe("bluesky().firehose()", () => {
     socket.emit({ did: "did:plc:alice", time_us: at + 2, kind: "account", account: { active: true } })
     socket.emitRaw("not json at all")
     socket.emitRaw(` { "did" : "did:plc:alice" , "time_us" : ${at + 3} , "kind" : "commit" , "commit" : { "rev" : "r" , "operation" : "create" , "collection" : "app.bsky.feed.post" , "rkey" : "ws" , "cid" : "bafy" , "record" : { "text" : "spaced" } } } `)
-    socket.emitRaw(`{"did":"did:plc:alice","time_us":${at + 4},"kind":"\\u0063ommit","commit":{"rev":"r","operation":"create","collection":"app.bsky.feed.post","rkey":"uni","cid":"bafy","record":{"text":"escaped"}}}`)
+    socket.emitRaw(`{"did":"did:plc:alice","time_us":${at + 4},"kind":"\\u0063ommit","\\u0063ommit":{"rev":"r","operation":"create","collection":"app.bsky.feed.post","rkey":"uni","cid":"bafy","record":{"text":"escaped"}}}`)
     socket.emit(post(at + 5, "plain"))
     await vi.waitFor(() => expect(seen).toHaveLength(3))
     await stop()
@@ -540,10 +540,12 @@ describe("bluesky().firehose()", () => {
     await vi.waitFor(() => expect(FakeSocket.opened).toHaveLength(1))
     const first = FakeSocket.opened[0]!
     const startAt = Number(new URL(first.url).searchParams.get("cursor"))
-    first.emit(post(startAt + 1, "a"))
+    for (let i = 0; i < 4094; i++) first.emit(post(startAt + 1, "a"))
     first.emit(post(startAt + 2, "b"))
+    expect(first.closed).toBe(false)
     first.emit(post(startAt + 3, "c"))
-    first.close()
+    expect(first.closed).toBe(true)
+    first.emit(post(startAt + 3, "d"))
 
     await vi.waitFor(() => {
       expect(rkeys).toEqual(["a", "b", "c"])
