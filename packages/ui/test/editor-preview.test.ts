@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
+import { Plugin } from "@tiptap/pm/state";
 import type { Editor } from "@tiptap/vue-3";
 import { h } from "vue";
 import { describe, expect, it, vi } from "vitest";
@@ -176,7 +177,12 @@ describe("EditorPreview", () => {
   it("follows a text-linked Edit target when only the editor gains a block", async () => {
     await mounted();
     await preview("[data-source-text]").trigger("pointerover");
-    editor.commands.insertContentAt(0, { type: "paragraph", content: [{ type: "text", text: "Inserted" }] });
+    editor.registerPlugin(new Plugin({
+      appendTransaction(transactions, _, state) {
+        if (transactions.some(transaction => transaction.getMeta("prepend"))) return state.tr.insert(0, state.doc.firstChild!);
+      },
+    }));
+    editor.view.dispatch(editor.state.tr.setMeta("prepend", true));
     await vi.waitFor(() => expect(emitted("update:hoveredPath")).toBe("4"));
     await wrapper.find('[data-slot="editor-preview-edit"]').trigger("click");
     expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("4");

@@ -361,11 +361,13 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
 
   function connectEditor(editor: Editor) {
     const onTransaction = ({ transaction }: EditorEvents["transaction"]) => {
-      if (transaction.docChanged && editTarget?.hasAttribute("data-source-text")) refresh();
+      // The final document includes any transactions appended by plugins.
+      if (transaction.before !== editor.state.doc && editTarget?.hasAttribute("data-source-text")) refresh();
     };
     editor.registerPlugin(sourceLinkPlugin());
     editor.on("transaction", onTransaction);
     editor.on("selectionUpdate", syncActive);
+    if (editTarget?.hasAttribute("data-source-text")) refresh();
     markEditor();
     return () => {
       editor.off("transaction", onTransaction);
