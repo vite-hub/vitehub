@@ -105,7 +105,7 @@ function decodeMimeBody(data: string, charset: string | undefined, partial: bool
 
 export function bodyText(parts: GmailApiPart[], limit: number): string {
   const part = messageBodyPart(parts)
-  const data = part?.body?.data ?? ""
+  const data = (part?.body?.data ?? "").replace(/\s+/g, "")
   const contentType = part?.headers?.find(header => header.name.toLowerCase() === "content-type")?.value
   const charset = contentType?.match(/;\s*charset\s*=\s*(?:"([^"\r\n]+)"|([^;\s]+))/i)
   for (let length = Math.max(limit * 8, 65_536); ; length *= 4) {
