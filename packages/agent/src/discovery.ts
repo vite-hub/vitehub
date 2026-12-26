@@ -553,7 +553,7 @@ function agentOptionsMayDeclareWebhookPaths(options: ObjectExpression, scope: Sc
   if (channels !== undefined) {
     if (isUndefinedExpression(channels, scope)) return false
     if (channels.type === "ArrayExpression") {
-      if (channels.elements.some(element => !element || element.type === "SpreadElement" || typeof staticValue(resolveValue(element, scope).node) !== "string")) return true
+      if (channels.elements.length) return true
     }
     else if (channels.type === "ObjectExpression") {
       if (!literalProperties(channels)) return true

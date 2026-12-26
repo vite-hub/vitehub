@@ -1690,6 +1690,25 @@ describe("agent Vite plugin", () => {
     expect(route).not.toContain("internal/workspace/runtime")
   })
 
+  it("keeps production webhook middleware for a re-exported named Channel", async () => {
+    const root = await tempRoot("vitehub-agent-named-hook-")
+    await mkdir(join(root, "server/agents"), { recursive: true })
+    await mkdir(join(root, "server/channels"), { recursive: true })
+    await writeFile(join(root, "server/agents/support.ts"), "import { defineAgent } from 'vite-hub/agent'\nexport default defineAgent({ channels: ['hooks'], driver: { run: () => 'ok' } })")
+    await writeFile(join(root, "server/channels/hooks.ts"), "export { default } from '../hooks'")
+    await writeFile(join(root, "server/hooks.ts"), "import { defineChannel } from '@vite-hub/channels'\nimport { webhook } from '@vite-hub/channels/adapters'\nexport default defineChannel({ adapter: webhook({ path: '/hooks/support', secret: false }), on: { webhook: () => undefined } })")
+    const result = await resolveAgentViteConfig(hubAgent(), { root })
+    expect(result).toMatchObject({
+      nitro: {
+        handlers: expect.arrayContaining([expect.objectContaining({
+          handler: join(root, ".vitehub/agent/declared-webhook-route.ts"),
+          middleware: true,
+          route: "/**",
+        })]),
+      },
+    })
+  })
+
   it("registers global declared-webhook-route middleware only when an alias or declared webhook path exists", async () => {
     const labellerRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-labeller-mw-"))
     onTestFinished(() => rm(labellerRoot, { force: true, recursive: true }))
