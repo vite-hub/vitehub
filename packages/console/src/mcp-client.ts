@@ -1,3 +1,4 @@
+import { mcpDiscoveryFetch } from "@vite-hub/internal/mcp-discovery"
 import { auth, discoverOAuthServerInfo, extractWWWAuthenticateParams, UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -339,11 +340,12 @@ async function runClient<T>(scope: ConsoleMcpScope, connection: StoredConnection
   let challenge: ConsoleMcpChallenge | undefined
   const fetchWithTimeout = withTimeout(options.timeoutMs ?? requestTimeoutMs, scope)
   const headers = connection.bearer ? { authorization: `Bearer ${connection.bearer}` } : {}
+  const discovery = mcpDiscoveryFetch(fetchWithTimeout)
   const transport = new StreamableHTTPClientTransport(new URL(connection.url), {
     ...(connection.auth === "oauth" ? { authProvider: oauthProvider(scope, connection, { onAuthorize: () => { authorizing = true } }) } : {}),
     ...(Object.keys(headers).length ? { requestInit: { headers } } : {}),
     fetch: async (input, init) => {
-      const response = await fetchWithTimeout(input, init)
+      const response = await discovery.fetch(input, init)
       if (response.status === 401) challenge = extractWWWAuthenticateParams(response)
       return response
     },
@@ -351,8 +353,8 @@ async function runClient<T>(scope: ConsoleMcpScope, connection: StoredConnection
   const client = new Client(clientInfo, { capabilities: {}, jsonSchemaValidator: { getValidator: () => input => ({ data: input as never, errorMessage: undefined, valid: true }) } })
   try {
     await client.connect(transport, { timeout: requestTimeoutMs })
-    connection.protocolVersion = transport.protocolVersion
-    connection.server = serverInfo(client, transport.protocolVersion) ?? connection.server
+    connection.protocolVersion = discovery.protocolVersion ?? transport.protocolVersion
+    connection.server = serverInfo(client, connection.protocolVersion) ?? connection.server
     const value = await run(client)
     connection.status = "connected"
     delete connection.error
