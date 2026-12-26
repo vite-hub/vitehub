@@ -403,19 +403,16 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
           }
         }
       }
-      const emptyQueues: string[] = []
+      const queuesWithCapacity: string[] = []
       for (const { free, queue } of toClaim) {
         if (closed) return
         const claimedAt = performance.now()
         const claimed = await claim(queue, free)
-        if (claimed.length === 0) {
-          emptyQueues.push(queue)
-          continue
-        }
+        if (claimed.length < free) queuesWithCapacity.push(queue)
         for (const row of claimed) start(row, claimedAt)
       }
-      if (useListenBackoff && listenLive && emptyQueues.length > 0) {
-        recordWake(await nextWakeDelay(emptyQueues))
+      if (useListenBackoff && listenLive && queuesWithCapacity.length > 0) {
+        recordWake(await nextWakeDelay(queuesWithCapacity))
       }
       if (useListenBackoff && listenLive) {
         const computed = backoffWait(nextWakeMs)
@@ -428,6 +425,7 @@ export function createPostgresQueueEngine(options: PostgresQueueEngineOptions): 
     }
     catch (error) {
       wait = Math.max(pollIntervalMs, 5000)
+      shortenTo = wait
       console.error(`[vitehub:queue] The postgres provider cannot read the jobs in ${base}. It retries on the next poll.`, error)
     }
     finally {

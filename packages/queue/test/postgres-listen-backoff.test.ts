@@ -178,6 +178,54 @@ describe("postgres queue LISTEN idle backoff", () => {
     expect(ranAt - sentAt).toBeLessThan(800)
   })
 
+  it.each(["startup", "notification"])("keeps the delayed job deadline after a partial claim on %s", async (trigger) => {
+    const pool = new TrackedPool({ pglite })
+    const release = deferred()
+    const ran: string[] = []
+    const { engine } = createEngine({
+      jobs: {
+        concurrency: 2,
+        run: async (job) => {
+          ran.push(job.id)
+          if (job.id === "busy") await release.promise
+        },
+      },
+    }, pool)
+
+    try {
+      if (trigger === "notification") {
+        await engine.start()
+        await vi.waitFor(() => expect(pool.pollReads).toBeGreaterThan(0))
+      }
+      await engine.enqueue("jobs", [
+        { id: "busy", payload: {} },
+        { delaySeconds: 0.3, id: "later", payload: {} },
+      ])
+      if (trigger === "startup") await engine.start()
+      await vi.waitFor(() => expect(ran).toEqual(["busy", "later"]), { timeout: 1500 })
+    }
+    finally {
+      release.resolve()
+    }
+  })
+
+  it("shortens the idle timer when a notification claim fails", async () => {
+    const pool = new TrackedPool({ pglite })
+    const { engine } = createEngine({ jobs: { run: async () => {} } }, pool)
+    const timer = vi.spyOn(globalThis, "setTimeout")
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    await engine.start()
+    await vi.waitFor(() => expect(timer.mock.calls.some(call => call[1] === 30_000)).toBe(true))
+
+    const query = pool.query.bind(pool)
+    vi.spyOn(pool, "query").mockImplementation(async (text, params) => {
+      if (text.includes("next_jobs")) throw new Error("Claim failed")
+      return await query(text, params)
+    })
+    await engine.enqueue("jobs", [{ id: "retry", payload: {} }])
+    await vi.waitFor(() => expect(timer.mock.calls.some(call => call[1] === 5000)).toBe(true))
+  })
+
   it("wakes up on time for retries with backoff and job.retry() while sleeping in idle backoff", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
     const pool = new TrackedPool({ pglite })
