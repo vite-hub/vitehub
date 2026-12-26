@@ -6,7 +6,7 @@ import { workspaceConflict, workspaceError } from "../core/errors.ts"
 import { contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { createSnapshotFromEntries, diffSnapshots } from "../storage/utils.ts"
-import { assertDiffInsideSessionPaths, assertPathInSessionScope, filterSessionDiff, isMissingWorkspacePathError, pathIntersectsSessionScope, scopedSearchQuery } from "./scope.ts"
+import { assertDiffInsideSessionPaths, assertPathInSessionScope, filterSessionDiff, isMissingWorkspacePathError, leafDirectories, pathIntersectsSessionScope, scopedSearchQuery } from "./scope.ts"
 import { createPeriodicWorkspaceProgress, withWorkspaceProgress, type WorkspaceProgressReporter } from "./progress.ts"
 import { createTarGz, type TarEntry } from "./tar.ts"
 import { resolveWorkspaceRevisionMaterializer } from "../storage/materialization.ts"
@@ -968,15 +968,14 @@ async function materializeWorkspace(
       return !!compressed && compressed.byteLength <= archiveBudget && await extractSessionArchive(host, root, compressed, abortSignal)
     }
     if (archiveBudget > 0 && files.length >= sessionArchiveMinFiles && bytes <= archiveBudget && await tryArchive()) return
-    for (const entry of entries.filter(entry => entry.type === "directory")) {
+    await mapHostMaterialization(host, leafDirectories(entries), async (path) => {
       abortSignal?.throwIfAborted()
-      await host.fs.mkdir(toHostPath(root, entry.path), { recursive: true, signal: abortSignal })
-    }
+      await host.fs.mkdir(toHostPath(root, path), { recursive: true, signal: abortSignal })
+    }, abortSignal)
     abortSignal?.throwIfAborted()
     await mapHostMaterialization(host, files, async (entry) => {
       abortSignal?.throwIfAborted()
       const target = toHostPath(root, entry.path)
-      await ensureHostParent(host, target, abortSignal)
       const content = isGitSymlinkEntry(entry) && typeof entry.metadata?.symlinkTarget === "string"
         ? contentToBytes(entry.metadata.symlinkTarget)
         : contentToBytes(await workspace.readFile(entry.path, { encoding: "binary" }))
@@ -1191,12 +1190,22 @@ export async function createHostedWorkspaceSession(
         resolveExecutable: false,
         include: entry => entry.type === "file" && searchRoots.some(path => !path || entry.path === path || entry.path.startsWith(`${path}/`)),
       })
-      for (const entry of entries) {
-        const content = await inspectHost(host, async () => await host.fs.readFile(toHostPath(root, entry.path)))
-        if (content === null) continue
-        const text = new TextDecoder().decode(content)
-        hits.push(...searchText(entry.path, text, { ...scoped, limit: limit - hits.length }))
-        if (hits.length >= limit) break
+      const batchSize = resolveHostInspectionConcurrency(host)
+      for (let offset = 0; offset < entries.length && hits.length < limit; offset += batchSize) {
+        const batch = await mapHostInspections(host, entries.slice(offset, offset + batchSize), async (entry) => {
+          try {
+            return { content: await inspectHost(host, async () => await host.fs.readFile(toHostPath(root, entry.path))) }
+          }
+          catch (error) {
+            return { error }
+          }
+        })
+        for (const [index, read] of batch.entries()) {
+          if ("error" in read) throw read.error
+          if (read.content === null) continue
+          hits.push(...searchText(entries[offset + index]!.path, new TextDecoder().decode(read.content), { ...scoped, limit: limit - hits.length }))
+          if (hits.length >= limit) break
+        }
       }
       return hits
     },
