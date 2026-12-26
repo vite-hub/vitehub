@@ -368,6 +368,10 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         filters.push("agent_name = ?")
         values.push(listOptions.agentName.trim())
       }
+      if (listOptions.conversation) {
+        filters.push("json_extract(summary, '$.threadId') = ? AND json_extract(summary, '$.origin') = ?")
+        values.push(listOptions.conversation.threadId, listOptions.conversation.origin)
+      }
       if (listOptions.capabilityId?.trim()) {
         filters.push(`(EXISTS (SELECT 1 FROM json_each(json_extract(summary, '$.capabilityIds')) WHERE value = ?)
           OR (${needsCapabilityFallback} AND EXISTS (

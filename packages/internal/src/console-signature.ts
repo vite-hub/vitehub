@@ -170,10 +170,51 @@ export function isConsoleKeyName(name: string): boolean {
   return keyNamePattern.test(name)
 }
 
+type ConsoleSubtleCrypto = typeof crypto.subtle
+type ConsoleVerifyKey = Awaited<ReturnType<ConsoleSubtleCrypto["importKey"]>>
+
+interface CachedPublicKey {
+  raw: Uint8Array<ArrayBuffer>
+  cryptoKey?: Promise<ConsoleVerifyKey>
+  subtle?: ConsoleSubtleCrypto
+}
+
+const maxCachedPublicKeys = 64
+const publicKeyByEncoded = new Map<string, CachedPublicKey>()
+
+function cachePublicKey(encoded: string, raw: Uint8Array<ArrayBuffer>): CachedPublicKey {
+  const entry: CachedPublicKey = { raw }
+  if (publicKeyByEncoded.size >= maxCachedPublicKeys) {
+    const oldest = publicKeyByEncoded.keys().next().value
+    if (oldest !== undefined) publicKeyByEncoded.delete(oldest)
+  }
+  publicKeyByEncoded.set(encoded, entry)
+  return entry
+}
+
+function importVerifyKey(publicKey: Uint8Array<ArrayBuffer>): Promise<ConsoleVerifyKey> {
+  const subtle = crypto.subtle
+  if (publicKey.byteLength !== 32) return subtle.importKey("raw", publicKey, ed25519, false, ["verify"])
+  const encoded = base64url(publicKey)
+  const entry = publicKeyByEncoded.get(encoded) ?? cachePublicKey(encoded, new Uint8Array(publicKey))
+  if (entry.cryptoKey && entry.subtle === subtle) return entry.cryptoKey
+  const pending = subtle.importKey("raw", entry.raw, ed25519, false, ["verify"]).catch((error) => {
+    if (entry.cryptoKey === pending) entry.cryptoKey = undefined
+    throw error
+  })
+  entry.cryptoKey = pending
+  entry.subtle = subtle
+  return pending
+}
+
 /** The 32 bytes of a public key, or `undefined` when the value is not a base64url raw Ed25519 public key. */
 export function readConsolePublicKey(value: string): Uint8Array<ArrayBuffer> | undefined {
-  const bytes = fromBase64url(value.trim())
-  return bytes?.length === 32 ? bytes : undefined
+  const trimmed = value.trim()
+  const cached = publicKeyByEncoded.get(trimmed)
+  if (cached) return cached.raw.slice()
+  const bytes = fromBase64url(trimmed)
+  if (bytes?.length !== 32) return undefined
+  return cachePublicKey(trimmed, bytes).raw.slice()
 }
 
 async function importPrivateKey(seed: string) {
@@ -215,7 +256,7 @@ export async function verifyConsoleBytes(publicKey: Uint8Array<ArrayBuffer>, sig
   const decoded = fromBase64url(signature)
   if (decoded?.length !== 64) return false
   try {
-    return await crypto.subtle.verify(ed25519, await crypto.subtle.importKey("raw", publicKey, ed25519, false, ["verify"]), decoded, bytes)
+    return await crypto.subtle.verify(ed25519, await importVerifyKey(publicKey), decoded, bytes)
   }
   catch {
     return false
@@ -310,9 +351,13 @@ function failure(code: ConsoleSignatureCode, message: string, status: 401 | 500 
 
 /** The public keys of an env, by name, or the failure for an env without any, or with one that is not a key. */
 export function readConsolePublicKeys(env: Readonly<Record<string, unknown>>): Map<string, Uint8Array<ArrayBuffer>> | ConsoleSignatureFailure {
+  const matching: string[] = []
+  for (const variable in env) {
+    if (variable.startsWith(consolePublicKeyPrefix) && Object.hasOwn(env, variable)) matching.push(variable)
+  }
+  if (matching.length > 1) matching.sort()
   const keys = new Map<string, Uint8Array<ArrayBuffer>>()
-  for (const variable of Object.keys(env).sort()) {
-    if (!variable.startsWith(consolePublicKeyPrefix)) continue
+  for (const variable of matching) {
     const name = variable.slice(consolePublicKeyPrefix.length)
     const value = env[variable]
     if (String(value) !== value || !value.trim()) continue
@@ -375,7 +420,7 @@ export async function verifyConsoleSignature(options: { headers: Headers, keys: 
   const text = consoleSignedText({ bodySha256: fields.body, caller: callerValue, key: fields.key, method: options.method, origin, target: requestTarget(new URL(options.url)), timestamp: fields.t, version: fields.version === "v2" ? consoleSectionsSignatureVersion : consoleSignatureVersion })
   let matched = false
   try {
-    const key = await crypto.subtle.importKey("raw", publicKey, ed25519, false, ["verify"])
+    const key = await importVerifyKey(publicKey)
     matched = await crypto.subtle.verify(ed25519, key, signature, encoder.encode(text))
   }
   catch {

@@ -40,12 +40,16 @@ export function parsePublicOrigin(value: string): string | undefined {
   return url.origin
 }
 
+let lastPublicUrl: { value: string, origin: string } | undefined
+
 function runtimePublicUrl(request?: Pick<Request, "url">): string | undefined {
   const cloudflareValue = getCloudflareEnv({ req: request })?.[publicUrlEnv]
   const value = typeof cloudflareValue === "string" ? cloudflareValue : globalThis.process?.env?.[publicUrlEnv]
   if (!value) return undefined
+  if (lastPublicUrl?.value === value) return lastPublicUrl.origin
   const origin = parsePublicOrigin(value)
   if (!origin) throw runtimeErrorDiagnostics.RUNTIME_PUBLIC_URL_INVALID()
+  lastPublicUrl = { value, origin }
   return origin
 }
 

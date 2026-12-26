@@ -344,4 +344,147 @@ describe("Env access grants", () => {
       expect.objectContaining({ action: "use", actor, outcome: "succeeded", traceId: "trace-1" }),
     );
   });
+
+  it("awaits eager schema statements in order and propagates failures", async () => {
+    const { envSqlRunner } = await import("../src/database.ts");
+    const calls: string[] = [];
+    const driver = {
+      batch: vi.fn(),
+      all: () => [],
+      async run() {
+        calls.push("start");
+        await Promise.resolve();
+        calls.push("end");
+        if (calls.length === 4) throw new Error("schema failure");
+      },
+    };
+    const runner = envSqlRunner(driver);
+    await expect(runner.define(sql`SELECT 1`, sql`SELECT 2`)).rejects.toThrow("schema failure");
+    expect(calls).toEqual(["start", "end", "start", "end"]);
+  });
+
+  it("exports the started and failed events when an eager secret query fails", async () => {
+    const { db } = setup();
+    const { createDatabaseEnvStore } = await import("../src/database.ts");
+    const driver = {
+      batch: vi.fn(),
+      run: async (query: Parameters<typeof db.run>[0]) => await db.run(query),
+      async all(): Promise<unknown[]> {
+        throw new Error("read failed");
+      },
+    };
+    const store = createDatabaseEnvStore({ db: driver, encryptionKeys: [new Uint8Array(32).fill(7)] });
+    const emit = vi.fn();
+    const bridge = createEnvBridge({ ...store, emit, runtimeActor: agent.actor });
+    await expect(bridge.use(admin, "gmail", "gmail.fetch", vi.fn())).rejects.toMatchObject({
+      code: "ENV_BRIDGE_OPERATION_FAILED",
+    });
+    expect(driver.batch).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenNthCalledWith(1, expect.objectContaining({ outcome: "started" }));
+    expect(emit).toHaveBeenNthCalledWith(2, expect.objectContaining({ outcome: "failed" }));
+  });
+
+  it("batches audit started + secret read in bridge.use() and rolls back on audit failure", async () => {
+    const { db } = setup();
+    let batchCalls = 0;
+    let failNextBatch = false;
+    const rawBatch = (db as unknown as { batch: (items: unknown[]) => Promise<unknown[]> }).batch.bind(db);
+    const wrappedDb = {
+      all: (query: Parameters<typeof db.all>[0]) => db.all(query),
+      run: (query: Parameters<typeof db.run>[0]) => db.run(query),
+      batch: async (statements: unknown[]) => {
+        batchCalls++;
+        if (failNextBatch) {
+          failNextBatch = false;
+          throw new Error("simulated D1 batch failure");
+        }
+        return await rawBatch(statements);
+      },
+    };
+    const { createDatabaseEnvStore } = await import("../src/database.ts");
+    const store = createDatabaseEnvStore({ db: wrappedDb, encryptionKeys: [new Uint8Array(32).fill(7)] });
+    const emit = vi.fn();
+    const bridge = createEnvBridge({ ...store, emit, runtimeActor: agent.actor });
+    await bridge.replace(admin, { key: "gmail", value: "oauth-token", expectedRevision: null });
+    batchCalls = 0;
+    emit.mockClear();
+
+    const value = await bridge.use(admin, "gmail", "gmail.fetch", (secret) => secret.unseal());
+    expect(value).toBe("oauth-token");
+    expect(batchCalls).toBe(1);
+    expect(emit).toHaveBeenCalledTimes(2);
+
+    const run = vi.fn();
+    emit.mockClear();
+    failNextBatch = true;
+    await expect(bridge.use(admin, "gmail", "gmail.fetch", run)).rejects.toMatchObject({
+      code: "ENV_BRIDGE_AUDIT_FAILED",
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+
+    await db.run(sql`UPDATE vitehub_env_secrets SET payload = 'corrupted' WHERE key = 'gmail'`);
+    await expect(bridge.use(admin, "gmail", "gmail.fetch", run)).rejects.toMatchObject({
+      code: "ENV_BRIDGE_OPERATION_FAILED",
+    });
+    expect(run).not.toHaveBeenCalled();
+    const events = await bridge.activity(admin, "gmail");
+    expect(events[0]).toMatchObject({ action: "use", outcome: "failed" });
+    expect(events[1]).toMatchObject({ action: "use", outcome: "started" });
+  });
+
+  it("queries access.grants() only once per bridge.permissions() call", async () => {
+    const { store } = setup();
+    const grants = vi.fn((key: string) => store.access.grants(key));
+    const bridge = createEnvBridge({
+      secrets: store.secrets,
+      access: { ...store.access, grants },
+      runtimeActor: agent.actor,
+    });
+    await bridge.replace(admin, { key: "github", value: "secret", expectedRevision: null });
+    await bridge.grant(admin, { key: "github", actor: agent.actor, permissions: ["inspect", "use"] });
+    grants.mockClear();
+
+    expect(await bridge.permissions(agent, "github")).toEqual(["inspect", "use"]);
+    expect(grants).toHaveBeenCalledTimes(1);
+  });
+
+  it("defers database binding inspection until the first request runs", async () => {
+    const { db } = setup();
+    let activeDb: typeof db | undefined;
+    const lazyDb = new Proxy(
+      {},
+      {
+        get(_target, property) {
+          if (!activeDb) throw new Error("No active Worker request binding.");
+          const value: unknown = Reflect.get(activeDb, property);
+          return typeof value === "function" ? value.bind(activeDb) : value;
+        },
+      },
+    ) as unknown as typeof db;
+    const { createDatabaseEnvStore } = await import("../src/database.ts");
+    const store = createDatabaseEnvStore({ db: lazyDb, encryptionKeys: [new Uint8Array(32).fill(7)] });
+    const bridge = createEnvBridge({ ...store, runtimeActor: agent.actor });
+
+    activeDb = db;
+    await bridge.replace(admin, { key: "gmail", value: "deferred-token", expectedRevision: null });
+    expect(await bridge.use(admin, "gmail", "gmail.fetch", (secret) => secret.unseal())).toBe("deferred-token");
+
+    let activeSequential: { all: typeof db.all; run: typeof db.run } | undefined;
+    const lazySequential = new Proxy(
+      {},
+      {
+        get(_target, property) {
+          if (!activeSequential) throw new Error("No active Worker request binding.");
+          const value: unknown = Reflect.get(activeSequential, property);
+          return typeof value === "function" ? value.bind(activeSequential) : value;
+        },
+      },
+    ) as unknown as typeof db;
+    const sequentialStore = createDatabaseEnvStore({ db: lazySequential, encryptionKeys: [new Uint8Array(32).fill(7)] });
+    const sequentialBridge = createEnvBridge({ ...sequentialStore, runtimeActor: agent.actor });
+
+    activeSequential = { all: db.all.bind(db), run: db.run.bind(db) };
+    expect(await sequentialBridge.use(admin, "gmail", "gmail.fetch", (secret) => secret.unseal())).toBe("deferred-token");
+  });
 });

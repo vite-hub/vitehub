@@ -63,29 +63,27 @@ export function cloudflareOwners(target: Record<PropertyKey, unknown> | undefine
   ]
 }
 
-function asCloudflareWorkerEnv(value: unknown): CloudflareWorkerEnv {
-  // SAFETY: Cloudflare hosts store Worker bindings as a key-value record on the `env` property.
-  return value as CloudflareWorkerEnv
+function envRecord(value: unknown): CloudflareWorkerEnv | undefined {
+  // SAFETY: Host runtimes expose Cloudflare Worker bindings as a plain record or host Proxy.
+  return value ? value as CloudflareWorkerEnv : undefined
 }
 
-export function getCloudflareEnv(event: unknown, options: { fallback?: boolean } = {}): CloudflareWorkerEnv | undefined {
+export function getCloudflareEnv(event: unknown, options?: { fallback?: boolean }): CloudflareWorkerEnv | undefined {
   const target = ownObject(event)
   if (target) {
-    const direct = ownValue(target, "env")
-    if (direct) return asCloudflareWorkerEnv(direct)
+    const direct = envRecord(ownValue(target, "env"))
+    if (direct) return direct
     const context = ownObject(ownValue(target, "context"))
     if (context) {
-      const contextEnv = ownValue(ownObject(ownValue(context, "cloudflare")), "env")
-      if (contextEnv) return asCloudflareWorkerEnv(contextEnv)
-      const platform = ownObject(ownValue(context, "_platform"))
-      const platformEnv = ownValue(ownObject(ownValue(platform, "cloudflare")), "env")
-      if (platformEnv) return asCloudflareWorkerEnv(platformEnv)
+      const cf = envRecord(ownValue(ownObject(ownValue(context, "cloudflare")), "env"))
+      if (cf) return cf
+      const platformCf = envRecord(ownValue(ownObject(ownValue(ownObject(ownValue(context, "_platform")), "cloudflare")), "env"))
+      if (platformCf) return platformCf
     }
-    const req = ownObject(ownValue(target, "req"))
-    if (req) {
-      const reqEnv = ownValue(ownObject(ownValue(ownObject(ownValue(req, "runtime")), "cloudflare")), "env")
-      if (reqEnv) return asCloudflareWorkerEnv(reqEnv)
-    }
+    const reqCf = envRecord(ownValue(ownObject(ownValue(ownObject(ownValue(ownObject(ownValue(target, "req")), "runtime")), "cloudflare")), "env"))
+    if (reqCf) return reqCf
+    const runtimeCf = envRecord(ownValue(ownObject(ownValue(ownObject(ownValue(target, "runtime")), "cloudflare")), "env"))
+    if (runtimeCf) return runtimeCf
   }
-  return options.fallback === false ? undefined : getActiveCloudflareEnv()
+  return options?.fallback === false ? undefined : getActiveCloudflareEnv()
 }

@@ -344,4 +344,63 @@ describe("outbox batch statement", () => {
     expect(second.id).not.toBe(first.id)
     expect(await outbox.list()).toEqual([expect.objectContaining({ id: first.id, payload: "first" })])
   })
+
+  it("prunes more than 100 expired held rows in chunked DELETE statements and batches DDL", async () => {
+    const baseClient = createClient({ url: ":memory:" })
+    let roundTrips = 0
+    const instrumentedClient = new Proxy(baseClient, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target)
+        if ((prop === "execute" || prop === "batch") && typeof value === "function") {
+          return (...args: unknown[]) => {
+            roundTrips++
+            return Reflect.apply(value, target, args)
+          }
+        }
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    const config = { cloudflare: { binding: "DB" }, connection: { url: ":memory:" }, dialect: "sqlite", localLimits: "d1", name: "default" } as RuntimeDrizzleDatabaseConfig
+    const db = createDrizzleSqliteAdapter(config, {}, {
+      libsql: { createClient: () => instrumentedClient, drizzle: createLibsqlDrizzle },
+      missingConnection: "a URL",
+      requireRemoteUrl: false,
+    }) as unknown as TestDatabase
+    const outbox = createOutbox(db as never)
+
+    roundTrips = 0
+    await outbox.statement({ payload: "init", topic: "jobs" }, () => {})
+    expect(roundTrips).toBe(1)
+
+    const now = Date.now()
+    const expiredAt = now - 60_000
+    const stagedStatements: unknown[] = []
+    for (let index = 0; index < 105; index++) {
+      const staged = await outbox.statement({
+        idempotencyKey: `expired-${index}`,
+        options: { dedupeUntil: expiredAt },
+        payload: index,
+        topic: "jobs",
+      }, () => {}, { createdAt: expiredAt })
+      stagedStatements.push(staged.statement)
+    }
+    const kept = await outbox.statement({
+      idempotencyKey: "still-held",
+      options: { dedupeUntil: now + 60_000 },
+      payload: "keep",
+      topic: "jobs",
+    }, () => {}, { createdAt: expiredAt })
+    stagedStatements.push(kept.statement)
+    await db.batch(stagedStatements)
+    for (let batch = 0; batch < 3; batch++) {
+      const claimed = await outbox.claim({ limit: 50, now: expiredAt })
+      if (claimed.length) await outbox.settleMany!(claimed.map(entry => ({ entry, options: { now: expiredAt } })))
+    }
+
+    roundTrips = 0
+    expect(await outbox.prune(now)).toBe(105)
+    expect(roundTrips).toBe(3)
+    expect(await outbox.list()).toMatchObject([{ idempotencyKey: "still-held", state: "sent" }])
+    baseClient.close()
+  })
 })
