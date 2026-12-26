@@ -116,6 +116,7 @@ function createFakePostgres(scheduler: Pick<fc.Scheduler, "schedule">) {
   const sql = Object.assign(
     (strings: TemplateStringsArray, ...values: unknown[]) => scheduler.schedule(Promise.resolve(), strings[0]!.slice(0, 32)).then(() => run(strings.join("?"), values)),
     {
+      savepoint: (task: (inner: typeof sql) => Promise<void>) => task(sql),
       begin: async <T>(task: (transaction: typeof sql) => Promise<T>) => await task(sql),
       end: async () => {},
       async listen(channel: string, onnotify: (payload: string) => void, onlisten?: () => void) {
@@ -909,10 +910,22 @@ describe("Postgres bus message index and bounded retention delete", () => {
       }
       return Object.assign([], { count: 0 })
     }
+    const query = (strings: TemplateStringsArray, ...values: unknown[]) => run(strings.join("?"), values)
     const sql = Object.assign(
-      (strings: TemplateStringsArray, ...values: unknown[]) => run(strings.join("?"), values),
+      query,
       {
-        begin: async <T>(task: (transaction: typeof sql) => Promise<T>) => await task(sql),
+        begin: async (task: (transaction: typeof query) => Promise<void>) => {
+          let failed: unknown
+          const transactionQuery = Object.assign(
+            (strings: TemplateStringsArray, ...values: unknown[]) => query(strings, ...values).catch((error: unknown) => {
+              failed = error
+              throw error
+            }),
+            { savepoint: (inner: (sql: typeof query) => Promise<void>) => inner(query) },
+          )
+          await task(transactionQuery)
+          if (failed) throw failed
+        },
         end: async () => {},
         listen: async () => ({ unlisten: async () => {} }),
         options: postgres().options,
@@ -925,9 +938,7 @@ describe("Postgres bus message index and bounded retention delete", () => {
     const { queries, sql } = createRecordingPostgres()
     const bus = await createPostgresRealtimeBus({ client: sql, namespace: "retention-test" })
     try {
-      expect(queries.map(entry => entry.text)).toContain("savepoint vitehub_realtime_messages_index")
       expect(queries.map(entry => entry.text)).toContain("create index if not exists vitehub_realtime_messages_created_at on vitehub_realtime_messages (created_at)")
-      expect(queries.map(entry => entry.text)).toContain("release savepoint vitehub_realtime_messages_index")
 
       const large = new Uint8Array(9_000).fill(7)
       await bus.publish({ type: "update", room: "docs:a", epoch: "e1", data: large })
@@ -947,19 +958,13 @@ describe("Postgres bus message index and bounded retention delete", () => {
     { label: "direct 42501", error: Object.assign(new Error("must be owner of table"), { code: "42501" }) },
     { label: "nested cause 42501", error: new Error("query failed", { cause: Object.assign(new Error("permission denied"), { code: "42501" }) }) },
   ])("tolerates DML-only roles when creating the message index ($label)", async ({ error }) => {
-    const { queries, sql } = createRecordingPostgres({ indexError: error })
+    const { sql } = createRecordingPostgres({ indexError: error })
     const bus = await createPostgresRealtimeBus({ client: sql, namespace: "dml-only" })
-    try {
-      expect(queries.map(entry => entry.text)).toContain("rollback to savepoint vitehub_realtime_messages_index")
-    }
-    finally {
-      await bus.close()
-    }
+    await bus.close()
   })
 
   it("rethrows non-permission errors when creating the message index", async () => {
-    const { queries, sql } = createRecordingPostgres({ indexError: Object.assign(new Error("disk full"), { code: "53100" }) })
+    const { sql } = createRecordingPostgres({ indexError: Object.assign(new Error("disk full"), { code: "53100" }) })
     await expect(createPostgresRealtimeBus({ client: sql, namespace: "index-error" })).rejects.toThrow("disk full")
-    expect(queries.map(entry => entry.text)).toContain("rollback to savepoint vitehub_realtime_messages_index")
   })
 })

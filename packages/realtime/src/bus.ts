@@ -344,9 +344,16 @@ function isPostgresPermissionError(error: unknown): boolean {
   return false
 }
 
-interface PostgresClient {
+interface PostgresQuery {
   (strings: TemplateStringsArray, ...values: unknown[]): Promise<Array<Record<string, unknown>> & { count: number }>
-  begin<T>(task: (transaction: PostgresClient) => Promise<T>): Promise<T>
+}
+
+interface PostgresTransaction extends PostgresQuery {
+  savepoint(task: (inner: PostgresQuery) => Promise<void>): Promise<void>
+}
+
+interface PostgresClient extends PostgresQuery {
+  begin<T>(task: (transaction: PostgresTransaction) => Promise<T>): Promise<T>
   listen(channel: string, onnotify: (payload: string) => void, onlisten?: () => void): Promise<{ unlisten(): Promise<void> }>
   end(options?: { timeout?: number }): Promise<void>
   readonly options: import("postgres").ParsedOptions
@@ -407,13 +414,12 @@ export async function createPostgresRealtimeBus(connection: ({ client: unknown }
       await transaction`select pg_advisory_xact_lock(${postgresSetupLock})`
       await transaction`create table if not exists vitehub_realtime_rooms (namespace text not null, room_key text not null, epoch text not null, digest text, state bytea not null, pending boolean not null default false, updated_at timestamptz not null default now(), primary key (namespace, room_key))`
       await transaction`create table if not exists vitehub_realtime_messages (id bigserial primary key, payload bytea not null, created_at timestamptz not null default now())`
-      await transaction`savepoint vitehub_realtime_messages_index`
       try {
-        await transaction`create index if not exists vitehub_realtime_messages_created_at on vitehub_realtime_messages (created_at)`
-        await transaction`release savepoint vitehub_realtime_messages_index`
+        await transaction.savepoint(async (inner) => {
+          await inner`create index if not exists vitehub_realtime_messages_created_at on vitehub_realtime_messages (created_at)`
+        })
       }
       catch (error) {
-        await transaction`rollback to savepoint vitehub_realtime_messages_index`
         if (!isPostgresPermissionError(error)) throw error
       }
     })
