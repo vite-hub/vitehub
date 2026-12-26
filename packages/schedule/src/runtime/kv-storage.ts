@@ -34,8 +34,10 @@ interface ViteHubKVStorage {
   setMany?(entries: readonly { key: string, value: unknown }[], options?: { ttl?: Duration }): Promise<readonly [unknown, unknown]>
 }
 
+export const scheduleKVSetManyPartial: unique symbol = Symbol("vitehub.schedule.kv-set-many-partial")
+
 export function createScheduleKVStorage(kvStore: ViteHubKVStorage): ScheduleKVStorage {
-  return {
+  const storage: ScheduleKVStorage = {
     async delete(key) {
       const [error] = await kvStore.delete(key)
       if (error) throw error
@@ -89,4 +91,8 @@ export function createScheduleKVStorage(kvStore: ViteHubKVStorage): ScheduleKVSt
       return written ?? false
     } }),
   }
+  if (kvStore.setMany) {
+    Object.defineProperty(storage, scheduleKVSetManyPartial, { value: true })
+  }
+  return storage
 }

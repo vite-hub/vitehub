@@ -140,6 +140,33 @@ describe("KV Schedule Run Store batching", () => {
     expect(await store.listRuns({ idPrefix: "srun_static_", limit: 1, scheduleId: "job" })).toEqual([previous])
   })
 
+  it("keeps the run non-terminal when finishRun fails to persist the attempt", async () => {
+    const { kv } = createCountedViteHubKV()
+    const store = createKVScheduleRunStore({ kvStore: createScheduleKVStorage(kv) })
+    const at = new Date("2026-06-01T00:00:00.000Z")
+    const originalSetMany = kv.setMany.bind(kv)
+    let finishing = false
+    kv.setMany = async (entries, options) => {
+      if (finishing && entries.some(entry => entry.key.includes("/schedule-run-attempts/"))) {
+        return [new Error("attempt finish failed"), undefined]
+      }
+      return await originalSetMany(entries, options)
+    }
+
+    await expect(executeSchedule({
+      definition: { cron: "*/5 * * * *", run: async () => { finishing = true; return "ok" } },
+      runStore: store,
+      scheduleId: "finish-guard",
+      scheduledAt: at,
+      source: "static",
+      target: "finish-guard",
+    })).rejects.toThrow("attempt finish failed")
+
+    const [run] = await store.listRuns({ scheduleId: "finish-guard" })
+    expect(run?.status).toBe("running")
+    expect((await store.listAttempts(run!.id))[0]?.status).toBe("running")
+  })
+
   it("preserves checkpoint and previous run state when setMany fails during retirement", async () => {
     const { data, kv } = createCountedViteHubKV()
     const store = createKVScheduleRunStore({ kvStore: createScheduleKVStorage(kv) })

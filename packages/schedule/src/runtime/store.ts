@@ -3,6 +3,7 @@ import { parseDuration } from "@vite-hub/runtime"
 
 import type { Duration } from "@vite-hub/runtime"
 import type { ScheduleRunAttemptRecord, ScheduleRunError, ScheduleRunRecord, ScheduleRunAttemptStatus, ScheduleRunListOptions, ScheduleRunStatus, ScheduleRunStore } from "../types.ts"
+import { scheduleKVSetManyPartial } from "./kv-storage.ts"
 import type { ScheduleKVSetOptions, ScheduleKVStorage, ScheduleKVWriteEntry } from "./kv-storage.ts"
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -300,6 +301,7 @@ async function mapInBatches<T, U>(items: readonly T[], map: (item: T) => Promise
 export function createKVScheduleRunStore(options: KVScheduleStoreOptions): ScheduleRunStore {
   const prefix = options.prefix ?? "vitehub:schedule"
   const store = options.kvStore
+  const atomicSetMany = Boolean(store.setMany && !(scheduleKVSetManyPartial in store))
   type KeyKind = {
     attempt: StoredScheduleRunAttemptRecord
     attemptIds: string[]
@@ -425,6 +427,17 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
   }
 
   async function publishRun(writes: KVWrite[], retirement: KVWrite[], checkpoint?: KVWrite) {
+    if (atomicSetMany) {
+      const entries = [...writes, ...retirement]
+      if (checkpoint) entries.push(checkpoint)
+      try {
+        await store.setMany!(entries)
+      }
+      catch (error) {
+        await restoreRetirement(retirement, error)
+      }
+      return
+    }
     await writeMany(writes)
     try {
       await writeMany(retirement)
@@ -682,6 +695,10 @@ export function createKVScheduleRunStore(options: KVScheduleStoreOptions): Sched
         const { expiresAt, oneShot } = existingRun
         const storedRun = { ...serializeScheduleRun(nextRun), ...(oneShot ? { oneShot } : {}), ...(expiresAt === undefined ? {} : { expiresAt }) }
         async function writeRunLast(writes: KVWrite[]) {
+          if (atomicSetMany) {
+            await writeMany(writes)
+            return
+          }
           const terminal = writes.pop()!
           await writeMany(writes)
           await store.set(...terminal)
