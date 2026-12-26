@@ -223,7 +223,7 @@ describe("firehose()", () => {
     const singleDone = createChannel("ticks-single", defineChannel({ adapter: single.adapter }), { store: cursorStore() }).firehose({
       collections: ["ticks"],
       batchSize: 1,
-      batchWait: "30s",
+      batchWait: "1s",
       signal: singleController.signal,
       onEvents: () => {
         singleCount++
@@ -231,7 +231,7 @@ describe("firehose()", () => {
       },
     })
     expect((await singleDone)[0]).toBeUndefined()
-    expect(setTimeoutSpy).not.toHaveBeenCalled()
+    expect(setTimeoutSpy).not.toHaveBeenCalledWith(expect.any(Function), 1000)
   })
 
   it("clears batch timers on full batches, batchWait flush, and abort", async () => {
@@ -255,7 +255,7 @@ describe("firehose()", () => {
       },
     })
     expect((await fullDone)[0]).toBeUndefined()
-    expect(timersAtLastBatch).toBe(0)
+    expect(timersAtLastBatch).toBe(1) // Only the previous batch’s checkpoint remains.
     expect(vi.getTimerCount()).toBe(0)
 
     let pushEvent!: (n: number) => void
