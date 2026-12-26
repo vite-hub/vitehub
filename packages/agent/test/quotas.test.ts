@@ -308,9 +308,15 @@ it("counts settled deferred usage on a Driver failure", async () => {
   const agent = defineAgent({
     capabilities: [quotas(limits)],
     driver: { run() {
-      throw Object.assign(new Error("driver failed"), { usage: Promise.resolve({ totalTokens: 11 }) })
+      throw Object.assign(new Error("driver failed"), { usageRecord: { model: "test-model" }, usage: Promise.resolve({ totalTokens: 11 }) })
     } },
   })
   await expect(runAgentWithContext(agent, runtime, input)).rejects.toThrow("driver failed")
   expect(await counts()).toEqual([0, 11])
+})
+
+it("retains token counts alongside metadata-only usage records", async () => {
+  const run = () => ({ text: "ok", usageRecord: { model: "test-model" }, usage: { totalTokens: 150 } })
+  await runAgentWithContext(defineAgent({ capabilities: [quotas(limits)], driver: { run } }), runtime, input)
+  expect(await counts()).toEqual([1, 150])
 })

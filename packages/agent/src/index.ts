@@ -2716,20 +2716,29 @@ async function executeAgentInvocationWithCapacityLease<
     custom: boolean,
     context: InvocationRunContext<TRuntimeConfig, CALL_OPTIONS>,
   ): Promise<{ result: unknown } | undefined> {
+    let observed: AgentUsageRecord | undefined
+    const observe = (record: AgentUsageRecord) => { observed = record }
     let stream: AsyncIterable<unknown> | undefined
     if (isAsyncIterable(value)) {
-      stream = custom ? value : streamAgentOutputToEvents(value)
+      stream = custom ? value : streamAgentOutputToEvents(value, observe)
     }
     else if (hasTraceableStreamResult(value)) {
-      stream = streamAgentOutputToEvents(value)
+      stream = streamAgentOutputToEvents(value, observe)
     }
     else {
       const normalized = normalizeUIMessageStreamResponse(value)
       if (normalized) stream = toReadableAsyncIterableStream(uiMessageStreamFromResponse(normalized))
     }
     if (!stream) return
-    const streamed = withStreamedResult(stream, value, undefined, context.toolResults, context.tools)
-    for await (const _chunk of streamed.stream) {  }
+    const streamed = withStreamedResult(stream, value, undefined, context.toolResults, context.tools, observe)
+    try {
+      for await (const _chunk of streamed.stream) {}
+    }
+    catch (error) {
+      const previous = context.pendingReminderUsage
+      if (observed && !hasRecordedDriverUsage(context.context)) context.pendingReminderUsage = previous ? { calls: [previous, observed] } : observed
+      throw error
+    }
     const finished = await streamed.finishResult(value)
     return { result: isAsyncIterable(finished) ? { ...finished } : finished }
   }

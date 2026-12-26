@@ -653,7 +653,12 @@ export function combineCallRecords(records: AgentUsageRecord[], usage: unknown):
 export async function resolveAgentUsageRecord(value: unknown, run?: Partial<AgentRunMetadata>): Promise<AgentUsageRecord | undefined> {
   if (!isRuntimeRecord(value)) return
   const usageRecord = ownValue(value, "usageRecord")
-  if (isUsageRecord(usageRecord)) return withFallbackUsageMetadata(usageRecord, value, run)
+  if (isUsageRecord(usageRecord)) {
+    const record = withFallbackUsageMetadata(usageRecord, value, run)
+    if (record.calls?.length || record.usage) return record
+    const fallback = await usageFromResult(value, run).catch(() => undefined)
+    return fallback?.usage ? { ...record, usage: fallback.usage } : record
+  }
   return await usageFromResult(value, run) ?? await usageFromResult(readableRecordValue(value, "raw"), run)
 }
 
@@ -663,17 +668,11 @@ export async function resolveAgentUsageRecordDuringStream(value: unknown, run?: 
   const usageRecord = ownValue(value, "usageRecord")
   if (isUsageRecord(usageRecord)) return withFallbackUsageMetadata(usageRecord, value, run)
   const usage = usageMetadataValue(value, "usage") ?? usageMetadataValue(value, "totalUsage")
-  if (usage !== undefined) {
-    return usageRecordFromUsage(await resolveUsageValue(usage), value, undefined, run)
-  }
+  if (usage !== undefined) return usageRecordFromUsage(await resolveUsageValue(usage), value, undefined, run)
   const raw = usageMetadataValue(value, "raw")
   if (!isRuntimeRecord(raw)) return
-  return usageRecordFromUsage(
-    await resolveUsageValue(usageMetadataValue(raw, "usage") ?? usageMetadataValue(raw, "totalUsage")),
-    raw,
-    undefined,
-    run,
-  )
+  const rawUsage = usageMetadataValue(raw, "usage") ?? usageMetadataValue(raw, "totalUsage")
+  return usageRecordFromUsage(await resolveUsageValue(rawUsage), raw, undefined, run)
 }
 
 function optionalMessageId(messageId: string | undefined): { messageId?: string } {

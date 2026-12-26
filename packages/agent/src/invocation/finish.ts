@@ -279,12 +279,15 @@ export async function finishAgentInvocation<
     if (!settle) return
     context.settleQuota = undefined
     try {
-      const reported = usage ?? invocationUsageWithAuxiliaryCalls(context.context,
-        outcome.usage ?? immediateAgentUsageRecord(outcome.result, context.run) ?? (error === undefined ? undefined : await Promise.race([
+      let primary = usage ?? outcome.usage ?? immediateAgentUsageRecord(outcome.result, context.run)
+      if (!usage && !primary?.usage && !primary?.calls?.length && error !== undefined) {
+        primary = await Promise.race([
           resolveAgentUsageRecord(outcome.result, context.run).catch(() => undefined)
-            .then(record => record ?? resolveAgentUsageRecord(error, context.run).catch(() => undefined)),
+            .then(record => record?.usage || record?.calls?.length ? record : resolveAgentUsageRecord(error, context.run).catch(() => undefined)),
           new Promise<undefined>(resolve => setTimeout(() => resolve(undefined), 0)),
-        ])))
+        ]) ?? primary
+      }
+      const reported = usage ?? invocationUsageWithAuxiliaryCalls(context.context, primary)
       const previous = context.pendingReminderUsage
       const record = previous && reported ? { calls: [previous, reported] } : previous ?? reported
       await settle(context.input.abortSignal?.aborted ? "cancelled" : status, record)
