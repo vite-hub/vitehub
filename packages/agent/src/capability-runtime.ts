@@ -1812,7 +1812,7 @@ export async function createAgentInvocationExtensions(
 }
 
 export type CapabilityCleanupOutcome =
-  | { completed?: boolean, failed: false }
+  | { completed?: boolean, failed: false, reason?: unknown }
   | { error: unknown, failed: true }
 
 async function closeCapabilityStreamIterator(
@@ -1913,11 +1913,10 @@ export function withResponseCleanup(
   close: (outcome: CapabilityCleanupOutcome) => Promise<void>,
   options: { abortSignal?: AbortSignal, onChunk?: (chunk: Uint8Array) => void } = {},
 ): Response | Promise<Response> {
-  if (!response.body) {
-    return close({ completed: true, failed: false }).then(() => response)
-  }
+  if (!response.body) return close({ completed: true, failed: false }).then(() => response)
   const reader = response.body.getReader()
   let closed = false
+  let cancelling = false
   let wrappedController: ReadableStreamDefaultController<Uint8Array> | undefined
   async function closeOnce(outcome: CapabilityCleanupOutcome = { completed: true, failed: false }) {
     if (closed) return
@@ -1947,7 +1946,8 @@ export function withResponseCleanup(
       wrappedController = controller
     },
     async cancel(reason) {
-      let cancelOutcome: CapabilityCleanupOutcome = reason === undefined ? { completed: false, failed: false } : { error: reason, failed: true }
+      cancelling = true
+      let cancelOutcome: CapabilityCleanupOutcome = { completed: false, failed: false, reason }
       try {
         await reader.cancel(reason)
       }
@@ -1962,6 +1962,7 @@ export function withResponseCleanup(
     async pull(controller) {
       try {
         const result = await reader.read()
+        if (cancelling) return
         if (result.done) {
           await closeOnce()
           controller.close()

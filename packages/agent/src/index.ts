@@ -3461,7 +3461,7 @@ async function executeAgentInvocationWithCapacityLease<
       const collectToolResult = shouldWrapOutput ? agentToolResultStreamCollector(invocation.toolResults) : undefined
       let filteredText = false
       const finishUiMessageStream = async (outcome: CapabilityCleanupOutcome, streamedText?: string, streamedUsageRecord?: AgentUsageRecord) => {
-        const reason = outcome.failed ? outcome.error : undefined
+        const reason = outcome.failed ? outcome.error : outcome.reason
         const uiSources = [...uiMessageSources.values()]
         await Promise.allSettled(uiSources.map(source => source.cancel(reason)))
         const settleUiSources = outcome.failed || outcome.completed || options.holdCapacity === true || !rendererSource

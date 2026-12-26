@@ -1,4 +1,4 @@
-import { streamUsageAfterChunk } from "./internal/auxiliary-usage.ts"
+import { hasStreamTokenCounts, streamUsageAfterChunk } from "./internal/auxiliary-usage.ts"
 import { hasNonAssistantContent, hasNonAssistantParts, ownValue } from "./internal/output-content.ts"
 import { hostReadableStream, isResponse } from "./internal/response.ts"
 
@@ -927,9 +927,9 @@ async function* streamChunksToEvents(
         observation.explicitTextPhaseSeen = true
       }
       if (event.type === "usage") {
-        usageRecord = withFallbackUsageMetadata(event.usageRecord, usageSource)
+        usageRecord = streamUsageAfterChunk(chunk, usageRecord, withFallbackUsageMetadata(event.usageRecord, usageSource))
         onUsage?.(usageRecord)
-        explicitUsageEvent = true
+        explicitUsageEvent ||= hasStreamTokenCounts(event.usageRecord)
         continue
       }
       if (event.type === "finish") {

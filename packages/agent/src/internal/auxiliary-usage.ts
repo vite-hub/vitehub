@@ -53,8 +53,16 @@ export function completeUsageTotals(calls: AgentUsageRecord[]) {
   return usage
 }
 
+export function hasStreamTokenCounts(record: AgentUsageRecord): boolean {
+  const usage = record.usage
+  return usage?.totalTokens !== undefined || usage?.inputTokens !== undefined || usage?.outputTokens !== undefined || Boolean(record.calls?.some(hasStreamTokenCounts))
+}
+
 export function streamUsageAfterChunk(chunk: unknown, previous: AgentUsageRecord | undefined, reported: AgentUsageRecord) {
-  if (!previous || !chunk || typeof chunk !== "object" || !("type" in chunk) || chunk.type !== "finish-step") return reported
+  if (!previous) return reported
+  if (!hasStreamTokenCounts(reported)) return { ...previous, ...reported, calls: previous.calls, usage: previous.usage }
+  if (!hasStreamTokenCounts(previous)) return { ...previous, ...reported }
+  if (!chunk || typeof chunk !== "object" || !("type" in chunk) || chunk.type !== "finish-step") return reported
   const calls = [...(previous.calls?.length ? previous.calls : [previous]), reported]
   return { calls, usage: completeUsageTotals(calls) }
 }

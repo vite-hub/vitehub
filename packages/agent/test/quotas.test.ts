@@ -325,6 +325,7 @@ it.each([true, false])("counts stream steps until a cumulative total arrives (ea
   async function* chunks() {
     yield { type: "finish-step", usage: { totalTokens: 150 } }
     yield { type: "finish-step", usage: { totalTokens: 5 } }
+    yield { type: "usage", usageRecord: { model: "test-model" } }
     yield { type: "text-delta", text: "answer" }
     yield { type: "finish", totalUsage: { totalTokens: 160 } }
   }
