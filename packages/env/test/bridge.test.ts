@@ -345,6 +345,45 @@ describe("Env access grants", () => {
     );
   });
 
+  it("awaits eager schema statements in order and propagates failures", async () => {
+    const { envSqlRunner } = await import("../src/database.ts");
+    const calls: string[] = [];
+    const driver = {
+      batch: vi.fn(),
+      all: () => [],
+      async run() {
+        calls.push("start");
+        await Promise.resolve();
+        calls.push("end");
+        if (calls.length === 4) throw new Error("schema failure");
+      },
+    };
+    const runner = envSqlRunner(driver);
+    await expect(runner.define(sql`SELECT 1`, sql`SELECT 2`)).rejects.toThrow("schema failure");
+    expect(calls).toEqual(["start", "end", "start", "end"]);
+  });
+
+  it("exports the started and failed events when an eager secret query fails", async () => {
+    const { db } = setup();
+    const { createDatabaseEnvStore } = await import("../src/database.ts");
+    const driver = {
+      batch: vi.fn(),
+      run: async (query: Parameters<typeof db.run>[0]) => await db.run(query),
+      async all(): Promise<unknown[]> {
+        throw new Error("read failed");
+      },
+    };
+    const store = createDatabaseEnvStore({ db: driver, encryptionKeys: [new Uint8Array(32).fill(7)] });
+    const emit = vi.fn();
+    const bridge = createEnvBridge({ ...store, emit, runtimeActor: agent.actor });
+    await expect(bridge.use(admin, "gmail", "gmail.fetch", vi.fn())).rejects.toMatchObject({
+      code: "ENV_BRIDGE_OPERATION_FAILED",
+    });
+    expect(driver.batch).not.toHaveBeenCalled();
+    expect(emit).toHaveBeenNthCalledWith(1, expect.objectContaining({ outcome: "started" }));
+    expect(emit).toHaveBeenNthCalledWith(2, expect.objectContaining({ outcome: "failed" }));
+  });
+
   it("batches audit started + secret read in bridge.use() and rolls back on audit failure", async () => {
     const { db } = setup();
     let batchCalls = 0;

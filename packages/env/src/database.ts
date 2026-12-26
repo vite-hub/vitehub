@@ -154,14 +154,7 @@ function resolveSqlRunner(db: EnvStoreDatabase): EnvSqlRunner {
       });
     },
     async define(...queries) {
-      const batch: unknown = Reflect.get(db, "batch");
-      if (typeof batch !== "function" || queries.length === 1) {
-        for (const query of queries) await db.run(query);
-        return;
-      }
-      const statements = queries.map((query) => db.run(query));
-      const syncDriverAlreadyRan = !statements.every(isLazyQuery);
-      if (!syncDriverAlreadyRan) await Reflect.apply(batch, db, [statements]);
+      await this.batch(queries.map((query) => ({ kind: "run", query })));
     },
   };
 }
@@ -509,20 +502,32 @@ export function createDatabaseEnvStore(options: {
     },
   };
   registerBatchedAuditRead(secrets.read, access.append, async (event, key) => {
-    if (db.postgres || typeof Reflect.get(options.db, "batch") !== "function") return undefined;
+    const driver = options.db;
+    if (isPostgresDatabase(driver)) return undefined;
+    const batch: unknown = Reflect.get(driver, "batch");
+    if (typeof batch !== "function") return undefined;
     await initialize();
-    const [, rows] = await db.batch([
-      {
-        kind: "run",
-        query: sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES (${namespace}, ${event.key}, ${event.id}, ${JSON.stringify(event)})`,
-      },
-      {
-        kind: "all",
-        query: sql`SELECT payload, revision FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key}`,
-      },
-    ]);
-    const stored = rows?.[0];
-    return () => readSecretFromRow(key, stored);
+    const insert = driver.run(
+      sql`INSERT INTO vitehub_env_activity (namespace, key, id, payload) VALUES (${namespace}, ${event.key}, ${event.id}, ${JSON.stringify(event)})`,
+    );
+    if (!isLazyQuery(insert)) {
+      await insert;
+      return () => secrets.read(key);
+    }
+    const select = driver.all(
+      sql`SELECT payload, revision FROM vitehub_env_secrets WHERE namespace = ${namespace} AND key = ${key}`,
+    );
+    if (!isLazyQuery(select)) {
+      const result = await Promise.allSettled([insert, select]);
+      if (result[0].status === "rejected") throw result[0].reason;
+      return async () => {
+        if (result[1].status === "rejected") throw result[1].reason;
+        return readSecretFromRow(key, result[1].value[0]);
+      };
+    }
+    const result: unknown = await Reflect.apply(batch, driver, [[insert, select]]);
+    const rows: unknown = Array.isArray(result) ? result[1] : undefined;
+    return () => readSecretFromRow(key, Array.isArray(rows) ? rows[0] : undefined);
   });
   return {
     async rotate() {
