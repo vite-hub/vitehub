@@ -504,6 +504,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     removeHashReference,
     removeReplacement,
     replaceHashReference,
+    resetBackfillAfterDelete,
     uniqueReplacements,
   } = createMediaIndexes({
     canonical,
@@ -536,6 +537,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       await removeReplacement(replacement, pathname)
     }
     await driver.delete([recordPath(pathname)])
+    await resetBackfillAfterDelete()
     if (record?.hash) await removeHashReference(record.hash, pathname)
   }
 
@@ -584,6 +586,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       await removeReplacement(replacement, from)
     }
     await driver.delete([recordPath(from)])
+    await resetBackfillAfterDelete()
     return next
   }
 
@@ -654,7 +657,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     if (appliedCrops) record.crops = appliedCrops.crops
     if (previous) await context.clearDerived(object.pathname)
     await writeRecord(record)
-    await addHashReference(analysis.hash, record.pathname)
+    await addHashReference(analysis.hash, record.pathname, !dedupe)
     for (const replacement of uniqueReplacements(appliedCrops?.removed ?? [])) {
       if (!hasReplacement(record, replacement.pathname)) await removeReplacement(replacement, record.pathname)
     }

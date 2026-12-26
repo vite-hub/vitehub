@@ -3,6 +3,7 @@ import sharp from "sharp"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createFilesSdkDriver } from "../src/drivers/files-sdk.ts"
+import { blobErrors } from "../src/error-diagnostics.ts"
 import { mediaCropRefsPrefix, mediaHashesPrefix, mediaRecordsPrefix } from "../src/media/records.ts"
 import { createBlobStorage } from "../src/storage.ts"
 import { ok } from "./support/storage.ts"
@@ -79,6 +80,35 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     scans.reset()
     ok(await upgraded.media.put("y.txt", "another"))
     expect(scans.recordLists()[0]?.[0]?.cursor).toBe(cursor)
+    expect(JSON.parse(await (await driver.get(marker))!.text())).toEqual({ initialized: true })
+  })
+
+  it("finds unindexed owners beyond the first batch and resets progress after deletion", async () => {
+    const { driver, storage } = createTestStore()
+    const marker = `${mediaHashesPrefix}initialized.json`
+    for (let i = 0; i < 18; i++) {
+      const record = ok(await storage.media.put(`item-${String(i).padStart(2, "0")}.txt`, `value-${i}`))
+      await driver.delete([`${mediaHashesPrefix}${record.hash}.json`])
+    }
+    await driver.delete([marker])
+    const upgraded = createBlobStorage(driver, "default", { images: false })
+    expect(ok(await upgraded.media.put("probe.txt", "value-17", { dedupe: true })).pathname).toBe("item-17.txt")
+    expect(await driver.head("probe.txt")).toBeNull()
+    expect(await driver.head(marker)).not.toBeNull()
+    ok(await upgraded.media.remove("item-00.txt"))
+    expect(await driver.head(marker)).toBeNull()
+  })
+
+  it("restarts backfill if a provider rejects the saved offset", async () => {
+    const { driver, storage } = createTestStore()
+    const marker = `${mediaHashesPrefix}initialized.json`
+    await driver.put(marker, JSON.stringify({ cursor: "expired" }), {})
+    const list = driver.list.bind(driver)
+    vi.spyOn(driver, "list").mockImplementation(async (options) => {
+      if (options?.cursor === "expired") throw blobErrors.BLOB_INVALID_CURSOR()
+      return list(options)
+    })
+    ok(await storage.media.put("a.txt", "new"))
     expect(JSON.parse(await (await driver.get(marker))!.text())).toEqual({ initialized: true })
   })
 

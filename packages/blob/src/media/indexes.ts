@@ -111,16 +111,23 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
     return uniquePathnames(matches)
   }
 
-  async function repairHashIndex(hash: string, excluding: string): Promise<void> {
+  async function repairHashIndex(hash: string, excluding?: string): Promise<void> {
     const remaining = await scanMatchingRecords(record => record.hash === hash, excluding)
     if (remaining.length) {
       await writeJson(hashPath(hash), { pathname: remaining[0]!, pathnames: remaining })
       return
     }
-    await deleteObjects([hashPath(hash)])
+    if (excluding) await deleteObjects([hashPath(hash)])
   }
 
   let initialized = false
+  async function resetBackfillAfterDelete() {
+    if (initialized) return
+    const marker = hashPath("initialized")
+    const progress = await readJson(marker, { fresh: true })
+    if (isRecord(progress) && isString(progress.cursor)) await deleteObjects([marker])
+  }
+
   async function advanceBackfill(excluding?: string): Promise<void> {
     const marker = hashPath("initialized")
     const progress = await readJson(marker, { fresh: true })
@@ -129,7 +136,10 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
       return
     }
     const cursor = isRecord(progress) && isString(progress.cursor) ? progress.cursor : null
-    const page = await deps.listRecordBatch(cursor, legacyScanConcurrency)
+    const page = await deps.listRecordBatch(cursor, legacyScanConcurrency).catch((error: unknown) => {
+      if (!cursor || !isRecord(error) || error.code !== "BLOB_INVALID_CURSOR") throw error
+      return deps.listRecordBatch(null, legacyScanConcurrency)
+    })
     const groups = new Map<string, string[]>()
     await mapWithLimit(page.items, legacyScanConcurrency, async (object) => {
       if (excluding && canonical(object.pathname) === canonical(recordPath(excluding))) return
@@ -152,18 +162,18 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
     initialized = !page.cursor
   }
 
-  async function readHashIndex(hash: string, excluding?: string) {
+  async function readHashIndex(hash: string, excluding?: string, advance = true) {
     const path = hashPath(hash)
     const entry = parseHashIndex(await readJson(path, { fresh: true }))
-    if (entry || initialized) return entry
+    if (entry || initialized || !advance) return entry
     await advanceBackfill(excluding)
     return parseHashIndex(await readJson(path, { fresh: true }))
   }
 
   async function findByHash(hash: string, retryLegacy = true): Promise<MediaRecord | undefined> {
     const options = { fresh: true }
-    const entry = await readHashIndex(hash)
-    if (!entry) return undefined
+    const entry = await readHashIndex(hash, undefined, retryLegacy)
+    if (!entry) return retryLegacy ? findUnindexedOwner(hash) : undefined
     const ordered = [entry.pathname, ...entry.pathnames.filter(item => canonical(item) !== canonical(entry.pathname))]
     const dead = new Set<string>()
     for (const pathname of ordered) {
@@ -188,11 +198,19 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
       if (latest?.legacy && latest.pathname === entry.pathname) await repairHashIndex(hash, entry.pathname)
       if (latest) return findByHash(hash, false)
     }
-    return undefined
+    return retryLegacy ? findUnindexedOwner(hash) : undefined
   }
 
-  async function addHashReference(hash: string, pathname: string): Promise<void> {
-    const entry = await readHashIndex(hash, pathname)
+  async function findUnindexedOwner(hash: string): Promise<MediaRecord | undefined> {
+    if (initialized) return undefined
+    const progress = await readJson(hashPath("initialized"), { fresh: true })
+    if (isRecord(progress) && progress.initialized === true) return undefined
+    await repairHashIndex(hash)
+    return findByHash(hash, false)
+  }
+
+  async function addHashReference(hash: string, pathname: string, advance = true): Promise<void> {
+    const entry = await readHashIndex(hash, pathname, advance)
     if (!entry) {
       await writeJson(hashPath(hash), { pathname, pathnames: [pathname] })
       return
@@ -284,6 +302,7 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
     removeHashReference,
     removeReplacement,
     replaceHashReference,
+    resetBackfillAfterDelete,
     uniqueReplacements,
   }
 }
