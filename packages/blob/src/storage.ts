@@ -486,7 +486,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       const [error, plan] = await blobResult("serve", store, () => media.planVariant(normalizedPath, options.variant!))
       if (error) return [error, undefined]
       if (plan) {
-        const result = await serveObject(request, plan.source, { ...options, transform: plan.transform })
+        const result = await serveObject(request, plan.source, { ...options, transform: plan.transform }, plan.object)
         const cause = result[0]?.cause
         if (!(plan.fallbackOnPhotonRejection && cause instanceof Error && "code" in cause && cause.code === "BLOB_IMAGE_INPUT_UNSUPPORTED")) return result
       }
@@ -521,7 +521,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     const policy = new Headers(options.headers).get("Content-Security-Policy")
     headers.set("Content-Security-Policy", policy ? `${policy}, sandbox` : "sandbox")
   }
-  async function serveObject(request: Request, normalizedPath: string, options: BlobServeResponseOptions): Promise<Result<Response, BlobErrorCode>> {
+  async function serveObject(request: Request, normalizedPath: string, options: BlobServeResponseOptions, planned?: BlobObject): Promise<Result<Response, BlobErrorCode>> {
     for (let attempt = 0; attempt < 3; attempt++) {
       const [error, payload] = await blobResult("serve", store, async () => {
         if (!options.transform && driver.getStream && request.method === "GET") {
@@ -571,7 +571,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           return new Response(read.body, { headers })
         }
 
-        const meta = await driver.head(normalizedPath)
+        const meta = attempt === 0 && planned ? planned : await driver.head(normalizedPath)
         if (!meta) {
           await clearDerived(normalizedPath)
           return

@@ -464,14 +464,19 @@ describe("media records on the fs driver", () => {
 })
 
 describe("image variants on the fs driver", () => {
+  let driver: ReturnType<typeof createDriver>
   let storage: BlobStorage
   let transformer: ReturnType<typeof recordingTransformer>
 
   beforeEach(async () => {
     transformer = recordingTransformer()
-    ;({ storage } = await fsStorage("vitehub-blob-variants-", { images: transformer }))
+    ;({ driver, storage } = await fsStorage("vitehub-blob-variants-", { images: transformer }))
     await storage.media.put("photo.jpg", await photo(2000, 1000), { focal: { x: 0.9, y: 0.5 } })
     transformer.operations.length = 0
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
   })
 
   it("serves a resized WebP, caches it, and answers revalidation without transforming", async () => {
@@ -488,6 +493,74 @@ describe("image variants on the fs driver", () => {
     expect(notModified.body).toBeNull()
     const [variant] = ok(await storage.media.variants("photo.jpg"))
     expect(variant).toMatchObject({ contentType: "image/webp", key: "image:v1;src=original;out=640x320;fmt=webp;q=75;engine=recording", size: bytes.byteLength, source: "photo.jpg" })
+  })
+
+  describe("store reads", () => {
+    const record = "_vitehub/media/records/photo.jpg.json"
+    const derived = expect.stringMatching(/^_vitehub\/derived\//)
+    let reads: string[][]
+    let pending: number
+
+    function track<T>(read: (pathname: string) => Promise<T>) {
+      return async (pathname: string) => {
+        if (pending++ === 0) reads.push([])
+        reads.at(-1)!.push(pathname)
+        try {
+          await new Promise(resolve => setTimeout(resolve, 5))
+          return await read(pathname)
+        }
+        finally {
+          pending--
+        }
+      }
+    }
+
+    beforeEach(async () => {
+      await (await storage.serve(request(), "photo.jpg", { variant: { width: 640 } })).body?.cancel()
+      reads = []
+      pending = 0
+      const { get, head } = driver
+      vi.spyOn(driver, "get").mockImplementation(track(pathname => get.call(driver, pathname)))
+      vi.spyOn(driver, "head").mockImplementation(track(pathname => head.call(driver, pathname)))
+    })
+
+    it("serves a stored variant from two rounds of reads, with one metadata read of the source", async () => {
+      const response = await storage.serve(request(), "photo.jpg", { variant: { width: 640 } })
+      await response.body?.cancel()
+      expect(response.status).toBe(200)
+      expect(reads).toEqual([["photo.jpg", record], [derived]])
+    })
+
+    it("answers a matching If-None-Match from one round of reads", async () => {
+      const { headers } = await storage.serve(request(), "photo.jpg", { variant: { width: 640 } })
+      reads = []
+      const response = await storage.serve(request(undefined, { "if-none-match": headers.get("etag")! }), "photo.jpg", { variant: { width: 640 } })
+      expect(response.status).toBe(304)
+      expect(reads).toEqual([["photo.jpg", record]])
+    })
+
+    it("stops serving a stored variant after the source is deleted", async () => {
+      ok(await storage.delete("photo.jpg"))
+      const response = await storage.serve(request(), "photo.jpg", { variant: { width: 640 } })
+      expect(response.status).toBe(404)
+    })
+  })
+
+  it("serves the new image when the source changes after the variant is planned", async () => {
+    const replacement = await photo(2000, 1000, { b: 200, g: 20, r: 20 })
+    const { get } = driver
+    vi.spyOn(driver, "get").mockImplementation(async (pathname) => {
+      const body = await get.call(driver, pathname)
+      if (pathname.startsWith("_vitehub/derived/") && !transformer.operations.length) await driver.put("photo.jpg", replacement, { contentType: "image/jpeg" })
+      return body
+    })
+    const response = await storage.serve(request(), "photo.jpg", { variant: { width: 640 } })
+    const { channels } = await sharp(new Uint8Array(await response.arrayBuffer())).stats()
+    expect(response.status).toBe(200)
+    expect(channels[2]!.mean).toBeGreaterThan(channels[0]!.mean)
+    const again = await storage.serve(request(), "photo.jpg", { variant: { width: 640 } })
+    await again.body?.cancel()
+    expect(again.headers.get("etag")).toBe(response.headers.get("etag"))
   })
 
   it("snaps and caps sizes, so arbitrary widths share one cache entry", async () => {
