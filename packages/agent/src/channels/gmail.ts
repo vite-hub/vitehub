@@ -91,6 +91,8 @@ async function gmailChannelSettings(context?: AgentCallbackContext): Promise<Gma
 
 const gmailPushSyncBudgetMs = 5_000
 
+const gmailMailboxMaxAgeMs = 60 * 60_000
+
 const gmailClientKey = Symbol("vitehub.gmail.client")
 
 const agentGmailChannels = new WeakMap<object, GmailChannel>()
@@ -111,7 +113,7 @@ export function agentGmailChannel(value: unknown): GmailChannel | undefined {
 }
 
 function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelConfig): GmailChannel<AgentRuntimeConfig> {
-  let verifiedMailbox: { address: string, key: string } | undefined
+  let verifiedMailbox: { address: string, key: string, verifiedAt: number } | undefined
   const cursors = new Map<string, string>()
   const mailboxKey = async (settings: GmailSettings, context: AgentCallbackContext<AgentRuntimeConfig>): Promise<string | undefined> => {
     if (options.client) return undefined
@@ -119,12 +121,12 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
     return JSON.stringify([settings.clientId, settings.clientSecret, settings.refreshToken])
   }
   const cachedMailbox = (key: string | undefined): string | undefined =>
-    key !== undefined && verifiedMailbox?.key === key ? verifiedMailbox.address : undefined
+    key !== undefined && verifiedMailbox?.key === key && Date.now() - verifiedMailbox.verifiedAt < gmailMailboxMaxAgeMs ? verifiedMailbox.address : undefined
   const mailboxProfile = async (key: string | undefined, client: GmailClient): Promise<{ address: string, historyId?: string }> => {
     const cached = cachedMailbox(key)
     if (cached) return { address: cached }
     const profile = await gmailMailboxProfile(client)
-    if (key !== undefined) verifiedMailbox = { address: profile.emailAddress, key }
+    if (key !== undefined) verifiedMailbox = { address: profile.emailAddress, key, verifiedAt: Date.now() }
     return { address: profile.emailAddress, historyId: profile.historyId }
   }
   const resolveClient = async (context?: AgentCallbackContext<AgentRuntimeConfig>): Promise<GmailClient> => {

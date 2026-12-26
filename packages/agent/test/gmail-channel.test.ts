@@ -2650,6 +2650,30 @@ describe("gmail({ connection })", () => {
     expect(prompts).toHaveLength(3)
   })
 
+  it("notices within an hour that the stored grant moved to another account without a connect", async () => {
+    stubGmailPubSubEnv()
+    const first = await createGoogle()
+    const second = await createGoogle({ emailAddress: "other@example.com" })
+    let current = first
+    const connection = await createGmailConnection((input, init) => current.fetch(input, init), agentAccess)
+    const agent = defineAgent({ channels: { gmail: gmail({ connection: "google", fetch: first.fetch }) }, driver: { run: () => "ok" }, name: "labeller" })
+    const handler = await createDurableGmailWebhookHandler(agent)
+    const push = async (historyId: number, messageId: string) => (await handler(await pushRequest(first, historyId, messageId), "gmail", { agentName: "labeller", capabilities: connection.capabilities, waitUntil: vi.fn() })).status
+    const now = vi.spyOn(Date, "now")
+    onTestFinished(() => now.mockRestore())
+    const start = performance.timeOrigin + performance.now()
+    now.mockImplementation(() => start)
+    expect(await push(100, "first")).toBe(204)
+    now.mockImplementation(() => start + 59 * 60_000)
+    expect(await push(100, "cached")).toBe(204)
+    expect(first.calls.filter(call => call.path === "profile")).toHaveLength(1)
+
+    current = second
+    now.mockImplementation(() => start + 60 * 60_000)
+    expect(await push(105, "moved")).toBe(400)
+    expect(second.calls.map(call => call.path)).toEqual(["profile"])
+  })
+
   it("reads the profile again after a profile request failed", async () => {
     stubGmailPubSubEnv()
     const fake = await createGoogle()
