@@ -1,7 +1,6 @@
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
-import { is, sql, type SQL } from "drizzle-orm"
-import { PgAsyncDatabase } from "drizzle-orm/pg-core/async/db"
+import { entityKindsOf, sql, type SQL } from "drizzle-orm"
 import type { SQLiteAsyncRaw } from "drizzle-orm/sqlite-core"
 import { useDatabase } from "@vite-hub/database"
 import { trackD1Database } from "@vite-hub/database/runtime/request-stats"
@@ -139,8 +138,12 @@ function invocationDatabase(database: RuntimeDatabase): InvocationDatabase {
   }
 }
 
+function isPgAsyncDatabase(database: unknown): boolean {
+  return entityKindsOf(database)?.has("PgAsyncDatabase") ?? false
+}
+
 function postgresClient(database: RuntimeDatabase, name: string) {
-  return is(database, PgAsyncDatabase) ? agentInvocationPostgresClient(database.$client, name) : undefined
+  return isPgAsyncDatabase(database) ? agentInvocationPostgresClient(database.$client, name) : undefined
 }
 
 function runtimeDatabase(name: string): RuntimeDatabase {

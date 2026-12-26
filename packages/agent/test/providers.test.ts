@@ -714,7 +714,6 @@ describe("agent Vite plugin", () => {
           { handler: join(generatedRoot, "agent", "ready-route.ts"), route: "/_vitehub/ready" },
           { handler: generatedHttpRoute, route: "/_vitehub/agents/:agent/chat" },
           { handler: generatedHttpRoute, route: "/_vitehub/agents/:agent/webhooks/:webhook" },
-          { handler: join(generatedRoot, "agent", "declared-webhook-route.ts"), middleware: true, route: "/**" },
         ],
         plugins: [generatedUserData, generatedQueue],
       },
@@ -1669,8 +1668,90 @@ describe("agent Vite plugin", () => {
         route: "/_vitehub/agents/:agent/chat",
       },
       webhook,
-      { handler: join(hostedAgentRoot, ".vitehub/agent/declared-webhook-route.ts"), lazy: true, middleware: true, route: "/**" },
     ])
+  })
+
+  it("omits workspace dependency runtime loaders when workspaceDependencyRuntimeImports is empty", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-empty-ws-"))
+    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    await mkdir(join(root, "server", "agents"), { recursive: true })
+    await writeFile(join(root, "server", "agents", "support.ts"), "import { defineAgent } from '@vite-hub/agent'\nexport default defineAgent({ runtime: false, driver: { run: () => 'ok' } })\n", "utf8")
+
+    const plugin = hubAgent({ workspaceDependencyRuntimeImports: {} } as never)
+    const configResolvedHook: unknown = plugin.configResolved
+    await (configResolvedHook as (config: Record<string, unknown>) => Promise<void>)({
+      command: "build",
+      plugins: [],
+      resolve: { alias: [] },
+      root,
+    })
+
+    const route = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
+    expect(route).not.toContain("setWorkspaceDependencyRuntimeLoaders")
+    expect(route).not.toContain("internal/workspace/runtime")
+  })
+
+  it("keeps production webhook middleware for a re-exported named Channel", async () => {
+    const root = await tempRoot("vitehub-agent-named-hook-")
+    await mkdir(join(root, "server/agents"), { recursive: true })
+    await mkdir(join(root, "server/channels"), { recursive: true })
+    await writeFile(join(root, "server/agents/support.ts"), "import { defineAgent } from 'vite-hub/agent'\nexport default defineAgent({ channels: ['hooks'], driver: { run: () => 'ok' } })")
+    await writeFile(join(root, "server/channels/hooks.ts"), "export { default } from '../hooks'")
+    await writeFile(join(root, "server/hooks.ts"), "import { defineChannel } from '@vite-hub/channels'\nimport { webhook } from '@vite-hub/channels/adapters'\nexport default defineChannel({ adapter: webhook({ path: '/hooks/support', secret: false }), on: { webhook: () => undefined } })")
+    const result = await resolveAgentViteConfig(hubAgent(), { root })
+    expect(result).toMatchObject({
+      nitro: {
+        handlers: expect.arrayContaining([expect.objectContaining({
+          handler: join(root, ".vitehub/agent/declared-webhook-route.ts"),
+          middleware: true,
+          route: "/**",
+        })]),
+      },
+    })
+  })
+
+  it("registers global declared-webhook-route middleware only when an alias or declared webhook path exists", async () => {
+    const labellerRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-labeller-mw-"))
+    onTestFinished(() => rm(labellerRoot, { force: true, recursive: true }))
+    await mkdir(join(labellerRoot, "server", "agents"), { recursive: true })
+    await writeFile(
+      join(labellerRoot, "server", "agents", "labeller.ts"),
+      "import { defineAgent } from 'vite-hub/agent'\nimport { labeller } from 'vite-hub/presets/labeller'\nexport default defineAgent({ extends: labeller, runtime: false, options: {} })\n",
+      "utf8",
+    )
+
+    const plainResult = await resolveAgentViteConfig(hubAgent(), { root: labellerRoot })
+    const plainHandlers = (plainResult as { nitro?: { handlers?: Array<{ handler?: string, middleware?: boolean, route?: string }> } } | undefined)?.nitro?.handlers ?? []
+    expect(plainHandlers.some(handler => handler.handler?.endsWith("declared-webhook-route.ts"))).toBe(false)
+
+    const aliasResult = await resolveAgentViteConfig(
+      hubAgent({ routes: { aliases: { "/api/custom/webhook": { agent: "labeller", webhook: "gmail" } } } }),
+      { root: labellerRoot },
+    )
+    const aliasHandlers = (aliasResult as { nitro?: { handlers?: Array<{ handler?: string, middleware?: boolean, route?: string }> } } | undefined)?.nitro?.handlers ?? []
+    expect(aliasHandlers).toContainEqual({
+      handler: join(labellerRoot, ".vitehub/agent/declared-webhook-route.ts"),
+      lazy: true,
+      middleware: true,
+      route: "/**",
+    })
+
+    const declaredRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-declared-mw-"))
+    onTestFinished(() => rm(declaredRoot, { force: true, recursive: true }))
+    await mkdir(join(declaredRoot, "server", "agents"), { recursive: true })
+    await writeFile(
+      join(declaredRoot, "server", "agents", "custom.ts"),
+      "import { defineAgent } from '@vite-hub/agent'\nimport { channelAdapter } from '@vite-hub/agent/channels'\nexport default defineAgent({ runtime: false, driver: { run: () => 'ok' }, channels: { hook: channelAdapter('hook', { webhooks: { path: '/api/hook' } }) } })\n",
+      "utf8",
+    )
+    const declaredResult = await resolveAgentViteConfig(hubAgent(), { root: declaredRoot })
+    const declaredHandlers = (declaredResult as { nitro?: { handlers?: Array<{ handler?: string, middleware?: boolean, route?: string }> } } | undefined)?.nitro?.handlers ?? []
+    expect(declaredHandlers).toContainEqual({
+      handler: join(declaredRoot, ".vitehub/agent/declared-webhook-route.ts"),
+      lazy: true,
+      middleware: true,
+      route: "/**",
+    })
   })
 
   it("registers an opt-in custom inspection route with Nitro", async () => {
