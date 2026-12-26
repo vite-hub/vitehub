@@ -272,6 +272,10 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     const scroller = root === root.ownerDocument.documentElement ? root.ownerDocument : root;
     scroller.addEventListener("scroll", placeEdit, true);
     const removals = [
+      listen(root, "load", () => {
+        activeTarget = undefined;
+        refresh();
+      }, true),
       listen(root, "pointerover", over),
       listen(root, "focusin", over),
       listen(root, "pointerleave", leave),
@@ -364,7 +368,6 @@ export function createEditorPreview(host: EditorPreviewHost): EditorPreviewCore 
     let observer: MutationObserver | undefined;
     if (pane) {
       instrumented.set(pane, instrument(pane));
-      removals.push(listen(pane, "load", refresh, true));
       observer = new MutationObserver(onPreviewMutation);
       observer.observe(pane, observed);
       refresh();

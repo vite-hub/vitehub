@@ -210,8 +210,8 @@ describe("EditorPreview", () => {
     expect(preview("p").attributes("data-source-hovered")).toBeUndefined();
   });
 
-  it("scrolls a reused active block after the preview renders more content above it", async () => {
-    await mounted();
+  it.each(["mutation", "load"])("scrolls a reused active block after a preview %s above it", async change => {
+    await mounted({}, { default: () => [h("img"), ...render()] });
     editor.commands.focus(sourceBlock(editor.state.doc, "2.0")!.pos + 1);
     await flushPromises();
     const active = preview("blockquote").element;
@@ -220,7 +220,8 @@ describe("EditorPreview", () => {
     Object.defineProperties(parent, { scrollHeight: { value: 500 }, clientHeight: { value: 100 } });
     vi.spyOn(parent, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 100));
     vi.spyOn(active, "getBoundingClientRect").mockImplementation(() => new DOMRect(0, 200 - parent.scrollTop, 200, 20));
-    preview("p").element.textContent = "More content above the active block.";
+    if (change === "load") preview("img").element.dispatchEvent(new Event("load"));
+    else preview("p").element.textContent = "More content above the active block.";
     await vi.waitFor(() => expect(parent.scrollTop).toBe(136));
   });
 
