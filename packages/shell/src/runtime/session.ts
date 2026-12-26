@@ -13,32 +13,88 @@ import type {
 } from "./types.ts"
 import { shellErrorDiagnostics } from "../error-diagnostics.ts"
 
+const textEncoder = new TextEncoder()
+
+export function utf8ByteLength(value: string): number {
+  return textEncoder.encode(value).byteLength
+}
+
+export function combineSignals(first: AbortSignal | undefined, second: AbortSignal | undefined): AbortSignal | undefined {
+  if (!first || first === second) return second
+  return second ? AbortSignal.any([first, second]) : first
+}
+
+export function truncateText(content: string, maxLength: number | undefined): { content: string, truncated: boolean } {
+  const limit = normalizeLimit(maxLength)
+  if (limit === undefined || content.length <= limit) return { content, truncated: false }
+  return {
+    content: `${content.slice(0, limit)}\n[output truncated to ${limit} characters]\n`,
+    truncated: true,
+  }
+}
+
+export async function raceTimeout<T>(options: {
+  timeout: number | undefined
+  signal: AbortSignal | undefined
+  run: (signal: AbortSignal) => Promise<T>
+  onTimeout: () => NoInfer<T>
+  timeoutReason?: Error
+  rejectOnCallerAbort?: boolean
+}): Promise<T> {
+  options.signal?.throwIfAborted()
+  const controller = new AbortController()
+  const signal = combineSignals(options.signal, controller.signal)!
+  const hasTimeout = typeof options.timeout === "number" && Number.isFinite(options.timeout) && options.timeout >= 0
+  if (!hasTimeout && !options.rejectOnCallerAbort) return await options.run(signal)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let removeAbort: (() => void) | undefined
+  try {
+    const races: Array<Promise<T> | Promise<never>> = [options.run(signal)]
+    if (options.rejectOnCallerAbort && options.signal) {
+      const caller = options.signal
+      races.push(new Promise<never>((_, reject) => {
+        const onAbort = () => reject(caller.reason)
+        if (caller.aborted) onAbort()
+        else {
+          caller.addEventListener("abort", onAbort, { once: true })
+          removeAbort = () => caller.removeEventListener("abort", onAbort)
+        }
+      }))
+    }
+    if (hasTimeout) {
+      races.push(new Promise<T>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(options.onTimeout())
+          controller.abort(options.timeoutReason)
+        }, options.timeout)
+      }))
+    }
+    return await Promise.race(races)
+  }
+  finally {
+    if (timer) clearTimeout(timer)
+    removeAbort?.()
+  }
+}
+
 function applyOutputLimit(result: ShellObservation, maxLength?: number): ShellObservation {
   const limit = normalizeLimit(maxLength)
   if (limit === undefined) return result
-  const next: ShellObservation = {
+  const stdout = truncateText(result.stdout, limit)
+  const stderr = truncateText(result.stderr, limit)
+  return {
     command: result.command,
     cwd: result.cwd,
     durationMs: result.durationMs,
     event: result.event,
     exitCode: result.exitCode,
     maxOutputLength: limit,
-    outputTruncated: result.outputTruncated,
-    stderr: result.stderr,
-    stdout: result.stdout,
+    outputTruncated: stdout.truncated || stderr.truncated ? true : result.outputTruncated,
+    stderr: stderr.content,
+    stdout: stdout.content,
     timedOut: result.timedOut,
     workspaceGuardrail: result.workspaceGuardrail,
   }
-  let truncated = false
-  if (next.stdout.length > limit) {
-    next.stdout = `${next.stdout.slice(0, limit)}\n[output truncated to ${limit} characters]\n`
-    truncated = true
-  }
-  if (next.stderr.length > limit) {
-    next.stderr = `${next.stderr.slice(0, limit)}\n[output truncated to ${limit} characters]\n`
-    truncated = true
-  }
-  return truncated ? { ...next, outputTruncated: true } : next
 }
 
 export function normalizeLimit(value: number | undefined): number | undefined {
@@ -95,24 +151,12 @@ async function execWithRuntimeTimeout(
   options: ShellDriverExecOptions,
   timeout: number,
 ): Promise<ShellObservation> {
-  const controller = new AbortController()
-  const running = driver.exec(command, {
-    ...options,
-    signal: options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal,
+  return await raceTimeout({
+    timeout,
+    signal: options.signal,
+    run: signal => driver.exec(command, { ...options, signal }),
+    onTimeout: () => createTimeoutObservation(command, options.cwd, timeout),
   })
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timedOut = new Promise<ShellObservation>((resolve) => {
-    timer = setTimeout(() => {
-      resolve(createTimeoutObservation(command, options.cwd, timeout))
-      controller.abort()
-    }, timeout)
-  })
-  try {
-    return await Promise.race([running, timedOut])
-  }
-  finally {
-    clearTimeout(timer)
-  }
 }
 
 function createPolicyObservation(command: string, cwd: string | undefined, message: string): ShellObservation {
@@ -164,7 +208,7 @@ export class ShellSessionCore {
     if (this.#disposed) {
       return createPolicyObservation(command, options.cwd, shellSessionDisposedMessage)
     }
-    if (!options.budgetCharged) options.budget?.recordToolCall(new TextEncoder().encode(command).byteLength)
+    if (!options.budgetCharged) options.budget?.recordToolCall(utf8ByteLength(command))
     if (typeof this.policy.maxShellCalls === "number" && this.#shellCalls >= this.policy.maxShellCalls) {
       return createPolicyObservation(
         command,
@@ -177,9 +221,7 @@ export class ShellSessionCore {
     const started = Date.now()
     options = limitOutputOptions(options, this.policy)
     const maxOutputLength = options.maxOutputLength
-    const signal = options.budget && options.signal && options.signal !== options.budget.signal
-      ? AbortSignal.any([options.signal, options.budget.signal])
-      : options.budget?.signal ?? options.signal
+    const signal = combineSignals(options.signal, options.budget?.signal)
     const execOptions = {
       ...options,
       env: { ...this.env, ...options.env },
@@ -189,7 +231,7 @@ export class ShellSessionCore {
     const result = this.boundary.timeout.enforcedBy === "runtime" && options.timeout !== undefined
       ? await execWithRuntimeTimeout(this.driver, command, execOptions, options.timeout)
       : await this.driver.exec(command, execOptions)
-    options.budget?.recordOutputBytes(new TextEncoder().encode(result.stdout).byteLength + new TextEncoder().encode(result.stderr).byteLength)
+    options.budget?.recordOutputBytes(utf8ByteLength(result.stdout) + utf8ByteLength(result.stderr))
 
     const timedOut = result.timedOut
     return applyOutputLimit({
@@ -210,15 +252,13 @@ export class ShellSessionCore {
   async startProcess(command: string, options: ShellDriverExecOptions = {}) {
     if (this.#disposed) throw shellErrorDiagnostics.SHELL_R0008({ message: shellSessionDisposedMessage })
     if (!this.driver.startProcess || !this.capabilities.processes) throw unsupportedOperation("SHELL", this.capabilities, "processes")
-    if (!options.budgetCharged) options.budget?.recordToolCall(new TextEncoder().encode(command).byteLength)
+    if (!options.budgetCharged) options.budget?.recordToolCall(utf8ByteLength(command))
     const maxProcesses = this.policy.maxProcesses
     if (maxProcesses !== undefined && this.#processes.size + this.#starts.size >= maxProcesses) {
       throw shellErrorDiagnostics.SHELL_R0010({ message: `[vitehub] Shell session process budget exhausted after ${this.policy.maxProcesses} processes.` })
     }
     options = limitOutputOptions(options, this.policy)
-    const signal = options.budget && options.signal && options.signal !== options.budget.signal
-      ? AbortSignal.any([options.signal, options.budget.signal])
-      : options.budget?.signal ?? options.signal
+    const signal = combineSignals(options.signal, options.budget?.signal)
     let finishStart!: () => void
     const start = new Promise<void>((resolve) => {
       finishStart = resolve
@@ -249,7 +289,7 @@ export class ShellSessionCore {
     try {
       starting = this.driver.startProcess(command, {
         ...options,
-        signal: controller ? (signal ? AbortSignal.any([signal, controller.signal]) : controller.signal) : signal,
+        signal: combineSignals(signal, controller?.signal),
         env: { ...this.env, ...options.env },
       })
       started = await (controller ? Promise.race([starting, cancelled]) : starting)
