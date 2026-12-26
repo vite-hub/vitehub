@@ -23,7 +23,7 @@ export interface ScheduleStorage {
 const table = sql.raw("vitehub_schedule_kv")
 const sweepInterval = 60_000
 const sweepBatchSize = 1000
-const ready = new WeakMap<object, Promise<void>>()
+const ready = new WeakMap<object, true | Promise<void>>()
 const swept = new WeakMap<object, number>()
 const sweeping = new WeakSet<object>()
 
@@ -36,17 +36,20 @@ function prefixEnd(prefix: string): string | undefined {
 }
 
 function createTable(db: IdempotencyDatabase): Promise<void> {
-  let promise = ready.get(db)
-  if (!promise) {
-    promise = (async () => {
-      const expiresAt = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
-      await queryRows(db, sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, expires_at ${expiresAt})`)
-      await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_expires_at ON ${table} (expires_at)`)
-      if (db.execute) await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_id_c ON ${table} (id COLLATE "C")`)
-    })()
-    promise.catch(() => ready.delete(db))
-    ready.set(db, promise)
-  }
+  const current = ready.get(db)
+  if (current === true) return Promise.resolve()
+  if (current) return current
+  const promise = (async () => {
+    const expiresAt = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
+    await queryRows(db, sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, expires_at ${expiresAt})`)
+    await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_expires_at ON ${table} (expires_at)`)
+    if (db.execute) await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_id_c ON ${table} (id COLLATE "C")`)
+    ready.set(db, true)
+  })()
+  promise.catch(() => {
+    if (ready.get(db) === promise) ready.delete(db)
+  })
+  ready.set(db, promise)
   return promise
 }
 
@@ -70,8 +73,18 @@ async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
 export function createDatabaseScheduleStorage(db: IdempotencyDatabase): ScheduleStorage {
   const live = () => sql`(expires_at IS NULL OR expires_at > ${Date.now()})`
   const run = async (statement: ReturnType<typeof sql>) => {
-    await createTable(db)
-    return await queryRows(db, statement)
+    const state = ready.get(db)
+    if (state && state !== true) await state
+    try {
+      const rows = await queryRows(db, statement)
+      if (ready.get(db) !== true) ready.set(db, true)
+      return rows
+    }
+    catch (error) {
+      if (ready.get(db) === true) throw error
+      await createTable(db).catch(() => { throw error })
+      return await queryRows(db, statement)
+    }
   }
   const setMany: ScheduleStorage["setMany"] = async (entries) => {
     if (!entries.length) return
