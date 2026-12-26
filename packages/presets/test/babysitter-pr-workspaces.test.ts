@@ -432,6 +432,18 @@ describe("install store bound", () => {
     await rm(base, { recursive: true, force: true });
   });
 
+  it("drops a small store without a walk when the disk has less free space than the bound", async () => {
+    const base = await tempDir("vitehub-store-low-disk-");
+    const store = join(base, "pnpm-store");
+    const workspaces = createPullRequestWorkspaces({ root: join(base, "pr-workspaces"), store, budgetGb: 1e9 });
+    await mkdir(join(store, "files"), { recursive: true });
+    await writeFile(join(store, "files", "package"), "x");
+    const result = await workspaces.sweep(open);
+    expect(result.store).toEqual({ bytes: 0, measured: false, removed: true });
+    expect(existsSync(store)).toBe(false);
+    await rm(base, { recursive: true, force: true });
+  });
+
   it("finishes the delete of a store that a crash left in the trash", async () => {
     const { base, root, workspaces } = await setup();
     const leftover = join(root, ".trash-store-crashed");

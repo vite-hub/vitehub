@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../core/vitehub.css";
 import "./chat-app.css";
 import { computed, onBeforeUnmount, reactive } from "vue";
 import { Button } from "../button/index.ts";
