@@ -600,7 +600,7 @@ describe("Console MCP client", () => {
     const methods: string[] = []
     const { scope } = await database({ fetch: async (input, init) => {
       const request = new Request(input, init)
-      const { id, method } = await request.json()
+      const { id, method } = Object(await request.json())
       methods.push(method)
       expect(request.headers.get("authorization")).toBe("Bearer pasted-token")
       expect(request.headers.get("mcp-method")).toBe(method)
