@@ -1601,10 +1601,11 @@ describe("gmail() Channel", () => {
     google.history.set("105", { historyId: "110", ids: ["m1"] })
     const oneNewMessage = await push(110)
     const notNewerInNewProcess = await push(110, labeller().handler)
+    const statusRead = await requests(() => readGmailChannelStatus({ keyPrefix: `webhook:labeller:gmail:gmail:channel-state:`, state }))
     expect(run).toHaveBeenCalledOnce()
-    const calls = { notNewer, notNewerInNewProcess, nothingNew, pollNothingNew, oneNewMessage }
+    const calls = { notNewer, notNewerInNewProcess, nothingNew, pollNothingNew, oneNewMessage, statusRead }
     expect(Object.fromEntries(Object.entries(calls).map(([name, list]) => [name, list.length])), JSON.stringify(calls)).toEqual({
-      notNewer: 0, notNewerInNewProcess: 1, nothingNew: 3, pollNothingNew: 3, oneNewMessage: 5,
+      notNewer: 0, notNewerInNewProcess: 1, nothingNew: 2, pollNothingNew: 2, oneNewMessage: 4, statusRead: 1,
     })
   })
 
@@ -2112,7 +2113,7 @@ describe("gmail() Channel", () => {
     ])
   })
 
-  it.each([false, true])("continues Gmail replay past deleted and empty pages, surviving message: %s", async (survives) => {
+  it.each([[false, false], [false, true], [true, false], [true, true]] as const)("continues Gmail replay past deleted and empty pages, force: %s, surviving message: %s", async (force, survives) => {
     const google = await createGoogleWithEnv()
     const pages: Array<string | null> = []
     const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -2126,11 +2127,23 @@ describe("gmail() Channel", () => {
       }
       return await google.fetch(input, init)
     }
-    const agent = defineAgent({ channels: { gmail: gmail({ fetch }) }, driver: { run: () => "ok" } })
-    const result = await replayChannel(agent, "gmail", { force: true })
+    const agent = defineAgent({ channels: { gmail: gmail({ fetch }) }, driver: { run: () => "ok" }, invocations: defineAgentInvocations({ store: createMemoryAgentInvocationStore() }) })
+    const result = await replayChannel(agent, "gmail", { force })
     expect(result.items.map(item => item.key)).toEqual(survives ? ["m3"] : [])
     expect(pages).toEqual([null, "empty-page", "last-page"])
     expect(result.nextCursor).toBeNull()
+  })
+
+  it.each([false, true])("rejects repeated tokens on empty Gmail pages, force: %s", async (force) => {
+    let pages = 0
+    const client: GmailClient = async () => ++pages <= 2 ? { nextPageToken: "same" } : {}
+    const agent = defineAgent({
+      channels: { gmail: gmail({ client }) },
+      driver: { run: () => "ok" },
+      invocations: defineAgentInvocations({ store: createMemoryAgentInvocationStore() }),
+      runtime: false,
+    })
+    await expect(replayChannel(agent, "gmail", { force })).rejects.toThrow(/cursor/)
   })
 
   it.each([false, true])("continues Gmail ID replay past deleted pages, surviving message: %s", async survives => {
@@ -2604,6 +2617,39 @@ describe("gmail({ connection })", () => {
     expect([...new Set(requests.map(entry => `${entry.actor.kind}:${entry.actor.id} ${entry.outcome}`))].sort()).toEqual(["agent:labeller started", "agent:labeller succeeded"])
   })
 
+  it("reuses the label cache across connection-mode modifications and skips inspect on covered pushes", async () => {
+    stubGmailPubSubEnv()
+    const fake = await createGoogle()
+    const connection = await createGmailConnection(fake.fetch, agentAccess)
+    const inspectSpy = vi.spyOn(connection.runtime, "inspect")
+    const agent = defineAgent({
+      channels: { gmail: gmail({ connection: "google", fetch: fake.fetch }) },
+      driver: { run: () => "Work" },
+      hooks: {
+        async "agent:finish"(event) {
+          if (event.message?.channel === "gmail") {
+            await event.message.modify({ addLabels: ["Work"], removeLabels: ["INBOX"] })
+            await event.message.markRead()
+          }
+        },
+      },
+      name: "labeller",
+    })
+    const handler = await createDurableGmailWebhookHandler(agent)
+    const push = async (historyId: number, id: string) =>
+      (await handler(await pushRequest(fake, historyId, id), "gmail", { agentName: "labeller", capabilities: connection.capabilities, waitUntil: vi.fn() })).status
+
+    expect(await push(100, "init")).toBe(204)
+    inspectSpy.mockClear()
+    expect(await push(100, "covered-1")).toBe(204)
+    expect(await push(100, "covered-2")).toBe(204)
+    expect(inspectSpy).not.toHaveBeenCalled()
+
+    fake.history.set("100", { historyId: "105", ids: ["m1", "m2"] })
+    expect(await push(105, "two-msgs")).toBe(204)
+    expect(fake.calls.filter(call => call.path === "labels")).toHaveLength(1)
+  })
+
   it("rejects a delayed push for the previous mailbox after reconnect", async () => {
     stubGmailPubSubEnv()
     const first = await createGoogle()
@@ -2820,6 +2866,23 @@ describe("gmail({ connection })", () => {
     expect(fake.labels.at(-1)).toMatchObject({ name: "Receipts" })
     const actors = new Set((await connection.runtime.activity({ name: "google" })).filter(entry => entry.actor.kind !== "user").map(entry => `${entry.actor.kind}:${entry.actor.id}`))
     expect([...actors]).toEqual(["agent:labeller"])
+  })
+
+  it("verifies a Gmail Pub/Sub OIDC token once per push and reuses the imported key across pushes", async () => {
+    const google = await createGoogleWithEnv()
+    const agent = defineAgent({ channels: { gmail: gmail({ fetch: google.fetch }) }, driver: { run: () => "ok" }, name: "single-verify" })
+    const handler = await createDurableGmailWebhookHandler(agent)
+    const importSpy = vi.spyOn(crypto.subtle, "importKey")
+    const verifySpy = vi.spyOn(crypto.subtle, "verify")
+    onTestFinished(() => {
+      importSpy.mockRestore()
+      verifySpy.mockRestore()
+    })
+    expect((await deliverPush(handler, await pushRequest(google, 100, "v1"), { agentName: "single-verify" })).status).toBe(204)
+    expect((await deliverPush(handler, await pushRequest(google, 100, "v2"), { agentName: "single-verify" })).status).toBe(204)
+    expect((await deliverPush(handler, await pushRequest(google, 100, "v3", { authorization: "Bearer invalid.jwt.sig" }), { agentName: "single-verify" })).status).toBe(401)
+    expect(importSpy).toHaveBeenCalledTimes(1)
+    expect(verifySpy).toHaveBeenCalledTimes(2)
   })
 
   it("rejects a Channel with both client and connection, or an empty connection", () => {

@@ -159,7 +159,7 @@ describe("labeller preset", () => {
     expect(calls).toEqual([["modify", { addLabels: ["Work"], removeLabels: ["INBOX"] }]])
   })
 
-  it("combines label, archive, read, and star into one modify call and skips no-op writes", async () => {
+  it("combines label, archive, read, and star into one modify call with the current Gmail IDs", async () => {
     const calls: unknown[] = []
     const agent = configured({
       actions: { Receipts: { archive: true, read: true, star: true } },
@@ -173,17 +173,17 @@ describe("labeller preset", () => {
       trash: async () => { calls.push(["trash"]) },
     }
     await finish({ message: inboxMessage, result: { label: "Receipts", rule: "receipts" } })
-    expect(calls).toEqual([["modify", { addLabels: ["Receipts", "STARRED"], removeLabels: ["INBOX", "UNREAD"] }]])
+    expect(calls).toEqual([["modify", { addLabels: ["Receipts", "STARRED"], currentLabelIds: ["INBOX", "UNREAD"], removeLabels: ["INBOX", "UNREAD"] }]])
 
     calls.length = 0
     const alreadyDone = {
       channel: "gmail",
-      data: { labelIds: ["Receipts", "STARRED"] },
+      data: { labelIds: ["Label_42", "STARRED"] },
       modify: async (input: unknown) => { calls.push(["modify", input]) },
       trash: async () => { calls.push(["trash"]) },
     }
     await finish({ message: alreadyDone, result: { label: "Receipts", rule: "receipts" } })
-    expect(calls).toEqual([])
+    expect(calls).toEqual([["modify", { addLabels: ["Receipts"], currentLabelIds: ["Label_42", "STARRED"], removeLabels: [] }]])
   })
 
   it("offers Jev only the labels with a description", () => {

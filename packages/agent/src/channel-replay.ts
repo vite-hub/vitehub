@@ -383,7 +383,7 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
         }
         result.nextCursor = idPage.nextCursor
         const itemKeys = idPage.ids.map(id => assertItemKey(id, channel, "history key()"))
-        if (idPage.nextCursor && idPage.ids.length && seenCursors.has(idPage.nextCursor)) {
+        if (idPage.nextCursor && seenCursors.has(idPage.nextCursor)) {
           throw agentDiagnostics.AGENT_R0936({ message: `[vitehub] Channel "${channel}" history returned a repeated pagination cursor.` })
         }
         if (idPage.nextCursor) seenCursors.add(idPage.nextCursor)
@@ -427,7 +427,7 @@ export async function replayChannel<TRuntimeConfig extends AgentRuntimeConfig = 
         for (const replayed of slots) {
           if (replayed) recordReplayed(replayed)
         }
-        if (!idPage.nextCursor || !idPage.ids.length) break
+        if (!idPage.nextCursor) break
         cursor = idPage.nextCursor
         continue
       }

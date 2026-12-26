@@ -377,10 +377,10 @@ export const labeller: LabellerAgent = defineAgent({
             }
           }
           if (!label) {
-            if (removeLabels.length) await message.modify({ addLabels, removeLabels })
+            if (removeLabels.length) await message.modify({ addLabels, currentLabelIds, removeLabels })
             return
           }
-          if (!currentLabels?.has(label)) addLabels.push(label)
+          addLabels.push(label)
           const rule = output.rule ? rules[output.rule] : undefined
           const selectedAction = { ...actions[label] }
           if (rule?.label === label) Object.assign(selectedAction, explicitAction(rule))
@@ -388,7 +388,7 @@ export const labeller: LabellerAgent = defineAgent({
           if (selectedAction.read && (!currentLabels || currentLabels.has("UNREAD"))) removeLabels.push("UNREAD")
           if (selectedAction.star && (!currentLabels || !currentLabels.has("STARRED"))) addLabels.push("STARRED")
           if (addLabels.length || removeLabels.length) {
-            await message.modify({ addLabels, removeLabels })
+            await message.modify({ addLabels, currentLabelIds, removeLabels })
           }
           if (selectedAction.trash && trashEnabled) await message.trash()
         },

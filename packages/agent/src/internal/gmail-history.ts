@@ -77,10 +77,13 @@ export function gmailHistoryCollection(
   const collection: AgentChannelHistoryCollection<GmailMessage> = {
     async page(options) {
       let cursor = options.cursor
+      const seen = new Set(cursor ? [cursor] : [])
       while (true) {
         const idPage = await pageIds({ ...options, ...(cursor !== undefined ? { cursor } : {}) })
         const items = await idPage.fetchMessages(idPage.ids)
         if (items.length || !idPage.nextCursor) return { items, nextCursor: idPage.nextCursor }
+        if (seen.has(idPage.nextCursor)) throw agentDiagnostics.AGENT_R0936({ message: "[vitehub] Gmail history returned a repeated pagination cursor." })
+        seen.add(idPage.nextCursor)
         cursor = idPage.nextCursor
       }
     },

@@ -39,6 +39,8 @@ export interface EgressProxy {
 }
 
 const hopByHop = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"])
+const DNS_CACHE_TTL_MS = 5_000
+const DNS_CACHE_MAX_ENTRIES = 256
 
 function forwardedHeaders(rawHeaders: string[], keepUpgrade = false): Array<[string, string]> {
   const listed = new Set<string>()
@@ -60,13 +62,23 @@ function forwardedHeaders(rawHeaders: string[], keepUpgrade = false): Array<[str
 export async function startEgressProxy({ addressRange = privateAddressRange, lookup = dns.lookup }: EgressProxyOptions = {}): Promise<EgressProxy> {
   const listeners = new Set<(block: EgressBlock) => void>()
   const sockets = new Set<Duplex>()
+  const addressCache = new Map<string, { address: string, expiresAt: number }>()
+  const inflight = new Map<string, Promise<{ address: string } | { reason: string }>>()
 
   /** The checked address to connect to for `url`, or the reason to refuse it. */
   function checkedAddress(url: URL): Promise<{ address: string } | { reason: string }> {
     const reason = privateDestination(url)
     if (reason) return Promise.resolve({ reason })
     const host = url.hostname.replace(/^\[|\]$/g, "")
-    return new Promise((resolve) => {
+    const key = host.toLowerCase()
+    const cached = addressCache.get(key)
+    if (cached) {
+      if (cached.expiresAt > Date.now()) return Promise.resolve({ address: cached.address })
+      addressCache.delete(key)
+    }
+    const existing = inflight.get(key)
+    if (existing) return existing
+    const resolving = new Promise<{ address: string } | { reason: string }>((resolve) => {
       lookup(host, { all: true, verbatim: true }, (error, addresses) => {
         if (error || !addresses.length) return resolve({ reason: `could not resolve ${host}` })
         for (const { address } of addresses) {
@@ -75,7 +87,19 @@ export async function startEgressProxy({ addressRange = privateAddressRange, loo
         }
         resolve({ address: addresses[0]!.address })
       })
+    }).then((result) => {
+      inflight.delete(key)
+      if ("address" in result) {
+        if (addressCache.size >= DNS_CACHE_MAX_ENTRIES) {
+          const oldest = addressCache.keys().next().value
+          if (oldest !== undefined) addressCache.delete(oldest)
+        }
+        addressCache.set(key, { address: result.address, expiresAt: Date.now() + DNS_CACHE_TTL_MS })
+      }
+      return result
     })
+    inflight.set(key, resolving)
+    return resolving
   }
 
   function block(url: string, reason: string): void {
@@ -201,6 +225,7 @@ export async function startEgressProxy({ addressRange = privateAddressRange, loo
   const port = typeof address === "object" && address ? address.port : 0
   return {
     async close() {
+      addressCache.clear()
       for (const socket of sockets) socket.destroy()
       await new Promise<void>(resolve => server.close(() => resolve()))
     },

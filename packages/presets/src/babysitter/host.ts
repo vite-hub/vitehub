@@ -180,7 +180,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
   const inbox = runtime.inbox;
   const schedulerHealth = runtime.scheduler;
   const processHealth = boundedHealthRead(() => host.health());
-  const queueHealth = boundedHealthRead(() => inbox.summary());
+  const queueHealth = boundedHealthRead(() => inbox.summary("queue"));
   const prerequisiteHealth = boundedHealthRead(preflight);
   const skipHealth = boundedHealthRead(async () => ({ lastSkip: await inbox.meta("admission-skipped") }));
   let admissionPrerequisiteSample: string | undefined;

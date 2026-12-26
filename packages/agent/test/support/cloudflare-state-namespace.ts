@@ -42,6 +42,9 @@ export function createFakeCloudflareStateNamespace(): ViteHubAgentStateDurableOb
     cacheGet(key) {
       return values.get(key) || null
     },
+    cacheGetMany(keys) {
+      return keys.map(key => values.get(key) || null)
+    },
     cacheSet(key, value) {
       values.set(key, value)
     },
