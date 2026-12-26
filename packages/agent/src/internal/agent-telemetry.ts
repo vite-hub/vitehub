@@ -127,13 +127,61 @@ export function safeAgentTelemetryMetadata(value: unknown): Record<string, Agent
     : undefined
 }
 
-function canonicalConfigurationValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalConfigurationValue)
-  if (!value || typeof value !== "object") return value
-  return Object.fromEntries(Object.entries(value)
-    .filter(([, child]) => child !== undefined)
-    .sort(([left], [right]) => compareCodeUnits(left, right))
-    .map(([key, child]) => [key, canonicalConfigurationValue(child)]))
+const freeFormSecretPattern = /(?:api[_-]?key|access[_-]?token|password|secret|credential|authorization|bearer|private[_-]?key)/i
+
+function serializeConfigurationNode(
+  value: unknown,
+  key: string,
+  secretAncestor: boolean,
+  checkFreeForm: boolean,
+  isTopLevel: boolean,
+  state: { containsSecrets: boolean },
+): string | undefined {
+  const secret = secretAncestor || secretMetadataKey(key)
+  if (value === undefined) {
+    if (secret) state.containsSecrets = true
+    return undefined
+  }
+  if (typeof value === "string") {
+    if (!state.containsSecrets) {
+      if (secret) {
+        if (value !== "[redacted]") state.containsSecrets = true
+      }
+      else if (redactCredentialText(value) !== value) {
+        state.containsSecrets = true
+      }
+      else if (checkFreeForm && freeFormSecretPattern.test(value)) {
+        state.containsSecrets = true
+      }
+    }
+    return JSON.stringify(value)
+  }
+  if (value === null || typeof value === "boolean" || typeof value === "number") {
+    if (secret) state.containsSecrets = true
+    return JSON.stringify(value)
+  }
+  if (typeof value !== "object") {
+    if (secret) state.containsSecrets = true
+    return undefined
+  }
+  if (Array.isArray(value)) {
+    const parts: string[] = []
+    for (const item of value) {
+      parts.push(serializeConfigurationNode(item, "", secret, checkFreeForm, false, state) ?? "null")
+    }
+    return `[${parts.join(",")}]`
+  }
+  const entries = Object.entries(value).sort(([left], [right]) => compareCodeUnits(left, right))
+  const parts: string[] = []
+  for (const [childKey, child] of entries) {
+    const childFreeForm = checkFreeForm || (isTopLevel && (childKey === "instructions" || childKey === "tools" || childKey === "metadata"))
+    if (childFreeForm && !state.containsSecrets && child !== undefined && freeFormSecretPattern.test(childKey)) {
+      state.containsSecrets = true
+    }
+    const serializedChild = serializeConfigurationNode(child, childKey, secret, childFreeForm, false, state)
+    if (serializedChild !== undefined) parts.push(`${JSON.stringify(childKey)}:${serializedChild}`)
+  }
+  return `{${parts.join(",")}}`
 }
 
 let configurationFingerprintKey: ReturnType<typeof crypto.subtle.importKey> | undefined
@@ -147,16 +195,10 @@ export async function agentTelemetryConfigurationFingerprint(
     capabilities: value.capabilities?.map(({ inspection: _inspection, ...capability }) => capability),
     ...(value.tools ? { tools: value.tools.map(({ icon: _icon, label: _label, ...tool }) => tool) } : {}),
   }
-  const serialized = JSON.stringify(canonicalConfigurationValue(facts))
-  const redacted = JSON.stringify(canonicalConfigurationValue(redactConfigurationValue(facts)))
+  const state = { containsSecrets: false }
+  const serialized = serializeConfigurationNode(facts, "", false, false, true, state) ?? "{}"
   const bytes = new TextEncoder().encode(serialized)
-  const freeForm = JSON.stringify({
-    instructions: value.instructions,
-    tools: facts.tools,
-    metadata: "metadata" in value ? value.metadata : undefined,
-  })
-  const containsFreeFormSecrets = /(?:api[_-]?key|access[_-]?token|password|secret|credential|authorization|bearer|private[_-]?key)/i.test(freeForm)
-  const containsSecrets = serialized !== redacted || containsFreeFormSecrets
+  const containsSecrets = state.containsSecrets
   let digest: ArrayBuffer
   if (containsSecrets) {
     configurationFingerprintKey ??= globalThis.crypto.subtle.generateKey(
@@ -210,6 +252,12 @@ function redactTelemetryConfiguration(configuration: AgentTelemetryConfiguration
   // SAFETY: Redaction preserves configuration structure; secret primitive values become redaction markers.
   const redacted = redactConfigurationValue(configuration) as AgentTelemetryConfiguration
   return redacted
+}
+
+export function markAgentTelemetryConfiguration(
+  context: AgentInvocationContextStore,
+): void {
+  configuredContexts.add(context)
 }
 
 export async function setAgentTelemetryConfiguration(

@@ -8,7 +8,7 @@ import { agentInvocationName } from "../internal/agent-invocation-name.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import {
   type TraceEventLogEntry,
-  createTraceEventLog,
+  normalizeTraceEvent,
   type OpenTelemetrySpanView,
   type OpenTelemetryLogRecordView,
   deriveTraceRuns,
@@ -117,8 +117,7 @@ export function agentContentTraceLog(
   const traceLog = {
     async append(event: Parameters<NonNullable<ResolvedAgentRuntimeContext["traceLog"]>["append"]>[0]) {
       const correlated = agentInvocationTraceEvent(event, invocationId, runId, trace)
-      const normalized = await createTraceEventLog({ content: "content" }).append(correlated)
-      const entry = { ...normalized, sequence: count + 1 }
+      const entry = normalizeTraceEvent(correlated, count + 1, "content")
       pendingEntries.push(entry)
       if (count < maxEntries / 2) firstEntries.push(entry)
       else tailEntries[(count - maxEntries / 2) % tailEntries.length] = entry

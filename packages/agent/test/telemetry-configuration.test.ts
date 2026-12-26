@@ -233,3 +233,52 @@ it("tracks telemetry configuration availability and skips unused tool inspection
     },
   ])
 })
+
+it("computes the telemetry configuration fingerprint once on a happy-path run and still captures it on setup failure", async () => {
+  const digestSpy = vi.spyOn(crypto.subtle, "digest")
+  try {
+    const happyAgent = defineAgent({
+      capabilities: [
+        defineCapability({
+          id: "observe-once",
+          telemetry: { exporter: () => undefined },
+        }),
+      ],
+      driver: { run: async () => "ok" },
+      name: "happy-telemetry-agent",
+    })
+    digestSpy.mockClear()
+    await runAgent(happyAgent, { prompt: "hello" })
+    expect(digestSpy).toHaveBeenCalledTimes(1)
+
+    let failedConfigFingerprint: unknown
+    const failingAgent = defineAgent({
+      capabilities: [
+        defineCapability({
+          id: "failing-cap",
+          prepare() {
+            throw new Error("prepare boom")
+          },
+        }),
+        defineCapability({
+          id: "observe-failure",
+          telemetry: {
+            exporter: (payload) => {
+              if (payload.signal !== "traces") return
+              const configured = payload.spans[0]?.events?.find(event => event.name === "vitehub.agent.configured")
+              failedConfigFingerprint = configured?.attributes?.["vitehub.agent.configuration.fingerprint"]
+            },
+          },
+        }),
+      ],
+      driver: { run: async () => "never" },
+      name: "failing-telemetry-agent",
+    })
+    const [error] = await runAgent(failingAgent, { prompt: "hello" })
+    expect(error).toBeDefined()
+    expect(failedConfigFingerprint).toMatch(/^sha256_[a-f0-9]{64}$/)
+  }
+  finally {
+    digestSpy.mockRestore()
+  }
+})

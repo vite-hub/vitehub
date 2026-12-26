@@ -22,16 +22,25 @@ const canonicalAttributeKeys = new Set([
 export function isTraceContentAttributeKey(key: string): boolean {
   if (metadataAttributeKeys.has(key)) return false
   if (contentAttributeKeys.has(key)) return true
-  return key.split(".").some((part, index) => index > 0 && contentAttributeKeys.has(part))
+  let dot = key.indexOf(".")
+  while (dot !== -1) {
+    const nextDot = key.indexOf(".", dot + 1)
+    const part = nextDot === -1 ? key.slice(dot + 1) : key.slice(dot + 1, nextDot)
+    if (contentAttributeKeys.has(part)) return true
+    dot = nextDot
+  }
+  return false
 }
 
 function ownProperties(value: unknown): Array<[string, PropertyDescriptor]> {
   if (!isRuntimeObject(value)) return []
-  return Reflect.ownKeys(value).flatMap<[string, PropertyDescriptor]>((key) => {
-    if (typeof key !== "string") return []
+  const result: Array<[string, PropertyDescriptor]> = []
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== "string") continue
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    return descriptor?.enumerable ? [[key, descriptor]] : []
-  })
+    if (descriptor?.enumerable) result.push([key, descriptor])
+  }
+  return result
 }
 
 function mapArray(value: unknown[], map: (value: unknown) => unknown): unknown[] {
@@ -73,16 +82,23 @@ function projectProperties(
   seen: WeakSet<object>,
 ): Record<string, unknown> {
   const omitted: string[] = []
-  const next = Object.fromEntries(properties.flatMap(([key, descriptor]) => {
+  const next: Record<string, unknown> = {}
+  for (const [key, descriptor] of properties) {
     if (content === "metadata" && isTraceContentAttributeKey(key)) {
       omitted.push(key)
-      return []
+      continue
     }
-    if (!("value" in descriptor)) return []
-    return [[key, content === "metadata" ? metadataAttributeValue(key, descriptor.value, seen) : descriptor.value]]
-  }))
+    if (!("value" in descriptor)) continue
+    next[key] = content === "metadata" ? metadataAttributeValue(key, descriptor.value, seen) : descriptor.value
+  }
   if (omitted.length) next["content.omitted"] = omitted
   return next
+}
+
+function cleanOmittedList(value: unknown[]): string[] | undefined {
+  const omitted = mapArray(value, entry => entry)
+    .filter((key): key is string => typeof key === "string" && !canonicalAttributeKeys.has(key))
+  return omitted.length ? omitted : undefined
 }
 
 /** Project ordinary attributes; canonical activity and payload fields belong to the event. */
@@ -90,34 +106,98 @@ export function normalizeTraceAttributes(
   attributes: Record<string, unknown> | undefined,
   content: TraceEventContentPolicy,
 ): Record<string, unknown> | undefined {
+  if (!attributes) return undefined
   let properties: Array<[string, PropertyDescriptor]>
   try {
-    properties = ownProperties(attributes || {}).filter(([key]) => !canonicalAttributeKeys.has(key))
+    properties = ownProperties(attributes)
   }
   catch {
     return undefined
   }
-  const source = projectProperties(properties, "content", new WeakSet())
-  try {
-    if (Array.isArray(source["content.omitted"])) {
-      const omitted = mapArray(source["content.omitted"], value => value)
-        .filter(key => typeof key === "string" && !canonicalAttributeKeys.has(key))
-      if (omitted.length) source["content.omitted"] = omitted
-      else delete source["content.omitted"]
+  if (!properties.length) return undefined
+
+  const next: Record<string, unknown> = {}
+  let hasKeys = false
+  if (content === "content") {
+    for (const [key, descriptor] of properties) {
+      if (canonicalAttributeKeys.has(key) || !("value" in descriptor)) continue
+      if (key === "content.omitted") {
+        let isArray = false
+        try {
+          isArray = Array.isArray(descriptor.value)
+        }
+        catch {
+          continue
+        }
+        if (isArray) {
+          let cleaned: string[] | undefined
+          try {
+            cleaned = cleanOmittedList(descriptor.value)
+          }
+          catch {
+            continue
+          }
+          if (cleaned) {
+            next[key] = cleaned
+            hasKeys = true
+          }
+          continue
+        }
+      }
+      next[key] = descriptor.value
+      hasKeys = true
     }
+    return hasKeys ? next : undefined
   }
-  catch {
-    delete source["content.omitted"]
-  }
-  if (content === "metadata") {
-    const accessors = properties.filter(([key, descriptor]) => !("value" in descriptor) && isTraceContentAttributeKey(key))
-    if (accessors.length) {
-      const omitted = new Set(Array.isArray(source["content.omitted"]) ? source["content.omitted"] : [])
-      for (const [key] of accessors) omitted.add(key)
-      source["content.omitted"] = [...omitted]
+
+  const omitted: string[] = []
+  let existingOmitted: string[] | undefined
+  let seen: WeakSet<object> | undefined
+  for (const [key, descriptor] of properties) {
+    if (canonicalAttributeKeys.has(key)) continue
+    if (isTraceContentAttributeKey(key)) {
+      omitted.push(key)
+      continue
     }
-    const next = projectProperties(ownProperties(source), content, new WeakSet())
-    return Object.keys(next).length ? next : undefined
+    if (!("value" in descriptor)) continue
+    if (key === "content.omitted") {
+      let isArray = false
+      try {
+        isArray = Array.isArray(descriptor.value)
+      }
+      catch {
+        continue
+      }
+      if (isArray) {
+        try {
+          existingOmitted = cleanOmittedList(descriptor.value)
+        }
+        catch {
+          existingOmitted = undefined
+        }
+        continue
+      }
+    }
+    const rawValue = descriptor.value
+    next[key] = (rawValue && typeof rawValue === "object") || (errorMessageKeys.has(key) && typeof rawValue === "string")
+      ? metadataAttributeValue(key, rawValue, seen ??= new WeakSet())
+      : rawValue
+    hasKeys = true
   }
-  return Object.keys(source).length ? source : undefined
+  if (omitted.length) {
+    if (existingOmitted) {
+      const merged = new Set(existingOmitted)
+      for (const key of omitted) merged.add(key)
+      next["content.omitted"] = [...merged]
+    }
+    else {
+      next["content.omitted"] = omitted
+    }
+    hasKeys = true
+  }
+  else if (existingOmitted) {
+    next["content.omitted"] = existingOmitted
+    hasKeys = true
+  }
+  return hasKeys ? next : undefined
 }

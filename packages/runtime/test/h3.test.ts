@@ -126,4 +126,23 @@ describe("@vite-hub/runtime/internal/h3", () => {
   it("does not set Standard Context on an event without a request", () => {
     expect(() => installStandardContext({ context: {} })).toThrow(expect.objectContaining({ name: "RUNTIME_R0015" }))
   })
+
+  it("resolves clientAddress lazily when reading runtime.cloudflare", () => {
+    const ipReads = vi.fn(() => "203.0.113.42")
+    const req = new Request("https://example.test/")
+    Object.defineProperty(req, "ip", { configurable: true, get: ipReads })
+    const event = {
+      context: { cloudflare: { env: { KV: "ns" } } },
+      req,
+      res: { headers: new Headers() },
+    }
+    installStandardContext(event)
+    const runtime = event["~standard"].runtime
+    expect(runtime?.cloudflare?.env).toEqual({ KV: "ns" })
+    expect(ipReads).not.toHaveBeenCalled()
+
+    expect(runtime?.clientAddress).toBe("203.0.113.42")
+    expect(runtime?.clientAddress).toBe("203.0.113.42")
+    expect(ipReads).toHaveBeenCalledTimes(1)
+  })
 })

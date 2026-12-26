@@ -63,10 +63,29 @@ export function cloudflareOwners(target: Record<PropertyKey, unknown> | undefine
   ]
 }
 
+function asCloudflareWorkerEnv(value: unknown): CloudflareWorkerEnv {
+  // SAFETY: Cloudflare hosts store Worker bindings as a key-value record on the `env` property.
+  return value as CloudflareWorkerEnv
+}
+
 export function getCloudflareEnv(event: unknown, options: { fallback?: boolean } = {}): CloudflareWorkerEnv | undefined {
   const target = ownObject(event)
-  for (const candidate of [ownValue(target, "env"), ...cloudflareOwners(target).map(owner => ownValue(owner, "env"))]) {
-    if (candidate) return candidate as CloudflareWorkerEnv
+  if (target) {
+    const direct = ownValue(target, "env")
+    if (direct) return asCloudflareWorkerEnv(direct)
+    const context = ownObject(ownValue(target, "context"))
+    if (context) {
+      const contextEnv = ownValue(ownObject(ownValue(context, "cloudflare")), "env")
+      if (contextEnv) return asCloudflareWorkerEnv(contextEnv)
+      const platform = ownObject(ownValue(context, "_platform"))
+      const platformEnv = ownValue(ownObject(ownValue(platform, "cloudflare")), "env")
+      if (platformEnv) return asCloudflareWorkerEnv(platformEnv)
+    }
+    const req = ownObject(ownValue(target, "req"))
+    if (req) {
+      const reqEnv = ownValue(ownObject(ownValue(ownObject(ownValue(req, "runtime")), "cloudflare")), "env")
+      if (reqEnv) return asCloudflareWorkerEnv(reqEnv)
+    }
   }
   return options.fallback === false ? undefined : getActiveCloudflareEnv()
 }

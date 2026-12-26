@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { createTraceEventLog } from "../src/index.ts"
+import { createTraceEventLog, normalizeTraceEvent } from "../src/index.ts"
 import { traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "../src/internal/trace.ts"
 
 describe("trace attribute projection", () => {
@@ -72,5 +72,55 @@ describe("trace attribute projection", () => {
 
     expect(log.entries()[0]?.attributes).toEqual({ "content.omitted": ["request"] })
     expect(getter).not.toHaveBeenCalled()
+  })
+
+  it("normalizes nested plain payloads without native brand-check throws and exports stateless normalizeTraceEvent", async () => {
+    const mapEntries = vi.spyOn(Map.prototype, "entries")
+    const setValues = vi.spyOn(Set.prototype, "values")
+    const wasmModule = (globalThis as typeof globalThis & { WebAssembly: { Module: { exports: (module: object) => unknown } } }).WebAssembly.Module
+    const wasmExports = vi.spyOn(wasmModule, "exports")
+    try {
+      const payload = { nested: { items: [{ ok: true }], meta: Object.assign(Object.create(null), { id: "1" }) } }
+      const entry = normalizeTraceEvent({
+        activity: { owner: "agent", phase: "execution" },
+        attributes: { "content.omitted": ["request", "vitehub.payload.value"], prompt: "secret", safe: true },
+        name: "agent.tool.finish",
+        payload: { value: payload, visibility: "public" },
+        timestamp: "2026-12-26T00:00:00.000Z",
+        trace: { id: "trace-1" },
+        type: "run",
+      }, 7, "metadata")
+
+      expect(entry.sequence).toBe(7)
+      expect(entry.payload).toEqual({ value: { nested: { items: [{ ok: true }], meta: { id: "1" } } }, visibility: "public" })
+      expect(entry.attributes?.["content.omitted"]).toEqual(["request", "prompt"])
+      expect(entry.attributes?.safe).toBe(true)
+      expect(mapEntries).not.toHaveBeenCalled()
+      expect(setValues).not.toHaveBeenCalled()
+      expect(wasmExports).not.toHaveBeenCalled()
+    }
+    finally {
+      mapEntries.mockRestore()
+      setValues.mockRestore()
+      wasmExports.mockRestore()
+    }
+  })
+
+  it("preserves Map, Set, clean RegExp, huge plain payloads, and circular refs while rejecting unsafe ones", () => {
+    const huge: Record<string, unknown> = {}
+    for (let index = 0; index < 1000; index += 1) huge[`k${index}`] = { nested: { index } }
+    const circular: Record<string, unknown> = { ok: true }
+    circular.self = circular
+    const dirtyRegExp = /trace/g
+    dirtyRegExp.lastIndex = 2
+
+    expect(normalizeTraceEvent({ name: "huge", payload: { value: huge, visibility: "public" }, type: "run" }).payload?.visibility).toBe("public")
+    expect(normalizeTraceEvent({ name: "circular", payload: { value: circular, visibility: "public" }, type: "run" }).payload?.visibility).toBe("public")
+    expect(normalizeTraceEvent({ name: "map", payload: { value: new Map([["a", 1]]), visibility: "public" }, type: "run" }).payload?.visibility).toBe("public")
+    expect(normalizeTraceEvent({ name: "set", payload: { value: new Set([1, 2]), visibility: "public" }, type: "run" }).payload?.visibility).toBe("public")
+    expect(normalizeTraceEvent({ name: "regexp-ok", payload: { value: /trace/g, visibility: "public" }, type: "run" }).payload?.visibility).toBe("public")
+    expect(normalizeTraceEvent({ name: "regexp-dirty", payload: { value: dirtyRegExp, visibility: "public" }, type: "run" }).payload).toEqual({ visibility: "private" })
+    expect(normalizeTraceEvent({ name: "proxy", payload: { value: new Proxy({}, {}), visibility: "public" }, type: "run" }).payload).toEqual({ visibility: "private" })
+    expect(normalizeTraceEvent({ name: "sab", payload: { value: { bytes: new SharedArrayBuffer(4) }, visibility: "public" }, type: "run" }).payload).toEqual({ visibility: "private" })
   })
 })

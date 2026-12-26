@@ -64,6 +64,12 @@ function channelDeliveryEffectHandlers<TRuntimeConfig extends AgentRuntimeConfig
   return typeof handlers === "function" ? [handlers] : [...handlers]
 }
 
+const parsedChannelMessageData = new WeakMap<AgentInvocationContextStore, {
+  parsed: unknown
+  raw: unknown
+  schema: unknown
+}>()
+
 /** Read the trigger's message data and validate it with the Channel's `message.data` schema. */
 export async function channelMessageData<TRuntimeConfig extends AgentRuntimeConfig>(
   channel: AgentChannelDefinition<TRuntimeConfig>,
@@ -74,9 +80,12 @@ export async function channelMessageData<TRuntimeConfig extends AgentRuntimeConf
   const stored = context.get(channelMessageContextKey)
   const schema = channel.message?.data
   if (stored === undefined && !validateMissing) return
-  return schema
-    ? await parseStandardSchema(schema, stored, `Channel "${channelId}" message data`)
-    : stored
+  if (!schema) return stored
+  const cached = parsedChannelMessageData.get(context)
+  if (cached && cached.schema === schema && Object.is(cached.raw, stored)) return cached.parsed
+  const parsed = await parseStandardSchema(schema, stored, `Channel "${channelId}" message data`)
+  parsedChannelMessageData.set(context, { parsed, raw: stored, schema })
+  return parsed
 }
 
 function channelMessageMethodHandler<TRuntimeConfig extends AgentRuntimeConfig>(

@@ -180,12 +180,88 @@ function normalizeChannelWebhookRegistrations<TRuntimeConfig extends AgentRuntim
   }))
 }
 
-function capabilityWebhookTriggerForChannel<TRuntimeConfig extends AgentRuntimeConfig>(
-  triggers: Record<string, ResolvedAgentTriggerDefinition<TRuntimeConfig>>,
+function capabilityWebhookTriggerForChannel<
+  TRuntimeConfig extends AgentRuntimeConfig,
+  TTrigger extends { webhooks?: AgentWebhookRegistrationDefinition<TRuntimeConfig>[] },
+>(
+  triggers: Record<string, TTrigger>,
   channelId: string,
   kind: string,
-) {
+): TTrigger | undefined {
   return triggers[`${channelId}.webhook`] || (kind !== channelId ? triggers[`${kind}.webhook`] : undefined)
+}
+
+export interface AgentWebhookTriggerMatch<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+> {
+  registration: AgentWebhookRegistrationDefinition<TRuntimeConfig>
+  trigger: {
+    channelId?: string
+    definition: unknown
+    id: string
+    name: string
+    source: "capability" | "channel"
+    webhooks?: AgentWebhookRegistrationDefinition<TRuntimeConfig>[]
+  }
+}
+
+/** Resolve declared webhook registrations of an Agent without binding invocation callbacks or channel state. */
+export function resolveAgentWebhookRegistrations<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>> | AgentInput<ResolvedAgentRuntimeContext<TRuntimeConfig>>,
+): AgentWebhookTriggerMatch<TRuntimeConfig>[] {
+  // SAFETY: ResolvedAgentRuntimeContext extends AgentRuntimeContext; reading declared capabilities and channels does not invoke callbacks.
+  const input = agent as AgentInput<AgentRuntimeContext<TRuntimeConfig>>
+  // SAFETY: Declared capability definitions on an Agent Definition satisfy normalizeCapabilities' static list parameter.
+  const rawCapabilities = agentCapabilityOptions(input) as Parameters<typeof normalizeCapabilities>[0]
+  // SAFETY: normalizeCapabilities preserves the capability definitions of TRuntimeConfig when flattening static lists.
+  const capabilities = normalizeCapabilities(rawCapabilities) as AgentCapabilityDefinition<TRuntimeConfig>[]
+  const triggers: Record<string, AgentWebhookTriggerMatch<TRuntimeConfig>["trigger"]> = {}
+  for (const capability of capabilities) {
+    for (const [name, trigger] of Object.entries(capability.triggers || {})) {
+      const id = `${capability.id}.${name}` as const
+      triggers[id] = {
+        definition: trigger,
+        id,
+        name,
+        source: "capability",
+        webhooks: trigger.webhooks,
+      }
+    }
+  }
+  for (const [channelId, channel] of Object.entries(agentChannelOptions(input))) {
+    const channelWebhooks = normalizeChannelWebhookRegistrations(channelId, channel.kind, channel.webhooks)
+    const capabilityWebhookTrigger = capabilityWebhookTriggerForChannel(triggers, channelId, channel.kind)
+    if (capabilityWebhookTrigger && channelWebhooks?.length) {
+      capabilityWebhookTrigger.webhooks = [
+        ...(capabilityWebhookTrigger.webhooks || []),
+        ...channelWebhooks,
+      ]
+    }
+    for (const [name, trigger] of Object.entries(channel.triggers || {})) {
+      assertTriggerName(name, `Channel "${channelId}"`)
+      const id = `${channelId}.${name}` as const
+      if (triggers[id]) {
+        throw agentDiagnostics.AGENT_R0870({ message: `[vitehub] Duplicate Agent trigger "${id}" from Channel "${channelId}".` })
+      }
+      triggers[id] = {
+        channelId,
+        definition: trigger,
+        id,
+        name,
+        source: "channel",
+        webhooks: trigger.webhooks || channelWebhooks,
+      }
+    }
+  }
+  const matches: AgentWebhookTriggerMatch<TRuntimeConfig>[] = []
+  for (const trigger of Object.values(triggers)) {
+    for (const registration of trigger.webhooks || []) {
+      matches.push({ registration, trigger })
+    }
+  }
+  return matches
 }
 
 interface AgentTriggerResolutionOptions {
