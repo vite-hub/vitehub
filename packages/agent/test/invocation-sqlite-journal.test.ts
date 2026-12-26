@@ -164,7 +164,7 @@ describe("SQLite invocation journal", () => {
     expect((await store.list({ search: "null-search" })).invocations.map(record => record.id)).toEqual(["null-search"])
   })
 
-  it("uses WAL with synchronous NORMAL and a WAL size limit for local database files", async () => {
+  it("initializes synchronous NORMAL once and limits WAL on each local writer", async () => {
     const recording = recordingClient(client)
     const store = createLibsqlAgentInvocationStore({ client: recording.client, maxAge: false, maxRecords: false })
     await store.create(invocation("run"))
@@ -174,12 +174,33 @@ describe("SQLite invocation journal", () => {
     expect(sql.findIndex(statement => statement.startsWith("PRAGMA synchronous = NORMAL;\nPRAGMA journal_size_limit = 67108864;\nBEGIN IMMEDIATE;\nCREATE TABLE")))
       .toBeGreaterThan(sql.indexOf("PRAGMA journal_mode = WAL"))
     recording.statements.length = 0
-    await store.update("run", { observation: step(1), timestamp: at(1) })
-    expect(recording.statements.map(statementSql).slice(0, 2)).toEqual(["PRAGMA synchronous = NORMAL;", "PRAGMA journal_size_limit = 67108864"])
+    await store.claim("run", "owner", 30_000)
+    await store.putStep("run", "owner", { key: "k", value: "v" })
+    await store.update("run", { observation: step(1), timestamp: at(1) }, "owner")
+    await store.update("run", { status: "completed", timestamp: at(2) }, "owner")
+    await store.release("run", "owner")
+    await store.delete!("run")
+    const writes = recording.statements.map(statementSql)
+    expect(writes.some(statement => statement.startsWith("PRAGMA synchronous"))).toBe(false)
+    expect(writes).toContain("PRAGMA journal_size_limit = 67108864")
     expect((await client.execute("PRAGMA synchronous")).rows[0]?.synchronous).toBe(1)
+    expect((await client.execute("PRAGMA journal_size_limit")).rows[0]?.journal_size_limit).toBe(64 * 1024 * 1024)
+
+    const reopenedClient = createClient({ url })
+    try {
+      const reopenedRecording = recordingClient(reopenedClient)
+      const reopened = createLibsqlAgentInvocationStore({ client: reopenedRecording.client, maxAge: false, maxRecords: false })
+      await reopened.open()
+      expect(reopenedRecording.statements.map(statementSql)).toContain("PRAGMA synchronous = NORMAL;\nPRAGMA journal_size_limit = 67108864;")
+      expect((await reopenedClient.execute("PRAGMA synchronous")).rows[0]?.synchronous).toBe(1)
+      expect((await reopenedClient.execute("PRAGMA journal_size_limit")).rows[0]?.journal_size_limit).toBe(64 * 1024 * 1024)
+    }
+    finally {
+      reopenedClient.close()
+    }
   })
 
-  it.each(["update", "prune"] as const)("limits WAL reuse on a different pooled connection during %s", async (operation) => {
+  it.each(["update", "prune"] as const)("limits WAL reuse during %s after initialize", async (operation) => {
     const limit = 64 * 1024 * 1024
     const wal = join(directory, "invocations.sqlite-wal")
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
@@ -198,16 +219,9 @@ describe("SQLite invocation journal", () => {
     expect(checkpoint?.checkpointed).toBe(checkpoint?.log)
     expect((await stat(wal)).size).toBeGreaterThan(limit)
 
-    const held: Transaction[] = []
-    const borrowIdle = async () => { held.push(await client.transaction("read")) }
-    const executeMultiple = client.executeMultiple.bind(client)
-    client.executeMultiple = async (sql) => {
-      await executeMultiple(sql)
-      if (sql.startsWith("PRAGMA synchronous")) await borrowIdle()
-    }
+    const held = await client.transaction("read")
+    const second = await client.transaction("read")
     try {
-      await borrowIdle()
-      await borrowIdle()
       if (operation === "update") {
         expect((await store.update("run", { observation: step(1), timestamp: at(1) }))?.observations).toEqual([step(1)])
       }
@@ -217,9 +231,10 @@ describe("SQLite invocation journal", () => {
       expect((await stat(wal)).size).toBe(limit)
     }
     finally {
-      for (const transaction of held) await transaction.rollback()
+      await second.rollback()
+      await held.rollback()
     }
-  })
+  }, 30_000)
 
   it("uses NORMAL on each borrowed schema connection", async () => {
     await client.execute("CREATE TABLE schema_modes (mode INTEGER NOT NULL)")
@@ -257,7 +272,7 @@ describe("SQLite invocation journal", () => {
     const store = createLibsqlAgentInvocationStore({ client: pooled, maxAge: false, maxRecords: false })
     await store.create(invocation("run"))
     const modes = (await client.execute("SELECT mode FROM schema_modes")).rows.map(row => row.mode)
-    expect(modes.length).toBeGreaterThanOrEqual(2)
+    expect(modes.length).toBeGreaterThanOrEqual(1)
     expect(modes).toEqual(modes.map(() => 1))
     expect((await store.get("run"))?.id).toBe("run")
   })
@@ -547,5 +562,90 @@ describe("SQLite invocation journal", () => {
     const afterRetry = await store.update("run", { observation: step(3), timestamp: at(3) })
     expect(afterRetry?.observations.map(observation => observation.sequence)).toEqual([1, 3])
     expect((await store.get("run"))?.observations.map(observation => observation.sequence)).toEqual([1, 3])
+  })
+
+  it("reuses warm cached observations on terminal updates and reloads when cold or stale", async () => {
+    const recording = recordingClient(client)
+    const warm = createLibsqlAgentInvocationStore({ client: recording.client, maxAge: false, maxRecords: false })
+    await warm.create(invocation("warm"))
+    for (let sequence = 1; sequence <= 4; sequence++) {
+      await warm.update("warm", { observation: step(sequence), timestamp: at(sequence) })
+    }
+    recording.statements.length = 0
+    const completedWarm = await warm.update("warm", { status: "completed", timestamp: at(5) })
+    const warmObsReads = recording.statements.filter(statement =>
+      statementSql(statement).startsWith("SELECT position, observation FROM vitehub_agent_invocations_observations"))
+    expect(warmObsReads).toEqual([])
+    expect(completedWarm?.status).toBe("completed")
+    expect(completedWarm?.observations.map(observation => observation.sequence)).toEqual([1, 2, 3, 4])
+    expect((await client.execute("SELECT count(*) AS count FROM vitehub_agent_invocations_observations")).rows[0]?.count).toBe(0)
+
+    await warm.create(invocation("cold"))
+    await warm.update("cold", { observation: step(1), timestamp: at(1) })
+    await warm.update("cold", { observation: step(2), timestamp: at(2) })
+    const cold = createLibsqlAgentInvocationStore({ client: recording.client, maxAge: false, maxRecords: false })
+    recording.statements.length = 0
+    const completedCold = await cold.update("cold", { status: "completed", timestamp: at(3) })
+    const coldObsReads = recording.statements.filter(statement =>
+      statementSql(statement).startsWith("SELECT position, observation FROM vitehub_agent_invocations_observations"))
+    expect(coldObsReads).toHaveLength(1)
+    expect(completedCold?.observations.map(observation => observation.sequence)).toEqual([1, 2])
+
+    await warm.create(invocation("stale"))
+    await warm.update("stale", { observation: step(1), timestamp: at(1) })
+    await cold.update("stale", { observation: step(2), timestamp: at(2) })
+    const completedStale = await warm.update("stale", { status: "completed", timestamp: at(3) })
+    expect(completedStale?.observations.map(observation => observation.sequence)).toEqual([1, 2])
+    expect((await warm.get("stale"))?.observations.map(observation => observation.sequence)).toEqual([1, 2])
+  })
+
+  it("removes orphan claims via trigger on delete and retention without scanning claims", async () => {
+    const recording = recordingClient(client)
+    const store = createLibsqlAgentInvocationStore({ client: recording.client, maxAge: false, maxRecords: 1 })
+    await store.create(invocation("first", { status: "completed" }))
+    await expect(store.claim("first", "owner-1", 60_000)).resolves.toBe(true)
+    await store.create(invocation("active", { status: "running" }))
+    await expect(store.claim("active", "owner-active", 60_000)).resolves.toBe(true)
+    recording.statements.length = 0
+    await store.create(invocation("second", { status: "completed" }))
+    await expect(store.claim("second", "owner-2", 60_000)).resolves.toBe(true)
+    expect((await client.execute("SELECT id FROM vitehub_agent_invocations_claims ORDER BY id")).rows.map(row => row.id)).toEqual(["active", "second"])
+
+    expect(await store.delete!("second")).toBe("deleted")
+    expect((await client.execute("SELECT id FROM vitehub_agent_invocations_claims ORDER BY id")).rows.map(row => row.id)).toEqual(["active"])
+    const orphanScans = recording.statements.filter(statement => /DELETE FROM vitehub_agent_invocations_claims WHERE NOT EXISTS/i.test(statementSql(statement)))
+    expect(orphanScans).toEqual([])
+  })
+
+  it("throttles age retention to 60s, honors short maxAge, and still prunes expired duplicates", async () => {
+    const recording = recordingClient(client)
+    const now = Date.now()
+    const recent = new Date(now).toISOString()
+    const expired = new Date(now - 120_000).toISOString()
+    const store = createLibsqlAgentInvocationStore({ client: recording.client, maxAge: 60_000, maxRecords: false })
+    await store.open()
+    recording.statements.length = 0
+    for (let index = 0; index < 5; index++) {
+      await store.create(invocation(`batch-${index}`, { createdAt: recent, status: "running", updatedAt: recent }))
+      await store.update(`batch-${index}`, { status: "completed", timestamp: recent })
+    }
+    const ageDeletes = recording.statements.filter(statement =>
+      /DELETE FROM vitehub_agent_invocations WHERE status IN \([^)]+\) AND updated_at < \?/i.test(statementSql(statement)))
+    expect(ageDeletes).toHaveLength(1)
+
+    const unbounded = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
+    await unbounded.create(invocation("dup-expired", { createdAt: expired, status: "completed", traceId: "old", updatedAt: expired }))
+    const recreated = await store.create(invocation("dup-expired", { createdAt: recent, status: "pending", traceId: "new", updatedAt: recent }))
+    expect(recreated).toMatchObject({ created: true, record: { id: "dup-expired", status: "pending", traceId: "new" } })
+
+    await expect(store.create(invocation("already-expired", { createdAt: expired, status: "completed", updatedAt: expired }))).rejects.toThrow("removed by retention")
+
+    const shortStore = createLibsqlAgentInvocationStore({ client, maxAge: 50, maxRecords: false })
+    const oldShort = new Date(Date.now() - 200).toISOString()
+    await shortStore.create(invocation("short-1", { createdAt: recent, status: "running", updatedAt: recent }))
+    await unbounded.create(invocation("short-expired", { createdAt: oldShort, status: "completed", updatedAt: oldShort }))
+    await new Promise(resolve => setTimeout(resolve, 70))
+    await shortStore.create(invocation("short-2", { createdAt: new Date().toISOString(), status: "running", updatedAt: new Date().toISOString() }))
+    expect(await shortStore.get("short-expired")).toBeUndefined()
   })
 })

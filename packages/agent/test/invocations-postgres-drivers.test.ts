@@ -10,9 +10,12 @@ import { defineDatabase } from "../../database/src/definition.ts"
 import { createNodePostgresDatabase } from "../../database/src/runtime/node-postgres.ts"
 import { withDevPglite } from "../../database/src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
+import { agentInvocationPostgresClient } from "../src/invocations/postgres-clients.ts"
+import { createPostgresAgentInvocationStore } from "../src/invocations/postgres-store.ts"
 import { postgresAgentInvocationTables } from "../src/invocations/postgres.ts"
 
 import type { AgentInvocationStoreCreateInput } from "../src/invocations.ts"
+import type { AgentInvocationPostgresClient, AgentInvocationPostgresQuery } from "../src/invocations/postgres-store.ts"
 import { tempDirSync } from "./support/temp-dir-g.ts"
 
 const createDevPostgresDatabase = withDevPglite(createPostgresDatabase)
@@ -74,6 +77,111 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
       await client.close()
     }
   })
+
+  it("folds observation stats into FOR UPDATE, skips redundant create reads, and indexes filtered queries on PGlite", async () => {
+    const dataDir = tempDirSync("vitehub-agent-pglite-perf-")
+    const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
+    const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+    const pglite = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
+    const perfPrefix = "pg_opt_"
+    const ddl = await journalMigration(perfPrefix)
+    for (const statement of ddl) await pglite.exec(statement.replaceAll('"public".', ""))
+    expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_capability_ids`) && /USING gin/i.test(statement))).toBe(true)
+    expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_triggered_by`))).toBe(true)
+    expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_agent_name_status_sequence`))).toBe(true)
+
+    const base = agentInvocationPostgresClient(pglite, "DB")
+    const recorded: string[] = []
+    let begins = 0
+    const wrap = (query: AgentInvocationPostgresQuery): AgentInvocationPostgresQuery => ({
+      unsafe: (statement, parameters) => {
+        recorded.push(statement)
+        return query.unsafe(statement, parameters)
+      },
+    })
+    const tracked: AgentInvocationPostgresClient = {
+      ...wrap(base),
+      begin: <T>(run: (query: AgentInvocationPostgresQuery) => Promise<T>) => {
+        begins++
+        return base.begin(transaction => run(wrap(transaction)))
+      },
+    }
+    const store = createPostgresAgentInvocationStore({ client: () => tracked, maxAge: 60_000, maxRecords: false, tablePrefix: perfPrefix })
+    const peer = createPostgresAgentInvocationStore({ client: () => base, maxAge: false, maxRecords: false, tablePrefix: perfPrefix })
+    const now = Date.now()
+    const recent = new Date(now).toISOString()
+    const expired = new Date(now - 120_000).toISOString()
+    const appended = (index: number) => ({
+      attributes: { "capability.id": `cap-${index}`, "vitehub.observation.id": `ev-${index}` },
+      name: "agent.tool.call",
+      timestamp: recent,
+      type: "run" as const,
+    })
+
+    try {
+      await store.create({ ...invocation("warmup"), createdAt: recent, updatedAt: recent })
+      recorded.length = 0
+      begins = 0
+      const created = await store.create({
+        ...invocation("fast"),
+        annotations: { triggeredBy: "webhook" },
+        capabilityIds: ["cap-a"],
+        createdAt: recent,
+        updatedAt: recent,
+      })
+      expect(created).toMatchObject({ created: true, record: { id: "fast", status: "running" } })
+      expect(begins).toBe(0)
+      expect(recorded).toHaveLength(1)
+      await expect(store.create({
+        ...invocation("invalid"),
+        observations: [{ ...observation, sequence: Number.NaN }],
+      })).rejects.toMatchObject({ code: "AGENT_INVOCATION_STORED_ROW_INVALID" })
+      await expect(store.get("invalid")).resolves.toBeUndefined()
+
+      recorded.length = 0
+      for (let index = 1; index <= 4; index++) {
+        await store.update("fast", { appendObservation: appended(index), timestamp: recent })
+      }
+      await store.update("fast", { status: "completed", timestamp: recent })
+      expect(recorded.filter(sql => /count\(\*\)::text AS observation_count/i.test(sql) && !/FOR UPDATE/i.test(sql))).toEqual([])
+      expect(recorded.filter(sql => /o\.position::text AS position/i.test(sql))).toEqual([])
+      expect((await store.get("fast"))?.observations).toHaveLength(4)
+
+      await store.create({ ...invocation("stale-cache"), createdAt: recent, updatedAt: recent })
+      await store.update("stale-cache", { appendObservation: appended(1), timestamp: recent })
+      await peer.update("stale-cache", { appendObservation: appended(2), timestamp: recent })
+      await store.update("stale-cache", { status: "completed", timestamp: recent })
+      expect((await store.get("stale-cache"))?.observations.map(item => item.attributes?.["vitehub.observation.id"])).toEqual(["ev-1", "ev-2"])
+
+      await store.create({ ...invocation("fenced"), createdAt: recent, updatedAt: recent })
+      await expect(store.claim("fenced", "owner-a", 60_000)).resolves.toBe(true)
+      await expect(peer.claim("fenced", "owner-b", 60_000, { replaceExisting: true })).resolves.toBe(true)
+      await expect(store.update("fenced", { appendObservation: appended(9), timestamp: recent }, "owner-a")).resolves.toBeUndefined()
+      await expect(peer.update("fenced", { status: "completed", timestamp: recent }, "owner-b")).resolves.toMatchObject({ status: "completed" })
+
+      await peer.create({ ...invocation("dup-old"), createdAt: expired, status: "completed", traceId: "old", updatedAt: expired })
+      const recreated = await store.create({ ...invocation("dup-old"), createdAt: recent, status: "pending", traceId: "new", updatedAt: recent })
+      expect(recreated).toMatchObject({ created: true, record: { id: "dup-old", status: "pending", traceId: "new" } })
+      const capped = createPostgresAgentInvocationStore({ client: () => base, maxAge: 60_000, maxRecords: 100, tablePrefix: perfPrefix })
+      await capped.create({ ...invocation("warm"), updatedAt: recent })
+      await peer.create({ ...invocation("dup-capped"), status: "completed", updatedAt: expired })
+      await expect(capped.create({ ...invocation("dup-capped"), status: "pending", updatedAt: recent })).resolves.toMatchObject({
+        created: true, record: { id: "dup-capped", status: "pending" },
+      })
+      await expect(store.create({ ...invocation("expired-terminal"), createdAt: expired, status: "completed", updatedAt: expired })).rejects.toMatchObject({ code: "AGENT_R0915" })
+
+      await expect(store.list({ capabilityId: "cap-a" })).resolves.toMatchObject({ invocations: [{ id: "fast" }] })
+      await expect(store.list({ agentName: "reviewer", status: "completed" })).resolves.toMatchObject({
+        invocations: expect.arrayContaining([expect.objectContaining({ id: "fast" })]),
+      })
+      await expect(store.list({ triggeredBy: "webhook" })).resolves.toMatchObject({ invocations: [{ id: "fast" }] })
+      await expect(store.listTriggeredBy()).resolves.toEqual(["webhook"])
+      await expect(store.listTriggeredBy("reviewer")).resolves.toEqual(["webhook"])
+    }
+    finally {
+      await pglite.close()
+    }
+  }, 30_000)
 
   it("fails with a code on a Postgres Database whose driver the journal cannot use", async () => {
     useDatabase.mockReturnValue({ db: drizzleProxy(async () => ({ rows: [] })) })
