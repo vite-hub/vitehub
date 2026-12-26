@@ -8,7 +8,7 @@ import type { Snapshot } from "./inbox/store.ts";
 import type { GitHubRequiredCheckState } from "../github/index.ts";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import { feedbackFingerprints, hasHumanComment, isAutomatedFeedback } from "./merge.ts";
-import { newestCheckRun } from "./inbox/ci-evidence.ts";
+import { actionLocation, newestCheckRun } from "./inbox/ci-evidence.ts";
 import { isBabysitterCheckRun } from "./check-run.ts";
 import { hasGitHubLogin } from "./pull-request-filter.ts";
 import { reviewerLabeledSevere } from "../github/index.ts";
@@ -105,7 +105,12 @@ function repairContextKey(s: Snapshot, policy: ContextPolicy, reasonCode?: strin
     const identities = items.filter(value => !fromWorker(value) && !commentIds(value).some(id => ownCommentIds.has(id))).map(commentIds).sort();
     return { ...metadata, id: node_id ?? thread.id, comments: identities };
   }).filter(thread => !settled || thread.comments.length);
-  return hash({ title: pr?.title, body: pr?.body, draft: pr?.draft, state: pr?.state, base: [reasonCode === "ci-queue" ? conflicted(s) : pr?.base?.sha, pr?.base?.ref],
+  const successfulChecks = reasonCode === "ci-queue" ? Object.values(s.checks).flatMap(check => {
+    if (check.deleted || check.head_sha !== pr?.head?.sha || check.conclusion !== "success" || isBabysitterCheckRun(check)) return [];
+    const run = actionLocation(s.repository, check);
+    return run ? [`${run.runId}:${String(check.id)}`] : [];
+  }).sort() : undefined;
+  return hash({ successfulChecks, title: pr?.title, body: pr?.body, draft: pr?.draft, state: pr?.state, base: [reasonCode === "ci-queue" ? conflicted(s) : pr?.base?.sha, pr?.base?.ref],
     comments: stableFeedback(external(s.comments)), reviews: stableFeedback(reviews),
     reviewComments: stableFeedback(external(s.reviewComments)), threads: stableFeedback(threads) });
 }
