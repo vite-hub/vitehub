@@ -53,7 +53,7 @@ describe("files-sdk driver", () => {
     const payload = new TextEncoder().encode("0123456789")
     class FakeFiles {
       async head(pathname: string) {
-        return { contentType: "text/plain", etag: '"e1"', key: pathname, lastModified: Date.now(), metadata: {}, size: payload.byteLength + 1 }
+        return { contentType: "text/plain", etag: '"e1"', key: pathname, lastModified: Date.now(), metadata: {}, size: pathname === "unknown.bin" ? payload.byteLength : payload.byteLength + 1 }
       }
       async download(pathname: string, opts: Record<string, unknown> = {}) {
         calls.push({ opts, pathname })
@@ -62,7 +62,7 @@ describe("files-sdk driver", () => {
         return {
           arrayBuffer: () => { throw new Error("must not buffer via arrayBuffer") },
           blob: () => { throw new Error("must not buffer via blob") },
-          size: slice.byteLength,
+          size: pathname === "unknown.bin" ? 0 : slice.byteLength,
           stream: () => new Blob([slice]).stream(),
           type: "text/plain",
         }
@@ -82,6 +82,17 @@ describe("files-sdk driver", () => {
       { opts: { as: "stream" }, pathname: "video.bin" },
       { opts: { as: "stream", range: { end: 5, start: 2 } }, pathname: "video.bin" },
     ])
+
+    const storage = createBlobStorage(driver, "default", { images: false })
+    const unknown = await storage.serve(new Request("https://example.test/unknown.bin"), "unknown.bin")
+    const stale = await storage.serve(new Request("https://example.test/video.bin", {
+      headers: { "if-range": '"old"', range: "bytes=0-1" },
+    }), "video.bin")
+    for (const response of [unknown, stale]) {
+      expect(response.status).toBe(200)
+      expect.soft(response.headers.get("content-length")).toBe("10")
+      expect(await response.text()).toBe("0123456789")
+    }
   })
 
   it("creates the client again on the next call after a failed creation", async () => {

@@ -582,7 +582,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
             headers.set("Content-Length", String(range.end - range.start + 1))
             return new Response(read.body, { headers, status: 206 })
           }
-          headers.set("Content-Length", String(object.size))
+          headers.set("Content-Length", String(read.object.size))
           return new Response(read.body, { headers })
         }
 
