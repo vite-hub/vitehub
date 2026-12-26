@@ -51,6 +51,42 @@ const drivers: Record<string, () => Promise<{ driver: AnalyticsDriver, clear: ()
   },
 }
 
+describe("memory retention", () => {
+  it("keeps write order and visitor history across the storage boundary", async () => {
+    const driver = createMemoryAnalyticsDriver()
+    const first = event({ time: since, visitor: "a", user: "alice" })
+    const last = event({ time: since + day, name: "signup", visitor: "a", user: "alice" })
+    await driver.write([event({ time: since, name: "expired" }), first, ...Array.from({ length: 9997 }, () => event({ time: since }))])
+    await driver.write([event({ time: since, user: "bob" }), last])
+    await driver.deleteUser!("alice")
+    expect(await driver.query!(query({ every: "day" }))).toEqual([
+      { time: new Date(since).toISOString(), value: 9999 },
+      { time: new Date(since + day).toISOString(), value: 1 },
+    ])
+    expect(await driver.query!(query({ by: "user" }))).toEqual([{ group: null, value: 9999 }, { group: "bob", value: 1 }])
+    expect(await driver.funnel!({ ...range, steps: ["pageview", "signup"] })).toEqual([
+      { event: "pageview", visitors: 1 },
+      { event: "signup", visitors: 1 },
+    ])
+    expect([first.user, last.user]).toEqual(["alice", "alice"])
+    await driver.write([event({ time: since })])
+    expect(await driver.query!(query({ metric: "visitors" }))).toEqual([{ value: 1 }])
+    expect(await driver.query!(query({ event: "pageview", metric: "visitors" }))).toEqual([{ value: 0 }])
+  })
+
+  it("keeps only the tail of a large batch and evicts its oldest event next", async () => {
+    const driver = createMemoryAnalyticsDriver()
+    await driver.write(Array.from({ length: 9999 }, () => event({ time: since })))
+    await driver.write([event({ time: since }), event({ time: since })])
+    await driver.write(Array.from({ length: 20_001 }, (_, index) => event({ time: since + index })))
+    await driver.write([])
+    expect(await driver.query!(query())).toEqual([{ value: 10_000 }])
+    expect(await driver.query!(query({ until: since + 10_002 }))).toEqual([{ value: 1 }])
+    await driver.write([event({ time: now - 1 })])
+    expect(await driver.query!(query({ until: since + 10_002 }))).toEqual([{ value: 0 }])
+  })
+})
+
 const arbitraryEvent = fc.record({
   name: fc.constantFrom("pageview", "signup", "order_paid"),
   time: fc.integer({ min: since - day, max: now + day }),

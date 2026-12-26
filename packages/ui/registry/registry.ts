@@ -155,7 +155,10 @@ export function dependenciesOf(item: string, contents: string[], versions: Recor
     else if (name === selfName) {
       uiLevel = Math.max(uiLevel, coreImports.has(specifier) ? 2 : engineImports.has(specifier) ? 1 : 0);
     }
-    else for (const dependency of [name, ...(requiredPeers.get(name) ?? [])]) packages.add(dependency);
+    else {
+      packages.add(name === "comark-ui" ? `${name}@${versions["comark-ui"]}` : name);
+      for (const peer of requiredPeers.get(name) ?? []) packages.add(peer);
+    }
   }
   if (uiLevel >= 0) packages.add(`${selfName}@${uiLevel === 0 && implicit !== frameworks.vue.implicit ? rangeThatFitsNextToCoreEntries : uiRanges[uiLevel]}`);
   return { registry: [...registry].sort(), packages: [...packages].sort() };

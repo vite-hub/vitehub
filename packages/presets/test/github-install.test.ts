@@ -1,4 +1,4 @@
-import { parse } from "yaml";
+import { Document, parse } from "yaml";
 import * as snapshots from "../src/github/install-snapshot.ts";
 import * as inputs from "../src/github/install-inputs.ts";
 import { chmod, symlink, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -38,6 +38,37 @@ it("validates pnpm 12 package-manager and project lockfile documents", async () 
   await expect(assertGitHubDependenciesCurrent(root)).resolves.toBeUndefined();
 });
 
+it("decodes an unchanged pnpm lockfile once per install, including after cancellation", async () => {
+  const root = await fixture();
+  const controller = new AbortController();
+  using decode = vi.spyOn(Document.prototype, "toJS");
+  await expect(installGitHubPullRequestWorkspace(root, controller.signal, async ({ cwd }) => {
+    await mkdir(join(cwd, "node_modules"));
+    controller.abort();
+  })).rejects.toMatchObject({ name: "AbortError" });
+  expect(decode).toHaveBeenCalledTimes(1);
+  await installGitHubPullRequestWorkspace(root);
+  expect(decode).toHaveBeenCalledTimes(2);
+});
+
+it("rejects a malformed checkout lockfile before publishing the installation", async () => {
+  const root = await fixture();
+  await expect(installGitHubPullRequestWorkspace(root, undefined, async ({ cwd }) => {
+    await mkdir(join(cwd, "node_modules"));
+    await writeFile(join(root, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n---\nimporters: [\n");
+  })).rejects.toThrow("Dependency inputs changed during installation");
+});
+
+it("rechecks patch files referenced by an unchanged pnpm lockfile", async () => {
+  const root = await fixture();
+  await writeFile(join(root, "pnpm-lock.yaml"), "patchedDependencies:\n  safe@1.0.0:\n    path: safe.patch\n");
+  await writeFile(join(root, "safe.patch"), "first patch\n");
+  await expect(installGitHubPullRequestWorkspace(root, undefined, async ({ cwd }) => {
+    await mkdir(join(cwd, "node_modules"));
+    await writeFile(join(root, "safe.patch"), "second patch\n");
+  })).rejects.toThrow("Dependency inputs changed during installation");
+});
+
 it.each([0, 1])("rejects unsafe sources in pnpm lockfile document %s before execution", async unsafeDocument => {
   const root = await fixture();
   const documents = ["lockfileVersion: '9.0'", "lockfileVersion: '9.0'"];
@@ -51,9 +82,9 @@ it.each(["validation", "publication", "cleanup"])("retries host %s failures afte
   const root = await fixture();
   const failure = Object.assign(new Error("Temporary host failure."), phase === "validation" ? { errno: -5, code: "EIO" } : { code: 1 });
   const createSnapshot = snapshots.createGitHubInstallSnapshot;
-  const validateInputs = inputs.validateGitHubInstallInputs;
+  const validateInputs = inputs.validateWorkspaceInputs;
   const mock = phase === "validation"
-    ? vi.spyOn(inputs, "validateGitHubInstallInputs").mockImplementationOnce(validateInputs).mockRejectedValueOnce(failure)
+    ? vi.spyOn(inputs, "validateWorkspaceInputs").mockImplementationOnce(validateInputs).mockRejectedValueOnce(failure)
     : phase === "publication"
       ? vi.spyOn(snapshots, "publishGitHubInstallSnapshot").mockRejectedValueOnce(failure)
       : vi.spyOn(snapshots, "createGitHubInstallSnapshot").mockImplementationOnce(async target => {
@@ -989,7 +1020,7 @@ it("ignores workspace npmrc files during root npm installs but validates root co
 
 it("installs a hook-checksummed pnpm lockfile without the hook and leaves the checkout lockfile alone", async () => {
   const root = await fixture();
-  const lockfile = "---\nlockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      pnpm:\n        version: 10.34.6\n---\nlockfileVersion: '9.0'\npnpmfileChecksum: sha256-abc\nimporters: {}\n";
+  const lockfile = "---\nlockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      pnpm:\n        version: 10.34.6\n---\nlockfileVersion: '9.0'\n\"pnpmfile\\u0043hecksum\": sha256-abc\nimporters: {}\n";
   await writeFile(join(root, "pnpm-lock.yaml"), lockfile);
   await writeFile(join(root, ".pnpmfile.cjs"), "throw new Error('repository hook executed');\n");
   let installed = "";
@@ -998,7 +1029,7 @@ it("installs a hook-checksummed pnpm lockfile without the hook and leaves the ch
     installed = await readFile(join(cwd, "pnpm-lock.yaml"), "utf8");
     await mkdir(join(cwd, "node_modules"));
   });
-  expect(installed).not.toContain("pnpmfileChecksum");
+  expect(installed).not.toContain("sha256-abc");
   expect(installed).toContain("version: 10.34.6");
   expect(await readFile(join(root, "pnpm-lock.yaml"), "utf8")).toBe(lockfile);
   await expect(hasCurrentGitHubDependencies(root)).resolves.toBe(true);

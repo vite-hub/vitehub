@@ -143,6 +143,8 @@ The account tools act on the team that the person opened last in the Console, el
 
 ## MCP client
 
+Console tries `server/discover` first for MCP `2026-07-28`. It uses `initialize` for older servers.
+
 The **MCP client** page of the account area connects to MCP servers from the Console server, not from the app. The page sends each call to `POST /api/mcp-client/<operation>`, with the same `mcp-client.*` operation names as the app's own section. Each connection belongs to one person and works in every project. The Console seals it with `VITEHUB_CONSOLE_SECRET`, bound to that person and id, in `console_mcp_connections`. A person can keep 20 connections. The page suggests the MCP servers that the projects of the active team announce. OAuth client registrations are in `console_mcp_clients`, below a SHA-256 of the server and redirect URL. The OAuth callback is `<console origin>/mcp-client/callback`, so register that URL when a server needs a fixed callback. API keys cannot use the connections.
 
 The Console refuses private MCP addresses, such as `localhost` and `10.0.0.8`, as it does for project links. To use an MCP server that only listens on your computer:

@@ -1,11 +1,36 @@
 import { describe, expect, it, vi } from "vitest";
 import { babysitterRepositories } from "../src/babysitter/repositories.ts";
 import { deferred } from "./fixtures/deferred.ts";
-import { openInbox } from "./support/inbox.ts";
+import { createTestBabysitterRuntime, openInbox } from "./support/inbox.ts";
 
 const installed = (repository: string, archived = false) => ({ repository, installationId: 1, archived });
 
 describe("Babysitter repositories", () => {
+  it("reads bootstrap deadlines together and only lists repositories that are due", async () => {
+    const prefix = "bootstrap-rest-v1:";
+    const repositories = Array.from({ length: 58 }, (_, i) => `acme/app-${i}`);
+    const { runtime, calls } = await createTestBabysitterRuntime({
+      runtime: { repositories: [...repositories, "acme/new", "ACME/NEW"], stallMs: 10_000 },
+      route: call => call.path === "/repos/acme/app-1/pulls" ? undefined : [],
+    });
+    const now = Date.now();
+    for (const repository of repositories) await runtime.inbox.setMeta(prefix + repository, { at: new Date(now).toISOString() });
+    await runtime.inbox.setMeta(prefix + "acme/app-1", { at: new Date(now - 31 * 60_000).toISOString() });
+    await runtime.inbox.setMeta(prefix + "acme/app-2", { at: new Date(now - 31 * 60_000).toISOString() });
+    await runtime.inbox.setMeta(prefix + "acme/app-2:next", now + 60_000);
+    await runtime.inbox.setMeta(prefix + "acme/removed", { at: new Date(0).toISOString() });
+    await runtime.inbox.setMeta("change-detect-next", now + 60_000);
+    const reads = vi.spyOn(runtime.inbox, "meta");
+    const groups = vi.spyOn(runtime.inbox, "metaEntries");
+    await runtime.reconcile("poll", { track: async work => await work });
+    const listed = () => calls.filter(call => call.path.endsWith("/pulls")).map(call => call.path);
+    expect(listed()).toEqual(["/repos/acme/app-1/pulls", "/repos/acme/new/pulls"]);
+    expect(reads.mock.calls.filter(([key]) => key.startsWith(prefix))).toHaveLength(0);
+    expect(groups.mock.calls.filter(([key]) => key === prefix)).toHaveLength(1);
+    await runtime.reconcile("poll", { track: async work => await work });
+    expect(listed()).toEqual(["/repos/acme/app-1/pulls", "/repos/acme/new/pulls"]);
+  });
+
   it("keeps an explicit allow list and never reads installations", async () => {
     const read = vi.fn(async () => [installed("acme/other")]);
     const repositories = babysitterRepositories({ repository: { allow: ["Acme/App"] } }, read);

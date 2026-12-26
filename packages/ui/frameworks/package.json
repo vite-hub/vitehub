@@ -39,7 +39,7 @@
     "@ui-sdk/react": "0.1.0-beta.25",
     "@ui-sdk/svelte": "0.1.0-beta.25",
     "@vitejs/plugin-vue": "6.0.11",
-    "comark-ui": "0.19.3",
+    "comark-ui": "0.19.4",
     "lucide-react": "^1.94.0",
     "playwright-core": "1.66.0",
     "react": "^19.3.1",

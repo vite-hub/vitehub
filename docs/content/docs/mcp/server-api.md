@@ -38,6 +38,8 @@ export default defineMcpTool({
 
 The server checks the arguments with `input` before the handler runs. Invalid arguments are a tool error for protocol `2025-11-25` and newer, or JSON-RPC `-32602` for older revisions.
 
+On MCP `2026-07-28`, `tools/list` returns up to 100 visible tools. If the result includes `nextCursor`, pass it as `cursor` to get the next page.
+
 ## Write the handler
 
 The handler gets the checked input and `{ event, caller, meta, elicit }`:
@@ -155,6 +157,8 @@ export default defineMcpTool({
 The Agent reads the handler's message as a tool error with `isError: true`, and the server does not log it. `onToolCall` still gets the handler's error as `error`, with its `cause`. This behavior applies to errors from the handler, not input or output validation. Do not put secrets or internal details in the message: the Agent and the person read it. A result that does not match `output` stays hidden.
 
 ## Ask the person for values
+
+On MCP `2026-07-28`, a form answer must use `accept`, `decline`, or `cancel`. Other actions return `-32602`.
 
 `elicit(form, { message })` shows a form to the person in the MCP client, such as Claude or Cursor, and waits for the answer. MCP calls this elicitation. The form is a `defineForm()` form of `vite-hub/forms`, or a Standard Schema of a flat object, such as a Zod object:
 

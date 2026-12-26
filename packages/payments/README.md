@@ -1,12 +1,12 @@
 # @vite-hub/payments
 
-`@vite-hub/payments` takes one-time payments with Stripe Checkout or [your own provider](https://vitehub.dev/docs/payments/configure#your-own-provider), stores each order in your ViteHub Database, and runs `onPaid` until it returns (skipping repeat events after it succeeds). For subscriptions, use the `stripe()` plugin from `@better-auth/stripe` in Auth. See the [Payments docs](https://vitehub.dev/docs/payments) for ViteHub app setup and guides.
+`@vite-hub/payments` takes one-time payments with Stripe Checkout, Polar, or [your own provider](https://vitehub.dev/docs/payments/configure#your-own-provider), stores each order in your ViteHub Database, and runs `onPaid` until it returns (skipping repeat events after it succeeds). For subscriptions, use the `stripe()` plugin from `@better-auth/stripe` in Auth. See the [Payments docs](https://vitehub.dev/docs/payments) for ViteHub app setup and guides.
 
 ## Exports
 
 | Entry | Purpose |
 | --- | --- |
-| `@vite-hub/payments` | `definePayments()`, `stripe()`, `payments.checkout()`, `payments.get()`, `paymentsErrors`, and the type `PaymentProvider` |
+| `@vite-hub/payments` | `definePayments()`, `stripe()`, `polar()`, `payments.checkout()`, `payments.sync()`, `payments.get()`, `paymentsErrors`, and the type `PaymentProvider` |
 | `@vite-hub/payments/database` | `paymentsSchema`, `paymentsPostgresSchema`, `paymentsTableNames`, `createPaymentsStore()` |
 | `@vite-hub/payments/runtime` | `createPaymentsRuntime()`, `installPayments()`, `installedPayments()` |
 | `@vite-hub/payments/operations` | `paymentsOperations` for `payments.list`, `payments.get`, and `payments.retry` |
@@ -62,6 +62,12 @@ These are the rules with `stripe()`. Another provider gets the same ones for its
 - `charge.refunded` records the refunded amount, and a full refund marks the order `refunded`. Refunds start in Stripe. The charge carries the order id and the creation time of its row in metadata, so a refund that comes before the paid event still finds the order. After a full refund, the paid event does not run `onPaid`. After a partial one, `onPaid` runs and gets `refundedAmount`. A refund of a charge that ViteHub did not open answers `200` and changes nothing.
 - When `onPaid` throws for the first time for an order, a webhook that lists `@payment.failed` gets an alert with the order and the error code, but not the message, which can quote customer data. Later runs of the same order send none. See [Failure alerts](https://vitehub.dev/docs/webhooks/failure-alerts).
 - Deleting an Auth user clears `user`, `email`, and `lastError` on their orders. The rows stay for accounting. Later events and retries cannot restore the email or save `onPaid` error messages. A note about a payment in another currency, of another amount, or a second payment stays in `lastError`.
+
+## Polar
+
+Use `provider: polar({ sandbox: true })` with a one-time product in [Polar Sandbox](https://sandbox.polar.sh). Set `POLAR_PRODUCT_ID`, `POLAR_ACCESS_TOKEN`, and `POLAR_WEBHOOK_SECRET` on the server. [Configure webhooks](https://vitehub.dev/docs/payments/configure#polar) before taking payments. Use `polar()` with production credentials for live orders.
+
+For both Stripe and Polar, call `payments.sync(order)` on the server after checking the returning buyer owns that order. This reads the provider's current payment and refund data. The signed webhook handles buyers who never return.
 
 ## Local driver and webhook testing
 
