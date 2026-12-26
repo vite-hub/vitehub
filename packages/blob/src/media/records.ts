@@ -335,6 +335,11 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
 
   async function saveAnalysis(record: MediaRecord, mode: "create" | "color" | MediaRecord): Promise<MediaRecord | null> {
     const path = recordPath(record.pathname)
+    async function indexAnalysis() {
+      if (mode === "color" || !record.hash) return
+      await addHashReference(record.hash, record.pathname)
+      if (mode !== "create" && mode.hash && mode.hash !== record.hash) await removeHashReference(mode.hash, record.pathname)
+    }
     try {
       let condition: BlobDriverPutCondition
       if (mode === "create" && driver.putIf && driver.capabilities?.createOnly !== false) {
@@ -353,7 +358,10 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
           return latest.etag === record.etag && latest.hash === record.hash ? latest : withEditorialFields(record, latest)
         }
         if (!driver.putIf || !head?.etag) {
-          if (mode !== "color") await writeRecord(record)
+          if (mode !== "color") {
+            await writeRecord(record)
+            await indexAnalysis()
+          }
           return record
         }
         condition = { type: "replace", etag: head.etag }
@@ -364,6 +372,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
           return latest.etag === record.etag && latest.hash === record.hash ? latest : withEditorialFields(record, latest)
         }
         await writeRecord(record)
+        await indexAnalysis()
         return record
       }
       const { url: _url, ...stored } = record
@@ -377,8 +386,12 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         if (mode === "color") return null
         if (winner) return withEditorialFields(record, winner)
         if (existing?.etag) {
-          await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, { type: "replace", etag: existing.etag })
+          const replaced = await driver.putIf(path, JSON.stringify(stored, null, 2), { contentType: "application/json" }, { type: "replace", etag: existing.etag })
+          if (replaced) await indexAnalysis()
         }
+      }
+      else {
+        await indexAnalysis()
       }
     }
     catch (error) {
@@ -543,8 +556,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const path = await cropPath(moved.pathname, name, crop.replacement.hash, probeFormat(crop.replacement.contentType))
       const body = await driver.get(crop.replacement.pathname)
       if (body) {
+        const reused = await driver.head(path, { fresh: true })
         await driver.put(path, body, { contentType: crop.replacement.contentType })
-        await addReplacementReference(path, moved.pathname)
+        await addReplacementReference(path, moved.pathname, Boolean(reused))
         crops[name] = { ...crop, replacement: { ...crop.replacement, pathname: path } }
       }
       else {
@@ -751,9 +765,10 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!probe || !transformableTypes.has(probe.contentType)) throw invalid(`Crop "${name}" replacement must be a JPEG, PNG, WebP, or AVIF image.`)
       const hash = await sha256(bytes)
       const path = await cropPath(target, name, hash, probe.format)
+      const reused = await driver.head(path, { fresh: true })
       await driver.put(path, bytes, { contentType: probe.contentType })
       if (!existing?.replacement || canonical(existing.replacement.pathname) !== canonical(path)) {
-        await addReplacementReference(path, target)
+        await addReplacementReference(path, target, Boolean(reused))
       }
       const replacement: MediaCropReplacement = { contentType: probe.contentType, hash, height: probe.height, pathname: path, size: bytes.byteLength, width: probe.width }
       next.crops![name] = { ...existing, aspect: existing?.aspect ?? reducedAspect(probe.width, probe.height), replacement }

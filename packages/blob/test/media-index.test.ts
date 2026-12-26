@@ -42,6 +42,16 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     vi.restoreAllMocks()
   })
 
+  it("promotes a duplicate discovered by lazy analysis", async () => {
+    const { putIf: _putIf, ...plain } = createTestStore().driver
+    const storage = createBlobStorage(plain, "default", { images: false })
+    ok(await storage.media.put("a.txt", "same"))
+    ok(await storage.put("b.txt", "same"))
+    ok(await storage.media.get("b.txt"))
+    ok(await storage.media.remove("a.txt"))
+    expect(ok(await storage.media.put("probe.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
+  })
+
   it("removes a unique media object in O(1) without scanning bucket records", async () => {
     const { driver, storage } = createTestStore()
     for (let i = 0; i < 20; i++) {
@@ -276,7 +286,10 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     await driver.put(bRecordPath, JSON.stringify(bRecord), { contentType: "application/json" })
     await driver.delete([refPath])
 
-    ok(await storage.media.remove("a.jpg"))
+    ok(await storage.media.put("c.jpg", await photo(100, 100)))
+    ok(await storage.media.replaceCrop("c.jpg", "mobile", await photo(50, 60)))
+    ok(await storage.media.move("c.jpg", "a.jpg", { overwrite: true }))
+    ok(await storage.media.replaceCrop("a.jpg", "mobile", null))
     expect(await driver.head(sharedReplacement.pathname)).not.toBeNull()
     expect(JSON.parse(await (await driver.get(refPath))!.text())).toEqual({ pathnames: ["b.jpg"] })
 

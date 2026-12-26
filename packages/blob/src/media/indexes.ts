@@ -185,10 +185,11 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
     await writeJson(hashPath(hash), { pathname: nextPrimary, pathnames: remaining })
   }
 
-  async function addReplacementReference(replacementPathname: string, ownerPathname: string): Promise<void> {
+  async function addReplacementReference(replacementPathname: string, ownerPathname: string, reused: boolean): Promise<void> {
     const refPath = await cropRefPath(replacementPathname)
     const entry = parseReplacementIndex(await readJson(refPath, { fresh: true }))
     if (!entry) {
+      if (reused) return
       await writeJson(refPath, { pathnames: [ownerPathname] })
       return
     }
