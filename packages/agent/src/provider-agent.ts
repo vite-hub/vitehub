@@ -13,7 +13,7 @@ import { copyProviderCallbackMetadata, providerCallbackMetadata, withProviderCal
 import { protectGeneratedProviderGitFiles, unmergedProviderGitFiles } from "./internal/generated-provider-git-files.ts"
 import { preparedProviderCheckoutHead } from "./internal/prepared-provider-checkout.ts"
 import { installCodexPlugins } from "./internal/codex-plugins.ts"
-import { getLoadedPlugins } from "./internal/plugin-loader.ts"
+import { getLoadedPlugins } from "./internal/plugin-state.ts"
 import { getPluginHooks, openPluginHookTurn, pluginHookSessionId } from "./internal/plugin-hooks.ts"
 import { pluginDiagnostics } from "./plugin-diagnostics.ts"
 import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, parseCodexArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"

@@ -23,7 +23,7 @@
 import { hasNonAssistantContent } from "../internal/output-content.ts"
 import { formatChannelCitationMessage, formatChannelCitationStream, formatChannelCitationText, transformChannelTextStream } from "../internal/channel-citations.ts"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
-import { StreamingPlan, convertEmojiPlaceholders } from "chat"
+import { loadChatSdk } from "./chat-sdk.ts"
 import { appendLatestFinalText, hasTraceableStreamResult, isAsyncIterable, streamAgentOutputToEvents } from "../agent-output.ts"
 import { toAgentPublicError } from "../agent-error.ts"
 import { CHAT_FINISH_EXTENSION_CONTEXT_KEY, resolveChatErrorFallbackText } from "../chat-trigger.ts"
@@ -491,8 +491,11 @@ export function streamAgentOutputToChatReplies(
   return { completion }
 }
 
-function chatStreamPostable(thread: Thread, response: ChatTextStream): ChatTextStream | StreamingPlan {
-  return thread.adapter.stream ? new StreamingPlan(response, { updateIntervalMs: chatNativeStreamUpdateIntervalMs }) : response
+async function postChatStreamPostable(thread: Thread, response: ChatTextStream, abortSignal?: AbortSignal): Promise<unknown> {
+  if (!thread.adapter.stream) return await thread.post(response)
+  const { StreamingPlan } = await loadChatSdk()
+  abortSignal?.throwIfAborted()
+  return await thread.post(new StreamingPlan(response, { updateIntervalMs: chatNativeStreamUpdateIntervalMs }))
 }
 
 function discordLongContentMode(adapter: Adapter): "split" | undefined {
@@ -548,13 +551,14 @@ function hasChatFiles(postable: AdapterPostableMessage): boolean {
   return (Array.isArray(value.attachments) && value.attachments.length > 0) || (Array.isArray(value.files) && value.files.length > 0)
 }
 
-function renderDiscordPostable(adapter: Adapter, postable: AdapterPostableMessage): string | undefined {
+async function renderDiscordPostable(adapter: Adapter, postable: AdapterPostableMessage): Promise<string | undefined> {
   if (hasChatFiles(postable)) return undefined
   if (typeof postable === "object" && postable !== null && ("card" in postable || "type" in postable)) return undefined
   const adapterBoundary: unknown = adapter
   // SAFETY: Chat SDK adapters may expose this optional converter extension; optional access preserves adapters without it.
   const converter = (adapterBoundary as Adapter & { formatConverter?: { renderPostable?: (message: AdapterPostableMessage) => string } }).formatConverter
   if (converter?.renderPostable) {
+    const { convertEmojiPlaceholders } = await loadChatSdk()
     return convertEmojiPlaceholders(converter.renderPostable(postable), "discord")
   }
   if (typeof postable === "string") return postable
@@ -564,7 +568,8 @@ function renderDiscordPostable(adapter: Adapter, postable: AdapterPostableMessag
 
 export async function postDiscordSplitContent(thread: Thread, postable: AdapterPostableMessage, abortSignal?: AbortSignal): Promise<boolean> {
   if (discordLongContentMode(thread.adapter) !== "split") return false
-  const rendered = renderDiscordPostable(thread.adapter, postable)
+  const rendered = await renderDiscordPostable(thread.adapter, postable)
+  abortSignal?.throwIfAborted()
   if (!rendered || rendered.length <= discordMaxContentLength) return false
   const sentMessages: unknown[] = []
   for (const part of discordContentParts(rendered)) {
@@ -580,7 +585,8 @@ export async function postDiscordSplitContent(thread: Thread, postable: AdapterP
 
 async function finishDiscordSplitStream(thread: Thread, sent: unknown, markdown: string, abortSignal?: AbortSignal): Promise<void> {
   if (!markdown || discordLongContentMode(thread.adapter) !== "split") return
-  const rendered = renderDiscordPostable(thread.adapter, { markdown })
+  const rendered = await renderDiscordPostable(thread.adapter, { markdown })
+  if (abortSignal?.aborted) return removeAbortedChatDelivery(sent, abortSignal)
   if (!rendered || rendered.length <= discordMaxContentLength) return
   const [first, ...rest] = discordContentParts(rendered)
   const sentMessages = sent ? [sent] : []
@@ -656,8 +662,7 @@ export async function postChatStream(
   abortSignal?.throwIfAborted()
   let sent: unknown
   if (fallback === undefined) {
-    // SAFETY: The route normalized this value for an internal boundary whose generic signature cannot express the narrowed variant.
-    sent = await thread.post(chatStreamPostable(thread, response) as never)
+    sent = await postChatStreamPostable(thread, response, abortSignal)
     await removeAbortedChatDelivery(sent, abortSignal)
     await finishDiscordSplitStream(thread, sent, response.getText() || sentMessageText(sent), abortSignal)
     await removeAbortedChatDelivery(sent, abortSignal)
@@ -732,7 +737,7 @@ export async function postChatStream(
     })
     chatThread._fallbackStreamingPlaceholderText = fallback
     try {
-      sent = await postChatStreamPostable(thread, nativeResponse)
+      sent = await postChatStreamPostable(thread, nativeResponse, abortSignal)
       await removeAbortedChatDelivery(sent, abortSignal)
       await finishDiscordSplitStream(thread, sent, response.getText() || sentMessageText(sent), abortSignal)
       await removeAbortedChatDelivery(sent, abortSignal)
@@ -778,7 +783,7 @@ export async function postChatStream(
   })
   chatThread._fallbackStreamingPlaceholderText = fallback
   try {
-    sent = await postChatStreamPostable(thread, response)
+    sent = await postChatStreamPostable(thread, response, abortSignal)
     await removeAbortedChatDelivery(sent, abortSignal)
     await finishDiscordSplitStream(thread, sent, response.getText() || sentMessageText(sent), abortSignal)
     await removeAbortedChatDelivery(sent, abortSignal)
@@ -844,11 +849,6 @@ function internalChatThread(thread: Thread): InternalChatThread {
   return thread as InternalChatThread
 }
 
-function postChatStreamPostable(thread: Thread, response: Parameters<typeof chatStreamPostable>[1]): Promise<unknown> {
-  // SAFETY: chatStreamPostable returns a Chat SDK stream postable whose union is broader than thread.post's overload signature.
-  return thread.post(chatStreamPostable(thread, response) as never)
-}
-
 function chatMessageDeliveryArtifacts(message: AgentChatMessage): readonly PublishedAgentDeliveryArtifact[] {
   const artifacts = isRuntimeRecord(message) && "artifacts" in message ? message.artifacts : undefined
   // SAFETY: Delivery artifact arrays attached to chat messages contain PublishedAgentDeliveryArtifact entries.
@@ -878,7 +878,9 @@ export async function postChatMessage(thread: Thread, message: AgentChatMessage,
         yield chunk
       }
     })()
-    const sent = await thread.post(thread.adapter.stream ? new StreamingPlan(stream) : stream)
+    const postable = thread.adapter.stream ? new (await loadChatSdk()).StreamingPlan(stream) : stream
+    abortSignal?.throwIfAborted()
+    const sent = await thread.post(postable)
     await removeAbortedChatDelivery(sent, abortSignal)
     await finishDiscordSplitStream(thread, sent, markdown || sentMessageText(sent), abortSignal)
     await removeAbortedChatDelivery(sent, abortSignal)

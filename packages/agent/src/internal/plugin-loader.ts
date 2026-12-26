@@ -13,7 +13,6 @@ import { join } from "node:path"
 
 import { checkSkillFrontmatter, parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins"
 import { isPathInside } from "@vite-hub/internal/paths"
-import { parseFrontmatter } from "comark/plugins/frontmatter"
 
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 
@@ -84,7 +83,17 @@ export interface LoadPluginOptions {
 const skillFilename = "SKILL.md"
 const decoder = new TextDecoder()
 
-function readSkillFrontmatter(markdown: string): unknown {
+let frontmatterModule: Promise<typeof import("comark/plugins/frontmatter")> | undefined
+
+function loadFrontmatter(): Promise<typeof import("comark/plugins/frontmatter")> {
+  return frontmatterModule ??= import("comark/plugins/frontmatter").catch((error: unknown) => {
+    frontmatterModule = undefined
+    throw error
+  })
+}
+
+async function readSkillFrontmatter(markdown: string): Promise<unknown> {
+  const { parseFrontmatter } = await loadFrontmatter()
   try {
     return parseFrontmatter(markdown).data
   }
@@ -302,7 +311,7 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
         }
       }
       const mainBytes = await files.readFile(resolvedMain)
-      const frontmatter = readSkillFrontmatter(decoder.decode(mainBytes))
+      const frontmatter = await readSkillFrontmatter(decoder.decode(mainBytes))
       const result = checkSkillFrontmatter(frontmatter, name)
       if ("problem" in result) {
         localReports.push({ code: "skills.skill-invalid", message: `${result.problem} The Skill is skipped.`, path: ["skills", name] })
@@ -330,14 +339,4 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
   return { data: options.data, hooks: hooksResult.value, key, manifest, mcp: mcpResult.value, processHost: options.processHost, reports, root, skills: skillsResult.skills, specVersion }
 }
 
-const loadedByInvocation = new WeakMap<object, LoadedPlugin[]>()
-
-/** Record the plugins that `agentPlugins()` loaded for one Invocation, by the context store of the Invocation. */
-export function setLoadedPlugins(invocationContext: object, plugins: LoadedPlugin[]): void {
-  loadedByInvocation.set(invocationContext, plugins)
-}
-
-/** The plugins that `agentPlugins()` loaded for the Invocation with this context store. */
-export function getLoadedPlugins(invocationContext: object): LoadedPlugin[] {
-  return loadedByInvocation.get(invocationContext) ?? []
-}
+export { getLoadedPlugins, setLoadedPlugins } from "./plugin-state.ts"

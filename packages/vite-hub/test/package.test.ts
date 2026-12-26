@@ -177,6 +177,7 @@ const generatedRuntimeOwnerExports = new Set([
   "@vite-hub/mcp/runtime",
   "@vite-hub/runtime/internal/shutdown",
   "@vite-hub/agent/invocations/app",
+  "@vite-hub/agent/invocations/install",
   "@vite-hub/agent/internal/default-invocations",
   "@vite-hub/agent/internal/default-invocations-core",
   "@vite-hub/agent/internal/default-invocations-libsql",

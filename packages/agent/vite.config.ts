@@ -35,6 +35,7 @@ export default defineConfig({
         groups: [
           { name: "vitehub-grants", test: /[/\\](?:access-runtime|channel-delivery-ownership)\.ts$/ },
           { includeDependenciesRecursively: false, name: "invocation-rerun", test: /[/\\]src[/\\]invocation-rerun\.ts$/ },
+          { includeDependenciesRecursively: false, name: "state-diagnostics", test: /[/\\]src[/\\](?:state-diagnostics|agent-diagnostic-options|lazy-diagnostics)\.ts$/ },
         ],
       },
     },
@@ -95,6 +96,7 @@ export default defineConfig({
       "src/invocations/app.ts",
       "src/invocations/database.ts",
       "src/invocations/drizzle.ts",
+      "src/invocations/install.ts",
       "src/invocations/postgres.ts",
       "src/invocations/user-data.ts",
       "src/state.ts",

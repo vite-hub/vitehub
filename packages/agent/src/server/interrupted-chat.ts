@@ -25,7 +25,7 @@
  */
 import { acquireLockWith, releaseLockWith, requireAtomicAgentStateLock } from "../internal/state-lock.ts"
 import { ViteHubError } from "@vite-hub/runtime"
-import { Chat, Message } from "chat"
+import { loadChatSdk } from "./chat-sdk.ts"
 import { resolveChatErrorFallbackText } from "../chat-trigger.ts"
 import { agentInvocationClaimState, agentInvocationId, isAgentInvocations } from "../invocations.ts"
 import type { AgentInvocationStep } from "../invocations.ts"
@@ -36,7 +36,7 @@ import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import type { AgentChatOptions, AgentInput, AgentWebhookRegistrationDefinition } from "../types.ts"
 import { transcriptRecorders } from "./chat-transcripts.ts"
 import { chatErrorHookArgs } from "./chat-delivery.ts"
-import type { Adapter, Message as ChatSdkMessage, StateAdapter, Thread } from "chat"
+import type { Adapter, Chat, Message as ChatSdkMessage, StateAdapter, Thread } from "chat"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { agentRecoverySweepGraceMs, reportAgentRecoveryFailure } from "./recovery-sweep.ts"
 
@@ -54,7 +54,7 @@ export interface InterruptedChatRecord {
   steps?: readonly AgentInvocationStep[]
   agentName: string
   channelId?: string
-  message: ReturnType<Message["toJSON"]>
+  message: ReturnType<ChatSdkMessage["toJSON"]>
   placeholderId?: string
   /** A failed retry dispatch must not deliver or record this recovery notice again. */
   recoveryNoticeId?: string
@@ -265,6 +265,7 @@ export async function resumeInterruptedChatInvocation(options: {
     })
     .catch(() => undefined)
   if (isRuntimeRecord(summary) && summary.status === "completed") return true
+  const { Message } = await loadChatSdk()
   const message = Message.fromJSON(record.message)
   const thread = chat.thread(record.threadId)
   const exhausted = interruptedChatRetryAttempt(record.message.id) >= 1
