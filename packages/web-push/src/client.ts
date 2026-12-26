@@ -31,7 +31,7 @@ async function activeRegistration() {
   if (worker && worker.state !== "activated") {
     await new Promise<void>((resolve) => {
       worker.addEventListener("statechange", () => {
-        if (worker.state === "activated") resolve()
+        if (worker.state === "activated" || worker.state === "redundant") resolve()
       })
     })
   }

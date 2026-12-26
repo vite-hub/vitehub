@@ -17,7 +17,7 @@ const fields = ["tree", "accessibility", "focus", "styles", "forms", "resources"
 const root = fileURLToPath(new URL("./", import.meta.url))
 const desktop = { height: 700, width: 1000 }
 const mobile = { height: 700, width: 390 }
-const engines = { "comments/core": "comments-core", diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", "file-tree/core": "file-tree-core", headless: "headless", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion" }
+const engines = { "comments/core": "comments-core", diffs: "diffs", "file-tree": "file-tree", highlight: "highlight", "diffs/core": "diffs-core", editor: "editor", "editor/core": "editor-core", "file-tree/core": "file-tree-core", headless: "headless", "highlight/core": "highlight-core", "markdown": "markdown", "markdown/core": "markdown-core", "markdown/string-core": "markdown-string-core", "message-parts": "message-parts", "motion": "motion" }
 const tabs = [1, 2].map(turn => ({ name: `Tab ${turn}`, run: page => page.keyboard.press("Tab") }))
 
 const serverRendered = {
@@ -63,7 +63,7 @@ const server = await createServer({
     },
   ],
   cacheDir: `${root}node_modules/.vite`,
-  resolve: { alias: [{ find: /^@vite-hub\/ui\/comment-marks\.css$/, replacement: `${root}../comment-marks.css` }, ...Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` }))], dedupe: ["@ui-sdk/core"] },
+  resolve: { alias: [{ find: /^@vite-hub\/ui\/comment-marks\.css$/, replacement: `${root}../comment-marks.css` }, ...Object.entries(engines).map(([name, file]) => ({ find: new RegExp(`^@vite-hub/ui/${name}$`), replacement: `${root}../src/${file}.ts` })), { find: "@vite-hub/blob/client", replacement: `${root}blob-client.ts` }], dedupe: ["@ui-sdk/core", "@tiptap/core", "@tiptap/pm", "@tiptap/starter-kit"] },
   root,
   ssr: { noExternal: [/^@ui-sdk\//] },
   server: { fs: { strict: false }, host: "127.0.0.1", port: 0 },

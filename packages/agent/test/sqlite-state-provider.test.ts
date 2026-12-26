@@ -31,6 +31,7 @@ async function createState(tablePrefix = "test_agent_state_"): Promise<{ state: 
 
 describeAgentStateBehavior({
   name: "libSQL",
+  explain: "EXPLAIN QUERY PLAN",
   async create(tablePrefix = "test_agent_state_") {
     const { state, url } = await createState(tablePrefix)
     const sql = async (statement: string, args: unknown[] = []) => {
@@ -465,7 +466,7 @@ describe("SQLite Agent State Provider", () => {
     let transactions = 0
     const driver: SqliteAgentStateDriver = {
       async execute(statement: string) {
-        if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 5 }] }
+        if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 6 }] }
         return { rows: [] }
       },
       async transaction(run) {

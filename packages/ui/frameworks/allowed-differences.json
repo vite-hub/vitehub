@@ -251,10 +251,11 @@
     "match": "media query listeners: 2",
     "example": [
       "markdown-states",
+      "markdown-editor-states",
       "comments-thread",
       "comments-list"
     ],
-    "reason": "markdown-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, markdown-editor-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",
@@ -262,10 +263,11 @@
     "match": "media query listeners: 2",
     "example": [
       "markdown-states",
+      "markdown-editor-states",
       "comments-thread",
       "comments-list"
     ],
-    "reason": "markdown-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, markdown-editor-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "svelte",
@@ -273,10 +275,11 @@
     "match": "media query listeners: 2",
     "example": [
       "markdown-states",
+      "markdown-editor-states",
       "comments-thread",
       "comments-list"
     ],
-    "reason": "markdown-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+    "reason": "markdown-states, markdown-editor-states, comments-thread and comments-list hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
   },
   {
     "framework": "react",

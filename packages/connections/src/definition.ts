@@ -107,11 +107,12 @@ const federatedDefinitionSchema = v.looseObject({
     v.check(provider => Object.prototype.hasOwnProperty.call(provider, "kind")),
     v.strictObject({
       kind: v.literal("federated"),
-      id: v.picklist(["aws", "google-cloud"]),
+      id: v.picklist(["aws", "azure", "google-cloud"]),
       origins: v.pipe(v.array(v.pipe(v.string(), v.check(value => apiKeyOrigin(value) === value))), v.minLength(1)),
       apis: apiCatalogsSchema,
       requests: requestsSchema,
       identity: v.string(),
+      approvalContext: v.optional(v.string()),
       revokeAt: v.string(),
       connect: v.function(),
     }),
