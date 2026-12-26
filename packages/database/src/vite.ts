@@ -592,7 +592,9 @@ export function hubDatabase(options?: DatabaseOptions): DBVitePlugin {
   }
 
   function bundlesLibsql() {
-    if (resolved?.command !== "build" || resolveHostedProvider(resolved, nitroOptions) !== "cloudflare") return true
+    if (resolved?.command !== "build") return true
+    if (runtimeConfig && !usesSqlite(runtimeConfig)) return false
+    if (resolveHostedProvider(resolved, nitroOptions) !== "cloudflare") return true
     return runtimeConfig ? usesRemoteLibsql(runtimeConfig) : false
   }
 

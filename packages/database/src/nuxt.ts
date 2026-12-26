@@ -19,7 +19,7 @@ import { copyD1MigrationFiles } from "./internal/d1-migrations.ts"
 import { libsqlStartupRule } from "./internal/bundle-startup.ts"
 import { getDatabaseNuxtProvisionStateKey } from "./provision.ts"
 import { renderDatabaseRuntimeModule } from "./internal/runtime-module.ts"
-import { pgliteDatabases, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesPostgres } from "./internal/runtime-config-expression.ts"
+import { pgliteDatabases, renderPostgresDatabaseExpression, renderPostgresRuntimeImports, usesPostgres, usesSqlite } from "./internal/runtime-config-expression.ts"
 import { renderNuxtContentDatabasePlugin, resolveNuxtContentDatabase, type NuxtContentDatabase } from "./internal/nuxt-content.ts"
 import { generatedDatabaseTypesFile, removeGeneratedDatabaseTypes, renderContributionImport, renderContributionRelationsImport, renderMergedRelations, writeGeneratedDatabaseArtifacts } from "./internal/generated.ts"
 import { resolveSourceImport } from "./internal/source-dependencies.ts"
@@ -346,6 +346,10 @@ export function hubDatabase(options: DatabaseNuxtIntegrationOptions = {}): Datab
             const alias = ensureRecord(config, "alias")
             alias["#vitehub/database/definition-runtime"] ??= resolveRuntimeModule(resolve(databaseRuntimeDir, "../.."), "runtime/d1")
           }
+          if (runtime && !usesSqlite(runtime)) {
+            const alias = ensureRecord(config, "alias")
+            alias["#vitehub/database/libsql"] ??= resolveRuntimeModule(resolve(databaseRuntimeDir, "../.."), "runtime/libsql-disabled")
+          }
           if (runtime) {
             await writeGeneratedDatabaseArtifacts(runtime, {
               alias: nuxtOptions.alias,
@@ -597,6 +601,7 @@ async function installNitroLocalDatabaseRuntime(
     "  },",
   ].join("\n"))
   await writeFileIfChanged(migrationsFile, renderShippedMigrationsModule(runtime, resolveMigrateOnStart(options)))
+  const hasSqlite = usesSqlite(runtime)
   const writeRegistry = (hosted: boolean) => writeFileIfChanged(file, renderDatabaseRuntimeModule({
     chunkParametersImport: pathToFileURL(resolve(databaseRuntimeDir, "chunk-parameters.js")).href,
     createAgentDatabaseImport: pathToFileURL(resolve(databaseRuntimeDir, "agent.js")).href,
@@ -605,12 +610,12 @@ async function installNitroLocalDatabaseRuntime(
     ensureMigrationsImport: pathToFileURL(resolve(databaseRuntimeDir, "migrate-on-start.js")).href,
     migrations: { import: pathToFileURL(migrationsFile).href },
     imports: [
-      `import { createDefinitionRuntime } from ${JSON.stringify(pathToFileURL(resolve(databaseRuntimeDir, hosted ? "definition-hosted.js" : "definition-local.js")).href)}`,
+      ...(hasSqlite ? [`import { createDefinitionRuntime } from ${JSON.stringify(pathToFileURL(resolve(databaseRuntimeDir, hosted ? "definition-hosted.js" : "definition-local.js")).href)}`] : []),
       `import { mergeDatabaseRelations } from ${JSON.stringify(pathToFileURL(resolve(databaseRuntimeDir, "relations.js")).href)}`,
       ...imports,
       ...renderPostgresRuntimeImports(runtime, module => pathToFileURL(resolve(databaseRuntimeDir, `${module.slice("runtime/".length)}.js`)).href, dev),
       "",
-      `const definitionDefaults = ${definitionDefaults}`,
+      ...(hasSqlite ? [`const definitionDefaults = ${definitionDefaults}`] : []),
     ],
     setup: [...schemas, ...relations],
     shareWithNodeCopy: dev,

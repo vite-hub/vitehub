@@ -21,7 +21,19 @@ export interface ScheduleStorage {
 }
 
 const table = sql.raw("vitehub_schedule_kv")
+const sweepInterval = 60_000
+const sweepBatchSize = 1000
 const ready = new WeakMap<object, Promise<void>>()
+const swept = new WeakMap<object, number>()
+const sweeping = new WeakSet<object>()
+
+function prefixEnd(prefix: string): string | undefined {
+  const points = Array.from(prefix)
+  while (points.at(-1) === "\u{10FFFF}") points.pop()
+  const last = points.pop()?.codePointAt(0)
+  if (last === undefined) return undefined
+  return points.join("") + String.fromCodePoint(last === 0xD7FF ? 0xE000 : last + 1)
+}
 
 function createTable(db: IdempotencyDatabase): Promise<void> {
   let promise = ready.get(db)
@@ -29,11 +41,29 @@ function createTable(db: IdempotencyDatabase): Promise<void> {
     promise = (async () => {
       const expiresAt = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
       await queryRows(db, sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, expires_at ${expiresAt})`)
+      await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_expires_at ON ${table} (expires_at)`)
+      if (db.execute) await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_id_c ON ${table} (id COLLATE "C")`)
     })()
     promise.catch(() => ready.delete(db))
     ready.set(db, promise)
   }
   return promise
+}
+
+async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
+  if (sweeping.has(db) || now - (swept.get(db) ?? 0) < sweepInterval) return
+  sweeping.add(db)
+  swept.set(db, now)
+  try {
+    const statement = db.execute
+      ? sql`DELETE FROM ${table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} LIMIT ${sweepBatchSize} FOR UPDATE SKIP LOCKED)) RETURNING 1`
+      : sql`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} LIMIT ${sweepBatchSize}) RETURNING 1`
+    const rows = await queryRows(db, statement)
+    if (rows.length === sweepBatchSize) swept.set(db, 0)
+  }
+  finally {
+    sweeping.delete(db)
+  }
 }
 
 /** Key-value rows in the table `vitehub_schedule_kv` of a Drizzle database. The first call creates the table. */
@@ -44,6 +74,7 @@ export function createDatabaseScheduleStorage(db: IdempotencyDatabase): Schedule
     return await queryRows(db, statement)
   }
   const setMany: ScheduleStorage["setMany"] = async (entries) => {
+    if (!entries.length) return
     const now = Date.now()
     for (const chunk of chunkParameters(entries, { per: 3 })) {
       const values = chunk.map(([key, value, options]) => {
@@ -53,6 +84,7 @@ export function createDatabaseScheduleStorage(db: IdempotencyDatabase): Schedule
       await run(sql`INSERT INTO ${table} (id, value, expires_at) VALUES ${sql.join(values, sql`, `)}
         ON CONFLICT (id) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at`)
     }
+    await sweep(db, now).catch(() => {})
   }
   return {
     async delete(key) {
@@ -66,10 +98,14 @@ export function createDatabaseScheduleStorage(db: IdempotencyDatabase): Schedule
       return (await run(sql`SELECT 1 AS found FROM ${table} WHERE id = ${key} AND ${live()}`)).length > 0
     },
     async keys(base = "") {
-      const prefix = !db.execute && base.endsWith("/")
-        ? sql`id >= ${base} AND id < ${base.slice(0, -1) + "0"}`
-        : sql`substr(id, 1, ${[...base].length}) = ${base}`
-      const rows = await run(sql`SELECT id FROM ${table} WHERE ${prefix} AND ${live()} ORDER BY id`)
+      const column = db.execute ? sql.raw('id COLLATE "C"') : sql.raw("id")
+      const end = base ? prefixEnd(base) : undefined
+      const where = !base
+        ? live()
+        : end === undefined
+          ? sql`${column} >= ${base} AND ${live()}`
+          : sql`${column} >= ${base} AND ${column} < ${end} AND ${live()}`
+      const rows = await run(sql`SELECT id FROM ${table} WHERE ${where} ORDER BY ${column}`)
       return rows.map(row => String(row.id))
     },
     set: (key, value, options) => setMany([[key, value, options]]),

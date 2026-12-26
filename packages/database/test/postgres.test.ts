@@ -34,12 +34,15 @@ vi.mock("postgres", () => ({
   },
 }))
 
+const drizzleProto = {
+  select(this: { $client: unknown }) {
+    return this.$client
+  },
+}
+
 vi.mock("drizzle-orm/postgres-js", () => ({
-  drizzle: (config: { client: unknown }) => ({
+  drizzle: (config: { client: unknown }) => Object.assign(Object.create(drizzleProto), {
     $client: config.client,
-    select() {
-      return this.$client
-    },
   }),
 }))
 
@@ -716,5 +719,29 @@ describe("Postgres runtime", () => {
 
     expect(execute).toHaveBeenCalledTimes(3)
     expect(JSON.stringify(execute.mock.calls[2])).toContain("information_schema.columns")
+  })
+
+  it("caches bound prototype methods per Postgres instance and rebinds on reconnect", () => {
+    vi.stubEnv("VITEHUB_TEST_CACHE_URL", "postgres://primary-1/app")
+    const db = createPostgresDatabase(
+      defineDatabase({
+        dialect: "postgresql",
+        schema: { notes },
+      }),
+      {
+        binding: "HYPERDRIVE",
+        url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_CACHE_URL" } },
+      },
+    )
+
+    const firstSelect = db.select
+    expect(db.select).toBe(firstSelect)
+    expect(firstSelect()).toBe(driver.clients[0])
+
+    vi.stubEnv("VITEHUB_TEST_CACHE_URL", "postgres://primary-2/app")
+    const secondSelect = db.select
+    expect(secondSelect).not.toBe(firstSelect)
+    expect(db.select).toBe(secondSelect)
+    expect(secondSelect()).toBe(driver.clients[1])
   })
 })

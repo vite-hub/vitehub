@@ -1,10 +1,12 @@
 import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
+import { sql } from "drizzle-orm"
 import { drizzle as drizzleLibsql } from "drizzle-orm/libsql"
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { useDatabaseRateLimit } from "../src/rate-limit.ts"
+import { queryRows } from "../src/runtime/idempotency.ts"
 import { createDatabaseRateLimit } from "../src/runtime/rate-limit.ts"
 import { sharedRuntimeKey } from "../src/runtime/shared-runtime.ts"
 
@@ -89,5 +91,29 @@ describe.each([
 
     expect(error).toBeInstanceOf(Error)
     expect(decision).toBeUndefined()
+  })
+
+  it("creates an expires_at index and sweeps expired rows in bounded batches of 1000", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const db = create()
+    const check = createDatabaseRateLimit(db)
+    await check(request, "init", { key: "seed", limit: 2, window: "10m" })
+
+    const expiredAt = Date.now() - 10_000
+    for (let offset = 0; offset < 1200; offset += 200) {
+      const rows = Array.from({ length: 200 }, (_, index) => sql`(${`exp:${offset + index}`}, 1, ${expiredAt})`)
+      await queryRows(db, sql`INSERT INTO vitehub_rate_limit (id, count, expires_at) VALUES ${sql.join(rows, sql`, `)}`)
+    }
+
+    vi.advanceTimersByTime(61_000)
+    await check(request, "live", { key: "k1", ...policy })
+    const countExpired = async () => {
+      const rows = await queryRows(db, sql`SELECT count(*) AS count FROM vitehub_rate_limit WHERE expires_at <= ${expiredAt}`)
+      return Number(rows[0]?.count)
+    }
+    expect(await countExpired()).toBe(200)
+
+    await check(request, "live", { key: "k2", ...policy })
+    expect(await countExpired()).toBe(0)
   })
 })
