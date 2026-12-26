@@ -350,10 +350,23 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     return next
   }
 
+  async function readSource(pathname: string, variant: boolean, options?: BlobDriverReadOptions) {
+    const [head, record] = await Promise.allSettled([driver.head(pathname, options), readRecord(pathname, options)])
+    if (head.status === "rejected") throw head.reason
+    const object = head.value
+    if (!object) return null
+    if (variant) {
+      const type = object.contentType?.split(";")[0]!.trim().toLowerCase()
+      if (!type || !transformableTypes.has(type)) return null
+    }
+    if (record.status === "rejected") throw record.reason
+    return { object, stored: record.value }
+  }
+
   /** Returns the record for an object, reading the object again when the stored record is missing or stale. */
   async function load(pathname: string, options?: BlobDriverReadOptions): Promise<MediaRecord | null> {
-    const [object, stored] = await Promise.all([driver.head(pathname, options), readRecord(pathname, options)])
-    return object && await currentRecord(pathname, object, stored, options)
+    const source = await readSource(pathname, false, options)
+    return source && await currentRecord(pathname, source.object, source.stored, options)
   }
 
   async function currentRecord(pathname: string, object: BlobObject, stored: MediaRecord | undefined, options?: BlobDriverReadOptions): Promise<MediaRecord | null> {
@@ -766,9 +779,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (!images && !variant.crop) return undefined
       const transformer = images && await selectImageTransformer(images, "variant")
       if (!transformer && !variant.crop) return undefined
-      const [object, stored] = await Promise.all([driver.head(pathname), readRecord(pathname)])
-      const type = object?.contentType?.split(";")[0]!.trim().toLowerCase()
-      if (!object || !type || !transformableTypes.has(type)) return undefined
+      const input = await readSource(pathname, true)
+      if (!input) return undefined
+      const { object, stored } = input
       const record = transformer ? await currentRecord(pathname, object, stored) : stored
       if (!record) return undefined
       const crop = variant.crop ? record.crops?.[variant.crop] : undefined

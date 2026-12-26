@@ -481,12 +481,12 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       throw blobErrorDiagnostics.BLOB_STORE_HANDLE_NESTED({ message: "Named Blob stores are only available from the @vite-hub/blob runtime export." })
     },
   }
-  async function serveRequest(request: Request, normalizedPath: string, options: BlobServeResponseOptions): Promise<Result<Response, BlobErrorCode>> {
+  async function serveRequest(request: Request, normalizedPath: string, options: BlobServeResponseOptions, attempt = 0): Promise<Result<Response, BlobErrorCode>> {
     if (options.variant && !options.transform) {
       const [error, plan] = await blobResult("serve", store, () => media.planVariant(normalizedPath, options.variant!))
       if (error) return [error, undefined]
       if (plan) {
-        const result = await serveObject(request, plan.source, { ...options, transform: plan.transform }, plan.object)
+        const result = await serveObject(request, plan.source, { ...options, transform: plan.transform }, plan.object, () => serveRequest(request, normalizedPath, options, attempt + 1), attempt)
         const cause = result[0]?.cause
         if (!(plan.fallbackOnPhotonRejection && cause instanceof Error && "code" in cause && cause.code === "BLOB_IMAGE_INPUT_UNSUPPORTED")) return result
       }
@@ -521,8 +521,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     const policy = new Headers(options.headers).get("Content-Security-Policy")
     headers.set("Content-Security-Policy", policy ? `${policy}, sandbox` : "sandbox")
   }
-  async function serveObject(request: Request, normalizedPath: string, options: BlobServeResponseOptions, planned?: BlobObject): Promise<Result<Response, BlobErrorCode>> {
-    for (let attempt = 0; attempt < 3; attempt++) {
+  async function serveObject(request: Request, normalizedPath: string, options: BlobServeResponseOptions, planned?: BlobObject, replan?: () => Promise<Result<Response, BlobErrorCode>>, start = 0): Promise<Result<Response, BlobErrorCode>> {
+    for (let attempt = start; attempt < 3; attempt++) {
       const [error, payload] = await blobResult("serve", store, async () => {
         if (!options.transform && driver.getStream && request.method === "GET") {
           const requested = parseByteRange(request.headers.get("range"))
@@ -571,7 +571,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           return new Response(read.body, { headers })
         }
 
-        const meta = attempt === 0 && planned ? planned : await driver.head(normalizedPath)
+        const meta = planned ?? await driver.head(normalizedPath)
         if (!meta) {
           await clearDerived(normalizedPath)
           return
@@ -692,7 +692,10 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
         return new Response(request.method === "HEAD" ? null : body.stream(), { headers, status })
       })
       if (error) return [error, undefined]
-      if (payload === false) continue
+      if (payload === false) {
+        if (replan && attempt < 2) return replan()
+        continue
+      }
       return payload === undefined
         ? [blobError("BLOB_NOT_FOUND", "serve", store), undefined]
         : [undefined, payload]

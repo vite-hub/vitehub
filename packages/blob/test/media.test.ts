@@ -547,7 +547,7 @@ describe("image variants on the fs driver", () => {
   })
 
   it("serves the new image when the source changes after the variant is planned", async () => {
-    const replacement = await photo(2000, 1000, { b: 200, g: 20, r: 20 })
+    const replacement = await photo(1000, 2000, { b: 200, g: 20, r: 20 })
     const { get } = driver
     vi.spyOn(driver, "get").mockImplementation(async (pathname) => {
       const body = await get.call(driver, pathname)
@@ -555,7 +555,9 @@ describe("image variants on the fs driver", () => {
       return body
     })
     const response = await storage.serve(request(), "photo.jpg", { variant: { width: 640 } })
-    const { channels } = await sharp(new Uint8Array(await response.arrayBuffer())).stats()
+    const image = sharp(new Uint8Array(await response.arrayBuffer()))
+    expect(await image.metadata()).toMatchObject({ height: 1280, width: 640 })
+    const { channels } = await image.stats()
     expect(response.status).toBe(200)
     expect(channels[2]!.mean).toBeGreaterThan(channels[0]!.mean)
     const again = await storage.serve(request(), "photo.jpg", { variant: { width: 640 } })
@@ -607,6 +609,18 @@ describe("image variants on the fs driver", () => {
   it("serves the uncropped image for an unknown crop name", async () => {
     await storage.serve(request(), "photo.jpg", { variant: { crop: "missing", width: 640 } })
     expect(transformer.operations.at(-1)).toEqual({ format: "webp", height: 320, quality: 75, width: 640 })
+  })
+
+  it("ignores record read failures for missing and non-image sources", async () => {
+    await storage.put("notes.txt", "hello")
+    const { get } = driver
+    vi.spyOn(driver, "get").mockImplementation(async (pathname) => {
+      if (pathname.startsWith("_vitehub/media/records/")) throw new Error("Record unavailable")
+      return get.call(driver, pathname)
+    })
+    const response = await storage.serve(request(), "notes.txt", { variant: { width: 64 } })
+    expect(await response.text()).toBe("hello")
+    expect(ok(await storage.media.get("missing.jpg"))).toBeNull()
   })
 
   it("serves originals for SVG, GIF, and non-image objects", async () => {
