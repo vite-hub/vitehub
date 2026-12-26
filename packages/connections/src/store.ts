@@ -183,6 +183,7 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
   const envStore = createDatabaseEnvStore({ db: options.db, encryptionKeys: options.encryptionKeys, namespace: "connections" })
   const retention = resolveActivityRetention(options.activityRetention)
   let activityIndexes: Promise<void> | undefined
+  let agePruneInProgress = false
   let lastAgePrunedAt: number | undefined
   const createActivityIndexes = () => db.define(
     sql`CREATE INDEX IF NOT EXISTS vitehub_connections_activity_sequence ON vitehub_env_activity (namespace, sequence) WHERE namespace = 'connections'`,
@@ -195,8 +196,18 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
     const maxRecordsSampleInterval = Math.min(Math.ceil(limits.maxRecords / 100), maxRecordsSampleIntervalCap)
     const checkMaxRecords = Math.random() * maxRecordsSampleInterval < 1
     const agePruneIntervalMs = Math.min(activityAgePruneIntervalMs, limits.maxAgeMs)
-    const agePruneDue = lastAgePrunedAt === undefined || now < lastAgePrunedAt || now - lastAgePrunedAt >= agePruneIntervalMs
+    const agePruneDue = !agePruneInProgress && (lastAgePrunedAt === undefined || now < lastAgePrunedAt || now - lastAgePrunedAt >= agePruneIntervalMs)
     if (!checkMaxRecords && !agePruneDue) return
+    if (agePruneDue) agePruneInProgress = true
+    try {
+      await deleteActivityBatch(limits, now, checkMaxRecords, agePruneDue)
+      if (agePruneDue) lastAgePrunedAt = now
+    }
+    finally {
+      if (agePruneDue) agePruneInProgress = false
+    }
+  }
+  async function deleteActivityBatch(limits: ResolvedActivityRetention, now: number, checkMaxRecords: boolean, agePruneDue: boolean): Promise<void> {
     await (activityIndexes ??= createActivityIndexes().catch((error: unknown) => {
       activityIndexes = undefined
       throw error
@@ -221,7 +232,6 @@ export function createDatabaseConnectionStore(options: { activityRetention?: Con
           : olderThanCutoff
       await db.run(sql`DELETE FROM vitehub_env_activity WHERE sequence IN (SELECT sequence FROM vitehub_env_activity WHERE ${where} LIMIT ${activityPruneBatchLimit})`)
     }
-    if (agePruneDue) lastAgePrunedAt = now
   }
   const access: EnvAccessStore = retention === false
     ? envStore.access

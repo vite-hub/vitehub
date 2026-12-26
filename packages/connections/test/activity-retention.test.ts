@@ -283,6 +283,17 @@ describe("Connection activity retention", () => {
     expect(await ids(db)).toEqual([first.id, second.id, third.id])
   })
 
+  it("checks age once and count on every overlapping append for small limits", async () => {
+    const { db } = setup(false)
+    const { prunes, recording } = recordSqlitePrunes(db)
+    const store = createDatabaseConnectionStore({ activityRetention: { maxRecords: 10 }, db: recording, encryptionKeys })
+
+    await Promise.all(Array.from({ length: 5 }, () => store.access.append(activityEvent())))
+
+    expect(prunes.filter(query => query.sql.includes("json_extract"))).toHaveLength(1)
+    expect(prunes.filter(query => query.sql.includes("OFFSET"))).toHaveLength(5)
+  })
+
   it("caps the maxRecords sampling interval at 250 for large limits", async () => {
     const { db } = setup(false)
     const now = Date.now()
