@@ -1143,6 +1143,22 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         })
       })
     },
+    async deleteUser(userId) {
+      return write(async () => {
+        await initialize()
+        return await retrySqliteBusy(async () => {
+          await prepareWrite()
+          const owned = `SELECT id FROM ${table} WHERE json_extract(summary, '$.authUserId') = ?`
+          const results = await batchWrite([
+            ...[`${table}_claims`, `${table}_superseded_claims`, `${table}_steps`].map(name => ({ args: [userId], sql: `DELETE FROM ${name} WHERE id IN (${owned})` })),
+            { args: [userId], sql: `DELETE FROM ${table} WHERE json_extract(summary, '$.authUserId') = ? RETURNING id` },
+          ])
+          const ids = results.at(-1)!.rows.flatMap(row => typeof row.id === "string" ? [row.id] : [])
+          ids.forEach(forgetActiveInvocationById)
+          return ids
+        })
+      })
+    },
     async prune(pruneOptions) {
       const dryRun = pruneOptions.dryRun === true
       return write(async () => {

@@ -685,6 +685,7 @@ describe("agent Vite plugin", () => {
     const generatedHttpRoute = join(generatedRoot, "agent", "http-route.ts")
     const generatedQueue = join(generatedRoot, "agent", "webhook-queue-plugin.ts")
     const generatedEvalConfig = join(generatedRoot, "agent", "evalite.config.ts")
+    const generatedUserData = join(generatedRoot, "agent", "user-data-plugin.mjs")
     const evalFile = join(root, "support.eval.ts")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await mkdir(join(root, "server", "lib"), { recursive: true })
@@ -714,10 +715,11 @@ describe("agent Vite plugin", () => {
           { handler: generatedHttpRoute, route: "/_vitehub/agents/:agent/webhooks/:webhook" },
           { handler: join(generatedRoot, "agent", "declared-webhook-route.ts"), middleware: true, route: "/**" },
         ],
-        plugins: [generatedQueue],
+        plugins: [generatedUserData, generatedQueue],
       },
     })
     await configResolved(privateConfig)
+    await expect(readFile(generatedUserData, "utf8")).resolves.toContain("registerAgentUserData(nitroApp, registry)")
 
     await expect(readFile(generatedHttpRoute, "utf8")).resolves.toContain('export { default } from "./chat-webhook-route"')
     await expect(readFile(generatedRoute, "utf8")).resolves.toContain("server/agents/support.ts")
@@ -736,11 +738,18 @@ describe("agent Vite plugin", () => {
     await installStubPackages(root, ["@vite-hub/database/runtime/registry"])
     const withDatabase = { ...privateConfig, nitro: {}, plugins: [{ name: "nitro:main" }, { name: "@vite-hub/database/vite" }] }
     await (memoryPlugin.config as typeof config)(withDatabase, { command: "build", mode: "production" })
-    expect(withDatabase).toMatchObject({ nitro: { plugins: [generatedQueue] } })
+    expect(withDatabase).toMatchObject({ nitro: { plugins: [generatedUserData, generatedQueue] } })
     await memoryConfigResolved({ ...withDatabase, resolve: { alias: [] } })
     await expect(readFile(generatedQueue, "utf8")).resolves.toContain("resumeWebhookQueues(waitUntil, recoverInterruptedBefore, agentRecoveryLeases())")
     await expect(readFile(generatedQueue, "utf8")).resolves.not.toContain("warmWebhookRoutes")
     await expect(readFile(generatedRoute, "utf8")).resolves.toContain("const queueOpens = false")
+
+    await rm(join(root, "server", "agents", "support.ts"))
+    const inlineOnly = { ...withDatabase, nitro: {} }
+    await (memoryPlugin.config as typeof config)(inlineOnly, { command: "build", mode: "production" })
+    expect(inlineOnly.nitro).toMatchObject({ plugins: expect.arrayContaining([generatedUserData]) })
+    await memoryConfigResolved({ ...inlineOnly, resolve: { alias: [] } })
+    await expect(readFile(generatedUserData, "utf8")).resolves.toContain("registerAgentUserData(nitroApp, registry)")
   })
 
   it.each([false, true])("keeps the Deno cron import pointed at project-owned Schedule output (explicit root: %s)", async (explicitRoot) => {
@@ -2446,7 +2455,7 @@ describe("agent Vite plugin", () => {
     expect(result.nitro.handlers.filter((handler: unknown) => handler === middleware)).toHaveLength(1)
     expect(result.nitro.modules.filter((module: unknown) => module === "existing")).toHaveLength(1)
     expect(result.nitro.noExternals.filter((entry: unknown) => entry === "existing")).toHaveLength(1)
-    expect(result.nitro.plugins).toEqual(["/app/plugin.ts"])
+    expect(result.nitro.plugins).toEqual(["/app/plugin.ts", expect.stringMatching(/agent\/user-data-plugin\.mjs$/)])
   })
 
   it.each([undefined, "/app/pkce-worker-shim.ts"])("preserves the configured Nitro pkce alias %s with the Worker fallback", async (pkceAlias) => {

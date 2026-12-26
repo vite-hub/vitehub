@@ -207,6 +207,11 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const [row] = await sql.unsafe(`SELECT 1 AS found FROM ${table} WHERE id = $1`, [id])
       return row ? "not-terminal" : "not-found"
     },
+    async deleteUser(userId) {
+      const sql = await client()
+      const deleted = await sql.unsafe(`DELETE FROM ${table} WHERE summary::jsonb ->> 'authUserId' = $1 RETURNING id`, [userId])
+      return deleted.map(row => String(row.id))
+    },
     async prune(pruneOptions) {
       const dryRun = pruneOptions.dryRun === true
       const selections = pruneSelections(true, pruneOptions.updatedBefore)
