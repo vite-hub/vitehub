@@ -473,12 +473,24 @@ export function createChannel(
           const nextCursor = batchCursor
           batch = []
           batchCursor = undefined
+          // A slow handler must not delay the previous successful batch's checkpoint.
+          let checkpoint: ReturnType<typeof persistCursor> | undefined
+          const timer = cursor === persistedCursor ? undefined : setTimeout(() => {
+            checkpoint = persistCursor(true)
+          }, Math.max(0, lastPersistedAt + cursorPersistInterval - Date.now()))
           try {
             await onEvents(events)
           }
           catch (cause) {
+            clearTimeout(timer)
+            if (checkpoint) await checkpoint
             await flushCursorOnError()
             return [channelErrors.CHANNEL_FIREHOSE_HANDLER_FAILED({ cause, channel: name }), undefined]
+          }
+          clearTimeout(timer)
+          if (checkpoint) {
+            const failed = await checkpoint
+            if (failed) return failed
           }
           cursor = nextCursor
           return await persistCursor()

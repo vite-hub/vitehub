@@ -346,6 +346,22 @@ describe("firehose()", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it("checkpoints the previous batch while a slow handler is pending", async () => {
+    useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+    const store = cursorStore()
+    const setSpy = vi.spyOn(store.cursors!, "set")
+    const { adapter } = ticker([() => [1, 2]])
+    const channel = createChannel("ticks", defineChannel({ adapter }), { store })
+    const pending = Promise.withResolvers<void>()
+    const { controller, done } = run(channel, events => events[0]!.n === 2 ? pending.promise : undefined, { batchSize: 1 })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["0", "1"])
+    controller.abort()
+    pending.resolve()
+    expect((await done)[0]).toBeUndefined()
+    expect(setSpy.mock.calls.map(([, value]) => value)).toEqual(["0", "1", "2"])
+  })
+
   it("coalesces rapid replay cursor writes and flushes periodically and on abort", async () => {
     useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
     const store = cursorStore(new Map([['channel-firehose:["ticks"]', "0"]]))
