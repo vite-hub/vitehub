@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { createTraceEventLog, normalizeTraceEvent } from "../src/index.ts"
-import { traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "../src/internal/trace.ts"
+import { createTraceEventLog } from "../src/index.ts"
+import { normalizeTraceEvent, traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "../src/internal/trace.ts"
 
 describe("trace attribute projection", () => {
   it.each([512, 513, 1024])("keeps all %i event attributes in order without marking the run as truncated", (count) => {

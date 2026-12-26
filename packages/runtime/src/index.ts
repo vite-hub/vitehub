@@ -9,7 +9,6 @@ export {
   isExecutionAuthority,
   noExecutionAuthority,
   normalizeExecutionAuthority,
-  normalizeTraceEvent,
   resolveCapabilityPolicy,
   unknownExecutionAuthority,
 } from "./core.ts"

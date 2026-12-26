@@ -8,13 +8,12 @@ import { agentInvocationName } from "../internal/agent-invocation-name.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import {
   type TraceEventLogEntry,
-  normalizeTraceEvent,
   type OpenTelemetrySpanView,
   type OpenTelemetryLogRecordView,
   deriveTraceRuns,
   normalizeRuntimeDiagnosticError,
 } from "@vite-hub/runtime"
-import { isTraceContentAttributeKey, traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
+import { isTraceContentAttributeKey, normalizeTraceEvent, traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
 import { getAgentTelemetryConfiguration } from "../internal/agent-telemetry.ts"
 import { type AgentCapabilityRegistries, normalizeCapabilities } from "../capability-runtime.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
