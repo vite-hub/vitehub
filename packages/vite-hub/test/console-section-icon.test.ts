@@ -42,4 +42,19 @@ describe("Console section icon", () => {
     }
     finally { app.unmount() }
   })
+
+  it.each([
+    '<svg id="currentColor" fill="red"/>',
+    '<svg><style>/* fill: currentColor */ path { fill: red }</style><path/></svg>',
+  ])("keeps a colored logo with a non-paint mention of currentColor in %s", (svg) => {
+    const { app, root } = render(`data:image/svg+xml,${encodeURIComponent(svg)}`)
+    try { expect(root.querySelector("img.vh-section-logo")).toBeTruthy() }
+    finally { app.unmount() }
+  })
+
+  it.each([["currentColor", "span"], ["currentcolor", "span"], ["%23f00", "img"]])("renders a logo filled with %s as a %s", (fill, element) => {
+    const { app, root } = render(`data:image/svg+xml,%3Csvg%20fill%3D%22${fill}%22%2F%3E`)
+    try { expect(root.querySelector(".vh-section-logo")?.tagName.toLowerCase()).toBe(element) }
+    finally { app.unmount() }
+  })
 })

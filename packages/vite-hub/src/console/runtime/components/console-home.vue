@@ -326,7 +326,7 @@ onBeforeUnmount(() => {
                       class="vitehub-console__overview-row"
                       data-focus-inset
                     >
-                      <ConsoleSectionIcon :icon="section.icon" class="vitehub-console__overview-icon" />
+                      <ConsoleSectionIcon :icon="section.icon" :letter="section.letter" class="vitehub-console__overview-icon" />
                       <span class="truncate font-medium text-highlighted">{{ section.label }}</span>
                       <span v-if="section.metric" class="shrink-0 text-xs tabular-nums text-muted">{{ section.metric }}</span>
                     </RouterLink>

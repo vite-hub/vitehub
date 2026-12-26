@@ -444,6 +444,7 @@ const groups = computed<ConsoleCommandGroup[]>(() => [
               icon: details.icon,
               ...(shortcut ? { kbds: [...shortcut] } : {}),
               label: details.label,
+              ...(details.letter ? { letter: details.letter } : {}),
               kind: "section",
               onSelect: () => selectPage(details.routeName),
             }, ...documentSectionItems(section)]
@@ -960,7 +961,7 @@ onBeforeUnmount(() => {
                     </span>
                     <Icon v-else-if="item.loading" name="i-lucide-loader-circle" class="size-4 shrink-0 animate-spin text-dimmed" />
                     <!-- Section commands show the same section icon as the rail and the Overview. -->
-                    <ConsoleSectionIcon v-else-if="item.kind === 'section' && item.icon" :icon="item.icon" class="size-4 shrink-0" />
+                    <ConsoleSectionIcon v-else-if="item.kind === 'section' && item.icon" :icon="item.icon" :letter="item.letter" class="size-4 shrink-0" />
                     <Icon v-else-if="item.icon" :name="item.icon" class="size-4 shrink-0 transition-colors" :class="item.active ? 'text-default' : 'text-dimmed group-data-highlighted:not-group-data-disabled:text-default'" />
                     <span class="flex min-w-0 flex-1 flex-col text-start">
                       <span class="truncate space-x-1 text-dimmed">

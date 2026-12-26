@@ -28,6 +28,7 @@ import subagentTraces from "./otlp-subagents.json" with { type: "json" }
 import { playgroundSkillFiles } from "./skills.ts"
 import { contentConsoleSection } from "../../packages/content/src/vite.ts"
 import { servedSkillsConsoleSection } from "../../packages/vite-hub/src/skills/console.ts"
+import { consoleApps } from "./apps-fixture.ts"
 import { playgroundAnalyticsSection, playgroundCommentsSection, playgroundConsoleContributions, playgroundWebhooksSection } from "./sections.ts"
 
 // SAFETY: console.fixture.json holds Agent Invocation records in the shape that the journal store creates.
@@ -420,11 +421,11 @@ function playgroundFailure(request: IncomingMessage, path: string): number | und
   return undefined
 }
 
-function playgroundSections(request: IncomingMessage): readonly string[] {
+function playgroundSections(request: IncomingMessage, apps: readonly string[]): readonly string[] {
   const cookie = request.headers?.cookie?.split(/;\s*/).find(entry => entry.startsWith("playground-sections="))
-  if (!cookie) return sections
+  if (!cookie) return [...sections, ...apps]
   const kept = new Set(decodeURIComponent(cookie.slice("playground-sections=".length)).split(","))
-  return sections.filter(section => kept.has(section))
+  return [...sections, ...apps].filter(section => kept.has(section))
 }
 
 const playgroundFailureMessages: Record<number, string> = {
@@ -503,7 +504,8 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
   if (path === "/_vitehub/api/sections") {
-    json(response, { build: "playground", contributions: [...playgroundConsoleContributions, playgroundContentSection, playgroundCommentsSection, playgroundWebhooksSection, ...(showAnalytics ? [playgroundAnalyticsSection] : []), servedSkillsConsoleSection], operations: [...(showAnalytics ? ["analytics.query"] : []), "events.deliveries", "events.retry", "events.replay"], projectName: manifest.name, sections: playgroundSections(request) })
+    const apps = (await consoleApps()).sections
+    json(response, { build: "playground", contributions: [...apps, ...playgroundConsoleContributions, playgroundContentSection, playgroundCommentsSection, playgroundWebhooksSection, ...(showAnalytics ? [playgroundAnalyticsSection] : []), servedSkillsConsoleSection], operations: [...(showAnalytics ? ["analytics.query"] : []), "events.deliveries", "events.retry", "events.replay"], projectName: manifest.name, sections: playgroundSections(request, apps.map(app => app.id)) })
     return true
   }
 

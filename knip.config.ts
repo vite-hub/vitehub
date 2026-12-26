@@ -275,7 +275,7 @@ const config: KnipConfiguration = {
     "packages/env/examples/schema-lab": { entry: ["src/type-contract.ts"] },
     "packages/flags/examples/nuxt": { entry: [...appEntries("packages/flags/examples/nuxt"), "app/pages/*.vue"] },
     "packages/search/examples/nitro": { entry: appEntries("packages/search/examples/nitro") },
-    "playground/console": { entry: ["icons.ts"] },
+    "playground/console": { entry: ["icons.ts", "console/**/*.vue"] },
     "playground/content": {
       entry: appEntries("playground/content"),
       vite: false,
