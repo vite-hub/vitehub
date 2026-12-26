@@ -435,6 +435,25 @@ describe("SQLite Agent State Provider", () => {
     await state.disconnect()
   })
 
+  it("lets a waiting read retry a failed expiry sweep", async () => {
+    let sweeps = 0
+    const state = createSqliteAgentState({
+      driver: {
+        execute(statement) {
+          if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 6 }] }
+          if (statement.startsWith("DELETE FROM vitehub_agent_state_locks") && ++sweeps === 2) throw new Error("connection dropped")
+          return { rows: [] }
+        },
+      },
+    })
+    await state.connect()
+    Reflect.set(state, "nextCleanupAt", 0)
+    const reads = await Promise.allSettled([state.get("first"), state.get("second"), state.get("third")])
+    expect(reads.map(read => read.status)).toEqual(["rejected", "fulfilled", "fulfilled"])
+    expect(sweeps).toBe(3) // Connect, failed sweep, retry.
+    await state.disconnect()
+  })
+
   it("shares concurrent connect attempts", async () => {
     let inTransaction = false
     let migrations = 0
