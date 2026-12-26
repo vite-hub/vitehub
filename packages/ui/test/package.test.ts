@@ -268,4 +268,26 @@ describe("@vite-hub/ui package contract", () => {
     expect(rendererImport).toBeDefined();
     expect(existsSync(new URL(rendererImport!, dist))).toBe(true);
   });
+
+  it("keeps motion and @ui-sdk out of the Nuxt runtime plugin boot graph", () => {
+    const dist = new URL("../dist/", import.meta.url);
+    const seen = new Set<string>();
+    const queue = ["runtime/nuxt-plugin.js"];
+    for (const file of queue) {
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const source = readFileSync(new URL(file, dist), "utf8");
+      const base = new URL(file, dist);
+      for (const match of source.matchAll(/from\s*"(\.[^"]+)"/g)) {
+        const next = new URL(match[1]!, base).pathname.slice(dist.pathname.length);
+        queue.push(next);
+      }
+      expect(source, file).not.toMatch(/from\s*"@ui-sdk\//);
+    }
+    for (const file of seen) {
+      expect(file, "nuxt-plugin static graph").not.toMatch(/motion/);
+    }
+    const deferredChunk = [...seen].find((file) => /import\("\.\/motion\.js"\)/.test(readFileSync(new URL(file, dist), "utf8")));
+    expect(deferredChunk).toBeDefined();
+  });
 });

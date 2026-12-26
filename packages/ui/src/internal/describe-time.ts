@@ -27,6 +27,122 @@ export type TimeDescription = {
   tip: string;
 };
 
+const SECOND = 1e3;
+const MINUTE = 6e4;
+const HOUR = 36e5;
+const DAY = 864e5;
+const WEEK = 7 * DAY;
+const MONTH = 30 * DAY;
+const YEAR = 365 * DAY;
+
+const UNITS: Record<string, number> = {
+  s: SECOND,
+  m: MINUTE,
+  h: HOUR,
+  d: DAY,
+  w: WEEK,
+  mo: MONTH,
+  y: YEAR,
+};
+
+const THRESHOLD_PATTERN = /^(\d+(?:\.\d+)?)\s*(s|m|h|d|w|mo|y)$/i;
+const NONE_THRESHOLD_PATTERN = /^(none|never)$/i;
+const ISO_DATE_TIME_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i;
+
+const DATE_TIME_FORMATS = {
+  parts: {
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  },
+  short: { day: "numeric", month: "short" },
+  shortYear: { day: "numeric", month: "short", year: "numeric" },
+  clock: { hour: "numeric", minute: "2-digit", timeZoneName: "short" },
+  fullWall: { weekday: "short", day: "numeric", month: "short", year: "numeric" },
+  fullInstant: {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>;
+
+export type CachedDateTimeFormatKind = keyof typeof DATE_TIME_FORMATS;
+
+export const MAX_FORMATTER_CACHE_SIZE = 64;
+
+const relativeTimeFormatCache = new Map<string, Intl.RelativeTimeFormat>();
+const dateTimeFormatCache = new Map<string, Intl.DateTimeFormat>();
+
+let defaultTimeZone: string | undefined;
+let defaultTimeZoneEnv: string | undefined;
+let hasDefaultTimeZoneEnv = false;
+
+function getCached<T>(cache: Map<string, T>, key: string, create: () => T): T {
+  const existing = cache.get(key);
+  if (existing !== undefined) {
+    cache.delete(key);
+    cache.set(key, existing);
+    return existing;
+  }
+  const created = create();
+  if (cache.size >= MAX_FORMATTER_CACHE_SIZE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, created);
+  return created;
+}
+
+function resolveDefaultTimeZone(): string {
+  if (typeof process !== "undefined" && process.env) {
+    const tz = process.env.TZ;
+    if (defaultTimeZone !== undefined && hasDefaultTimeZoneEnv && tz === defaultTimeZoneEnv) {
+      return defaultTimeZone;
+    }
+    defaultTimeZoneEnv = tz;
+    hasDefaultTimeZoneEnv = true;
+    defaultTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return defaultTimeZone;
+  }
+  return (defaultTimeZone ??= new Intl.DateTimeFormat().resolvedOptions().timeZone);
+}
+
+function getRelativeTimeFormat(locale: string, style: Intl.RelativeTimeFormatStyle): Intl.RelativeTimeFormat {
+  return getCached(
+    relativeTimeFormatCache,
+    `${locale}\0${style}`,
+    () => new Intl.RelativeTimeFormat(locale, { numeric: "auto", style }),
+  );
+}
+
+export function getCachedDateTimeFormat(
+  kind: CachedDateTimeFormatKind,
+  locale: string,
+  timeZone: string,
+): Intl.DateTimeFormat {
+  return getCached(
+    dateTimeFormatCache,
+    `${kind}\0${locale}\0${timeZone}`,
+    () => new Intl.DateTimeFormat(locale, { timeZone, ...DATE_TIME_FORMATS[kind] }),
+  );
+}
+
+export function getDescribeTimeCacheSizes(): { dateTime: number; relativeTime: number } {
+  return {
+    dateTime: dateTimeFormatCache.size,
+    relativeTime: relativeTimeFormatCache.size,
+  };
+}
+
 /**
  * Describes a date or an instant against `now`: "3 days ago" with the full date as its tip while it's closer than
  * `threshold`, and from there on "Oct 12" ("Oct 12, 2025" in another year) with the relative words as its tip. A date
@@ -38,66 +154,54 @@ export function describeTime(
   at: Date | string | number,
   options: DescribeTimeOptions = {},
 ): TimeDescription | undefined {
-  const [SECOND, MINUTE, HOUR, DAY] = [1e3, 6e4, 36e5, 864e5];
-  const [WEEK, MONTH, YEAR] = [7 * DAY, 30 * DAY, 365 * DAY];
-  const units: Record<string, number> = {
-    s: SECOND,
-    m: MINUTE,
-    h: HOUR,
-    d: DAY,
-    w: WEEK,
-    mo: MONTH,
-    y: YEAR,
-  };
   const { threshold = "3w", locale = "en-US", style = "long" } = options;
-  const [, amount, unit] = /^(\d+(?:\.\d+)?)\s*(s|m|h|d|w|mo|y)$/i.exec(threshold) ?? [];
-  const limit = /^(none|never)$/i.test(threshold)
+  const [, amount, unit] = THRESHOLD_PATTERN.exec(threshold) ?? [];
+  const limit = NONE_THRESHOLD_PATTERN.test(threshold)
     ? Number.POSITIVE_INFINITY
     : amount && unit
-      ? Number(amount) * (units[unit.toLowerCase()] ?? Number.NaN)
+      ? Number(amount) * (UNITS[unit.toLowerCase()] ?? Number.NaN)
       : Number.NaN;
   if (Number.isNaN(limit))
     throw uiErrorDiagnostics.UI_RELATIVE_TIME_THRESHOLD_INVALID({ threshold });
   const now = options.now === undefined ? Date.now() : new Date(options.now).getTime();
   if (!Number.isFinite(now))
     throw uiErrorDiagnostics.UI_RELATIVE_TIME_NOW_INVALID();
-  const zone = options.timeZone ?? new Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto", style });
+  const zone = options.timeZone ?? resolveDefaultTimeZone();
+  const relative = getRelativeTimeFormat(locale, style);
+  const partsFormatter = getCachedDateTimeFormat("parts", "en-US", zone);
 
   const parts = (moment: number) => {
-    const found = Object.fromEntries(
-      new Intl.DateTimeFormat("en-US", {
-        timeZone: zone,
-        hourCycle: "h23",
-        year: "numeric",
-        month: "numeric",
-        day: "numeric",
-        hour: "numeric",
-        minute: "numeric",
-        second: "numeric",
-      })
-        .formatToParts(moment)
-        .map((part) => [part.type, Number(part.value)]),
-    );
-    // SAFETY: the formatter above asks for exactly these six numeric fields, so each is present.
-    return found as Record<"year" | "month" | "day" | "hour" | "minute" | "second", number>;
+    let year = 0;
+    let month = 0;
+    let day = 0;
+    let hour = 0;
+    let minute = 0;
+    let second = 0;
+    for (const part of partsFormatter.formatToParts(moment)) {
+      switch (part.type) {
+        case "year": year = Number(part.value); break;
+        case "month": month = Number(part.value); break;
+        case "day": day = Number(part.value); break;
+        case "hour": hour = Number(part.value); break;
+        case "minute": minute = Number(part.value); break;
+        case "second": second = Number(part.value); break;
+      }
+    }
+    return { year, month, day, hour, minute, second };
   };
-  const offsetAt = (moment: number) => {
-    const p = parts(moment);
-    return (
-      Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) -
-      Math.floor(moment / 1e3) * 1e3
-    );
-  };
+  const offsetFromParts = (p: ReturnType<typeof parts>, moment: number) =>
+    Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(moment / 1e3) * 1e3;
+  const offsetAt = (moment: number) => offsetFromParts(parts(moment), moment);
+
   const read = (value: string): { at: number; wall: boolean } | undefined => {
-    const match =
-      /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(
-        value,
-      );
+    const match = ISO_DATE_TIME_PATTERN.exec(value);
     if (!match) return undefined;
-    const [year, month, day, hour, minute, second] = [1, 2, 3, 4, 5, 6].map((index) =>
-      Number(match[index] ?? 0),
-    ) as [number, number, number, number, number, number];
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const hour = Number(match[4] ?? 0);
+    const minute = Number(match[5] ?? 0);
+    const second = Number(match[6] ?? 0);
     const stamp = Date.UTC(
       year,
       month - 1,
@@ -139,7 +243,8 @@ export function describeTime(
     return found === undefined ? undefined : { at: found, wall: false };
   };
 
-  const today = Math.floor((now + offsetAt(now)) / DAY);
+  const nowParts = parts(now);
+  const today = Math.floor((now + offsetFromParts(nowParts, now)) / DAY);
   const instant = typeof at === "string" ? Number.NaN : new Date(at).getTime();
   const when =
     typeof at === "string"
@@ -166,26 +271,23 @@ export function describeTime(
                 ? ["month", MONTH]
                 : ["year", YEAR];
   const words = relative.format(Math.trunc(distance / per) || 0, name);
-  const format = (extra: Intl.DateTimeFormatOptions) =>
-    new Intl.DateTimeFormat(locale, { timeZone: when.wall ? "UTC" : zone, ...extra }).format(
-      when.at,
-    );
-  const short = { day: "numeric", month: "short" } as const;
-  const clock = { hour: "numeric", minute: "2-digit", timeZoneName: "short" } as const;
+  const formatZone = when.wall ? "UTC" : zone;
+  const format = (kind: CachedDateTimeFormatKind) =>
+    getCachedDateTimeFormat(kind, locale, formatZone).format(when.at);
   const absolute = Math.abs(distance) >= limit;
-  const year = when.wall ? new Date(when.at).getUTCFullYear() : parts(when.at).year;
+  const label = absolute
+    ? format((when.wall ? new Date(when.at).getUTCFullYear() : parts(when.at).year) === nowParts.year ? "short" : "shortYear")
+    : words;
   return {
     datetime: when.wall
       ? new Date(when.at).toISOString().slice(0, 10)
       : new Date(when.at).toISOString().replace(/\.000Z$/, "Z"),
     mode: absolute ? "absolute" : "relative",
-    label: absolute
-      ? format(year === parts(now).year ? short : { ...short, year: "numeric" })
-      : words,
+    label,
     tip: !absolute
-      ? format({ weekday: "short", ...short, year: "numeric", ...(when.wall ? {} : clock) })
+      ? format(when.wall ? "fullWall" : "fullInstant")
       : when.wall
         ? words
-        : `${words} · ${format(clock)}`,
+        : `${words} · ${format("clock")}`,
   };
 }
