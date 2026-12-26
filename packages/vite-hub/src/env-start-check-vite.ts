@@ -21,9 +21,10 @@ const startCheckPlugin = [
 function collectRequiredEnvGroups(registry: Record<string, unknown>, groups: string[][] = []): string[][] {
   for (const entry of Object.values(registry)) {
     if (!entry || typeof entry !== "object") continue
-    if ("source" in entry && entry.source && typeof entry.source === "object") {
-      const rawNames: unknown = Reflect.get(entry.source, "names")
-      const rawName: unknown = Reflect.get(entry.source, "name")
+    const source: unknown = "source" in entry ? entry.source : undefined
+    if (source && typeof source === "object" && Reflect.get(source, "kind") === "env") {
+      const rawNames: unknown = Reflect.get(source, "names")
+      const rawName: unknown = Reflect.get(source, "name")
       const names = Array.isArray(rawNames)
         ? rawNames.filter((name): name is string => typeof name === "string")
         : typeof rawName === "string"
@@ -32,7 +33,7 @@ function collectRequiredEnvGroups(registry: Record<string, unknown>, groups: str
       if (names.length) groups.push(names)
     }
     else {
-      // SAFETY: Entries without `source` in `serverEnvStartCheckRegistry` output are nested namespace records.
+      // SAFETY: Entries without an env `source` in `serverEnvStartCheckRegistry` output are nested namespace records.
       collectRequiredEnvGroups(entry as Record<string, unknown>, groups)
     }
   }

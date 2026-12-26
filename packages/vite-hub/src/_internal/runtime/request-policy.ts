@@ -6,6 +6,7 @@ declare const __VITEHUB_PUBLIC_URL__: unknown
 
 const hasStaticBuiltPublicUrl = typeof __VITEHUB_PUBLIC_URL__ !== "undefined"
 const staticBuiltPublicOrigin = hasStaticBuiltPublicUrl ? configuredAppOrigin() : undefined
+const publicUrlGlobalKey = ["__VITEHUB", "PUBLIC", "URL__"].join("_")
 
 let hasCachedPublicOrigin = false
 let cachedBuiltPublicUrl: unknown
@@ -14,7 +15,7 @@ let cachedResolvedPublicOrigin: string | undefined
 
 function cachedConfiguredAppOrigin(target: unknown, request: Pick<Request, "url">): string | undefined {
   if (hasStaticBuiltPublicUrl) return staticBuiltPublicOrigin
-  const built: unknown = Reflect.get(globalThis, "__VITEHUB_PUBLIC_URL__")
+  const built: unknown = Reflect.get(globalThis, publicUrlGlobalKey)
   const binding = getCloudflareEnv(target)?.VITEHUB_PUBLIC_URL
   const raw = typeof binding === "string" ? binding : globalThis.process?.env?.VITEHUB_PUBLIC_URL
   if (hasCachedPublicOrigin && built === cachedBuiltPublicUrl && raw === cachedRawPublicUrl) {

@@ -74,6 +74,18 @@ describe("renderEnvStartCheck", () => {
       expect(renderEnvStartCheck(registry, "node")).toBe("export default function viteHubEnvStartCheckPlugin() {}\n");
     }
   });
+
+  it("collects required groups inside a namespace that has a child named source", () => {
+    const nested = createRuntimeEnvRegistry({
+      storage: {
+        source: env({ source: env.source("START_CHECK_STORAGE_SOURCE") }),
+        token: env({ secret: true, source: env.source("START_CHECK_STORAGE_TOKEN") }),
+      },
+    });
+    const rendered = renderEnvStartCheck(nested, "cloudflare");
+    expect(rendered).toContain("START_CHECK_STORAGE_SOURCE");
+    expect(rendered).toContain("START_CHECK_STORAGE_TOKEN");
+  });
 });
 
 describe("a Node build", () => {
