@@ -113,11 +113,14 @@ function createFakePostgres(scheduler: Pick<fc.Scheduler, "schedule">) {
     if (text.startsWith("select payload from vitehub_realtime_messages")) return result([{ payload: rows.get(String(values[0])) }])
     return result([])
   }
+  const query = (strings: TemplateStringsArray, ...values: unknown[]) => scheduler.schedule(Promise.resolve(), strings[0]!.slice(0, 32)).then(() => run(strings.join("?"), values))
+  const transaction = Object.assign(query, {
+    savepoint: (task: (inner: typeof query) => Promise<void>) => task(query),
+  })
   const sql = Object.assign(
-    (strings: TemplateStringsArray, ...values: unknown[]) => scheduler.schedule(Promise.resolve(), strings[0]!.slice(0, 32)).then(() => run(strings.join("?"), values)),
+    transaction,
     {
-      savepoint: (task: (inner: typeof sql) => Promise<void>) => task(sql),
-      begin: async <T>(task: (transaction: typeof sql) => Promise<T>) => await task(sql),
+      begin: async <T>(task: (tx: typeof transaction) => Promise<T>) => await task(transaction),
       end: async () => {},
       async listen(channel: string, onnotify: (payload: string) => void, onlisten?: () => void) {
         const listener: FakeListener = { active: true, channel, onnotify, pending: [] }
