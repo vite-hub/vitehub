@@ -109,3 +109,30 @@ it('adds the lease index to a database that an earlier version created', async (
   expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_lease'`).get()?.sql).toMatch(/WHERE lease IS NOT NULL/)
   expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(4)
 }, 30_000)
+
+it('loads only changed, due and independently probed waits on a scheduler tick', async () => {
+  const now = 1_000_000
+  const { inbox, execute } = await recorded(() => now)
+  const repo = { full_name: first, owner: { login: 'acme' }, default_branch: 'main' }
+  for (let number = 1; number <= 5; number++) {
+    await inbox.seed(first, pr(number, { base: { ref: number === 3 ? 'parent' : 'main', repo } }))
+  }
+  for (const claim of await inbox.claim(5)) {
+    const number = claim.snapshot.number
+    expect(await inbox.finish(claim, { text: 'waiting', wait: {
+      ...wait,
+      ...(number === 2 ? { retryAt: now + 60_000, diagnosis: 'retry' } : {}),
+      ...(number === 4 ? { wake: { kind: 'pull-request' as const, repository: first, number: 42 } } : {}),
+    } })).toBe(true)
+  }
+  await execute(`UPDATE vitehub_agent_state_babysitter_pull_requests SET summary=json_remove(summary, '$.waitUntil') WHERE number=5`)
+  const due = async (time: number) => (await inbox.dueWaits(time)).map(s => s.number)
+  expect((await inbox.waitsToEvaluate(true, true)).map(s => s.number)).toEqual([1, 2, 3, 4, 5])
+  expect(await due(now)).toEqual([3, 4, 5])
+  expect(await due(now + 60_000)).toEqual([2, 3, 4, 5])
+  expect(await due(now - 1)).toEqual([3, 4, 5])
+  const [retry] = await inbox.dueWaits(now + 60_000)
+  expect(await inbox.acknowledgeWait(retry!, undefined, undefined, { retryAt: now + 90_000 })).toBe(true)
+  expect(await due(now + 60_000)).toEqual([3, 4, 5])
+  expect(await due(now + 90_000)).toEqual([2, 3, 4, 5])
+})
