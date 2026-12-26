@@ -15,7 +15,6 @@ const largeMemoryTests = [
   "test/auth-database-postgres-uuid.test.ts",
   "test/auth-postgres-migrate.test.ts",
   "test/auth-relations.test.ts",
-  "test/cloudflare-migration-order.test.ts",
   "test/console-database-postgres.test.ts",
   "test/console-operation-loader.test.ts",
   "test/content-cms-store-zero-config.test.ts",
@@ -30,6 +29,8 @@ const largeMemoryTests = [
   "test/nuxt-request-types.test.ts",
   "test/nuxt-vercel-workflow.test.ts",
 ]
+
+const migrationOrderTest = "test/cloudflare-migration-order.test.ts"
 
 const envWorkers = Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10)
 
@@ -51,7 +52,7 @@ export default defineConfig({
         test: {
           name: "vite-hub",
           include: ["test/**/*.test.ts"],
-          exclude: [...configDefaults.exclude, ...largeMemoryTests],
+          exclude: [...configDefaults.exclude, ...largeMemoryTests, migrationOrderTest],
         },
       },
       {
@@ -61,6 +62,14 @@ export default defineConfig({
           include: largeMemoryTests,
           fileParallelism: false,
           sequence: { groupOrder: 1 },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "migration-order",
+          include: [migrationOrderTest],
+          sequence: { groupOrder: 2 },
         },
       },
     ],

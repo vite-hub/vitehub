@@ -1,14 +1,20 @@
 export { payments } from "./api.ts"
-export { definePayments, stripe } from "./define.ts"
+export { definePayments } from "./define.ts"
 export { paymentsErrors } from "./errors.ts"
+export { stripe } from "./stripe.ts"
 export type {
   Checkout,
   CheckoutInput,
   DefinePaymentsOptions,
   Payment,
+  PaymentEvent,
+  PaymentProvider,
   PaymentsDefinition,
+  PaymentSession,
+  PaymentSessionRequest,
+  PaymentSessionState,
   PaymentStatus,
+  PaymentTarget,
   StripeCheckoutParams,
   StripeParam,
-  StripeProvider,
 } from "./types.ts"

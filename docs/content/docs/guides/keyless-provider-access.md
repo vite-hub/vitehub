@@ -1,13 +1,13 @@
 ---
 title: Call providers without stored keys
-description: Reach AWS and Google Cloud from Cloudflare Workers and Vercel with the identity of the app, and set up previews.
+description: Reach AWS, Azure, and Google Cloud from Cloudflare Workers and Vercel with the identity of the app, and set up previews.
 navigation.title: Keyless provider access
 navigation.order: 13
 navigation.group: Architecture
 icon: i-lucide-key-round
 ---
 
-Cloudflare and Vercel give a deployed app an identity, as a short-lived OIDC token. AWS and Google Cloud can trust that identity, so the app needs no access key that can leak or that you must rotate. You set up the trust once at the provider. Then you name the identity in ViteHub.
+Cloudflare and Vercel give a deployed app an identity, as a short-lived OIDC token. AWS, Azure, and Google Cloud can trust that identity, so the app needs no access key that can leak or that you must rotate. You set up the trust once at the provider. Then you name the identity in ViteHub.
 
 ## Choose the option
 
@@ -17,6 +17,7 @@ Cloudflare and Vercel give a deployed app an identity, as a short-lived OIDC tok
 | Files in Google Cloud Storage | Blob store with `driver: 'gcs'` and `binding` | Blob store with `driver: 'gcs'` and `workloadIdentityProvider` | [Blob](/docs/blob/configure#s3-and-gcs-without-a-stored-key) |
 | Another AWS API | `aws({ origins, binding })` | `aws({ origins, region, roleArn })` | [Connections](/docs/connections/aws-google-cloud) |
 | Another Google Cloud API | `googleCloud({ origins, binding })` | `googleCloud({ origins, workloadIdentityProvider })` | [Connections](/docs/connections/aws-google-cloud) |
+| An Azure API | `azure({ origins, tenantId, clientId, scope, binding })` | `azure({ origins, tenantId, clientId, scope })` | [Connections](/docs/connections/azure) |
 | Models through Vercel AI Gateway | Not available: the gateway trusts only Vercel's own token | `vercel()` without `AI_GATEWAY_API_KEY` | [Gateways](/docs/gateways/configure) |
 
 None of these options falls back to a stored key. When the identity is missing or the provider refuses it, the call fails.
@@ -25,7 +26,7 @@ None of these options falls back to a stored key. When the identity is missing o
 
 1. Deploy the Worker once. Cloudflare assigns its [Worker ID](https://developers.cloudflare.com/workers/runtime-apis/bindings/federated-credentials/) on the first deploy, and a rename keeps it.
 2. At the provider, trust the issuer `https://oidc.cloudflare.com/accounts/<ACCOUNT_ID>/federated` and the exact subject `worker:<WORKER_ID>`. For AWS, the audience is `sts.amazonaws.com`.
-3. Add a `federated_credentials` entry for each identity to your Wrangler config. ViteHub does not write it.
+3. Add a `federated_credentials` entry for each identity to your Wrangler config. ViteHub does not write it. [Azure](/docs/connections/azure#on-cloudflare) uses an `oidc_tokens` entry and another issuer.
 4. Pass its `binding` name to the option in the table, and deploy.
 
 ## Set up Vercel

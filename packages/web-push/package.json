@@ -71,6 +71,7 @@
     "@vite-hub/env": "workspace:*",
     "@vite-hub/internal": "workspace:*",
     "drizzle-orm": "catalog:database",
+    "fast-check": "catalog:tooling",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",

@@ -10,6 +10,8 @@ The Console, the ViteHub MCP, and the `vitehub` CLI run the same operations for 
 
 These operations act on your own keys and connections (no team role check) for your Console session, the ViteHub MCP signed in as you (`keys:write` scope for writes), or an account-wide key from `vitehub login`. Team-bound keys (made in the Console or with `keys create`) and project-limited keys are refused with `CONSOLE_API_KEY_FORBIDDEN` so a limited key cannot create a wider one.
 
+An agent that cannot open a browser can use a key as the bearer token of the ViteHub MCP. See [Connect without a browser](/docs/console/mcp#connect-without-a-browser).
+
 ## Operations
 
 | MCP tool | CLI command | Kind | OAuth scope | What it does |

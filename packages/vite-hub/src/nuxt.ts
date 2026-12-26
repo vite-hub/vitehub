@@ -820,8 +820,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }])
   }
 
-  await installViteHubUIRuntime(nuxt)
-
   const rootDir = nuxt.options.rootDir || process.cwd()
   const configFile = nuxtConfigFiles.get(nuxt) ?? loadVitehubConfig(rootDir)
   nuxtConfigFiles.delete(nuxt)
@@ -829,6 +827,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const layered = layerViteHubOptions(configFile.file, [["file", configFile.options], ["nuxt.config", nuxt.options.vitehub], ["inline", inlineOptions]])
   const configuredModuleOptions: ViteHubNuxtOptions = layered.options
   assertViteHubOptions(configuredModuleOptions, "the `vitehub` options of nuxt.config.ts")
+  if (configuredModuleOptions.ui !== false) await installViteHubUIRuntime(nuxt)
   const moduleOptions = { ...configuredModuleOptions, host: resolveNuxtBuildHost(configuredModuleOptions.host, nuxt.options.nitro) }
   const viteRoot = resolve(rootDir, typeof nuxt.options.vite?.root === "string" ? nuxt.options.vite.root : rootDir)
   const discoveryProject = resolveNuxtCmsDiscoveryProject(nuxt.options, viteRoot)

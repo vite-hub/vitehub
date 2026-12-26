@@ -2,6 +2,7 @@
 import "../core/vitehub.css";
 import "../markdown/markdown.css";
 import "./markdown-editor.css";
+import "../button/button.css";
 import type { AnyExtension } from "@tiptap/core";
 import type { Editor } from "@tiptap/vue-3";
 import { EditorView, useMarkdownEditor } from "@vite-hub/ui/editor";

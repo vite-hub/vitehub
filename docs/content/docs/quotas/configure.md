@@ -78,6 +78,47 @@ export default defineQuotas({
 
 A plan that omits a meter, or sets a limit for an unknown meter, is a type error and fails at start with [`QUOTAS_DEFINITION_INVALID`](/docs/quotas/diagnostics/quotas_definition_invalid). If `plan()` returns a name that is not in `plans` at runtime, `reserve()` and `read()` return [`QUOTAS_PLAN_UNKNOWN`](/docs/quotas/diagnostics/quotas_plan_unknown) (`500`). If `plan()` throws, they return [`QUOTAS_PLAN_FAILED`](/docs/quotas/diagnostics/quotas_plan_failed) (`503`) with the thrown error in `error.cause`.
 
+### Plan from a Better Auth subscription
+
+When Auth uses [`authDatabase()`](/docs/auth/configure#add-fields-and-plugin-tables) with the `stripe()` plugin from `@better-auth/stripe` (see [Use it with Better Auth subscriptions](/docs/payments/configure#use-it-with-better-auth-subscriptions)), Auth adds the `subscription` table to `useDatabase().schema`. Read the user's live rows from that table in `plan()`:
+
+```ts [server/quotas.ts] fragment
+import { and, eq, inArray } from 'drizzle-orm'
+import { useDatabase } from 'vite-hub/database'
+import { defineQuotas } from 'vite-hub/quotas'
+
+const paidPlans = ['team', 'pro'] as const
+
+export default defineQuotas({
+  meters: {
+    runs: { per: 'day' },
+    publishes: { per: 'month' },
+  },
+  plans: {
+    free: { runs: 2, publishes: 10 },
+    pro: { runs: 100, publishes: 500 },
+    team: { runs: null, publishes: null },
+  },
+  async plan(userId) {
+    const { db, schema } = useDatabase()
+    const rows = await db
+      .select({ plan: schema.subscription.plan })
+      .from(schema.subscription)
+      .where(and(
+        eq(schema.subscription.referenceId, userId),
+        inArray(schema.subscription.status, ['active', 'trialing']),
+      ))
+    const active = new Set(rows.map(row => row.plan.toLowerCase()))
+    return paidPlans.find(name => active.has(name)) ?? 'free'
+  },
+})
+```
+
+- `subscription.referenceId` holds the user id (or the organization id for organization subscriptions).
+- `@better-auth/stripe` writes eight `status` values: `active`, `trialing`, `canceled`, `incomplete`, `incomplete_expired`, `past_due`, `paused`, and `unpaid`. Only `active` and `trialing` give a paid plan. Every other status and no row give `free`.
+- A user can have several rows, such as a past `canceled` subscription beside a new `active` one or two live plans during a switch. Filtering by status in the query and checking all returned rows in `paidPlans` order picks the highest live plan.
+- `@better-auth/stripe` stores `plan` in lowercase from `subscription.plans`. Checking the returned names against `paidPlans` ensures `plan()` only returns keys of `plans`, so an unknown or retired Stripe plan name falls back to `free` instead of returning `QUOTAS_PLAN_UNKNOWN`. If your Stripe plan names differ from your Quotas plan names, map them before the lookup.
+
 ## Commit with your writes
 
 When the work writes to the Database, put the hold statements in the same `db.batch()`. The writes and the count succeed or fail together:
