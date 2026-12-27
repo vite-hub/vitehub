@@ -513,10 +513,8 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
     const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
     const remoteAttributes = await this.#readRemoteFileAttributes(remote.refSha, remoteMetadataFiles);
-    const takeRemote = options.takeRemote || [];
-    const shouldTakeRemote = (path: string) => takeRemote.some(
-      root => path === root || path.startsWith(`${root}/`),
-    );
+    const takeRemote = new Set(options.takeRemote);
+    const shouldTakeRemote = (path: string) => takeRemote.size > 0 && pathInWorkspaceRoots(path, takeRemote);
     const local = new Map(this.#files);
     const previousRemoteFiles = this.#remoteFiles;
     const previousRemoteMetadataFiles = this.#remoteMetadataFiles;
