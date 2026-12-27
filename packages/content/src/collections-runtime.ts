@@ -26,7 +26,7 @@ import {
   validateFields,
   warnUntypedFields,
 } from "./documents.ts"
-import { coalesce, createComarkHistorySource, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, preloadUncachedPaths, publishMismatchError as mismatchError, pullRequestTitle, readPublishEntries, registerReferenceDocumentReader, singleFlight, textOf, translationLineagePaths, writeMetadata } from "./collections-helpers.ts"
+import { coalesce, createComarkHistorySource, defaultRoute, defaultTitleField, derivedFromOf, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, preloadUncachedPaths, publishMismatchError as mismatchError, pullRequestTitle, readPublishEntries, registerReferenceDocumentReader, resolveStatusEntries, singleFlight, textOf, translationLineagePaths, writeMetadata } from "./collections-helpers.ts"
 import { assertRef, conflictRef, contentConflict, contentNotFound } from "./collections-errors.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { fieldsJsonSchema } from "./fields-schema.ts"
@@ -943,15 +943,15 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   }
 
   /** Recover tracking through ordinary Git/Workspace commits; missing metadata never permits an unguarded publish. */
-  async function trackedDraftBases(head: WorkspaceRevision | null, published: OpenedRevision | undefined): Promise<Record<string, string | null>> {
+  async function trackedDraftBases(head: WorkspaceRevision | null, published: OpenedRevision | undefined, target?: string): Promise<Record<string, string | null>> {
     if (!head) return {}
     const intervening: Array<{ current: OpenedRevision, parent: OpenedRevision }> = []
     let revision = head
     for (let scanned = 0; scanned < 100; scanned++) {
-      const bases = draftBases(revision) ?? (revision.id === published?.revision.id ? {} : undefined)
+      const bases = draftBases(revision, target) ?? (revision.id === published?.revision.id ? {} : undefined)
       if (bases) {
         for (const { current, parent } of intervening.reverse()) {
-          for (const path of new Set([...current.files.keys(), ...parent.files.keys()])) {
+          for (const path of target === undefined ? new Set([...current.files.keys(), ...parent.files.keys()]) : [target]) {
             const before = parent.files.get(path) ?? null
             if ((current.files.get(path) ?? null) === before) continue
             if (!Object.hasOwn(bases, path) || before === (published?.files.get(path) ?? null)) bases[path] = before
@@ -1970,19 +1970,23 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const id = typeof first === "string" ? first : undefined
       const statusOptions: { locale?: unknown, ref?: unknown } = Object(id === undefined ? first : second)
       const locale = localeOf(statusOptions.locale)
-      if (id !== undefined) pathFor(id, locale)
+      const targetPath = id === undefined ? undefined : pathFor(id, locale)
       const [draft, published, scheduled, pending] = await Promise.all([
         refState("draft"),
         refState("published"),
         documentSchedulesMap(),
         pendingPublishes(),
       ])
-      const bases = (await history().then(retained => retained.forksFrom?.("draft"))) === undefined ? undefined : await trackedDraftBases(draft.revision, published.opened)
-      const draftEntries = draft.opened ? entries(draft.opened.files, locale) : new Map<string, CollectionEntry>()
       const ownDraft = overridable ? draft.opened?.overlay?.own : undefined
-      const hiddenEntries = entries(new Map([...ownDraft?.hidden ?? []].filter(([path]) => draft.opened?.overlay?.base.files.has(path))), locale)
-      const publishedEntries = published.opened ? entries(published.opened.files, locale) : new Map<string, CollectionEntry>()
-      const renamedFrom = await draftRenames(name, locale, [...draftEntries.keys()].filter(key => !publishedEntries.has(key)), new Set([...publishedEntries.keys()].filter(key => !draftEntries.has(key))))
+      const resolved = await resolveStatusEntries({
+        id, path: targetPath, draft: draft.opened, published: published.opened, ownDraft,
+        compiled: compiledFor(locale), entries: files => entries(files, locale),
+        findRenames: (added, deleted) => draftRenames(name, locale, added, deleted),
+      })
+      if (!resolved) return null
+      const { draftEntries, hiddenEntries, publishedEntries, renamedFrom } = resolved
+      const needsBases = targetPath === undefined || overridable || draft.opened?.files.get(targetPath) !== published.opened?.files.get(targetPath)
+      const bases = needsBases && (await history().then(retained => retained.forksFrom?.("draft"))) !== undefined ? await trackedDraftBases(draft.revision, published.opened, targetPath) : undefined
       const renamedTo = new Map([...renamedFrom].map(([to, from]) => [from, to]))
       const issueCounts = new Map<string, number>()
       const counted = id === undefined ? [...draftEntries] : draftEntries.has(id) ? [[id, draftEntries.get(id)!] as const] : []
@@ -2032,7 +2036,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         if (issues) status.issues = issues
         const schedule = locale === sourceLocale ? scheduled.get(contentScheduleKey(name, documentId)) : undefined
         if (schedule) status.schedule = schedule
-        const pullRequest = pending.get(pathFor(documentId, locale))
+        const pullRequest = pending.get(path)
         if (pullRequest) status.pullRequest = pullRequest
         if (conflicts.has(documentId)) status.conflict = { base: conflicts.get(documentId) ?? null }
         const states = translations.get(documentId)
