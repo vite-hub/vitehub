@@ -1419,7 +1419,20 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   return applyStoreUpdate(record, input, budgetState)
 }
 
-function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationStoreUpdateInput, budgetState?: AgentInvocationObservationBudgetState, appendIdentities?: Set<string | undefined>): AgentInvocationRecord {
+interface ObservationBatchIndex {
+  capabilityIds: string[]
+  identities: Set<string | undefined>
+  sequences: Set<number>
+  owned?: TraceEventLogEntry[]
+}
+
+function applyStoreUpdate(
+  record: AgentInvocationRecord,
+  input: AgentInvocationStoreUpdateInput,
+  budgetState?: AgentInvocationObservationBudgetState,
+  appendIdentities?: Set<string | undefined>,
+  batchIndex?: ObservationBatchIndex,
+): AgentInvocationRecord {
   if (input.observations?.length) {
     if (input.observation || input.appendObservation || input.appendObservations) {
       throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
@@ -1428,15 +1441,26 @@ function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationS
     const budget = batch.length > 1 && budgetState?.bytes === undefined && !record.observationsTruncated
       ? { bytes: serializedObservationsByteLength(record.observations) }
       : budgetState
+    let lookup: ObservationBatchIndex | undefined = batch.length >= 32 && budget?.bytes !== undefined
+      ? {
+          capabilityIds: invocationCapabilityIds(record),
+          identities: new Set(record.observations.map(observationIdentity)),
+          sequences: new Set(record.observations.map(event => event.sequence)),
+        }
+      : undefined
     let updated = record
     for (let index = 0; index < batch.length; index++) {
       const observation = batch[index]!
       const isLast = index === batch.length - 1
-      updated = applyAgentInvocationStoreUpdateWithBudget(
+      updated = applyStoreUpdate(
         updated,
         isLast ? { ...rest, observation } : { observation, timestamp: observation.timestamp },
         budget,
+        undefined,
+        lookup,
       )
+      // Retention can replace or drop events. Leave all subsequent updates to the ordinary path.
+      if (budget?.bytes === undefined) lookup = undefined
     }
     return updated
   }
@@ -1495,8 +1519,11 @@ function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationS
   if (terminalStatus(record.status) && input.observation && !recoverableOutcomeObservation(input.observation)) return record
   if (terminalStatus(record.status) && !input.observation && !input.observationsTruncated) return record
   const incomingObservation = input.observation
+  const identity = batchIndex && incomingObservation && observationIdentity(incomingObservation)
   const duplicateObservation = !isAppend && incomingObservation !== undefined
-    && record.observations.some(observation => sameObservation(observation, incomingObservation))
+    && (batchIndex && identity !== undefined
+      ? batchIndex.identities.has(identity)
+      : record.observations.some(observation => sameObservation(observation, incomingObservation)))
   const status = input.status && (!terminalStatus(record.status) || input.status === record.status)
     ? input.status
     : record.status
@@ -1512,7 +1539,7 @@ function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationS
   const title = titleUpdated
     ? incomingTitle
     : record.title
-  const capabilityIds = invocationCapabilityIds(record)
+  const capabilityIds = batchIndex?.capabilityIds ?? invocationCapabilityIds(record)
   for (const value of [...(input.capabilityIds || []), observationCapabilityId(input.observation)]) {
     const incomingCapabilityId = normalizedCapabilityId(value)
     if (incomingCapabilityId && capabilityIds.length < MAX_CAPABILITY_IDS && !capabilityIds.includes(incomingCapabilityId)) {
@@ -1522,15 +1549,27 @@ function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationS
   const incoming = input.observation && !duplicateObservation
     ? cloneObservation(boundedObservation(input.observation, undefined, limits))
     : undefined
-  if (incoming && record.observations.some(candidate => candidate.sequence === incoming.sequence)) {
+  if (incoming && (batchIndex && !Number.isNaN(incoming.sequence)
+    ? batchIndex.sequences.has(incoming.sequence)
+    : record.observations.some(candidate => candidate.sequence === incoming.sequence))) {
     incoming.sequence = record.observations.reduce((maximum, candidate) => Math.max(maximum, candidate.sequence), record.titleSequence ?? 0) + 1
   }
+  const previousCount = record.observations.length
   const observations = incoming
-    ? record.observations.length < limits.maxCount
+    ? previousCount < limits.maxCount
       ? (() => {
-          const insertAt = record.observations.length > 0 && record.observations.at(-1)!.sequence <= incoming.sequence
+          const insertAt = previousCount > 0 && record.observations.at(-1)!.sequence <= incoming.sequence
             ? -1
             : record.observations.findIndex(candidate => candidate.sequence > incoming.sequence)
+          if (batchIndex) {
+            // Only this batch can see intermediate records. Never mutate the caller's array.
+            const owned = batchIndex.owned ??= [...record.observations]
+            if (insertAt < 0) owned.push(incoming)
+            else owned.splice(insertAt, 0, incoming)
+            batchIndex.identities.add(observationIdentity(incoming))
+            batchIndex.sequences.add(incoming.sequence)
+            return owned
+          }
           return insertAt < 0
             ? [...record.observations, incoming]
             : [...record.observations.slice(0, insertAt), incoming, ...record.observations.slice(insertAt)]
@@ -1555,10 +1594,10 @@ function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationS
   if (budgetState?.bytes !== undefined) {
     let nextBytes: number | undefined
     if (!incoming) nextBytes = budgetState.bytes
-    else if (record.observations.length < limits.maxCount) {
+    else if (previousCount < limits.maxCount) {
       try {
         const incomingSerialized = JSON.stringify(incoming)
-        nextBytes = budgetState.bytes + (record.observations.length > 0 ? 1 : 0) + utf8ByteLength(incomingSerialized)
+        nextBytes = budgetState.bytes + (previousCount > 0 ? 1 : 0) + utf8ByteLength(incomingSerialized)
         if (nextBytes <= limits.maxBytes) budgetState.serialized?.set(incoming, incomingSerialized)
       }
       catch {
@@ -1587,7 +1626,7 @@ function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationS
     ...(title ? { title } : {}),
     ...(titleUpdated ? { titleSequence: input.observation!.sequence } : {}),
     observations: retained.observations,
-    ...(retained.truncated || input.observationsTruncated || (input.observation && !duplicateObservation && record.observations.length >= limits.maxCount)
+    ...(retained.truncated || input.observationsTruncated || (input.observation && !duplicateObservation && previousCount >= limits.maxCount)
       ? { observationsTruncated: true }
       : {}),
     ...(status === "running" && !isAppend && !record.startedAt ? { startedAt: input.timestamp } : {}),
@@ -1596,6 +1635,9 @@ function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationS
     ...(status === "cancelled" && !isAppend && !record.cancelledAt ? { cancelledAt: input.timestamp } : {}),
     status,
     updatedAt: input.timestamp > record.updatedAt ? input.timestamp : record.updatedAt,
+  }
+  if (batchIndex && incoming && observationCapabilityId(incoming) !== observationCapabilityId(input.observation)) {
+    batchIndex.capabilityIds = invocationCapabilityIds(updated)
   }
   if (appended && record.origin === "otlp" && (otlpHarness || appended.attributes?.["otlp.span.id"])) {
     reconcileOtlpMetadata(updated, appended, otlpHarness, otlpAgentName)
