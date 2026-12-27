@@ -29,8 +29,7 @@ function isWritableLocalSqliteFile(url: string): boolean {
   return path !== "" && path !== ":memory:" && !/[?&]mode=(?:memory|ro)(?:[&#]|$)/i.test(url)
 }
 
-async function configureLocalSqliteClient(client: Client, url: string): Promise<void> {
-  if (!isWritableLocalSqliteFile(url)) return
+async function configureLocalSqliteClient(client: Client, connections: number): Promise<void> {
   try {
     if (process.env.VITEHUB_SQLITE_JOURNAL_MODE?.toLowerCase() === "delete") {
       await client.execute("PRAGMA journal_mode = DELETE")
@@ -38,7 +37,7 @@ async function configureLocalSqliteClient(client: Client, url: string): Promise<
     }
     const result = await client.execute("PRAGMA journal_mode = WAL")
     if (String(result.rows[0]?.journal_mode ?? "").toLowerCase() === "wal") {
-      await client.executeMultiple(localSqliteWalPragmas)
+      await Promise.all(Array.from({ length: connections }, () => client.executeMultiple(localSqliteWalPragmas)))
     }
   }
   catch {
@@ -53,6 +52,8 @@ async function configureLocalSqliteClient(client: Client, url: string): Promise<
  * after each committed write. It logs that once, and Database inspection shows it. A `file:` client waits up to
  * `localSqliteBusyTimeoutMs` for the lock of another process, unless `config.timeout` sets another wait. Writes and
  * transactions on a `file:` database of this process take turns in a queue for the file.
+ * One connection can hold a transaction while a second serves reads. Concurrent setup calls borrow
+ * both connections before libSQL releases either one.
  */
 export function createLocalSqliteClient(config: Config): Client {
   const protocol = libsqlProtocol(config.url)
@@ -68,10 +69,13 @@ export function createLocalSqliteClient(config: Config): Client {
     }
     const { createClient } = await import("@libsql/client")
     if (protocol !== "file") return createClient(config)
-    const raw = createClient({ ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs })
-    await configureLocalSqliteClient(raw, config.url)
+    const local = { ...config, timeout: config.timeout ?? localSqliteBusyTimeoutMs }
+    if (!isWritableLocalSqliteFile(config.url)) return withSqliteWriteQueue(createClient(local), config.url)
+    const concurrency = config.syncUrl || config.concurrency === 1 ? 1 : 2
+    const raw = createClient({ ...local, concurrency })
+    await configureLocalSqliteClient(raw, concurrency)
     return withSqliteWriteQueue(raw, config.url)
-  })
+  }, () => protocol === "file" && !isWebContainer() && isWritableLocalSqliteFile(config.url))
   return client
 }
 

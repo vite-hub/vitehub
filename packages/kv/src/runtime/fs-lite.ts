@@ -436,10 +436,12 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     const present = candidates.filter((key): key is string => key !== undefined)
     if (present.length === 0) return []
     const now = Date.now()
-    const checked = await mapWithLimit(present, kvBatchConcurrency, async key => ({
-      expiresAt: await readExpiry(key),
-      key,
-    }))
+    const candidatesWithExpiry = await mapWithLimit(present, kvBatchConcurrency, async (key) => {
+      const expiresAt = await readExpiry(key)
+      if (expiresAt === undefined && !await itemFileExists(await itemFileName(key))) return
+      return { expiresAt, key }
+    })
+    const checked = candidatesWithExpiry.filter(entry => entry !== undefined)
     const expiredIndices: number[] = []
     for (let index = 0; index < checked.length; index++) {
       const expiresAt = checked[index]!.expiresAt

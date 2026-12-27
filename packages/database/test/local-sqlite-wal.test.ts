@@ -55,6 +55,26 @@ describe("local SQLite WAL defaults", () => {
     expect(Number((await verified.execute("SELECT COUNT(*) as count FROM notes")).rows[0]?.count)).toBe(40)
   })
 
+  it("configures reads during a transaction and after reconnect", async () => {
+    const { file } = await tempDb()
+    const client = createLocalSqliteClient({ url: `file:${file}` })
+    closers.push(() => client.close())
+    const query = "SELECT cache_size FROM pragma_cache_size"
+    async function checkPool() {
+      const tx = await client.transaction("write")
+      try {
+        expect((await tx.execute(query)).rows[0]?.cache_size).toBe(-16000)
+        expect((await client.execute(query)).rows[0]?.cache_size).toBe(-16000)
+      }
+      finally {
+        tx.close()
+      }
+    }
+    await checkPool()
+    await client.reconnect()
+    await checkPool()
+  })
+
   it("leaves in-memory databases untouched", async () => {
     const client = createLocalSqliteClient({ url: ":memory:" })
     closers.push(() => client.close())
