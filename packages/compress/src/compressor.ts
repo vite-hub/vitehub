@@ -4,7 +4,7 @@
  * and compresses settled or streamable responses.
  * When `encodings` is empty (`[]`), negotiation, `Vary: Accept-Encoding`, 406, and compression are skipped
  * while weak ETag generation and 304 validation still run (for edge hosts that own compression).
- * Live bodies need a codec that can flush each chunk. If compression cannot start or encode the body,
+ * Live bodies need a codec that can flush when the source pauses. If compression cannot start or encode the body,
  * fall back to identity or return 406 for a negotiated non-HEAD 2xx response when the client refuses identity.
  * Does not import `node:*`.
  */
@@ -184,7 +184,7 @@ export function createCompressorInternal(
       }
       let transform: ReturnType<Codec["stream"]>
       try {
-        transform = selected.codec.stream(level[selected.encoding], { flush: settled.kind === "live" })
+        transform = selected.codec.stream(level[selected.encoding])
       }
       catch {
         if (mustEncode) return notAcceptable(settled.stream)

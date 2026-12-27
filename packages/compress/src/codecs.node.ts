@@ -1,8 +1,8 @@
 /**
  * Contract: builds `node:zlib` codecs for Node.js, Bun, and Deno.
  * Default compression levels are `{ zstd: 3, br: 4, gzip: 6 }`. Every codec sets `canFlush: true`:
- * live streams (`flush !== false`) coalesce bursts within a timer turn and flush when the source pauses,
- * while non-live streams (`flush: false`, such as oversized bodies) stream without intermediate flushes.
+ * streams (`flush !== false`) coalesce bursts within a timer turn and flush when the source pauses,
+ * while streams with `flush: false` stream without intermediate flushes.
  * Output bytes are copied out of Node's shared `Buffer` slab into owned `Uint8Array` instances.
  */
 import { createHash } from "node:crypto"

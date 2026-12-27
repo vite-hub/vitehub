@@ -860,25 +860,23 @@ describe("resilience, live flush gating, and observability", () => {
     expect(await response.text()).toBe("hello world")
   })
 
-  it("passes flush: false for oversized streams and flush: true for live streams", async () => {
-    const streamSpy = vi.fn(() => new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array>())
-    const internal = createCompressorInternal({
-      gzip: {
-        canFlush: true,
-        encode: async bytes => bytes,
-        stream: streamSpy,
+  it.each([true, false])("flushes oversized Brotli streams on pause (declared length: %s)", async (declared) => {
+    const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("hello world"))
       },
-    }, { maxBuffer: 100 })
-
-    const oversized = await answer(internal, gzip, text, { ...html, "content-length": String(text.length) })
-    expect(oversized.headers.get("content-encoding")).toBe("gzip")
-    await oversized.arrayBuffer()
-    expect(streamSpy).toHaveBeenLastCalledWith(undefined, { flush: false })
-
-    const liveRes = await answer(internal, gzip, live("chunk-1", "chunk-2"))
-    expect(liveRes.headers.get("content-encoding")).toBe("gzip")
-    await liveRes.arrayBuffer()
-    expect(streamSpy).toHaveBeenLastCalledWith(undefined, { flush: true })
+    })
+    const out = await answer(createNodeCompressor({ maxBuffer: declared ? 1024 : 10 }),
+      { "accept-encoding": "br" }, body, declared ? { ...html, "content-length": "1048577" } : html)
+    expect(out.headers.get("content-encoding")).toBe("br")
+    const reader = out.body!.getReader()
+    try {
+      const { value } = await reader.read()
+      expect(value?.byteLength).toBeGreaterThan(0)
+    }
+    finally {
+      await reader.cancel()
+    }
   })
 
   it("never calls stream() for live bodies on codecs with canFlush: false and forwards chunks immediately", async () => {
