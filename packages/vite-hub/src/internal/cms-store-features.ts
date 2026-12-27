@@ -5,6 +5,7 @@
  * - When discovery activates additional features for the resolved project root, three enforce-ordered bridges
  *   (`pre`, normal, `post`) disable the base plugins, construct the resolved plugin list once, replay `config`,
  *   `configEnvironment`, and `configResolved`, and splice the unwrapped plugins into `config.plugins`.
+ * - The Database guard returns a config patch before the bridges so Vite merges into a fresh config for each environment.
  * - Explicit `false` options are never overridden. Options marked with `markCmsStoreFeaturesResolved()` bypass bridges.
  */
 import { relative, resolve } from "node:path"
@@ -341,7 +342,7 @@ function integratedPlugins(plugins: unknown[]): PluginOption[] {
   return plugins as PluginOption[]
 }
 
-function databaseOwnerGuard(): Plugin {
+function databaseOwnerGuard(select?: SelectVariant): Plugin {
   return {
     name: "vite-hub/database-owner",
     enforce: "pre",
@@ -354,6 +355,7 @@ function databaseOwnerGuard(): Plugin {
           && (typeof plugin.apply === "function" ? plugin.apply({ ...config, mode: env.mode }, env) : !plugin.apply || plugin.apply === env.command),
         )
         if (directOwner) throw viteHubErrorDiagnostics.VITE_HUB_DATABASE_PLUGIN_CONFLICT()
+        if (select?.(config, env)) return {}
       },
     },
   }
@@ -494,5 +496,5 @@ export function withCmsStorePlugins<T extends CmsStoreFeatureOptions>(
     return withPrintedDiagnostics(bridge)
   })
 
-  return [...bridges, ...guardedBase, databaseOwnerGuard()]
+  return [databaseOwnerGuard(select), ...bridges, ...guardedBase]
 }

@@ -1,6 +1,6 @@
 import { join } from "node:path"
 
-import { resolveConfig, type Plugin } from "vite"
+import { createBuilder, resolveConfig, type Plugin } from "vite"
 import { expect, it } from "vitest"
 
 import { consoleContributedSections } from "../src/console/contributions.ts"
@@ -139,6 +139,17 @@ it("builds plugins once synchronously without proxy getters and skips bridges wh
   )
   expect(explicitCalls).toBe(1)
   expect((explicit.flat() as Plugin[]).some(plugin => plugin.name.startsWith("vite-hub/cms-store-features/"))).toBe(false)
+})
+
+it("installs discovered plugins once per build environment", async () => {
+  const root = await tempDir("vitehub-cms-builder-", { "server/content.ts": cmsContent("blob-database") })
+  const plugins = withCmsStorePlugins({ blob: undefined }, resolved => resolved.blob ? [{ name: "blob-service" }] : [])
+  const input = { root, configFile: false as const, plugins, environments: { client: {}, ssr: {} } }
+  const builder = await createBuilder(input)
+  expect(input.plugins).toBe(plugins)
+  for (const environment of [builder.environments.client!, builder.environments.ssr!]) {
+    expect(environment.plugins.filter(plugin => plugin.name === "blob-service")).toHaveLength(1)
+  }
 })
 
 it("keeps option validation errors synchronous in vitehub()", () => {

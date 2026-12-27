@@ -691,6 +691,7 @@ describe("vitehub", () => {
     expect(appliedPluginNames(vitehub({ host: "node" }))).toEqual([
       "vite-hub/shared-runtime",
       "vite-hub/framework-entry",
+      "vite-hub/database-owner",
       "vite-hub/nuxt-layers",
       "vite-hub/doctor",
       "vite-hub/hints",
@@ -741,7 +742,6 @@ describe("vitehub", () => {
       "@vite-hub/env/vite",
       "vite-hub/nitro-order",
       "vite-hub/nitro-order/run",
-      "vite-hub/database-owner",
       "vite-hub/definition-features-root",
       "vite-hub/config-file",
     ])
