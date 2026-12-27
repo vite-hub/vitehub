@@ -4,6 +4,7 @@ import { sql } from "drizzle-orm"
 import { drizzle as drizzleD1 } from "drizzle-orm/d1"
 import { drizzle } from "drizzle-orm/libsql"
 import { drizzle as drizzlePostgres } from "drizzle-orm/pglite"
+import { SQLiteDialect } from "drizzle-orm/sqlite-core"
 import { Miniflare } from "miniflare"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
@@ -604,6 +605,24 @@ describe("defineQuotas", () => {
 })
 
 describe("quotas query plan and dialect writes", () => {
+  it("lists six periodic meters within D1's five-term compound SELECT limit", async () => {
+    const { db } = await d1()
+    if (!("all" in db)) throw new TypeError("Expected a D1 database")
+    const daily = { per: "day" } as const
+    const quotas = createQuotas(defineQuotas({
+      meters: { a: daily, b: daily, c: daily, d: daily, e: daily, f: daily },
+      plans: { free: { a: 10, b: 10, c: 10, d: 10, e: 10, f: 10 } },
+      plan: () => "free",
+    }), { db })
+    await quotas.record("user", { a: 1, f: 5 })
+    const all = vi.spyOn(db, "all")
+    const [error, rows] = await quotas.list({ limit: 1 })
+    expect(error).toBeUndefined()
+    expect(rows).toEqual([expect.objectContaining({ meter: "f", used: 5 })])
+    const query = new SQLiteDialect().sqlToQuery(all.mock.calls[0]![0] as SQL)
+    expect(query.sql.split("UNION ALL").length).toBeLessThanOrEqual(5)
+  })
+
   it("uses the covering meter/window index for single- and multi-meter list() on SQLite and Postgres", async () => {
     setNow(Date.parse("2026-12-23T10:30:00Z"))
     const lite = await sqlite()

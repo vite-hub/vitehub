@@ -18,6 +18,7 @@
  *   only the pending holds that were created in its current window, because their commit counts in that window.
  */
 import { is, sql } from "drizzle-orm"
+import { DrizzleD1Database } from "drizzle-orm/d1"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core"
 
 import { quotasErrors, quotasExceeded, quotasFailed, quotasInvalid } from "./errors.ts"
@@ -334,12 +335,18 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
       const limit = Math.min(Math.max(listOptions.limit ?? 20, 1), 500)
       if (!names.length) return [undefined, []]
       const now = Date.now()
-      const perMeter = (name: string) => sql`SELECT subject, meter, "window", used FROM vitehub_quota_usage WHERE meter = ${name} AND "window" = ${windowOf(periodOf(meterFor(name))!, now)} ORDER BY used DESC, subject ASC LIMIT ${limit}`
-      const query = names.length === 1
-        ? perMeter(names[0]!)
-        : sql`${sql.join(names.map((name, index) => sql`SELECT subject, meter, "window", used FROM (${perMeter(name)}) AS ${sql.raw(`"m${index}"`)}`), sql` UNION ALL `)} ORDER BY used DESC, subject ASC LIMIT ${limit}`
-      return await attempt("list the usage", async () => (await adapter().rows(query))
-        .map(row => ({ subject: String(row.subject), meter: String(row.meter), window: String(row.window), used: Number(row.used) })))
+      const filter = (name: string) => sql`(meter = ${name} AND "window" = ${windowOf(periodOf(meterFor(name))!, now)})`
+      const select = (where: SQL) => sql`SELECT subject, meter, "window", used FROM vitehub_quota_usage WHERE ${where} ORDER BY used DESC, subject ASC LIMIT ${limit}`
+      return await attempt("list the usage", async () => {
+        const db = connect()
+        const maxTerms = is(db, DrizzleD1Database) ? 5 : 500
+        const filters = names.map(filter)
+        const query = filters.length === 1 || filters.length > maxTerms
+          ? select(sql.join(filters, sql` OR `))
+          : sql`${sql.join(filters.map((where, index) => sql`SELECT subject, meter, "window", used FROM (${select(where)}) AS ${sql.raw(`"m${index}"`)}`), sql` UNION ALL `)} ORDER BY used DESC, subject ASC LIMIT ${limit}`
+        return (await adapter(db).rows(query))
+          .map(row => ({ subject: String(row.subject), meter: String(row.meter), window: String(row.window), used: Number(row.used) }))
+      })
     },
     async reset(subject, meter) {
       const subjectIssue = checkSubject(subject)
