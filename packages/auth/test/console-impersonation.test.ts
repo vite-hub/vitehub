@@ -1,47 +1,24 @@
 import { openSignUps } from "./open-sign-ups.ts"
 import { oauthProvider } from "@better-auth/oauth-provider";
-import type { Result } from "@vite-hub/runtime";
 import { getMigrations } from "better-auth/db/migration";
 import { admin, emailOTP, jwt, phoneNumber, username } from "better-auth/plugins";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAuthConsole } from "../src/console-runtime.ts";
 import { createDatabaseAuthEventStore } from "../src/index.ts";
 import { createBetterAuthOptions, getAuthForDefinition } from "../src/internal/server.ts";
-import { eventDatabase } from "./event-helpers.ts";
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest, cookieHeader, managedEventDatabase, signUpRequest, unwrap } from "./support/http.ts";
 
 const origin = "http://localhost:5173";
-const closers: Array<() => void> = [];
 afterEach(() => {
-  for (const close of closers.splice(0)) close();
   vi.restoreAllMocks();
 });
 
-async function data<T>(operation: Promise<Result<T>>): Promise<T> {
-  const [error, value] = await operation;
-  if (error) throw error;
-  return value;
-}
-
-function jar(cookie: string, response: Response): string {
-  const values = new Map(
-    cookie
-      .split("; ")
-      .filter(Boolean)
-      .map((pair) => [pair.slice(0, pair.indexOf("=")), pair] as const),
-  );
-  for (const header of response.headers.getSetCookie()) {
-    const pair = header.split(";")[0]!;
-    const name = pair.slice(0, pair.indexOf("="));
-    if (/max-age=0/i.test(header) || pair.endsWith("=")) values.delete(name);
-    else values.set(name, pair);
-  }
-  return [...values.values()].join("; ");
-}
+const data = unwrap;
+const jar = (cookie: string, response: Response) => cookieHeader(cookie, response);
 
 async function app(options: { impersonationSessionDuration?: number } = {}) {
-  const database = eventDatabase();
-  closers.push(() => database.sqlite.close());
+  const database = managedEventDatabase();
   const store = createDatabaseAuthEventStore({ db: database.db });
   const failing = { started: false };
   const definition = defineFixedAuth({
@@ -83,23 +60,13 @@ async function app(options: { impersonationSessionDuration?: number } = {}) {
   const auth = getAuthForDefinition(definition);
   await openSignUps(auth);
   const request = (path: string, body: object, cookie = "") =>
-    auth.handler(
-      new Request(`${origin}/api/auth/${path}`, {
-        method: "POST",
-        headers: { origin, cookie, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }),
-    );
+    auth.handler(authRequest(origin, path, body, { cookie }));
   const signUp = async (name: string, role?: string) => {
-    const response = await request("sign-up/email", {
-      name,
-      email: `${name.toLowerCase()}@example.com`,
-      password: "passwordpassword",
-    });
+    const response = await auth.handler(signUpRequest(origin, { name, email: `${name.toLowerCase()}@example.com` }));
     expect(response.status).toBe(200);
     const { user } = (await response.json()) as { user: { id: string } };
     if (role) database.sqlite.prepare("UPDATE user SET role = ? WHERE id = ?").run(role, user.id);
-    return { id: user.id, cookie: jar("", response) };
+    return { id: user.id, cookie: cookieHeader(response) };
   };
   const operator = await signUp("Operator", "admin");
   const member = await signUp("Member");

@@ -18,19 +18,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function createDriver() {
-  const options = {
+function upstashDriver(RedisClient: unknown, extra: Record<string, unknown> = {}) {
+  return createUpstashKVDriver({
     base: "app",
-    driver: "upstash" as const,
+    driver: "upstash",
     token: "test",
     url: "https://example.com",
-    lib: { Redis: class {
-      eval = redis.eval
-      getdel = redis.getdel
-      scan = redis.scan
-    } },
-  }
-  return createUpstashKVDriver(options)
+    lib: { Redis: RedisClient },
+    ...extra,
+  } as Parameters<typeof createUpstashKVDriver>[0])
+}
+
+function createDriver() {
+  return upstashDriver(class {
+    eval = redis.eval
+    getdel = redis.getdel
+    scan = redis.scan
+  })
 }
 
 it("lists keys through the asynchronous unstorage Upstash client", async () => {
@@ -56,15 +60,7 @@ it.each(["null", "123456", '"123"', '{"singleUse": true}'])("preserves stored te
     else if (command !== "get") throw new Error(`Unexpected Redis command: ${command}`)
     return Response.json({ result })
   }))
-  const options = {
-    base: "app",
-    driver: "upstash" as const,
-    token: "test",
-    url: "https://example.com",
-    enableAutoPipelining: false,
-    lib: { Redis },
-  }
-  const driver = createUpstashKVDriver(options)
+  const driver = upstashDriver(Redis, { enableAutoPipelining: false })
   const storage = createKVStorage(driver)
   await storage.setItem("token", value)
   await expect(driver.getAndDeleteItem!("token")).resolves.toBe(value)
@@ -120,10 +116,7 @@ function createFakeUpstash() {
       return ["0", [...data.keys()].filter(key => match.test(key))] as [string, string[]]
     }
   }
-  const create = (store: { base?: string } = {}) => {
-    const options = { base: "app", driver: "upstash" as const, token: "test", url: "https://example.com", lib: { Redis: FakeRedis }, ...store }
-    return createUpstashKVDriver(options)
-  }
+  const create = (store: { base?: string } = {}) => upstashDriver(FakeRedis, store)
   return { commands, create, data, sets }
 }
 

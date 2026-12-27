@@ -81,6 +81,14 @@ const inputSchemas = {
   Stop: v.strictObject({ hook_event_name: v.literal("Stop"), ...common, continuation_active: v.boolean() }),
 }
 
+const validatedInputSchemas = {
+  SessionStart: inputSchemas.SessionStart,
+  UserPromptSubmit: inputSchemas.UserPromptSubmit,
+  PreToolUse: v.strictObject({ hook_event_name: v.literal("PreToolUse"), ...toolCall, tool_profile: v.optional(v.unknown()) }),
+  PostToolUse: v.strictObject({ hook_event_name: v.literal("PostToolUse"), ...toolCall, tool_result: present, tool_profile: v.optional(v.unknown()) }),
+  Stop: inputSchemas.Stop,
+}
+
 const context = v.strictObject({ additional_context: nonEmpty })
 const deny = v.strictObject({ decision: v.literal("deny"), reason: nonEmpty })
 
@@ -118,9 +126,12 @@ export function buildPluginHookInput<TEvent extends PluginHookEvent>(event: TEve
       reports.push(...issueReports("hooks.profile-omitted", profile.issues, ["tool_profile"]))
       delete input.tool_profile
     }
+    else {
+      input.tool_profile = profile.output
+    }
   }
-  // SAFETY: `inputSchemas[event]` is the schema whose output is `PluginHookInput<TEvent>`; TypeScript cannot index the map with a type parameter.
-  const result = v.safeParse(ownSchema(inputSchemas, event) as v.GenericSchema<unknown, PluginHookInput<TEvent>>, input)
+  // SAFETY: `tool_profile` was validated above when present, and `validatedInputSchemas[event]` checks the rest of `PluginHookInput<TEvent>`.
+  const result = v.safeParse(ownSchema(validatedInputSchemas, event) as v.GenericSchema<unknown, PluginHookInput<TEvent>>, input)
   if (!result.success) return { value: undefined, reports: [...reports, ...issueReports("hooks.input-invalid", result.issues)] }
   return { value: result.output, reports }
 }
@@ -131,6 +142,14 @@ export type PluginHookResult<TEvent extends PluginHookEvent = PluginHookEvent>
     | { kind: "output", output: PluginHookOutput<TEvent> }
     | { kind: "failed", reports: PluginReport[] }
 
+/** Validate a parsed handler output value against the output schema of `event`. */
+export function parsePluginHookOutputValue<TEvent extends PluginHookEvent>(event: TEvent, value: unknown): PluginHookResult<TEvent> {
+  if (!isPlainRecord(value)) return { kind: "failed", reports: [{ code: "hooks.output-invalid", message: "Expected a JSON object.", path: [] }] }
+  // SAFETY: `outputSchemas[event]` is the schema whose output is `PluginHookOutput<TEvent>`; TypeScript cannot index the map with a type parameter.
+  const result = v.safeParse(ownSchema(outputSchemas, event) as v.GenericSchema<unknown, PluginHookOutput<TEvent>>, value)
+  return result.success ? { kind: "output", output: result.output } : { kind: "failed", reports: issueReports("hooks.output-invalid", result.issues) }
+}
+
 /**
  * Read the standard output of a handler that exited with status 0. No text or only JSON whitespace is no opinion.
  * Other text must be exactly one JSON object that matches the output schema of the event, so `{}` is a failure.
@@ -138,10 +157,8 @@ export type PluginHookResult<TEvent extends PluginHookEvent = PluginHookEvent>
 export function parsePluginHookOutput<TEvent extends PluginHookEvent>(event: TEvent, stdout: string): PluginHookResult<TEvent> {
   if (/^[ \t\n\r]*$/.test(stdout)) return { kind: "none" }
   const json = parsePluginJson("hooks", stdout)
-  if (!isPlainRecord(json.value)) return { kind: "failed", reports: [{ code: "hooks.output-invalid", message: json.reports[0]?.message ?? "Expected a JSON object.", path: [] }] }
-  // SAFETY: `outputSchemas[event]` is the schema whose output is `PluginHookOutput<TEvent>`; TypeScript cannot index the map with a type parameter.
-  const result = v.safeParse(ownSchema(outputSchemas, event) as v.GenericSchema<unknown, PluginHookOutput<TEvent>>, json.value)
-  return result.success ? { kind: "output", output: result.output } : { kind: "failed", reports: issueReports("hooks.output-invalid", result.issues) }
+  if (json.reports.length > 0) return { kind: "failed", reports: [{ code: "hooks.output-invalid", message: json.reports[0]!.message, path: [] }] }
+  return parsePluginHookOutputValue(event, json.value)
 }
 
 function outputs<TEvent extends PluginHookEvent>(results: readonly PluginHookResult<TEvent>[]): PluginHookOutput<TEvent>[] {

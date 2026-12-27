@@ -7,12 +7,10 @@
  */
 import { isRequest } from "@vite-hub/runtime/internal/response"
 
-import { contentTenantErrorResponse } from "./tenant-request.ts"
-
-import type { ContentTenants } from "./tenants.ts"
+import { contentTenantErrorResponse, contentTenantRequests } from "./tenant-request.ts"
 
 /** Loads the Content runtime, such as `() => import("./server/content.ts").then(module => module.default)`. */
-export type ContentTenantsHostLoader = () => Promise<{ tenants?: Pick<ContentTenants, "run"> }>
+export type ContentTenantsHostLoader = () => Promise<object>
 
 export function defineContentTenantsPlugin(content: ContentTenantsHostLoader): (nitroApp: unknown) => void {
   return (nitroApp) => {
@@ -29,10 +27,8 @@ export function defineContentTenantsPlugin(content: ContentTenantsHostLoader): (
         host = undefined
         throw error
       })
-      const tenants = (await host).tenants
-      if (!tenants) return await call()
       try {
-        return await tenants.run(request, call)
+        return await contentTenantRequests(await host).run(request, call)
       }
       catch (error) {
         const response = contentTenantErrorResponse(error)

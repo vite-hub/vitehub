@@ -14,7 +14,7 @@ import { i18nErrorDiagnostics } from "./errors.ts"
 import { createLinguiConfig, recordsRoot } from "./lingui.ts"
 import { localeHeader, resolveI18nLocaleConfig } from "./locales.ts"
 import { transformMacros } from "./macros.ts"
-import { addMessage, allMessages, extractFileMessages, manifestFile, mergeMessages, scanMessages } from "./manifest.ts"
+import { addMessage, allMessages, extractFileMessages, manifestFile, mayContainMessages, mergeMessages, scanMessages } from "./manifest.ts"
 import { readRecords } from "./records.ts"
 
 import type { LinguiConfigNormalized } from "@lingui/conf"
@@ -170,6 +170,14 @@ function assertWorkspaceDefined(workspace: string, plugins: readonly Plugin[]): 
   throw i18nErrorDiagnostics.I18N_UNKNOWN_WORKSPACE({ workspace, workspaces })
 }
 
+function replaceChunk(code: string, pattern: RegExp, replacement: (match: RegExpExecArray) => string): { code: string, map: ReturnType<MagicString["generateMap"]> } {
+  const output = new MagicString(code)
+  for (const match of code.matchAll(pattern)) {
+    output.overwrite(match.index, match.index + match[0].length, replacement(match))
+  }
+  return { code: output.toString(), map: output.generateMap({ hires: "boundary" }) }
+}
+
 /** Vite plugin of ViteHub i18n. `vitehub({ i18n })` and `vite-hub/nuxt` add it for you. */
 export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
   const importBase = (options as InternalOptions).importBase ?? packageName
@@ -184,6 +192,7 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
   const manifest: I18nManifest = { environments: {} }
   const moduleMessages = new Map<string, Map<string, SourceMessages>>()
   const nitroMessages = new Map<string, SourceMessages>()
+  const extractedFiles = new Map<string, { source: string, promise: Promise<SourceMessages> }>()
   let manifestWrite = Promise.resolve()
   let serverWrite = Promise.resolve()
   let buildRecords: Promise<Record<string, TranslationRecords>> | undefined
@@ -243,6 +252,26 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
     locale: resolveI18nLocaleConfig({ locales: configured.locales ?? [], cookie: configured.cookie }),
     importBase,
   })
+
+  const extractCachedMessages = (file: string, source: string, config: LinguiConfigNormalized): Promise<SourceMessages> | undefined => {
+    if (!mayContainMessages(file, source, config)) {
+      extractedFiles.delete(file)
+      return undefined
+    }
+    const cached = extractedFiles.get(file)
+    if (cached?.source === source) return cached.promise
+    const promise = extractFileMessages(file, source, config).then((extracted) => {
+      const messages: SourceMessages = {}
+      for (const message of extracted) addMessage(messages, message, config.rootDir)
+      return messages
+    })
+    const entry = { source, promise }
+    extractedFiles.set(file, entry)
+    promise.catch(() => {
+      if (extractedFiles.get(file) === entry) extractedFiles.delete(file)
+    })
+    return promise
+  }
 
   const inspectionRoot = (): string => projectRoot ?? resolveViteHubProjectRoot(process.cwd(), { projectRoot: configured.projectRoot })
 
@@ -356,9 +385,9 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
           if (isBuild && vueInventoryFile && transformed) {
             const file = id.split("?")[0]!
             const source = await readFile(file, "utf8").catch(() => code)
-            const messages: SourceMessages = {}
-            for (const message of await extractFileMessages(file, source, lingui)) addMessage(messages, message, lingui.rootDir)
-            nitroMessages.set(id, messages)
+            const messages = await extractCachedMessages(file, source, lingui)
+            if (messages && Object.keys(messages).length > 0) nitroMessages.set(id, messages)
+            else nitroMessages.delete(id)
           }
           return transformed
         }
@@ -367,11 +396,15 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
           const file = id.split("?")[0]!
           const source = await readFile(file, "utf8").catch(() => undefined)
           if (!server) browserEnvironments.add(this.environment.name)
-          const messages: SourceMessages = {}
-          for (const message of source ? await extractFileMessages(file, source, lingui) : []) addMessage(messages, message, lingui.rootDir)
+          const messages = source ? await extractCachedMessages(file, source, lingui) : undefined
           let modules = moduleMessages.get(this.environment.name)
-          if (!modules) moduleMessages.set(this.environment.name, modules = new Map())
-          modules.set(id, messages)
+          if (messages && Object.keys(messages).length > 0) {
+            if (!modules) moduleMessages.set(this.environment.name, modules = new Map())
+            modules.set(id, messages)
+          }
+          else {
+            modules?.delete(id)
+          }
         }
         return transformMacros(code, id, lingui, importBase, isProduction && !server ? "id-only" : "all")
       },
@@ -396,25 +429,14 @@ export function hubI18n(options: I18nVitePluginOptions = {}): I18nVitePlugin {
           const active = new Set(this.getModuleIds())
           inventory.sources = mergeMessages([inventory.sources, ...[...nitroMessages].filter(([id]) => active.has(id)).map(([, messages]) => messages)])
         }
-        const values: Record<string, string> = {
-          [clientIdsMarker]: JSON.stringify(inventory.clientIds),
-          [sourcesMarker]: JSON.stringify(inventory.sources),
-        }
-        const output = new MagicString(code)
-        for (const match of code.matchAll(new RegExp(`(["'])(${clientIdsMarker}|${sourcesMarker})\\1`, "g"))) {
-          output.overwrite(match.index, match.index + match[0].length, values[match[2]!]!)
-        }
-        return { code: output.toString(), map: output.generateMap({ hires: "boundary" }) }
+        const clientIds = JSON.stringify(inventory.clientIds)
+        const sources = JSON.stringify(inventory.sources)
+        return replaceChunk(code, new RegExp(`(["'])(${clientIdsMarker}|${sourcesMarker})\\1`, "g"), match => match[2] === clientIdsMarker ? clientIds : sources)
       }
       if (!this.environment || !code.includes("__VITEHUB_I18N_CATALOG_")) return
       const sources = manifest.environments[this.environment.name] ?? {}
       const records = await (buildRecords ??= readAllRecords())
-      const output = new MagicString(code)
-      for (const match of code.matchAll(catalogMarkerRe)) {
-        const entry = match[1]!
-        output.overwrite(match.index, match.index + match[0].length, JSON.stringify(compileMessages(records[entry] ?? {}, sources)))
-      }
-      return { code: output.toString(), map: output.generateMap({ hires: "boundary" }) }
+      return replaceChunk(code, catalogMarkerRe, match => JSON.stringify(compileMessages(records[match[1]!] ?? {}, sources)))
     },
     async writeBundle() {
       if (!projectRoot) return

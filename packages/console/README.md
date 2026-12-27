@@ -121,7 +121,7 @@ Do not remove the old key before step 3 is done: a value that only the old key o
 
 ## ViteHub MCP
 
-The Console serves the ViteHub MCP on two addresses. `/mcp` needs no sign-in and has the docs tools. `/mcp/account` needs OAuth with the Console account and has the docs tools and the account tools.
+The Console serves the ViteHub MCP on two addresses. `/mcp` needs no sign-in and has the docs tools. `/mcp/account` needs OAuth with the Console account, or a Console API key as the bearer token, and has the docs tools and the account tools.
 
 [The ViteHub MCP page](https://vitehub.dev/docs/console/mcp) lists every tool and the OAuth scopes that some tools need.
 
@@ -142,6 +142,8 @@ The account tools act on the team that the person opened last in the Console, el
 - `run_destructive_operation` runs changes that require confirmation, including writes such as `kv.set` and `blob.put`. Clients can use `destructiveHint: true` to decide when to prompt. Ask the user before passing `confirm: true`. The Console then signs `confirmed: true`. That input is a caller assertion, not proof of consent. The app refuses changes that require confirmation on the signed MCP surface without signed confirmation.
 
 ## MCP client
+
+Console tries `server/discover` first for MCP `2026-07-28`. It uses `initialize` for older servers.
 
 The **MCP client** page of the account area connects to MCP servers from the Console server, not from the app. The page sends each call to `POST /api/mcp-client/<operation>`, with the same `mcp-client.*` operation names as the app's own section. Each connection belongs to one person and works in every project. The Console seals it with `VITEHUB_CONSOLE_SECRET`, bound to that person and id, in `console_mcp_connections`. A person can keep 20 connections. The page suggests the MCP servers that the projects of the active team announce. OAuth client registrations are in `console_mcp_clients`, below a SHA-256 of the server and redirect URL. The OAuth callback is `<console origin>/mcp-client/callback`, so register that URL when a server needs a fixed callback. API keys cannot use the connections.
 
@@ -166,8 +168,7 @@ The contract with an app's page tools loader:
 | Variable | Use |
 | --- | --- |
 | `BETTER_AUTH_SECRET` | The key that signs sessions, at least 32 characters. |
-| `VITEHUB_PUBLIC_URL` | The public URL of this Console, such as `https://console.example.com`, read when the server starts. Sign-in uses this URL, and the Console accepts signed calls through a Console link only for it. Required on Node, including Docker. A change needs a restart, not a new build. |
-| `BETTER_AUTH_URL` | The URL Auth uses when it starts without a request, such as when Comments looks up people for `@` mentions. Compose defaults it to `VITEHUB_PUBLIC_URL`. Without Compose, set it to the same public URL. |
+| `VITEHUB_PUBLIC_URL` | The public URL of this Console, such as `https://console.example.com`, read when the server starts. Sign-in uses this URL, Auth also uses it when it starts without a request, and the Console accepts signed calls through a Console link only for it. Required on Node, including Docker. A change needs a restart, not a new build. |
 | `VITEHUB_CONSOLE_PUBLIC_URL` | Optional, build time. Writes the public URL into the build, where it wins over `VITEHUB_PUBLIC_URL`. The Docker image does not set it. |
 | `VITEHUB_TRUST_PROXY` | Optional. `1` trusts `X-Forwarded-Proto` and `X-Forwarded-Host` from the proxy in front of the Console. |
 | `VITEHUB_CONSOLE_SECRET` | The key that encrypts the private keys of the project links, at least 32 characters. Create it with `openssl rand -hex 32`. If it changes, the Console cannot open the keys, and teams must link their projects again. |
@@ -210,7 +211,7 @@ The `/api/projects` routes and the forward need a session or an API key. They ac
 | `PATCH /api/projects/<id>` | Owners and admins rename a project: `{ "label": "Docs" }`. `{ "label": null }` removes the label, so the Console shows the name that the app reports. The key of the link does not change. |
 | `DELETE /api/projects/<id>` | Owners and admins move a project to Trash. The answer is `200` with the project. The project keeps its key and its hosted comment threads and replies, and its URL stays taken in the team: linking it again returns `409` with `CONSOLE_PROJECT_IN_TRASH`. Restore it, or delete it forever, on the **Trash** page. |
 | `/p/<id>/_vitehub/**` | The forward to the project's data routes. |
-| `POST /mcp`, `POST /mcp/account` | The ViteHub MCP. `/mcp` needs no session; `/mcp/account` needs an OAuth access token instead of a session. |
+| `POST /mcp`, `POST /mcp/account` | The ViteHub MCP. `/mcp` needs no session; `/mcp/account` needs an OAuth access token or a Console API key instead of a session. |
 | `GET /oauth` | The sign-in and consent page of MCP clients. It needs no session. |
 | `POST /api/mcp-client/<operation>` | With a session: one `mcp-client.*` operation of the MCP client page, run by the Console server. |
 | `GET /mcp-client/callback` | The OAuth callback of the MCP client page. The page completes the sign-in. |
@@ -261,7 +262,6 @@ The image takes its public URL when it starts, so one image serves any URL. Crea
 docker run -d --name vitehub-console --restart unless-stopped \
   -p 127.0.0.1:3000:3000 -v vitehub-console:/data \
   -e VITEHUB_PUBLIC_URL=https://console.example.com \
-  -e BETTER_AUTH_URL=https://console.example.com \
   -e BETTER_AUTH_SECRET -e VITEHUB_CONSOLE_SECRET \
   ghcr.io/vite-hub/console:latest
 ```

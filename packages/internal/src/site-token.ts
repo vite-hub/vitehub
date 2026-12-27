@@ -1,5 +1,6 @@
 import { decodeConsoleBase64url, encodeConsoleBase64url, isConsoleKeyName, signConsoleBytes, verifyConsoleBytes } from "./console-signature.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
+import { isLoopbackHostname } from "./loopback.ts"
 import { isRecord } from "./object.ts"
 
 import type { ConsoleSigningKey } from "./console-signature.ts"
@@ -305,7 +306,7 @@ function siteHandoffBytes(app: string, issuer: string, project: string, path: st
 function isSiteIssuer(issuer: string): boolean {
   const url = URL.parse(issuer)
   return url !== null && url.origin === issuer && (url.protocol === "https:"
-    || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
+    || (url.protocol === "http:" && isLoopbackHostname(url.hostname)))
 }
 
 export async function signSiteHandoff(input: { app: string, issuer: string, project: string, path: string, key: ConsoleSigningKey }): Promise<string | undefined> {

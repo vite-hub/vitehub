@@ -40,7 +40,7 @@ icon: i-lucide-gauge
 
 - The memory driver holds at most 100,000 counters per process, resets on restart, and rejects `enforcement: 'strict'` in production builds.
 - Each `kv` driver storage call times out after 1 second.
-- Cloudflare `cloudflare-binding` supports only `10s` and `1m` windows as best-effort. Netlify and Deno are unsupported.
+- `cloudflare-binding` is best-effort on `10s` and `1m` windows. Netlify and Deno have no default driver. Set `driver: 'kv'` with shared KV.
 
 See [Limits and errors](/docs/rate-limit/limits-and-errors).
 

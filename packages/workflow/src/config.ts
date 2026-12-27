@@ -12,6 +12,7 @@ interface WorkflowResolutionInput {
 }
 
 const knownDrivers = new Set(["cloudflare", "openworkflow", "vercel"])
+const cloudflareNamePrefixPattern = /^(?:[a-z0-9][a-z0-9-]*)?$/i
 
 function readOptionalNonEmptyString(value: unknown, label: string): string | undefined {
   if (typeof value === "undefined") {
@@ -133,6 +134,9 @@ function isDefinedRuntimeConfigValue(value: unknown): boolean {
 
 function inferDriver(options: Record<string, unknown>, hosting: string, inline: boolean): "cloudflare" | "openworkflow" | "vercel" {
   const driver = options.driver
+  if (hosting === "aws-lambda" && !inline && (driver === undefined || driver === "openworkflow")) {
+    if (options.sqlite || (!driver && !hasOpenWorkflowStorageConfig(options))) throw workflowErrorDiagnostics.WORKFLOW_LAMBDA_REQUIRES_POSTGRES()
+  }
   if (driver === "cloudflare" || driver === "openworkflow" || driver === "vercel") {
     return driver
   }
@@ -164,7 +168,11 @@ function resolveDriver(options: Record<string, unknown>, hosting: string, inline
   const resolved = inferDriver(options, hosting, inline)
 
   if (resolved === "cloudflare") {
-    return defu(shared, { driver: "cloudflare" as const })
+    const namePrefix = options.namePrefix
+    if (namePrefix !== undefined && (typeof namePrefix !== "string" || !cloudflareNamePrefixPattern.test(namePrefix))) {
+      throw workflowErrorDiagnostics.WORKFLOW_NAME_PREFIX_INVALID({ namePrefix: JSON.stringify(namePrefix) })
+    }
+    return defu(namePrefix ? { namePrefix } : {}, shared, { driver: "cloudflare" as const })
   }
 
   if (resolved === "openworkflow") {

@@ -7,7 +7,7 @@ import { join } from "pathe"
 
 import { cliErrorDiagnostics } from "../../error-diagnostics.ts"
 import { setupExitCodes, setupFailure } from "../envelope.ts"
-import { createDeployRun, hostCli, hostCliFailed, hostListFailed, isoTime, isRecord, lastJsonObject, optionalString } from "./host.ts"
+import { createDeployRun, hostCli, hostCliFailed, hostListFailed, isoTime, isRecord, lastJsonObject, optionalString, runBoundedHostWork } from "./host.ts"
 
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { SetupLink } from "../link.ts"
@@ -121,7 +121,8 @@ export function vercelProject(context: HostEnvContext): { name: string, exists: 
     async exists() {
       const result = await run(["project", "inspect", project, ...scope])
       if (result.exitCode === 0) return true
-      const missingProject = stripVTControlCharacters(result.stderr).split("\n").some(line => line.trim() === `Error: There is no project for "${project}"`)
+      const jsonAnswerForAgents = lastJsonObject(result.stdout)?.reason === "project_not_found"
+      const missingProject = jsonAnswerForAgents || stripVTControlCharacters(result.stderr).split("\n").some(line => line.trim() === `Error: There is no project for "${project}"`)
       if (!missingProject) throw hostCliFailed(`vercel project inspect ${project}`, result, context.secrets)
       if (context.target === "preview") throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_VERCEL_PREVIEW_REQUIRES_PRODUCTION(), setupExitCodes.inputNeeded)
       return false
@@ -143,6 +144,11 @@ export function vercelEnv(context: HostEnvContext, overwrite = true): HostEnv {
   const { project: name, run, scope } = vercelProjectCli(context)
   const project = ["--project", name, ...scope]
 
+  async function setOne(name: string, value: string, { secret }: { secret: boolean }) {
+    const result = await run(["env", "add", name, "--environment", context.target, secret ? "--sensitive" : "--no-sensitive", ...(overwrite ? ["--force"] : []), "--yes", ...project], value)
+    if (result.exitCode !== 0) throw hostCliFailed(`vercel env add ${name}`, result, context.secrets)
+  }
+
   return {
     async listSecretNames() {
       const result = await run(["env", "ls", "--environment", context.target, "--json", ...project])
@@ -155,9 +161,9 @@ export function vercelEnv(context: HostEnvContext, overwrite = true): HostEnv {
         return !targets || targets.includes(context.target) ? [item.key] : []
       })
     },
-    async setSecret(name, value, { secret }) {
-      const result = await run(["env", "add", name, "--environment", context.target, secret ? "--sensitive" : "--no-sensitive", ...(overwrite ? ["--force"] : []), "--yes", ...project], value)
-      if (result.exitCode !== 0) throw hostCliFailed(`vercel env add ${name}`, result, context.secrets)
+    setSecret: setOne,
+    async setSecrets(items) {
+      await runBoundedHostWork(items, 4, item => setOne(item.name, item.value, { secret: item.secret }))
     },
   }
 }

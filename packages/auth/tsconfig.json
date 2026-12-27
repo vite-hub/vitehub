@@ -43,6 +43,9 @@
     "test/**/*.test-d.ts"
   ],
   "exclude": [
-    "dist"
+    "dist",
+    "src/react.ts",
+    "src/svelte.svelte.ts",
+    "src/AuthPermission.svelte.d.ts"
   ]
 }

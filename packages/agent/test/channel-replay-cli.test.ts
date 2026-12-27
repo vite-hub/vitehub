@@ -233,7 +233,7 @@ describe("vitehub channels replay", () => {
 
   it("reports a failed operation with its status and message", async () => {
     const stderr = output()
-    const fetcher = vi.fn(async () => Response.json({ failure: { code: "CONSOLE_REQUEST_NOT_FOUND", why: "Channel replay is not available. Enable Console invocation for this Agent.", status: 404 }, ok: false }, { status: 404 }))
+    const fetcher = vi.fn(async url => operationRpcResponse(url, { failure: { code: "CONSOLE_REQUEST_NOT_FOUND", why: "Channel replay is not available. Enable Console invocation for this Agent.", status: 404 }, ok: false }))
     await expect(runAgentChannelReplayCli(["--agent", "a", "--channel", "c", "--url", "https://example.com"], { env: devServer, rootDir, stderr, stdout: output() }, { fetch: fetcher as typeof fetch })).resolves.toBe(1)
     expect(stderr.chunks.join("")).toContain("Channel replay failed with HTTP 404: Channel replay is not available. Enable Console invocation for this Agent.")
   })

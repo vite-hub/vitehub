@@ -39,7 +39,7 @@ describe("docs product navigation", () => {
     }
     expect(rail.map(group => group[0]?.category)).toEqual(categories.filter(category => !railExclude.includes(category)));
     expect(rail.find(group => group[0]?.category === "Agents")?.map(candidate => candidate.id)).toEqual(["agents", "presets", "gateways", "choices", "mcp"]);
-    expect(rail.find(group => group[0]?.category === "App and UI")?.map(candidate => candidate.id)).toEqual(["ui", "docs-site", "comments", "forms", "i18n"]);
+    expect(rail.find(group => group[0]?.category === "App and UI")?.map(candidate => candidate.id)).toEqual(["ui", "docs-site", "comments", "forms", "flags", "payments", "i18n"]);
   });
 
   it("files every section under one catalog category", () => {
@@ -53,13 +53,13 @@ describe("docs product navigation", () => {
     expect(byCategory).toEqual({
       Start: ["getting-started"],
       Agents: ["agents", "presets", "gateways", "choices", "mcp"],
-      Data: ["kv", "database", "blob", "sync", "device"],
+      Data: ["kv", "database", "blob", "sync", "device", "search"],
       Compute: ["queue", "schedule", "workflow", "daemon", "sandbox", "shell", "browser"],
-      Access: ["auth", "env", "connections", "forge", "rate-limit"],
-      Messaging: ["email", "channels", "webhooks", "realtime"],
-      "App and UI": ["ui", "docs-site", "comments", "forms", "i18n"],
+      Access: ["auth", "env", "connections", "forge", "rate-limit", "quotas"],
+      Messaging: ["email", "web-push", "channels", "webhooks", "realtime"],
+      "App and UI": ["ui", "docs-site", "comments", "forms", "flags", "payments", "i18n"],
       "Content and files": ["workspace", "source", "content", "cms", "markdown-template"],
-      "Develop and deploy": ["frameworks", "hosts", "development", "cli", "console", "logs", "guides", "bundle", "compress", "codemods", "web-container"],
+      "Develop and deploy": ["frameworks", "hosts", "development", "cli", "console", "logs", "analytics", "guides", "bundle", "compress", "codemods", "web-container"],
       Reference: ["reference", "compare"],
     });
   });

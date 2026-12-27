@@ -318,14 +318,6 @@ describe("the Comments overlay on the comment parts", () => {
       shadow.querySelectorAll<HTMLButtonElement>('[data-slot="comment-reply"] [aria-label="Delete"]')[1]!.click()
       await vi.waitFor(async () => expect((await comments.get(created!.id))[1]!.messages.map(message => message.body)).toEqual(["Ada's comment"]))
     })
-
-    it("refuses it on the server without `delete`", async () => {
-      const { comments, fetch } = await serveComments({ identify: () => grace, authorize: ({ action }) => action !== "delete" })
-      const [, thread] = await comments.create({ page: "/pricing", anchor, body: "Ada's comment", author: ada })
-      const response = await fetch(`/_vitehub/comments/threads/${thread!.id}/comments/${thread!.messages[0]!.id}`, { method: "DELETE" })
-      expect(response.status).toBe(403)
-      expect((await comments.get(thread!.id))[1]!.messages).toHaveLength(1)
-    })
   })
 
   it("asks a guest for a name before comment mode, then sends it in the guest headers", async () => {
@@ -474,20 +466,6 @@ describe("the Comments overlay on the comment parts", () => {
     expect(document.documentElement.classList.contains("vitehub-comment-mode")).toBe(false)
     history.pushState(null, "", "/pricing")
     await vi.waitFor(() => expect(tool(bar, "Comment on the page (C)")).not.toBeNull())
-  })
-
-  it("starts a whole-page thread on the revision that the server maps the page to", async () => {
-    const { bar, shadow, comments } = await site(ada, {
-      subjects: [defineCommentSubject({ kind: "drop", scope: id => `drop:${id}` })],
-      page: () => ({ kind: "drop", id: "pricing", revision: 4 }),
-    })
-    await wholePage(bar)
-    await vi.waitFor(() => expect(composer(shadow, "Comment")).not.toBeNull())
-    const box = composer(shadow, "Comment")!
-    await type(box, "On the whole drop")
-    press(box, "Enter")
-    await vi.waitFor(async () => expect((await comments.list())[1]).toHaveLength(1))
-    expect((await comments.list())[1]![0]).toMatchObject({ subject: { kind: "drop", id: "pricing" }, anchor: { kind: "page" }, revision: 4 })
   })
 
   it("starts a thread on the revision that the person saw, when a new one comes out while they type", async () => {

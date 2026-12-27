@@ -158,17 +158,6 @@ interface FormsDatabaseContext {
   serverDirs?: readonly string[]
 }
 
-async function readDefaultDialect(context: FormsDatabaseContext, root: string, serverDirs: readonly string[] | undefined): Promise<"postgresql" | "sqlite"> {
-  const { discoverAppDatabases, resolveDefaultDatabase } = await import("@vite-hub/database/config")
-  const { collectDatabaseContributions } = await import("@vite-hub/database/vite")
-  const rootDir = context.rootDir ?? root
-  const contributions = await collectDatabaseContributions(context.plugins, { ...context, projectRoot: context.projectRoot ?? root, root: context.root ?? root, rootDir }, { skipTableFactories: true })
-  const dirs = (context.serverDirs ?? serverDirs)?.slice()
-  const databases = discoverAppDatabases(rootDir, { contributions, database: context.database, serverDirs: dirs })
-  const resolution = resolveDefaultDatabase([...databases.keys()])
-  return (resolution.status === "resolved" ? databases.get(resolution.name)?.dialect : undefined) ?? "sqlite"
-}
-
 /**
  * Forms in a ViteHub app: each `server/forms/<name>.ts` that default-exports `defineForm()` gets the route
  * `POST <base>_vitehub/forms/<name>`, and its submissions go to the `vitehub_form_submissions` table of the
@@ -189,7 +178,8 @@ export function hubForms(options: HubFormsOptions = {}): Plugin & { vitehub: { d
       async databases(context) {
         const root = projectRoot ?? context.projectRoot ?? context.rootDir ?? context.root ?? process.cwd()
         if (!options.database || !storingForms(discoverForms(root, serverDirs)).length) return []
-        const dialect = await readDefaultDialect(context, root, serverDirs)
+        const { resolveDefaultDialect } = await import("@vite-hub/database/vite")
+        const dialect = await resolveDefaultDialect(context, root, serverDirs)
         return [{
           definition: { export: dialect === "postgresql" ? "formsPostgresSchema" : "formsSchema", module: imports.database },
           dialect,

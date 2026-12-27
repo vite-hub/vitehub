@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, it, vi } from "vitest"
+import { afterAll, beforeEach, expect, it, onTestFinished, vi } from "vitest"
 
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 
@@ -156,16 +156,12 @@ it("reports a deferred validation failure through the host task and dispatch-err
   const pending: Promise<unknown>[] = []
   const onDispatchError = vi.fn()
   const log = vi.spyOn(console, "error").mockImplementation(() => {})
+  onTestFinished(() => log.mockRestore())
   setQueueRuntimeConfig({ driver: "cloudflare" })
   setQueueRuntimeRegistry({ welcome: async () => ({ run: handler, onDispatchError }) })
   setQueueRuntimeEventDefaults({ waitUntil: (promise: Promise<unknown>) => pending.push(promise) })
-  try {
-    namedQueueHandle("welcome").defer({}, { region: "iad1" })
-    await Promise.all(pending)
-    expect(onDispatchError).toHaveBeenCalledWith(expect.objectContaining({ code: "QUEUE_OPERATION_UNSUPPORTED" }), { name: "welcome" })
-    expect(mode.peek("queue")).toBeUndefined()
-  }
-  finally {
-    log.mockRestore()
-  }
+  namedQueueHandle("welcome").defer({}, { region: "iad1" })
+  await Promise.all(pending)
+  expect(onDispatchError).toHaveBeenCalledWith(expect.objectContaining({ code: "QUEUE_OPERATION_UNSUPPORTED" }), { name: "welcome" })
+  expect(mode.peek("queue")).toBeUndefined()
 })

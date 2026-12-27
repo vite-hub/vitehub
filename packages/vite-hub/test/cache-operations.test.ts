@@ -1,3 +1,5 @@
+import { setImmediate } from "node:timers/promises"
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { collectOperationContributions, operationCliPath, operationsOf } from "@vite-hub/internal/operations"
@@ -141,6 +143,25 @@ describe("cache operations", () => {
 
     expect((await call("cache.delete", {})).body).toMatchObject({ code: "CACHE_INVALID_INPUT", ok: false, status: 400 })
     expect((await call("cache.delete", { prefix: ":" })).body).toMatchObject({ code: "CACHE_INVALID_INPUT", ok: false })
+  })
+
+  it("removes the entries under a prefix 16 at a time", async () => {
+    const items = new Set(Array.from({ length: 100 }, (_, index) => `group:page:${index}.json`))
+    let running = 0
+    let peak = 0
+    mount.storage = {
+      ...cacheMount(),
+      getKeys: async () => [...items],
+      removeItem: async (key) => {
+        peak = Math.max(peak, ++running)
+        await setImmediate()
+        running--
+        items.delete(key)
+      },
+    }
+    expect((await call("cache.delete", { prefix: "group:page" })).body).toMatchObject({ ok: true, value: { deleted: 100 } })
+    expect(items.size).toBe(0)
+    expect(peak).toBe(16)
   })
 
   it("reports a driver that cannot list keys", async () => {

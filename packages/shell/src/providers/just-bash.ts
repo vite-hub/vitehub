@@ -4,6 +4,8 @@ import type { IFileSystem } from "just-bash"
 import { analyzeShellCommand } from "../command/analyze.ts"
 import { justBashCapabilitiesFor } from "../internal/capabilities.ts"
 import { normalizeLimit, raceTimeout, truncateText } from "../runtime/session.ts"
+import { loadJustBashBrowser } from "../internal/just-bash.ts"
+import type { JustBashBrowserModule, JustBashInstance } from "../internal/just-bash.ts"
 
 import type {
   ShellBoundary,
@@ -49,11 +51,52 @@ export interface ShellNetworkRequestResult {
   content: string | Uint8Array
 }
 
+interface BashExecState {
+  policyDenied: boolean
+  signal: AbortSignal | undefined
+}
+
+interface ReusableBashSlot {
+  bash: JustBashInstance
+  state: BashExecState
+}
+
+const maxIdleBashSlots = 4
+
 export function createJustBashDriver(options: JustBashDriverOptions): ShellDriver {
   const commands = options.commands?.slice()
+  const defaultCwd = options.cwd ?? "/workspace"
   const networkGrants = options.networkGrants
   const executionLimits = options.executionLimits && { ...options.executionLimits }
   const executionLimitProfile = options.executionLimitProfile
+  const idleSlots: ReusableBashSlot[] = []
+
+  function createBashSlot(justBash: JustBashBrowserModule): ReusableBashSlot {
+    const state: BashExecState = {
+      policyDenied: false,
+      signal: undefined,
+    }
+    const curl = justBash.defineCommand("curl", async (args, ctx) => {
+      const curlResult = await runControlledCurl(args, {
+        commands,
+        networkGrants,
+        signal: ctx.signal ?? state.signal,
+      })
+      state.policyDenied ||= curlResult.policyDenied
+      return curlResult
+    })
+    const bash = new justBash.Bash({
+      // SAFETY: Just Bash filters its built-in registry by these names; unknown names do not register commands.
+      commands: commands as CommandName[] | undefined,
+      customCommands: [curl],
+      cwd: defaultCwd,
+      executionLimitProfile,
+      executionLimits,
+      fs: options.fs,
+    })
+    return { bash, state }
+  }
+
   const boundary: ShellBoundary = {
     cwd: true,
     env: true,
@@ -88,44 +131,40 @@ export function createJustBashDriver(options: JustBashDriverOptions): ShellDrive
     boundary,
     capabilities: justBashCapabilitiesFor(options.fs.writeFs),
     async exec(command: string, execOptions: ShellDriverExecOptions = {}) {
-      const cwd = execOptions.cwd ?? options.cwd ?? "/workspace"
+      const cwd = execOptions.cwd ?? defaultCwd
       const result = await withDriverTimeout(command, { ...execOptions, cwd }, async (runOptions) => {
-        const { Bash, defineCommand } = await import("just-bash/browser")
-        let policyDenied = false
-        const curl = defineCommand("curl", async (args, ctx) => {
-          const curlResult = await runControlledCurl(args, { commands, networkGrants, signal: ctx.signal ?? runOptions.signal })
-          policyDenied ||= curlResult.policyDenied
-          return curlResult
-        })
-        const bash = new Bash({
-          // SAFETY: Just Bash filters its built-in registry by these names; unknown names do not register commands.
-          commands: commands as CommandName[] | undefined,
-          customCommands: [curl],
-          cwd,
-          executionLimitProfile,
-          executionLimits,
-          fs: options.fs,
-        })
-        return await bash.exec(command, {
-          cwd,
-          env: execOptions.env,
-          signal: runOptions.signal,
-          stdin: execOptions.stdin,
-        })
-          .then(result => {
-            const stdout = truncateText(result.stdout, runOptions.maxOutputLength)
-            const stderr = truncateText(result.stderr, runOptions.maxOutputLength)
-            return {
-              command,
-              cwd,
-              event: policyDenied ? "policy_denied" : "command_finished",
-              exitCode: result.exitCode,
-              maxOutputLength: runOptions.maxOutputLength,
-              outputTruncated: stdout.truncated || stderr.truncated,
-              stderr: stderr.content,
-              stdout: stdout.content,
-            } satisfies ShellObservation
+        const justBash = await loadJustBashBrowser()
+        const slot = idleSlots.pop() ?? createBashSlot(justBash)
+        slot.state.policyDenied = false
+        slot.state.signal = runOptions.signal
+        const env = cwd !== defaultCwd && !(execOptions.env && "OLDPWD" in execOptions.env)
+          ? { OLDPWD: cwd, ...execOptions.env }
+          : execOptions.env
+        try {
+          const execResult = await slot.bash.exec(command, {
+            cwd,
+            env,
+            signal: runOptions.signal,
+            stdin: execOptions.stdin,
           })
+          const stdout = truncateText(execResult.stdout, runOptions.maxOutputLength)
+          const stderr = truncateText(execResult.stderr, runOptions.maxOutputLength)
+          return {
+            command,
+            cwd,
+            event: slot.state.policyDenied ? "policy_denied" : "command_finished",
+            exitCode: execResult.exitCode,
+            maxOutputLength: runOptions.maxOutputLength,
+            outputTruncated: stdout.truncated || stderr.truncated,
+            stderr: stderr.content,
+            stdout: stdout.content,
+          } satisfies ShellObservation
+        }
+        finally {
+          slot.state.policyDenied = false
+          slot.state.signal = undefined
+          if (idleSlots.length < maxIdleBashSlots) idleSlots.push(slot)
+        }
       })
       execOptions.onStdout?.(result.stdout)
       execOptions.onStderr?.(result.stderr)

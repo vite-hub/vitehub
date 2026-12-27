@@ -90,6 +90,56 @@ describe("native Node security", () => {
     })
   })
 
+  it("rejects a GET request whose Content-Length exceeds maxBodySize", async () => {
+    await withServer(readSize, { headers: defaults, maxBodySize: 16 }, async (send) => {
+      const answer = await send("/", { body: "x".repeat(64), length: true })
+      expect(answer.status).toBe(413)
+      expect(answer.headers["x-frame-options"]).toBe("SAMEORIGIN")
+      expect(JSON.parse(answer.body)).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
+    })
+  })
+
+  it("passes the original Node request through untouched for bodyless GET and HEAD requests", async () => {
+    let seenRequest: ServerRequest | undefined
+    let finishBefore = 0
+    const inspect = (request: ServerRequest) => {
+      seenRequest = request
+      const node = request.runtime?.node
+      return Response.json({
+        sameReq: node?.res?.req === node?.req,
+        addedFinishListeners: (node?.res?.listenerCount("finish") ?? 0) - finishBefore,
+      })
+    }
+    const app = { fetch: inspect }
+    installSecurity(app, { headers: defaults, maxBodySize: 16 })
+    const server = serve({
+      fetch: async (request) => {
+        const original = request
+        finishBefore = request.runtime?.node?.res?.listenerCount("finish") ?? 0
+        const response = await app.fetch(request)
+        expect(seenRequest).toBe(original)
+        return response
+      },
+      port: 0,
+      hostname: "127.0.0.1",
+      silent: true,
+    })
+    await server.ready()
+    try {
+      for (const method of ["GET", "HEAD"]) {
+        const res = await fetch(server.url!, { method })
+        expect(res.status).toBe(200)
+        expect(res.headers.get("x-frame-options")).toBe("SAMEORIGIN")
+        if (method === "GET") {
+          expect(await res.json()).toEqual({ sameReq: true, addedFinishListeners: 0 })
+        }
+      }
+    }
+    finally {
+      await server.close(true)
+    }
+  })
+
   it("adds defaults to native responses when only headers are configured", async () => {
     const stream = toFetchHandler((_req: IncomingMessage, res: ServerResponse) => { Readable.from(["o", "k"]).pipe(res) })
     await withServer(stream, { headers: defaults }, async (send) => {

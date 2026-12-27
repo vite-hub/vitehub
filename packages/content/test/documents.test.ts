@@ -1,9 +1,3 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { createClient } from "@libsql/client"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import { H3 } from "h3"
 import * as v from "valibot"
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
@@ -11,41 +5,28 @@ import { z } from "zod"
 
 import { isWorkspaceConflict, registerWorkspacePlugin } from "@vite-hub/workspace"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { defineCollectionHandler } from "@vite-hub/source/server"
 
-import { createBlobStorage } from "../../blob/src/storage.ts"
-import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { file as blobFile, image as blobImage } from "@vite-hub/blob"
 import { documents, optional, singleton } from "../src/collections.ts"
 import { editMarkdownFile } from "../src/frontmatter.ts"
 import { defineContent, file, image, renderContentHtml, seo } from "../src/index.ts"
+import { historyWorkspace as createHistoryWorkspace } from "./history-workspace.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { ContentAuthorize, ContentDocument } from "../src/index.ts"
+import type { HistoryWorkspaceContext } from "./history-workspace.ts"
 
-const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
-let workspaces = 0
 
 afterEach(async () => {
   vi.restoreAllMocks()
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function historyWorkspace(beforeBatch?: (database: ReturnType<typeof drizzle>, fresh: () => ReturnType<typeof createBlobDatabaseWorkspaceStore>) => void) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client: client })
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  const name = `site-${++workspaces}`
-  beforeBatch?.(database, () => createBlobDatabaseWorkspaceStore({ blob, database, workspace: name }))
-  registerWorkspace(name, { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: name }) })
-  return name
+function historyWorkspace(beforeBatch?: (database: HistoryWorkspaceContext["database"], fresh: HistoryWorkspaceContext["fresh"]) => void) {
+  return createHistoryWorkspace(cleanup, beforeBatch ? { wrap: (_store, { database, fresh }) => beforeBatch(database, fresh) } : undefined)
 }
 
 const fields = {

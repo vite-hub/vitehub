@@ -172,6 +172,30 @@ export interface ConsoleUsageModelTotals extends ConsoleUsageEvidence {
   reasoningTokensAvailable: boolean;
 }
 
+/** One Agent of the overview: its totals, the models its sessions used, and how many of them failed. */
+export interface ConsoleUsageAgentRow extends ConsoleUsageEvidence {
+  agent: string;
+  errors: number;
+  models: string[];
+}
+
+/** Uses loaded sessions only for servers without per-Agent model and failure totals. Busiest Agent first. */
+export function consoleUsageAgentOverview(
+  agents: readonly (ConsoleUsageEvidence & { agent: string; errors?: number; models?: string[] })[],
+  sessions: readonly { agent: string; models: readonly string[]; status: string }[],
+): ConsoleUsageAgentRow[] {
+  return agents
+    .map((row) => {
+      const own = sessions.filter((session) => session.agent === row.agent);
+      return {
+        ...row,
+        errors: row.errors ?? own.filter((session) => session.status === "failed").length,
+        models: row.models ?? [...new Set(own.flatMap((session) => session.models))].sort(),
+      };
+    })
+    .sort((left, right) => right.invocations - left.invocations || left.agent.localeCompare(right.agent));
+}
+
 export function formatConsoleUsageTokens(value: number): string {
   return new Intl.NumberFormat("en", {
     maximumFractionDigits: 1,
@@ -292,20 +316,6 @@ export function consoleUsageModelChartPoints(
     metric,
     resolution,
   ));
-}
-
-/**
- * Axis ticks from zero with a 1, 2, or 5 step, so labels read as round values.
- * Uses at most `count` steps. The last tick is the axis maximum.
- */
-export function consoleUsageChartTicks(peak: number, count = 4): number[] {
-  if (!(peak > 0) || !Number.isFinite(peak)) return [0];
-  const rough = peak / count;
-  const magnitude = 10 ** Math.floor(Math.log10(rough));
-  const normalized = rough / magnitude;
-  const step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10) * magnitude;
-  const digits = Math.max(0, -Math.floor(Math.log10(step)));
-  return Array.from({ length: Math.ceil(peak / step - 1e-9) + 1 }, (_, index) => Number((index * step).toFixed(digits)));
 }
 
 /** A period without evidence is unknown, not zero. A period with some evidence is partial. */

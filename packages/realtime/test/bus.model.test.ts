@@ -1,6 +1,7 @@
 import fc from "fast-check"
 import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
+import postgres from "postgres"
 import { describe, expect, it, vi } from "vitest"
 import * as awarenessProtocol from "y-protocols/awareness"
 import * as syncProtocol from "y-protocols/sync"
@@ -112,10 +113,14 @@ function createFakePostgres(scheduler: Pick<fc.Scheduler, "schedule">) {
     if (text.startsWith("select payload from vitehub_realtime_messages")) return result([{ payload: rows.get(String(values[0])) }])
     return result([])
   }
+  const query = (strings: TemplateStringsArray, ...values: unknown[]) => scheduler.schedule(Promise.resolve(), strings[0]!.slice(0, 32)).then(() => run(strings.join("?"), values))
+  const transaction = Object.assign(query, {
+    savepoint: (task: (inner: typeof query) => Promise<void>) => task(query),
+  })
   const sql = Object.assign(
-    (strings: TemplateStringsArray, ...values: unknown[]) => scheduler.schedule(Promise.resolve(), strings[0]!.slice(0, 32)).then(() => run(strings.join("?"), values)),
+    transaction,
     {
-      begin: async <T>(task: (transaction: typeof sql) => Promise<T>) => await task(sql),
+      begin: async <T>(task: (tx: typeof transaction) => Promise<T>) => await task(transaction),
       end: async () => {},
       async listen(channel: string, onnotify: (payload: string) => void, onlisten?: () => void) {
         const listener: FakeListener = { active: true, channel, onnotify, pending: [] }
@@ -128,7 +133,7 @@ function createFakePostgres(scheduler: Pick<fc.Scheduler, "schedule">) {
           },
         }
       },
-      options: {},
+      options: postgres().options,
     },
   )
   return sql
@@ -891,5 +896,83 @@ describe("Realtime rooms that close while a browser connects", () => {
     }
     expect(closed.length).toBeGreaterThan(0)
     expect(new Set(closed)).toEqual(new Set([1013]))
+  })
+})
+
+describe("Postgres bus message index and bounded retention delete", () => {
+  function createRecordingPostgres(options: { indexError?: unknown } = {}) {
+    const queries: Array<{ text: string, values: unknown[] }> = []
+    let nextId = 0
+    const run = async (text: string, values: unknown[]) => {
+      queries.push({ text, values })
+      if (options.indexError && text.startsWith("select to_regclass")) {
+        return Object.assign([{ rooms: true, messages: true }], { count: 1 })
+      }
+      if (text.startsWith("create index if not exists vitehub_realtime_messages_created_at") && options.indexError) {
+        throw options.indexError
+      }
+      if (text.startsWith("insert into vitehub_realtime_messages")) {
+        return Object.assign([{ id: String(++nextId) }], { count: 1 })
+      }
+      return Object.assign([], { count: 0 })
+    }
+    const query = (strings: TemplateStringsArray, ...values: unknown[]) => run(strings.join("?"), values)
+    const sql = Object.assign(
+      query,
+      {
+        begin: async (task: (transaction: typeof query) => Promise<void>) => {
+          let failed: unknown
+          const transactionQuery = Object.assign(
+            (strings: TemplateStringsArray, ...values: unknown[]) => query(strings, ...values).catch((error: unknown) => {
+              failed = error
+              throw error
+            }),
+            { savepoint: (inner: (sql: typeof query) => Promise<void>) => inner(query) },
+          )
+          await task(transactionQuery)
+          if (failed) throw failed
+        },
+        end: async () => {},
+        listen: async () => ({ unlisten: async () => {} }),
+        options: postgres().options,
+      },
+    )
+    return { queries, sql }
+  }
+
+  it("creates vitehub_realtime_messages_created_at inside a savepoint and bounds retention deletes to 500 rows", async () => {
+    const { queries, sql } = createRecordingPostgres()
+    const bus = await createPostgresRealtimeBus({ client: sql, namespace: "retention-test" })
+    try {
+      expect(queries.map(entry => entry.text)).toContain("create index if not exists vitehub_realtime_messages_created_at on vitehub_realtime_messages (created_at)")
+
+      const large = new Uint8Array(9_000).fill(7)
+      await bus.publish({ type: "update", room: "docs:a", epoch: "e1", data: large })
+      await bus.publish({ type: "update", room: "docs:a", epoch: "e1", data: large })
+
+      const deletes = queries.filter(entry => entry.text.startsWith("delete from vitehub_realtime_messages"))
+      expect(deletes).toHaveLength(1)
+      expect(deletes[0]!.text).toContain("where id = any(array(select id from vitehub_realtime_messages where created_at < now() - make_interval(secs => ?) limit ?))")
+      expect(deletes[0]!.values).toEqual([300, 500])
+    }
+    finally {
+      await bus.close()
+    }
+  })
+
+  it.each([
+    { label: "direct 42501", error: Object.assign(new Error("must be owner of table"), { code: "42501" }) },
+    { label: "nested cause 42501", error: new Error("query failed", { cause: Object.assign(new Error("permission denied"), { code: "42501" }) }) },
+  ])("tolerates DML-only roles when creating the message index ($label)", async ({ error }) => {
+    const { queries, sql } = createRecordingPostgres({ indexError: error })
+    const bus = await createPostgresRealtimeBus({ client: sql, namespace: "dml-only" })
+    await bus.close()
+    expect(queries.some(entry => entry.text.startsWith("create table"))).toBe(false)
+    expect(queries.some(entry => entry.text.startsWith("create index"))).toBe(true)
+  })
+
+  it("rethrows non-permission errors when creating the message index", async () => {
+    const { sql } = createRecordingPostgres({ indexError: Object.assign(new Error("disk full"), { code: "53100" }) })
+    await expect(createPostgresRealtimeBus({ client: sql, namespace: "index-error" })).rejects.toThrow("disk full")
   })
 })

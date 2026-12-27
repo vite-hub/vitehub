@@ -1,15 +1,16 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildRegistry } from "./registry.ts";
+import { buildRegistry, ports } from "./registry.ts";
+import { registrySource } from "./source.ts";
 
-const ui = fileURLToPath(new URL("../", import.meta.url));
 const out = fileURLToPath(new URL("../../../docs/public/r/", import.meta.url));
 
-const files = buildRegistry({
-  list: (directory) => existsSync(`${ui}${directory}`) ? readdirSync(`${ui}${directory}`, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name) : [],
-  read: (path) => readFileSync(`${ui}${path}`, "utf8"),
-});
 rmSync(out, { force: true, recursive: true });
-mkdirSync(out, { recursive: true });
-for (const [name, content] of Object.entries(files)) writeFileSync(`${out}${name}`, content);
+for (const framework of ["vue", ...ports] as const) {
+  for (const [name, content] of Object.entries(buildRegistry(registrySource, framework))) {
+    mkdirSync(dirname(`${out}${name}`), { recursive: true });
+    writeFileSync(`${out}${name}`, content);
+  }
+}

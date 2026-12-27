@@ -10,10 +10,13 @@ export function createProviderHeadReader(
 ): () => Promise<string | undefined> {
   return async () => {
     const cwd = providerDirectory();
-    if (!cwd) return pushedHead();
-    const result = await exec("git", ["rev-parse", "--verify", "HEAD"], {
-      cwd, encoding: "utf8", timeout: 3000, maxBuffer: 1024,
-    });
-    return result.stdout.trim();
+    return cwd ? readProviderHead(cwd) : pushedHead();
   };
+}
+
+export async function readProviderHead(cwd: string) {
+  const result = await exec("git", ["rev-parse", "--verify", "HEAD"], {
+    cwd, encoding: "utf8", timeout: 3000, maxBuffer: 1024,
+  });
+  return result.stdout.trim();
 }

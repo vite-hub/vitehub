@@ -1,20 +1,13 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { loadChannelTargets } from "../src/internal/channel-sync-cli.ts"
-
-const roots: string[] = []
-
-afterEach(async () => {
-  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
-})
+import { tempDir } from "./support/temp.ts"
 
 async function fixture(failImport: boolean) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-channel-stage-loader-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-channel-stage-loader-")
   const events = join(root, "events.jsonl")
   await mkdir(join(root, "server/agents/support"), { recursive: true })
   await writeFile(join(root, "server/agents/support/agent.ts"), `

@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { Buffer } from "node:buffer"
 import { posix } from "node:path"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 
 import { resolveWorkspaceStoreTarget } from "./storage/target.ts"
 import { getWorkspaceReplacement, requireWorkspaceReplacement } from "./storage/replacement.ts"
@@ -14,6 +15,8 @@ interface CopiedTree {
   files: { content: WorkspaceContent, mediaType?: string, path: string }[]
 }
 
+const treeOpConcurrency = 16
+
 async function readTree(workspace: Workspace, from: string, to: string, type: "file" | "directory", mediaType?: string): Promise<CopiedTree> {
   if (type === "file") {
     return { directories: [], files: [{ content: await readStoredFile(workspace, from), mediaType, path: to }] }
@@ -22,17 +25,20 @@ async function readTree(workspace: Workspace, from: string, to: string, type: "f
   const target = (path: string) => posix.join(to, posix.relative(from, path))
   return {
     directories: [to, ...entries.filter(entry => entry.type === "directory").map(entry => target(entry.path))].sort((left, right) => left.length - right.length),
-    files: await Promise.all(entries.filter(entry => entry.type === "file").map(async entry => ({
+    files: await mapWithLimit(entries.filter(entry => entry.type === "file"), treeOpConcurrency, async entry => ({
       content: await readStoredFile(workspace, entry.path),
       mediaType: entry.mediaType,
       path: target(entry.path),
-    }))),
+    })),
   }
 }
 
 async function writeTree(workspace: Workspace, tree: CopiedTree): Promise<void> {
-  for (const directory of tree.directories) await workspace.mkdir(directory, { recursive: true })
-  for (const file of tree.files) await workspace.writeFile(file.path, file.content, { mediaType: file.mediaType })
+  if (tree.directories.length) {
+    await workspace.mkdir(tree.directories[0]!, { recursive: true })
+    await mapWithLimit(tree.directories.slice(1), treeOpConcurrency, async directory => await workspace.mkdir(directory, { recursive: true }))
+  }
+  await mapWithLimit(tree.files, treeOpConcurrency, async file => await workspace.writeFile(file.path, file.content, { mediaType: file.mediaType }))
 }
 
 export async function copyWorkspacePath(workspace: Workspace, from: string, to: string, overwrite = false): Promise<void> {

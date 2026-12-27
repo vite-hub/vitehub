@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process"
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
@@ -21,6 +20,7 @@ import { pushedBranches, workspaceHooksNamespace } from "../src/hooks-cli.ts"
 import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { workspaceOperations } from "../src/operations.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { tempDir } from "./support/temp.ts"
 
 const opened = vi.hoisted((): string[] => [])
 
@@ -47,8 +47,7 @@ afterEach(async () => {
 })
 
 async function repository(project = "docs") {
-  const top = await mkdtemp(join(tmpdir(), "vitehub-hooks-"))
-  cleanup.push(() => rm(top, { force: true, recursive: true }))
+  const top = await tempDir("vitehub-hooks-")
   await exec("git", ["init", "-q", "-b", "main", top], { env: { ...process.env, LC_ALL: "C" } })
   const rootDir = join(top, project)
   await mkdir(rootDir, { recursive: true })
@@ -56,8 +55,7 @@ async function repository(project = "docs") {
 }
 
 async function app() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-hooks-app-"))
-  cleanup.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-hooks-app-")
   const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
   cleanup.push(async () => client.close())
   const database = drizzle({ client: client })

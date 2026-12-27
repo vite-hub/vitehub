@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./chat-session.css";
+import { h } from "vue";
 import { Chat } from "../chat/index.ts";
 import type { ChatSessionProps, ChatSessionSlots } from "./types.ts";
 
 defineOptions({ name: "ChatSession", inheritAttrs: false });
 const { session, status = "ready" } = defineProps<ChatSessionProps>();
 const slots = defineSlots<ChatSessionSlots>();
-const chatSlots = () => (Object.keys(slots) as (keyof ChatSessionSlots)[])
-  .filter((name) => name !== "header" && name !== "footer");
+const chat = () => {
+  const { header: _header, footer: _footer, ...chatSlots } = slots;
+  return h(Chat, { messages: session.messages, status }, chatSlots);
+};
 </script>
 
 <template>
@@ -18,9 +21,7 @@ const chatSlots = () => (Object.keys(slots) as (keyof ChatSessionSlots)[])
         <h2 data-slot="chat-session-title">{{ session.title }}</h2>
       </header>
     </slot>
-    <Chat :messages="session.messages" :status="status">
-      <template v-for="name in chatSlots()" #[name]="scope"><slot :name="name as never" v-bind="scope ?? {}" /></template>
-    </Chat>
+    <component :is="chat()" />
     <slot name="footer" :session="session" />
   </section>
 </template>

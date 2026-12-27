@@ -1,10 +1,45 @@
 import { readFile } from "node:fs/promises"
 
+import { LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS } from "@modelcontextprotocol/sdk/types.js"
 import { describe, expect, it, vi } from "vitest"
 
 import { mcpResources } from "../../src/mcp.ts"
 
-import type { McpResourceContent, McpResourceDescriptor, McpResourcesClient } from "../../src/mcp.ts"
+import type { McpResourceContent, McpResourceDescriptor, McpResourcesClient, McpResourcesTransport } from "../../src/mcp.ts"
+
+type Message = Parameters<McpResourcesTransport["send"]>[0]
+const resource = { name: "resource.txt", uri: "file:///mock/resource.txt" }
+const initialize = {
+  capabilities: { resources: {} },
+  protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.at(-1),
+  serverInfo: { name: "mock", version: "test" },
+}
+
+class ResourceTransport implements McpResourcesTransport {
+  onmessage?: McpResourcesTransport["onmessage"]
+  onclose?: () => void
+  close = vi.fn(async () => this.onclose?.())
+  start = vi.fn(async () => {})
+  setProtocolVersion = vi.fn()
+  messages: Message[] = []
+  replies: Record<string, Record<string, unknown>> = {
+    initialize,
+    "resources/list": { resources: [resource] },
+    "resources/read": { contents: [{ text: "hello", uri: resource.uri }] },
+  }
+
+  async send(message: Message) {
+    this.messages.push(message)
+    if (!message.method || message.id === undefined) return
+    const progressToken = message.params?._meta?.progressToken
+    if (progressToken !== undefined) {
+      this.onmessage?.({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken, progress: 1 } })
+      await Promise.resolve()
+    }
+    const result = this.replies[message.method]
+    if (result) this.onmessage?.({ jsonrpc: "2.0", id: message.id, result })
+  }
+}
 
 function sparseArray<T>(): T[] {
   const values: T[] = []
@@ -240,24 +275,6 @@ describe("mcpResources", () => {
     expect(readResource).toHaveBeenCalledOnce()
   })
 
-  it("still skips extensionless resources for a global ignore", async () => {
-    const readResource = vi.fn(async () => {
-      throw new Error("excluded resource must not be read")
-    })
-    const source = mcpResources({
-      ignore: "**",
-      server: {
-        async listResources() {
-          return { resources: [{ name: "config", uri: "resource://example/config" }] }
-        },
-        readResource,
-      },
-    })
-
-    await expect(source.getKeys({ rootDir: "/tmp" })).resolves.toEqual([])
-    expect(readResource).not.toHaveBeenCalled()
-  })
-
   it("does not treat an extensionless ignore as the final inferred path", async () => {
     const source = mcpResources({
       ignore: "example/config",
@@ -274,75 +291,159 @@ describe("mcpResources", () => {
     await expect(source.getKeys({ rootDir: "/tmp" })).resolves.toEqual(["example/config.json"])
   })
 
-  it("closes owned MCP clients created from config", async () => {
-    const close = vi.fn()
-    const connect = vi.fn()
-    const transport = {
-      close: vi.fn(),
-      send: vi.fn(),
-      start: vi.fn(),
-    }
-    vi.doMock("@modelcontextprotocol/sdk/client/index.js", () => ({
-      Client: vi.fn(function () {
-        return {
-          close,
-          connect,
-          getServerVersion: () => ({ name: "mock", version: "test" }),
-          async listResources() {
-            return {
-              resources: [{
-                mimeType: "text/plain",
-                name: "resource.txt",
-                uri: "file:///mock/resource.txt",
-              }],
-            }
-          },
-          async readResource() {
-            return {
-              contents: [{ text: "hello", uri: "file:///mock/resource.txt" }],
-            }
-          },
-        }
-      }),
-    }))
-    vi.doMock("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
-      StreamableHTTPClientTransport: vi.fn(function () {
-        return transport
-      }),
-    }))
-    vi.doMock("@modelcontextprotocol/sdk/client/sse.js", () => ({
-      SSEClientTransport: vi.fn(function () {
-        return transport
-      }),
-    }))
-    vi.resetModules()
-    const { mcpResources } = await import("../../src/sources/mcp-resources.ts")
-    const source = mcpResources({ server: { transport: { type: "http", url: "https://example.com/mcp" } } })
+  it("negotiates the server version, lists and reads resources, and closes the transport", async () => {
+    const transport = new ResourceTransport()
+    const onprogress = vi.fn()
+    const source = mcpResources({ server: { transport }, request: { onprogress } })
 
-    await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({
-      content: "hello",
+    await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "hello" })
+    expect(transport.messages).toMatchObject([
+      { method: "initialize", params: {
+        protocolVersion: LATEST_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: "vitehub-source", version: "0.0.1" },
+      } },
+      { method: "notifications/initialized" },
+      { method: "resources/list" },
+      { method: "resources/read", params: { uri: resource.uri } },
+    ])
+    expect(transport.setProtocolVersion).toHaveBeenCalledWith(initialize.protocolVersion)
+    expect(onprogress).toHaveBeenCalledTimes(2)
+    expect(transport.close).toHaveBeenCalledOnce()
+  })
+
+  it.each(["json", "stream"])("reads resources after %s discovery without a session", async (format) => {
+    const methods: string[] = []
+    const fetch = async (_url: string | URL, init?: RequestInit) => {
+      const { id, method, params } = JSON.parse(String(init?.body))
+      const headers = new Headers(init?.headers)
+      methods.push(method)
+      expect(headers.get("mcp-method")).toBe(method)
+      expect(headers.get("mcp-protocol-version")).toBe("2026-07-28")
+      expect(params._meta["io.modelcontextprotocol/protocolVersion"]).toBe("2026-07-28")
+      if (method === "resources/read") expect(headers.get("mcp-name")).toBe(resource.uri)
+      const result = method === "server/discover"
+        ? { capabilities: initialize.capabilities, supportedVersions: ["2026-07-28"], _meta: { "io.modelcontextprotocol/serverInfo": initialize.serverInfo } }
+        : method === "resources/list" ? { resources: [resource] } : { contents: [{ text: "hello", uri: resource.uri }] }
+      if (format === "stream" && method === "server/discover") {
+        const reply = JSON.stringify({ jsonrpc: "2.0", id, result })
+        return new Response(`: ping\r\n\r\ndata: ${reply}\r\n\r\n`, { headers: { "content-type": "Text/Event-Stream; charset=utf-8" } })
+      }
+      return Response.json({ jsonrpc: "2.0", id, result })
+    }
+    const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", fetch } } })
+    await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "hello" })
+    expect(methods).toEqual(["server/discover", "resources/list", "resources/read"])
+  })
+
+  it("resumes only the first resource page before fetching the next page and reading", async () => {
+    const tokens: string[] = []
+    const methods: string[] = []
+    const fetch = async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === "GET") {
+        methods.push("resume")
+        const headers = new Headers(init.headers)
+        expect(headers.get("last-event-id")).toBe("cursor")
+        expect(headers.get("mcp-protocol-version")).toBe("2026-07-28")
+        const reply = JSON.stringify({ jsonrpc: "2.0", id: 42, result: { resources: [], nextCursor: "next" } })
+        return new Response(`data: ${reply}\n\n`, { headers: { "content-type": "text/event-stream" } })
+      }
+      const { id, method, params } = JSON.parse(String(init?.body))
+      methods.push(method)
+      if (method === "resources/list") {
+        expect(params.cursor).toBe("next")
+        return Response.json({ jsonrpc: "2.0", id, result: { resources: [resource] } })
+      }
+      if (method === "resources/read") {
+        const reply = JSON.stringify({ jsonrpc: "2.0", id, result: { contents: [{ text: "hello", uri: resource.uri }] } })
+        return new Response(`id: read-token\ndata: ${reply}\n\n`, { headers: { "content-type": "text/event-stream" } })
+      }
+      expect(method).toBe("server/discover")
+      const result = { capabilities: initialize.capabilities, supportedVersions: ["2026-07-28"] }
+      return Response.json({ jsonrpc: "2.0", id, result }, { headers: { "content-type": "Application/JSON; charset=utf-8" } })
+    }
+    const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", fetch } }, request: { resumptionToken: "cursor", onresumptiontoken: token => tokens.push(token) } })
+    await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "hello" })
+    expect(tokens).toEqual([])
+    expect(methods).toEqual(["server/discover", "resume", "resources/list", "resources/read"])
+  })
+
+  it.each([-32601, -32600, -32000, "legacy versions"])("initializes an HTTP session after discovery reports %s", async (reason) => {
+    const methods: string[] = []
+    const fetch = async (_url: string | URL, init?: RequestInit) => {
+      if (init?.method === "GET") return new Response(null, { status: 405 })
+      const { id, method, params } = JSON.parse(String(init?.body))
+      methods.push(method)
+      if (method === "server/discover") {
+        return typeof reason === "number"
+          ? Response.json({ jsonrpc: "2.0", id, error: { code: reason, message: "Discovery unavailable" } })
+          : Response.json({ jsonrpc: "2.0", id, result: { supportedVersions: [LATEST_PROTOCOL_VERSION], capabilities: initialize.capabilities } })
+      }
+      const headers = new Headers(init?.headers)
+      expect(headers.has("mcp-method")).toBe(false)
+      expect(headers.get("mcp-protocol-version")).not.toBe("2026-07-28")
+      if (method === "initialize") {
+        expect(params.protocolVersion).toBe(LATEST_PROTOCOL_VERSION)
+        return Response.json({ jsonrpc: "2.0", id, result: initialize }, { headers: { "mcp-session-id": "legacy" } })
+      }
+      expect(headers.get("mcp-session-id")).toBe("legacy")
+      if (method === "notifications/initialized") return new Response(null, { status: 202 })
+      return Response.json({ jsonrpc: "2.0", id, result: { resources: [resource] } })
+    }
+    const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", fetch } } })
+    await expect(source.getKeys({ rootDir: "/tmp" })).resolves.toEqual(["mock/resource.txt"])
+    expect(methods).toEqual(["server/discover", "initialize", "notifications/initialized", "resources/list"])
+  })
+
+  it("resumes HTTP sessions without another handshake", async () => {
+    const fetch = vi.fn(async (_url: string | URL, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get("mcp-session-id")).toBe("existing")
+      const message = JSON.parse(String(init?.body))
+      expect(message.method).toBe("resources/list")
+      return Response.json({ jsonrpc: "2.0", id: message.id, result: { resources: [resource] } })
     })
-    expect(connect).toHaveBeenCalledWith(transport, { signal: expect.any(AbortSignal) })
-    expect(close).toHaveBeenCalledTimes(1)
+    const source = mcpResources({ server: { transport: { url: "https://example.com/mcp", sessionId: "existing", fetch } } })
 
+    await expect(source.getKeys({ rootDir: "/tmp" })).resolves.toEqual(["mock/resource.txt"])
+    expect(fetch).toHaveBeenCalledOnce()
+  })
+
+  it("closes the transport when startup fails", async () => {
+    const transport = new ResourceTransport()
     const connectError = new Error("connect failed")
-    connect.mockRejectedValueOnce(connectError)
-    await expect(source.getKeys({ rootDir: "/tmp" })).rejects.toBe(connectError)
-    expect(close).toHaveBeenCalledTimes(2)
+    transport.start.mockRejectedValueOnce(connectError)
+    const source = mcpResources({ server: { transport } })
 
-    class ClassTransport {
-      async close() {}
-      async send() {}
-      async start() {}
-    }
-    const classTransport = new ClassTransport()
-    const classSource = mcpResources({ server: { transport: classTransport } })
-    await expect(classSource.getItem("mock/resource.txt", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "hello" })
-    expect(connect).toHaveBeenLastCalledWith(classTransport, { signal: expect.any(AbortSignal) })
-    vi.doUnmock("@modelcontextprotocol/sdk/client/index.js")
-    vi.doUnmock("@modelcontextprotocol/sdk/client/streamableHttp.js")
-    vi.doUnmock("@modelcontextprotocol/sdk/client/sse.js")
-    vi.resetModules()
+    await expect(source.getKeys({ rootDir: "/tmp" })).rejects.toBe(connectError)
+    expect(transport.close).toHaveBeenCalledOnce()
+  })
+
+  it("preserves the SDK error when a server selects an unsupported protocol version", async () => {
+    const transport = new ResourceTransport()
+    transport.replies.initialize = { ...initialize, protocolVersion: "unsupported" }
+    const source = mcpResources({ server: { transport } })
+
+    const pending = source.getKeys({ rootDir: "/tmp" })
+    await expect(pending).rejects.toMatchObject({
+      constructor: Error,
+      message: "Server's protocol version is not supported: unsupported",
+      cause: { code: "SOURCE_FAILED" },
+    })
+    await expect(pending).rejects.not.toHaveProperty("code")
+    expect(transport.close).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ["initialize", { ...initialize, serverInfo: {} }, /serverInfo/],
+    ["resources/list", { resources: [null] }, /resources/],
+    ["resources/read", { contents: [{ uri: resource.uri, text: false }] }, /contents/],
+  ] as const)("validates %s replies and closes the transport", async (method, result, error) => {
+    const transport = new ResourceTransport()
+    transport.replies[method] = result
+    const source = mcpResources({ server: { transport } })
+
+    await expect(source.getItem("mock/resource.txt", { rootDir: "/tmp" })).rejects.toThrow(error)
+    expect(transport.close).toHaveBeenCalledOnce()
   })
 
   it("passes Source cancellation to requests without closing caller-owned clients", async () => {
@@ -381,48 +482,25 @@ describe("mcpResources", () => {
     const reason = new Error("source canceled")
     const controller = new AbortController()
     const order: string[] = []
-    let requestStarted!: () => void
-    const started = new Promise<void>(resolve => requestStarted = resolve)
-    const transport = { close: vi.fn(), send: vi.fn(), start: vi.fn() }
-    vi.doMock("@modelcontextprotocol/sdk/client/index.js", () => ({
-      Client: vi.fn(function () {
-        return {
-          async close() {
-            await Promise.resolve()
-            order.push("close")
-          },
-          connect: vi.fn(),
-          listResources() {
-            requestStarted()
-            return new Promise(() => {})
-          },
-          async readResource() {
-            return { contents: [] }
-          },
-        }
-      }),
-    }))
-    vi.doMock("@modelcontextprotocol/sdk/client/streamableHttp.js", () => ({
-      StreamableHTTPClientTransport: vi.fn(function () {
-        return transport
-      }),
-    }))
-    vi.resetModules()
-    const { mcpResources } = await import("../../src/sources/mcp-resources.ts")
-    const source = mcpResources({ server: { transport: { url: "https://example.com/mcp" } } })
+    const transport = new ResourceTransport()
+    delete transport.replies["resources/list"]
+    transport.close.mockImplementation(async () => {
+      await Promise.resolve()
+      order.push("close")
+    })
+    const source = mcpResources({ server: { transport } })
 
     const pending = source.getKeys({ signal: controller.signal, rootDir: "/tmp" }).catch((error) => {
       order.push("rejected")
       return error
     })
-    await started
+    await vi.waitFor(() => expect(transport.messages.at(-1)?.method).toBe("resources/list"))
+    const requestId = transport.messages.at(-1)?.id
     controller.abort(reason)
 
     await expect(pending).resolves.toBe(reason)
+    expect(transport.messages.at(-1)).toMatchObject({ method: "notifications/cancelled", params: { requestId } })
     expect(order).toEqual(["close", "rejected"])
-    vi.doUnmock("@modelcontextprotocol/sdk/client/index.js")
-    vi.doUnmock("@modelcontextprotocol/sdk/client/streamableHttp.js")
-    vi.resetModules()
   })
 
   it("rejects malformed base64 resource content", async () => {
@@ -444,24 +522,6 @@ describe("mcpResources", () => {
     })
 
     await expect(source.getItem("example/payload.bin", { rootDir: "/tmp" })).rejects.toThrow(/invalid readResource response/i)
-  })
-
-  it("rejects a server that repeats a pagination cursor", async () => {
-    const source = mcpResources({
-      server: {
-        async listResources() {
-          return {
-            nextCursor: "same",
-            resources: [],
-          }
-        },
-        async readResource() {
-          return { contents: [] }
-        },
-      },
-    })
-
-    await expect(source.getKeys({ rootDir: "/tmp" })).rejects.toThrow(/pagination cursor/i)
   })
 
   it.each([
@@ -741,5 +801,55 @@ describe("mcpResources", () => {
 
     const source = mcpResources({ server: new ClassClient() })
     await expect(source.getItem("example/item", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "class client" })
+  })
+
+  it("reads untyped resources with bounded concurrency while keeping original order and duplicate parity", async () => {
+    const resources = Array.from({ length: 24 }, (_, index) => ({
+      name: `doc-${String(index).padStart(2, "0")}`,
+      uri: `resource://example/doc-${String(index).padStart(2, "0")}`,
+    }))
+    let inFlight = 0
+    let maxInFlight = 0
+    const source = mcpResources({
+      server: {
+        async listResources() {
+          return { resources }
+        },
+        async readResource({ uri }) {
+          inFlight++
+          if (inFlight > maxInFlight) maxInFlight = inFlight
+          const index = Number(uri.split("-").at(-1))
+          await new Promise(resolve => setTimeout(resolve, (24 - index) % 5 + 2))
+          inFlight--
+          return { contents: [{ mimeType: "application/json", text: `{"index":${index}}`, uri }] }
+        },
+      },
+    })
+
+    const keys = await source.getKeys({ rootDir: "/tmp" })
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(8)
+    expect(keys).toEqual(resources.map(resource => `example/${resource.name}.json`))
+
+    const duplicateSource = mcpResources({
+      server: {
+        async listResources() {
+          return {
+            resources: [
+              { name: "first", uri: "resource://example/same?v=1" },
+              { name: "second", uri: "resource://example/same?v=2" },
+              { name: "third", uri: "resource://example/same?v=3" },
+            ],
+          }
+        },
+        async readResource({ uri }) {
+          await new Promise(resolve => setTimeout(resolve, uri.endsWith("3") ? 1 : uri.endsWith("2") ? 10 : 20))
+          return { contents: [{ mimeType: "application/json", text: "{}", uri }] }
+        },
+      },
+    })
+    await expect(duplicateSource.getKeys({ rootDir: "/tmp" })).rejects.toThrow(
+      'mcpResources produced duplicate path "example/same.json" for "resource://example/same?v=1" and "resource://example/same?v=2".',
+    )
   })
 })

@@ -1,5 +1,5 @@
 import { lazyAgentInvocationStore } from "./lazy-store.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { d1ChatStreamSql, libsqlChatStreamSql, registerChatStreamSql } from "../internal/chat-stream-sql.ts"
 import { isWorkersRuntime } from "../internal/workers-runtime.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations, markInstanceLocalAgentInvocationStore } from "../invocations.ts"

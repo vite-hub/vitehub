@@ -1,22 +1,17 @@
 import { createHash, createHmac } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
 import { defineChannel, sendChannelTrigger } from "@vite-hub/channels"
 import { stripe, webhook } from "@vite-hub/channels/adapters"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { agentChatChannel, defineChannelTrigger } from "../src/channels.ts"
 import { slack, teams } from "@vite-hub/channels/adapters"
 import { ignored } from "@vite-hub/channels"
 import { defineAgent } from "../src/index.ts"
 import { createChannelWebhookRouteHandler, namedChannelHosts, registerAgentChannels } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempState } from "./support/temp-state.ts"
 
 import type { ChannelEvent } from "@vite-hub/channels"
-
-const cleanups: Array<() => Promise<void> | void> = []
 
 const secret = "whsec_test"
 
@@ -27,7 +22,6 @@ beforeEach(() => {
 
 afterEach(async () => {
   vi.unstubAllEnvs()
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
 function stripeHeader(body: string, timestamp = Math.floor(Date.now() / 1000)): string {
@@ -43,16 +37,11 @@ function hostAgent(channel: unknown) {
 }
 
 async function routeFor(agent: ReturnType<typeof hostAgent>, options: { queue?: boolean } = {}) {
-  const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-definition-"))
-  const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+  const state = await tempState("vitehub-channel-definition-")
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentName: "channel-payments", webhookState: state }
   const stop = options.queue === false ? () => {} : handler.resume(routeOptions)
-  cleanups.push(async () => {
-    stop()
-    await state.disconnect()
-    await rm(stateDir, { force: true, recursive: true })
-  })
+  onTestFinished(stop)
   const send = (body: string, header = stripeHeader(body)) => handler(new Request("https://example.com/_vitehub/channels/payments", {
     body,
     headers: { "content-type": "application/json", "stripe-signature": header },

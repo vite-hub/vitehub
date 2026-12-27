@@ -144,7 +144,7 @@ function applicationBaseURL(base: string | undefined): string {
 
 function hasPostgresBusDatabase(plugin: DatabaseVitePlugin | undefined): boolean {
   const database = plugin?.api?.getConfig?.()?.databases.default
-  return database?.dialect === "postgresql" && (database.driver === undefined || database.driver === "postgres-js")
+  return database?.dialect === "postgresql" && (database.driver === undefined || database.driver === "postgres-js" || database.driver === "supabase")
 }
 
 type RealtimeNodeDriver = "auto" | "postgres" | "redis"
@@ -354,6 +354,25 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
           "  nitroApp.hooks.hook(\"cloudflare:durable:init\", (_durable, { state }) => {",
           "    // Answer the clients' keepalive without waking the Durable Object from hibernation.",
           `    if (typeof WebSocketRequestResponsePair === "function") state.setWebSocketAutoResponse(new WebSocketRequestResponsePair(${JSON.stringify(realtimeKeepalivePing)}, ${JSON.stringify(realtimeKeepalivePong)}))`,
+          "    const accept = typeof state?.acceptWebSocket === \"function\" ? state.acceptWebSocket : undefined",
+          "    if (accept) {",
+          "      const tagsKey = Symbol.for(\"vitehub.realtime.durable-socket-tags\")",
+          "      try {",
+          "        state.acceptWebSocket = (ws, tags) => {",
+          "          if (!tags) {",
+          "            const pending = globalThis[tagsKey]",
+          "            const req = ws?._crosswsPeer?.request ?? ws?._crosswsPeer?._internal?.request",
+          "            const roomTags = pending && req ? pending.get(req) : undefined",
+          "            if (roomTags) {",
+          "              pending.delete(req)",
+          "              return accept.call(state, ws, roomTags)",
+          "            }",
+          "          }",
+          "          return accept.call(state, ws, tags)",
+          "        }",
+          "      }",
+          "      catch {}",
+          "    }",
           "  })",
           "}",
           "",

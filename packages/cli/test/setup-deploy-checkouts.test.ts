@@ -147,11 +147,23 @@ function workspaceApp(hosts: Awaited<ReturnType<typeof fakeHosts>>, workspace: W
   return { fetch, requests }
 }
 
+async function setupCheckoutProject(options: { files?: Record<string, string>, lockEntry?: Record<string, unknown>, workspace?: Workspace } = {}) {
+  const root = await builtProject("cloudflare", { ...checkoutPackage, "vitehub.lock": lock(options.lockEntry), ...options.files })
+  const hosts = await fakeHosts(cloudflareEnv)
+  const app = workspaceApp(hosts, options.workspace)
+  return { app, hosts, root }
+}
+
+function deployJson(root: string, hosts: Awaited<ReturnType<typeof fakeHosts>>, args: string[], options?: { fetch?: typeof globalThis.fetch, spawn?: ViteHubCliSpawn }) {
+  return runSetup<DeployJson>(["deploy", ...args, "--json"], root, hosts.env, options)
+}
+
 describe("vitehub deploy with checkout folders in vitehub.lock", () => {
   it("builds pulled files, then pushes to the lock remote after the deploy and lists the files to commit", async () => {
-    const root = await builtProject("cloudflare", { ...checkoutPackage, "content/guide.md": "# Guide\n", "vitehub.lock": lock() })
-    const hosts = await fakeHosts(cloudflareEnv)
-    const app = workspaceApp(hosts, { changes: { files: [{ content: "# News\n", path: "news.md" }], head: "r2" } })
+    const { app, hosts, root } = await setupCheckoutProject({
+      files: { "content/guide.md": "# Guide\n" },
+      workspace: { changes: { files: [{ content: "# News\n", path: "news.md" }], head: "r2" } },
+    })
     const built: string[] = []
     const spawn: ViteHubCliSpawn = async () => {
       built.push(await readText(root, "content/news.md"))
@@ -159,7 +171,7 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
       expect(app.requests.map(request => request.operation)).toEqual(["workspace.changes"])
       return { exitCode: 0 }
     }
-    const result = await runSetup<DeployJson>(["deploy", "--yes", "--json"], root, hosts.env, { fetch: app.fetch, spawn })
+    const result = await deployJson(root, hosts, ["--yes"], { fetch: app.fetch, spawn })
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect(built).toEqual(["# News\n"])
@@ -181,12 +193,14 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
   })
 
   it.each([false, true])("reports files inherited after the first push (json: %s)", async (json) => {
-    const root = await builtProject("cloudflare", { ...checkoutPackage, "content/guide.md": "# Guide\n", "vitehub.lock": lock({ head: null }) })
-    const hosts = await fakeHosts(cloudflareEnv)
-    const app = workspaceApp(hosts, {
-      after: { files: [{ content: "# Inherited\n", path: "inherited.md" }], head: "r3" },
-      changes: { files: [], head: null },
-      commit: { ok: true, output: { revision: { id: "r3", parentId: "default-head" } } },
+    const { app, hosts, root } = await setupCheckoutProject({
+      files: { "content/guide.md": "# Guide\n" },
+      lockEntry: { head: null },
+      workspace: {
+        after: { files: [{ content: "# Inherited\n", path: "inherited.md" }], head: "r3" },
+        changes: { files: [], head: null },
+        commit: { ok: true, output: { revision: { id: "r3", parentId: "default-head" } } },
+      },
     })
     const result = await runSetup<DeployJson>(["deploy", "--no-build", "--yes", ...(json ? ["--json"] : [])], root, hosts.env, { fetch: app.fetch })
 
@@ -206,9 +220,8 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
   })
 
   it("prints the push like `vitehub push` after the deploy line", async () => {
-    const root = await builtProject("cloudflare", { ...checkoutPackage, "vitehub.lock": lock() })
-    const hosts = await fakeHosts(cloudflareEnv)
-    const result = await runSetup(["deploy", "--no-build", "--yes"], root, hosts.env, { fetch: workspaceApp(hosts).fetch })
+    const { app, hosts, root } = await setupCheckoutProject()
+    const result = await runSetup(["deploy", "--no-build", "--yes"], root, hosts.env, { fetch: app.fetch })
 
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.stdout).toBe([
@@ -223,55 +236,34 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
   })
 
   it("does not ask to commit when nothing changed", async () => {
-    const root = await builtProject("cloudflare", { ...checkoutPackage, "vitehub.lock": lock() })
-    const hosts = await fakeHosts(cloudflareEnv)
-    const result = await runSetup(["deploy", "--no-build", "--yes"], root, hosts.env, { fetch: workspaceApp(hosts, { commit: { ok: true, output: {} } }).fetch })
+    const { app, hosts, root } = await setupCheckoutProject({ workspace: { commit: { ok: true, output: {} } } })
+    const result = await runSetup(["deploy", "--no-build", "--yes"], root, hosts.env, { fetch: app.fetch })
 
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.stdout).toContain("docs: nothing to push.\n")
     expect(result.stdout).not.toContain("Commit them")
   })
 
-  it("exits 1 before the build when a checkout has unresolved conflicts", async () => {
-    const root = await builtProject("cloudflare", { ...checkoutPackage, "vitehub.lock": lock({ conflicts: ["guide.md", "logo.png"] }) })
-    const hosts = await fakeHosts(cloudflareEnv)
-    const app = workspaceApp(hosts)
-    const spawned: string[] = []
-    const spawn: ViteHubCliSpawn = async (command) => {
-      spawned.push(command)
-      return { exitCode: 0 }
-    }
-    const result = await runSetup<DeployJson>(["deploy", "--yes", "--json"], root, hosts.env, { fetch: app.fetch, spawn })
-
-    expect(result.exitCode, result.stdout + result.stderr).toBe(1)
-    expect(result.json.error?.code).toBe("SETUP_DEPLOY_CHECKOUT_CONFLICT")
-    expect(result.json.error?.why).toContain("content/guide.md, content/logo.png")
-    expect(spawned).toEqual([])
-    expect(await hosts.calls()).toEqual([])
-    expect(app.requests).toEqual([])
-  })
-
-  it("stops before the build when the pre-build pull creates a conflict", async () => {
-    const root = await builtProject("cloudflare", { ...checkoutPackage, "vitehub.lock": lock() })
-    const hosts = await fakeHosts(cloudflareEnv)
-    const app = workspaceApp(hosts, { changes: { conflicts: ["guide.md", "logo.png"], files: [], head: "r2" } })
+  it.each([
+    { expectedRequests: [] as string[], label: "a checkout has unresolved conflicts", lockEntry: { conflicts: ["guide.md", "logo.png"] }, workspace: undefined },
+    { expectedRequests: ["workspace.changes"], label: "the pre-build pull creates a conflict", lockEntry: undefined, workspace: { changes: { conflicts: ["guide.md", "logo.png"], files: [], head: "r2" } } },
+  ])("exits 1 before the build when $label", async ({ expectedRequests, lockEntry, workspace }) => {
+    const { app, hosts, root } = await setupCheckoutProject({ lockEntry, workspace })
     const spawn = vi.fn<ViteHubCliSpawn>(async () => ({ exitCode: 0 }))
-    const result = await runSetup<DeployJson>(["deploy", "--yes", "--json"], root, hosts.env, { fetch: app.fetch, spawn })
+    const result = await deployJson(root, hosts, ["--yes"], { fetch: app.fetch, spawn })
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(1)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_CHECKOUT_CONFLICT")
     expect(result.json.error?.why).toContain("content/guide.md, content/logo.png")
     expect(spawn).not.toHaveBeenCalled()
     expect(await hosts.calls()).toEqual([])
-    expect(app.requests.map(request => request.operation)).toEqual(["workspace.changes"])
+    expect(app.requests.map(request => request.operation)).toEqual(expectedRequests)
   })
 
   it("exits 1 after the deploy when the push fails, and says to run `vitehub push`", async () => {
-    const root = await builtProject("cloudflare", { ...checkoutPackage, "vitehub.lock": lock() })
-    const hosts = await fakeHosts(cloudflareEnv)
     const commit = { failure: { code: "WORKSPACE_FORBIDDEN", fix: "Set VITEHUB_CONSOLE_TOKEN.", why: "The token cannot write docs." }, ok: false } as const
-    const app = workspaceApp(hosts, { commit })
-    const result = await runSetup<DeployJson>(["deploy", "--no-build", "--yes", "--json"], root, hosts.env, { fetch: app.fetch })
+    const { app, hosts, root } = await setupCheckoutProject({ workspace: { commit } })
+    const result = await deployJson(root, hosts, ["--no-build", "--yes"], { fetch: app.fetch })
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(1)
     expect((await hosts.calls()).some(call => call.argv[0] === "deploy")).toBe(true)
@@ -293,11 +285,9 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
   })
 
   it.each([["--no-push"], ["--preview"], ["--preview", "--no-push"]])("skips the conflict check and the push with %s", async (...flags) => {
-    const root = await builtProject("cloudflare", { ...checkoutPackage, "vitehub.lock": lock({ conflicts: ["guide.md"] }) })
+    const { app, hosts, root } = await setupCheckoutProject({ lockEntry: { conflicts: ["guide.md"] } })
     const before = await readText(root, "vitehub.lock")
-    const hosts = await fakeHosts(cloudflareEnv)
-    const app = workspaceApp(hosts)
-    const result = await runSetup<DeployJson>(["deploy", "--no-build", "--yes", "--json", ...flags], root, hosts.env, { fetch: app.fetch })
+    const result = await deployJson(root, hosts, ["--no-build", "--yes", ...flags], { fetch: app.fetch })
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(0)
     expect(result.json.checkouts).toBeUndefined()
@@ -322,7 +312,7 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
       isolateProjectPackages(root)
       const hosts = await fakeHosts(cloudflareEnv)
       const app = workspaceApp(hosts)
-      const result = await runSetup<DeployJson>(["deploy", "--no-build", "--yes", "--json"], root, hosts.env, { fetch: app.fetch })
+      const result = await deployJson(root, hosts, ["--no-build", "--yes"], { fetch: app.fetch })
       expect(result.exitCode, `${name}: ${result.stdout}${result.stderr}`).toBe(0)
       expect(result.json, name).toEqual({ env: { checked: [], missing: [], pushed: [], stage: "production" }, host: "cloudflare", schemaVersion: 1, url: "https://my-app.example.workers.dev", version: "version-1" })
       expect(result.stderr.split("\n").filter(line => line.startsWith("[vitehub] vitehub.lock")).map(line => `${line}\n`).join(""), name).toBe(project.stderr)
@@ -337,21 +327,15 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
     ["no checkout functions", "export const other = 1\n", "does not export localCheckoutStatus, pullWorkspaces and pushWorkspaces"],
     ["no pull function", "export const localCheckoutStatus = () => []\nexport const pushWorkspaces = () => []\n", "does not export localCheckoutStatus, pullWorkspaces and pushWorkspaces"],
   ])("exits 1 before the build when the installed checkout module has %s", async (_name, source, message) => {
-    const root = await builtProject("cloudflare", { ...checkoutPackage, "node_modules/@vite-hub/workspace/checkout.js": source, "vitehub.lock": lock() })
-    const hosts = await fakeHosts(cloudflareEnv)
-    const app = workspaceApp(hosts)
-    const spawned: string[] = []
-    const spawn: ViteHubCliSpawn = async (command) => {
-      spawned.push(command)
-      return { exitCode: 0 }
-    }
-    const result = await runSetup<DeployJson>(["deploy", "--yes", "--json"], root, hosts.env, { fetch: app.fetch, spawn })
+    const { app, hosts, root } = await setupCheckoutProject({ files: { "node_modules/@vite-hub/workspace/checkout.js": source } })
+    const spawn = vi.fn<ViteHubCliSpawn>(async () => ({ exitCode: 0 }))
+    const result = await deployJson(root, hosts, ["--yes"], { fetch: app.fetch, spawn })
 
     expect(result.exitCode, result.stdout + result.stderr).toBe(1)
     expect(result.json.error?.code).toBe("SETUP_DEPLOY_CHECKOUT_MODULE_FAILED")
     expect(result.json.error?.why).toContain(join(root, "node_modules/@vite-hub/workspace/checkout.js"))
     expect(result.json.error?.why).toContain(message)
-    expect(spawned).toEqual([])
+    expect(spawn).not.toHaveBeenCalled()
     expect(await hosts.calls()).toEqual([])
     expect(app.requests).toEqual([])
   })
@@ -366,17 +350,16 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
     for (const [name, source] of Object.entries(locks)) {
       const root = await builtProject("cloudflare", { ...broken, ...(source === undefined ? {} : { "vitehub.lock": source }) })
       const hosts = await fakeHosts(cloudflareEnv)
-      const result = await runSetup<DeployJson>(["deploy", "--no-build", "--yes", "--json"], root, hosts.env)
+      const result = await deployJson(root, hosts, ["--no-build", "--yes"])
       expect(result.exitCode, `${name}: ${result.stdout}${result.stderr}`).toBe(0)
       expect(result.json.url, name).toBe("https://my-app.example.workers.dev")
     }
   })
 
   it("does not load the checkout module when the deploy is not confirmed", async () => {
-    const root = await builtProject("cloudflare", { ...markedCheckoutPackage, "vitehub.lock": lock() })
-    const hosts = await fakeHosts(cloudflareEnv)
+    const { app, hosts, root } = await setupCheckoutProject({ files: markedCheckoutPackage })
 
-    const noTerminal = await runSetup<DeployJson>(["deploy", "--no-build", "--json"], root, hosts.env)
+    const noTerminal = await deployJson(root, hosts, ["--no-build"])
     expect(noTerminal.exitCode).toBe(2)
     expect(existsSync(importMarker(root))).toBe(false)
 
@@ -393,7 +376,6 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
     expect(await hosts.calls()).toEqual([])
 
     terminal.answer = "y"
-    const app = workspaceApp(hosts)
     const confirmed = await inTerminal(async () => await runSetup(["deploy", "--no-build"], root, hosts.env, { fetch: app.fetch }))
     expect(confirmed.exitCode, confirmed.stderr).toBe(0)
     expect(existsSync(importMarker(root))).toBe(true)
@@ -401,9 +383,8 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
   })
 
   it("keeps --no-push in the rerun and documents it in --help", async () => {
-    const root = await builtProject("cloudflare", { ...checkoutPackage, "vitehub.lock": lock() })
-    const hosts = await fakeHosts(cloudflareEnv)
-    const result = await runSetup<DeployJson>(["deploy", "--no-build", "--no-push", "--json"], root, hosts.env)
+    const { hosts, root } = await setupCheckoutProject()
+    const result = await deployJson(root, hosts, ["--no-build", "--no-push"])
     expect(result.exitCode).toBe(2)
     expect(result.json.rerun).toBe("vitehub deploy --no-build --no-push --yes --json")
 

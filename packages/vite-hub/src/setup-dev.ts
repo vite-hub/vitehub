@@ -8,7 +8,9 @@ import process from "node:process"
 
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { registerViteHubDevEndpoint } from "@vite-hub/internal/dev-endpoint"
+import { isViteHubLoopbackAddress } from "@vite-hub/internal/dev-peer"
 import { createViteHubDevToken, removeViteHubDevToken, viteHubDevTokenHeader } from "@vite-hub/internal/dev-token"
+import { isLocalHostname } from "@vite-hub/internal/loopback"
 import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 
@@ -59,15 +61,6 @@ function hostname(host: string): string {
   return colon === -1 ? trimmed : trimmed.slice(0, colon)
 }
 
-function isLoopback(name: string): boolean {
-  return name === "localhost" || name.endsWith(".localhost") || name === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(name)
-}
-
-function isLoopbackPeer(req: IncomingMessage): boolean {
-  const address = req.socket.remoteAddress?.replace(/^::ffff:/u, "")
-  return address === "::1" || (address !== undefined && /^127(?:\.\d{1,3}){3}$/u.test(address))
-}
-
 /**
  * Loopback `Host` and `Origin`, and host names that `server.allowedHosts` lists one by one. An IP literal of the network,
  * `allowedHosts: true`, or `server.https` does not open the Setup endpoints, because they write files. The dev endpoint
@@ -76,7 +69,7 @@ function isLoopbackPeer(req: IncomingMessage): boolean {
 export function isSetupDevRequestAllowed(server: Pick<ViteHubDevEndpointServer, "config">, req: Pick<IncomingMessage, "headers">): boolean {
   const allowed = server.config.server.allowedHosts
   const explicit = Array.isArray(allowed) ? allowed.map(host => host.toLowerCase()).filter(host => !host.startsWith(".")) : []
-  const accepts = (name: string) => isLoopback(name) || explicit.includes(name)
+  const accepts = (name: string) => isLocalHostname(name) || explicit.includes(name)
   const host = req.headers.host
   if (!host || !accepts(hostname(host))) return false
   const origin = req.headers.origin
@@ -171,8 +164,8 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
 
 interface SetupDevState {
   events: Set<ServerResponse>
+  getSession: () => Promise<SetupSession>
   serverId: string
-  session: SetupSession
   token: string
 }
 
@@ -225,7 +218,7 @@ function register(server: ViteDevServer, state: SetupDevState): void {
     authorize: (req) => {
       const rejection = authorize(req)
       if (rejection) return rejection
-      if (!isLoopbackPeer(req)) return new Response("Open Setup through a local connection or an SSH port forward.", { status: 403 })
+      if (!isViteHubLoopbackAddress(req.socket.remoteAddress)) return new Response("Open Setup through a local connection or an SSH port forward.", { status: 403 })
       const site = req.headers["sec-fetch-site"]
       return site === undefined || site === "same-origin" ? undefined : new Response(`Forbidden ${label} request.`, { status: 403 })
     },
@@ -236,14 +229,15 @@ function register(server: ViteDevServer, state: SetupDevState): void {
     methods: ["GET"],
     route: `${setupDevRoute}/session`,
   })
-  guarded("catalog", "GET", (_req, res) => respond(res, state.session.catalog()))
-  guarded("status", "GET", async (_req, res) => respond(res, await state.session.status()))
-  guarded("plan", "POST", async (req, res) => respond(res, await state.session.plan(await readJsonBody(req))))
+  guarded("catalog", "GET", async (_req, res) => respond(res, (await state.getSession()).catalog()))
+  guarded("status", "GET", async (_req, res) => respond(res, await (await state.getSession()).status()))
+  guarded("plan", "POST", async (req, res) => respond(res, await (await state.getSession()).plan(await readJsonBody(req))))
   guarded("apply", "POST", async (req, res) => {
     const body = await readJsonBody(req)
     const planId = body && typeof body === "object" ? Reflect.get(body, "planId") : undefined
+    const session = await state.getSession()
     broadcast(state, "apply", { planId })
-    const result = await state.session.apply(planId, (text, stream) => broadcast(state, "log", { stream, text }))
+    const result = await session.apply(planId, (text, stream) => broadcast(state, "log", { stream, text }))
     broadcast(state, "applied", { exitCode: result.exitCode, restart: result.body.restart === true })
     respond(res, result)
   })
@@ -272,11 +266,17 @@ export function setupDevPlugin(options: SetupDevPluginOptions = {}): Plugin {
       const root = projectRoot(server.config.root)
       const serverId = randomUUID()
       const { token } = await createViteHubDevToken(root, setupDevTokenNamespace, serverId)
-      const { createSetupSession } = await import("@vite-hub/cli/setup")
+      let sessionPromise: Promise<SetupSession> | undefined
+      const getSession = () => sessionPromise ??= import("@vite-hub/cli/setup")
+        .then(({ createSetupSession }) => createSetupSession({ env: process.env, root, run: options.run ?? runSetupCommand }))
+        .catch((error) => {
+          sessionPromise = undefined
+          throw error
+        })
       const state: SetupDevState = {
         events: new Set(),
+        getSession,
         serverId,
-        session: createSetupSession({ env: process.env, root, run: options.run ?? runSetupCommand }),
         token,
       }
       register(server, state)

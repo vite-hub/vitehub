@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, utimes, writeFile } from "node:fs/promises"
+import { readFile, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -8,9 +8,7 @@ import { describe, expect, it } from "vitest"
 import {
   createRuntimeRegistryContents,
   createSuffixDefinitionSource,
-  discoverDaemons,
   discoverDefinitions,
-  findDefinitionActivations,
   listSourceFiles,
   mergeDefinitions,
   normalizePathDefinitionName,
@@ -22,7 +20,6 @@ import {
   writeRuntimeRegistryFile,
   writeRuntimeRegistryFiles,
 } from "../src/definition-catalog.ts"
-import { featureDiscovery } from "../src/features.ts"
 import { tempDir, tempProject, writeText } from "./support/temp.ts"
 
 describe("listSourceFiles", () => {
@@ -222,44 +219,5 @@ describe("sanitizeDefinitionFilename", () => {
     const inputs = ["a/b", "a:b", "a_b", "a b", "a__b", "a_sb"]
     const outputs = new Set(inputs.map(sanitizeDefinitionFilename))
     expect(outputs.size).toBe(inputs.length)
-  })
-})
-
-describe("findDefinitionActivations", () => {
-  it("reports both Daemon candidates while the build reader rejects their duplicate name", async () => {
-    const root = await tempProject("vitehub-activations-", {
-      "server/daemons/poller.ts": "export default {}\n",
-      "src/poller.daemon.ts": "export default {}\n",
-    })
-    const files = [join(root, "server/daemons/poller.ts"), join(root, "src/poller.daemon.ts")]
-    expect(findDefinitionActivations(featureDiscovery("daemon"), root, ["server"])).toEqual(files)
-    expect(() => discoverDaemons({ rootDir: root })).toThrow(/Duplicate daemon name "poller"/)
-  })
-
-  it.each([
-    ["daemon", "src/poller.daemon.ts", ["src/poller.daemon.ts"]],
-    ["daemon", "server/daemons/poller.ts", ["server/daemons/poller.ts"]],
-    ["daemon", "src/poller.daemon.test.ts", []],
-    ["forms", "server/forms/contact.ts", ["server/forms"]],
-    ["forms", "server/forms/contact.cts", []],
-    ["forms", "server/forms/contact.test.ts", []],
-    ["forms", "server/forms/nested/contact.ts", []],
-    ["sync", "server/sync/todos.mjs", ["server/sync"]],
-    ["sync", "server/sync/todos.d.ts", []],
-    ["webhooks", "server/webhooks/stripe.js", ["server/webhooks"]],
-    ["webhooks", "server/webhooks/nested/stripe.ts", []],
-    ["comments", "server/comments.mts", ["server/comments.mts"]],
-    ["comments", "server/comments.cts", []],
-    ["queue", "server/queues/nested/welcome.ts", ["server/queues"]],
-    ["database", "server/databases/default/seed.ts", []],
-  ] as const)("finds the %s activation of %s as the owner does", async (id, file, expected) => {
-    const root = await tempProject("vitehub-activations-", { [file]: "export default {}\n" })
-    expect(findDefinitionActivations(featureDiscovery(id), root, ["server"]).map(path => path.slice(root.length + 1))).toEqual(expected)
-  })
-
-  it("finds nothing in empty Forms, Sync, and Webhooks folders", async () => {
-    const root = await tempDir("vitehub-activations-")
-    for (const folder of ["forms", "sync", "webhooks"]) await mkdir(join(root, "server", folder), { recursive: true })
-    for (const id of ["forms", "sync", "webhooks"] as const) expect(findDefinitionActivations(featureDiscovery(id), root, ["server"])).toEqual([])
   })
 })

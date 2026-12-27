@@ -57,7 +57,7 @@ export interface ConsoleBuildCatalog {
   /** Application module of each document editor section that discovery found, such as `server/content.ts`. */
   documents?: Record<ConsoleSectionId, string>
   /** The operations that Vite plugins contribute through `vitehub.operations`. */
-  operations?: readonly CollectedOperationContribution[]
+  operations?: readonly (CollectedOperationContribution & { namespaces?: readonly string[] })[]
   /** The sections that Vite plugins declare through `vitehub.consoleSections`. The server checks their operations again. */
   pluginSections?: readonly CollectedConsoleSection[]
   viewers?: readonly ConsoleViewerBundle[]
@@ -92,17 +92,24 @@ async function loadOperationSources(contributions: readonly CollectedOperationCo
   const { loadConsoleOperations } = await import("./operation-modules.ts")
   const loaded = await loadOperationContributions(contributions, resolution)
   const unresolved = new Set<string>()
+  const namespacesByIndex = new Map<number, readonly string[]>()
   const sources = [
     { operations: await loadConsoleOperations(), plugin: "vite-hub", runtime: true },
     ...contributions.flatMap((contribution, index) => {
       const result = loaded[index]!
-      if (result.status === "fulfilled") return [{ operations: result.value, plugin: contribution.plugin, runtime: contribution.runtime !== false }]
+      if (result.status === "fulfilled") {
+        namespacesByIndex.set(index, [...new Set(result.value.map((operation) => {
+          const dot = operation.name.indexOf(".")
+          return dot === -1 ? operation.name : operation.name.slice(0, dot)
+        }))].sort())
+        return [{ operations: result.value, plugin: contribution.plugin, runtime: contribution.runtime !== false }]
+      }
       if (contribution.runtime !== false) unresolved.add(contribution.plugin)
       return []
     }),
   ]
   createOperationRegistry(sources)
-  return { sources: sources.filter(source => source.runtime), unresolved }
+  return { namespacesByIndex, sources: sources.filter(source => source.runtime), unresolved }
 }
 
 /**
@@ -176,11 +183,35 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     content.connections = await readViteHubConsoleSection(connectionsVite.connectionsConsoleSection, undefined)
     sectionOverrides.connections = describeViteHubConsoleSection(connectionsVite.connectionsConsoleSection)
   }
+  const flagsVite = ownerModules.flagsVite
+  if (flagsVite?.usesFlags({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
+    content.flags = await readViteHubConsoleSection(flagsVite.flagsConsoleSection, undefined)
+    sectionOverrides.flags = describeViteHubConsoleSection(flagsVite.flagsConsoleSection)
+    if (!entries.includes("flags")) entries.push("flags")
+  }
   const formsVite = ownerModules.formsVite
   if (formsVite?.usesForms({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
     content.forms = await readViteHubConsoleSection(formsVite.formsConsoleSection, undefined)
     sectionOverrides.forms = describeViteHubConsoleSection(formsVite.formsConsoleSection)
     if (!entries.includes("forms")) entries.push("forms")
+  }
+  const paymentsVite = ownerModules.paymentsVite
+  if (paymentsVite?.usesPayments({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
+    content.payments = await readViteHubConsoleSection(paymentsVite.paymentsConsoleSection, undefined)
+    sectionOverrides.payments = describeViteHubConsoleSection(paymentsVite.paymentsConsoleSection)
+    if (!entries.includes("payments")) entries.push("payments")
+  }
+  const quotasVite = ownerModules.quotasVite
+  if (quotasVite?.findQuotasFile(projectRoot, serverDirs ?? ["server"])) {
+    content.quotas = await readViteHubConsoleSection(quotasVite.quotasConsoleSection, undefined)
+    sectionOverrides.quotas = describeViteHubConsoleSection(quotasVite.quotasConsoleSection)
+    if (!entries.includes("quotas")) entries.push("quotas")
+  }
+  const searchVite = ownerModules.searchVite
+  if (searchVite?.usesSearch({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
+    content["search-index"] = await readViteHubConsoleSection(searchVite.searchConsoleSection, undefined)
+    sectionOverrides["search-index"] = describeViteHubConsoleSection(searchVite.searchConsoleSection)
+    if (!entries.includes("search-index")) entries.push("search-index")
   }
   const webhooksVite = ownerModules.webhooksVite
   const webhooksContext = { projectRoot, ...(serverDirs ? { serverDirs } : {}) }
@@ -188,6 +219,13 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     content.webhooks = await readViteHubConsoleSection(webhooksVite.webhooksConsoleSection, undefined)
     sectionOverrides.webhooks = describeViteHubConsoleSection(webhooksVite.webhooksConsoleSection)
     if (!entries.includes("webhooks")) entries.push("webhooks")
+  }
+  const plugins = await flattenPluginOptions(options.plugins)
+  const analyticsVite = ownerModules.analyticsVite
+  if (analyticsVite && plugins.some(plugin => "name" in plugin && plugin.name === analyticsVite.ANALYTICS_VITE_PLUGIN_NAME)) {
+    content.analytics = await readViteHubConsoleSection(analyticsVite.analyticsConsoleSection, undefined)
+    sectionOverrides.analytics = describeViteHubConsoleSection(analyticsVite.analyticsConsoleSection)
+    if (!entries.includes("analytics")) entries.push("analytics")
   }
   if (findServedSkillsEntry({ projectRoot, ...(serverDirs ? { serverDirs } : {}) })) {
     content["served-skills"] = await readViteHubConsoleSection(servedSkillsConsoleSection, undefined)
@@ -197,11 +235,12 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
   const manualSchedules = (schedules ?? [])
     .filter(definition => definition.manual !== false)
     .map(definition => ({ handler: definition.handler, name: definition.name }))
-  const plugins = await flattenPluginOptions(options.plugins)
   const contributed = await collectOperationContributions(plugins)
   const pluginSections = await collectOperationConsoleSections(plugins, isReservedConsoleSectionId)
+  let namespacesByIndex: Map<number, readonly string[]> | undefined
   if (contributed.length || pluginSections.length) {
-    const { sources, unresolved } = await loadOperationSources(contributed, pluginSections.length ? options.operationResolution : undefined)
+    const { namespacesByIndex: discoveredNamespaces, sources, unresolved } = await loadOperationSources(contributed, pluginSections.length ? options.operationResolution : undefined)
+    namespacesByIndex = discoveredNamespaces
     assertConsoleSectionOperations(pluginSections, sources, unresolved)
   }
   const viewers = []
@@ -218,6 +257,10 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     entries.push(section.id)
   }
   viewers.push(...apps.viewers)
-  const operations = contributed.filter(contribution => contribution.runtime !== false)
+  const operations = contributed.flatMap((contribution, index) => {
+    if (contribution.runtime === false) return []
+    const namespaces = namespacesByIndex?.get(index)
+    return [namespaces ? { ...contribution, namespaces } : contribution]
+  })
   return { agents, content, documents, entries, sectionOverrides, manualSchedules, operations, ...(pluginSections.length ? { pluginSections } : {}), ...(viewers.length ? { viewers } : {}) }
 }

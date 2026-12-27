@@ -37,6 +37,8 @@ describe("defineSchedule", () => {
     expect(() => defineSchedule({ cron: " 0 9 * * *", run: () => {} })).toThrow(/cron string/)
     expect(() => defineSchedule({ cron: "0 9 * * *", run: "run" as never })).toThrow(/requires a `run` function/)
     expect(() => defineSchedule({ cron: "0 9 * * *", run: () => {}, id: "daily" } as never)).toThrow(/does not support the "id" option/)
+    const input = { run: () => {}, "": true, typo: true }
+    expect(() => defineSchedule(input)).toThrow(/does not support the "" option/)
     expect(() => defineSchedule({ allowRuntimeSchedules: true, cron: "0 9 * * *", run: () => {} } as never)).toThrow(/does not support the "allowRuntimeSchedules" option/)
   })
 

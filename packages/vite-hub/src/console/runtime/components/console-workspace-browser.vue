@@ -235,7 +235,7 @@ onBeforeUnmount(() => {
           aria-label="Filter refs"
           input-class="text-base sm:text-sm md:text-sm/4"
         />
-        <p v-if="!visibleRefs.length" class="workspace-browser__note">No ref matches “{{ refFilter.trim() }}”.</p>
+        <p data-export-omit v-if="!visibleRefs.length" class="workspace-browser__note">No ref matches “{{ refFilter.trim() }}”.</p>
         <ul>
           <li v-for="item in visibleRefs" :key="item.name">
             <button type="button" :aria-current="item.name === activeRef ? 'true' : undefined" @click="selectRef(item.name)">

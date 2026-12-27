@@ -238,6 +238,7 @@ describe("codemods that add vite-hub/nuxt on Nuxt 4.7", () => {
     ["dependencies", { nuxt: "^4.7.0", nitro: "^3.0.261103-rc" }],
     ["dependencies", { nuxt: "^4.7.0", nitro: "3.0.261211-rc" }],
     ["dependencies", { nuxt: "^4.7.0", nitro: "^3.0.261211-rc" }],
+    ["dependencies", { nuxt: "^4.7.0", nitro: "3.0.261221-rc" }],
     ["dependencies", { nuxt: "^4.7.0", nitro: "3.0.261103-rc || ^3.0.261103" }],
     ["devDependencies", { nuxt: "~4.7.2" }],
   ])("leaves nitro and Nuxt as they are when %s list nitro", async (section, extra) => {

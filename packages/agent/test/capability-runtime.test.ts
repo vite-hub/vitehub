@@ -2404,7 +2404,7 @@ describe("agent capability runtime", () => {
 
     await response.body?.cancel("client disconnected")
 
-    expect(cleanupErrors).toEqual([{ error: "client disconnected", failed: true }])
+    expect(cleanupErrors).toEqual([{ completed: false, failed: false, reason: "client disconnected" }])
   })
 
   it("passes Response cancel errors into cleanup", async () => {

@@ -31,7 +31,7 @@ import type {
 import type { AgentChatMessageTriggerInput } from "./chat-message-input.ts"
 import type { Message } from "./messages.ts"
 import type { WorkspaceName } from "@vite-hub/workspace"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 export type {
   AgentChatMessageTriggerInput,

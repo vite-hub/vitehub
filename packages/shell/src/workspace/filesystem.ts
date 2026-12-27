@@ -126,6 +126,25 @@ function isMissingWorkspacePath(error: unknown) {
 }
 
 const storedFileReadOptions = { encoding: "binary", [Symbol.for("vitehub.workspace.stored-file-read")]: true } as const
+const workspaceCopyConcurrency = 16
+
+async function mapWithLimit<TItem>(items: readonly TItem[], limit: number, run: (item: TItem) => Promise<void>): Promise<void> {
+  let next = 0
+  let firstFailure: { error: unknown } | undefined
+  async function worker(): Promise<void> {
+    try {
+      while (!firstFailure && next < items.length) {
+        const index = next++
+        await run(items[index]!)
+      }
+    }
+    catch (error) {
+      firstFailure ??= { error }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  if (firstFailure) throw firstFailure.error
+}
 
 async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string, to: string, missingDirectory?: () => Error) {
   const source = await workspace.stat(from)
@@ -140,15 +159,15 @@ async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string
   const files = entries.filter(entry => entry.type === "file").sort((left, right) => left.path.localeCompare(right.path))
 
   await workspace.mkdir(to, { recursive: true })
-  for (const entry of directories) {
+  await mapWithLimit(directories, workspaceCopyConcurrency, async (entry) => {
     const relativePath = from ? entry.path.slice(from.length + 1) : entry.path
     await workspace.mkdir(posix.join(to, relativePath), { recursive: true })
-  }
+  })
 
-  for (const entry of files) {
+  await mapWithLimit(files, workspaceCopyConcurrency, async (entry) => {
     const relativePath = from ? entry.path.slice(from.length + 1) : entry.path
     await workspace.writeFile(posix.join(to, relativePath), await workspace.readFile(entry.path, storedFileReadOptions))
-  }
+  })
 }
 
 class WorkspaceFileSystem implements WorkspaceShellFileSystem {
@@ -162,7 +181,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   constructor(
     private readonly workspace: ReadonlyShellWorkspace | WritableShellWorkspace,
     writeFs: boolean,
-    private readonly incrementalPathIndex = false,
+    private readonly pathIndex: "full" | "incremental" | "none" = "full",
   ) {
     this.writeFs = writeFs
   }
@@ -383,7 +402,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   async #recordAddedPath(relativePath: string) {
-    if (!this.incrementalPathIndex || !this.#indexed || this.#refreshPromise) {
+    if (this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
       await this.#refreshPaths()
       return
     }
@@ -404,6 +423,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   }
 
   async #refreshPaths() {
+    if (this.pathIndex === "none") return
     this.#indexed = false
     this.#refreshAgain = true
     this.#refreshPromise ||= Promise.resolve().then(async () => {
@@ -433,5 +453,10 @@ export function createReadonlyWorkspaceFs(workspace: ReadonlyShellWorkspace): Wo
 }
 
 export function createWritableWorkspaceFs(workspace: WritableShellWorkspace, options?: WritableWorkspaceFsOptions): WorkspaceShellFileSystem {
-  return new WorkspaceFileSystem(workspace, true, options?.incrementalPathIndex)
+  return new WorkspaceFileSystem(workspace, true, options?.incrementalPathIndex ? "incremental" : "full")
+}
+
+/** Just Bash reads directories directly. Only public mounts need a snapshot for getAllPaths(). */
+export function createShellWriteFs(workspace: WritableShellWorkspace): WorkspaceShellFileSystem {
+  return new WorkspaceFileSystem(workspace, true, "none")
 }

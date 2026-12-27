@@ -12,7 +12,7 @@ export default defineEventHandler(async (event) => {
     keys: entries.flatMap(entry => entry.description && entry.names?.length
       ? [{ name: entry.names.at(-1)!, unlocks: entry.description, status: entry.status }]
       : []),
-    sandbox: sandboxError ? { ready: false as const, message: sandboxError.message } : { ready: true as const, provider: sandbox.provider },
+    sandbox: sandboxError ? { ready: false as const, message: sandboxError.message } : { ready: true as const, driver: sandbox.driver },
     forge: forgeError ? { ready: false as const, missing: forgeError.code === "FORGE_MISSING_ENV", message: forgeError.message } : { ready: true as const, auth: forge.auth },
     email: { canSend: email.canSend, to: Boolean(useServerEnv().digest.to) },
     schedule: { cronSecretMissing: Boolean(process.env.VERCEL) && !useServerEnv().schedule.cronSecret },

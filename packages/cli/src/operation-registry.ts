@@ -3,10 +3,12 @@
  * It owns the lookup, the check of the input, read-only mode, and the deadline of a call. `send` takes a call that
  * passed them to the process that runs the operation.
  *
- * Invariants: no handler runs in this process. `send` gets the input as the command line gave it, and `confirmed` only
+ * Invariants: no handler runs in this process. `send` gets the input as the command line gave it, with `cursor` added
+ * when it calls an operation with `resume` again, and the deadline applies to each call. `confirmed` is set only
  * when the person answered the prompt or a script passed --yes, never because of the input. A command writes to the
  * streams of its context, so a pipe gets the whocalls `Result` as JSON.
  */
+import { isRecord } from "@vite-hub/internal/object"
 import { operationCall } from "@vite-hub/internal/operations"
 import { standardIssuePath, standardIssueText } from "@vite-hub/internal/standard-schema"
 
@@ -43,6 +45,10 @@ function invalidInput(operation: AnyOperation, issues: ReadonlyArray<{ message: 
   }
 }
 
+function resumeCursor(output: unknown): unknown {
+  return isRecord(output) ? output.next : undefined
+}
+
 export function operationRegistry<App>(operations: readonly AnyOperation[], version: string, send: (call: OperationCall<App>) => Promise<Result>): Registry<App> {
   const byName = new Map(operations.map(operation => [operation.name, operation]))
   const registry = {
@@ -60,13 +66,18 @@ export function operationRegistry<App>(operations: readonly AnyOperation[], vers
         return refused(name, { code: "WHOCALLS_READ_ONLY", fix: "Run it without --read-only.", why: `${name} is a ${operation.kind} operation and this call is read-only.` })
       }
       const deadline = ctx.timeoutMs ?? (operation.longRunning ? undefined : 30_000)
-      return await send({
+      const callWith = async (callInput: Record<string, unknown>) => await send({
         app: ctx.app,
         confirmed: ctx.confirmedByPerson === true,
-        input,
+        input: callInput,
         operation,
         ...(deadline === undefined ? {} : { signal: AbortSignal.timeout(deadline) }),
       })
+      let result = await callWith(input)
+      while (operation.resume && result.ok && resumeCursor(result.output) !== undefined) {
+        result = await callWith({ ...input, cursor: resumeCursor(result.output) })
+      }
+      return result
     },
   }
   // SAFETY: The CLI reads only the definition of each operation. `call` gives it to `send`, which runs no handler.

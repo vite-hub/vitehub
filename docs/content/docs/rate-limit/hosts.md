@@ -191,3 +191,11 @@ export default defineConfig({
 The deployment name separates the counters. The manifest reports `driver: 'kv'`, `enforcement: 'strict'`, and `scope: 'global'`. Cloudflare KV has no atomic `increment`, so a Cloudflare KV store fails the build with `RATE_LIMIT_KV_STORE_UNSUPPORTED`.
 
 Inspect the generated `wrangler.json` entries and test the deployed Worker. A Node script cannot reach a request-scoped Cloudflare binding.
+
+## Deploy to Netlify and Deno
+
+Netlify and Deno have no default Rate Limit driver. With `rateLimit: true` or `driver: 'auto'`, the production build fails with `INTERNAL_R0002` in `vitehub()`. The standalone Rate Limit plugin reports `RATE_LIMIT_B0002` on Netlify and `RATE_LIMIT_B0003` on Deno.
+
+To share counters across instances, set `rateLimit: { driver: 'kv' }` and use `upstash`, `redis`, or a Postgres `database` as the default KV store. On Deno, the default `deno-kv` store lacks an atomic `increment`, so the build fails with `RATE_LIMIT_KV_STORE_UNSUPPORTED`.
+
+For best-effort limits in one process, set `rateLimit: { driver: 'memory' }`. Each process keeps its own count.

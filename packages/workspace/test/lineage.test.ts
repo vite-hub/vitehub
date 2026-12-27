@@ -22,6 +22,13 @@ describe("lineage", () => {
     expect(readDerivedFrom("data/es.yml", encode(`# Spanish\nderivedFrom: { path: docs/en/guide.md, digest: ${digest} } # translated\n`))).toEqual(expected)
   })
 
+  it("reads aliases but rejects duplicate keys and non-string YAML paths", () => {
+    const source = `path: en.md, digest: ${digest}`
+    expect(readDerivedFrom("es.yml", encode(`original: &source { ${source} }\nderivedFrom: *source`))).toEqual({ digest, path: "en.md" })
+    expect(readDerivedFrom("es.yml", encode(`derivedFrom: { ${source}, path: fr.md }`))).toBeUndefined()
+    expect(readDerivedFrom("es.yml", encode(`derivedFrom: { path: !!timestamp 2026-01-01, digest: ${digest} }`))).toBeUndefined()
+  })
+
   it("reads derivedFrom only from Markdown, YAML, and JSON files", () => {
     const frontmatter = encode(`---\nderivedFrom: { path: docs/en/guide.md, digest: ${digest} }\n---\n`)
     for (const path of ["docs/es/guide.md", "docs/es/guide.markdown", "docs/es/guide.mdx", "docs/es/GUIDE.MD"]) expect(readDerivedFrom(path, frontmatter)).toEqual({ digest, path: "docs/en/guide.md" })

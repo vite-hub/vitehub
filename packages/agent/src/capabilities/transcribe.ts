@@ -1,6 +1,5 @@
 import { defineCapability } from "../capability-runtime.ts"
 import { appendMessageText, arrayBufferByteLength, attachmentStringByteLength, attachmentStringBytes, isArrayBufferValue, isBlobValue, isUint8ArrayValue, uint8ArrayByteLength } from "../messages.ts"
-import { loadAiSdk } from "../internal/ai-sdk-runtime.ts"
 import { isTranscriptionAbortError, isTranscriptionError, transcriptionError } from "./transcription.ts"
 
 import type {
@@ -115,7 +114,7 @@ async function* transcriptionTextStream(
 
 export async function streamTranscription(options: StreamTranscriptionOptions): Promise<StreamingTranscription> {
   // SAFETY: Transcription input normalization establishes the asserted media contract.
-  const aiSdk = await loadAiSdk() as typeof import("ai") & {
+  const aiSdk = await import("ai") as typeof import("ai") & {
     experimental_streamTranscribe?: AiSdkStreamTranscribe
   }
   if (!aiSdk.experimental_streamTranscribe) {
@@ -341,7 +340,7 @@ async function runTranscription(options: StaticTranscribeOptions, audio: AudioPa
     ...transcribeOptions
   } = options
   const maxBytes = normalizeMaxBytes(maxBytesOption)
-  const aiSdk = await loadAiSdk() as typeof import("ai") & {
+  const aiSdk = await import("ai") as typeof import("ai") & {
     experimental_transcribe?: AiSdkTranscribe
     transcribe?: AiSdkTranscribe
   }

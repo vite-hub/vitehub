@@ -5,7 +5,7 @@ import vue from "@vitejs/plugin-vue"
 
 import { registrySourceStyles } from "../ui/registry/source-styles.ts"
 import { standaloneUI } from "../ui/src/standalone/vite.ts"
-import { keepConfigWorkerLimit } from "../../vitest.shared.ts"
+import { keepConfigWorkerLimit, recheckOptionalPeers } from "../../vitest.shared.ts"
 
 const largeMemoryTests = [
   "test/agent-channel-replay.test.ts",
@@ -15,7 +15,6 @@ const largeMemoryTests = [
   "test/auth-database-postgres-uuid.test.ts",
   "test/auth-postgres-migrate.test.ts",
   "test/auth-relations.test.ts",
-  "test/cloudflare-migration-order.test.ts",
   "test/console-database-postgres.test.ts",
   "test/console-operation-loader.test.ts",
   "test/content-cms-store-zero-config.test.ts",
@@ -23,6 +22,7 @@ const largeMemoryTests = [
   "test/content-preview-build.test.ts",
   "test/deployment-integration.test.ts",
   "test/drizzle-build-check.test.ts",
+  "test/flags-example.test.ts",
   "test/forge-build-check.test.ts",
   "test/i18n-build.test.ts",
   "test/nuxt-deno-schedule.test.ts",
@@ -30,10 +30,12 @@ const largeMemoryTests = [
   "test/nuxt-vercel-workflow.test.ts",
 ]
 
+const migrationOrderTest = "test/cloudflare-migration-order.test.ts"
+
 const envWorkers = Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10)
 
 export default defineConfig({
-  plugins: [registrySourceStyles(), vue(), standaloneUI(), keepConfigWorkerLimit(1)],
+  plugins: [registrySourceStyles(), vue(), standaloneUI(), keepConfigWorkerLimit(1), recheckOptionalPeers()],
   resolve: {
     alias: [
       { find: /^#vitehub\/console\/app$/, replacement: fileURLToPath(new URL("./test/fixtures/console-app.ts", import.meta.url)) },
@@ -50,7 +52,7 @@ export default defineConfig({
         test: {
           name: "vite-hub",
           include: ["test/**/*.test.ts"],
-          exclude: [...configDefaults.exclude, ...largeMemoryTests],
+          exclude: [...configDefaults.exclude, ...largeMemoryTests, migrationOrderTest],
         },
       },
       {
@@ -60,6 +62,14 @@ export default defineConfig({
           include: largeMemoryTests,
           fileParallelism: false,
           sequence: { groupOrder: 1 },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "migration-order",
+          include: [migrationOrderTest],
+          sequence: { groupOrder: 2 },
         },
       },
     ],

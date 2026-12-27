@@ -1,5 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -8,26 +7,25 @@ import { kvUnsupportedOperationError } from "../src/errors.ts"
 import createDenoKVDriver from "../src/runtime/deno-kv.ts"
 import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 import createUpstashKVDriver from "../src/runtime/upstash-driver.ts"
+import { openFsLite, tempDir } from "./fixtures/setup.ts"
 
 const claims = (count: number, claim: () => Promise<boolean>) => Promise.all(Array.from({ length: count }, claim))
 
 describe("fs-lite", () => {
   let base: string
-  beforeEach(async () => { base = await mkdtemp(join(tmpdir(), "vitehub-kv-set-if-absent-")) })
-  afterEach(() => rm(base, { force: true, recursive: true }))
+  beforeEach(async () => { base = await tempDir("vitehub-kv-set-if-absent-") })
 
   it("lets exactly one of many concurrent calls write the key", async () => {
-    const storage = createHostedKVStorage({ store: { driver: "fs-lite", base } })
+    const storage = openFsLite(base)
     const results = await claims(20, () => storage.setIfAbsentItem!("uploads/ticket", { at: 1 }))
 
     expect(results.filter(Boolean)).toHaveLength(1)
     expect(await storage.getItem("uploads:ticket")).toEqual({ at: 1 })
     expect(await readFile(join(base, "key-uploads%3Aticket"), "utf8")).toBe("{\"at\":1}")
-    await storage.dispose()
   })
 
   it("keeps a value that set() wrote and writes again after delete()", async () => {
-    const storage = createHostedKVStorage({ store: { driver: "fs-lite", base } })
+    const storage = openFsLite(base)
     await storage.setItem("invite", "first")
 
     expect(await storage.setIfAbsentItem!("invite", "second")).toBe(false)
@@ -35,11 +33,10 @@ describe("fs-lite", () => {
     await storage.removeItem("invite")
     expect(await storage.setIfAbsentItem!("invite", "second")).toBe(true)
     expect(await storage.getItem("invite")).toBe("second")
-    await storage.dispose()
   })
 
   it("never shows a partial value to a call that lost", async () => {
-    const storage = createHostedKVStorage({ store: { driver: "fs-lite", base } })
+    const storage = openFsLite(base)
     const value = "x".repeat(8 * 1024 * 1024)
     const reads = await claims(4, async () => {
       if (await storage.setIfAbsentItem!("big", value)) return true
@@ -49,35 +46,31 @@ describe("fs-lite", () => {
 
     expect(reads.filter(Boolean)).toHaveLength(1)
     expect((await readdir(base)).filter(name => !name.startsWith(".unstorage-tmp-vitehub-")).sort()).toEqual(["key-big"])
-    await storage.dispose()
   })
 
   it("stages values inside the store and keeps staged files out of key listings", async () => {
-    const storage = createHostedKVStorage({ store: { driver: "fs-lite", base } })
+    const storage = openFsLite(base)
     await writeFile(join(base, ".unstorage-tmp-0a1b2c3d-0000-4000-8000-000000000000"), "staged")
     await storage.setIfAbsentItem!("token", 1)
 
     expect(await storage.getKeys()).toEqual(["token"])
     expect(await storage.listKeys({ limit: 10 })).toEqual({ keys: ["token"] })
-    await storage.dispose()
   })
 
   it("rejects undefined instead of writing a value", async () => {
-    const storage = createHostedKVStorage({ store: { driver: "fs-lite", base } })
+    const storage = openFsLite(base)
 
     await expect(storage.setIfAbsentItem!("missing", undefined)).rejects.toThrow("needs a value")
     expect(await storage.hasItem("missing")).toBe(false)
-    await storage.dispose()
   })
 
   it("claims a key that is also the prefix of another key", async () => {
-    const storage = createHostedKVStorage({ store: { driver: "fs-lite", base } })
+    const storage = openFsLite(base)
     await storage.setItem("nonce:child", 1)
 
     await expect(storage.setIfAbsentItem!("nonce", 1)).resolves.toBe(true)
     await expect(storage.setIfAbsentItem!("nonce", 2)).resolves.toBe(false)
     await expect(storage.getItem("nonce:child")).resolves.toBe(1)
-    await storage.dispose()
   })
 })
 

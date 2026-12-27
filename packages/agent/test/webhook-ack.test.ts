@@ -1,6 +1,4 @@
 import { createHmac } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -10,6 +8,7 @@ import { defineAgent } from "../src/index.ts"
 import { drainDeferredWebhookAdmissions } from "@vite-hub/channels/server"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const secret = "ack-secret"
 const scope = "webhook:ack:hook:hook:"
@@ -27,7 +26,7 @@ function deferred() {
 }
 
 async function setup(options: { ackTimeoutMs?: number | false, signature?: "github" | "stripe", url?: string } = {}) {
-  const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-ack-"))
+  const stateDir = await tempDir("vitehub-webhook-ack-")
   const state = createLibsqlAgentState({ url: options.url ?? `file:${join(stateDir, "state.sqlite")}` })
   const invokes: number[] = []
   let gate: Promise<void> | undefined
@@ -64,7 +63,6 @@ async function setup(options: { ackTimeoutMs?: number | false, signature?: "gith
   const handler = create()
   cleanups.push(async () => {
     await state.disconnect()
-    await rm(stateDir, { force: true, recursive: true })
   })
   const sign = (body: string) => {
     if (options.signature !== "stripe") return `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`

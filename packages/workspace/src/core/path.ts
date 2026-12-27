@@ -1,6 +1,5 @@
 import { isAbsolute, relative, resolve, sep } from "node:path"
 import { createHash } from "node:crypto"
-import { minimatch } from "minimatch"
 
 import { workspacePathError } from "./errors.ts"
 import { normalizeSafeWorkspacePath } from "../internal/path.ts"
@@ -43,13 +42,6 @@ export function resolveInside(root: string, path = ""): string {
 
 export function compareWorkspacePaths(left: string, right: string): number {
   return left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0)
-}
-
-export function matchesAny(path: string, patterns?: string | string[]): boolean {
-  if (!patterns) return true
-  const list = Array.isArray(patterns) ? patterns : [patterns]
-  const normalizedPath = normalizeWorkspacePath(path)
-  return list.some(pattern => minimatch(normalizedPath, normalizeWorkspacePath(pattern), { dot: true }))
 }
 
 const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get

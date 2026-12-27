@@ -1,13 +1,13 @@
 import { apiKey } from "@better-auth/api-key"
 import { memoryAdapter } from "better-auth/adapters/memory"
 import { APIError, createAuthMiddleware } from "better-auth/api"
-import { defineHandler, HTTPError } from "h3"
-import { installStandardContext } from "@vite-hub/runtime/internal/h3"
+import { HTTPError } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { AuthAccessPolicy } from "../src/index.ts"
 import { createAuthForRequest, getAuthForDefinition, handleAuthRequest, requireAuth, requireCaller, resetAuth, withAuth } from "../src/internal/server.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { cookieHeader, memoryTables, serveH3, signUpRequest } from "./support/http.ts"
 
 const origin = "http://localhost:3000"
 
@@ -17,11 +17,10 @@ afterEach(() => {
 })
 
 function createApiKeyAuth(extra: { access?: { policy: AuthAccessPolicy } } = {}) {
-  const db: Record<string, Record<string, unknown>[]> = { account: [], apikey: [], session: [], user: [], verification: [] }
   return defineFixedAuth({
     ...extra,
     databaseHooks: { user: { create: { before: async user => ({ data: { ...user, emailVerified: true } }) } } },
-    database: memoryAdapter(db),
+    database: memoryAdapter(memoryTables({ extra: { apikey: [] } })),
     emailAndPassword: { enabled: true },
     plugins: [apiKey({ enableSessionForAPIKeys: true })],
     session: { additionalFields: { region: { type: "string", required: true, defaultValue: "local" } } },
@@ -62,7 +61,7 @@ describe("requireAuth() with the API Key plugin", () => {
 
   it("sends the headers that a Better Auth hook gives its refusal", async () => {
     const definition = defineFixedAuth({
-      database: memoryAdapter({ account: [], session: [], user: [], verification: [] }),
+      database: memoryAdapter(memoryTables()),
       hooks: {
         before: createAuthMiddleware(async (ctx) => {
           if (ctx.path !== "/get-session") return
@@ -74,13 +73,12 @@ describe("requireAuth() with the API Key plugin", () => {
       },
       secret: "vitehub-api-key-refusal-test-secret-8c2f4a1e9d",
     })
-    const app = defineHandler(async (event) => {
-      installStandardContext(event)
+    const fetchEvent = serveH3(async (event) => {
       const { user } = await requireAuth(event, definition)
       return { id: user.id }
-    })
+    }, origin)
 
-    const response = await app.fetch(new Request(`${origin}/api/jobs`, { headers: { accept: "application/json" } }))
+    const response = await fetchEvent("/api/jobs", { headers: { accept: "application/json" } })
 
     expect(response.status).toBe(401)
     expect(response.headers.get("www-authenticate")).toBe("Bearer error=\"invalid_token\"")
@@ -90,16 +88,12 @@ describe("requireAuth() with the API Key plugin", () => {
 
   it("accepts a valid API key without the additional fields of a stored session", async () => {
     const definition = createApiKeyAuth()
-    const signUp = await handleAuthRequest(definition, new Request(`${origin}/api/auth/sign-up/email`, {
-      body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "passwordpassword" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
+    const signUp = await handleAuthRequest(definition, signUpRequest(origin))
     const { user } = await signUp.json() as { user: { id: string } }
     const auth = getAuthForDefinition(definition) as unknown as { api: { createApiKey: (input: { body: { userId: string } }) => Promise<{ key: string }> } }
     const { key } = await auth.api.createApiKey({ body: { userId: user.id } })
 
-    const cookie = signUp.headers.getSetCookie().map(value => value.split(";", 1)[0]).join("; ")
+    const cookie = cookieHeader(signUp)
     await expect(requireAuth(new Request(`${origin}/api/jobs`, { headers: { cookie } }), definition))
       .resolves.toMatchObject({ session: { region: "local", userId: user.id } })
     const authorization = await requireAuth(apiRequest(key), definition)
@@ -110,11 +104,7 @@ describe("requireAuth() with the API Key plugin", () => {
 
 describe("API keys and the access policy", () => {
   async function signUpWithKey(definition: ReturnType<typeof createApiKeyAuth>, email: string) {
-    const signUp = await handleAuthRequest(definition, new Request(`${origin}/api/auth/sign-up/email`, {
-      body: JSON.stringify({ email, name: email, password: "passwordpassword" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
+    const signUp = await handleAuthRequest(definition, signUpRequest(origin, { email, name: email }))
     const { user } = await signUp.json() as { user: { id: string } }
     const auth = getAuthForDefinition(definition) as unknown as { api: { createApiKey: (input: { body: { userId: string } }) => Promise<{ key: string }> } }
     return (await auth.api.createApiKey({ body: { userId: user.id } })).key

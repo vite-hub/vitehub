@@ -1,7 +1,5 @@
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
-import process from "node:process"
-import { createInterface } from "node:readline/promises"
 import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
 
@@ -10,27 +8,24 @@ import { locateViteHubConfig } from "@vite-hub/internal/config-edit"
 import { hostFromNitroPreset } from "@vite-hub/internal/deployment"
 import { resolveHostCredentials } from "@vite-hub/internal/host-credentials"
 import { isRecord } from "@vite-hub/internal/object"
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { basename, join } from "pathe"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
-import { interactiveTerminal } from "../interactive.ts"
-import { build, readBuildOutput } from "./build-output.ts"
+import { confirmOnTerminal, interactiveTerminal } from "../interactive.ts"
+import { build, readBuildOutput, requireBuildScript } from "./build-output.ts"
 import { formatFailedChecks, rollbackFor, runDeployChecks, submitIndexNow } from "./deploy/after.ts"
 import { formatDeployConsole, linkDeployedApp, openDeployConsole, readsConsoleKey } from "./deploy/console.ts"
 import { checkoutPushError, formatDeployCheckouts, prepareDeployCheckouts, pushDeployCheckouts } from "./deploy/checkouts.ts"
-import { cloudflareAdapter } from "./deploy/cloudflare.ts"
-import { denoAdapter, denoOrganization } from "./deploy/deno.ts"
 import { createDeployRun, readDeployCommit } from "./deploy/host.ts"
 import { readLiveDeployment } from "./deployments.ts"
-import { netlifyAdapter } from "./deploy/netlify.ts"
 import { checkPreviewResources, consumePreview, type PreviewResource } from "./deploy/preview.ts"
 import { provisionForDeploy } from "./deploy/provision.ts"
-import { hasVercelLogin, resolveVercelTarget, vercelAdapter, vercelDeployLink } from "./deploy/vercel.ts"
 import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { checkDeployEnv, hostEnvs } from "./env.ts"
 import { addSetupLink, ensureViteHubGitignore, hostRequired, readSetupLinks, selectSetupLink, writeSeparateResourcesNote } from "./link.ts"
 import { readSetupProject } from "./project.ts"
-import { readSetupHost, shellQuote } from "./status.ts"
+import { readSetupHost } from "./status.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { HostCredentials } from "@vite-hub/internal/host-credentials"
@@ -173,7 +168,7 @@ function readDeployOptions(args: readonly string[]): SetupDeployArgs {
 }
 
 function rerunCommand(args: SetupDeployArgs, extra: { provision?: boolean, temporary?: boolean } = {}): string {
-  return ["vitehub deploy", ...(args.host ? [`--host ${args.host}`] : []), ...(args.preview ? ["--preview", ...args.allowShared.map(resource => `--allow-shared ${shellQuote(resource)}`)] : []), ...(args.pushEnv ? ["--push-env"] : []), ...(args.build ? [] : ["--no-build"]), ...(args.provision && extra.provision !== false ? [] : ["--no-provision"]), ...(args.push ? [] : ["--no-push"]), ...(args.check ? [] : ["--no-check"]), ...(args.indexNow ? [] : ["--no-index-now"]), ...(args.console ? [] : ["--no-console"]), ...(args.temporary || extra.temporary ? ["--temporary"] : []), "--yes", ...(args.json ? ["--json"] : [])].join(" ")
+  return ["vitehub deploy", ...(args.host ? [`--host ${args.host}`] : []), ...(args.preview ? ["--preview", ...args.allowShared.map(resource => `--allow-shared ${shellArgument(resource)}`)] : []), ...(args.pushEnv ? ["--push-env"] : []), ...(args.build ? [] : ["--no-build"]), ...(args.provision && extra.provision !== false ? [] : ["--no-provision"]), ...(args.push ? [] : ["--no-push"]), ...(args.check ? [] : ["--no-check"]), ...(args.indexNow ? [] : ["--no-index-now"]), ...(args.console ? [] : ["--no-console"]), ...(args.temporary || extra.temporary ? ["--temporary"] : []), "--yes", ...(args.json ? ["--json"] : [])].join(" ")
 }
 
 function supportedHost(host: string): DeployHost {
@@ -246,22 +241,15 @@ function credentialsMissing(host: DeployHost, credentials: Extract<HostCredentia
   })
 }
 
-async function confirmDeploy(name: string, host: DeployHost, preview: boolean): Promise<boolean> {
-  const terminal = createInterface({ input: process.stdin, output: process.stderr })
-  try {
-    return /^y(?:es)?$/iu.test((await terminal.question(`Deploy ${name} to ${host}${preview ? " as a preview" : " production"}? [y/N] `)).trim())
-  }
-  finally {
-    terminal.close()
-  }
-}
-
 async function hostAdapter(host: DeployHost, context: DeployContext): Promise<DeployAdapter> {
   switch (host) {
-    case "cloudflare": return await cloudflareAdapter(context)
-    case "vercel": return vercelAdapter(context)
-    case "netlify": return netlifyAdapter(context)
-    case "deno": return await denoAdapter(context, denoOrganization(context.link, context.env))
+    case "cloudflare": return await (await import("./deploy/cloudflare.ts")).cloudflareAdapter(context)
+    case "vercel": return (await import("./deploy/vercel.ts")).vercelAdapter(context)
+    case "netlify": return (await import("./deploy/netlify.ts")).netlifyAdapter(context)
+    case "deno": {
+      const { denoAdapter, denoOrganization } = await import("./deploy/deno.ts")
+      return await denoAdapter(context, denoOrganization(context.link, context.env))
+    }
   }
 }
 
@@ -311,22 +299,24 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   const { host, link: savedLink } = await deployTarget(project, links, args.host, context.env)
   if (args.preview && host === "deno") throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_UNSUPPORTED({ host }), setupExitCodes.conflict)
   const credentials = await resolveHostCredentials(host, { cwd: project.root, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
-  const vercelLogin = host === "vercel" && !credentials.ok && await hasVercelLogin(project.root, context)
+  const vercelModule = host === "vercel" ? await import("./deploy/vercel.ts") : undefined
+  const vercelLogin = vercelModule && !credentials.ok ? await vercelModule.hasVercelLogin(project.root, context) : false
   if (args.temporary && vercelLogin) throw temporaryUnsupported("It is for a machine without a vercel login, and a saved CLI login was found.")
   if (args.temporary) assertTemporary(host, args, credentials, project, context.env)
   else if (!credentials.ok && !vercelLogin) throw credentialsMissing(host, credentials, args)
-  const link = host === "vercel" && !args.temporary ? await resolveVercelTarget(project.root, context.env, savedLink) : savedLink
+  const link = vercelModule && !args.temporary ? await vercelModule.resolveVercelTarget(project.root, context.env, savedLink) : savedLink
 
   const interactive = !args.json && interactiveTerminal(context.env)
   if (!args.yes) {
     if (!interactive) {
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub deploy` publishes the app and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, { rerun: rerunCommand(args) })
     }
-    if (!await confirmDeploy(link?.project.name ?? basename(project.root), host, args.preview)) {
+    if (!await confirmOnTerminal(`Deploy ${link?.project.name ?? basename(project.root)} to ${host}${args.preview ? " as a preview" : " production"}? [y/N] `)) {
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] The deploy was not confirmed. Nothing was deployed." }), setupExitCodes.error)
     }
   }
 
+  if (args.build) await requireBuildScript(project)
   const provisioned = args.provision && !args.temporary && !args.preview
     ? await provisionForDeploy({ build: args.build, credentials, host, json: args.json, link, rerun: rerunCommand(args, { provision: false }), yes: args.yes }, context)
     : undefined
@@ -340,7 +330,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   const projectName = link?.project.name ?? output.identityName
   if (!args.temporary && savedLink && link && output.identityName && output.identityName !== link.project.name) writeLinkedNameNote(context, host, link, output.identityName)
   if (!projectName) throw setupFailure(cliErrorDiagnostics.SETUP_LINK_NAME_REQUIRED(), setupExitCodes.inputNeeded, { missing: [{ field: "project" }], rerun: "vitehub link --project <name>" })
-  const deployLink = host === "vercel" && !args.temporary ? link ?? vercelDeployLink(projectName, context.env) : link
+  const deployLink = vercelModule && !args.temporary ? link ?? vercelModule.vercelDeployLink(projectName, context.env) : link
   const secrets = credentials.ok ? [credentials.token] : []
   const run = createDeployRun(context.stderr, secrets)
   const consoleStep = args.console && !args.temporary && readsConsoleKey(output.env) ? await openDeployConsole(context) : undefined
@@ -423,7 +413,7 @@ function writeLinkedNameNote(context: Pick<ViteHubCliContext, "stderr">, host: D
   const selector = { cloudflare: "account-id", deno: "organization", netlify: "team-slug", vercel: "team-id" }[host]
   const account = host === "netlify" ? undefined : link.account?.id
   const placeholder = `<${selector}>`
-  const command = `vitehub link --host ${host} --project ${shellQuote(built)} --account ${account ? shellQuote(account) : placeholder}${host === "deno" ? "" : " --create"}`
+  const command = `vitehub link --host ${host} --project ${shellArgument(built)} --account ${account ? shellArgument(account) : placeholder}${host === "deno" ? "" : " --create"}`
   const chooseAccount = account ? "" : ` Replace ${placeholder} with the ${host} ${selector.replaceAll("-", " ")} you want to use.`
   const createFirst = host === "deno" ? "create the app in Deno Deploy first, then " : ""
   context.stderr.write(`[vitehub] Deploying to the ${host} project ${linked} of .vitehub/link.json. The build names the app ${buildName}, but the link wins. To deploy to ${buildName}, ${createFirst}run \`${command}\` and deploy again.${chooseAccount} To keep ${linked}, set \`name: ${linked}\` in the ViteHub options.\n`)
@@ -490,7 +480,7 @@ function checkFailed(deployed: SetupDeployOutput, host: DeployHost, previous: Pr
 }
 
 export const deployCommand: ViteHubCliCommand = {
-  description: "Create the missing host resources, build the app for a linked host, check its env, and deploy it with your local login. --host picks the host. Pushes the checkout folders of vitehub.lock.",
+  description: "Deploy the app to a linked host with your local login. It first creates the missing host resources, builds the app, and checks its env. --host picks the host. Pushes the checkout folders of vitehub.lock.",
   name: "deploy",
   run: async (args, context) => {
     const json = args.includes("--json")

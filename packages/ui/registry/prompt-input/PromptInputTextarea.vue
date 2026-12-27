@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { usePromptInput } from "./context.ts";
+import { pastedFiles, sendsOnEnter } from "./core.ts";
 import { touchOnly } from "./files.ts";
 
 const context = usePromptInput();
@@ -10,8 +11,7 @@ onMounted(() => {
 });
 
 function onKeydown(event: KeyboardEvent) {
-  if (!context || event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-  if (touchOnly()) return;
+  if (!context || !sendsOnEnter(event)) return;
   event.preventDefault();
   if (context.status.value === "ready" && !context.disabled.value && !context.readonly.value) context.requestSubmit();
 }
@@ -19,8 +19,7 @@ function onKeydown(event: KeyboardEvent) {
 async function onPaste(event: ClipboardEvent) {
   const clipboard = event.clipboardData;
   if (!context?.takesFiles.value || !clipboard) return;
-  const hasText = clipboard.getData("text/plain").length > 0;
-  const files = Array.from(clipboard.files).filter((file) => file.type.startsWith("image/") || !hasText);
+  const files = pastedFiles(clipboard);
   if (files.length > 0) await context.addFiles(files, () => event.preventDefault());
 }
 

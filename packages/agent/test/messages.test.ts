@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest"
 
-import { createAgentChatData, getToolInvocations } from "../src/messages.ts"
+import { attachmentStringByteLength, attachmentStringBytes, createAgentChatData, getToolInvocations } from "../src/messages.ts"
 
 describe("createAgentChatData", () => {
   it("derives the latest values from native data parts", () => {
@@ -39,5 +39,30 @@ describe("getToolInvocations", () => {
       name: "write",
       state: "approval-required",
     }])
+  })
+})
+
+describe("string attachments", () => {
+  it.each(["100% ready", "π 😀 \uD800", "data:text/plain,%25😀"])("counts text bytes for %j", (value) => {
+    expect(attachmentStringByteLength(value, "text/plain")).toBe(attachmentStringBytes(value, "text/plain").byteLength)
+  })
+
+  it.each([
+    ["", []],
+    ["AA==", [0]],
+    ["+/8=", [251, 255]],
+    ["-_8", [251, 255]],
+    ["data:image/png;BASE64,\u00A0+\n/8= ", [251, 255]],
+    ["YQ= \t=\n", [97]],
+  ] as const)("counts and decodes %j", (value, bytes) => {
+    expect(attachmentStringByteLength(value, "image/png")).toBe(bytes.length)
+    expect(attachmentStringBytes(value, "image/png")).toEqual(Uint8Array.from(bytes))
+  })
+
+  it("counts code points in malformed input and rejects it on decode", () => {
+    expect(attachmentStringByteLength("😀AA", "image/png")).toBe(2)
+    for (const value of ["😀AA", "A", "A===", "A!AA"]) {
+      expect(() => attachmentStringBytes(value, "image/png")).toThrow()
+    }
   })
 })

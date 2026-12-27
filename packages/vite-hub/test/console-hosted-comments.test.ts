@@ -68,6 +68,37 @@ describe("the Hosted Comments pill of an app without Comments", () => {
     expect(hostedCommentsKeys({})).toEqual([])
   })
 
+  it("reflects env additions, rotations, blanks, deletions, and malformed keys immediately", async () => {
+    const second = await consoleTestKey("CONSOLE_DEADBEEF")
+    const third = await consoleTestKey("CONSOLE_00000001")
+    const env: Record<string, unknown> = { OTHER: "x", VITEHUB_CONSOLE_KEY_CONSOLE_0A1B2C3D: key.publicKey }
+
+    const firstResult = hostedCommentsKeys(env)
+    expect(firstResult).toEqual([key.publicKey])
+    firstResult.push("mutated")
+    expect(hostedCommentsKeys(env)).toEqual([key.publicKey])
+
+    env.VITEHUB_CONSOLE_KEY_CONSOLE_DEADBEEF = ` ${second.publicKey} `
+    env.VITEHUB_CONSOLE_KEY_CONSOLE_00000001 = third.publicKey
+    expect(hostedCommentsKeys(env)).toEqual([third.publicKey, key.publicKey, second.publicKey])
+
+    env.VITEHUB_CONSOLE_KEY_CONSOLE_DEADBEEF = "not-a-key"
+    expect(hostedCommentsKeys(env)).toEqual([])
+
+    env.VITEHUB_CONSOLE_KEY_CONSOLE_DEADBEEF = "   "
+    expect(hostedCommentsKeys(env)).toEqual([third.publicKey, key.publicKey])
+
+    delete env.VITEHUB_CONSOLE_KEY_CONSOLE_00000001
+    delete env.VITEHUB_CONSOLE_KEY_CONSOLE_0A1B2C3D
+    expect(hostedCommentsKeys(env)).toEqual([])
+
+    vi.stubEnv("VITEHUB_CONSOLE_KEY_CONSOLE_DEADBEEF", second.publicKey)
+    expect(await served("/")).toContain(JSON.stringify(`${key.publicKey} ${second.publicKey}`))
+    vi.stubEnv("VITEHUB_CONSOLE_KEY_CONSOLE_DEADBEEF", "")
+    expect(await served("/")).toContain(JSON.stringify(key.publicKey))
+    expect(await served("/")).not.toContain(second.publicKey)
+  })
+
   it("wraps the fetch of the Nitro app and changes only HTML pages", async () => {
     const nitroApp = { fetch: async (request: Request) => request.url.endsWith(".json") ? Response.json({ ok: true }) : html() }
     viteHubConsoleHostedComments(nitroApp)

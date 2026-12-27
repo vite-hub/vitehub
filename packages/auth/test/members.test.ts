@@ -8,14 +8,13 @@ import { defineAuth } from "../src/index.ts"
 import { createAuthConsole } from "../src/console-runtime.ts"
 import { createAuthForRequest, resetAuth } from "../src/internal/server.ts"
 import { stateless } from "../src/presets.ts"
-import { openSignUpRow } from "./open-sign-ups.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest, cookieHeader, memoryTables, signUpRequest, socialOAuth, stubGitHub } from "./support/http.ts"
 
 const origin = "https://app.example.com"
 const github = { clientId: "client", clientSecret: "secret" }
 
 type Auth = ReturnType<typeof createAuthForRequest>
-interface Row { [key: string]: unknown }
 
 afterEach(() => {
   vi.useRealTimers()
@@ -24,25 +23,8 @@ afterEach(() => {
   resetAuth()
 })
 
-function stubGitHub(account: { id: number, email: string, verified?: boolean, orgs?: Record<string, number> }) {
-  const realFetch = globalThis.fetch
-  vi.stubGlobal("fetch", async (...args: Parameters<typeof fetch>) => {
-    const [input] = args
-    const url = new URL(input instanceof Request ? input.url : String(input))
-    if (url.href.startsWith("https://github.com/login/oauth/access_token")) return Response.json({ access_token: `gho_${account.id}`, token_type: "bearer", scope: "read:user,user:email,read:org" })
-    if (url.href === "https://api.github.com/user") return Response.json({ id: account.id, login: "person", name: "Person", email: account.email, avatar_url: "" })
-    if (url.href === "https://api.github.com/user/emails") return Response.json([{ email: account.email, primary: true, verified: account.verified ?? true, visibility: "public" }])
-    const membership = /^https:\/\/api\.github\.com\/user\/memberships\/orgs\/(.+)$/.exec(url.href)
-    if (membership) {
-      const status = account.orgs?.[decodeURIComponent(membership[1]!)] ?? 404
-      return status === 200 ? Response.json({ state: "active" }) : new Response(null, { status })
-    }
-    return await realFetch(...args)
-  })
-}
-
 function createMembersAuth(options: { plugins?: BetterAuthPlugin[] } = {}) {
-  const db: Record<string, Row[]> = { account: [], session: [], user: [], verification: [openSignUpRow()] }
+  const db = memoryTables({ openSignUps: true })
   const definition = defineFixedAuth({
     database: memoryAdapter(db),
     emailAndPassword: { enabled: true },
@@ -52,42 +34,20 @@ function createMembersAuth(options: { plugins?: BetterAuthPlugin[] } = {}) {
   return { db, definition, auth: () => createAuthForRequest(definition, new Request(origin)) }
 }
 
-function cookieHeader(...responses: Response[]) {
-  const cookies = new Map<string, string>()
-  for (const value of responses.flatMap(response => response.headers.getSetCookie())) {
-    const pair = value.split(";")[0]!
-    const name = pair.slice(0, pair.indexOf("="))
-    if (/;\s*max-age=0(?:;|$)/i.test(value)) cookies.delete(name)
-    else cookies.set(name, pair)
-  }
-  return [...cookies.values()].join("; ")
-}
-
 async function githubSignIn(auth: Auth) {
-  const start = await auth.handler(new Request(`${origin}/api/auth/sign-in/social`, {
-    body: JSON.stringify({ provider: "github", callbackURL: "/", errorCallbackURL: "/sign-in" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  const { start, callback, authorizeURL, error } = await socialOAuth(request => auth.handler(request), origin, { errorCallbackURL: "/sign-in" })
   expect(start.status).toBe(200)
-  const { url } = await start.json() as { url: string }
-  const state = new URL(url).searchParams.get("state")
-  const callback = await auth.handler(new Request(`${origin}/api/auth/callback/github?code=code&state=${state}`, { headers: { cookie: cookieHeader(start) } }))
   expect(callback.status).toBe(302)
-  return { callback, authorizeURL: new URL(url), error: new URL(callback.headers.get("location")!, origin).searchParams.get("error") }
+  return { callback, authorizeURL, error }
 }
 
 async function sessionOf(auth: Auth, response: Response) {
-  const session = await auth.handler(new Request(`${origin}/api/auth/get-session`, { headers: { cookie: cookieHeader(response) } }))
+  const session = await auth.handler(authRequest(origin, "get-session", undefined, { cookie: cookieHeader(response) }))
   return await session.json() as { user: { email: string } } | null
 }
 
 function signUp(auth: Auth, email: string) {
-  return auth.handler(new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email, name: email, password: "correct-horse-battery" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  return auth.handler(signUpRequest(origin, { email, name: email, password: "correct-horse-battery" }))
 }
 
 describe("VITEHUB_MEMBERS", () => {
@@ -182,7 +142,7 @@ describe("VITEHUB_MEMBERS", () => {
 
   it("refuses an organization sign-up before Better Auth stores the GitHub account", async () => {
     vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
-    const db: Record<string, Row[]> = { account: [], session: [], user: [], verification: [] }
+    const db = memoryTables()
     const storedAccounts = vi.fn()
     const definition = defineFixedAuth({
       database: memoryAdapter(db),
@@ -255,7 +215,7 @@ describe("VITEHUB_MEMBERS", () => {
 
   it("lets a user sign up when an app hook gives the admin role", async () => {
     vi.stubEnv("VITEHUB_MEMBERS", "ada@example.com")
-    const db: Record<string, Row[]> = { account: [], session: [], user: [], verification: [] }
+    const db = memoryTables()
     const definition = defineFixedAuth({
       database: memoryAdapter(db),
       emailAndPassword: { enabled: true },

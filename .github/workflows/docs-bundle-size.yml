@@ -5,15 +5,12 @@ on:
     branches:
       - main
     paths:
-      - docs/**
-      - "!docs/evals/**"
-      - "!docs/test/**"
-      - "!docs/DESIGN.md"
-      - packages/docs/**
-      - packages/ui/**
-      - packages/icons/**
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
+      - docs/app/**
+      - "!docs/app/examples/**"
+      - docs/nuxt.config.ts
+      - docs/package.json
+      - packages/docs/src/**
+      - packages/docs/runtime/**
       - .github/workflows/docs-bundle-size.yml
 
 permissions:

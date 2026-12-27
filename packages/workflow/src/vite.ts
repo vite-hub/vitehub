@@ -606,7 +606,7 @@ export function hubWorkflow(workflow?: WorkflowOptions, internalOptions: Interna
             const projectRoot = workflowProjectRoot(resolved ?? {})
             const nitro = Reflect.get(resolved ?? {}, "nitro") as { rollupConfig?: { plugins?: Array<{ name?: string }> } } | undefined
             const inNitro = nitro?.rollupConfig?.plugins?.some(plugin => plugin?.name === "vitehub-workflow-cloudflare-exports") ?? false
-            const resources = inspectWorkflowResources({ binding: cloudflare.binding, contributions, name: cloudflare.name, projectRoot, rootDir: inNitro ? projectRoot : viteRoot, serverDirs })
+            const resources = inspectWorkflowResources({ binding: cloudflare.binding, contributions, name: cloudflare.name, namePrefix: cloudflare.driver === "cloudflare" ? cloudflare.namePrefix : undefined, projectRoot, rootDir: inNitro ? projectRoot : viteRoot, serverDirs })
             return inNitro ? resources : resources.map(resource => ({ ...resource, standalone: true }))
           },
         }

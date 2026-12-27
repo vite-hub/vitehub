@@ -12,8 +12,7 @@
  */
 import * as v from "valibot"
 
-import { defineOperation, invalidDefinition, operationInputJsonSchema, reservedOperationFlags } from "../operation-definition.ts"
-import { isRecord } from "../object.ts"
+import { defineOperation, invalidDefinition, operationInputKeys, reservedOperationFlags } from "../operation-definition.ts"
 
 import type { OperationDefinition, OperationInit } from "../operation-definition.ts"
 
@@ -69,8 +68,7 @@ export function defineConsoleOperation<Output>() {
     }
     const operation: ConsoleOperation<Name, Input, Output, Accepts> = { ...defineOperation({ openWorld: false, ...definition, run, section: false }, { flags: consoleOperationFlags }), section: false }
     const confirm = consoleOperationConfirmKey(operation)
-    const properties = operationInputJsonSchema(operation).properties
-    if (confirm && !(isRecord(properties) && confirm in properties)) throw invalidDefinition(name, `the input has no ${JSON.stringify(confirm)} key to confirm the call.`)
+    if (confirm && !operationInputKeys(operation.input).includes(confirm)) throw invalidDefinition(name, `the input has no ${JSON.stringify(confirm)} key to confirm the call.`)
     return operation
   }
 }

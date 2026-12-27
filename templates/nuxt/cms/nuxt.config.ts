@@ -1,4 +1,5 @@
 import tailwindcss from "@tailwindcss/vite"
+import { detectHost } from "vite-hub"
 import { env } from "vite-hub/env"
 
 export default defineNuxtConfig({
@@ -8,7 +9,7 @@ export default defineNuxtConfig({
   vite: { plugins: [tailwindcss()] },
   vitehub: {
     console: true,
-    database: process.env.NITRO_PRESET?.startsWith("cloudflare") ? true : {
+    database: detectHost() === "cloudflare" ? true : {
       connection: {
         url: env({ default: "file:.vitehub/data/database/sqlite.db", source: env.source("TURSO_DATABASE_URL"), description: "Set a remote libSQL URL on Vercel. Node defaults to a local SQLite file." }),
         authToken: env({ optional: true, secret: true, source: env.source("TURSO_AUTH_TOKEN"), description: "The token of the Turso database." }),

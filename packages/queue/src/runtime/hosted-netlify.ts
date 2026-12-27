@@ -14,7 +14,7 @@ import { createHash, timingSafeEqual } from "node:crypto"
 
 import { isRecord } from "@vite-hub/internal/object"
 
-import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
+import { createQueueDeliveryErrorReport, emitQueueFailed, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
 import { loadQueueDefinition, missingQueueDefinitionError } from "../internal/runtime/state.ts"
@@ -65,8 +65,12 @@ async function runDelivery(delivery: NetlifyQueueDelivery): Promise<NetlifyQueue
     return retryLater ? { delayMs: retryLater.delaySeconds * 1000, outcome: "retry" } : { outcome: "done" }
   }
   catch (error) {
-    reportQueueDeliveryError(error, { attempts, id: delivery.id, provider: "netlify", queue: delivery.queue })
-    if (attempts > retries.limit || isNonRetryableQueueError(error)) return { message: "[vitehub] Queue Delivery failed.", outcome: "fail" }
+    const context = { attempts, id: delivery.id, provider: "netlify", queue: delivery.queue } as const
+    reportQueueDeliveryError(error, context)
+    if (attempts > retries.limit || isNonRetryableQueueError(error)) {
+      await emitQueueFailed(delivery.queue, delivery.id, createQueueDeliveryErrorReport(error, context).error)
+      return { message: "[vitehub] Queue Delivery failed.", outcome: "fail" }
+    }
     return { delayMs: retries.delayMs(attempts), outcome: "retry" }
   }
 }

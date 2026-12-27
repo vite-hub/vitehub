@@ -734,13 +734,14 @@ ViteHub translates provider output into normalized Invocation events covering te
 | --- | --- |
 | `credentialProfile` | Codex only. Persistent Home name at `.vitehub/data/codex/<credentialProfile>`. Requires `credentials`. |
 | `isolated` | Codex only. Defaults to `false`. Gives each Invocation an empty `HOME` and Codex Home and disables plugins, apps, browser use, computer use, image generation, and bundled Skills. See [Run Codex in isolation for evals](#run-codex-in-isolation-for-evals). |
+| `plugins` | Codex (requires `isolated: true`) and Claude Code. Keys from `agentPlugins({ plugins })` that the harness loads natively instead of ViteHub. See [Run plugins natively in Codex or Claude Code](/docs/agents/capabilities/plugins#run-plugins-natively-in-codex-or-claude-code). |
 | `credentials` | Codex only. `auth.json` string, sealed Server Env value, or per-Invocation resolver. Inspection reports only whether it is set. |
-| `reasoningEffort` | Codex only. Model-supported effort such as `"low"`, `"high"`, or `"xhigh"`. Requires `model`. |
+| `reasoningEffort` | Codex and Claude Code. For Codex, an effort that the model supports, such as `"low"`, `"high"`, or `"xhigh"`. Requires `model`. For Claude Code, `"low"`, `"medium"`, `"high"`, `"xhigh"`, or `"max"`. It overrides `--effort` in `providerSettings.launchArgs`. |
 | `reasoningSummary` | Codex only. `"auto"`, `"concise"`, `"detailed"`, or `"none"`. Requires `model`. |
 | `workspaceWrite` | Codex only. `{ network?, packageCaches? }`, both `false` by default, active under `"allow-edits"` or `"allow-edits-unattended"`. `network: true` enables network access in Codex's `workspace-write` sandbox. `packageCaches: true` allows writes to package manager stores and caches (`npm_config_store_dir`, `npm_config_cache_dir`, `~/.local/share/pnpm`, `~/.cache/pnpm`, `~/.cache/node/corepack`, `~/.npm`). |
 | `model` | Optional provider model ID. |
 | `env` | Static values or a per-Invocation resolver called once. Without it, the provider receives only host paths, locale, and user-directory variables, not app secrets. `TMPDIR`, `TMP`, and `TEMP` point to the [Invocation temporary directory](#temporary-files) unless overridden. |
-| `execution.attachments.maxBytes` | Positive image attachment budget per Invocation. Defaults to 25 MiB across inline and lazy images. |
+| `execution.attachments.maxBytes` | Positive attachment budget per Invocation. Defaults to 25 MiB across inline and lazy images and PDF files. |
 | `instructions` | Appended to colocated instructions. |
 | `launch` | Provider command wrapper or per-Invocation resolver receiving executable, working directory, environment, and abort signal. |
 | `cwd` | Existing directory or per-Invocation resolver with no Workspace session, write-back, or cleanup. See [Run in an existing directory](#run-in-an-existing-directory). |
@@ -780,7 +781,7 @@ Harnesses other than Codex and Claude Code share these limits.
 
 - Require `permissions: 'allow-all'` because ViteHub cannot enforce approvals inside them. Other values fail with `AGENT_R0470`. Set this only when you trust the harness to run native actions without approval.
 - Cannot run in a [Sandbox](#run-a-provider-driver-in-a-sandbox). Setting `sandbox` fails with `AGENT_R0955`.
-- Reject Codex-only options (`credentials`, `credentialProfile`, `isolated`, `reasoningEffort`, `reasoningSummary`, `workspaceWrite`) with `AGENT_R0477`.
+- Reject `reasoningEffort` and the Codex-only options (`credentials`, `credentialProfile`, `isolated`, `reasoningSummary`, `workspaceWrite`) with `AGENT_R0477`.
 - Only [Gemini CLI](#gemini-cli), [Antigravity](#antigravity), and [Kimi Code](#kimi-code) receive Agent-owned Skills in a private Home when configured with a gateway. For other harnesses, place Skills in their native Skills directory to avoid `AGENT_SKILL_DELIVERY_UNSUPPORTED`.
 - Only Codex runs on the [AI emulator](#run-on-the-ai-emulator). Setting `VITEHUB_MODELS=emulate` on other harnesses fails with `AGENT_MODELS_EMULATE_CLAUDE_CODE_UNSUPPORTED`.
 - Self-hosted builds bundle only the Codex and Claude Code packages. Install other CLIs on the host, or let ACP agents (Gemini CLI, Kimi Code, `acpDriver()`) install from the ACP registry. Use `providerSettings.binaryPath` to point to an installed binary.
@@ -801,7 +802,7 @@ export default defineAgent({
 
 ### Claude Code
 
-`claudeCodeDriver()` supports every provider option on this page except the Codex-only options. It reads `.claude/skills` and `CLAUDE.md`.
+`claudeCodeDriver()` supports every provider option on this page except the Codex-only options. It reads `.claude/skills` and `CLAUDE.md`. A user message can have a PDF attachment, which Claude reads as a document. The other provider Drivers accept images only.
 
 ```ts [server/agents/review/agent.ts]
 import { claudeCodeDriver, defineAgent } from 'vite-hub/agent'

@@ -27,7 +27,7 @@ function thrown(work: () => unknown): unknown {
 }
 
 it("gives each split Content code a fix and its own docs page", () => {
-  expect(splitCodes).toHaveLength(62)
+  expect(splitCodes).toHaveLength(63)
   for (const code of splitCodes) {
     const create = Reflect.get(contentErrorDiagnostics, code) as ((params: object) => { fix?: string, docs?: string }) | undefined
     expect(create, code).toBeInstanceOf(Function)

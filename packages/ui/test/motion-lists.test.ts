@@ -463,6 +463,30 @@ describe("createHoldToDelete", () => {
     hold.destroy();
   });
 
+  it("keeps the original commit through confirmation and Undo", async () => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    const first = vi.fn();
+    const second = vi.fn();
+    const confirmation = Promise.withResolvers<boolean>();
+    const options = { commit: first, confirm: () => confirmation.promise, undoFor: 100 };
+    const hold = createHoldToDelete(button, options);
+    button.click();
+    options.commit = second;
+    confirmation.resolve(true);
+    await confirmation.promise;
+    expect(hold.state).toBe("undo");
+    options.commit = vi.fn();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(first).toHaveBeenCalledOnce();
+    expect(second).not.toHaveBeenCalled();
+    expect(options.commit).not.toHaveBeenCalled();
+    button.click();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(options.commit).toHaveBeenCalledOnce();
+    hold.destroy();
+  });
+
   it("ignores confirmation that resolves after destroy", async () => {
     const confirmation = Promise.withResolvers<boolean>();
     const { button, events, hold } = setup({ confirm: () => confirmation.promise });
@@ -529,6 +553,63 @@ describe("createHoldToDelete", () => {
     expect(hold.state).toBe("idle");
     await vi.advanceTimersByTimeAsync(10_000);
     expect(commit).toHaveBeenCalledTimes(1);
+  });
+
+  it("commits the record a hold started with when the callbacks change during Undo", async () => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    const deleted: string[] = [];
+    let record = "first";
+    const hold = createHoldToDelete(button, {
+      get commit() {
+        const name = record;
+        return () => void deleted.push(name);
+      },
+    });
+    button.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    tick(Math.ceil(1.1 * 60) + 2);
+    expect(hold.state).toBe("undo");
+    record = "second";
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(deleted).toEqual(["first"]);
+    button.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    tick(Math.ceil(1.1 * 60) + 2);
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(deleted).toEqual(["first", "second"]);
+    hold.destroy();
+  });
+
+  it("commits the record a confirmation was asked for", async () => {
+    const button = document.createElement("button");
+    document.body.append(button);
+    const asked: string[] = [];
+    const deleted: string[] = [];
+    const answer = Promise.withResolvers<boolean>();
+    let record = "first";
+    const hold = createHoldToDelete(button, {
+      get commit() {
+        const name = record;
+        return () => void deleted.push(name);
+      },
+      get confirm() {
+        const name = record;
+        return () => {
+          asked.push(name);
+          return name === "first" ? answer.promise : true;
+        };
+      },
+    });
+    button.click();
+    record = "second";
+    answer.resolve(true);
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(asked).toEqual(["first"]);
+    expect(deleted).toEqual(["first"]);
+    button.click();
+    await vi.advanceTimersByTimeAsync(5100);
+    expect(asked).toEqual(["first", "second"]);
+    expect(deleted).toEqual(["first", "second"]);
+    hold.destroy();
   });
 
   it("cancels a hold that is let go early", async () => {

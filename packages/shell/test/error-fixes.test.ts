@@ -35,4 +35,8 @@ describe("Shell error fixes", () => {
       fix: expect.stringContaining("shell syntax"),
     })
   })
+
+  it("gives SHELL_SH_SYNTAX_WASM_UNAVAILABLE a fix pointing to vitehub()", () => {
+    expect(shellErrorDiagnostics.SHELL_SH_SYNTAX_WASM_UNAVAILABLE().fix).toContain("vitehub()")
+  })
 })

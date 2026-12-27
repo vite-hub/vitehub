@@ -440,14 +440,21 @@ describe("Agent Channel delivery journal", () => {
     const input = { agentName: "support", provider: "github", scope: "webhook:support" }
     const first = await openAgentChannelDelivery(state, { ...input, sourceId: "delivery-0" })
     await first.event({ type: "completed" })
+    await bindAgentChannelDeliveryMessage(state, first, "github", "pr", "1")
+    await bindAgentChannelDeliveryPayload(state, first, "github", ["old", "shared"])
     let second: Awaited<ReturnType<typeof openAgentChannelDelivery>> | undefined
     for (let index = 1; index < 10_000; index++) {
       const delivery = await openAgentChannelDelivery(state, { ...input, sourceId: `delivery-${index}` })
       if (index === 1) second = delivery
     }
+    await bindAgentChannelDeliveryPayload(state, second!, "github", ["shared"])
     await state.delete("deliveries:index:trim")
     await openAgentChannelDelivery(state, { ...input, sourceId: "delivery-10000" })
 
+    expect(await state.get("deliveries:message:github%3Apr%3A1")).toBeNull()
+    expect(await state.get("deliveries:payload:github%3Aold")).toBeNull()
+    expect(await state.get("deliveries:payload:github%3Ashared")).toBe(second!.delivery.id)
+    expect(await state.getList(`deliveries:${first.delivery.id}:aliases`)).toEqual([])
     expect(await state.getList("deliveries:index")).not.toContain(first.delivery.id)
     expect(await state.get(`deliveries:${first.delivery.id}`)).toBeNull()
     expect(await state.getList(`deliveries:${first.delivery.id}:events`)).toEqual([])

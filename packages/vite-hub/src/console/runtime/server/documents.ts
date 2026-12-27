@@ -3,6 +3,7 @@ import { operationRpcBase, operationRpcPath } from "@vite-hub/internal/operation
 import { consoleState } from "../../internal.ts"
 import { consoleAccessWrites, readConsoleOperationUser, withConsoleAccess, type ConsoleAccess, type ConsoleAccessRoute } from "./access.ts"
 import { assertConsoleRequest, consoleRequestError, consoleRequestJSON, consoleRequestURL } from "./request.ts"
+import { loadConsoleRuntimePart } from "./runtime.ts"
 import { getConsoleSections } from "./sections.ts"
 
 import { parseConsoleDocumentSetup } from "../definitions.ts"
@@ -17,6 +18,8 @@ export { consoleDocumentActionNames, maximumConsoleDocumentRequestBytes }
 export type ConsoleDocumentActionName = (typeof consoleDocumentActionNames)[number]
 
 export interface ConsoleDocumentActionContext {
+  /** The tenant that the editor picked. Without it, actions run in the tenant of the request. */
+  tenant?: string
   user: Record<string, unknown> | null
 }
 
@@ -32,6 +35,8 @@ export type ConsoleDocumentActions = {
   mediaAccess(context: ConsoleDocumentActionContext): ConsoleMediaAccess | Promise<ConsoleMediaAccess>
   /** What the runtime lacks for some editor features, such as an access policy. */
   setup?(context: ConsoleDocumentActionContext): ConsoleDocumentSetup | Promise<ConsoleDocumentSetup>
+  /** The tenants whose content the user may read. */
+  tenants?(context: ConsoleDocumentActionContext): readonly string[] | Promise<readonly string[]>
 } & Record<ConsoleDocumentActionName, ConsoleDocumentAction>
 
 /** Mirrors `ViteHubConsoleMediaAccess`. */
@@ -45,12 +50,19 @@ export interface ConsoleMediaAccess {
 export type ConsoleDocumentEditors = Readonly<Record<string, () => Promise<ConsoleDocumentActions>>>
 
 /** What the generated Console app module installs for one document editor section. */
-export interface ConsoleDocumentEditorInstall {
-  /** Owner factory that turns the application module into actions. */
-  actions: (module: Record<string, unknown>) => ConsoleDocumentActions
-  /** Imports the application module, such as `server/content.ts`. */
-  load: () => Promise<Record<string, unknown>>
-}
+export type ConsoleDocumentEditorInstall =
+  | {
+      /** Owner factory that turns the application module into actions. */
+      actions: (module: Record<string, unknown>) => ConsoleDocumentActions
+      /** Imports the application module, such as `server/content.ts`. */
+      load: () => Promise<Record<string, unknown>>
+    }
+  | {
+      /** Loads the owner factory that turns the application module into actions on first use. */
+      loadActions: () => Promise<(module: Record<string, unknown>) => ConsoleDocumentActions>
+      /** Imports the application module, such as `server/content.ts`. */
+      load: () => Promise<Record<string, unknown>>
+    }
 
 const actionFailureKey = Symbol.for("vitehub.console.action-failure")
 
@@ -86,7 +98,9 @@ export function installConsoleDocuments(projectRoot: string, editors: Readonly<R
   for (const [section, editor] of Object.entries(editors)) {
     let loading: Promise<ConsoleDocumentActions> | undefined
     loaders[section] = () => {
-      loading ??= editor.load().then(module => editor.actions(module))
+      loading ??= "loadActions" in editor
+        ? Promise.all([editor.loadActions(), editor.load()]).then(([actions, module]) => actions(module))
+        : editor.load().then(module => editor.actions(module))
       loading.catch(() => {
         loading = undefined
       })
@@ -98,6 +112,7 @@ export function installConsoleDocuments(projectRoot: string, editors: Readonly<R
 
 /** Loads the owner actions of a document editor section that the project enables. */
 export async function loadConsoleDocumentActions(section: string): Promise<ConsoleDocumentActions> {
+  await loadConsoleRuntimePart("documents")
   const load = getConsoleSections().includes(section) ? consoleState().documents?.[section] : undefined
   if (!load) throw consoleRequestError(404, "Document editor section not found.")
   try {
@@ -110,8 +125,9 @@ export async function loadConsoleDocumentActions(section: string): Promise<Conso
 }
 
 /** The owner action context of a checked Console access. */
-export async function consoleDocumentActionContext(access: ConsoleAccess): Promise<ConsoleDocumentActionContext> {
-  return { user: await readConsoleOperationUser(access) ?? null }
+export async function consoleDocumentActionContext(access: ConsoleAccess, tenant?: string): Promise<ConsoleDocumentActionContext> {
+  const user = await readConsoleOperationUser(access) ?? null
+  return tenant === undefined ? { user } : { tenant, user }
 }
 
 /** Runs an owner action and returns its failures with their status, code, and details. */
@@ -131,12 +147,14 @@ export async function runConsoleDocumentAction<T>(action: () => T | Promise<T>):
  * Reads the collections that the signed-in user may read, for the definitions route, and the setup hints of the owner
  * runtime merged over the build-time hints.
  */
-export async function readConsoleDocumentSection(section: string, access: ConsoleAccess, built?: ConsoleDocumentSetup): Promise<{ collections: ConsoleDocumentCollection[], setup?: ConsoleDocumentSetup }> {
+export async function readConsoleDocumentSection(section: string, access: ConsoleAccess, built?: ConsoleDocumentSetup, tenant?: string): Promise<{ collections: ConsoleDocumentCollection[], setup?: ConsoleDocumentSetup, tenants?: readonly string[] }> {
   const actions = await loadConsoleDocumentActions(section)
-  const user = await consoleDocumentActionContext(access)
-  const [collections, runtime] = await Promise.all([
+  const user = await consoleDocumentActionContext(access, tenant)
+  const { setup: readSetup, tenants: readTenants } = actions
+  const [collections, runtime, tenants] = await Promise.all([
     runConsoleDocumentAction(() => actions.collections(user)),
-    actions.setup ? runConsoleDocumentAction(() => actions.setup!(user)) : undefined,
+    readSetup ? runConsoleDocumentAction(() => readSetup.call(actions, user)) : undefined,
+    readTenants ? runConsoleDocumentAction(() => readTenants.call(actions, { user: user.user })) : [],
   ])
   const setup = parseConsoleDocumentSetup({ ...built, ...runtime })
   const full = consoleAccessWrites(access, section)
@@ -147,6 +165,7 @@ export async function readConsoleDocumentSection(section: string, access: Consol
       access: { ...collection.access, write: edit && collection.access.write, publish: false },
     })),
     ...(setup ? { setup } : {}),
+    ...(tenants.length ? { tenants } : {}),
   }
 }
 
@@ -162,12 +181,13 @@ async function consoleDocumentsHandler(event: ConsoleRequestEvent, access: Conso
   if (!isActionName(action)) throw consoleRequestError(400, "A valid document action is required.")
   const actions = await loadConsoleDocumentActions(section)
   const input = await consoleRequestJSON(event, maximumConsoleDocumentRequestBytes)
-  const user = await consoleDocumentActionContext(access)
+  const user = await consoleDocumentActionContext(access, query.get("tenant") ?? undefined)
   return { value: await runConsoleDocumentAction(() => actions[action](input, user)) ?? null }
 }
 
 /** Runs one owner document action. The section comes from the request and must be in the access scope. */
 const guardedHandler: ConsoleAccessRoute<typeof consoleDocumentsHandler> = withConsoleAccess(consoleDocumentsHandler, {
+  runtime: ["documents"],
   section: event => consoleRequestURL(event).searchParams.get("section") ?? undefined,
 })
 export default guardedHandler

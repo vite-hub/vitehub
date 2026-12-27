@@ -3,7 +3,7 @@
  */
 import type { CommentUser } from "@vite-hub/comments/client";
 import { defineComponent, type ExtractPublicPropTypes, h, type PropType, ref, type SlotsType } from "vue";
-import { commentPlaceholder, type PlaceholderContext } from "../headless/comment-card.ts";
+import { commentCardComposerView, type PlaceholderContext } from "../headless/comment-card.ts";
 import { draftModel } from "../internal/comment-draft.ts";
 import { CommentComposer, type CommentComposerSize, type CommentComposerSlots, type CommentComposerSubmit } from "./comment-composer.ts";
 
@@ -72,12 +72,11 @@ export const CommentCardComposer = defineComponent({
     });
 
     return () => {
-      const context = props.context ?? { pin: true };
-      const count = files.value.length || context.files;
+      const view = commentCardComposerView(props.context, files.value.length);
       return h("div", {
         "data-slot": "comment-card-composer",
         "data-comment-editor": "",
-        "data-expanded": count || context.suggesting ? "" : undefined,
+        "data-expanded": view.expanded ? "" : undefined,
       }, [
         h(CommentComposer, {
           accept: props.accept,
@@ -93,7 +92,7 @@ export const CommentCardComposer = defineComponent({
           mentions: mentions.value,
           modelValue: body.value,
           people: props.people,
-          placeholder: commentPlaceholder({ ...context, files: count }),
+          placeholder: view.placeholder,
           size: props.size,
           user: props.user,
           users: props.users,

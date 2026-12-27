@@ -1,23 +1,16 @@
 import { spawnSync } from "node:child_process"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { startWalCheckpointer } from "../src/internal/sqlite-wal-checkpointer.ts"
-
-let directory: string | undefined
-
-afterEach(async () => {
-  if (directory) await rm(directory, { force: true, recursive: true })
-  directory = undefined
-})
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const walFrames = async (path: string) => (await readFile(`${path}-shm`)).readUInt32LE(16)
 
 it("checkpoints on a worker thread so the next commit restarts the WAL", async () => {
-  directory = await mkdtemp(join(tmpdir(), "vitehub-wal-checkpoint-"))
+  const directory = await tempDir("vitehub-wal-checkpoint-")
   const path = join(directory, "state.db")
   const client = createClient({ url: `file:${path}` })
   await client.execute("PRAGMA journal_mode = WAL")
@@ -51,7 +44,7 @@ setTimeout(() => console.log("done"), 300)
 }
 
 it("lets the process exit while the worker runs", async () => {
-  directory = await mkdtemp(join(tmpdir(), "vitehub-wal-checkpoint-"))
+  const directory = await tempDir("vitehub-wal-checkpoint-")
   const child = await runChild([], directory)
   expect(child.signal).toBeNull()
   expect(child.status).toBe(0)
@@ -59,7 +52,7 @@ it("lets the process exit while the worker runs", async () => {
 }, 30_000)
 
 it("keeps commit checkpoints when the host refuses worker threads", async () => {
-  directory = await mkdtemp(join(tmpdir(), "vitehub-wal-checkpoint-"))
+  const directory = await tempDir("vitehub-wal-checkpoint-")
   const child = await runChild(["--permission", "--allow-fs-read=*", "--allow-fs-write=*", "--allow-addons"], directory)
   expect(child.status).toBe(0)
   expect(child.stdout).toContain("done")

@@ -1,28 +1,10 @@
 import { Button as ButtonPart } from "@ui-sdk/vue/button";
 import { type Component, defineComponent, h, inject, type PropType } from "vue";
 
+import { DrawnIcon, isBuiltInFilledIcon } from "../internal/drawn-icon-component.ts";
 import { iconComponentKey } from "../internal/icon-component.ts";
-import { filledIcons, lucideStroke } from "../internal/icon-shapes.ts";
-import { uiSdkIcons } from "./icons.ts";
 
-export function isBuiltInFilledIcon(name: string): boolean {
-  return filledIcons.has(name);
-}
-
-/** The Lucide and MingCute icons that the parts draw themselves. Other names draw nothing. */
-export const DrawnIcon = defineComponent({
-  name: "ViteHubDrawnIcon",
-  inheritAttrs: false,
-  props: { name: { default: "", type: String } },
-  setup(props, { attrs }) {
-    return () => {
-      const path = filledIcons.get(props.name);
-      const paint = path ? { fill: "currentColor" } : lucideStroke;
-      return h("svg", { ...paint, "aria-hidden": "true", ...attrs, height: "1em", viewBox: "0 0 24 24", width: "1em" },
-        path ? h("path", { d: path }) : uiSdkIcons[props.name]?.map(([tag, shape]) => h(tag, shape)));
-    };
-  },
-});
+export { DrawnIcon, isBuiltInFilledIcon };
 
 export type IconProps = { name?: string };
 

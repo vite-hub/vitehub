@@ -1,7 +1,9 @@
+import { markSourceOrigin } from "@vite-hub/internal/object"
 import { glob as tinyglobby } from "tinyglobby"
 
 import { globSourceCapabilities } from "../capabilities.ts"
 import { sourceError } from "../core/errors.ts"
+import { sourceErrorDiagnostics } from "../error-diagnostics.ts"
 import { normalizeSafeSourcePath, normalizeSourcePath } from "../core/path.ts"
 import { createPathMatcher } from "./path.ts"
 
@@ -184,7 +186,7 @@ export function glob(input: GlobInput): FileSource<string> {
       }
     },
   }
-  return source
+  return markSourceOrigin(source, "glob")
 }
 
 function missingKeyError(key: string) {
@@ -217,10 +219,13 @@ async function resolveGlobPaths(rootDir: string, cwd = "."): Promise<ResolvedGlo
     ? cwd
     : normalizeSafeSourcePath(cwd === "." ? "" : cwd, { allowEmpty: true })
   const resolvedCwdPath = isAbsolute(normalizedCwd) ? resolve(normalizedCwd) : resolve(resolvedRoot, normalizedCwd)
-  const resolvedCwd = await realpath(resolvedCwdPath)
+  const resolvedCwd = await realpath(resolvedCwdPath).catch((error: unknown) => {
+    if (Reflect.get(Object(error), "code") === "ENOENT") throw sourceErrorDiagnostics.SOURCE_GLOB_CWD_MISSING({ cwd, path: resolvedCwdPath, cause: error })
+    throw error
+  })
   const rel = relative(resolvedRoot, resolvedCwd)
   if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-    throw sourceError(`[vitehub] glob cwd escapes the source root: ${JSON.stringify(cwd)}.`)
+    throw sourceErrorDiagnostics.SOURCE_GLOB_CWD_OUTSIDE_ROOT({ cwd, root: resolvedRoot })
   }
   return { root: resolvedRoot, cwd: resolvedCwd }
 }

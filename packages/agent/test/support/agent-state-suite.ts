@@ -14,6 +14,7 @@ export interface AgentStateFixture {
 export interface AgentStateStore {
   name: string
   fakeTimers?: Parameters<typeof vi.useFakeTimers>[0]
+  explain: string
   create(tablePrefix?: string): Promise<AgentStateFixture>
   cleanup(): Promise<void>
 }
@@ -232,6 +233,43 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
       await expect(state.dequeue("thread")).resolves.toMatchObject({ message: { text: "last" } })
       await expect(state.dequeue("thread")).resolves.toBeNull()
       await state.disconnect()
+    })
+
+    it("keeps handled webhook deliveries out of the reads of an idle queue, also after an upgrade from schema version 5", async () => {
+      const { reopen, sql, state: previous } = await store.create()
+      const table = "test_agent_state_webhook_queue"
+      const scope = "webhook:review:github:"
+      await previous.connect()
+      await previous.disconnect()
+      await sql(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+        INSERT INTO ${table} (scope, delivery_id, value, concurrency_group, concurrency_limit, lease_ttl_ms, status, enqueued_at, available_at)
+        SELECT '${scope}', 'handled-' || i, '{}', 'review', 2, 1000, 'completed', 1, 1 FROM n`)
+      await sql(`DROP INDEX idx_${table}_unsettled`)
+      await sql(`CREATE INDEX idx_${table}_active_scope ON ${table}(scope) WHERE status != 'completed'`)
+      await sql("DELETE FROM test_agent_state_schema_version")
+      await sql("INSERT INTO test_agent_state_schema_version (version) VALUES (5)")
+
+      const queue = reopen()
+      await queue.connect()
+      await expect(sql("SELECT MAX(version) AS version FROM test_agent_state_schema_version")).resolves.toMatchObject([{ version: 6 }])
+      await sql(`ANALYZE ${table}`)
+
+      const statements = vi.spyOn(queue as unknown as { sql(executor: unknown, statement: string, args?: unknown[]): Promise<unknown> }, "sql")
+      const plan = async (statement: RegExp) => {
+        const [, text, args] = statements.mock.calls.find(call => statement.test(call[1]))!
+        return (await sql(`${store.explain} ${text}`, args)).map(row => Object.values(row).join(" ")).join("\n")
+      }
+      await expect(queue.webhookDeliveryScopes()).resolves.toEqual([])
+      await expect(queue.pendingWebhookDeliverySettlements(scope)).resolves.toEqual([])
+      await expect(queue.claimWebhookDelivery(scope)).resolves.toBeNull()
+      await expect(queue.enqueueWebhookDelivery(webhookDelivery("handled-1", undefined, "pr-1"))).resolves.toBe(false)
+      await expect(queue.enqueueWebhookDelivery(webhookDelivery("debounced", undefined, "pr-1"))).resolves.toBe(true)
+
+      for (const statement of [/^SELECT DISTINCT scope/, /^SELECT delivery_id, /, /^UPDATE .* AS candidate/, /^SELECT candidate\.delivery_id/, /SET status = 'completed'[^]*delivery_id != \?/]) {
+        const lines = (await plan(statement)).split("\n")
+        expect(lines.filter(line => /scan|search/i.test(line) && (line.includes(table) || line.includes("candidate"))).every(line => /_unsettled|_group|_key|SEARCH candidate .*_claim .*status=/.test(line)), lines.join("\n")).toBe(true)
+      }
+      await queue.disconnect()
     })
 
     it("does not claim superseded debounced deliveries with concurrent capacity", async () => {
@@ -599,6 +637,20 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
       await state.appendToList("history", "fresh")
 
       await expect(state.getList("history")).resolves.toEqual(["fresh"])
+      await state.disconnect()
+    })
+
+    it("runs one bounded expiry sweep for concurrent reads and still honors explicit cleanup", async () => {
+      const { sql, state } = await store.create()
+      fakeClock()
+      await state.connect()
+      const rows = Array.from({ length: 1001 }, (_, i) => `('expired-${i}', '1', 1)`)
+      await sql(`INSERT INTO test_agent_state_cache (key, value, expires_at) VALUES ${rows.join(",")}`)
+      vi.setSystemTime(Date.now() + 6 * 60_000)
+      await Promise.all([state.get("first"), state.get("second"), state.get("third")])
+      expect(await sql("SELECT key FROM test_agent_state_cache")).toHaveLength(1)
+      await state.cleanupExpiredState()
+      expect(await sql("SELECT key FROM test_agent_state_cache")).toHaveLength(0)
       await state.disconnect()
     })
 

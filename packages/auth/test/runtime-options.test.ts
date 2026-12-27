@@ -120,6 +120,20 @@ describe("Auth option resolution", () => {
     }
   })
 
+  it.each([
+    { name: "a callback", definition: () => defineAuth(({ requestOrigin }) => ({ appName: requestOrigin })), appName: "https://shop.example.com" },
+    { name: "static options", definition: () => defineAuth({ appName: "ViteHub" }), appName: "ViteHub" },
+  ])("uses VITEHUB_PUBLIC_URL without a request for $name", ({ appName, definition }) => {
+    vi.stubEnv("VITEHUB_PUBLIC_URL", "https://shop.example.com")
+    try {
+      expect(resolveAuthOptions(definition()).providerOptions).toMatchObject({ appName, baseURL: "https://shop.example.com" })
+      expect(resolveAuthOptions(defineAuth(() => ({ baseURL: "https://auth.example.com" }))).providerOptions.baseURL).toBe("https://auth.example.com")
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("keeps static request origins and avoids loading unused runtime environment", () => {
     const env = vi.fn(() => { throw new Error("Unused environment must not load") })
     const definition = defineAuth({ appName: "ViteHub", trustedOrigins: ["https://trusted.example.com"] })
@@ -221,6 +235,38 @@ describe("Auth option resolution", () => {
     expect(resolved.providerOptions.appName).toBe("ViteHub")
     expect(resolved.providerOptions.appName).toBe("ViteHub")
     expect(appName).toHaveBeenCalledOnce()
+  })
+
+  it("computes static providerKey without re-walking plugins and invalidates when origin or env changes", () => {
+    const definition = defineAuth({ appName: "ViteHub", plugins: [admin(), username()] })
+    const keyFor = (url: string, cfEnv?: Record<string, unknown>) => {
+      const req = new Request(url)
+      const event = cfEnv ? requestEvent(req, cfEnv) : undefined
+      return resolveAuthOptions(definition, { request: req, event }).providerKey
+    }
+
+    const first = keyFor("https://app.example/one")
+    expect(first).toBeDefined()
+    expect(keyFor("https://app.example/two")).toBe(first)
+    expect(keyFor("https://other.example/one")).not.toBe(first)
+
+    vi.stubEnv("BETTER_AUTH_SECRET", "first-secret-at-least-32-characters")
+    try {
+      const withSecretA = keyFor("https://app.example/one")
+      expect(withSecretA).not.toBe(first)
+      expect(keyFor("https://app.example/two")).toBe(withSecretA)
+
+      vi.stubEnv("BETTER_AUTH_SECRET", "second-secret-at-least-32-characters")
+      const withSecretB = keyFor("https://app.example/one")
+      expect(withSecretB).not.toBe(withSecretA)
+
+      const withCfOverride = keyFor("https://app.example/one", { BETTER_AUTH_SECRET: "cf-secret-at-least-32-characters!!" })
+      expect(withCfOverride).not.toBe(withSecretB)
+      expect(keyFor("https://app.example/two", { BETTER_AUTH_SECRET: "cf-secret-at-least-32-characters!!" })).toBe(withCfOverride)
+    }
+    finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
 

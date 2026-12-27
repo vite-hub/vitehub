@@ -842,20 +842,65 @@ describe("Database Nuxt integration", () => {
     })
   })
 
-  it("fails a Vercel build of a local SQLite Database with a named error", async () => {
-    const rootDir = await createProject(".vitest-nuxt-vercel-local-", process.cwd())
+  it.each(["vercel", "aws-lambda"])("fails a %s build of a local SQLite Database with a named error", async (preset) => {
+    const rootDir = await createProject(".vitest-nuxt-hosted-local-", process.cwd())
     await writeDefaultDefinition(rootDir)
     const build = await setupNuxtDb({ rootDir })
-    await expect(callHook(build.hooks, "nitro:config", { alias: {}, preset: "vercel" })).rejects.toMatchObject({
+    await expect(callHook(build.hooks, "nitro:config", { alias: {}, preset })).rejects.toMatchObject({
       code: "DATABASE_MISSING_HOSTED_CONNECTION",
       why: expect.stringContaining("\"default\""),
     })
 
     const hosted = await setupNuxtDb({ rootDir }, { connection: { url: "libsql://database.example" } })
-    await expect(callHook(hosted.hooks, "nitro:config", { alias: {}, preset: "vercel" })).resolves.toBeUndefined()
+    await expect(callHook(hosted.hooks, "nitro:config", { alias: {}, preset })).resolves.toBeUndefined()
 
     const explicit = await setupNuxtDb({ rootDir })
-    await expect(callHook(explicit.hooks, "nitro:config", { alias: { "@vite-hub/database/runtime/registry": "/custom/database.mjs" }, preset: "vercel" })).resolves.toBeUndefined()
+    await expect(callHook(explicit.hooks, "nitro:config", { alias: { "@vite-hub/database/runtime/registry": "/custom/database.mjs" }, preset })).resolves.toBeUndefined()
+  })
+
+  it("fails a Netlify build of a local SQLite Database with a named error", async () => {
+    const rootDir = await createProject(".vitest-nuxt-netlify-local-", process.cwd())
+    await writeDefaultDefinition(rootDir)
+    const build = await setupNuxtDb({ rootDir })
+    await expect(callHook(build.hooks, "nitro:config", { alias: {}, preset: "netlify" })).rejects.toMatchObject({
+      code: "DATABASE_MISSING_HOSTED_CONNECTION",
+      why: expect.stringContaining("Netlify output needs a hosted connection for \"default\""),
+    })
+
+    const hosted = await setupNuxtDb({ rootDir }, { connection: { url: "libsql://database.example" } })
+    const config = await resolveNitroConfig(hosted.hooks, { alias: {}, preset: "netlify" })
+    const registry = join(rootDir, ".vitehub/database/local-runtime.mjs")
+    expect(config.alias).toMatchObject({ "@vite-hub/database/runtime/registry": registry })
+    const source = await readFile(registry, "utf8")
+    expect(source).toContain('["default"]:')
+    expect(source).toContain("definition-hosted.js")
+    expect(source).toContain("libsql://database.example")
+
+    const native = await setupNuxtDb({ rootDir }, { driver: "cloudflare", databaseId: "native-id", databaseName: "native-db" })
+    await expect(callHook(native.hooks, "nitro:config", { alias: {}, preset: "netlify" })).rejects.toMatchObject({
+      code: "DATABASE_MISSING_HOSTED_CONNECTION",
+      why: expect.stringContaining("Netlify output"),
+    })
+
+    const idle = await setupNuxtDb({ rootDir: await createProject(".vitest-nuxt-netlify-idle-", process.cwd()) })
+    await expect(callHook(idle.hooks, "nitro:config", { alias: {}, preset: "netlify" })).resolves.toBeUndefined()
+  })
+
+  it.each([
+    { name: "a local SQLite file", code: "DATABASE_MISSING_HOSTED_CONNECTION" },
+    { name: "remote libSQL", options: "connection: { url: 'libsql://database.example.com' }," },
+  ])("checks Netlify connections after Nitro resolves its preset: $name", async ({ options, code }) => {
+    const rootDir = await createProject(".vitest-nuxt-netlify-late-", process.cwd())
+    await writeDefaultDefinition(rootDir, `${options ?? ""} schema: {}`, true)
+    await writeFile(join(rootDir, "nitro.config.ts"), "export default { preset: 'netlify' }\n")
+    const { hooks } = await setupNuxtDb({ rootDir }, { projectRoot: "." })
+    const { createNitro } = await import("nitro/builder")
+    const config = { rootDir, alias: {} }
+    const result = callHook(hooks, "nitro:config", config).then(() => createNitro(config))
+    if (code) return await expect(result).rejects.toMatchObject({ code, why: expect.stringContaining("Netlify output") })
+    const nitro = await result
+    await nitro.close()
+    expect(await readFile(join(rootDir, ".vitehub/database/local-runtime.mjs"), "utf8")).toContain("definition-hosted.js")
   })
 
   it.each([

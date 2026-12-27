@@ -79,37 +79,21 @@ function rateLimitImportBindings(program: ESTree.Program): RateLimitBindings {
   return bindings
 }
 
-function resolveDirectGuard(name: string, scopes: RateLimitScope[]): RateLimitGuard | undefined {
+function lookupScope<T>(name: string, scopes: RateLimitScope[], read: (scope: RateLimitScope) => T | undefined): T | undefined {
   for (let index = scopes.length - 1; index >= 0; index -= 1) {
     const scope = scopes[index]!
-    const guard = scope.direct.get(name)
-    if (guard) return guard
+    const value = read(scope)
+    if (value !== undefined) return value
     if (scope.shadows.has(name)) return undefined
   }
   return undefined
-}
-
-function resolveConstant(name: string, scopes: RateLimitScope[]): string | number | undefined {
-  for (let index = scopes.length - 1; index >= 0; index -= 1) {
-    const scope = scopes[index]!
-    if (scope.constants.has(name)) return scope.constants.get(name)
-    if (scope.shadows.has(name)) return undefined
-  }
-  return undefined
-}
-
-function resolveNamespace(name: string, scopes: RateLimitScope[]): boolean {
-  for (let index = scopes.length - 1; index >= 0; index -= 1) {
-    const scope = scopes[index]!
-    if (scope.namespaces.has(name)) return true
-    if (scope.shadows.has(name)) return false
-  }
-  return false
 }
 
 function rateLimitGuardOf(callee: ESTree.CallExpression["callee"], scopes: RateLimitScope[]): RateLimitGuard | undefined {
-  if (callee.type === "Identifier") return resolveDirectGuard(callee.name, scopes)
-  if (callee.type !== "MemberExpression" || callee.object.type !== "Identifier" || !resolveNamespace(callee.object.name, scopes)) return
+  if (callee.type === "Identifier") return lookupScope(callee.name, scopes, scope => scope.direct.get(callee.name))
+  if (callee.type !== "MemberExpression" || callee.object.type !== "Identifier") return
+  const objectName = callee.object.name
+  if (!lookupScope(objectName, scopes, scope => scope.namespaces.has(objectName) ? true : undefined)) return
   const property = callee.computed
     ? callee.property.type === "Literal" ? callee.property.value : undefined
     : callee.property.type === "Identifier" ? callee.property.name : undefined
@@ -287,10 +271,6 @@ function programBindings(program: ESTree.Program): Set<string> {
   return names
 }
 
-function blockBindings(block: ESTree.BlockStatement): Set<string> {
-  return lexicalBindings(block.body)
-}
-
 function scopedStatementBindings(statements: (ESTree.Statement | ESTree.ModuleDeclaration)[]): Set<string> {
   const names = lexicalBindings(statements)
   const program: ESTree.Program = { type: "Program", body: statements, sourceType: "module", hashbang: null, parent: null, start: 0, end: 0 }
@@ -298,19 +278,12 @@ function scopedStatementBindings(statements: (ESTree.Statement | ESTree.ModuleDe
   return names
 }
 
-function variableBindings(declaration: ESTree.VariableDeclaration | null | undefined): Set<string> {
-  const names = new Set<string>()
-  for (const declarator of declaration?.declarations ?? []) addBindingNames(declarator.id, names)
-  return names
-}
-
 function loopBindings(declaration: ESTree.VariableDeclaration | null | undefined): Set<string> {
-  if (declaration?.kind === "var") return new Set()
-  return variableBindings(declaration)
-}
-
-function switchBindings(statement: ESTree.SwitchStatement): Set<string> {
-  return lexicalBindings(statement.cases.flatMap(switchCase => switchCase.consequent))
+  const names = new Set<string>()
+  if (declaration && declaration.kind !== "var") {
+    for (const declarator of declaration.declarations) addBindingNames(declarator.id, names)
+  }
+  return names
 }
 
 function staticPropertyName(property: ESTree.ObjectProperty | ESTree.ObjectMethodProperty): string | undefined {
@@ -335,7 +308,7 @@ function staticString(expression: ESTree.Expression): string | undefined {
 function staticScalar(expression: ESTree.Expression, scopes: RateLimitScope[]): string | number | undefined {
   const value = unwrapStaticExpression(expression)
   if (value.type === "Literal" && typeof value.value === "number") return value.value
-  if (value.type === "Identifier") return resolveConstant(value.name, scopes)
+  if (value.type === "Identifier") return lookupScope(value.name, scopes, scope => scope.constants.get(value.name))
   return staticString(value)
 }
 
@@ -403,6 +376,13 @@ function extractRateLimitSource(file: string, source: string): RateLimitSourceDe
   addDynamicRateLimitBindingsFromStatements(parsed.program.body, scopes[0]!)
   const enterScope = (shadows: Set<string>, statements: (ESTree.Statement | ESTree.ModuleDeclaration)[] = []): void => {
     scopes.push({ constants: literalConstants(statements), direct: new Map(), namespaces: new Set(), shadows })
+    if (statements.length) addDynamicRateLimitBindingsFromStatements(statements, scopes.at(-1)!)
+  }
+  const enterScopedStatements = (node: { body: (ESTree.Statement | ESTree.ModuleDeclaration)[] }): void => {
+    enterScope(scopedStatementBindings(node.body), node.body)
+  }
+  const enterLoop = (declaration: ESTree.Node | null | undefined): void => {
+    enterScope(declaration?.type === "VariableDeclaration" ? loopBindings(declaration) : new Set())
   }
   const enterFunction = (node: ESTree.Function | ESTree.ArrowFunctionExpression): void => {
     enterScope(functionBindings(node))
@@ -415,8 +395,7 @@ function extractRateLimitSource(file: string, source: string): RateLimitSourceDe
     ArrowFunctionExpression: enterFunction,
     "ArrowFunctionExpression:exit": exitScope,
     BlockStatement(block) {
-      enterScope(functionBodies.has(block) ? scopedStatementBindings(block.body) : blockBindings(block), block.body)
-      addDynamicRateLimitBindingsFromStatements(block.body, scopes.at(-1)!)
+      enterScope(functionBodies.has(block) ? scopedStatementBindings(block.body) : lexicalBindings(block.body), block.body)
     },
     "BlockStatement:exit": exitScope,
     CatchClause(clause) {
@@ -459,32 +438,20 @@ function extractRateLimitSource(file: string, source: string): RateLimitSourceDe
     "FunctionDeclaration:exit": exitScope,
     FunctionExpression: enterFunction,
     "FunctionExpression:exit": exitScope,
-    ForInStatement(node) {
-      enterScope(node.left.type === "VariableDeclaration" ? loopBindings(node.left) : new Set())
-    },
+    ForInStatement: node => enterLoop(node.left),
     "ForInStatement:exit": exitScope,
-    ForOfStatement(node) {
-      enterScope(node.left.type === "VariableDeclaration" ? loopBindings(node.left) : new Set())
-    },
+    ForOfStatement: node => enterLoop(node.left),
     "ForOfStatement:exit": exitScope,
-    ForStatement(node) {
-      enterScope(node.init?.type === "VariableDeclaration" ? loopBindings(node.init) : new Set())
-    },
+    ForStatement: node => enterLoop(node.init),
     "ForStatement:exit": exitScope,
     SwitchStatement(node) {
-      enterScope(switchBindings(node), node.cases.flatMap(switchCase => switchCase.consequent))
-      for (const switchCase of node.cases) addDynamicRateLimitBindingsFromStatements(switchCase.consequent, scopes.at(-1)!)
+      const statements = node.cases.flatMap(switchCase => switchCase.consequent)
+      enterScope(lexicalBindings(statements), statements)
     },
     "SwitchStatement:exit": exitScope,
-    StaticBlock(node) {
-      enterScope(scopedStatementBindings(node.body), node.body)
-      addDynamicRateLimitBindingsFromStatements(node.body, scopes.at(-1)!)
-    },
+    StaticBlock: enterScopedStatements,
     "StaticBlock:exit": exitScope,
-    TSModuleBlock(node) {
-      enterScope(scopedStatementBindings(node.body), node.body)
-      addDynamicRateLimitBindingsFromStatements(node.body, scopes.at(-1)!)
-    },
+    TSModuleBlock: enterScopedStatements,
     "TSModuleBlock:exit": exitScope,
   })
   visitor.visit(parsed.program)

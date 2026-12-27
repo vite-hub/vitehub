@@ -1,3 +1,4 @@
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
 import type { ViteHubCliContributor } from "@vite-hub/internal/cli"
 
 import { adminClaimHash, adminClaimVariable, createAdminClaimCode } from "./admin-claim-code.ts"
@@ -61,7 +62,7 @@ export function createAuthCliContributor(options: { fetch?: typeof fetch } = {})
           }
           if (!url) throw authErrorDiagnostics.AUTH_EVENTS_URL_MISSING()
           const endpoint = new URL(`${url.replace(/\/$/, "")}/vitehub/events`)
-          if (endpoint.protocol !== "https:" && !(endpoint.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname))) throw authErrorDiagnostics.AUTH_EVENTS_URL_INSECURE()
+          if (endpoint.protocol !== "https:" && !(endpoint.protocol === "http:" && isLoopbackHostname(endpoint.hostname))) throw authErrorDiagnostics.AUTH_EVENTS_URL_INSECURE()
           endpoint.search = query.toString()
           const response = await (options.fetch ?? fetch)(endpoint, { redirect: "error", headers: cookie ? { cookie } : {}, signal: AbortSignal.timeout(30_000) })
           if (!response.ok) throw authErrorDiagnostics.AUTH_EVENTS_REQUEST_FAILED({ status: response.status })

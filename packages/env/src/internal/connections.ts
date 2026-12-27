@@ -1,6 +1,31 @@
-import { envAccessAuthority, grantEnvAccess } from "./access.ts";
-import { envBridgeError } from "../bridge-error.ts";
-import type { EnvAccessContext, EnvActor, EnvBridge } from "../bridge.ts";
+import { envAccessAuthority, envIdentifier, grantEnvAccess } from "./access.ts";
+import { envBridgeError, sanitizeEnvBridgeError } from "../bridge-error.ts";
+import {
+  isLazySqlQuery,
+  lookupBatchedAuditRead,
+  lookupSecretJoinRead,
+  registerBatchedAuditRead,
+} from "./bridge-fast-path.ts";
+import type { EnvAccessContext, EnvAccessStore, EnvActor, EnvBridge, EnvSecretStore } from "../bridge.ts";
+
+export { envBridgeError, isLazySqlQuery, lookupSecretJoinRead, sanitizeEnvBridgeError };
+export type { SecretJoinReadHelper } from "./bridge-fast-path.ts";
+
+/** Register a wrapped access.append closure to reuse the batched started-audit + secret read path. */
+export function aliasBatchedAuditRead(
+  sourceRead: EnvSecretStore["read"],
+  sourceAppend: EnvAccessStore["append"],
+  targetRead: EnvSecretStore["read"],
+  targetAppend: EnvAccessStore["append"],
+): void {
+  const batched = lookupBatchedAuditRead(sourceRead, sourceAppend);
+  if (batched) registerBatchedAuditRead(targetRead, targetAppend, batched);
+}
+
+/** Validate an Env bridge operation identifier. */
+export function validateEnvOperation(operation: string): void {
+  envIdentifier(operation);
+}
 
 /**
  * Internal to `@vite-hub/connections`. Call it only after the Connection access policy allows the call.

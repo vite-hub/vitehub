@@ -1,9 +1,10 @@
 import * as zlib from "node:zlib"
 import { describe, expect, it, vi } from "vitest"
 
-import { createWebCodecs } from "../src/codecs.ts"
+import { BODY_TAG, createWebCodecs } from "../src/codecs.ts"
 import { createZlibCodecs } from "../src/codecs.node.ts"
 import { createCompressorInternal } from "../src/compressor.ts"
+import { bodyTag } from "../src/etag.ts"
 import { createCompressor as createWebCompressor } from "../src/index.ts"
 import { createCompressor as createNodeCompressor } from "../src/index.node.ts"
 import type { CompressorOptions } from "../src/types.ts"
@@ -63,6 +64,40 @@ function answer(compressor: Pick<Compressor, "respond">, accept: Record<string, 
 function decide(compressor: Pick<Compressor, "respondWithDecision">, accept: Record<string, string>, body: ResponseBody = text, headers: ResponseHeaders = html) {
   return compressor.respondWithDecision(request(accept), new Response(body, { headers }))
 }
+
+it("keeps a single chunk stable while Web Crypto computes its ETag", async () => {
+  const chunk = new TextEncoder().encode("original")
+  const compressor = createCompressorInternal({
+    [BODY_TAG](bytes) {
+      const tag = bodyTag(bytes)
+      chunk.fill(0)
+      return tag
+    },
+  }, {})
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(chunk)
+      controller.close()
+    },
+  })
+  const response = await answer(compressor, {}, body)
+  expect(response.headers.get("etag")).toBe(await bodyTag(new Uint8Array(await response.arrayBuffer())))
+})
+
+it.each([8, 16])("preserves reused chunks across reads with maxBuffer %i", async (maxBuffer) => {
+  const chunk = new Uint8Array(4)
+  let count = 0
+  const body = new ReadableStream({
+    pull(controller) {
+      if (count === 3) controller.close()
+      else controller.enqueue(chunk.fill(++count))
+    },
+  }, { highWaterMark: 0 })
+  const response = await answer(createCompressorInternal(createZlibCodecs(), { maxBuffer }), {}, body)
+  const expected = Uint8Array.of(1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3)
+  expect(await response.bytes()).toEqual(expected)
+  expect(response.headers.get("etag")).toBe(maxBuffer >= expected.length ? await bodyTag(expected) : null)
+})
 
 const webBest = createWebCodecs().zstd ? "zstd" : createWebCodecs().br ? "br" : "gzip"
 
@@ -159,6 +194,14 @@ describe.each([
       expect(strongBinary.status).toBe(304)
       expect(strongBinary.headers.get("etag")).toBe('"png-v1"')
       expect(strongBinary.headers.get("vary")).toBeNull()
+
+      const oversizedBinary = new Response(new ReadableStream({ start() {} }), {
+        headers: { "content-type": "image/jpeg", "content-length": String(2 * 1024 * 1024) },
+      })
+      const untouched = await respond(request(all), oversizedBinary)
+      expect(untouched).toBe(oversizedBinary)
+      expect(untouched.headers.get("etag")).toBeNull()
+      expect(untouched.headers.get("vary")).toBeNull()
     })
   })
 
@@ -411,6 +454,26 @@ describe.each([
       expect(out.headers.has("content-length")).toBe(false)
       expect(out.headers.has("etag")).toBe(false)
       expect(await decode(out)).toBe(text)
+    })
+
+    it("keeps the source paused during replay and forwards cancellation", async () => {
+      const cancel = vi.fn()
+      let pulls = 0
+      const source = new ReadableStream<Uint8Array<ArrayBuffer>>({
+        pull(controller) {
+          controller.enqueue(Uint8Array.of(++pulls))
+        },
+        cancel,
+      }, { highWaterMark: 0 })
+      const internal = createCompressorInternal(codecs(), { maxBuffer: 3 })
+      const out = await answer(internal, {}, source)
+      if (!out.body) throw new Error("expected response body")
+      const reader = out.body.getReader()
+      expect((await reader.read()).value).toEqual(Uint8Array.of(1))
+      expect((await reader.read()).value).toEqual(Uint8Array.of(2))
+      expect(pulls).toBe(4)
+      await reader.cancel("stop")
+      expect(cancel).toHaveBeenCalledWith("stop")
     })
 
     it("streams a body whose Content-Length is past maxBuffer", async () => {
@@ -830,6 +893,25 @@ describe("resilience, live flush gating, and observability", () => {
     expect(response.headers.get("etag")).toBe('"strong"')
     expect(response.headers.get("accept-ranges")).toBe("bytes")
     expect(await response.text()).toBe("hello world")
+  })
+
+  it.each([true, false])("flushes oversized Brotli streams on pause (declared length: %s)", async (declared) => {
+    const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("hello world"))
+      },
+    })
+    const out = await answer(createCompressorInternal(createZlibCodecs(), { maxBuffer: declared ? 1024 : 10 }),
+      { "accept-encoding": "br" }, body, declared ? { ...html, "content-length": "1048577" } : html)
+    expect(out.headers.get("content-encoding")).toBe("br")
+    const reader = out.body!.getReader()
+    try {
+      const { value } = await reader.read()
+      expect(value?.byteLength).toBeGreaterThan(0)
+    }
+    finally {
+      await reader.cancel()
+    }
   })
 
   it("never calls stream() for live bodies on codecs with canFlush: false and forwards chunks immediately", async () => {

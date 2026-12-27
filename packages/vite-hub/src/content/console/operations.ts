@@ -11,7 +11,7 @@ const consoleDocumentReadActions: ReadonlySet<string> = new Set(["get", "list", 
 const documentsAction = defineConsoleOperation({
   description: "Run one document editor action of a Console section.",
   exclude: { mcp: "The input depends on the action. Use the `content.*` operations." },
-  input: v.strictObject({ action: v.picklist(consoleDocumentActionNames), body: v.optional(v.unknown()), section: text }),
+  input: v.strictObject({ action: v.picklist(consoleDocumentActionNames), body: v.optional(v.unknown()), section: text, tenant: v.optional(text) }),
   kind: "write",
   http: { maxBytes: consoleOperationRequestBytes["documents.action"] },
   readOnlyWhen: ({ action, body }) => action === "session"
@@ -20,14 +20,14 @@ const documentsAction = defineConsoleOperation({
   name: "documents.action",
   report: (_output, { action, section }) => `Ran the document editor action ${action} of the section ${section}.`,
   scope: ({ action, section }) => section === "content" && ["save", "remove", "rename", "restore", "session", "preview"].includes(action) ? "edit" : undefined,
-  run: async ({ action, body, section }, ctx) => {
+  run: async ({ action, body, section, tenant }, ctx) => {
     const documents = await import("../../console/runtime/server/documents.ts")
     if (body === undefined) {
       const actions = await documents.loadConsoleDocumentActions(section)
-      const user = await documents.consoleDocumentActionContext(ctx.app.access)
+      const user = await documents.consoleDocumentActionContext(ctx.app.access, tenant)
       return await documents.runConsoleDocumentAction(() => actions[action](body, user)) ?? null
     }
-    const result = actionResult(await documents.default(legacyEvent("documents", "POST", { body, query: { action, section } }, ctx))) as { value: unknown }
+    const result = actionResult(await documents.default(legacyEvent("documents", "POST", { body, query: { action, section, tenant } }, ctx))) as { value: unknown }
     return result.value
   },
   section: input => input.section,

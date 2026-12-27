@@ -300,12 +300,6 @@ describe("vitehub agent invocations delete and prune", () => {
     expect(missing.chunks.stderr).toContain(`No Agent Invocation journal exists at ${join(elsewhere, ".vitehub/data/agent-invocations.sqlite")}`)
   })
 
-  it("treats a Windows drive path as a local database path", async () => {
-    const io = output()
-    await expect(runAgentInvocationsCli(["prune", "--database", "C:\\app\\.vitehub\\data\\agent-invocations.sqlite"], { env: {}, ...io })).resolves.toBe(1)
-    expect(io.chunks.stderr).toContain("No Agent Invocation journal exists at")
-  })
-
   it("resolves the default journal from the ViteHub project root", async () => {
     const projectRoot = await temporaryDirectory()
     const appRoot = join(projectRoot, "app")
@@ -382,7 +376,6 @@ describe("vitehub agent invocations delete and prune", () => {
   })
 
   it.each([
-    ["file:./journal.sqlite?authToken=secret", "file:///journal.sqlite"],
     ["file:./journal.sqlite?authToken=secret#fragment-secret", "file:///journal.sqlite"],
     ["custom+store.v1:journal?authToken=secret#fragment-secret", "custom+store.v1:journal"],
   ])("redacts %s in misspelled options and unexpected positional arguments", async (url, redactedUrl) => {

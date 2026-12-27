@@ -5,6 +5,7 @@ import { createImportPath, ownModule } from "@vite-hub/internal/build/paths"
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { summarizeDefinitions } from "@vite-hub/internal/inspect"
+import { cloneRecord as cloneNitroConfig } from "@vite-hub/internal/object"
 
 import { assertNoCachedAccessRoutes } from "./access-route-cache.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
@@ -376,10 +377,6 @@ function hasServerEnvIntegration(config: ResolvedConfig | undefined): boolean {
   return Array.isArray(config?.plugins) && config.plugins.some(plugin => plugin.name === envVitePluginName)
 }
 
-function cloneNitroConfig(value: unknown): NitroConfig {
-  return value && typeof value === "object" && !Array.isArray(value) ? { ...value } : {}
-}
-
 function authRoutePattern(route: string): string {
   return `${route}/**`
 }
@@ -470,6 +467,15 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       layerAliases: nuxtDiscovery?.layerAliases ?? internalOptions.layerAliases,
     })
   }
+
+  const invalidateAuthModules = <T>(graph: { getModuleById: (id: string) => T | undefined, invalidateModule: (module: T) => void }) => {
+    for (const id of [RESOLVED_AUTH_ABILITIES_ID, RESOLVED_AUTH_DEFINITION_ID, RESOLVED_AUTH_SERVER_ID]) {
+      const module = graph.getModuleById(id)
+      if (module) graph.invalidateModule(module)
+    }
+  }
+  const refreshGenerated = (projectRoot: string, config: ResolvedAuthViteConfig | undefined) =>
+    refreshAuthGeneratedFiles(projectRoot, config, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
 
   function refreshRuntimeConfig(): ResolvedAuthViteConfig | undefined {
     if (!resolved) return
@@ -586,7 +592,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       const appDir = nuxtDiscovery?.appDir ?? config.root
       clientFile = options === false ? undefined : discoverAuthClient(appDir, nuxtDiscovery)
       clientSources = options === false ? [] : readAuthClientSources(clientFile, discoverAuthClientExtensions(appDir, nuxtDiscovery), projectRoot)
-      await refreshAuthGeneratedFiles(projectRoot, runtimeConfig, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
+      await refreshGenerated(projectRoot, runtimeConfig)
     },
     configureServer(server) {
       const root = server.config.root
@@ -600,14 +606,8 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       const onAbilitiesFile = (file: string) => {
         if (!candidates.has(resolve(file))) return
         refresh = refresh.then(async () => {
-          const config = refreshRuntimeConfig()
-          await refreshAuthGeneratedFiles(projectRoot, config, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
-          for (const environment of Object.values(server.environments)) {
-            for (const id of [RESOLVED_AUTH_ABILITIES_ID, RESOLVED_AUTH_DEFINITION_ID, RESOLVED_AUTH_SERVER_ID]) {
-              const module = environment.moduleGraph.getModuleById(id)
-              if (module) environment.moduleGraph.invalidateModule(module)
-            }
-          }
+          await refreshGenerated(projectRoot, refreshRuntimeConfig())
+          for (const environment of Object.values(server.environments)) invalidateAuthModules(environment.moduleGraph)
           server.ws.send({ type: "full-reload" })
         }).catch(error => server.config.logger.error(String(error)))
       }
@@ -629,18 +629,14 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
         return
       }
 
-      const config = refreshRuntimeConfig()
-      await refreshAuthGeneratedFiles(resolveViteHubProjectRoot(context.server.config.root), config, { client: clientFile, clientExtensions: clientExtensions(), importBase, serverEnv })
-      for (const id of [RESOLVED_AUTH_ABILITIES_ID, RESOLVED_AUTH_DEFINITION_ID, RESOLVED_AUTH_SERVER_ID]) {
-        const module = context.server.moduleGraph.getModuleById(id)
-        if (module) context.server.moduleGraph.invalidateModule(module)
-      }
+      await refreshGenerated(resolveViteHubProjectRoot(context.server.config.root), refreshRuntimeConfig())
+      invalidateAuthModules(context.server.moduleGraph)
     },
     resolveId: {
       filter: { id: /^#vitehub\/auth\/(?:abilities|client|definition|server)$/ },
       handler(id) {
         if (id === AUTH_ABILITIES_ID) return RESOLVED_AUTH_ABILITIES_ID
-        if (id === AUTH_CLIENT_ID) return clientExtensions().length ? RESOLVED_AUTH_CLIENT_ID : clientFile ?? RESOLVED_AUTH_CLIENT_ID
+        if (id === AUTH_CLIENT_ID) return RESOLVED_AUTH_CLIENT_ID
         if (id === AUTH_DEFINITION_ID) return RESOLVED_AUTH_DEFINITION_ID
         if (id === AUTH_SERVER_ID) return RESOLVED_AUTH_SERVER_ID
       },
@@ -649,7 +645,7 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
       filter: { id: /^\0(?:virtual:vitehub\/auth\/(?:abilities|client)|#vitehub\/auth\/(?:definition|server))$/ },
       handler(id) {
         if (id === RESOLVED_AUTH_ABILITIES_ID) return renderAuthAbilitiesModule(runtimeConfig)
-        if (id === RESOLVED_AUTH_CLIENT_ID) return clientExtensions().length ? renderAuthClientModule(clientFile, clientExtensions()) : "export default undefined\n"
+        if (id === RESOLVED_AUTH_CLIENT_ID) return renderAuthClientModule(clientFile, clientExtensions())
         if (id === RESOLVED_AUTH_DEFINITION_ID) return renderAuthDefinitionModule(runtimeConfig, { importBase, serverEnv, testMode: resolved?.mode === "test" })
         if (id === RESOLVED_AUTH_SERVER_ID) return renderAuthServerModule({ importBase })
       },

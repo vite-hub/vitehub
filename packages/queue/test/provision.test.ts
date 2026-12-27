@@ -1,26 +1,14 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { discoverQueueDefinitions } from "../src/discovery.ts"
 import { createQueueProvisionStep } from "../src/provision.ts"
 import { getCloudflareQueueName } from "../src/internal/cloudflare-resource-name.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { ProvisionContext } from "@vite-hub/internal/provision"
-
-const directories: string[] = []
-
-afterEach(async () => {
-  await Promise.all(directories.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
-})
-
-async function createTempDir() {
-  const rootDir = await mkdtemp(join(tmpdir(), "vitehub-queue-provision-"))
-  directories.push(rootDir)
-  return rootDir
-}
 
 function jsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })
@@ -43,7 +31,7 @@ sparseQueueList.length = 1
 
 describe("queue provision step", () => {
   it("names the Wrangler login when it skips without credentials", async () => {
-    const rootDir = await createTempDir()
+    const rootDir = await tempDir("vitehub-queue-provision-")
     await writeFile(join(rootDir, "welcome.queue.ts"), "export default null\n", "utf8")
     const warn = vi.fn()
     const fetchImpl = vi.fn<typeof globalThis.fetch>()
@@ -54,7 +42,7 @@ describe("queue provision step", () => {
   })
 
   it("does not create a queue that already exists", async () => {
-    const rootDir = await createTempDir()
+    const rootDir = await tempDir("vitehub-queue-provision-")
     await writeFile(join(rootDir, "welcome.queue.ts"), "export default null\n", "utf8")
     const existing = getCloudflareQueueName("welcome")
 
@@ -72,7 +60,7 @@ describe("queue provision step", () => {
   })
 
   it("finds an existing queue on the second page of the queue list", async () => {
-    const rootDir = await createTempDir()
+    const rootDir = await tempDir("vitehub-queue-provision-")
     await writeFile(join(rootDir, "welcome.queue.ts"), "export default null\n", "utf8")
     const existing = getCloudflareQueueName("welcome")
     const pages: Array<string | null> = []
@@ -93,7 +81,7 @@ describe("queue provision step", () => {
   })
 
   it("creates a missing queue with the hex-encoded name", async () => {
-    const rootDir = await createTempDir()
+    const rootDir = await tempDir("vitehub-queue-provision-")
     await writeFile(join(rootDir, "welcome.queue.ts"), "export default null\n", "utf8")
     const expectedName = getCloudflareQueueName("welcome")
 
@@ -113,7 +101,7 @@ describe("queue provision step", () => {
   })
 
   it("describes the Queue names it records without network access", async () => {
-    const rootDir = await createTempDir()
+    const rootDir = await tempDir("vitehub-queue-provision-")
     await writeFile(join(rootDir, "welcome.queue.ts"), "export default null\n", "utf8")
 
     const [category] = provisionStep(rootDir, () => "preview-").recordedState?.({ env: {} }) ?? []
@@ -128,7 +116,7 @@ describe("queue provision step", () => {
     [null],
     ["welcome"],
   ])("rejects malformed Cloudflare queue entries: %s", async (result) => {
-    const rootDir = await createTempDir()
+    const rootDir = await tempDir("vitehub-queue-provision-")
     await writeFile(join(rootDir, "welcome.queue.ts"), "export default null\n", "utf8")
     const fetchImpl = vi.fn(async () => jsonResponse({ success: true, result })) as unknown as typeof globalThis.fetch
 
@@ -137,7 +125,7 @@ describe("queue provision step", () => {
   })
 
   it("rejects sparse Cloudflare queue lists before JSON serialization", async () => {
-    const rootDir = await createTempDir()
+    const rootDir = await tempDir("vitehub-queue-provision-")
     await writeFile(join(rootDir, "welcome.queue.ts"), "export default null\n", "utf8")
     const response = new Response()
     const json = vi.spyOn(response, "json").mockResolvedValue({ success: true, result: sparseQueueList })
@@ -150,7 +138,7 @@ describe("queue provision step", () => {
   })
 
   it("provisions the same prefixed physical queue name used by deployment output", async () => {
-    const rootDir = await createTempDir()
+    const rootDir = await tempDir("vitehub-queue-provision-")
     await writeFile(join(rootDir, "welcome.queue.ts"), "export default null\n", "utf8")
     const expectedName = getCloudflareQueueName("welcome", "preview-")
 
@@ -170,7 +158,7 @@ describe("queue provision step", () => {
   })
 
   it("skips when Cloudflare credentials are missing", async () => {
-    const rootDir = await createTempDir()
+    const rootDir = await tempDir("vitehub-queue-provision-")
     await writeFile(join(rootDir, "welcome.queue.ts"), "export default null\n", "utf8")
     const warn = vi.fn()
     const actions = await provisionStep(rootDir).plan({

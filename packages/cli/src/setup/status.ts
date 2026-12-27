@@ -40,16 +40,43 @@ export interface SetupStatus {
 
 type Enabled = Pick<SetupFeatureStatus, "enabled" | "reason">
 
+/** Memoized disk-derived discovery results shared across repeated `setupStatus` simulations of one project. */
+export interface SetupStatusCache {
+  activations: Map<string, string[]>
+  contentStore: Map<string, ReturnType<typeof cmsStoreSync>>
+  installed: WeakMap<SetupProject["installed"], Map<string, boolean>>
+  nitroPreset: Map<string, string | undefined>
+}
+
+export function createSetupStatusCache(): SetupStatusCache {
+  return {
+    activations: new Map(),
+    contentStore: new Map(),
+    installed: new WeakMap(),
+    nitroPreset: new Map(),
+  }
+}
+
+function isInstalledCached(project: SetupProject, name: string, cache?: SetupStatusCache): boolean {
+  if (!cache) return project.installed(name)
+  let byName = cache.installed.get(project.installed)
+  if (!byName) {
+    byName = new Map()
+    cache.installed.set(project.installed, byName)
+  }
+  let found = byName.get(name)
+  if (found === undefined) {
+    found = project.installed(name)
+    byName.set(name, found)
+  }
+  return found
+}
+
 const addArgs: Record<SetupPackageManager, { dev: readonly string[], prod: readonly string[] }> = {
   bun: { dev: ["add", "-d"], prod: ["add"] },
   npm: { dev: ["install", "-D"], prod: ["install"] },
   pnpm: { dev: ["add", "-D"], prod: ["add"] },
   yarn: { dev: ["add", "-D"], prod: ["add"] },
-}
-
-/** Quotes `value` for a POSIX shell when it needs quotes. */
-export function shellQuote(value: string): string {
-  return /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
 }
 
 /** The arguments of the `packageManager` command that installs `packages`, such as `["add", "-D", "drizzle-kit"]`. */
@@ -68,6 +95,12 @@ export function formatInstallCommand(command: string, args: readonly string[]): 
   return [command, ...args].map(formatInstallArgument).join(" ")
 }
 
+/** The command that runs the app's own `vitehub` binary, such as `pnpm exec vitehub status`. A new user has no global `vitehub`. */
+export function vitehubCommand(packageManager: SetupPackageManager, args: string): string {
+  const runner = packageManager === "npm" ? "npx" : packageManager === "bun" ? "bunx" : `${packageManager} exec`
+  return `${runner} vitehub ${args}`
+}
+
 export function installCommand(packageManager: SetupPackageManager, prod: readonly string[], dev: readonly string[]): string | undefined {
   const commands = [
     ...(prod.length ? [formatInstallCommand(packageManager, installArgs(packageManager, prod, false))] : []),
@@ -76,33 +109,42 @@ export function installCommand(packageManager: SetupPackageManager, prod: readon
   return commands.length ? commands.join(" && ") : undefined
 }
 
-function parseOrUndefined(source: string) {
+function parseOrUndefined(source: string, typescript = true) {
   try {
-    return parse(source, { plugins: ["typescript"], sourceType: "module" }).program
+    return parse(source, { plugins: typescript ? ["typescript"] : [], sourceType: "module" }).program
   }
   catch {
     return undefined
   }
 }
 
-function readNitroConfigPreset(root: string): string | undefined {
+function readNitroConfigPreset(root: string, cache?: SetupStatusCache): string | undefined {
+  if (cache?.nitroPreset.has(root)) return cache.nitroPreset.get(root)
+  let preset: string | undefined
   const file = ["ts", "mts", "cts", "js", "mjs", "cjs"].map(extension => join(root, `nitro.config.${extension}`)).find(path => existsSync(path))
-  if (!file) return
-  const program = parseOrUndefined(readFileSync(file, "utf8"))
-  for (const node of program?.body ?? []) {
-    if (node.type !== "ExportDefaultDeclaration") continue
-    const declaration = node.declaration
-    const config = declaration.type === "CallExpression" ? declaration.arguments[0] : declaration
-    if (config?.type !== "ObjectExpression") return
-    for (const property of config.properties) {
-      if (property.type !== "ObjectProperty" || property.computed) continue
-      const key = property.key.type === "Identifier" ? property.key.name : property.key.type === "StringLiteral" ? property.key.value : undefined
-      if (key === "preset" && property.value.type === "StringLiteral") return property.value.value
+  if (file) {
+    const program = parseOrUndefined(readFileSync(file, "utf8"))
+    for (const node of program?.body ?? []) {
+      if (node.type !== "ExportDefaultDeclaration") continue
+      const declaration = node.declaration
+      const config = declaration.type === "CallExpression" ? declaration.arguments[0] : declaration
+      if (config?.type !== "ObjectExpression") break
+      for (const property of config.properties) {
+        if (property.type !== "ObjectProperty" || property.computed) continue
+        const key = property.key.type === "Identifier" ? property.key.name : property.key.type === "StringLiteral" ? property.key.value : undefined
+        if (key === "preset" && property.value.type === "StringLiteral") {
+          preset = property.value.value
+          break
+        }
+      }
+      if (preset !== undefined) break
     }
   }
+  cache?.nitroPreset.set(root, preset)
+  return preset
 }
 
-export function readSetupHost(project: SetupProject, env: NodeJS.ProcessEnv, fileOptions?: { host?: unknown }): SetupStatus["host"] {
+export function readSetupHost(project: SetupProject, env: NodeJS.ProcessEnv, fileOptions?: { host?: unknown }, cache?: SetupStatusCache): SetupStatus["host"] {
   const config = project.config
   if (config && !config.ok && config.reason !== "no-vitehub") return { name: "unknown", source: "config" }
   const site = config?.ok ? config.site : undefined
@@ -115,7 +157,7 @@ export function readSetupHost(project: SetupProject, env: NodeJS.ProcessEnv, fil
     const fromFile = typeof fileOptions.host === "string" ? hostFromNitroPreset(fileOptions.host) : undefined
     return { name: fromFile ?? "unknown", source: "config" }
   }
-  const fromNitroConfig = hostFromNitroPreset(readNitroConfigPreset(project.viteHubConfigRoot ?? project.root))
+  const fromNitroConfig = hostFromNitroPreset(readNitroConfigPreset(project.viteHubConfigRoot ?? project.root, cache))
   if (fromNitroConfig) return { name: fromNitroConfig, source: "config" }
   const fromEnv = detectHost(env)
   return fromEnv ? { name: fromEnv, source: "env" } : { name: "node", source: "default" }
@@ -135,12 +177,36 @@ export function setupDefinitionLocation(project: SetupProject, id: FeatureId) {
   return { root: id === "schedule" ? root : projectRoot, serverDirs: [join(projectRoot, "server")] }
 }
 
-export function setupDefinitionActivations(project: SetupProject, id: FeatureId): string[] | undefined {
-  const location = setupDefinitionLocation(project, id)
-  if (location) return findDefinitionActivations(featureDiscovery(id), location.root, location.serverDirs)
+function hasNamedExportsOnly(file: string): boolean {
+  const program = parseOrUndefined(readFileSync(file, "utf8"), /\.(?:c|m)?ts$/i.test(file))
+  if (!program) return false
+  let named = false
+  for (const statement of program.body) {
+    if (statement.type === "ExportDefaultDeclaration") return false
+    if (statement.type !== "ExportNamedDeclaration" || statement.exportKind === "type") continue
+    const declaration = statement.declaration
+    if (declaration && declaration.type !== "TSInterfaceDeclaration" && declaration.type !== "TSTypeAliasDeclaration") named = true
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ExportSpecifier" && specifier.exportKind === "type") continue
+      const name = specifier.exported
+      if ((name.type === "Identifier" ? name.name : name.value) === "default") return false
+      named = true
+    }
+  }
+  return named
 }
 
-function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: ReadonlySet<FeatureId> | undefined): Enabled {
+export function setupDefinitionActivations(project: SetupProject, id: FeatureId, cache?: SetupStatusCache): string[] | undefined {
+  const location = setupDefinitionLocation(project, id)
+  if (!location) return
+  const key = `${id}\0${location.root}\0${location.serverDirs.join("\0")}`
+  if (cache?.activations.has(key)) return cache.activations.get(key)
+  const found = findDefinitionActivations(featureDiscovery(id), location.root, location.serverDirs, hasNamedExportsOnly)
+  cache?.activations.set(key, found)
+  return found
+}
+
+function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: ReadonlySet<FeatureId> | undefined, cache?: SetupStatusCache): Enabled {
   const config = project.config
   if (!config || (!config.ok && config.reason === "no-vitehub")) return { enabled: "off", reason: "default" }
   if (!config.ok) return { enabled: "unknown", reason: "config" }
@@ -156,28 +222,34 @@ function readEnabled(project: SetupProject, id: FeatureId, withoutDefinitions: R
   if (hasKey && config.site.spread) return { enabled: "unknown", reason: "config" }
   if (features[id].enabledByDefault) return { enabled: "on", reason: "default" }
   if (withoutDefinitions?.has(id)) return { enabled: "off", reason: "default" }
-  if (id === "cms") return { enabled: setupContentStore(project) !== undefined ? "on" : "off", reason: "default" }
+  if (id === "cms") return { enabled: setupContentStore(project, cache) !== undefined ? "on" : "off", reason: "default" }
   const discovery = features[id].enabledByDiscovery
   if (!hasKey && !discovery && features[id].packages.length > 0) {
     return { enabled: project.declared(features[id].packages[0]!, true) ? "on" : "off", reason: "default" }
   }
   if (!discovery) return { enabled: "off", reason: "default" }
-  const activations = setupDefinitionActivations(project, id)
+  const activations = setupDefinitionActivations(project, id, cache)
   return { enabled: activations ? activations.length ? "on" : "off" : "unknown", reason: "default" }
 }
 
-export function setupContentStore(project: SetupProject): ReturnType<typeof cmsStoreSync> {
+export function setupContentStore(project: SetupProject, cache?: SetupStatusCache): ReturnType<typeof cmsStoreSync> {
   const location = setupDefinitionLocation(project, "content")
   if (!location) return
+  const projectRoot = project.framework === "nuxt" ? project.root : location.root
+  const key = `${projectRoot}\0${location.serverDirs.join("\0")}`
+  if (cache?.contentStore.has(key)) return cache.contentStore.get(key)
+  let store: ReturnType<typeof cmsStoreSync>
   try {
-    return cmsStoreSync({ projectRoot: project.framework === "nuxt" ? project.root : location.root, serverDirs: location.serverDirs }, (source, { lang }) => parse(source, {
+    store = cmsStoreSync({ projectRoot, serverDirs: location.serverDirs }, (source, { lang }) => parse(source, {
       sourceType: "unambiguous",
       plugins: ["estree", ...(lang === "ts" || lang === "tsx" ? ["typescript" as const] : []), ...(lang === "jsx" || lang === "tsx" ? ["jsx" as const] : [])],
     }).program)
   }
   catch {
-    return undefined
+    store = undefined
   }
+  cache?.contentStore.set(key, store)
+  return store
 }
 
 export function setupContentRequirements(store: ReturnType<typeof setupContentStore>): FeatureId[] {
@@ -242,14 +314,14 @@ function featureFix(project: SetupProject, id: FeatureId, support: SetupFeatureS
 }
 
 /** What the project enables, on which host, and what each enabled feature still needs. Reads the config without running it. */
-export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, withoutDefinitions?: ReadonlySet<FeatureId>): SetupStatus {
-  const host = readSetupHost(project, env)
-  const enabled = new Map(featureIds.map(id => [id, readEnabled(project, id, withoutDefinitions)]))
+export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, withoutDefinitions?: ReadonlySet<FeatureId>, cache: SetupStatusCache = createSetupStatusCache()): SetupStatus {
+  const host = readSetupHost(project, env, undefined, cache)
+  const enabled = new Map(featureIds.map(id => [id, readEnabled(project, id, withoutDefinitions, cache)]))
   const on = featureIds.filter(id => enabled.get(id)!.enabled === "on")
   const keep = featureIds.filter(id => enabled.get(id)!.enabled !== "on" && enabled.get(id)!.reason === "config")
   const maybeOn = featureIds.filter(id => enabled.get(id)!.enabled !== "off")
   const disabled = keep.filter(id => enabled.get(id)!.enabled === "off")
-  const contentStore = maybeOn.includes("content") || maybeOn.includes("cms") ? setupContentStore(project) : undefined
+  const contentStore = maybeOn.includes("content") || maybeOn.includes("cms") ? setupContentStore(project, cache) : undefined
   const definite = setupImpliedFeatures(on, keep, contentStore)
   for (const id of setupImpliedFeatures(maybeOn, disabled, contentStore)) {
     const state = enabled.get(id)!
@@ -268,6 +340,7 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
     const value = project.config?.ok ? project.config.site.keys[id] : undefined
     return value?.kind === "literal" ? value.value : undefined
   }
+  const activeFeatures = featureIds.filter(feature => enabled.get(feature)?.enabled === "on")
 
   return {
     config,
@@ -282,9 +355,9 @@ export function setupStatus(project: SetupProject, env: NodeJS.ProcessEnv, witho
             : featureSupport(id, host.name)
       const definition = features[id]
       const literal = literalValue(id)
-      const packages = setupFeaturePackages(id, literalValue, host.name, featureIds.filter(feature => enabled.get(feature)?.enabled === "on"))
+      const packages = setupFeaturePackages(id, literalValue, host.name, activeFeatures)
       const missing = state.enabled === "on"
-        ? { dev: definition.devPackages.filter(name => !project.installed(name)), prod: packages.filter(name => !project.installed(name)) }
+        ? { dev: definition.devPackages.filter(name => !isInstalledCached(project, name, cache)), prod: packages.filter(name => !isInstalledCached(project, name, cache)) }
         : { dev: [], prod: [] }
       const providerChosen = id === "workflow" && host.name !== "netlify" && packages.includes("openworkflow")
       const fix = state.enabled === "on" ? featureFix(project, id, support, host.name, missing, providerChosen) : undefined

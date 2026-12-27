@@ -3,6 +3,7 @@
  * code read, and the adapters from it to the Driver run context and the trace context.
  * This module holds types and pure converters. It does not create the context.
  */
+import { preparePluginReminder } from "../internal/plugin-hooks.ts"
 import { agentHostCapabilities } from "../internal/host-capabilities.ts"
 import { loadAgentHost } from "#vitehub/agent/registry"
 import { createExecutionBudget } from "@vite-hub/runtime/internal/execution-budget"
@@ -12,6 +13,7 @@ import { type Message, createMessage } from "../messages.ts"
 import type {
   AgentCapabilityRegistries,
   AgentFinishDeliveryReminder,
+  SettleAgentQuota,
   ResolvedAgentFinishExtensionProvider,
   ResolvedAgentOutputExtensionProvider,
 } from "../capability-runtime.ts"
@@ -20,13 +22,13 @@ import { isUIMessageStreamResult } from "../stream-output.ts"
 import type { AgentTraceContext } from "../trace.ts"
 import type {
   AgentRuntimeConfig,
+  AgentUsageRecord,
   AgentRuntimeContext,
   AgentInput,
   AgentDefinition,
   AgentRunContext,
   AgentChannels,
   AgentChannelDeliveryEffectIntent,
-  AgentToolStepItem,
   AgentDriverContribution,
   AgentChannelDeliveryFinishEffect,
   AgentErrorHookEvent,
@@ -45,6 +47,7 @@ import type {
 } from "../types.ts"
 import type { ReadonlyWorkspaceFacade, WorkspaceName, WritableWorkspaceFacade, WorkspaceDefinition } from "@vite-hub/workspace"
 import { syntheticWorkspaceRun } from "../definition/base-agent-keys.ts"
+import type { AgentToolResults } from "./stream-results.ts"
 import type { ActiveAgentActivity } from "./activity.ts"
 import type { AgentTelemetryScheduler } from "./telemetry.ts"
 import { hasAgentDefinition } from "./workflow-binding.ts"
@@ -78,6 +81,7 @@ export function deliveryReminderTranscript<TRuntimeConfig extends AgentRuntimeCo
   const messages = transcript ?? (invocation.messages.length ? [...invocation.messages] : invocation.prompt ? [createMessage({ role: "user", text: invocation.prompt })] : [])
   if (previousText) messages.push(createMessage({ role: "assistant", text: previousText }))
   messages.push(createMessage({ role: "user", text: instruction }))
+  preparePluginReminder(invocation.context, messages, Boolean(previousText))
   return messages
 }
 
@@ -93,13 +97,16 @@ export function deliveryReminderUsageAttributes(result: unknown): Record<string,
 }
 
 type SharedInvocationContext<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS> = {
+  reserveQuota?: AgentCapabilityRegistries["reserveQuota"]
+  settleQuota?: SettleAgentQuota
   activity?: ActiveAgentActivity
   channels?: AgentChannels<TRuntimeConfig>
   close: () => Promise<void>
-  toolResults: AgentToolStepItem[]
+  toolResults: AgentToolResults
   finalOutputRenderers: AgentCapabilityRegistries["finalOutputRenderers"]
   finishDeliveryEffectProviders: AgentChannelDeliveryFinishEffect[]
   finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
+  pendingReminderUsage?: AgentUsageRecord
   deliveryReminderRunner?: (result: unknown) => Promise<unknown>
   finishExtensionProviders: ResolvedAgentFinishExtensionProvider[]
   errorHook?: (event: AgentErrorHookEvent<TRuntimeConfig, CALL_OPTIONS>) => MaybePromise<void | AgentChannelDeliveryFinishEffectResult>
@@ -108,6 +115,7 @@ type SharedInvocationContext<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPT
   outputExtensionProviders: ResolvedAgentOutputExtensionProvider[]
   output?: AgentOutputDefinition
   runtimeContext: ResolvedAgentRuntimeContext<TRuntimeConfig>
+  startAfterQuota?: () => Promise<void>
   startTask?: Promise<void>
   telemetry: AgentCapabilityRegistries["telemetry"]
   telemetryAgent: { name?: string, version?: string }
@@ -134,6 +142,7 @@ export type AgentInvocationContext<
   modelExecutionInstrumentation: AgentCapabilityRegistries["modelExecutionInstrumentation"]
   outputRenderers: AgentCapabilityRegistries["outputRenderers"]
   instructions?: string
+  instructionParts?: AgentAdapterRunContext["instructionParts"]
   handledResponse?: Response
   /** Output returned by `defineAgent({ intercept })`. The Driver does not run. */
   intercepted?: { value: unknown }

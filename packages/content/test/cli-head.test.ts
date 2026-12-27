@@ -1,84 +1,19 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { kv } from "@vite-hub/kv"
-import { createOperationRegistry } from "@vite-hub/internal/operations"
-import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
-import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
-import { runContentCli } from "../src/cli.ts"
-import { defineContent, registerContentKV } from "../src/index.ts"
-import { contentOperations } from "../src/operations.ts"
+import { registerContentKV } from "../src/index.ts"
+import { createContentCli } from "./support/cli.ts"
+import { useGitHubSourceTest } from "./support/github.ts"
+import { brokenFrontmatter as broken, markdownPage as page } from "./support/temp.ts"
+import { createContent } from "./support/workspace.ts"
 
 import type { OperationAccess } from "@vite-hub/internal/operations"
-import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
-let fake: FakeGitHub
-let rateLimited = false
-
-const page = (title: string) => `---\ntitle: ${title}\n---\nBody\n`
-const broken = "---\ntitle: [unclosed\n---\nBody\n"
-
-beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-head-cli-"))
-  enableViteHubTestMode({ root })
-  cleanup.push(async () => {
-    await enableViteHubTestMode({ root }).reset()
-    Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-    await rm(root, { recursive: true, force: true })
-  })
-  fake = createFakeGitHub({ owner: "acme", repo: "docs" })
-  rateLimited = false
-  vi.stubGlobal("fetch", vi.fn((input: string | URL | Request, init?: RequestInit) => rateLimited && String(input instanceof Request ? input.url : input).startsWith("https://api.github.com/")
-    ? Promise.resolve(Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } }))
-    : fake.fetch(input, init)))
-  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
-  vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-  vi.spyOn(console, "warn").mockImplementation(() => {})
-  registerContentKV(kv)
-  cleanup.push(() => registerContentKV(undefined))
-})
-
-afterEach(async () => {
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-  vi.restoreAllMocks()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
-
-function stream() {
-  let value = ""
-  return {
-    output: () => value,
-    write(chunk: string | Uint8Array) {
-      value += String(chunk)
-      return true
-    },
-  }
-}
+const { fake } = useGitHubSourceTest({ prefix: "vitehub-content-head-cli-" })
 
 function app(sources: Record<string, ReturnType<typeof github>> = { docs: github({ repo: "acme/docs", ref: "main" }) }, access: OperationAccess = { mode: "local", sections: "all" }) {
-  const content = defineContent({ sources, access: "public", logger: false })
-  cleanup.push(() => content.dispose())
-  const registry = createOperationRegistry([{ operations: contentOperations }])
-  Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-  cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-  const server = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-    const { input, operation } = operationRpcRequest(url, init?.body)
-    const result = await registry.call(operation, input, { app: { access, development: true, user: null, surface: "cli" }, caller: "http" })
-    return operationRpcResponse(url, result)
-  })
-  const run = async (...args: string[]) => {
-    const stdout = stream()
-    const stderr = stream()
-    const code = await runContentCli(args, { cwd: "/app", env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, rootDir: "/app", stderr, stdout }, { fetch: server })
-    return { code, stderr: stderr.output(), stdout: stdout.output() }
-  }
+  const content = createContent({ sources, access: "public" })
+  const { run } = createContentCli(content, { access })
   return { content, run }
 }
 
@@ -220,7 +155,10 @@ describe("vitehub content head", { timeout: 30_000 }, () => {
     await run("head")
     fake.commit("main", { "guide.md": page("Guide v2") })
 
-    rateLimited = true
+    let rateLimited = true
+    fake.respond(() => rateLimited
+      ? Response.json({ message: "API rate limit exceeded" }, { status: 403, headers: { "x-ratelimit-remaining": "0" } })
+      : undefined)
     const limited = await run("advance")
     expect(limited.code).toBe(1)
     expect(limited.stdout).toContain(`docs stays on ${first}.\n`)

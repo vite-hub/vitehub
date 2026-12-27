@@ -1,18 +1,12 @@
 import { defineComponent, h, onBeforeUnmount, onMounted, type PropType, ref, useId } from "vue";
 import { useCopy } from "../components/copy-button.ts";
+import { detectUnsupportedBrowser, type UnsupportedBrowser } from "../internal/workspace-parts-core.ts";
 import { MorphText, SwapIcon } from "../components/motion.ts";
 import { ViteHubButton } from "../ui-sdk/components.ts";
 import { ring } from "../motion/helpers/ring.ts";
 import { icon, type WorkspaceIconName } from "./icons.ts";
 
-export type UnsupportedBrowser = "safari" | "unknown";
-
-/** Safari, including every browser on iOS, which all use WebKit. */
-export function detectUnsupportedBrowser(userAgent: string): UnsupportedBrowser {
-  const webkitOnly = /Safari\//.test(userAgent) && !/(Chrome|Chromium|Edg|OPR|Firefox)\//.test(userAgent);
-  const ios = /(iPhone|iPad|iPod)/.test(userAgent);
-  return webkitOnly || ios ? "safari" : "unknown";
-}
+export { detectUnsupportedBrowser, type UnsupportedBrowser };
 
 /**
  * Tells the reader that the live workspace cannot run, and that the page still works as text.

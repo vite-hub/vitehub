@@ -1,5 +1,4 @@
-import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
-import { retryAfterSeconds } from "./algorithms.ts"
+import { assertWindowTimestamp, retryAfterSeconds, slidingWindowRetryAt } from "./algorithms.ts"
 
 import type { RateLimitDriverPeekResult, RateLimitDriverResult } from "../types.ts"
 
@@ -62,12 +61,7 @@ export function rateLimitDurableObjectName(namespace: string | undefined, name: 
   return JSON.stringify([namespace ?? "", name ?? "default", key])
 }
 
-function assertTimestamp(resetAt: number): number {
-  if (!Number.isFinite(resetAt) || resetAt <= 0 || resetAt > 8.64e15) {
-    throw rateLimitErrorDiagnostics.RATE_LIMIT_R0045({ message: "[vitehub] Durable Object Rate Limit window end must be a positive timestamp at most 8640000000000000 milliseconds." })
-  }
-  return resetAt
-}
+const assertTimestamp = (resetAt: number) => assertWindowTimestamp(resetAt, "Durable Object")
 
 function windowEnd(timestamp: number, windowMs: number): number {
   return assertTimestamp(Math.floor(timestamp / windowMs) * windowMs + windowMs)
@@ -147,15 +141,7 @@ export function createRateLimitCounter(store: RateLimitCounterStore, options: Ra
       }
       window.limit = limit
       window.rejected += cost
-      let freed = 0
-      let retryAt = expiresAt
-      for (const hit of window.hits) {
-        freed += hit.cost
-        if (admitted - freed + cost <= limit) {
-          retryAt = hit.at + windowMs
-          break
-        }
-      }
+      const retryAt = slidingWindowRetryAt(window.hits, admitted, cost, limit, windowMs, expiresAt)
       const resetAt = assertTimestamp(window.hits[0]!.at + windowMs)
       save(state, false)
       return { allowed: false, remaining: Math.max(0, limit - admitted), resetAt, retryAfter: retryAfterSeconds(retryAt - timestamp), used: admitted + window.rejected }

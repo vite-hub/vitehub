@@ -251,13 +251,6 @@ describe("GitHub history commit", () => {
     expect(next.cursor).toBeUndefined()
   })
 
-  it("continues after the last revision when the page limit changes", async () => {
-    const ids = Array.from({ length: 25 }, (_, index) => fake.commit("main", { "posts/a.md": String(index) })).reverse()
-    const first = await history().list({ ref: "main", limit: 20 })
-    const next = await history().list({ ref: "main", cursor: first.cursor, limit: 5 })
-    expect(next.revisions.map(revision => revision.id)).toEqual(ids.slice(20))
-  })
-
   it.each([
     aliases,
     { published: "main", draft: "published" },

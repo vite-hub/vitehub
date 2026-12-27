@@ -35,6 +35,8 @@ export type {
   ConnectionDefinition,
   ConnectionDefinitionRegistry,
   ConnectionEffect,
+  ConnectionFederatedDefinition,
+  ConnectionFederatedProvider,
   ConnectionFetchInit,
   ConnectionInspection,
   ConnectionInstancesDefinition,

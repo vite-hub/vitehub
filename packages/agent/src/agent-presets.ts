@@ -2,7 +2,7 @@ import { isPlainRecord } from "@vite-hub/internal/object"
 import { assertKnownPresetOptions, readPresetSelection } from "@vite-hub/internal/presets"
 
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 import type { AgentDefinition } from "./types.ts"
 

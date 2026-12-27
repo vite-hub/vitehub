@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { extname, resolve } from "node:path";
-import { object, parse, string } from "valibot";
+import { boolean, object, optional, parse, string } from "valibot";
 import { describe, expect, it } from "vitest";
 
 import { readDiagnosticCodes } from "../modules/diagnostics/catalog";
@@ -66,9 +66,10 @@ describe("launch documentation trust boundaries", () => {
       if (!existsSync(manifestPath)) continue;
 
       const manifest = parse(
-        object({ name: string() }),
+        object({ name: string(), private: optional(boolean()) }),
         JSON.parse(readFileSync(manifestPath, "utf8")),
       );
+      if (manifest.private && !manifest.name.startsWith("@vite-hub/")) continue;
       expect(packageReference, manifest.name).toContain(`\`${manifest.name}\``);
     }
   });

@@ -391,22 +391,28 @@ function stringField(data: unknown, field: string | undefined): string | undefin
   return String(value) === value && value.trim() ? value : undefined
 }
 
+/** Record code lines and discard the tokens before Comark builds nodes. */
+export function markdownCopyCode(codeLines: Set<number>): ComarkPlugin {
+  return {
+    name: "markdown-copy-code",
+    markdownItPost({ tokens }) {
+      for (const token of tokens) {
+        if ((token.type === "fence" || token.type === "code_block") && token.map) {
+          for (let line = token.map[0]; line < token.map[1]; line++) codeLines.add(line)
+        }
+      }
+      tokens.length = 0
+    },
+  }
+}
+
 async function absoluteLinks(markdown: string, site: string | undefined): Promise<string> {
-  if (!site) return markdown
+  if (!site || (!markdown.includes("](/") && !markdown.includes("]:"))) return markdown
   const codeLines = new Set<number>()
   await parseMarkdown<ComarkPlugin[]>(markdown, {
     autoClose: false,
     registerDefaultPlugins: false,
-    plugins: [{
-      name: "markdown-copy-code",
-      markdownItPost({ tokens }) {
-        for (const token of tokens) {
-          if ((token.type === "fence" || token.type === "code_block") && token.map) {
-            for (let line = token.map[0]; line < token.map[1]; line++) codeLines.add(line)
-          }
-        }
-      },
-    }],
+    plugins: [markdownCopyCode(codeLines)],
   })
   return markdown.split("\n").map((line, index) => {
     if (codeLines.has(index)) return line

@@ -12,7 +12,7 @@ import { assertConfigFilesUnchanged, confirmSetupChange, readFeatureId, setupDif
 import { isRecord } from "@vite-hub/internal/object"
 import { setupExitCodes, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { editSetupConfig, readSetupProject } from "./project.ts"
-import { rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionActivations, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs } from "./status.ts"
+import { createSetupStatusCache, rateLimitUsesVercelKV, setupContentRequirements, setupContentStore, setupDefinitionActivations, setupDefinitionLocation, setupFeaturePackages, setupImpliedFeatures, setupStatus, uninstallArgs, vitehubCommand } from "./status.ts"
 
 import type { Node } from "@vite-hub/internal/ast"
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
@@ -195,7 +195,8 @@ export interface PlannedRemove {
 
 /** Plans `vitehub remove` without writing anything. Throws `SetupFailure` when the change is not safe or not possible. */
 export async function planSetupRemove(project: SetupProject, args: SetupRemoveArgs, env: NodeJS.ProcessEnv): Promise<PlannedRemove> {
-  const status = setupStatus(project, env)
+  const statusCache = createSetupStatusCache()
+  const status = setupStatus(project, env, undefined, statusCache)
   const manual = (reason: string, configFile = project.configFile ?? (project.framework === "nuxt" ? "nuxt.config.ts" : "vite.config.ts")) => {
     const snippet = args.features.map(id => `${id}: false,`).join("\n")
     return setupFailure(cliErrorDiagnostics.SETUP_CONFIG_MANUAL({ file: configFile, reason, snippet }), setupExitCodes.conflict, { data: { snippet } })
@@ -205,14 +206,14 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
 
   const keys = project.config?.ok ? project.config.site.keys : {}
   const simulate = (edits: readonly ConfigEdit[], suppressedDefaults?: ReadonlySet<FeatureId>): { patches: SetupConfigPatch[], config: SetupProject["config"], status: SetupStatus } => {
-    if (!edits.length) return { config: project.config, patches: [], status: suppressedDefaults?.size ? setupStatus(project, env, suppressedDefaults) : status }
+    if (!edits.length) return { config: project.config, patches: [], status: suppressedDefaults?.size ? setupStatus(project, env, suppressedDefaults, statusCache) : status }
     if (!project.config?.ok) throw manual(project.config ? project.config.reason : "no-vitehub")
     const result = editSetupConfig(project, edits)
     if (!result.ok) throw manual(result.reason, result.file)
-    return { config: result.config, patches: result.patches, status: setupStatus({ ...project, config: result.config }, env, suppressedDefaults) }
+    return { config: result.config, patches: result.patches, status: setupStatus({ ...project, config: result.config }, env, suppressedDefaults, statusCache) }
   }
   const enabled = (state: SetupStatus, id: FeatureId) => state.features.find(item => item.id === id)!
-  const contentStore = setupContentStore(project)
+  const contentStore = setupContentStore(project, statusCache)
   const impliedRemoval = (state: SetupStatus, id: FeatureId) => {
     const disabled = state.features.filter(item => item.enabled === "off" && item.reason === "config").map(item => item.id)
     const by = state.features.filter(item => item.enabled === "on" && item.reason !== "implied" && setupImpliedFeatures([item.id], disabled, contentStore).includes(id)).map(item => item.id)
@@ -242,7 +243,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     if (state.reason === "default" && !features[id].enabledByDefault && state.enabled === "on") {
       if (features[id].definition) discovered.add(id)
       else {
-        for (const file of setupDefinitionActivations(project, id) ?? []) blocking.push({ feature: id, file: relative(project.root, file) })
+        for (const file of setupDefinitionActivations(project, id, statusCache) ?? []) blocking.push({ feature: id, file: relative(project.root, file) })
       }
     }
     if (features[id].configKey !== false) edits.set(id, { key: id, op: "set", value: withoutTasks(id) })
@@ -282,7 +283,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     if (!starter) continue
     const starterDirs = setupDefinitionLocation(project, id)?.serverDirs ?? []
     const folders = starterDirs.map(directory => ({ directory, folder: join(directory, relative("server", starter.dir)) }))
-    for (const file of setupDefinitionActivations(project, id) ?? []) {
+    for (const file of setupDefinitionActivations(project, id, statusCache) ?? []) {
       if (folders.some(({ folder }) => file === folder || file.startsWith(`${folder}/`))) continue
       const path = relative(project.root, file)
       blocking.push({ feature: id, file: path })
@@ -372,7 +373,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     return !feature.definition && !feature.enabledByDiscovery && owner && !imported.has(owner)
   })
   const writtenProject = { ...project, config: written.config }
-  const projected = packageOnly.length ? setupStatus(writtenProject, env, new Set([...emptied, ...packageOnly])) : written.status
+  const projected = packageOnly.length ? setupStatus(writtenProject, env, new Set([...emptied, ...packageOnly]), statusCache) : written.status
   const retained = unkeyed.size ? featureIds.filter(id => enabled(projected, id).enabled !== "off") : remaining
   const stillNeeded = new Set(retained.flatMap(id => packagesOf(id, written.config, retained)))
 
@@ -389,7 +390,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   const finalStatus = packageOnly.length && uninstall.length ? setupStatus({
     ...writtenProject,
     declared: (name, dev) => !uninstall.includes(name) && project.declared(name, dev),
-  }, env, emptied) : written.status
+  }, env, emptied, statusCache) : written.status
   const turnedOff = unkeyed.size ? offIn(finalStatus) : candidates
   if (enabled(finalStatus, "content").enabled === "on" || enabled(finalStatus, "cms").enabled === "on") {
     for (const id of setupContentRequirements(contentStore)) {
@@ -423,7 +424,7 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   if (hosted.length) nextSteps.push(`ViteHub does not delete host resources. Delete the resources of ${hosted.join(", ")} on ${host} by hand when you no longer need them.`)
   if (existsSync(join(project.root, ".vitehub/data"))) nextSteps.push("Local data in .vitehub/data stays. Delete it by hand when you no longer need it.")
   if (existsSync(join(project.root, ".vitehub/link.json"))) nextSteps.push("The host credentials and .vitehub/link.json stay unchanged.")
-  nextSteps.push("Run `vitehub status` to check the result.")
+  nextSteps.push(`Run \`${vitehubCommand(project.packageManager, "status")}\` to check the result.`)
 
   const plan: SetupRemovePlan = {
     changes,
@@ -531,7 +532,7 @@ async function runRemove(args: string[], context: ViteHubCliContext): Promise<nu
 }
 
 export const removeCommand: ViteHubCliCommand = {
-  description: "Turn off features: edit vitehub() options, delete unchanged starter Definitions, and uninstall unused packages. Reads the config without running it.",
+  description: "Turn off features. It edits vitehub() options, deletes unchanged starter Definitions, and uninstalls unused packages. Reads the config without running it.",
   name: "remove",
   run: runRemove,
   usage,

@@ -12,7 +12,7 @@ The CMS gives you the store and the roles for Content. Set `store` or `authorize
 
 | Import | Use |
 | --- | --- |
-| `cmsAccess`, `cmsCan`, `cmsContentAuthorize`, `cmsCommentsAuthorize`, and `cmsConsoleAuthorize` from `vite-hub/cms/access` | The CMS roles for the Better Auth `admin` plugin, and policies built on them ([Roles and access](/docs/cms/access)). `cmsStatements`, `cmsAc`, and `cmsRoles` are the parts of `cmsAccess`. |
+| `cmsAccess`, `cmsCan`, `cmsContentAuthorize`, `cmsTenantAuthorize`, `cmsCommentsAuthorize`, and `cmsConsoleAuthorize` from `vite-hub/cms/access` | The CMS roles for the Better Auth `admin` plugin, and policies built on them ([Roles and access](/docs/cms/access)). `cmsTenantAuthorize({ role })` gives a role per [tenant](/docs/cms/tenants). `cmsStatements`, `cmsAc`, and `cmsRoles` are the parts of `cmsAccess`. |
 
 ```ts [server/content.ts]
 import { defineContent } from 'vite-hub/content'
@@ -49,6 +49,8 @@ The store fills `workspace`, so `store` and a top-level `workspace` together are
 
 - sets no `authorize`. Without `authorize`, every action is denied. Set `authorize: cmsContentAuthorize` to use the CMS roles.
 - uses pull request publishing for `content.publish()` with the GitHub store and `publish: 'pr'`.
+
+The build also reads `tenants`: `true`, or an object with `resolve`. Write it inline, so the build and `vitehub inspect` know whether the app takes the tenant from each request ([Tenants](/docs/cms/tenants)).
 
 Without `@vite-hub/cms` installed, `collections` fail with an error that tells you to install it or to set `workspace`. An app that still has `extends` fails with `CONTENT_EXTENDS_REMOVED` ([Migrate from `extends: cms`](/docs/cms/configure#migrate-from-extends-cms)).
 

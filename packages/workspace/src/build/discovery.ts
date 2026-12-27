@@ -4,12 +4,12 @@ import { pathToFileURL } from "node:url"
 
 import {
   createDirectoryDefinitionSource,
-  createSuffixDefinitionSource,
   discoverDefinitions,
   mergeDefinitions,
   normalizePathDefinitionName,
   normalizeSuffixDefinitionName,
 } from "@vite-hub/internal/definition-catalog"
+import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 
 import { describeWorkspaceContribution } from "./contributions.ts"
 import { workspaceAgentPattern, workspaceConfigFileNames, workspaceConfigPattern, workspaceSuffixPattern } from "./workspace-config.ts"
@@ -155,7 +155,7 @@ function serverWorkspaceSource(rootDir: string, serverDir = resolve(rootDir, "se
 
 function viteWorkspaceSource(rootDir: string): WorkspaceDefinitionCatalogSource[] {
   return [
-    createSuffixDefinitionSource("vite-workspace-suffix", [rootDir], workspaceSuffixPattern, (root, file) => normalizeSuffixDefinitionName(root, file, workspaceSuffixPattern, { stripPrefix: "src/" }), {
+    createModuleSuffixDefinitionSource("vite-workspace-suffix", [rootDir], workspaceSuffixPattern, (root, file) => normalizeSuffixDefinitionName(root, file, workspaceSuffixPattern, { stripPrefix: "src/" }), {
       createDefinition: ({ file, name }) => createWorkspaceDefinition("vite-workspace-suffix", file, name),
     }),
   ]

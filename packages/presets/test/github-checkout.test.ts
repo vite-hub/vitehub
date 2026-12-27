@@ -254,6 +254,18 @@ it('tells beforePush whether every commit a push adds came from commitRepair', a
   expect(await git(fork, 'rev-parse', 'feature')).toBe(lineages[1]!.head)
 }, 30_000)
 
+it('clones the default and base branches, without other branches or tags', async () => {
+  const { source, headSha } = await forkFixture()
+  for (const name of ['parent', 'unrelated']) await git(source, 'branch', name)
+  await git(source, 'tag', 'v1.0.0')
+  const host = createGitHubHost({ credentials: () => ({ token: 'test-token' }) })
+  const pr = { repository: 'acme/base', headRepository: 'contributor/fork', headRef: 'feature', baseRef: 'parent', headSha, number: 123 }
+  await host.withPullRequestCheckout(pr, async checkout => {
+    expect(await git(checkout.path, 'for-each-ref', '--format=%(refname)', 'refs/remotes', 'refs/tags'))
+      .toBe('refs/remotes/origin/HEAD\nrefs/remotes/origin/feature\nrefs/remotes/origin/parent')
+  })
+}, 30_000)
+
 it('reaches a fork without the App through the base installation', async () => {
   const { fork, headSha } = await forkFixture()
   const notInstalled = Object.assign(new Error('GitHub App request /repos/contributor/fork/installation failed with 404.'), { cause: Object.assign(new Error('Not Found'), { status: 404 }) })

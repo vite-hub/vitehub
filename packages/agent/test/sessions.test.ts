@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest"
 
 import { agentInvocationId, createMemoryAgentInvocationStore } from "../src/invocations.ts"
 import { agentSessionInvocation, importAgentSession, isProviderRuntimeEventLog, readAgentSession, readClaudeCodeSession, readCodexSession, readProviderRuntimeSession } from "../src/sessions.ts"
+import { agentTraceSpans, agentTraceSummary } from "../src/traces.ts"
 
 const jsonl = (...lines: unknown[]) => `${lines.map(line => JSON.stringify(line)).join("\n")}\n`
 
@@ -321,6 +322,13 @@ describe("importAgentSession", () => {
     expect(finish).toMatchObject({ "result.text": "Added /health.", "invocation.durationMs": 12_000, "usage.record": { cost: { usd: "0.42", estimated: true, display: "~$0.42" } } })
     const testFinish = record.observations.find(observation => observation.name === "agent.tool.finish" && observation.attributes?.["tool.id"] === "call-test")
     expect(testFinish?.attributes).toMatchObject({ "tool.durationMs": 1500, "tool.error": "Exited with code 1." })
+  })
+
+  it("keeps tool failures and token totals in traces of failed imports", async () => {
+    const record = await agentSessionInvocation({ ...readCodexSession(codex), status: "failed" }, options)
+    const spans = agentTraceSpans(record.observations)
+    expect(spans.find(span => span.id === "call-test")).toMatchObject({ status: "error" })
+    expect(agentTraceSummary(record, spans)).toMatchObject({ errors: 2, tokens: 1200 })
   })
 
   it("records a failed session as an error", async () => {

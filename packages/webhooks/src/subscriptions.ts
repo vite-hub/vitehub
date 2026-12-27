@@ -12,7 +12,7 @@
 import { registerHubEventListener } from "@vite-hub/runtime/internal/hub-events"
 
 import { subscriptionAgent } from "./database.ts"
-import { isRunFailedEvent } from "./define.ts"
+import { isExclusiveFailureEvent } from "./define.ts"
 import { jsonStringify, webhooksErrors } from "./errors.ts"
 import { sendToMemberEndpoint, toMemberEndpoint } from "./members.ts"
 import { memberBodyLabel, unsealWebhooksText } from "./sealing.ts"
@@ -192,14 +192,21 @@ async function deliverToWebhooks(installed: InstalledWebhooks, event: HubPackage
   }
 }
 
+const workersOpenConnectionLimit = 6
+
 async function deliverToMembers(installed: InstalledWebhooks, policy: MemberSubscriptionPolicy, event: HubPackageEvent, errors: unknown[]): Promise<void> {
   if (!policy.events?.matches(event.name)) return
-  const ids = await policy.events.endpoints(event)
-  for (const id of new Set(ids)) {
-    const endpoint = await installed.endpoints?.find(id)
-    if (!endpoint || endpoint.disabledAt !== null) continue
-    const [error] = await sendMemberEvent(endpoint.owner, id, event)
-    if (error) errors.push(error)
+  const ids = new Set(await policy.events.endpoints(event)).values()
+  const deliver = async (): Promise<void> => {
+    for (const id of ids) {
+      const endpoint = await installed.endpoints?.find(id)
+      if (!endpoint || endpoint.disabledAt !== null) continue
+      const [error] = await sendMemberEvent(endpoint.owner, id, event)
+      if (error) errors.push(error)
+    }
+  }
+  for (const lane of await Promise.allSettled(Array.from({ length: workersOpenConnectionLimit }, deliver))) {
+    if (lane.status === "rejected") errors.push(lane.reason)
   }
 }
 
@@ -222,7 +229,7 @@ async function handleHubEvent(event: HubPackageEvent): Promise<void> {
 }
 
 function takesEvent(name: string): boolean {
-  if (isRunFailedEvent(name)) return false
+  if (isExclusiveFailureEvent(name)) return false
   for (const definition of installedWebhooks()?.webhooks.values() ?? []) if (definition.events.includes(name)) return true
   return memberSubscriptionPolicy()?.events?.matches(name) === true
 }

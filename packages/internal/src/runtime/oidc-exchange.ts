@@ -1,11 +1,11 @@
 /**
- * Exchanges an OIDC identity token for short-lived cloud credentials: AWS STS `AssumeRoleWithWebIdentity`, and Google
- * STS token exchange with optional service account impersonation.
+ * Exchanges an OIDC identity token for short-lived cloud credentials: AWS STS `AssumeRoleWithWebIdentity`, Google STS
+ * token exchange with optional service account impersonation, and a Microsoft Entra client assertion.
  *
  * Invariants:
  * - The identity token is read again for each exchange and never kept.
  * - A credential is kept until less than five minutes remain, or less than the lifetime that the caller asks for.
- * - Callers that ask at the same time share one exchange.
+ * - Callers that ask at the same time share one exchange, except with `shareExchange: false`.
  * - An error names the host and the HTTP status only. It never holds a token, a key, or a response body.
  */
 
@@ -17,11 +17,13 @@ export interface AwsCredentials {
   sessionToken: string
 }
 
-export interface GoogleAccessToken {
+export interface OidcAccessToken {
   accessToken: string
   /** Milliseconds since the epoch. */
   expiresAt: number
 }
+
+export type GoogleAccessToken = OidcAccessToken
 
 /** Returns a credential that stays valid for at least `minLifetime` seconds, or five minutes without it. */
 export type CredentialSource<T> = (minLifetime?: number) => Promise<T>
@@ -32,6 +34,8 @@ export interface OidcExchangeOptions {
   fetch?: typeof globalThis.fetch
   /** Clock in milliseconds, for tests. */
   now?: () => number
+  /** Pass `false` on Cloudflare Workers, where a request cannot wait for the I/O of another one. Defaults to `true`. */
+  shareExchange?: boolean
   /** The OIDC identity token. Read for each exchange. */
   token: () => Promise<string>
 }
@@ -54,19 +58,26 @@ export interface GoogleWorkloadIdentityOptions extends OidcExchangeOptions {
   workloadIdentityProvider: string
 }
 
+export interface EntraClientAssertionOptions extends OidcExchangeOptions {
+  /** Application (client) ID of the app registration that trusts the OIDC issuer. */
+  clientId: string
+  /** For example `https://storage.azure.com/.default`. */
+  scope: string
+  tenantId: string
+}
+
 const RENEW_MARGIN = 5 * 60
 const CLOUD_PLATFORM = "https://www.googleapis.com/auth/cloud-platform"
 
-function renewing<T extends { expiresAt: number }>(now: () => number, exchange: () => Promise<T>): CredentialSource<T> {
+function renewing<T extends { expiresAt: number }>(now: () => number, { shareExchange = true }: OidcExchangeOptions, exchange: () => Promise<T>): CredentialSource<T> {
   let current: T | undefined
   let pending: Promise<T> | undefined
   return async (minLifetime = 0) => {
     const needed = Math.max(minLifetime, RENEW_MARGIN) * 1000
     if (current && current.expiresAt - now() >= needed) return current
-    pending ||= exchange().then((value) => {
-      current = value
-      return value
-    }).finally(() => {
+    const renew = async () => current = await exchange()
+    if (!shareExchange) return await renew()
+    pending ||= renew().finally(() => {
       pending = undefined
     })
     return await pending
@@ -77,7 +88,7 @@ async function post({ fail, fetch = globalThis.fetch }: OidcExchangeOptions, url
   const { host } = new URL(url)
   let response: Response
   try {
-    response = await fetch(url, { ...init, method: "POST", redirect: "error" })
+    response = await fetch(url, { ...init, method: "POST", redirect: "manual" })
   }
   catch {
     throw fail(`${reason} (${host}).`)
@@ -103,7 +114,7 @@ export function awsWebIdentityCredentials(options: AwsWebIdentityOptions): Crede
   if (options.region !== undefined && !isAwsRegionName(options.region)) throw options.fail("AWS STS requires an AWS region name.")
   const now = options.now ?? Date.now
   const url = options.region ? `https://sts.${options.region}.amazonaws.com/` : "https://sts.amazonaws.com/"
-  return renewing(now, async () => {
+  return renewing(now, options, async () => {
     const body = new URLSearchParams({
       Action: "AssumeRoleWithWebIdentity",
       DurationSeconds: String(options.durationSeconds ?? 3600),
@@ -125,7 +136,7 @@ export function awsWebIdentityCredentials(options: AwsWebIdentityOptions): Crede
   })
 }
 
-async function readGoogleToken(options: OidcExchangeOptions, response: Response, host: string, now: number): Promise<GoogleAccessToken> {
+async function readAccessToken(options: OidcExchangeOptions, response: Response, provider: string, host: string, now: number): Promise<OidcAccessToken> {
   const body: unknown = await response.json().catch(() => undefined)
   const record = typeof body === "object" && body !== null ? body : {}
   const accessToken = Reflect.get(record, "access_token") ?? Reflect.get(record, "accessToken")
@@ -133,7 +144,7 @@ async function readGoogleToken(options: OidcExchangeOptions, response: Response,
   const expireTime = Reflect.get(record, "expireTime")
   const expiresAt = Number.isFinite(expiresIn) ? now + expiresIn * 1000 : Date.parse(typeof expireTime === "string" ? expireTime : "")
   if (typeof accessToken !== "string" || !accessToken || Number.isNaN(expiresAt)) {
-    throw options.fail(`Google returned no access token (${host}).`)
+    throw options.fail(`${provider} returned no access token (${host}).`)
   }
   return { accessToken, expiresAt }
 }
@@ -143,23 +154,40 @@ export function googleWorkloadIdentityToken(options: GoogleWorkloadIdentityOptio
   const now = options.now ?? Date.now
   const scopes = options.scopes ?? [CLOUD_PLATFORM]
   const stsUrl = "https://sts.googleapis.com/v1/token"
-  return renewing(now, async () => {
-    const federated = await readGoogleToken(options, await post(options, stsUrl, {
+  return renewing(now, options, async () => {
+    const federated = await readAccessToken(options, await post(options, stsUrl, {
       body: JSON.stringify({
         audience: `//iam.googleapis.com/${options.workloadIdentityProvider}`,
         grantType: "urn:ietf:params:oauth:grant-type:token-exchange",
         requestedTokenType: "urn:ietf:params:oauth:token-type:access_token",
-        scope: scopes.join(" "),
+        scope: options.serviceAccount ? CLOUD_PLATFORM : scopes.join(" "),
         subjectToken: await options.token(),
         subjectTokenType: "urn:ietf:params:oauth:token-type:jwt",
       }),
       headers: { "content-type": "application/json" },
-    }, "Google STS refused the OIDC token"), "sts.googleapis.com", now())
+    }, "Google STS refused the OIDC token"), "Google", "sts.googleapis.com", now())
     if (!options.serviceAccount) return federated
     const url = `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(options.serviceAccount)}:generateAccessToken`
-    return await readGoogleToken(options, await post(options, url, {
+    return await readAccessToken(options, await post(options, url, {
       body: JSON.stringify({ lifetime: "3600s", scope: scopes }),
       headers: { "authorization": `Bearer ${federated.accessToken}`, "content-type": "application/json" },
-    }, "Google IAM refused to impersonate the service account"), "iamcredentials.googleapis.com", now())
+    }, "Google IAM refused to impersonate the service account"), "Google", "iamcredentials.googleapis.com", now())
+  })
+}
+
+/** A Microsoft Entra access token for an app registration that trusts the OIDC issuer, renewed before it expires. */
+export function entraClientAssertionToken(options: EntraClientAssertionOptions): CredentialSource<OidcAccessToken> {
+  const now = options.now ?? Date.now
+  const host = "login.microsoftonline.com"
+  return renewing(now, options, async () => {
+    const body = new URLSearchParams({
+      client_assertion: await options.token(),
+      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+      client_id: options.clientId,
+      grant_type: "client_credentials",
+      scope: options.scope,
+    })
+    const url = `https://${host}/${encodeURIComponent(options.tenantId)}/oauth2/v2.0/token`
+    return await readAccessToken(options, await post(options, url, { body }, "Microsoft Entra refused the OIDC token"), "Microsoft Entra", host, now())
   })
 }

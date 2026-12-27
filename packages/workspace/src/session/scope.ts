@@ -1,3 +1,5 @@
+import { posix } from "node:path"
+
 import { workspaceError } from "../core/errors.ts"
 
 import type { WorkspaceDiff, WorkspaceEntry, WorkspaceSearchQuery } from "../core/types.ts"
@@ -69,4 +71,18 @@ export function scopedSearchQuery(
 
   if (!scoped.size) return undefined
   return { ...query, cwd: undefined, paths: [...scoped].sort((left, right) => left.localeCompare(right)) }
+}
+
+function hostParentPath(path: string) {
+  const parent = posix.dirname(path)
+  return parent === "." ? "" : parent
+}
+
+export function leafDirectories(entries: readonly WorkspaceEntry[]) {
+  const directories = new Set(entries.map(entry => entry.type === "directory" ? entry.path : hostParentPath(entry.path)))
+  const parents = new Set<string>()
+  for (const path of directories) {
+    for (let parent = path; parent && !parents.has(hostParentPath(parent)); parent = hostParentPath(parent)) parents.add(hostParentPath(parent))
+  }
+  return [...directories].filter(path => !parents.has(path))
 }

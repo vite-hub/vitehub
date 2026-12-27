@@ -88,7 +88,7 @@ it('compacts terminal snapshots so historical evidence cannot grow the scheduler
   expect(snapshot?.threads).toEqual([])
 })
 
-it('prunes delivery payloads and old delivery IDs', async () => {
+it('keeps only delivery receipts until their IDs expire', async () => {
   let now = 0
   const path = join(await directory(), 'inbox.sqlite')
   const inbox = openInbox({ path, repositories: [repository], clock: () => now })
@@ -99,7 +99,7 @@ it('prunes delivery payloads and old delivery IDs', async () => {
   await inbox.pruneDeliveries()
   const db = openSqlite(path)
   const rows = db.prepare('SELECT id, payload IS NULL AS pruned FROM vitehub_babysitter_deliveries ORDER BY id').all()
-  expect(rows.map(row => ({ ...row }))).toEqual([{ id: 'old', pruned: 1 }, { id: 'recent', pruned: 0 }])
+  expect(rows.map(row => ({ ...row }))).toEqual([{ id: 'old', pruned: 1 }, { id: 'recent', pruned: 1 }])
   now = 14 * 24 * 60 * 60_000
   await inbox.pruneDeliveries()
   expect(db.prepare('SELECT id FROM vitehub_babysitter_deliveries').all().map(row => row.id)).toEqual([])
@@ -115,8 +115,9 @@ it('prunes only the delivery payloads that crossed the window since the last pru
   await inbox.ingest('old', 'issue_comment', comment(1))
   now = 2 * day
   await inbox.ingest('recent', 'issue_comment', comment(2))
-  await inbox.pruneDeliveries()
   const db = openSqlite(path)
+  db.prepare("UPDATE vitehub_babysitter_deliveries SET payload='{}'").run()
+  await inbox.pruneDeliveries()
   db.prepare(`UPDATE vitehub_babysitter_deliveries SET payload='{}' WHERE id='old'`).run()
   now = 3.5 * day
   await inbox.pruneDeliveries()

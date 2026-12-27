@@ -50,12 +50,28 @@ function usesComments(project: { projectRoot: string, serverDirs?: readonly stri
   return ownerModules.commentsVite?.usesComments(project) ?? false
 }
 
+function usesFlags(project: { projectRoot: string, serverDirs?: readonly string[] }) {
+  return ownerModules.flagsVite?.usesFlags(project) ?? false
+}
+
 function usesForms(project: { projectRoot: string, serverDirs?: readonly string[] }) {
   return ownerModules.formsVite?.usesForms(project) ?? false
 }
 
+function usesPayments(project: { projectRoot: string, serverDirs?: readonly string[] }) {
+  return ownerModules.paymentsVite?.usesPayments(project) ?? false
+}
+
+function usesSearch(project: { projectRoot: string, serverDirs?: readonly string[] }) {
+  return ownerModules.searchVite?.usesSearch(project) ?? false
+}
+
 function usesSync(project: { projectRoot: string, serverDirs?: readonly string[] }) {
   return ownerModules.syncVite?.usesSync(project) ?? false
+}
+
+function usesQuotas(project: { projectRoot: string, serverDirs?: readonly string[] }) {
+  return ownerModules.quotasVite?.findQuotasFile(project.projectRoot, project.serverDirs) !== undefined
 }
 
 function usesAuthDatabase(auth: unknown, project: DiscoveryProject) {
@@ -66,7 +82,45 @@ function usesGitHubSources(project: { projectRoot: string, serverDirs?: readonly
   return ownerModules.contentVite?.usesGitHubSources(project, parseAst) ?? false
 }
 
-function projectOf(config: CmsStoreConfig) {
+interface EnvDiscoveryCache {
+  configRoot: string | undefined
+  projectRootOverride: string | undefined
+  serverDirs: readonly string[] | undefined
+  project: DiscoveryProject
+  cmsStore?: { value: "blob-database" | "github" | undefined }
+  githubSources?: boolean
+}
+
+const envDiscovery = new WeakMap<ConfigEnv, EnvDiscoveryCache>()
+
+function discoveryFor(config: CmsStoreConfig, env: ConfigEnv): EnvDiscoveryCache {
+  const cached = envDiscovery.get(env)
+  if (
+    cached
+    && cached.configRoot === config.root
+    && cached.projectRootOverride === config[VITEHUB_PROJECT_ROOT]
+    && cached.serverDirs === config[VITEHUB_SERVER_DIRS]
+  ) return cached
+  const entry: EnvDiscoveryCache = {
+    configRoot: config.root,
+    projectRootOverride: config[VITEHUB_PROJECT_ROOT],
+    serverDirs: config[VITEHUB_SERVER_DIRS],
+    project: projectOf(config),
+  }
+  envDiscovery.set(env, entry)
+  return entry
+}
+
+function projectForEnv(config: CmsStoreConfig, env?: ConfigEnv): DiscoveryProject {
+  return env ? discoveryFor(config, env).project : projectOf(config)
+}
+
+function usesGitHubSourcesFor(config: CmsStoreConfig, env: ConfigEnv): boolean {
+  const entry = discoveryFor(config, env)
+  return entry.githubSources ??= usesGitHubSources(entry.project)
+}
+
+function projectOf(config: CmsStoreConfig): DiscoveryProject {
   const viteRoot = resolve(config.root ?? process.cwd())
   const projectRoot = config[VITEHUB_PROJECT_ROOT]
     ? resolve(config[VITEHUB_PROJECT_ROOT])
@@ -97,7 +151,7 @@ function resolveStorageFeatures<T extends CmsStoreFeatureOptions>(options: T, pr
   const store = hasUnsetCmsStoreFeature(options) ? cmsStore(project) : undefined
   if (store) return withCmsStoreFeatures(options, store)
   if (options.database !== undefined) return options
-  return (options.comments !== false && (options.comments || usesComments(project))) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project) ? { ...options, database: true } : options
+  return (options.comments !== false && (options.comments || usesComments(project))) || usesFlags(project) || usesForms(project) || usesPayments(project) || usesQuotas(project) || usesSearch(project) || usesSync(project) || usesAuthDatabase(options.auth, project) ? { ...options, database: true } : options
 }
 
 /**
@@ -114,8 +168,10 @@ export function featureOptionsResolved(options: object): boolean {
   return resolvedFeatureOptions.has(options)
 }
 
-function selectedCmsStoreStore(config: CmsStoreConfig): "blob-database" | "github" | undefined {
-  return cmsStore(projectOf(config))
+function selectedCmsStoreStore(config: CmsStoreConfig, env: ConfigEnv): "blob-database" | "github" | undefined {
+  const entry = discoveryFor(config, env)
+  entry.cmsStore ??= { value: cmsStore(entry.project) }
+  return entry.cmsStore.value
 }
 
 function flattenPluginOptions(option: unknown, plugins: unknown[]): unknown[] {
@@ -136,24 +192,27 @@ function pluginKey(plugin: Plugin, seen: Map<string, number>): string {
 
 type SelectVariant = (config: CmsStoreConfig, env: ConfigEnv) => boolean
 
-const integratedDatabasePlugins = new WeakSet<Plugin>()
+const integratedDatabasePlugin = Symbol("vite-hub/integrated-database-plugin")
 const databasePluginName = "@vite-hub/database/vite"
 
 function withApply(apply: Plugin["apply"], when: SelectVariant): NonNullable<Plugin["apply"]> {
   return (config, env) => when(config, env) && (apply === undefined || (apply instanceof Function ? apply(config, env) : apply === env.command))
 }
 
-function applyWhen(option: unknown, when: SelectVariant): unknown {
+/** Makes every plugin in `option` apply only when `when` is true for the config. */
+export function applyWhen(option: unknown, when: SelectVariant): unknown {
+  if (Array.isArray(option)) return option.map(item => applyWhen(item, when))
+  if (!option) return option
   if (!isPluginObject(option)) {
-    return Promise.resolve(option).then(resolved => Array.isArray(resolved) ? resolved.map(item => applyWhen(item, when)) : applyWhen(resolved, when))
+    return Promise.resolve(option).then(resolved => applyWhen(resolved, when))
   }
   option.apply = withApply(option.apply, when)
   return option
 }
 
-function selectsDatabaseOwner(config: CmsStoreConfig, options: CmsStoreFeatureOptions): boolean {
-  const project = projectOf(config)
-  return (options.comments !== false && usesComments(project)) || usesForms(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
+function selectsDatabaseOwner(config: CmsStoreConfig, options: CmsStoreFeatureOptions, env: ConfigEnv): boolean {
+  const project = projectForEnv(config, env)
+  return (options.comments !== false && usesComments(project)) || usesFlags(project) || usesForms(project) || usesPayments(project) || usesQuotas(project) || usesSearch(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
 }
 
 function selectsDatabaseDefinition(config: CmsStoreConfig): boolean {
@@ -178,7 +237,7 @@ export function withAuthDefinitionPlugins<T extends CmsStoreFeatureOptions>(opti
   return integratedPlugins(composeVariants(flattenPluginOptions(create(options), []), withAuth, (config, env) => {
     const selected = discovery.get(env)
     if (selected !== undefined) return selected
-    const project = projectOf(config)
+    const project = projectForEnv(config, env)
     const file = findAuthActivationFile(project)
     if (file) checkDefinitionPackages(new Map([["auth", relative(project.projectRoot, file)]]))
     discovery.set(env, Boolean(file))
@@ -245,7 +304,7 @@ function composeVariants(plain: unknown[], alt: unknown[], selects: SelectVarian
 
 /**
  * Builds the plugin list for `options`. When `database`, `blob`, or `workspace` is unset, the default store of
- * `server/content.ts` (`defineContent()` with `collections` and no `workspace`) turns it on. When `database` is unset, Database Definitions, `authDatabase()`, Comments, Forms, or Sync turn it on.
+ * `server/content.ts` (`defineContent()` with `collections` and no `workspace`) turns it on. When `database` is unset, Database Definitions, `authDatabase()`, Comments, Forms, Payments, Quotas, or Sync turn it on.
  * When `kv` is unset, a `github()` Source in `server/content.ts` turns it on. The project root is known
  * only once Vite filters plugins, so each build of the list is merged into one that Vite filters, as `composeVariants()`
  * does. An explicit `false` is never overridden.
@@ -264,7 +323,7 @@ function databaseOwnerGuard(): Plugin {
       async handler(config, env) {
         const plugins = await resolvePluginOptions(config.plugins)
         const directOwner = plugins.some(plugin =>
-          isPluginObject(plugin) && plugin.name === databasePluginName && !integratedDatabasePlugins.has(plugin)
+          isPluginObject(plugin) && plugin.name === databasePluginName && !Reflect.has(plugin, integratedDatabasePlugin)
           && (typeof plugin.apply === "function" ? plugin.apply({ ...config, mode: env.mode }, env) : !plugin.apply || plugin.apply === env.command),
         )
         if (directOwner) throw viteHubErrorDiagnostics.VITE_HUB_DATABASE_PLUGIN_CONFLICT()
@@ -293,21 +352,27 @@ function composeCmsStorePlugins<T extends CmsStoreFeatureOptions>(options: T, cr
   let merged = flattenPluginOptions(create(options), [])
   if (database) {
     const discovery = new WeakMap<ConfigEnv, boolean>()
+    const ownerSelected = new WeakMap<ConfigEnv, boolean>()
     merged = composeVariants(merged, "error" in database ? failing(database.error) : database, (config, env) => {
-      if (cmsUnset && selectedCmsStoreStore(config)) return false
-      if (selectsDatabaseOwner(config, options)) return true
+      if (cmsUnset && selectedCmsStoreStore(config, env)) return false
+      let owns = ownerSelected.get(env)
+      if (owns === undefined) {
+        owns = selectsDatabaseOwner(config, options, env)
+        ownerSelected.set(env, owns)
+      }
+      if (owns) return true
       const selected = discovery.get(env) ?? selectsDatabaseDefinition(config)
       discovery.set(env, selected)
       return selected
     })
   }
-  if (blob) merged = composeVariants(merged, "error" in blob ? failing(blob.error) : blob, config => selectedCmsStoreStore(config) === "blob-database")
-  if (github) merged = composeVariants(merged, "error" in github ? failing(github.error) : github, config => selectedCmsStoreStore(config) === "github")
+  if (blob) merged = composeVariants(merged, "error" in blob ? failing(blob.error) : blob, (config, env) => selectedCmsStoreStore(config, env) === "blob-database")
+  if (github) merged = composeVariants(merged, "error" in github ? failing(github.error) : github, (config, env) => selectedCmsStoreStore(config, env) === "github")
   return merged
 }
 
 function integratedPlugins(plugins: unknown[]): PluginOption[] {
-  for (const plugin of plugins) if (isPluginObject(plugin) && plugin.name === databasePluginName) integratedDatabasePlugins.add(plugin)
+  for (const plugin of plugins) if (isPluginObject(plugin) && plugin.name === databasePluginName) Reflect.set(plugin, integratedDatabasePlugin, true)
   // SAFETY: The merged list holds the Vite plugin options of every build.
   return plugins as PluginOption[]
 }
@@ -322,5 +387,5 @@ function withContentKVPlugins<T extends CmsStoreFeatureOptions>(options: T, crea
     return create(options)
   }
   // SAFETY: Both lists hold the Vite plugin options of this build.
-  return composeVariants(flattenPluginOptions(create(options), []), withKV, config => usesGitHubSources(projectOf(config))) as PluginOption[]
+  return composeVariants(flattenPluginOptions(create(options), []), withKV, (config, env) => usesGitHubSourcesFor(config, env)) as PluginOption[]
 }

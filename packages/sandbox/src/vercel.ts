@@ -1,4 +1,5 @@
-import { listCommandFiles } from "./internal/file-listing.ts";
+import { isExcludedSandboxPath, listCommandFiles, normalizeExcludedSandboxPaths } from "./internal/file-listing.ts";
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { randomBytes, randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import type { ExecutionAuthority } from "@vite-hub/runtime";
@@ -11,7 +12,7 @@ import {
   resolveRemoteEnvironment,
 } from "./internal/remote.ts";
 import type { RuntimeProcess, RuntimeSession } from "./internal/session.ts";
-import { shellQuote } from "./internal/shell-quote.ts";
+import { shellQuote } from "@vite-hub/internal/shell-quote";
 import { markBuiltInSandboxRuntime } from "./internal/runtime.ts";
 import { abortable, killOnAbort } from "./internal/abortable.ts";
 import { sandboxErrorDiagnostics } from "./error-diagnostics.ts"
@@ -413,6 +414,7 @@ function createVercelSession(
   return {
     defaultWorkingDirectory: workspace,
     id,
+    supportsListExclude: true,
     ...(ports?.length ? { ports } : {}),
     async destroy() {
       destroyPromise ??= persistent && instance.delete ? instance.delete() : stopInstance();
@@ -470,31 +472,58 @@ function createVercelSession(
           },
         }
       : undefined),
-    async listFiles({ abortSignal, path, recursive }) {
+    async listFiles({ abortSignal, exclude, path, recursive }) {
       abortSignal?.throwIfAborted();
-      if (!fs?.readdir) return await listCommandFiles(run, { abortSignal, path, recursive }, result => sandboxErrorDiagnostics.SANDBOX_R0145({ message: result.stderr }));
+      const excluded = normalizeExcludedSandboxPaths(exclude);
+      if (isExcludedSandboxPath(path, excluded)) return [];
+      if (!fs?.readdir) {
+        return await listCommandFiles(
+          run,
+          { abortSignal, exclude: excluded, path, recursive },
+          result => sandboxErrorDiagnostics.SANDBOX_R0145({ message: result.stderr }),
+        );
+      }
+      const listConcurrency = 16;
       const entries: SandboxFileEntry[] = [];
-      await visit(path);
-      return entries.sort((left, right) => left.path.localeCompare(right.path));
-
-      async function visit(directory: string) {
-        for (const name of await fs!.readdir(directory, { signal: abortSignal })) {
-          const child = posix.join(directory, name);
-          const stat = fs!.lstat
-            ? await fs!.lstat(child, { signal: abortSignal })
-            : await fs!.stat(child, { signal: abortSignal });
-          entries.push({
+      let frontier = [path];
+      while (frontier.length > 0) {
+        abortSignal?.throwIfAborted();
+        const childBatches = await mapWithLimit(frontier, listConcurrency, async (directory) => {
+          abortSignal?.throwIfAborted();
+          const names = await fs.readdir!(directory, { signal: abortSignal });
+          const children: string[] = [];
+          for (const name of names) {
+            const child = posix.join(directory, name);
+            if (!isExcludedSandboxPath(child, excluded)) children.push(child);
+          }
+          return children;
+        });
+        const children = childBatches.flat();
+        if (!children.length) break;
+        const stated = await mapWithLimit(children, listConcurrency, async (child) => {
+          abortSignal?.throwIfAborted();
+          const stat = fs.lstat
+            ? await fs.lstat(child, { signal: abortSignal })
+            : await fs.stat(child, { signal: abortSignal });
+          const type: SandboxFileEntry["type"] = stat.isDirectory()
+            ? "directory"
+            : stat.isSymbolicLink()
+              ? "symlink"
+              : "file";
+          return {
             path: child,
             size: stat.isFile() ? stat.size : undefined,
-            type: stat.isDirectory()
-              ? "directory"
-              : stat.isSymbolicLink()
-                ? "symlink"
-                : "file",
-          });
-          if (recursive && stat.isDirectory()) await visit(child);
+            type,
+          };
+        });
+        const nextFrontier: string[] = [];
+        for (const entry of stated) {
+          entries.push(entry);
+          if (recursive && entry.type === "directory") nextFrontier.push(entry.path);
         }
+        frontier = nextFrontier;
       }
+      return entries.sort((left, right) => left.path.localeCompare(right.path));
     },
     async makeDirectory({ abortSignal, path, recursive }) {
       abortSignal?.throwIfAborted();

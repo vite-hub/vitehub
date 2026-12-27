@@ -27,9 +27,7 @@ const client: McpResourcesClient = {
   },
 }
 
-afterEach(() => {
-  resetWorkspaceRegistry()
-})
+afterEach(resetWorkspaceRegistry)
 
 describe("MCP resource workspace sources", () => {
   it("exposes MCP resources through the workspace file tree", async () => {

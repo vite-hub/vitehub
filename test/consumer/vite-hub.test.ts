@@ -248,8 +248,8 @@ export default defineEval({
     await expectNotFound(nuxtApp)
   }, 900_000)
 
-  it("serves vite-hub/server routes on Nitro 3.0.261211-rc with strict peer checks", async () => {
-    const root = await tempDir("vite-hub-nitro-261211-consumer-")
+  it.each(["3.0.261211-rc", "3.0.261221-rc"])("serves vite-hub/server routes on Nitro %s with strict peer checks", async (nitro) => {
+    const root = await tempDir("vite-hub-nitro-consumer-")
     const packDir = join(root, "packs")
     const route = `
       import { defineHandler, HTTPError } from "vite-hub/server"
@@ -267,7 +267,7 @@ export default defineEval({
       writeFile(join(viteApp, "vite.config.ts"), "import { defineConfig } from \"vite\"\nimport { vitehub } from \"vite-hub\"\n\nexport default defineConfig({ plugins: [vitehub()] })\n"),
       writeFile(join(viteApp, "server/api/notes/[id].get.ts"), route),
       writeFile(join(viteApp, "package.json"), JSON.stringify({
-        dependencies: { nitro: "3.0.261211-rc", vite: "8.3.5", "vite-hub": specs["vite-hub"] },
+        dependencies: { nitro, vite: "8.3.5", "vite-hub": specs["vite-hub"] },
         private: true,
         type: "module",
       })),
@@ -278,7 +278,7 @@ export default defineEval({
     const snapshots = Object.keys(lockfile?.snapshots ?? {})
     const nitroVersions = [...new Set(snapshots.filter(key => key.startsWith("nitro@")).map(key => key.split("(")[0]))]
     const h3Versions = [...new Set(snapshots.filter(key => key.startsWith("h3@")).map(key => key.split("(")[0]))]
-    expect(nitroVersions).toEqual(["nitro@3.0.261211-rc"])
+    expect(nitroVersions).toEqual([`nitro@${nitro}`])
     expect(h3Versions).toHaveLength(1)
     expect(h3Versions[0]).toMatch(/^h3@2\.[1-9]\d*\./)
     await run("pnpm", ["exec", "vite", "build"], viteApp)

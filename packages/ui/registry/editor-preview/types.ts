@@ -1,8 +1,7 @@
-import type { Editor } from "@tiptap/vue-3";
+import type { Editor } from "@tiptap/core";
 import type { BrowserFrameViewport } from "../browser-frame/types.ts";
-import type { MarkdownEditorError, MarkdownEditorProps } from "../markdown-editor/types.ts";
 
-export interface EditorPreviewProps extends Pick<MarkdownEditorProps, "accept" | "components" | "extensions" | "field" | "upload"> {
+export interface EditorPreviewOptions {
   modelValue?: string;
   defaultValue?: string;
   hoveredPath?: string;
@@ -21,13 +20,12 @@ export interface EditorPreviewProps extends Pick<MarkdownEditorProps, "accept" |
   revealLabel?: string;
 }
 
-export interface EditorPreviewEmits {
+export interface EditorPreviewModelEmits {
   "update:modelValue": [value: string];
   "update:hoveredPath": [path: string | undefined];
   "update:activePath": [path: string | undefined];
   "update:viewport": [viewport: BrowserFrameViewport];
   "update:rulers": [rulers: boolean];
-  error: [event: MarkdownEditorError];
 }
 
 export interface EditorPreviewRender {
@@ -36,10 +34,16 @@ export interface EditorPreviewRender {
   activePath: string | undefined;
 }
 
-export interface EditorPreviewSlots {
+export interface EditorPreviewEditorScope<Connected = Editor> {
+  value: string;
+  update: (value: string) => void;
+  connect: (editor: Connected) => void;
+}
+
+export interface EditorPreviewSlotsOf<Connected = Editor> {
   default?: (props: EditorPreviewRender) => unknown;
   preview?: (props: EditorPreviewRender) => unknown;
-  editor?: (props: { value: string; update: (value: string) => void; connect: (editor: Editor) => void }) => unknown;
+  editor?: (props: EditorPreviewEditorScope<Connected>) => unknown;
   status?: () => unknown;
 }
 

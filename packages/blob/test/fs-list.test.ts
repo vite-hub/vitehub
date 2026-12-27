@@ -23,13 +23,14 @@ afterEach(() => {
 it("hashes only the files in each requested page", async () => {
   const { base, driver } = await fsDriver("vitehub-blob-fs-list-")
   const names = Array.from({ length: 16 }, (_, index) => `${String(index).padStart(2, "0")}.txt`)
-  const bytes = Buffer.alloc(64 * 1024, "x")
+  const bytes = Buffer.alloc(128 * 1024 + 1, "x")
   await Promise.all(names.map(name => writeFile(join(base, name), bytes)))
   const paths = new Set(names.map(name => join(base, name)))
   let cursor: string | null | undefined
 
   for (let offset = 0; offset < names.length; offset += 2) {
     vi.mocked(open).mockClear()
+    vi.mocked(readFile).mockClear()
     const page = await driver.list({ cursor, limit: 2 })
     expect(page.items.map(blob => blob.pathname)).toEqual(names.slice(offset, offset + 2))
     expect(page.items).toEqual(names.slice(offset, offset + 2).map(pathname => expect.objectContaining({
@@ -38,6 +39,7 @@ it("hashes only the files in each requested page", async () => {
       size: bytes.length,
     })))
     const payloadReads = vi.mocked(open).mock.calls.filter(([path]) => paths.has(String(path)))
+    expect(vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))).toHaveLength(0)
     expect(payloadReads).toHaveLength(2)
     expect(page.cursor !== null).toBe(offset + 2 < names.length)
     cursor = page.cursor
@@ -84,6 +86,7 @@ it("reads only the direct blobs selected for each folded page", async () => {
 
   for (let index = 0; index < direct.length; index++) {
     vi.mocked(open).mockClear()
+    vi.mocked(readFile).mockClear()
     const page = await driver.list({ cursor, folded: true, limit: 1 })
     expect(page.items).toEqual([expect.objectContaining({
       etag: `"${sha256(bytes)}"`,
@@ -93,6 +96,7 @@ it("reads only the direct blobs selected for each folded page", async () => {
     expect(page.folders).toEqual(index === 0 ? ["a-folder/"] : [])
     expect(page.cursor !== null).toBe(index === 0)
     const payloadReads = vi.mocked(open).mock.calls.filter(([path]) => paths.has(String(path)))
+    expect(vi.mocked(readFile).mock.calls.filter(([path]) => paths.has(String(path)))).toHaveLength(0)
     expect(payloadReads).toHaveLength(1)
     cursor = page.cursor
   }

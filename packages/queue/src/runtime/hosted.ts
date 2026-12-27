@@ -1,14 +1,14 @@
 import { waitUntil as vercelWaitUntil } from "@vercel/functions"
 
 import { queueErrorDiagnostics } from "../error-diagnostics.ts"
-import { isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
+import { createQueueDeliveryErrorReport, emitQueueFailed, isNonRetryableQueueError, lastAttemptStoppedError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { queueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
 import { QueueRetryLater } from "../internal/retry-later.ts"
 
 import { loadQueueClient } from "./client.ts"
 
-import type { QueueDefinition, VercelQueueCallbackOptions } from "../types.ts"
+import type { QueueDefinition, VercelQueueCallbackOptions, VercelQueueRetryDirective } from "../types.ts"
 
 export const hostedVercelWaitUntil: (promise: Promise<unknown>) => void | undefined = vercelWaitUntil
 
@@ -30,7 +30,10 @@ function createVercelJobHandler(name: string, definition: QueueDefinition, limit
   return async (payload: unknown, metadata?: unknown) => {
     const meta = vercelDeliveryMetadata(metadata)
     const attempts = meta?.deliveryCount ?? 1
-    if (attempts > limit + 1) return
+    if (attempts > limit + 1) {
+      await emitQueueFailed(name, meta?.messageId ?? "vercel-message", lastAttemptStoppedError)
+      return
+    }
     const retryLater = await runQueueJob(definition, {
       attempts,
       ...(meta?.createdAt === undefined ? {} : { enqueuedAt: new Date(meta.createdAt) }),
@@ -49,32 +52,29 @@ function createVercelCallbackOptions(name: string, definition: QueueDefinition, 
     ...options,
     retry(error, metadata) {
       const meta = vercelDeliveryMetadata(metadata)
+      const id = meta?.messageId ?? "vercel-message"
+      const context = { attempts: Math.max(1, meta?.deliveryCount ?? 1), id, provider: "vercel", queue: name } as const
       const remainingSeconds = meta?.expiresAt
         ? Math.floor((meta.expiresAt.getTime() - Date.now()) / 1000) - 1
         : vercelMaxRetryDelaySeconds
-      if (error instanceof QueueRetryLater) {
-        return remainingSeconds < 0 ? { acknowledge: true } : { afterSeconds: Math.min(error.delaySeconds, remainingSeconds) }
+      const failed = (): VercelQueueRetryDirective => {
+        hostedVercelWaitUntil(emitQueueFailed(name, id, createQueueDeliveryErrorReport(error, context).error))
+        return { acknowledge: true }
       }
-      const attempts = Math.max(1, meta?.deliveryCount ?? 1)
-      reportQueueDeliveryError(error, {
-        attempts,
-        id: meta?.messageId ?? "vercel-message",
-        provider: "vercel",
-        queue: name,
-      })
+      if (error instanceof QueueRetryLater) {
+        return remainingSeconds < 0 ? failed() : { afterSeconds: Math.min(error.delaySeconds, remainingSeconds) }
+      }
+      reportQueueDeliveryError(error, context)
 
-      if (attempts > retries.limit) return { acknowledge: true }
+      if (context.attempts > retries.limit) return failed()
 
       const directive = retry?.(error, metadata)
       if (directive !== undefined) {
         return directive
       }
 
-      if (isNonRetryableQueueError(error)) {
-        return { acknowledge: true }
-      }
-      if (remainingSeconds < 0) return { acknowledge: true }
-      return { afterSeconds: Math.min(retries.delaySeconds(attempts), vercelMaxRetryDelaySeconds, remainingSeconds) }
+      if (isNonRetryableQueueError(error) || remainingSeconds < 0) return failed()
+      return { afterSeconds: Math.min(retries.delaySeconds(context.attempts), vercelMaxRetryDelaySeconds, remainingSeconds) }
     },
   }
 }

@@ -1,11 +1,10 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import { expect, it, vi } from "vitest"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/invocations.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { createPapercutReporter, type PapercutDelivery } from "../src/papercut-reporter.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const timestamp = "2026-09-05T00:00:00.000Z"
 const delivery: PapercutDelivery = { uuid: "6e39db8d-85f0-5bfd-91c1-2112daa46d49", timestamp, properties: { invocation_id: "run", papercut_id: "cut", message: "Search failed." } }
@@ -41,7 +40,7 @@ it("never exports an unpersisted report or acknowledges a failed delivery", asyn
 })
 
 it("replays a failed report after reopening SQLite with its original ID and timestamp", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "agent-papercuts-"))
+  const directory = await tempDir("agent-papercuts-")
   const url = `file:${join(directory, "journal.sqlite")}`
   const first = createClient({ url })
   const second = createClient({ url })
@@ -62,7 +61,7 @@ it("replays a failed report after reopening SQLite with its original ID and time
     }
     finally { await replay.stop() }
   }
-  finally { first.close(); second.close(); await rm(directory, { recursive: true, force: true }) }
+  finally { first.close(); second.close() }
 })
 
 it("continues replay after one delivery fails", async () => {
@@ -130,7 +129,7 @@ it("gives timers a turn between the Invocations of a replay page", async () => {
 })
 
 it("reads only changed Invocations and unsent reports after the first pass", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "agent-papercuts-"))
+  const directory = await tempDir("agent-papercuts-")
   const client = createClient({ url: `file:${join(directory, "journal.sqlite")}` })
   try {
     const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
@@ -162,5 +161,5 @@ it("reads only changed Invocations and unsent reports after the first pass", asy
     }
     finally { await replay.stop() }
   }
-  finally { client.close(); await rm(directory, { recursive: true, force: true }) }
+  finally { client.close() }
 })

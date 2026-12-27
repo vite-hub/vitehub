@@ -69,6 +69,7 @@ function describeContributedMigrations(contribution: ResolvedDatabaseMigrations,
 
 function describePostgresDevelopment(handler: string, name: string): string {
   const driver = readDatabaseDefinitionDriver(handler)
+  if (driver === "supabase") return "Supabase Postgres via postgres.js. Set `SUPABASE_DB_URL` or `connection.url`."
   if (driver === "pglite") return `PGlite in \`${localPgliteDir(name)}\`, because the Definition sets \`driver: "pglite"\`. A production build fails.`
   return driver
     ? `A Postgres server, because the Definition sets \`driver: "${driver}"\`. It needs \`connection.url\` or the PG* variables.`

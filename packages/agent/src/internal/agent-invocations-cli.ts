@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { isRuntimeRecord } from "./runtime-type.ts"
 import { askOnTerminal, discoverViteHubDevServer, fetchViteHubDevEndpoint, findViteHubDevServerUrl, isViteHubDevServerUrl, readViteHubDevTargetOption } from "@vite-hub/internal/cli"
+import { isLocalHostname } from "@vite-hub/internal/loopback"
 import { invocationOperationNames, operationCredentialHint, operationRpcPath, signedOperationHeaders } from "@vite-hub/internal/operations"
 import { agentInvocationsDevGuard, agentInvocationsDevRoute, agentInvocationsDevRuntimeUnavailableMessage, agentInvocationsDevTokenServerHeader } from "../invocations-dev.ts"
 import { readWorkspaceDevToken, workspaceDevTokenHeader } from "@vite-hub/workspace/server"
@@ -437,10 +438,6 @@ function isInvocationStatus(value: string): value is AgentInvocationRecordStatus
   return invocationStatuses.has(value)
 }
 
-function isLoopbackHost(hostname: string): boolean {
-  return hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "127.0.0.1" || hostname === "[::1]"
-}
-
 function appUrl(value: string): { base: URL, loopback: boolean } {
   let url: URL
   try {
@@ -449,7 +446,7 @@ function appUrl(value: string): { base: URL, loopback: boolean } {
   catch {
     throw agentDiagnostics.AGENT_R0503({ message: "--url must be the app URL, such as https://app.example.com or http://localhost:3000." })
   }
-  const loopback = isLoopbackHost(url.hostname)
+  const loopback = isLocalHostname(url.hostname)
   if (url.protocol !== "https:" && !(loopback && url.protocol === "http:")) {
     throw agentDiagnostics.AGENT_R0503({ message: "--url must use HTTPS for a deployed app, except for localhost." })
   }

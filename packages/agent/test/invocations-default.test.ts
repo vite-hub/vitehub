@@ -1,5 +1,4 @@
 import { existsSync, readFileSync } from "node:fs"
-import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -10,6 +9,7 @@ import { defineAgent } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { createDefaultAgentInvocations, defaultAgentInvocationsDatabase, resolveDefaultAgentInvocationsLocation } from "../src/invocations/default.ts"
 import { createDefaultAgentInvocations as createCoreAgentInvocations } from "../src/invocations/default-core.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const opens = vi.hoisted(() => ({ count: 0, delayMs: 0 }))
 
@@ -134,16 +134,11 @@ describe("default Agent Invocation journal", () => {
   })
 
   it("opens a slow default journal outside the store operation timeout", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-slow-journal-"))
+    const projectRoot = await tempDir("vitehub-slow-journal-")
     opens.delayMs = 1_100
-    try {
-      const invocations = createDefaultAgentInvocations({ env: {}, projectRoot })
-      await expect(Promise.all([invocations.list(), invocations.getSummary("missing")]))
-        .resolves.toMatchObject([{ invocations: [] }, undefined])
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    const invocations = createDefaultAgentInvocations({ env: {}, projectRoot })
+    await expect(Promise.all([invocations.list(), invocations.getSummary("missing")]))
+      .resolves.toMatchObject([{ invocations: [] }, undefined])
   })
 
   it.each([{ maxAge: 0 }, { maxRecords: 0 }])("rejects invalid D1 retention at startup: %j", (retention) => {
@@ -154,28 +149,23 @@ describe("default Agent Invocation journal", () => {
   })
 
   it("records an Agent run with content in the local file on first use", { timeout: 30_000 }, async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-default-journal-"))
-    try {
-      const invocations = createDefaultAgentInvocations({ env: {}, projectRoot })
-      const file = join(projectRoot, ".vitehub/data/agent-invocations.sqlite")
-      expect(existsSync(file)).toBe(false)
-      const agent = defineAgent({ driver: { run: () => "done" }, invocations, name: "support" })
-      await runAgentWithContext(agent, { memo: vi.fn(), run: { runId: "default-journal" }, runtime: "unknown", waitUntil: vi.fn() }, { prompt: "Keep this prompt" })
-      await vi.waitFor(async () => {
-        await expect(invocations.getByRunId("default-journal", "support")).resolves.toMatchObject({ status: "completed" })
-      })
-      const record = await invocations.getByRunId("default-journal", "support")
-      expect(JSON.stringify(record?.observations)).toContain("Keep this prompt")
-      expect(existsSync(file)).toBe(true)
-      expect(defaultAgentInvocationsDatabase(invocations)?.driver).toBe("libsql")
-    }
-    finally {
-      await rm(projectRoot, { force: true, recursive: true })
-    }
+    const projectRoot = await tempDir("vitehub-default-journal-")
+    const invocations = createDefaultAgentInvocations({ env: {}, projectRoot })
+    const file = join(projectRoot, ".vitehub/data/agent-invocations.sqlite")
+    expect(existsSync(file)).toBe(false)
+    const agent = defineAgent({ driver: { run: () => "done" }, invocations, name: "support" })
+    await runAgentWithContext(agent, { memo: vi.fn(), run: { runId: "default-journal" }, runtime: "unknown", waitUntil: vi.fn() }, { prompt: "Keep this prompt" })
+    await vi.waitFor(async () => {
+      await expect(invocations.getByRunId("default-journal", "support")).resolves.toMatchObject({ status: "completed" })
+    })
+    const record = await invocations.getByRunId("default-journal", "support")
+    expect(JSON.stringify(record?.observations)).toContain("Keep this prompt")
+    expect(existsSync(file)).toBe(true)
+    expect(defaultAgentInvocationsDatabase(invocations)?.driver).toBe("libsql")
   })
 
   it("opens a slow libSQL journal before concurrent first reads", async () => {
-    const projectRoot = await mkdtemp(join(tmpdir(), "vitehub-default-journal-open-"))
+    const projectRoot = await tempDir("vitehub-default-journal-open-")
     const invocations = createDefaultAgentInvocations({ env: {}, projectRoot })
     const database = defaultAgentInvocationsDatabase(invocations)
     opens.delayMs = 1_200
@@ -188,7 +178,6 @@ describe("default Agent Invocation journal", () => {
     }
     finally {
       if (database?.driver === "libsql") (await database.open()).close()
-      await rm(projectRoot, { force: true, recursive: true })
     }
   })
 })

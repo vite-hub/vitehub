@@ -146,6 +146,7 @@ describe("landing page", () => {
       "sandbox",
       "env",
       "logs",
+      "analytics",
       "content",
       "source",
       "connections",
@@ -155,9 +156,13 @@ describe("landing page", () => {
       "browser",
       "shell",
       "channels",
+      "web-push",
       "email",
       "forms",
+      "flags",
+      "payments",
       "rate-limit",
+      "quotas",
       "compress",
       "cms",
       "i18n",
@@ -168,6 +173,7 @@ describe("landing page", () => {
       "forge",
       "webhooks",
       "mcp",
+      "search",
     ]);
     for (const primitive of landingPrimitives) {
       if (primitive.id === "cms") expect(primitive.to).toBe("/cms");

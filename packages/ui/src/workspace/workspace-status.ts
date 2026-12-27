@@ -1,38 +1,7 @@
 import { defineComponent, h, type PropType } from "vue";
+import { type WorkspaceCursor, workspaceLanguage } from "../internal/workspace-parts-core.ts";
 
-/** The cursor position that `WorkspaceEditor` emits with `cursor`. Both numbers start at 1. */
-export interface WorkspaceCursor {
-  line: number;
-  column: number;
-}
-
-const languages: Record<string, string> = {
-  astro: "Astro",
-  cjs: "JavaScript",
-  css: "CSS",
-  html: "HTML",
-  js: "JavaScript",
-  json: "JSON",
-  jsonc: "JSON with Comments",
-  jsonl: "JSON Lines",
-  jsx: "JavaScript JSX",
-  md: "Markdown",
-  mdx: "MDX",
-  mjs: "JavaScript",
-  mts: "TypeScript",
-  svelte: "Svelte",
-  ts: "TypeScript",
-  tsx: "TypeScript JSX",
-  vue: "Vue",
-};
-
-/** The name of the language of `path`, as VS Code shows it, such as `TypeScript` for `app.ts`. */
-export function workspaceLanguage(path: string): string {
-  const name = path.slice(path.lastIndexOf("/") + 1);
-  const dot = name.lastIndexOf(".");
-  const type = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
-  return Object.hasOwn(languages, type) ? languages[type]! : "Plain Text";
-}
+export { type WorkspaceCursor, workspaceLanguage };
 
 /**
  * The status line under the editor: the cursor line and column, the language of the open file, and the indentation.

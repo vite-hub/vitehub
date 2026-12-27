@@ -177,3 +177,15 @@ describe("discoverServerWorkspaceDefinitions", () => {
     expect(() => discoverServerWorkspaceDefinitions(root)).toThrow("defineAgent() belongs in server/agents/<name>/agent.ts")
   })
 })
+
+describe("suffix files of a framework", () => {
+  it("leaves a route file that ends in .workspace.ts to its framework", async () => {
+    const root = await createRoot()
+    await mkdir(join(root, "app", "routes"), { recursive: true })
+    await mkdir(join(root, "src"), { recursive: true })
+    await writeFile(join(root, "app", "routes", "files.workspace.ts"), "export async function action() {\n  return Response.json({ ok: true })\n}\n")
+    await writeFile(join(root, "src", "docs.workspace.ts"), "export default {}\n")
+
+    expect(discoverViteWorkspaceDefinitions(root).map(definition => definition.name)).toEqual(["docs"])
+  })
+})

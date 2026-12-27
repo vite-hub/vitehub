@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/agent",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "Agent DX layer and Vite integration for ViteHub.",
   "keywords": [
     "agent",
@@ -75,6 +75,11 @@
       "import": "./dist/cloudflare/state.js",
       "default": "./dist/cloudflare/state.js"
     },
+    "./cloudflare/tracing": {
+      "types": "./dist/cloudflare/tracing.d.ts",
+      "import": "./dist/cloudflare/tracing.js",
+      "default": "./dist/cloudflare/tracing.js"
+    },
     "./durability": {
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",
@@ -135,6 +140,11 @@
       "import": "./dist/invocations/drizzle.js",
       "default": "./dist/invocations/drizzle.js"
     },
+    "./invocations/install": {
+      "types": "./dist/invocations/install.d.ts",
+      "import": "./dist/invocations/install.js",
+      "default": "./dist/invocations/install.js"
+    },
     "./invocations/postgres": {
       "types": "./dist/invocations/postgres.d.ts",
       "import": "./dist/invocations/postgres.js",
@@ -180,6 +190,11 @@
       "import": "./dist/process.js",
       "default": "./dist/process.js"
     },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js",
+      "default": "./dist/react.js"
+    },
     "./server": {
       "types": "./dist/server.d.ts",
       "import": "./dist/server.js",
@@ -204,6 +219,11 @@
       "types": "./dist/state/postgres.d.ts",
       "import": "./dist/state/postgres.js",
       "default": "./dist/state/postgres.js"
+    },
+    "./svelte": {
+      "types": "./dist/svelte.svelte.d.ts",
+      "import": "./dist/svelte.svelte.js",
+      "default": "./dist/svelte.svelte.js"
     },
     "./test": {
       "types": "./dist/test.d.ts",
@@ -299,6 +319,7 @@
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/internal": "workspace:*",
     "@vite-hub/kv": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
     "@vite-hub/source": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
@@ -345,6 +366,7 @@
     "@vite-hub/email": "workspace:*",
     "drizzle-orm": "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0",
     "@vite-hub/kv": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
     "@types/json-schema": "catalog:ai",
@@ -362,7 +384,11 @@
     "@ui-sdk/vue": "^0.1.0-beta.25",
     "@vite-hub/forms": "workspace:*",
     "zod": "^4.3.6",
-    "@vite-hub/forge": "workspace:*"
+    "@vite-hub/forge": "workspace:*",
+    "@ai-sdk/react": "^4.0.194",
+    "@ai-sdk/svelte": "^5.0.194",
+    "react": "^18 || ~19.0.1 || ~19.1.2 || ^19.2.1",
+    "svelte": "^5.31.0"
   },
   "peerDependenciesMeta": {
     "@agntn/web": {
@@ -399,6 +425,9 @@
       "optional": true
     },
     "@vite-hub/kv": {
+      "optional": true
+    },
+    "@vite-hub/quotas": {
       "optional": true
     },
     "@vite-hub/schedule": {
@@ -444,6 +473,18 @@
       "optional": true
     },
     "@vite-hub/forge": {
+      "optional": true
+    },
+    "@ai-sdk/react": {
+      "optional": true
+    },
+    "@ai-sdk/svelte": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "svelte": {
       "optional": true
     }
   },

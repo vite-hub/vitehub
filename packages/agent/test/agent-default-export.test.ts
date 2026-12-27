@@ -1,21 +1,14 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { assertAgentDefaultExport } from "../src/discovery.ts"
 import { hubAgent, listAgentDefinitionFiles } from "../src/vite.ts"
-
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
+import { tempDir } from "./support/temp.ts"
 
 async function agentFile(name: string, source: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-default-export-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-agent-default-export-")
   const file = join(root, name)
   await writeFile(file, source, "utf8")
   return file
@@ -61,8 +54,7 @@ describe("Agent default exports", () => {
   })
 
   it("stops the build for an Agent folder of helpers, and discovery still lists it", async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-default-export-build-"))
-    roots.push(root)
+    const root = await tempDir("vitehub-agent-default-export-build-")
     await mkdir(join(root, "server", "agents", "summary"), { recursive: true })
     await writeFile(join(root, "server", "agents", "summary", "agent.ts"), "async function runSummaryAgent() {}\n", "utf8")
     await writeFile(join(root, "server", "agents", "summary", "instructions.md"), "Summarize the call.\n", "utf8")

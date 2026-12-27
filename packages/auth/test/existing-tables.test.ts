@@ -1,26 +1,22 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { DatabaseSync } from "node:sqlite"
 import { promisify } from "node:util"
 import { fileURLToPath } from "node:url"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { readAuthExistingSnapshot } from "../src/existing-tables.ts"
 import { authSqlName, resolveAuthTableSpecs } from "../src/table-specs.ts"
+import { managedSqlite } from "./support/http.ts"
+import { tempDir } from "./support/temp-dir.ts"
 
 import type { AuthExistingSnapshot } from "../src/existing-tables.ts"
 import type { AuthSchemaOptions } from "../src/table-specs.ts"
 
 const execFileAsync = promisify(execFile)
-const roots: string[] = []
 const schemaModule = fileURLToPath(new URL("../src/schema.ts", import.meta.url))
 const drizzleKit = fileURLToPath(new URL("../node_modules/drizzle-kit/bin.js", import.meta.url))
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
-})
 
 const handSchema = `
 import { sql } from "drizzle-orm"
@@ -140,8 +136,7 @@ async function generate(root: string, schema: string, name: string): Promise<str
 }
 
 async function handProject() {
-  const root = await mkdtemp(join(import.meta.dirname, ".existing-tables-"))
-  roots.push(root)
+  const root = await tempDir(".existing-tables-", import.meta.dirname)
   await writeFile(join(root, "drizzle.config.ts"), `export default { dialect: "sqlite", schema: "./schema.ts", out: "./migrations" }\n`)
   const initialSql = await generate(root, handSchema, "1_hand")
   return { root, initialSql }
@@ -172,19 +167,14 @@ describe("authDatabase() on a Database with Better Auth tables", () => {
     expect(sql).toContain("CREATE INDEX `member_userId_idx_full_full` ON `member` (`user_id`)")
     expect(sql).not.toContain("member_owner_per_org")
 
-    const db = new DatabaseSync(":memory:")
-    try {
-      db.exec(initialSql)
-      db.exec(sql)
-      const indexes = db.prepare("SELECT name, partial FROM pragma_index_list('member')").all()
-      expect(indexes).toEqual(expect.arrayContaining([
-        { name: "member_userid_idx", partial: 1 },
-        { name: "member_userId_idx_full_full", partial: 0 },
-      ]))
-    }
-    finally {
-      db.close()
-    }
+    const db = managedSqlite()
+    db.exec(initialSql)
+    db.exec(sql)
+    const indexes = db.prepare("SELECT name, partial FROM pragma_index_list('member')").all()
+    expect(indexes).toEqual(expect.arrayContaining([
+      { name: "member_userid_idx", partial: 1 },
+      { name: "member_userId_idx_full_full", partial: 0 },
+    ]))
 
     const next = readAuthExistingSnapshot(join(root, "migrations"), tableNames)
     expect(await generate(root, authSchema(next), "3_again")).toBe("")

@@ -5,6 +5,7 @@ import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { compareWorkspacePaths, isExcludedWorkspacePath, isWorkspaceBytes, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { replaceStorePath, type WorkspaceReplacement } from "./replacement.ts"
+import { diffSnapshots } from "./utils.ts"
 
 import type {
   DiffOptions,
@@ -13,7 +14,6 @@ import type {
   MkdirOptions,
   RmOptions,
   SnapshotOptions,
-  WorkspaceDiff,
   WorkspaceEntry,
   WorkspaceFile,
   WorkspaceSnapshot,
@@ -49,9 +49,9 @@ class MemoryWorkspaceStore implements WorkspaceStore {
 
   fork(): MemoryWorkspaceStore {
     const fork = new MemoryWorkspaceStore()
-    fork.#nodes = structuredClone(this.#nodes)
-    fork.#meta = structuredClone(this.#meta)
-    fork.#baseline = structuredClone(this.#baseline)
+    fork.#nodes = new Map(this.#nodes)
+    fork.#meta = new Map(this.#meta)
+    fork.#baseline = this.#baseline
     return fork
   }
 
@@ -198,22 +198,8 @@ class MemoryWorkspaceStore implements WorkspaceStore {
     return snapshot
   }
 
-  async diff(options: DiffOptions = {}): Promise<WorkspaceDiff> {
-    const from = options.from || this.#baseline
-    const to = await this.#createSnapshot()
-    const entries: WorkspaceDiff["entries"] = []
-    const keys = new Set([...Object.keys(from?.entries || {}), ...Object.keys(to.entries)])
-
-    for (const path of [...keys].sort()) {
-      const before = from && Object.hasOwn(from.entries, path) ? from.entries[path] : undefined
-      const after = Object.hasOwn(to.entries, path) ? to.entries[path] : undefined
-      if (!before && after) entries.push({ path, type: "added", after })
-      else if (before && !after) entries.push({ path, type: "removed", before })
-      else if (before && after && (before.digest !== after.digest || before.type !== after.type || before.size !== after.size || JSON.stringify(before.metadata) !== JSON.stringify(after.metadata))) {
-        entries.push({ path, type: "modified", before, after })
-      }
-    }
-    return { from: from?.id, to: to.id, entries }
+  async diff(options: DiffOptions = {}) {
+    return diffSnapshots(options.from || this.#baseline, await this.#createSnapshot(), { compareMissingDigests: true })
   }
 
   async getMeta(key: string): Promise<unknown> {
@@ -308,7 +294,10 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
   return new MemoryWorkspaceStore()
 }
 
-/** Internal copy for Store adapters that publish draft mutations only after validation. */
+/**
+ * Internal copy for Store adapters that publish draft mutations only after validation. Both Stores share file contents
+ * and metadata: a write replaces a node, and never changes one in place.
+ */
 export function forkMemoryWorkspaceStore(store: WorkspaceStore): WorkspaceStore {
   if (!(store instanceof MemoryWorkspaceStore)) throw workspaceError("[vitehub] Only memory Workspace Stores can be forked.")
   return store.fork()

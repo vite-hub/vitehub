@@ -3,12 +3,12 @@ import { memoryRateLimitDriver } from "../drivers/memory.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 import { createRateLimiter } from "../limiter.ts"
 import { resolveKVRateLimitDriver } from "../internal/kv-provider.ts"
-import { rateLimitPolicyKey } from "../policy.ts"
+import { declaredRateLimitPolicy, resolvedRateLimitPolicyKey } from "../policy.ts"
 
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import type { RateLimitKVStorage } from "../drivers/kv.ts"
-import type { RateLimiter, RateLimitPolicy, RateLimitRuntimeConfig } from "../types.ts"
+import type { RateLimiter, RateLimitRuntimeConfig, ResolvedRateLimitPolicy } from "../types.ts"
 
 /** The KV store of the `kv` driver. The generated Nitro plugin passes it from `@vite-hub/kv`. */
 export interface RateLimitKVRuntime {
@@ -25,6 +25,8 @@ let kvRuntime: RateLimitKVRuntime | undefined
 let activeDriver: Promise<RateLimitRuntimeConfig["driver"]> | undefined
 let resolvedKVDriver: RateLimitRuntimeConfig["driver"] | undefined
 const runtimeLimiters = new Map<string, Map<string, RateLimiter>>()
+const maxCloudflareLimitersPerBinding = 256
+let cloudflareLimiters = new WeakMap<object, Map<string, RateLimiter>>()
 
 function limiters(): Map<string, Map<string, RateLimiter>> {
   const test = getViteHubTestMode()
@@ -39,6 +41,7 @@ export function setRateLimitRuntimeConfig(config: RateLimitRuntimeConfig, kv?: R
   activeDriver = undefined
   resolvedKVDriver = undefined
   runtimeLimiters.clear()
+  cloudflareLimiters = new WeakMap()
 }
 
 export function isRateLimitPrerender(): boolean {
@@ -95,20 +98,44 @@ export function getResolvedRateLimitDriver(): RateLimitRuntimeConfig["driver"] |
 }
 
 /** The Rate Limiter of one name and policy in this process. `kv` limiters share their counters through KV. */
-export function getRuntimeRateLimiter(driver: "kv" | "memory", name: string, policy: RateLimitPolicy): RateLimiter {
+export function getRuntimeRateLimiter(driver: "kv" | "memory", name: string, policy: ResolvedRateLimitPolicy): RateLimiter {
   const all = limiters()
   let policies = all.get(name)
-  const key = rateLimitPolicyKey(policy)
+  const key = resolvedRateLimitPolicyKey(policy)
   const existing = policies?.get(key)
   if (existing) return existing
 
   const config = getRateLimitRuntimeConfig()
-  const limiter = createRateLimiter({ ...policy, driver: driver === "kv" ? kvRateLimitDriver({ namespace: config.namespace, storage: requireKVRuntime().storage }) : memoryRateLimitDriver(), name })
+  const limiter = createRateLimiter({ ...declaredRateLimitPolicy(policy), driver: driver === "kv" ? kvRateLimitDriver({ namespace: config.namespace, storage: requireKVRuntime().storage }) : memoryRateLimitDriver(), name })
   if (!policies) {
     policies = new Map()
     all.set(name, policies)
   }
   policies.set(key, limiter)
+  return limiter
+}
+
+/** Caches Cloudflare Rate Limiters per binding object with a bounded map per binding. */
+export function getCachedCloudflareRateLimiter(binding: object, key: string, create: () => RateLimiter): RateLimiter {
+  let entries = cloudflareLimiters.get(binding)
+  const existing = entries?.get(key)
+  if (existing) {
+    if (entries!.size >= maxCloudflareLimitersPerBinding) {
+      entries!.delete(key)
+      entries!.set(key, existing)
+    }
+    return existing
+  }
+  const limiter = create()
+  if (!entries) {
+    entries = new Map()
+    cloudflareLimiters.set(binding, entries)
+  }
+  else if (entries.size >= maxCloudflareLimitersPerBinding) {
+    const oldest = entries.keys().next().value
+    if (oldest !== undefined) entries.delete(oldest)
+  }
+  entries.set(key, limiter)
   return limiter
 }
 

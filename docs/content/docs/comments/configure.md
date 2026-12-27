@@ -520,6 +520,29 @@ export const comments = defineComments({
 
 The server has checked each person in `users`. `link` is the app path that opens the thread, such as `/pricing?comment=3` for a page, or what the [subject's `link`](#comments-in-your-own-ui) returns.
 
+To send a push notification instead, call `webPush.send()` from [Web Push](/docs/web-push):
+
+```ts [server/comments.ts]
+import { defineComments } from 'vite-hub/comments'
+import { webPush } from 'vite-hub/web-push'
+
+export const comments = defineComments({
+  onMention: async ({ users, message, link }) => {
+    for (const user of users) {
+      const [error] = await webPush.send({
+        to: { user: user.id },
+        title: `${message.author.name ?? 'Someone'} mentioned you`,
+        body: message.body.slice(0, 200),
+        url: link,
+      })
+      if (error) console.error(error.why)
+    }
+  },
+})
+```
+
+A push message holds about 4 KB, so send only the start of the comment. `user.id` matches the user ids stored by Web Push only when Comments uses the app's Auth users (without a custom `people` directory, or with a `people` directory that returns the same Auth user ids).
+
 `onComment({ thread, message, mentions, waitUntil })` runs after each new thread or reply saves, before the response. Give slow work to `waitUntil`, so the writer does not wait for it:
 
 ```ts [server/comments.ts] fragment

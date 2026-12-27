@@ -1,10 +1,12 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 
 import { applyAgentInvocationStoreUpdateWithBudget, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength } from "../invocations.ts"
-import { countRetentionDue, createSizeRetentionCadence } from "./retention.ts"
+import { summaryUsageFields } from "../usage.ts"
+import { fetchByIds } from "./batch-ids.ts"
+import { countRetentionDue, createAgeRetentionCadence, createSizeRetentionCadence } from "./retention.ts"
 import { normalizeRetention } from "../internal/retention-policy.ts"
 import { searchableAgentInvocationText } from "./search.ts"
-import { observationRecordProjection } from "./observation-projection.ts"
+import { inputTokensProjection, observationRecordProjection, peakInputTokens } from "./observation-projection.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
 import { storedRecord } from "./stored-record.ts"
@@ -27,6 +29,7 @@ import type { RetentionSizeLimit } from "../internal/retention-policy.ts"
 import type { ObservationRow } from "./observation-rows.ts"
 import type { AgentRetentionPolicy } from "../retention.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { isSqliteBusy, retrySqliteBusy, withSqliteBusyTimeout } from "../internal/sqlite-busy.ts"
 import { startWalCheckpointer } from "../internal/sqlite-wal-checkpointer.ts"
 
 export interface LibsqlAgentInvocationStoreOptions extends AgentRetentionPolicy {
@@ -215,6 +218,7 @@ function journalSchema(table: string) {
       `CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`,
       `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_conversation ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), agent_name, sequence DESC) WHERE json_extract(summary, '$.threadId') IS NOT NULL`,
       `CREATE INDEX IF NOT EXISTS ${table}_stale_search_v${searchVersion}
         ON ${table} (sequence) WHERE search IS NULL OR search_version < ${searchVersion}`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids
@@ -223,6 +227,12 @@ function journalSchema(table: string) {
         ON ${table} (sequence DESC, capability_ids, status, agent_name, updated_at)`,
       `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name
         ON ${table} (${triggeredByProjection()}, agent_name)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_conversation_sequence
+        ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), sequence DESC)
+        WHERE json_extract(summary, '$.origin') IS NOT NULL AND json_extract(summary, '$.threadId') IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS ${table}_auth_user_id
+        ON ${table} (json_extract(summary, '$.authUserId'))
+        WHERE json_extract(summary, '$.authUserId') IS NOT NULL`,
       `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation
         ON ${observationTable} (invocation_sequence, position)`,
       `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation_name
@@ -233,6 +243,11 @@ function journalSchema(table: string) {
         AFTER DELETE ON ${table}
         BEGIN
           DELETE FROM ${observationTable} WHERE invocation_sequence = OLD.sequence;
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS ${claimsTable}_delete
+        AFTER DELETE ON ${table}
+        BEGIN
+          DELETE FROM ${claimsTable} WHERE id = OLD.id;
         END`,
       `CREATE TRIGGER IF NOT EXISTS ${claimsTable}_supersede
         AFTER UPDATE OF claim_id ON ${claimsTable}
@@ -274,6 +289,7 @@ async function hasCurrentJournalSchema(client: Client, table: string): Promise<b
   const names = new Set(objects!.rows.map(row => `${row.type}:${row.name}`))
   return [...schema.tables, ...schema.triggers, ...schema.indexes].every((sql) => {
     const object = /^CREATE (TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/.exec(sql)
+    if (object?.[2] === `${table}_conversation_sequence` || object?.[2] === `${table}_auth_user_id`) return true
     return !object || object[2] === `${table}_schema` || names.has(`${object[1]}:${object[2]}`.toLowerCase())
   })
     && Object.values(schema.columns).every((expected, index) => expected.every(name => columns[index]!.rows.some(row => row.name === name)))
@@ -286,7 +302,7 @@ async function schemaFingerprint(schema: ReturnType<typeof journalSchema>): Prom
 
 function serializedSummary(record: Omit<AgentInvocationRecord, "cursor">): string {
   const { observations: _observations, ...summary } = record
-  return stringify(summary)
+  return stringify({ ...summary, inputTokens: peakInputTokens(_observations), ...summaryUsageFields(record) })
 }
 
 function agentNameRecord(record: Omit<AgentInvocationRecord, "cursor">): string {
@@ -316,34 +332,30 @@ function hasSqliteCode(error: unknown, code: string): boolean {
   return false
 }
 
-function isSqliteBusy(error: unknown): boolean {
-  return hasSqliteCode(error, "SQLITE_BUSY")
-}
-
-async function retrySqliteBusy<T>(operation: () => Promise<T>): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await operation()
-    }
-    catch (error) {
-      if (!isSqliteBusy(error) || attempt >= 12) throw error
-      const maximumDelayMs = Math.min(100, 2 ** attempt)
-      await new Promise(resolve => setTimeout(resolve, 1 + Math.floor(Math.random() * maximumDelayMs)))
-    }
-  }
-}
-
 interface PendingUpdate {
   input: AgentInvocationStoreUpdateInput
   reject: (error: unknown) => void
   resolve: (record: AgentInvocationRecord | undefined) => void
 }
 
+function isolatedUpdateResult(record: AgentInvocationRecord): AgentInvocationRecord {
+  let observations: AgentInvocationRecord["observations"] | undefined
+  return {
+    ...record,
+    get observations() {
+      return observations ??= structuredClone(record.observations)
+    },
+    set observations(value) {
+      observations = value
+    },
+  }
+}
+
 interface CachedActiveInvocation {
   maxPosition: number
   observationBytes: number
   rawRecord: string
-  rows: { observation: string, position: number }[]
+  rows: ObservationRow[]
   id: string
 }
 
@@ -362,7 +374,7 @@ export function markOwnedLibsqlClient(client: Client): Client {
 /** Lazily loads `@libsql/client` and creates an owned libSQL client. */
 export async function createOwnedLibsqlClientAsync(config: Config): Promise<Client> {
   const { createClient } = await import("@libsql/client")
-  return markOwnedLibsqlClient(createClient(config))
+  return markOwnedLibsqlClient(createClient(withSqliteBusyTimeout(config)))
 }
 
 export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationStoreOptions = {}): Required<AgentInvocationStore> {
@@ -444,9 +456,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   let storePath: string | undefined
   let synchronousNormal = false
   const walSizeLimit = `PRAGMA journal_size_limit = ${walSizeLimitBytes}`
-  const prepareWrite = async () => {
-    if (synchronousNormal) await (await getClient()).executeMultiple("PRAGMA synchronous = NORMAL;")
-  }
   const batchWrite = async (statements: InStatement[]) => {
     const client = await getClient()
     if (!synchronousNormal) return await client.batch(statements, "write")
@@ -455,8 +464,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   }
   const executeWrite = async (statement: InStatement) => {
     if (!synchronousNormal) return await (await getClient()).execute(statement)
-    const results = await batchWrite([statement])
-    return results[0]!
+    return (await batchWrite([statement]))[0]!
   }
   let searchBackfill: Promise<void> | undefined
   let writes = Promise.resolve()
@@ -494,7 +502,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     const client = await initialize()
     const mayBecomeTerminal = inputs.some(input => input.status === "completed" || input.status === "failed" || input.status === "cancelled" || input.cancelRequestedAt !== undefined)
     return await retrySqliteBusy(async () => {
-      await prepareWrite()
       const transaction = await client.transaction("write")
       try {
         if (synchronousNormal) await transaction.execute(walSizeLimit)
@@ -516,8 +523,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         const rawRecord = typeof row.record === "string" ? row.record : undefined
         const obsCount = numberValue(row.observation_count)
         const obsMaxPosition = numberValue(row.observation_max_position)
-        const cached = !mayBecomeTerminal ? activeObservations.get(sequence) : undefined
+        const cached = activeObservations.get(sequence)
         const cacheHit = cached !== undefined
+          && cached.id === id
           && rawRecord !== undefined
           && cached.rawRecord === rawRecord
           && cached.rows.length === obsCount
@@ -528,7 +536,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           return inputs.map(() => undefined)
         }
         const rows = cacheHit
-          ? cached.rows.map(item => ({ observation: parsedObservation(item.observation)!, position: item.position }))
+          ? cached.rows
           : obsCount === 0
             ? []
             : observationRows((await transaction.execute({
@@ -597,17 +605,20 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             }
           }
         }
+        const retentionNow = terminal ? Date.now() : 0
+        const ageDue = terminal && ageRetention.due(retentionNow)
         if (terminal) {
-          await prune(transaction)
+          await prune(transaction, ageDue, retentionNow)
         }
         await transaction.commit()
+        if (ageDue) ageRetention.checked(retentionNow)
         if (canCacheAfterCommit && insertedPositions.length === addedObservations.length) {
           const removedSet = changes.removed.length ? new Set(changes.removed) : undefined
-          const previous = cacheHit ? cached.rows : rows.map(item => ({ observation: stringify(item.observation), position: item.position }))
-          const nextRows = removedSet ? previous.filter(item => !removedSet.has(item.position)) : previous.slice()
+          const nextRows = removedSet ? rows.filter(item => !removedSet.has(item.position)) : rows.slice()
           for (let index = 0; index < addedObservations.length; index++) {
             const added = addedObservations[index]!
-            nextRows.push({ observation: serializedAdded.get(added) ?? stringify(added), position: insertedPositions[index]! })
+            const observation = parsedObservation(serializedAdded.get(added) ?? stringify(added))!
+            nextRows.push({ observation, position: insertedPositions[index]! })
           }
           rememberActiveInvocation(sequence, {
             maxPosition: nextRows.length ? nextRows.at(-1)!.position : 0,
@@ -723,7 +734,14 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       const fingerprint = await schemaFingerprint(schema)
       const storedFingerprint = await client.execute(`SELECT fingerprint FROM ${table}_schema WHERE id = 1`)
         .then(result => result.rows[0]?.fingerprint, () => undefined)
-      if (storedFingerprint === fingerprint) return
+      if (storedFingerprint === fingerprint) {
+        if (synchronousNormal) {
+          await retrySqliteBusy(async () => await client.executeMultiple(`PRAGMA synchronous = NORMAL;\n${walSizeLimit};`)).catch((error: unknown) => {
+            if (!hasSqliteCode(error, "SQLITE_READONLY")) throw error
+          })
+        }
+        return
+      }
       await retrySqliteBusy(async () => {
         const statements = [
           ...schema.tables,
@@ -753,6 +771,33 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     const record = row ? deserialize(row.record, row.sequence) : undefined
     return record && withObservationRows(record, rows!.rows)
   }
+  const readMany: NonNullable<AgentInvocationStore["getMany"]> = async (ids, options) => {
+    const client = await initialize()
+    const projection = observationRecordProjection(options)
+    const obsFilter = `${options?.observationNames ? " AND json_extract(observation, '$.name') IN (SELECT value FROM json_each(?))" : ""}${options?.afterSequence !== undefined ? " AND json_extract(observation, '$.sequence') > ?" : ""}`
+    const obsArgs: Array<number | string> = [
+      ...(options?.observationNames ? [JSON.stringify(options.observationNames)] : []),
+      ...(options?.afterSequence !== undefined ? [options.afterSequence] : []),
+    ]
+    return await fetchByIds(ids, async (chunk) => {
+      const encoded = JSON.stringify(chunk)
+      const [result, rows] = await client.batch([
+        { args: [...projection.args, encoded], sql: `SELECT sequence, ${projection.sql} AS record FROM ${table} WHERE id IN (SELECT value FROM json_each(?))` },
+        { args: [encoded, ...obsArgs], sql: `SELECT invocation_sequence, position, observation FROM ${observationTable} WHERE invocation_sequence IN (SELECT sequence FROM ${table} WHERE id IN (SELECT value FROM json_each(?)))${obsFilter} ORDER BY invocation_sequence, position` },
+      ], "read")
+      const bySequence = new Map<number, Row[]>()
+      for (const row of rows!.rows) {
+        const sequence = numberValue(row.invocation_sequence)
+        const group = bySequence.get(sequence)
+        if (group) group.push(row)
+        else bySequence.set(sequence, [row])
+      }
+      return result!.rows.flatMap((row) => {
+        const record = deserialize(row.record, row.sequence)
+        return record ? [withObservationRows(record, bySequence.get(numberValue(row.sequence)) ?? [])] : []
+      })
+    })
+  }
   const readSummary = async (id: string): Promise<AgentInvocationSummary | undefined> => {
     const client = await initialize()
     const result = await client.execute({
@@ -761,6 +806,13 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     })
     const row = result.rows[0]
     return row ? deserializeSummary(row.summary, row.sequence) : undefined
+  }
+  const readSummaries: NonNullable<AgentInvocationStore["getSummaries"]> = async (ids) => {
+    const client = await initialize()
+    return await fetchByIds(ids, async (chunk) => {
+      const result = await client.execute({ args: [JSON.stringify(chunk)], sql: `SELECT sequence, summary FROM ${table} WHERE id IN (SELECT value FROM json_each(?))` })
+      return result.rows.flatMap(row => { const s = deserializeSummary(row.summary, row.sequence); return s ? [s] : [] })
+    })
   }
   const terminalPlaceholders = terminalStatuses.map(() => "?").join(", ")
   const ageSelection = (updatedBefore: string) => ({
@@ -774,22 +826,20 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       ORDER BY sequence DESC LIMIT 1 OFFSET ?
     )`,
   })
-  const pruneSelections = (count: boolean, updatedBefore?: string, now = Date.now()) => {
+  const ageRetention = createAgeRetentionCadence(maxAgeMs)
+  const pruneSelections = (count: boolean, updatedBefore?: string, now = Date.now(), age = true) => {
     if (updatedBefore !== undefined) return [ageSelection(updatedBefore)]
     return [
       ...(count && maxRecords !== false ? [countSelection(maxRecords)] : []),
-      ...(maxAgeMs !== false ? [ageSelection(new Date(now - maxAgeMs).toISOString())] : []),
+      ...(age && maxAgeMs !== false ? [ageSelection(new Date(now - maxAgeMs).toISOString())] : []),
     ]
   }
-  const deleteOrphanClaims = `DELETE FROM ${table}_claims
-      WHERE NOT EXISTS (SELECT 1 FROM ${table} WHERE ${table}.id = ${table}_claims.id)`
-  const pruneStatements = (count: boolean, now = Date.now()) => {
-    const selections = pruneSelections(count, undefined, now)
-    if (!selections.length) return []
-    return [...selections.map(selection => ({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where}` })), deleteOrphanClaims]
+  const pruneStatements = (count: boolean, now = Date.now(), age = true) => {
+    const selections = pruneSelections(count, undefined, now, age)
+    return selections.map(selection => ({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where}` }))
   }
-  const prune = async (executor: Pick<Client, "execute">) => {
-    for (const statement of pruneStatements(countRetentionDue(maxRecords))) await executor.execute(statement)
+  const prune = async (executor: Pick<Client, "execute">, age = true, now = Date.now()) => {
+    for (const statement of pruneStatements(countRetentionDue(maxRecords), now, age)) await executor.execute(statement)
   }
   let liveBytesStatement: "pragma-functions" | "pragmas" = "pragma-functions"
   const liveBytes = async (executor: Pick<Client, "execute">): Promise<number> => {
@@ -832,7 +882,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       if (!deleted.rows.length) break
       for (const row of deleted.rows) if (typeof row.id === "string") ids.push(row.id)
       rows -= deleted.rows.length
-      await executor.execute(deleteOrphanClaims)
       bytes = await liveBytes(executor)
     }
     return { afterBytes: bytes, ids }
@@ -840,6 +889,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   const vacuumFreePages = async () => {
     try {
       const client = await getClient()
+      if (client.protocol !== "file" || !Number((await client.execute("PRAGMA freelist_count")).rows[0]?.freelist_count)) return
       const vacuum = `PRAGMA incremental_vacuum(${incrementalVacuumPages})`
       await client.executeMultiple(synchronousNormal ? `${walSizeLimit};\n${vacuum}` : vacuum)
     }
@@ -859,7 +909,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       overBudget = false
       return
     }
-    await prepareWrite()
     const transaction = await client.transaction("write")
     let result: Awaited<ReturnType<typeof pruneSize>>
     try {
@@ -874,20 +923,20 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     finally {
       await transaction.close()
     }
-    if (result.ids.length) await vacuumFreePages()
     if (result.afterBytes > budget && !overBudget) {
       console.warn(`[vitehub] SQLite Agent Invocation journal uses ${result.afterBytes} live bytes, above its maxSize budget of ${budget} bytes. Only pending and running records remain to delete.`)
     }
     overBudget = result.afterBytes > budget
   }
   const recordWrite = (bytes: number, check: boolean) => {
-    if (maxSize === false) return
+    if (maxSize === false && maxAgeMs === false && maxRecords === false) return
     sizeCadence.record(bytes)
     if (!check || sizeRetentionQueued || !sizeCadence.due(knownBudgetBytes)) return
     sizeRetentionQueued = true
     void write(async () => {
       try {
-        await retrySqliteBusy(async () => await applySizeRetention(maxSize))
+        if (maxSize !== false) await retrySqliteBusy(async () => await applySizeRetention(maxSize))
+        await vacuumFreePages()
       }
       catch (error) {
         console.warn(`[vitehub] SQLite Agent Invocation size retention failed and will run again after later writes: ${error instanceof Error ? error.message : String(error)}`)
@@ -903,7 +952,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     const budget = await budgetBytes(limit)
     knownBudgetBytes = budget
     const result = await retrySqliteBusy(async () => {
-      await prepareWrite()
       const transaction = await client.transaction("write")
       try {
         if (synchronousNormal) await transaction.execute(walSizeLimit)
@@ -913,7 +961,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           const deleted = await transaction.execute({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where} RETURNING id` })
           for (const row of deleted.rows) if (typeof row.id === "string") ids.push(row.id)
         }
-        await transaction.execute(deleteOrphanClaims)
         const size = await pruneSize(transaction, budget)
         ids.push(...size.ids)
         if (dryRun) await transaction.rollback()
@@ -929,19 +976,17 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
     })
     if (!dryRun) {
+      if (updatedBefore === undefined && maxAgeMs !== false) ageRetention.checked(Date.now())
       overBudget = result.size.afterBytes > budget
-      if (result.ids.length) await vacuumFreePages()
+      await vacuumFreePages()
     }
     return result
   }
   return {
-    async open() {
-      await initialize()
-    },
+    async open() { await initialize() },
     async claim(id, claimId, leaseMs, options) {
       return write(async () => {
         await initialize()
-        await prepareWrite()
         const claimToken = globalThis.crypto.randomUUID()
         const expectedClaimIds = options?.expectedClaimIds === undefined ? null : JSON.stringify(options.expectedClaimIds)
         const expectedTraceId = options?.expectedTraceId ?? null
@@ -963,53 +1008,53 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       return write(async () => {
         await initialize()
         return await retrySqliteBusy(async () => {
-          await prepareWrite()
           const retentionNow = Date.now()
           const serializedInput = serialize(input)
           const count = countRetentionDue(maxRecords)
-          const prePrune = pruneStatements(count, retentionNow)
-          const insertIndex = prePrune.length
-          const statements: InStatement[] = [
-            ...prePrune,
-            {
-              args: [input.id, input.status, agentNameRecord(input), searchableAgentInvocationText(input), searchVersion, serializedSummary(input), input.updatedAt, serializedInput],
-              sql: `INSERT OR IGNORE INTO ${table} (id, status, agent_name, search, search_version, summary, updated_at, record) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-            }
-          ]
-          if (input.status === "completed" || input.status === "failed" || input.status === "cancelled") {
-            statements.push(...pruneStatements(count, retentionNow))
+          const runCreate = async (ageDue: boolean) => {
+            const prePrune = pruneStatements(count, retentionNow, ageDue)
+            const insertIndex = prePrune.length
+            const statements: InStatement[] = [
+              ...prePrune,
+              {
+                args: [input.id, input.status, agentNameRecord(input), searchableAgentInvocationText(input), searchVersion, serializedSummary(input), input.updatedAt, serializedInput],
+                sql: `INSERT OR IGNORE INTO ${table} (id, status, agent_name, search, search_version, summary, updated_at, record) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+              },
+            ]
+            if (input.status === "completed" || input.status === "failed" || input.status === "cancelled") statements.push(...pruneStatements(count, retentionNow, ageDue))
+            statements.push({ args: [input.id], sql: `SELECT sequence, record FROM ${table} WHERE id = ? LIMIT 1` }, observationRowsStatement(input.id))
+            const results = await batchWrite(statements)
+            if (ageDue) ageRetention.checked(retentionNow)
+            const row = results.at(-2)?.rows[0]
+            const stored = row ? deserialize(row.record, row.sequence) : undefined
+            const record = stored && withObservationRows(stored, results.at(-1)?.rows ?? [])
+            if (!record) throw agentDiagnostics.AGENT_R0634({ message: `[vitehub] SQLite Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
+            return { created: results[insertIndex]!.rowsAffected > 0, record }
           }
-          statements.push({
-            args: [input.id],
-            sql: `SELECT sequence, record FROM ${table} WHERE id = ? LIMIT 1`,
-          }, observationRowsStatement(input.id))
-          const results = await batchWrite(statements)
-          const row = results.at(-2)?.rows[0]
-          const stored = row ? deserialize(row.record, row.sequence) : undefined
-          const record = stored && withObservationRows(stored, results.at(-1)?.rows ?? [])
-          if (!record) throw agentDiagnostics.AGENT_R0634({ message: `[vitehub] SQLite Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
-          const created = results[insertIndex]!.rowsAffected > 0
-          if (created) recordWrite(serializedInput.length, true)
-          return { created, record }
+          const initialAgeDue = ageRetention.due(retentionNow) || ageRetention.expired(input.status, input.updatedAt, retentionNow)
+          let outcome = await runCreate(initialAgeDue)
+          if (!outcome.created && !initialAgeDue && ageRetention.expired(outcome.record.status, outcome.record.updatedAt, retentionNow)) {
+            outcome = await runCreate(true)
+          }
+          if (outcome.created) recordWrite(serializedInput.length, true)
+          return outcome
         })
       })
     },
     async getClaimToken(id) {
       const client = await initialize()
-      const result = await client.execute({
-        args: [id],
-        sql: `SELECT claim_token FROM ${table}_claims WHERE id = ?`,
-      })
-      const claimToken = result.rows[0]?.claim_token
+      const claimToken = (await client.execute({ args: [id], sql: `SELECT claim_token FROM ${table}_claims WHERE id = ?` })).rows[0]?.claim_token
       return typeof claimToken === "string" ? claimToken : undefined
     },
     get: read,
+    getMany: readMany,
     async getSteps(id) {
       const client = await initialize()
       const result = await client.execute({ args: [id], sql: `SELECT key, value FROM ${table}_steps WHERE id = ? ORDER BY rowid` })
       return result.rows.map(row => ({ key: String(row.key), value: String(row.value) }))
     },
     getSummary: readSummary,
+    getSummaries: readSummaries,
     async list(input: AgentInvocationListOptions = {}): Promise<AgentInvocationListResult> {
       const client = await initialize()
       const listOptions = normalizeAgentInvocationListOptions(input, {
@@ -1022,9 +1067,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         },
       })
       const { limit, search } = listOptions
-      const statuses = listOptions.status === undefined
-        ? []
-        : Array.isArray(listOptions.status) ? listOptions.status : [listOptions.status]
+      const statuses = listOptions.status === undefined ? [] : Array.isArray(listOptions.status) ? listOptions.status : [listOptions.status]
       if (Array.isArray(listOptions.status) && listOptions.status.length === 0) return { invocations: [] }
       const before = listOptions.cursor === undefined ? undefined : numberValue(listOptions.cursor)
       const filters: string[] = []
@@ -1046,6 +1089,10 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       if (agentName) {
         filters.push("agent_name = ?")
         args.push(agentName)
+      }
+      if (listOptions.conversation) {
+        filters.push("json_extract(summary, '$.threadId') = ? AND json_extract(summary, '$.origin') = ?")
+        args.push(listOptions.conversation.threadId, listOptions.conversation.origin)
       }
       const capabilityId = listOptions.capabilityId?.trim()
       if (capabilityId) {
@@ -1076,16 +1123,20 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
       args.push(limit + 1)
       const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : ""
-      const selectedTable = capabilityId && !agentName && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
+      const selectedTable = capabilityId && !agentName && !listOptions.conversation && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
       const result = await client.execute({
         args,
-        sql: `SELECT sequence, summary
+        sql: `SELECT sequence, summary${listOptions.includeInputTokens ? `, ${inputTokensProjection(table)}` : ""}
           FROM ${selectedTable}${updatedSince === undefined
             ? `${where} ORDER BY sequence DESC LIMIT ?`
             : ` WHERE sequence IN (SELECT sequence FROM ${table}${where} ORDER BY sequence DESC LIMIT ?) ORDER BY sequence DESC`}`,
       })
       const records = result.rows
-        .map(row => deserializeSummary(row.summary, row.sequence))
+        .map(row => {
+          const summary = deserializeSummary(row.summary, row.sequence)
+          if (summary && typeof row.input_tokens === "number") summary.inputTokens = row.input_tokens
+          return summary
+        })
         .filter((record): record is AgentInvocationSummary => Boolean(record))
       const page = records.slice(0, limit)
       return {
@@ -1139,18 +1190,30 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       return write(async () => {
         await initialize()
         return await retrySqliteBusy(async () => {
-          await prepareWrite()
           const terminalPlaceholders = terminalStatuses.map(() => "?").join(", ")
           const results = await batchWrite([
             { args: [id, ...terminalStatuses], sql: `DELETE FROM ${table} WHERE id = ? AND status IN (${terminalPlaceholders})` },
-            { args: [id, id], sql: `DELETE FROM ${table}_claims WHERE id = ? AND NOT EXISTS (SELECT 1 FROM ${table} WHERE id = ?)` },
             { args: [id], sql: `SELECT 1 FROM ${table} WHERE id = ? LIMIT 1` },
           ])
           if (results[0]!.rowsAffected > 0) {
             forgetActiveInvocationById(id)
             return "deleted"
           }
-          return results[2]!.rows.length ? "not-terminal" : "not-found"
+          return results[1]!.rows.length ? "not-terminal" : "not-found"
+        })
+      })
+    },
+    async deleteUser(userId) {
+      return write(async () => {
+        await initialize()
+        return await retrySqliteBusy(async () => {
+          const result = await executeWrite({
+            args: [userId],
+            sql: `DELETE FROM ${table} WHERE json_extract(summary, '$.authUserId') = ? RETURNING id`,
+          })
+          const ids = result.rows.flatMap(row => typeof row.id === "string" ? [row.id] : [])
+          ids.forEach(forgetActiveInvocationById)
+          return ids
         })
       })
     },
@@ -1167,11 +1230,12 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
                 args: selections.flatMap<number | string>(selection => selection.args),
                 sql: `${selections.map(selection => `SELECT id, sequence FROM ${table} WHERE ${selection.where}`).join(" UNION ")} ORDER BY sequence`,
               }], "write")
-            : await batchWrite([
-                ...selections.map(selection => ({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where} RETURNING id` })),
-                deleteOrphanClaims,
-              ])
+            : await batchWrite(selections.map(selection => ({ args: selection.args, sql: `DELETE FROM ${table} WHERE ${selection.where} RETURNING id` })))
           const ids = results.slice(0, selections.length).flatMap(result => result.rows.flatMap(row => typeof row.id === "string" ? [row.id] : []))
+          if (!dryRun) {
+            if (pruneOptions.updatedBefore === undefined && maxAgeMs !== false) ageRetention.checked(Date.now())
+            await vacuumFreePages()
+          }
           return { dryRun, ids }
         })
       })
@@ -1179,7 +1243,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     async release(id, claimId) {
       await write(async () => {
         await initialize()
-        await prepareWrite()
         await executeWrite({
           args: [id, claimId],
           sql: `DELETE FROM ${table}_claims WHERE id = ? AND claim_id = ?`,
@@ -1189,7 +1252,6 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     async putStep(id, claimId, step) {
       return write(async () => {
         await initialize()
-        await prepareWrite()
         const result = await executeWrite({
           args: [id, step.key, step.value, id, claimId, id],
           sql: `INSERT OR IGNORE INTO ${table}_steps (id, key, value)
@@ -1218,7 +1280,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             items.forEach((item, index) => {
               const result = results[index]
               if (result instanceof Error) item.reject(result)
-              else item.resolve(result)
+              else item.resolve(result && isolatedUpdateResult(result))
             })
           }
           catch (error) {

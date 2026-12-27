@@ -1,15 +1,15 @@
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, chmod, lstat, mkdir, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { invariant } from "@vite-hub/internal/invariant";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
-import { validateGitHubInstallInputs } from "./install-inputs.ts";
+import { type InstallLockfile, validateGitHubInstallInputs, validateWorkspaceInputs } from "./install-inputs.ts";
 import { createGitHubInstallSnapshot, publishGitHubInstallSnapshot } from "./install-snapshot.ts";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import * as v from "valibot";
-import { parse, parseAllDocuments } from "yaml";
+import { parse } from "yaml";
 import { isObject } from "@vite-hub/internal/object";
 
 const exec = promisify(execFile);
@@ -123,6 +123,21 @@ const defaultInstallSlots = createGitHubInstallSlots();
 export interface GitHubInstallOptions {
   /** Install capacity shared with other installs. Defaults to one install at a time, queued for two minutes. */
   slots?: GitHubInstallSlots;
+  /**
+   * A shared pnpm store outside the workspaces. Its corepack directory caches pinned pnpm versions.
+   * Installs copy files out of it and never link them, so a pass that edits `node_modules` cannot
+   * change what another pull request receives. Defaults to a store inside each workspace.
+   */
+  store?: string;
+}
+
+const storeActivity = new Map<string, { running: number; finished: number }>();
+
+/** How many installs use `store` right now, and how many have finished since this process started. */
+export function installStoreActivity(store: string): { running: number; finished: number } {
+  const key = resolve(store);
+  if (!storeActivity.has(key)) storeActivity.set(key, { running: 0, finished: 0 });
+  return storeActivity.get(key)!;
 }
 
 const pnpmProtectedFlags = ["--ignore-scripts", "--ignore-pnpmfile", "--config.manage-package-manager-versions=false"];
@@ -173,15 +188,18 @@ export async function installGitHubPullRequestWorkspace(target: string, signal?:
   if (!(await exists(join(target, "package.json"))) && !(await exists(join(target, "pnpm-workspace.yaml")))) return;
   signal?.throwIfAborted();
   const release = await (options.slots ?? defaultInstallSlots).acquire(signal);
+  const activity = options.store ? installStoreActivity(options.store) : undefined;
+  if (activity) activity.running++;
   try {
     signal?.throwIfAborted();
-    await installWorkspace(target, signal, run);
+    await installWorkspace(target, signal, run, options.store);
   } finally {
+    if (activity) { activity.running--; activity.finished++; }
     release();
   }
 }
 
-async function installWorkspace(target: string, signal?: AbortSignal, run?: GitHubInstallRunner): Promise<void> {
+async function installWorkspace(target: string, signal?: AbortSignal, run?: GitHubInstallRunner, store?: string): Promise<void> {
   if (!(await exists(join(target, "package.json"))) && !(await exists(join(target, "pnpm-workspace.yaml")))) return;
   signal?.throwIfAborted();
   const env = await packageManagerEnvironment(target);
@@ -206,14 +224,16 @@ async function installWorkspace(target: string, signal?: AbortSignal, run?: GitH
     snapshot = await createGitHubInstallSnapshot(target);
     const source = snapshot.directory;
     const inputs: Record<string, string> = {};
-    const fingerprint = await validateGitHubInstallInputs(source, undefined, inputs);
+    const pnpm: InstallLockfile = {};
+    const fingerprint = await validateWorkspaceInputs(source, undefined, inputs, pnpm);
     const version = await packageManagerVersion(source);
     if (await exists(join(source, "pnpm-lock.yaml"))) {
       const lockfile = join(source, "pnpm-lock.yaml");
-      const documents = parseAllDocuments(await readFile(lockfile, "utf8"));
-      if (documents.map(document => document.delete("pnpmfileChecksum")).some(Boolean)) await writeFile(lockfile, documents.map(String).join(""));
+      if (!pnpm.parsed || await readFile(lockfile, "utf8") !== pnpm.parsed.source) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_INPUTS_CHANGED();
+      if (pnpm.parsed.withoutHook !== undefined) await writeFile(lockfile, pnpm.parsed.withoutHook);
+      if (store) env.COREPACK_HOME = join(store, "corepack");
       command = "corepack";
-      args = [`pnpm@${version("pnpm", "10.34.6")}`, "install", "--frozen-lockfile", ...pnpmProtectedFlags];
+      args = [`pnpm@${version("pnpm", "10.34.6")}`, "install", "--frozen-lockfile", ...pnpmProtectedFlags, ...store ? [`--store-dir=${store}`, "--package-import-method=copy"] : []];
     }
     else if (await exists(join(source, "package-lock.json")) || await exists(join(source, "npm-shrinkwrap.json"))) {
       const npmVersion = version("npm", "11.6.3");
@@ -262,7 +282,7 @@ async function installWorkspace(target: string, signal?: AbortSignal, run?: GitH
       throw error;
     }
     retryable = false;
-    const current = await validateGitHubInstallInputs(target).catch(error => {
+    const current = await validateWorkspaceInputs(target, undefined, undefined, pnpm).catch(error => {
       if (isSystemError(error)) throw error;
       return undefined;
     });

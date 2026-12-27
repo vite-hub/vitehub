@@ -71,6 +71,10 @@ describe("security.headers", () => {
     expect(redirect.status).toBe(302)
     expect(redirect.headers.get("location")).toBe("https://app.test/next")
     expect(redirect.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin")
+    expect(redirect.headers.get("strict-transport-security")).toBe("max-age=31536000")
+    expect(redirect.headers.get("x-content-type-options")).toBe("nosniff")
+    const unchanged = addSecurityHeaders(new Response("ok", { headers: Object.fromEntries(defaults) }), defaults)
+    expect(unchanged.headers.get("x-content-type-options")).toBe("nosniff")
     const upgrade = { status: 101, headers: new Headers() } as Response
     expect(addSecurityHeaders(upgrade, defaults)).toBe(upgrade)
   })

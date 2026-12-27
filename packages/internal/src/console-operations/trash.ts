@@ -32,7 +32,7 @@ const trashId = v.pipe(v.string(), v.minLength(1), v.description("The id of the 
 export const trashList = defineConsoleOperation<{ items: ConsoleTrashItem[] }>()({
   name: "trash.list",
   kind: "read",
-  description: "List what is in Trash: the apps of your team that an owner or admin moved there, and the teams in Trash that you are an owner or admin of. Only owners and admins of the team see its apps in Trash. Each item has its kind and the id that restore_from_trash takes, who moved it to Trash, and when. Nothing leaves Trash on its own.",
+  description: "List what is in Trash: the apps of your team that an owner or admin moved there, and the teams in Trash that you are an owner or admin of. Only owners and admins of the team see its apps in Trash. A person who has no team gets only the teams. Each item has its kind and the id that restore_from_trash takes, who moved it to Trash, and when. Nothing leaves Trash on its own.",
   input: v.object({ team: teamInput }),
   mcp: { tool: "list_trash", title: "List Trash" },
   idempotent: true,

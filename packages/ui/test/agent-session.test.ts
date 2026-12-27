@@ -90,6 +90,50 @@ it("moves between surface tabs with the keyboard and labels the active panel", a
   }
 });
 
+it("restores a saved panel without filling in missing fields", async () => {
+  const partial = JSON.stringify({ panelOpen: true });
+  localStorage.setItem("partial", partial);
+  const wrapper = session({ storageKey: "partial" });
+  await flushPromises();
+  expect(localStorage.getItem("partial")).toBe(partial);
+  wrapper.unmount();
+});
+
+it("leaves empty and partial layouts untouched until the session changes", async () => {
+  const wrapper = session({ storageKey: "empty" });
+  await wrapper.setProps({ surfaces: [...surfaces] });
+  await flushPromises();
+  expect(localStorage.getItem("empty")).toBeNull();
+  const partial = JSON.stringify({ detailsOpen: false, width: 450 });
+  localStorage.setItem("partial", partial);
+  await wrapper.setProps({ storageKey: "partial" });
+  await flushPromises();
+  expect(localStorage.getItem("partial")).toBe(partial);
+  wrapper.unmount();
+});
+
+it("restores the destination panel, tabs and width when switching storage keys", async () => {
+  const first = { panelOpen: false, tabs: ["workspace"], active: "workspace", width: 410 };
+  const second = { panelOpen: true, tabs: ["trace"], active: "trace", width: 520 };
+  localStorage.setItem("first", JSON.stringify(first));
+  localStorage.setItem("second", JSON.stringify(second));
+  const wrapper = session({ storageKey: "first" });
+  await flushPromises();
+  expect(wrapper.find("[data-slot='workbench-panel']").exists()).toBe(false);
+  await wrapper.setProps({ storageKey: "second" });
+  await flushPromises();
+  expect(wrapper.get("[role='tab'][aria-selected='true']").text()).toBe("Trace");
+  expect(wrapper.get("[data-slot='workbench-resizer']").attributes("aria-valuenow")).toBe("520");
+  expect(JSON.parse(localStorage.getItem("second") ?? "{}")).toMatchObject(second);
+  const launcher = JSON.stringify({ panelOpen: true, tabs: ["workspace"], active: null });
+  localStorage.setItem("launcher", launcher);
+  await wrapper.setProps({ storageKey: "launcher" });
+  await flushPromises();
+  expect(wrapper.find("[data-slot='agent-session-launcher']").exists()).toBe(true);
+  expect(localStorage.getItem("launcher")).toBe(launcher);
+  wrapper.unmount();
+});
+
 it("keeps uncontrolled user changes in stored layout", async () => {
   let wrapper = session({ storageKey: "session-layout", defaultSurface: "workspace" });
   await wrapper.get("[data-slot='agent-session-panel-toggle']").trigger("click");

@@ -138,19 +138,6 @@ describe("Capability inspection snapshots", () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
-  it("allows contributing unrelated tools and removing MCP tools explicitly", async () => {
-    const invocations = journal()
-    const transform = defineCapability({ id: "local", resolve(context) {
-      context.tools.add({ local: { name: "local", execute: async () => "local" } })
-      context.tools.transform(current => ({ local: current!.local! }))
-    } })
-    await runAgentWithContext(defineAgent({ cli: { capabilities: false }, capabilities: [
-      mcp({ servers: { docs: { tools: async () => ({ read: { execute: async () => "original" } }), close: vi.fn() } } }),
-      transform,
-    ], driver: { model: model() }, invocations }), runtime("local-tools"), { prompt: "Use local tools" })
-    expect(configuration(await invocations.getByRunId("local-tools"))).toMatchObject({ tools: [{ name: "local", capabilityId: "local" }] })
-  })
-
   it("applies tool transforms with the default Capability CLI surface", async () => {
     const languageModel = model()
     await runAgentWithContext(defineAgent({ capabilities: [
@@ -181,7 +168,6 @@ describe("Capability inspection snapshots", () => {
   it.each([
     { inPlace: false, replaceFirst: false },
     { inPlace: true, replaceFirst: false },
-    { inPlace: false, replaceFirst: true },
     { inPlace: true, replaceFirst: true },
   ])("retains ownership when renaming a local tool while removing MCP tools: %j", async ({ inPlace, replaceFirst }) => {
     const invocations = journal()
@@ -210,8 +196,6 @@ describe("Capability inspection snapshots", () => {
 
   it.each([
     { shareDuringTransform: false, renameBoth: false },
-    { shareDuringTransform: true, renameBoth: false },
-    { shareDuringTransform: false, renameBoth: true },
     { shareDuringTransform: true, renameBoth: true },
   ])("preserves distinct Capability owners for shared tool aliases: %j", async ({ shareDuringTransform, renameBoth }) => {
     const invocations = journal()

@@ -14,8 +14,17 @@
       "@vite-hub/ui/comments": [
         "../ui/src/comments.ts"
       ],
+      "@vite-hub/ui/comments/core": [
+        "../ui/src/comments-core.ts"
+      ],
       "@vite-hub/ui/headless": [
         "../ui/src/headless.ts"
+      ],
+      "@vite-hub/ui/markdown": [
+        "../ui/src/markdown.ts"
+      ],
+      "@vite-hub/ui/message-parts": [
+        "../ui/src/message-parts.ts"
       ],
       "@vite-hub/ui/motion": [
         "../ui/src/motion.ts"
@@ -38,6 +47,7 @@
   "include": [
     "src/**/*.ts",
     "src/**/*.d.ts",
+    "../ui/src/katex.d.ts",
     "../ui/src/standalone/virtual.d.ts",
     "../ui/src/vue-shim.d.ts",
     "src/overlay/css.d.ts",

@@ -1,15 +1,16 @@
 import childProcess from "node:child_process"
+import { existsSync } from "node:fs"
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { homedir, hostname } from "node:os"
 import { dirname, join } from "node:path"
 import { parseArgs } from "node:util"
 
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
 import { consoleTeamHeader } from "@vite-hub/internal/operations"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { interactiveTerminal } from "../interactive.ts"
 import { setupExitCodes, writeSetupError, writeSetupJson } from "./envelope.ts"
-import { readSetupProject } from "./project.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 
@@ -80,7 +81,7 @@ export function consoleOrigin(value: string): string {
   catch {
     throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] --console must be a URL, such as ${defaultConsoleUrl}. Got ${JSON.stringify(value)}.` })
   }
-  const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]"
+  const local = isLoopbackHostname(url.hostname)
   if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
     throw cliErrorDiagnostics.CLI_R0003({ message: `[vitehub] --console must be an https:// URL. Plain http:// is only for a Console on localhost. Got ${url.origin}.` })
   }
@@ -89,7 +90,31 @@ export function consoleOrigin(value: string): string {
 
 type ConsoleContext = Pick<ViteHubCliContext, "cwd" | "env">
 
+const consoleConfigExtensions = ["ts", "mts", "js", "mjs", "cts", "cjs"]
+const consoleConfigPrefixes = ["nuxt.config", "vite.config", "vitehub.config"]
+
+async function mayConfigureConsole(cwd: string): Promise<boolean> {
+  const files: string[] = []
+  for (const prefix of consoleConfigPrefixes) {
+    for (const extension of consoleConfigExtensions) {
+      const file = join(cwd, `${prefix}.${extension}`)
+      if (existsSync(file)) {
+        files.push(file)
+        break
+      }
+    }
+  }
+  if (!files.length) return false
+  for (const file of files) {
+    const source = await readFile(file, "utf8").catch(() => "")
+    if (/\b(?:console|root|rootDir)\b/u.test(source)) return true
+  }
+  return false
+}
+
 async function appConsole(context: ConsoleContext): Promise<string | undefined> {
+  if (!await mayConfigureConsole(context.cwd)) return undefined
+  const { readSetupProject } = await import("./project.ts")
   const project = await readSetupProject(context.cwd, context.env).catch(() => undefined)
   return project?.config?.ok ? project.config.site.consoleUrl : undefined
 }
@@ -230,7 +255,8 @@ async function deviceLogin(origin: string, context: ViteHubCliContext, prompt: V
 const loginUsage = "vitehub login [--console <url>] [--no-open] [--json]"
 
 export const loginCommand: ViteHubCliCommand = {
-  description: `Sign in to a ViteHub Console with the device flow, and save an API key for this machine. The default Console is ${defaultConsoleUrl}; --console, ${consoleUrlVariable}, or console.url in the app config names another.`,
+  description: `Sign in to a ViteHub Console and save an API key for this machine. It uses the device flow. The default Console is ${defaultConsoleUrl}; --console, ${consoleUrlVariable}, or console.url in the app config names another.`,
+  group: "console",
   name: "login",
   usage: loginUsage,
   run: async (args, context) => {
@@ -264,7 +290,8 @@ export const loginCommand: ViteHubCliCommand = {
 const logoutUsage = "vitehub logout [--console <url>] [--json]"
 
 export const logoutCommand: ViteHubCliCommand = {
-  description: "Revoke the API key of `vitehub login` on the Console and remove it from this machine.",
+  description: "Revoke the API key of `vitehub login` and remove it from this machine. The Console stops accepting the key.",
+  group: "console",
   name: "logout",
   usage: logoutUsage,
   run: async (args, context) => {

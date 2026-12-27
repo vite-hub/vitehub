@@ -1,5 +1,5 @@
 import { createWriteStream, existsSync } from "node:fs"
-import { link, mkdir, mkdtemp, open, rm } from "node:fs/promises"
+import { link, mkdir, mkdtemp, open, readdir, readFile, rm } from "node:fs/promises"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -117,7 +117,7 @@ export async function exportDatabase(database: ResolvedDrizzleDatabaseConfig, op
         await writeSqliteDump(createD1Query({ proxy: { token: target.token, url: target.url } }, fail, options.fetch), partial, fail)
         break
       case "d1":
-        await exportD1(target, partial, options, fail)
+        await exportD1(target, partial, options, fail, await createsVirtualTables(database.migrationsDir))
         break
       case "postgres":
         await exportPostgres(target, partial, options, fail)
@@ -174,7 +174,7 @@ async function writeSqliteDump(query: D1Query, file: string, fail: ExportFailure
         throw fail(`Cannot export contentless FTS5 table ${quoteIdentifier(object.name)} without losing its search index. Use a SQLite backup that preserves FTS shadow tables.`)
       }
       await write(`${object.sql};\n`)
-      await writeRows(query, object.name, kinds.get(object.name), write, inTransaction)
+      await writeRows(query, object.name, kinds.get(object.name), isFts5(object.sql), write, inTransaction)
     }
     if (objects.some(object => object.type === "table" && object.name === "sqlite_sequence")) {
       await write("DELETE FROM sqlite_sequence;\n")
@@ -192,15 +192,23 @@ async function writeSqliteDump(query: D1Query, file: string, fail: ExportFailure
   }
 }
 
-function isContentlessFts5(sql: string): boolean {
-  const tokens = (sql.match(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/|\w+|[^\s]/g) ?? [])
+function sqlTokens(sql: string): string[] {
+  return (sql.match(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\r\n]*|\/\*[\s\S]*?\*\/|\w+|[^\s]/g) ?? [])
     .filter(token => !token.startsWith("--") && !token.startsWith("/*"))
     .map(token => (/^['"`[]/.test(token) ? token.slice(1, -1) : token).toLowerCase())
-  return tokens.some((token, index) => token === "using" && tokens[index + 1] === "fts5")
-    && tokens.some((token, index) => token === "content" && tokens[index + 1] === "=" && tokens[index + 2] === "")
 }
 
-async function writeRows(query: D1Query, table: string, kind: { type: string, withoutRowid: boolean } | undefined, write: (text: string) => Promise<void>, inTransaction: boolean) {
+function isFts5(sql: string): boolean {
+  const tokens = sqlTokens(sql)
+  return tokens.some((token, index) => token === "using" && tokens[index + 1] === "fts5")
+}
+
+function isContentlessFts5(sql: string): boolean {
+  const tokens = sqlTokens(sql)
+  return isFts5(sql) && tokens.some((token, index) => token === "content" && tokens[index + 1] === "=" && tokens[index + 2] === "")
+}
+
+async function writeRows(query: D1Query, table: string, kind: { type: string, withoutRowid: boolean } | undefined, fts5: boolean, write: (text: string) => Promise<void>, inTransaction: boolean) {
   const info = await query(`PRAGMA table_xinfo(${quoteIdentifier(table)})`)
   const columns = info.filter(row => Number(field(row, "hidden", 6)) === 0).map(row => String(field(row, "name", 1)))
   if (!columns.length) return
@@ -219,7 +227,7 @@ async function writeRows(query: D1Query, table: string, kind: { type: string, wi
   const writePage = async (rows: unknown[], offset: number) => {
     for (const row of rows) await write(`${insert}${columns.map((_, index) => field(row, `c${index}`, index + offset)).join(",")});\n`)
   }
-  const pageRowid = kind?.type === "table" ? rowid : undefined
+  const pageRowid = kind?.type === "table" || fts5 ? rowid : undefined
   if (!pageRowid && !inTransaction) {
     await writePage(await query(`SELECT ${values} FROM ${quoteIdentifier(table)}`), 0)
     return
@@ -325,7 +333,15 @@ export function missingD1Credentials(target: Extract<ExportTarget, { kind: "d1" 
   ].filter(value => typeof value === "string")
 }
 
-async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: string, options: ExportOptions, fail: ExportFailure) {
+async function createsVirtualTables(migrationsDir: string): Promise<boolean> {
+  if (!existsSync(migrationsDir)) return false
+  for (const file of await readdir(migrationsDir, { recursive: true })) {
+    if (file.endsWith(".sql") && /\bCREATE\s+VIRTUAL\s+TABLE\b/i.test(await readFile(join(migrationsDir, file), "utf8"))) return true
+  }
+  return false
+}
+
+async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: string, options: ExportOptions, fail: ExportFailure, virtualTables: boolean) {
   const missing = missingD1Credentials(target)
   if (missing.length) throw fail(`ViteHub exports D1 with the Cloudflare API, which needs ${missing.join(" and ")}.`)
   const timeoutMs = options.timeoutMs ?? defaultD1ExportTimeoutMs
@@ -344,11 +360,16 @@ async function exportD1(target: Extract<ExportTarget, { kind: "d1" }>, file: str
   else options.signal?.addEventListener("abort", onCallerAbort, { once: true })
 
   const signal = controller.signal
-  let phase: "database lookup" | "status polling" | "export download" = "database lookup"
+  let phase: "database lookup" | "status polling" | "export download" | "table dump" = "database lookup"
   try {
     const request = options.fetch ?? fetch
     const api = cloudflareApi(target, request, fail, signal)
     const databaseId = await resolveD1DatabaseId(target, api, fail)
+    if (virtualTables) {
+      phase = "table dump"
+      await writeSqliteDump(createD1Query({ accountId: target.accountId, databaseId, token: target.token }, fail, (input, init) => request(input, { ...init, signal })), file, fail)
+      return
+    }
     phase = "status polling"
     let bookmark: string | undefined
     let signedUrl: string | undefined

@@ -18,6 +18,8 @@ export interface WebhookStateAdapter {
   getList: (key: string) => Promise<unknown[]>
   /** Reads a list in pages. States without it return the whole list from `getList()`. */
   getListPage?: (key: string, after: number, limit: number) => Promise<Array<{ cursor: number, value: unknown }>>
+  /** Reads `keys` in one request. Missing keys read as `null`. */
+  getMany?: (keys: readonly string[]) => Promise<unknown[]>
   releaseLock: (lock: WebhookStateLock) => Promise<void>
   set: (key: string, value: unknown, ttlMs?: number) => Promise<void>
 }

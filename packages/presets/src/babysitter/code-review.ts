@@ -2,8 +2,8 @@
  * In-pass code review for the Babysitter. Owns the reviewer instructions, the `codeReview` option
  * check, the worker prompt block that asks a pass to review the commit it leaves with a read-only
  * reviewer subagent, and the `codeReview` field a pass reports. It records the last reviewed head per
- * PR in inbox meta so a later pass on that head skips the review. The worker runs the reviewer; the
- * host neither starts it nor enforces the round cap, and nothing here posts to GitHub.
+ * PR in inbox meta so a later pass on that head skips the review. A host reviewer receives only the
+ * checkout and range the pass owns. Nothing here posts to GitHub.
  */
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 
@@ -11,6 +11,10 @@ import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 export interface BabysitterCodeReview {
   /** Reviewer rounds one pass may start. Defaults to 3. */
   maxRounds?: number;
+  /** Limit review to these owner/repo names. An empty list turns review off. */
+  repositories?: readonly string[];
+  /** Run the reviewer on the host with its own permissions. The worker calls reviewCommit with no arguments. */
+  review?: (request: { cwd: string; base: string; head: string; instructions: string; signal: AbortSignal }) => Promise<string>;
   /** Replaces the built-in reviewer instructions. */
   instructions?: string;
 }
@@ -62,9 +66,35 @@ The verdict is "blocking" with any P0 or P1, "minor" with only P2 findings, and 
 export function validCodeReview(value: unknown): value is false | BabysitterCodeReview {
   if (value === false) return true;
   if (!isRuntimeRecord(value)) return false;
-  return Object.keys(value).every(key => key === "maxRounds" || key === "instructions")
+  return Object.keys(value).every(key => key === "maxRounds" || key === "instructions" || key === "repositories" || key === "review")
+    && (value.repositories === undefined || (Array.isArray(value.repositories) && value.repositories.every(name => typeof name === "string" && /^[\w.-]+\/[\w.-]+$/.test(name))))
+    && (value.review === undefined || typeof value.review === "function")
     && (value.maxRounds === undefined || (Number.isSafeInteger(value.maxRounds) && Number(value.maxRounds) >= 1))
     && (value.instructions === undefined || (hasRuntimeType(value.instructions, "string") && value.instructions.trim() !== ""));
+}
+
+export function repositoryReview(options: false | BabysitterCodeReview, repository: string): BabysitterCodeReview | undefined {
+  return options && (!options.repositories || options.repositories.some(name => name.toLowerCase() === repository.toLowerCase())) ? options : undefined;
+}
+
+export function hostReview(options: BabysitterCodeReview | undefined, base: string, signal: AbortSignal, checkout: () => Promise<{ cwd: string; head: string }>): (() => Promise<unknown>) | undefined {
+  const review = options?.review;
+  if (!review) return;
+  let rounds = 0;
+  let running = false;
+  return async () => {
+    if (running) return { skipped: "review in progress" };
+    if (rounds >= (options.maxRounds ?? defaultCodeReviewRounds)) return { skipped: "round limit" };
+    running = true;
+    try {
+      const { cwd, head } = await checkout();
+      rounds++;
+      const result = await review({ cwd, base, head, instructions: options.instructions ?? codeReviewInstructions, signal });
+      return { head, rounds, result };
+    } finally {
+      running = false;
+    }
+  };
 }
 
 type CodeReviewStore = { meta(key: string): Promise<unknown>; setMeta(key: string, value: unknown): Promise<void> };
@@ -83,14 +113,17 @@ export async function codeReviewContext(options: BabysitterCodeReview, store: Co
   const done = isRuntimeRecord(previous) && previous.head === pr.head && verdictOf(previous.verdict)
     ? `\nHEAD ${pr.head} already had its code review in an earlier pass, with verdict ${String(previous.verdict)}. Start a reviewer only for commits this pass adds.`
     : "";
+  const reviewer = options.review
+    ? "Call reviewCommit without arguments. Only the host runs the reviewer. Never spawn a subagent or substitute a different reviewer. If the tool fails or skips review, do not claim a verdict."
+    : `To review, start a reviewer subagent (spawn_agent in Codex, the Task tool in Claude Code) and give it only the reviewer instructions below and the range: base ${pr.base} and the commit to review. Do not summarize your changes or pick files for it. Wait for its JSON, then close the reviewer.`;
   return `\n\n<code-review>
-No review bot reviews this PR: you run its code review. Review the commit you leave: before pushRepair, review the commit you are about to push; in a pass that does not push, review HEAD ${pr.head}. To review, start a reviewer subagent (spawn_agent in Codex, the Task tool in Claude Code) and give it only the reviewer instructions below and the range: base ${pr.base} and the commit to review. Do not summarize your changes or pick files for it. Wait for its JSON, then close the reviewer.${done}
-Verify each finding before you act on it. Fix valid P0 and P1 findings in this pass, and a P2 only when the fix is small and inside this PR's scope. After you fix a P0, or a P1 whose fix changes behavior beyond a few lines, start another reviewer for the incremental range: pass since (the commit the last round reviewed) and the last round's findings. Do not start another round when only P2 findings remain or the fix was mechanical. Start at most ${rounds} reviewer rounds in this pass.
+Review the commit you leave before pushRepair. In a pass that does not push, review HEAD ${pr.head}. ${reviewer}${done}
+Verify each finding before you act on it. Fix valid P0 and P1 findings in this pass, and a P2 only when the fix is small and inside this PR's scope. After you fix a P0, or a P1 whose fix changes behavior beyond a few lines, ${options.review ? "call reviewCommit again after commitRepair." : "start another reviewer for the incremental range: pass since (the commit the last round reviewed) and the last round's findings."} Do not start another round when only P2 findings remain or the fix was mechanical. Start at most ${rounds} reviewer rounds in this pass.
 Do not post the review or its findings on GitHub. Report it in the JSON result as codeReview: {"head": "<commit the last round reviewed>", "rounds": <rounds started>, "verdict": "<last round's verdict>", "findings": {"P0": <open>, "P1": <open>, "P2": <open>}}, counting the findings still open after your fixes. Omit codeReview when no reviewer ran.
-</code-review>
+</code-review>${options.review ? "" : `
 <reviewer-instructions>
 ${options.instructions ?? codeReviewInstructions}
-</reviewer-instructions>`;
+</reviewer-instructions>`}`;
 }
 
 const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;

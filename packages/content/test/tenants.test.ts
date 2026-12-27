@@ -61,16 +61,16 @@ describe("tenants", { timeout: 30_000 }, () => {
     expect((await a.get("hello"))?.data.title).toBe("In a")
     expect((await b.get("hello", { ref: "draft" }))?.data.title).toBe("In b")
     expect(await b.get("hello")).toBeNull()
-    expect(await content.collection("posts").get("hello")).toBeNull()
+    expect(await content.base.collection("posts").get("hello")).toBeNull()
     expect(await content.base.collection("posts").get("hello", { ref: "draft" })).toBeNull()
 
     expect((await a.list()).items.map(item => item.id)).toEqual(["hello"])
     expect((await b.list()).items).toEqual([])
-    expect((await content.collection("posts").list()).items).toEqual([])
+    expect((await content.base.collection("posts").list()).items).toEqual([])
 
     expect(await a.status("hello")).toMatchObject({ state: "published" })
     expect(await b.status("hello")).toMatchObject({ state: "draft" })
-    expect(await content.collection("posts").status("hello")).toBeNull()
+    expect(await content.base.collection("posts").status("hello")).toBeNull()
     expect(content.tenant("a").tenant).toBe("a")
     expect(content.base.tenant).toBeNull()
   })
@@ -81,14 +81,14 @@ describe("tenants", { timeout: 30_000 }, () => {
     await content.base.publish()
     await content.tenant("b").collection("posts").save("hello", { data: { title: "In b" } })
     await content.tenant("b").publish()
-    const before = { base: await content.head("published"), b: await content.tenant("b").head("published") }
+    const before = { base: await content.base.head("published"), b: await content.tenant("b").head("published") }
 
     await content.tenant("a").collection("posts").save("hello", { data: { title: "In a" } })
     const published = await content.tenant("a").publish()
 
     expect(published.revision?.id).toBe(await content.tenant("a").head("published"))
     expect({ base: await content.base.head("published"), b: await content.tenant("b").head("published") }).toEqual(before)
-    expect((await content.collection("posts").get("hello"))?.data.title).toBe("Base")
+    expect((await content.base.collection("posts").get("hello"))?.data.title).toBe("Base")
   })
 
   it("keeps the trash of each tenant apart", async () => {
@@ -100,7 +100,7 @@ describe("tenants", { timeout: 30_000 }, () => {
 
     expect(await content.tenant("a").trash()).toMatchObject([{ collection: "posts", id: "hello" }])
     expect(await content.tenant("b").trash()).toEqual([])
-    expect(await content.trash()).toEqual([])
+    expect(await content.base.trash()).toEqual([])
     await a.restore("hello")
     expect((await a.get("hello", { ref: "draft" }))?.data.title).toBe("In a")
   })
@@ -109,7 +109,7 @@ describe("tenants", { timeout: 30_000 }, () => {
     const { content, database, workspace } = await setup()
     expect((await content.tenant("a").sessions.acquire("posts", "hello", { session: "tab-ana-0001", user: ana })).editing).toBe(true)
     expect((await content.tenant("b").sessions.acquire("posts", "hello", { session: "tab-ben-0001", user: ben })).editing).toBe(true)
-    expect((await content.sessions.acquire("posts", "hello", { session: "tab-ben-0002", user: ben })).editing).toBe(true)
+    expect((await content.base.sessions.acquire("posts", "hello", { session: "tab-ben-0002", user: ben })).editing).toBe(true)
     await content.tenant("b").collection("posts").save("hello", { data: { title: "In b" } }, { session: "tab-ben-0001" })
     await expect(rejection(content.tenant("a").collection("posts").save("hello", { data: { title: "Taken" } }, { session: "tab-ben-0001" })))
       .resolves.toMatchObject({ code: "CONTENT_LEASE_HELD" })
@@ -143,7 +143,7 @@ describe("tenants", { timeout: 30_000 }, () => {
 
     expect(await content.tenant("a").can({ user: ana, action: "write", collection: "posts", id: "hello" })).toBe(true)
     expect(authorize).toHaveBeenLastCalledWith({ user: ana, action: "write", collection: "posts", id: "hello", tenant: "a" })
-    await content.can({ user: ana, action: "publish", collection: "posts" })
+    await content.base.can({ user: ana, action: "publish", collection: "posts" })
     expect(authorize).toHaveBeenLastCalledWith({ user: ana, action: "publish", collection: "posts", tenant: null })
     await content.base.can({ action: "read" })
     expect(authorize).toHaveBeenLastCalledWith({ user: null, action: "read", tenant: null })

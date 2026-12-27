@@ -4,13 +4,13 @@ import { fileURLToPath } from "node:url"
 
 import {
   createDirectoryDefinitionSource,
-  createSuffixDefinitionSource,
   discoverDefinitions,
   mergeDefinitions,
   normalizePathDefinitionName,
   normalizeSuffixDefinitionName,
   resolveDefinitionScanRoots,
 } from "@vite-hub/internal/definition-catalog"
+import { createModuleSuffixDefinitionSource } from "@vite-hub/internal/build/suffix-definitions"
 import { findCalls, findDefaultExportCall, findProperty, objectProperties, scanModuleText, staticString } from "@vite-hub/internal/build/scan-module"
 import { readSourceText } from "@vite-hub/internal/source-files"
 
@@ -184,7 +184,7 @@ function discoverAllScheduleDefinitions(options: DiscoverScheduleDefinitionsOpti
   return mergeContributedScheduleDefinitions(mergeDefinitions(
     "schedule",
     discoverDefinitions("schedule", [
-      createSuffixDefinitionSource("vite-suffix", roots, scheduleSuffixPattern, normalizeSuffixScheduleName, {
+      createModuleSuffixDefinitionSource("vite-suffix", roots, scheduleSuffixPattern, normalizeSuffixScheduleName, {
         createDefinition: createDiscoveredScheduleDefinition("vite-suffix"),
       }),
     ]).filter(definition => !serverScanDirs.some((directory) => {

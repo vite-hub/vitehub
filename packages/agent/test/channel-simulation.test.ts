@@ -1,6 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { Script } from "node:vm"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -17,7 +14,7 @@ import { channelSimulationEnv, createSimulatedChatAdapter, isChannelSimulated } 
 import { inspectMessageChannelInstructions } from "../src/internal/channels.ts"
 import { agentChannelOperations } from "../src/operations.ts"
 import { createChannelWebhookRouteHandler, createDiscordGatewayHandler, createDiscordGatewayRouteHandler, hasDiscordGatewayChannel, runDiscordGatewayListeners } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempState } from "./support/temp-state.ts"
 
 import type { AgentRunContext } from "../src/index.ts"
 import type { ChatInstance } from "chat"
@@ -84,30 +81,22 @@ describe("simulated chat Channels", () => {
   })
 
   it("streams the reply of each Channel as an AI SDK chat, without credentials", { timeout: 20_000 }, async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-simulation-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await tempState("vitehub-channel-simulation-")
     const agent = defineAgent({
       channels: { discord: discord(), slack: slack(), teams: teams(), telegram: telegram() },
       driver: { run: context => `echo: ${lastUserText(context)}` },
     })
     const handler = createChannelWebhookRouteHandler(agent)
-    try {
-      for (const channel of ["discord", "slack", "teams", "telegram"]) {
-        const response = await handler(chatRequest(channel, `hi ${channel}`), channel, { agentName: "support", state })
-        expect(response.status, channel).toBe(200)
-        expect(response.headers.get("content-type"), channel).toContain("text/event-stream")
-        expect(streamedText(await response.text()), channel).toBe(`echo: hi ${channel}`)
-      }
-    }
-    finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
+    for (const channel of ["discord", "slack", "teams", "telegram"]) {
+      const response = await handler(chatRequest(channel, `hi ${channel}`), channel, { agentName: "support", state })
+      expect(response.status, channel).toBe(200)
+      expect(response.headers.get("content-type"), channel).toContain("text/event-stream")
+      expect(streamedText(await response.text()), channel).toBe(`echo: hi ${channel}`)
     }
   })
 
   it("tells access({ chat }) that a message comes from the simulator, and never a real adapter or a production build", { timeout: 20_000 }, async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-simulation-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await tempState("vitehub-channel-simulation-")
     const seen: Array<{ invoker?: string, simulated: boolean }> = []
     const ownerOnly = access({
       chat: {
@@ -124,43 +113,37 @@ describe("simulated chat Channels", () => {
       channels: { slack: slack() },
       driver: { run: context => `echo: ${lastUserText(context)}` },
     })
-    try {
-      delete process.env[channelSimulationEnv]
-      const realAgent = defineAgent({
-        capabilities: [access({
-          chat: {
-            resolve: ({ invoker, simulated }) => {
-              seen.push({ invoker: invoker?.id, simulated })
-              return false
-            },
+    delete process.env[channelSimulationEnv]
+    const realAgent = defineAgent({
+      capabilities: [access({
+        chat: {
+          resolve: ({ invoker, simulated }) => {
+            seen.push({ invoker: invoker?.id, simulated })
+            return false
           },
-        })],
-        channels: { real: channelAdapter("slack", { adapter: lookalike, webhooks: { secret: false } }) },
-        driver: { run: () => "unexpected reply" },
-      })
-      process.env[channelSimulationEnv] = "simulate"
-      const dev = createChannelWebhookRouteHandler(define())
-      const simulated = await dev(chatRequest("slack", "hi"), "slack", { agentName: "support", state })
-      expect(simulated.status).toBe(200)
-      expect(streamedText(await simulated.text())).toBe("echo: hi")
-      expect(seen).toEqual([{ invoker: "slack:learner", simulated: true }])
+        },
+      })],
+      channels: { real: channelAdapter("slack", { adapter: lookalike, webhooks: { secret: false } }) },
+      driver: { run: () => "unexpected reply" },
+    })
+    process.env[channelSimulationEnv] = "simulate"
+    const dev = createChannelWebhookRouteHandler(define())
+    const simulated = await dev(chatRequest("slack", "hi"), "slack", { agentName: "support", state })
+    expect(simulated.status).toBe(200)
+    expect(streamedText(await simulated.text())).toBe("echo: hi")
+    expect(seen).toEqual([{ invoker: "slack:learner", simulated: true }])
 
-      seen.length = 0
-      const real = await createChannelWebhookRouteHandler(realAgent)(chatRequest("real", "hi"), "real", { agentName: "support", state })
-      expect(streamedText(await real.text())).toBe("")
-      expect(seen).toEqual([{ invoker: "real:learner", simulated: false }])
+    seen.length = 0
+    const real = await createChannelWebhookRouteHandler(realAgent)(chatRequest("real", "hi"), "real", { agentName: "support", state })
+    expect(streamedText(await real.text())).toBe("")
+    expect(seen).toEqual([{ invoker: "real:learner", simulated: false }])
 
-      seen.length = 0
-      process.env.NODE_ENV = "production"
-      const production = createChannelWebhookRouteHandler(define())
-      const refused = await production(chatRequest("slack", "hi"), "slack", { agentName: "support", state })
-      expect(refused.ok).toBe(false)
-      expect(seen.filter(entry => entry.simulated)).toEqual([])
-    }
-    finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    seen.length = 0
+    process.env.NODE_ENV = "production"
+    const production = createChannelWebhookRouteHandler(define())
+    const refused = await production(chatRequest("slack", "hi"), "slack", { agentName: "support", state })
+    expect(refused.ok).toBe(false)
+    expect(seen.filter(entry => entry.simulated)).toEqual([])
   })
 
   it("opens a chat page in the look of the platform on a browser GET of the webhook route", async () => {
@@ -271,24 +254,18 @@ describe("simulated chat Channels", () => {
     { webhooks: [{}, {}], selectors: ["slack-1", "slack-2"] },
     { webhooks: { id: "primary", provider: "custom" }, selectors: ["primary"] },
   ])("lists the deliveries of every webhook registration of a Channel ($selectors)", { timeout: 20_000 }, async ({ webhooks, selectors }) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-deliveries-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await tempState("vitehub-channel-deliveries-")
     const agent = defineAgent({ channels: { slack: slack({ messages: { state }, webhooks }) }, driver: { run: context => `echo: ${lastUserText(context)}` } })
     const handler = createChannelWebhookRouteHandler(agent)
     const options = { agentIdentity: { name: "support" }, agentName: "support", state }
-    try {
-      for (const selector of selectors) {
-        const reply = await handler(new Request(`https://example.com/api/_vitehub/agents/support/webhooks/${selector}`, chatRequest("slack", `hi ${selector}`)), undefined, options)
-        await reply.text()
-      }
-      installChannelsConsoleHost({ agents: { support: agent }, handlers: { support: handler }, options: () => options })
-      const { deliveries } = await channelsDeliveries!.run({ agent: "support", channel: "slack" }, consoleContext)
-      expect(deliveries).toHaveLength(selectors.length)
-      expect(deliveries.every(delivery => delivery.status === "completed" && delivery.invocationId)).toBe(true)
-    } finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
+    for (const selector of selectors) {
+      const reply = await handler(new Request(`https://example.com/api/_vitehub/agents/support/webhooks/${selector}`, chatRequest("slack", `hi ${selector}`)), undefined, options)
+      await reply.text()
     }
+    installChannelsConsoleHost({ agents: { support: agent }, handlers: { support: handler }, options: () => options })
+    const { deliveries } = await channelsDeliveries!.run({ agent: "support", channel: "slack" }, consoleContext)
+    expect(deliveries).toHaveLength(selectors.length)
+    expect(deliveries.every(delivery => delivery.status === "completed" && delivery.invocationId)).toBe(true)
   })
 
   it("reads the threads and conversations of a simulated Channel without the provider window warning", async () => {
@@ -315,8 +292,7 @@ describe("simulated chat Channels", () => {
   })
 
   it("opens canonical, declared, and alias routes for the same Channel and posts to the opened alias", { timeout: 20_000 }, async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-simulation-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await tempState("vitehub-channel-simulation-")
     const agent = defineAgent({
       channels: {
         support: discord({ webhooks: { path: "/hooks/support", aliases: ["/legacy/slack/"] } }),
@@ -325,32 +301,26 @@ describe("simulated chat Channels", () => {
       driver: { run: context => `echo: ${lastUserText(context)}` },
     })
     const handler = createChannelWebhookRouteHandler(agent)
-    try {
-      for (const [route, webhook] of [
-        ["/_vitehub/agents/support/webhooks/support", "support"],
-        ["/_vitehub/agents/support/webhooks/support", undefined],
-        ["/hooks/support", ""],
-        ["/legacy/slack/", ""],
-        ["/legacy/slack/", undefined],
-      ] as const) {
-        const url = `https://example.com${route}`
-        const options = { agentName: "support", state }
-        const response = await handler(new Request(url), webhook, options)
-        expect(response.status, route).toBe(200)
-        const html = await response.text()
-        expect(html, route).toContain("· not affiliated with Discord")
-        expect(html, route).toContain(`"route":"${route}"`)
-        if (route.startsWith("/hooks/") || route.startsWith("/legacy/")) expect(html, route).not.toContain('<nav class="sim-switch"')
-      }
-      const route = "/legacy/slack/"
-      const reply = await handler(new Request(`https://example.com${route}`, chatRequest("support", "hi alias")), "", { agentName: "support", state })
-      expect(reply.status).toBe(200)
-      expect(streamedText(await reply.text())).toBe("echo: hi alias")
+    for (const [route, webhook] of [
+      ["/_vitehub/agents/support/webhooks/support", "support"],
+      ["/_vitehub/agents/support/webhooks/support", undefined],
+      ["/hooks/support", ""],
+      ["/legacy/slack/", ""],
+      ["/legacy/slack/", undefined],
+    ] as const) {
+      const url = `https://example.com${route}`
+      const options = { agentName: "support", state }
+      const response = await handler(new Request(url), webhook, options)
+      expect(response.status, route).toBe(200)
+      const html = await response.text()
+      expect(html, route).toContain("· not affiliated with Discord")
+      expect(html, route).toContain(`"route":"${route}"`)
+      if (route.startsWith("/hooks/") || route.startsWith("/legacy/")) expect(html, route).not.toContain('<nav class="sim-switch"')
     }
-    finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    const route = "/legacy/slack/"
+    const reply = await handler(new Request(`https://example.com${route}`, chatRequest("support", "hi alias")), "", { agentName: "support", state })
+    expect(reply.status).toBe(200)
+    expect(streamedText(await reply.text())).toBe("echo: hi alias")
   })
 
   it("escapes the Agent name in the chat page", async () => {
@@ -371,8 +341,8 @@ describe("simulated chat Channels", () => {
   })
 
   it.each([undefined, true])("keeps buffered replies in the request with an active Workflow (durable: %s)", async (durable) => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-simulation-workflow-"))
-    const state = Object.assign(createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` }), { workflowCustody: true })
+    const state = await tempState("vitehub-channel-simulation-workflow-")
+    Object.assign(state, { workflowCustody: true })
     const createBatch = vi.fn(async ([{ id }]: Array<{ id: string }>) => [{ id, status: async () => ({ status: "queued" }) }])
     const run = vi.fn(() => "inline simulated reply")
     const agent = defineAgent({
@@ -392,8 +362,6 @@ describe("simulated chat Channels", () => {
     }
     finally {
       resetWorkflowRuntime()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
     }
   })
 
@@ -401,19 +369,12 @@ describe("simulated chat Channels", () => {
     const verify = vi.fn(() => false)
     const registration = { signature: { verify }, secret: () => "provider-secret", secretHeader: "x-provider-signature" }
     const channel = channelAdapter("discord", { webhooks: array ? [registration] : registration })
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-channel-simulation-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
-    try {
-      const agent = defineAgent({ channels: { discord: channel }, driver: { run: () => "verified simulation" } })
-      const response = await createChannelWebhookRouteHandler(agent)(chatRequest("discord", "hi"), "discord", { agentName: "support", state })
-      expect(response.status).toBe(200)
-      expect(streamedText(await response.text())).toBe("verified simulation")
-      expect(verify).not.toHaveBeenCalled()
-    }
-    finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    const state = await tempState("vitehub-channel-simulation-")
+    const agent = defineAgent({ channels: { discord: channel }, driver: { run: () => "verified simulation" } })
+    const response = await createChannelWebhookRouteHandler(agent)(chatRequest("discord", "hi"), "discord", { agentName: "support", state })
+    expect(response.status).toBe(200)
+    expect(streamedText(await response.text())).toBe("verified simulation")
+    expect(verify).not.toHaveBeenCalled()
   })
 
   it.each([false, true])("isolates overlapping requests for one conversation (second completes first: %s)", async (reverse) => {

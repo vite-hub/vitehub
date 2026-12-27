@@ -1,5 +1,9 @@
-import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withComments, withConnectionsDatabase, withDataDir } from "./storage-config.ts"
+import { addAnalyticsPlugin, addSyncSignOutPlugin } from "./nuxt-client-plugins.ts"
+import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindings, usesOnlyPostgresDatabases, withCloudflareD1Default, withAnalytics, withComments, withConnectionsDatabase, withDataDir, withWebPush } from "./storage-config.ts"
+import { applyCloudflareNodeCompatOptOut } from "./cloudflare-compatibility.ts"
+import { resolveCloudflareRunWorkerFirst, writeCloudflareAssetsMiddleware } from "./cloudflare-assets-middleware.ts"
 import { readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
+import { resolveRedirectsPolicy } from "./redirects-vite.ts"
 import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, hasAgentDefinitions, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
 import { isDefaultAgentJournal } from "./agent-invocations-setting.ts"
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
@@ -33,7 +37,8 @@ import { mergeGeneratedSourceNitroConfig, type GeneratedSourceHandler } from "@v
 import { createLogger, mergeConfig } from "vite"
 
 import { isIncludedNitroPlugin } from "@vite-hub/internal/build/included-nitro-registry"
-import { applyCloudflareNodeCompatOptOut, resolveCloudflareNames, resolveDeploymentIdentity, resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
+import { resolveCloudflareNames, resolveDeploymentIdentity } from "./internal/deployment-identity.ts"
+import { resolveSandboxTaskDriver, viteHubPlugins, type ViteHubOptions } from "./plugins.ts"
 import { installBrowserErrorsNuxt } from "./browser-errors-vite.ts"
 import { installStaleChunkReloadNuxt, staleChunkReloadPluginName } from "./stale-chunk-reload.ts"
 import { markCmsStoreFeaturesResolved, resolveCmsStoreFeatures, resolveNuxtCmsDiscoveryProject } from "./internal/cms-store-features.ts"
@@ -43,6 +48,7 @@ import { consoleDevAccessNotice, consoleDevLink } from "./console/dev-access-not
 import { importOptionalOwner, isPackageInstalled, requireOptionalOwner, startPackageChecks } from "./internal/optional-owners.ts"
 import { addViteHubUIStyles } from "./internal/nuxt-ui-styles.ts"
 import { nuxtImageProviderDependency } from "./internal/nuxt-image.ts"
+import { addDevicePlugin, addFlagsPlugins } from "./internal/nuxt-user-plugins.ts"
 import { hasSyncDirectory, ownerModules } from "./internal/owner-modules.ts"
 import { discoverConsoleBuildCatalog, type ConsoleBuildCatalog } from "./console/build.ts"
 import { consoleAppModuleHasDocumentEditors, resolveConsoleRuntimeCapabilityImports, writeConsoleAppModule, type ConsoleAccessBuild, type ConsoleAppModuleOptions } from "./console/app-module.ts"
@@ -91,26 +97,6 @@ function configuredProjectRootOption(value: unknown): string | undefined {
   return value && typeof value === "object" && "projectRoot" in value && typeof value.projectRoot === "string"
     ? value.projectRoot
     : undefined
-}
-
-async function writeCloudflareAssetsMiddleware(projectRoot: string): Promise<string> {
-  const file = join(projectRoot, ".vitehub/nitro/cloudflare-assets.mjs");
-  await writeFileIfChanged(
-    file,
-    [
-      'import { defineHandler } from "nitro"',
-      "export default defineHandler(async event => {",
-      "  const request = event.req",
-      '  if (request.method !== "GET" && request.method !== "HEAD") return',
-      "  const assets = request.runtime?.cloudflare?.env.ASSETS",
-      "  if (!assets) return",
-      "  const response = await assets.fetch(request)",
-      "  if (response.status !== 404) return response",
-      "})",
-      "",
-    ].join("\n"),
-  );
-  return file;
 }
 
 function configuredScanDirs(value: unknown): string[] | undefined {
@@ -259,27 +245,30 @@ function nitroViteHubH3(generatedRoots: string[]) {
   const owners = new Map<string, boolean>()
   return {
     name: "vite-hub/nitro-h3",
-    resolveId(id: string, importer?: string) {
-      if (!/^h3(?:\/|$)/.test(id) || !importer) return
-      const path = importer.split("?", 1)[0]!.replaceAll("\\", "/")
-      if (!roots.some(root => path.startsWith(root))) {
-        const directory = dirname(path)
-        let owned = owners.get(directory)
-        if (owned === undefined) {
-          try {
-            const manifest = findPackageJSON(pathToFileURL(path), import.meta.url)
-            const pkg: unknown = manifest ? JSON.parse(readFileSync(manifest, "utf8")) : undefined
-            const hostH3 = isRecord(pkg) && isRecord(pkg.devDependencies) && "h3" in pkg.devDependencies && !(isRecord(pkg.dependencies) && "h3" in pkg.dependencies)
-            owned = isRecord(pkg) && !hostH3 && (pkg.name === "vite-hub" || (typeof pkg.name === "string" && pkg.name.startsWith("@vite-hub/"))
-              || (pkg.name === "nitro" && typeof pkg.version === "string" && pkg.version.startsWith("3."))
-              || (pkg.name === "h3" && typeof pkg.version === "string" && pkg.version.startsWith("2.")))
+    resolveId: {
+      filter: { id: /^h3(?:\/|$)/ },
+      handler(id: string, importer?: string) {
+        if (!/^h3(?:\/|$)/.test(id) || !importer) return
+        const path = importer.split("?", 1)[0]!.replaceAll("\\", "/")
+        if (!roots.some(root => path.startsWith(root))) {
+          const directory = dirname(path)
+          let owned = owners.get(directory)
+          if (owned === undefined) {
+            try {
+              const manifest = findPackageJSON(pathToFileURL(path), import.meta.url)
+              const pkg: unknown = manifest ? JSON.parse(readFileSync(manifest, "utf8")) : undefined
+              const hostH3 = isRecord(pkg) && isRecord(pkg.devDependencies) && "h3" in pkg.devDependencies && !(isRecord(pkg.dependencies) && "h3" in pkg.dependencies)
+              owned = isRecord(pkg) && !hostH3 && (pkg.name === "vite-hub" || (typeof pkg.name === "string" && pkg.name.startsWith("@vite-hub/"))
+                || (pkg.name === "nitro" && typeof pkg.version === "string" && pkg.version.startsWith("3."))
+                || (pkg.name === "h3" && typeof pkg.version === "string" && pkg.version.startsWith("2.")))
+            }
+            catch { owned = false }
+            owners.set(directory, owned)
           }
-          catch { owned = false }
-          owners.set(directory, owned)
+          if (!owned) return
         }
-        if (!owned) return
-      }
-      return fileURLToPath(import.meta.resolve(id))
+        return fileURLToPath(import.meta.resolve(id))
+      },
     },
   }
 }
@@ -380,33 +369,6 @@ function configuredProjectRoots(options: ViteHubOptions, rootDir: string, viteRo
     .map(([name, value]) => resolve(name === "database" ? rootDir : viteRoot, value.projectRoot))
 }
 
-async function addDevicePlugin(nuxt: NuxtLike, projectRoot: string, options: { version: string | undefined, auth: boolean }): Promise<void> {
-  const src = join(projectRoot, ".vitehub/device/nuxt-plugin.mjs")
-  const open = `openDevice(${options.version === undefined ? "" : JSON.stringify({ version: options.version })})`
-  const account = `
-    const report = ([error]) => error && console.warn(error)
-    const session = useUserSession()
-    // A session read that failed names nobody, so an offline reload keeps the copies.
-    watch(() => session.ready.value && !session.error.value ? session.user.value?.id ?? null : undefined, (account) => {
-      if (account !== undefined) setDeviceAccount(account).then(report)
-    }, { immediate: true, flush: "sync" })
-    onSignOut(() => setDeviceAccount(null).then(report))`
-  await writeFileIfChanged(src, `import { defineNuxtPlugin, watch } from "#imports"
-import { openDevice, setDeviceAccount } from "vite-hub/device"
-${options.auth ? `import { onSignOut, useUserSession } from "vite-hub/auth/vue"\n` : ""}
-export default defineNuxtPlugin({
-  name: "vitehub:device",${options.auth ? `\n  dependsOn: ["vitehub:auth"],` : ""}
-  async setup(nuxtApp) {${options.auth ? account : ""}
-    // Hydration does not wait for IndexedDB. A read that hydrates renders what the server rendered either way.
-    if (nuxtApp.payload.serverRendered) nuxtApp.hooks.hookOnce("app:suspense:resolve", () => void ${open})
-    else await ${open}
-  },
-})
-`)
-  const plugins = (nuxt.options.plugins ??= [])
-  if (!plugins.some(plugin => (typeof plugin === "string" ? plugin : plugin.src) === src)) plugins.push({ src, mode: "client" })
-}
-
 async function addWebContainerBoundaryPlugin(nuxt: NuxtLike, projectRoot: string, routes: readonly string[]): Promise<void> {
   const src = join(projectRoot, ".vitehub/web-container/nuxt-boundary.mjs")
   await writeFileIfChanged(src, `import { addRouteMiddleware, defineNuxtPlugin, navigateTo, useRouter } from "#imports"
@@ -444,32 +406,6 @@ function restartOnSyncDefinitions(nuxt: NuxtLike, projectRoot: string): void {
     const definition = event.endsWith("Dir") ? folders.includes(file) : folders.includes(dirname(file)) && isFlatDefinitionSourceFile(file)
     if (definition) await nuxt.callHook?.("restart")
   })
-}
-
-async function addSyncSignOutPlugin(nuxt: NuxtLike, projectRoot: string): Promise<void> {
-  const src = join(projectRoot, ".vitehub/sync/nuxt-sign-out.mjs")
-  await writeFileIfChanged(src, `import { defineNuxtPlugin, watch } from "#imports"
-import { onSignOut, useUserSession } from "vite-hub/auth/vue"
-import { clearSync, setSyncUser } from "vite-hub/sync/client"
-
-export default defineNuxtPlugin({
-  name: "vite-hub:sync-sign-out",
-  dependsOn: ["vitehub:auth"],
-  setup() {
-    const session = useUserSession()
-    // A session read that failed names nobody, so an offline reload keeps the user.
-    watch(() => session.ready.value && !session.error.value ? session.user.value?.id ?? null : undefined, (id) => {
-      if (id !== undefined) setSyncUser(id)
-    }, { immediate: true, flush: "sync" })
-    onSignOut(async () => {
-      await clearSync({ keepWrites: true })
-      setSyncUser(null)
-    })
-  },
-})
-`)
-  const plugins = (nuxt.options.plugins ??= [])
-  if (!plugins.some(plugin => (typeof plugin === "string" ? plugin : plugin.src) === src)) plugins.push({ src, mode: "client" })
 }
 
 interface NuxtConsoleInstallOptions {
@@ -649,17 +585,17 @@ function restoreNoExternals(config: Record<string, unknown>, incomingNoExternals
 function linkedViteHubPackageRoots(projectRoot: string): string[] {
   const nodeModules = join(projectRoot, "node_modules")
   const scope = join(nodeModules, "@vite-hub")
-  const links = [join(nodeModules, "vite-hub"), ...(existsSync(scope) ? readdirSync(scope).map(name => join(scope, name)) : [])]
+  const links = [join(nodeModules, "vite-hub"), ...(existsSync(scope) ? readdirSync(scope).filter(name => name !== "ui").map(name => join(scope, name)) : [])]
   return links.filter(existsSync).map(link => realpathSync(link)).filter(root => !root.split(sep).includes("node_modules"))
 }
 
-const viteHubPackages = /(?:^|[\\/]node_modules[\\/])(?:vite-hub|@vite-hub[\\/][^\\/]+)(?:[\\/](?!(?:.*[\\/])?node_modules[\\/])|$)/
+const viteHubPackages = /(?:^|[\\/]node_modules[\\/])(?:vite-hub|@vite-hub[\\/](?!ui(?:[\\/]|$))[^\\/]+)(?:[\\/](?!(?:.*[\\/])?node_modules[\\/])|$)/
 const viteHubPackageStrings = /^(?:vite-hub|@vite-hub\/[^/]*)$/
 
 function addNoExternals(config: Record<string, unknown>, entries: Array<string | RegExp>): void {
   if (config.noExternals === true) return
   const current: unknown[] = Array.isArray(config.noExternals) ? config.noExternals : []
-  const kept = current.filter(entry => typeof entry !== "string" || !viteHubPackageStrings.test(entry))
+  const kept = current.filter(entry => typeof entry !== "string" || entry === "@vite-hub/ui" || !viteHubPackageStrings.test(entry))
   config.noExternals = [...new Set([...kept, viteHubPackages, ...entries])]
 }
 
@@ -824,19 +760,18 @@ type ViteHubNuxtModule = {
 async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
   if (!nuxt.hook) return
   const ui = await importOptionalOwner("@vite-hub/ui", () => import("@vite-hub/ui/nuxt"))
-  if (!ui) return
   const hook = nuxt.hook
   nuxt.hook("modules:done", () => {
+    addViteHubUIStyles(nuxt, ui !== undefined)
+    if (!ui) return
     ui.addViteHubUIRuntime({
       hook: (name, callback) => Reflect.apply(hook, nuxt, [name, callback]),
       options: {
         build: { transpile: ((nuxt.options.build ??= {}).transpile ??= []) },
         plugins: (nuxt.options.plugins ??= []),
-        vite: (nuxt.options.vite ??= {}),
       },
     })
     ui.addViteHubUIComponents(nuxt)
-    addViteHubUIStyles(nuxt)
   })
 }
 
@@ -870,8 +805,6 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }])
   }
 
-  await installViteHubUIRuntime(nuxt)
-
   const rootDir = nuxt.options.rootDir || process.cwd()
   const configFile = nuxtConfigFiles.get(nuxt) ?? loadVitehubConfig(rootDir)
   nuxtConfigFiles.delete(nuxt)
@@ -879,14 +812,15 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   const layered = layerViteHubOptions(configFile.file, [["file", configFile.options], ["nuxt.config", nuxt.options.vitehub], ["inline", inlineOptions]])
   const configuredModuleOptions: ViteHubNuxtOptions = layered.options
   assertViteHubOptions(configuredModuleOptions, "the `vitehub` options of nuxt.config.ts")
+  if (configuredModuleOptions.ui !== false) await installViteHubUIRuntime(nuxt)
   const moduleOptions = { ...configuredModuleOptions, host: resolveNuxtBuildHost(configuredModuleOptions.host, nuxt.options.nitro) }
   const viteRoot = resolve(rootDir, typeof nuxt.options.vite?.root === "string" ? nuxt.options.vite.root : rootDir)
   const discoveryProject = resolveNuxtCmsDiscoveryProject(nuxt.options, viteRoot)
   const { projectRoot } = discoveryProject
-  const options = markCmsStoreFeaturesResolved(withConnectionsDatabase(withDataDir(resolveCmsStoreFeatures(withComments(resolveDefinitionFeatures({
+  const options = markCmsStoreFeaturesResolved(withConnectionsDatabase(withDataDir(resolveCmsStoreFeatures(withWebPush(withAnalytics(withComments(resolveDefinitionFeatures({
     ...moduleOptions,
     console: moduleOptions.console === false ? false : resolveConsoleOptions(moduleOptions.console),
-  } as ViteHubOptions, discoveryProject)), discoveryProject))))
+  } as ViteHubOptions, discoveryProject)))), discoveryProject))))
   const consoleOptions = resolveConsoleOptions(options.console, nuxt.options.dev && !nuxt.options.vitehubCliDiscovery && !nuxt.options._prepare)
   const plan = resolveDeploymentPlan(moduleOptions.host)
   const configuredDatabase = options.database === true ? {} : options.database
@@ -945,11 +879,44 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
           "nitro:init",
           (instance: {
             options: {
+              baseURL?: string;
+              cloudflare?: unknown;
               dev?: boolean;
+              handlers?: unknown[];
               output: { serverDir: string };
+              publicAssets?: Array<{ baseURL?: string, fallthrough?: boolean }>;
+              rootDir?: string;
             };
+            routing?: { sync?: () => void };
             hooks: { hook: (name: string, callback: () => Promise<void>) => void };
           }) => {
+            instance.hooks.hook("build:before", async () => {
+              if (instance.options.dev) return;
+              const handler = join(projectRoot, ".vitehub/nitro/cloudflare-assets.mjs");
+              const { runWorkerFirst, htmlHandling } = resolveCloudflareRunWorkerFirst(
+                instance.options,
+                rootDir,
+                resolveRedirectsPolicy(options.redirects),
+              );
+              if (runWorkerFirst === false) {
+                if (Array.isArray(instance.options.handlers)) {
+                  const nextHandlers = instance.options.handlers.filter(
+                    entry => !(isRecord(entry) && entry.handler === handler),
+                  );
+                  if (nextHandlers.length !== instance.options.handlers.length) {
+                    instance.options.handlers = nextHandlers;
+                    instance.routing?.sync?.();
+                  }
+                }
+                return;
+              }
+              await writeCloudflareAssetsMiddleware(
+                projectRoot,
+                runWorkerFirst,
+                typeof instance.options.baseURL === "string" ? instance.options.baseURL : nuxt.options.app?.baseURL,
+                htmlHandling,
+              );
+            });
             instance.hooks.hook("compiled", async () => {
               if (instance.options.dev) return;
               const config = await findNearestFile(
@@ -1013,14 +980,29 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   let consoleWorkflowConfigResolved = false
   let refreshResolvedConsoleApp: (() => Promise<void>) | undefined
   const effectiveAuth = options.auth
+  const flagsFiles = { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) }
+  const readDefinitionFiles = () => ({
+    flags: ownerModules.flagsVite?.usesFlags(flagsFiles) ?? false,
+    payments: ownerModules.paymentsVite?.usesPayments(discoveryProject) ?? false,
+    quotas: ownerModules.quotasVite?.findQuotasFile(projectRoot, flagsFiles.serverDirs) !== undefined,
+    search: ownerModules.searchVite?.usesSearch(flagsFiles) ?? false,
+  })
+  const definitionFiles = readDefinitionFiles()
+  if (nuxt.options.dev) onNuxtBuilderWatch(nuxt, async (event) => {
+    if ((event === "add" || event === "unlink") && JSON.stringify(readDefinitionFiles()) !== JSON.stringify(definitionFiles)) await nuxt.callHook?.("restart")
+  })
   const serverAutoImports = resolveViteHubServerImports({
     ...options,
     auth: effectiveAuth,
     blob: options.blob && (plan.services.blob.supported || explicitBlobOption(options.blob)),
     env: options.env !== false,
+    flags: definitionFiles.flags,
     kv: effectiveKV,
+    payments: definitionFiles.payments,
     queue: effectiveQueue && plan.services.queue.supported,
+    quotas: Boolean(options.database) && definitionFiles.quotas,
     sandbox: resolveSandboxTaskDriver(options.sandbox?.tasks, plan) !== undefined,
+    search: definitionFiles.search,
     seo: Boolean(options.seo?.sitemap),
     source: true,
     workflow: Boolean(options.workflow),
@@ -1526,7 +1508,11 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     }
     if (plan.host === "cloudflare") {
       if (!nuxt.options.dev) {
-        const handler = await writeCloudflareAssetsMiddleware(projectRoot);
+        const handler = await writeCloudflareAssetsMiddleware(
+          projectRoot,
+          true,
+          typeof config.baseURL === "string" ? config.baseURL : nuxt.options.app?.baseURL,
+        );
         const handlers = Array.isArray(config.handlers) ? config.handlers : [];
         if (!handlers.some((entry) => isRecord(entry) && entry.handler === handler))
           config.handlers = [...handlers, { handler, route: "/**", middleware: true }];
@@ -1568,9 +1554,14 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   }
   addNuxtVueImports(nuxt, "vite-hub/source/client", ["useCollection"])
   if (options.observability && options.observability !== true && options.observability.browserErrors) await installBrowserErrorsNuxt(nuxt, projectRoot)
+  if (options.analytics && (options.analytics === true || options.analytics.pageviews !== false)) await addAnalyticsPlugin(nuxt, projectRoot)
   await installStaleChunkReloadNuxt(nuxt, projectRoot)
   if (isPackageInstalled("@vite-hub/choices")) addNuxtVueImports(nuxt, "vite-hub/choices/vue", ["useChoices"])
   if (isPackageInstalled("@vite-hub/compress")) addNuxtVueImports(nuxt, "vite-hub/compress/vue", ["useUrlState"])
+  if (definitionFiles.flags) {
+    addNuxtVueImports(nuxt, "vite-hub/flags/vue", ["refreshFlags", "useFlags"])
+    await addFlagsPlugins(nuxt, projectRoot, { auth: Boolean(effectiveAuth) })
+  }
   if (isPackageInstalled("@vite-hub/forms")) {
     addNuxtVueImports(nuxt, "vite-hub/forms/vue", ["useFormAction"])
     if (isPackageInstalled("@formisch/vue")) addNuxtVueImports(nuxt, "vite-hub/forms/formisch", ["useFormSubmit"])
@@ -1651,6 +1642,14 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       writeApp: writeNuxtConsoleApp,
     })
   }
+  const transpile = nuxt.options.build?.transpile
+  if (transpile) {
+    const index = transpile.length
+    nuxt.hook?.("modules:done", () => {
+      if (transpile[index] === "vite-hub")
+        transpile[index] = /(?:^|[\\/]node_modules[\\/])vite-hub(?:[\\/](?!(?:.*[\\/])?node_modules[\\/])|$)/
+    })
+  }
 }
 
 viteHubNuxtModule.getMeta = async () => ({
@@ -1681,7 +1680,7 @@ async function resolveNuxtContentDatabaseDependencies(nuxtInstance: NuxtDependen
   if (!nuxtOptions || nuxtOptions.dev) return {}
   if (resolveNuxtBuildHost(configured.host, nuxtOptions.nitro) === "cloudflare") return {}
   const project = resolveNuxtCmsDiscoveryProject(nuxtOptions)
-  const { database } = withConnectionsDatabase(resolveCmsStoreFeatures(withComments(configured), project))
+  const { database } = withConnectionsDatabase(resolveCmsStoreFeatures(withWebPush(withAnalytics(withComments(configured))), project))
   if (!database || (database !== true && database.driver !== undefined)) return {}
   const owner = await importOptionalOwner("@vite-hub/database", () => import("@vite-hub/database/nuxt"))
   return owner?.hubDatabase(database === true ? {} : { ...database }).getModuleDependencies(nuxtInstance) ?? {}

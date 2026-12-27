@@ -1,5 +1,5 @@
 import type { MaybePromise, ResolvedAgentRuntimeContext } from "./types.ts"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 const bindAgentRunEventsSymbol = Symbol("vitehub.bindAgentRunEvents")
 const agentRunEventsBrand: unique symbol = Symbol("vitehub.agentRunEvents")

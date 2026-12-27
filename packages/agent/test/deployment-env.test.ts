@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { env } from "@vite-hub/env"
 import { resolveConfig } from "vite"
@@ -8,6 +7,7 @@ import { describe, expect, it, vi } from "vitest"
 import { normalizeAgentOptions } from "../src/config.ts"
 import { agentDeploymentEnv } from "../src/deployment-env.ts"
 import { hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp.ts"
 
 const owners = ["agent"]
 const names = (entries: ReturnType<typeof agentDeploymentEnv>) => entries.map(entry => entry.names[0])
@@ -35,18 +35,13 @@ export default defineChannel({
     },
   ])("sets required=$required for the State URL on Vercel with $kind", async ({ path, source, required }) => {
     vi.stubEnv("VITEHUB_HOST", "vercel")
-    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-deployment-env-"))
-    try {
-      const file = join(root, path)
-      await mkdir(dirname(file), { recursive: true })
-      await writeFile(file, source)
-      const plugin = hubAgent()
-      await resolveConfig({ root, configFile: false, plugins: [plugin] }, "build")
-      expect(plugin.api.deploymentEnv({ host: "vercel" })[0]).toEqual({ names: ["VITEHUB_AGENT_STATE_URL"], required, secret: true, hasDefault: false, owners })
-    }
-    finally {
-      await rm(root, { recursive: true, force: true })
-    }
+    const root = await tempDir("vitehub-agent-deployment-env-")
+    const file = join(root, path)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, source)
+    const plugin = hubAgent()
+    await resolveConfig({ root, configFile: false, plugins: [plugin] }, "build")
+    expect(plugin.api.deploymentEnv({ host: "vercel" })[0]).toEqual({ names: ["VITEHUB_AGENT_STATE_URL"], required, secret: true, hasDefault: false, owners })
   })
 
   it("names VITEHUB_AGENT_STATE_URL as optional on a Node server without a state URL", () => {

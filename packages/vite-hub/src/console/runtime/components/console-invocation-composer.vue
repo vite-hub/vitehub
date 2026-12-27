@@ -116,7 +116,7 @@ async function submit(message: { text: string; files?: readonly FileUIPart[] }):
           @submit="submit"
         >
           <template #default="{ canSubmit }">
-            <PromptInputAttachments />
+            <PromptInputAttachments data-export-omit />
             <PromptInputTextarea />
             <PromptInputToolbar>
               <PromptInputAttach />

@@ -323,12 +323,9 @@ async function runKVCommand(command: KVCommand, args: string[], context: KVCliCo
     if (!confirmed) return writeCliFailure(parsed.json, context, { code: "KV_NOT_CONFIRMED", fix: "Run it again with --yes.", message: "kv delete deletes a key and was not confirmed." })
   }
   const input: Record<string, unknown> = {}
-  if (parsed.cursor !== undefined) input.cursor = parsed.cursor
-  if (parsed.key !== undefined) input.key = parsed.key
-  if (parsed.limit !== undefined) input.limit = parsed.limit
-  if (parsed.prefix !== undefined) input.prefix = parsed.prefix
-  if (parsed.store !== undefined) input.store = parsed.store
-  if (parsed.ttl !== undefined) input.ttl = parsed.ttl
+  for (const field of ["cursor", "key", "limit", "prefix", "store", "ttl"] as const) {
+    if (parsed[field] !== undefined) input[field] = parsed[field]
+  }
   if (command.value) input.value = value
   const called = await callOperationFromCli({
     ...(command.name === "delete" ? { confirmed: true } : {}),

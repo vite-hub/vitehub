@@ -16,8 +16,9 @@ import {
   type VNodeChild,
 } from "vue";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
+import { choicesErrorMessage, choicesFieldAria, choicesFieldKeydown, type ChoicesInputModel, type ChoicesInputState, choicesStatusMessage, clearChoices, writeChoicesText } from "../internal/choices-input-core.ts";
 
-export type ChoicesInputState = "idle" | "thinking" | "ready" | "error";
+export type { ChoicesInputState } from "../internal/choices-input-core.ts";
 
 /**
  * What the parts need from `useChoices()`. The type is structural, so any object of this shape works and no server
@@ -54,6 +55,17 @@ export interface ChoicesInputRenderScope {
 
 type RenderSlot = (scope: ChoicesInputRenderScope) => VNodeChild;
 
+const modelOf = (source: ChoicesInputSource): ChoicesInputModel => ({
+  abort: () => source.abort(),
+  clear: () => source.clear(),
+  error: source.error.value,
+  setText: (text) => (source.text.value = text),
+  status: source.status.value,
+  submit: () => source.submit(),
+  text: source.text.value,
+});
+
+const idsOf = (value: unknown) => (typeof value === "string" ? value : undefined);
 const stateAttributes = (slot: string, choices: ChoicesInputSource) => ({
   "data-empty": choices.text.value === "" ? "" : undefined,
   "data-error": choices.status.value === "error" ? "" : undefined,
@@ -95,43 +107,18 @@ export const ChoicesInputField = defineComponent({
   setup(props, { attrs, slots }) {
     const { choices, errorId } = useChoicesInputContext("ChoicesInputField");
     const renderPart = usePart("input");
-    const updateText = (value: string) => {
-      const source = choices.value;
-      if (source.status.value === "thinking" && value !== source.text.value) source.abort();
-      source.text.value = value;
-    };
-    const keydown = (event: KeyboardEvent) => {
-      if (event.isComposing) return;
-      if (event.key === "Enter") {
-        if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
-        event.preventDefault();
-        void choices.value.submit();
-      } else if (event.key === "Escape") {
-        const { status, text } = choices.value;
-        if (status.value === "idle" && text.value === "") return;
-        event.preventDefault();
-        if (status.value === "thinking") choices.value.abort();
-        choices.value.clear();
-      }
-    };
     return () => {
       const { status, text } = choices.value;
-      const failed = status.value === "error";
       const shared = mergeProps({ autocomplete: "off" }, attrs, {
-        "aria-busy": status.value === "thinking" ? "true" : "false",
-        "aria-describedby": failed
-          ? [attrs["aria-describedby"], errorId].filter(Boolean).join(" ")
-          : attrs["aria-describedby"],
-        "aria-invalid": failed ? "true" : undefined,
-        "aria-label": attrs["aria-labelledby"] ? undefined : props.label,
+        ...choicesFieldAria(status.value, { describedBy: idsOf(attrs["aria-describedby"]), errorId, label: props.label, labelledBy: idsOf(attrs["aria-labelledby"]) }),
         ...stateAttributes("choices-input-field", choices.value),
-        onKeydown: keydown,
+        onKeydown: (event: KeyboardEvent) => choicesFieldKeydown(modelOf(choices.value), event),
       });
       return renderPart(
         mergeProps(shared, {
           enterkeyhint: "search",
           onInput: (event: Event) => {
-            updateText((event.target as HTMLInputElement).value);
+            writeChoicesText(modelOf(choices.value), (event.target as HTMLInputElement).value);
           },
           spellcheck: false,
           type: "text",
@@ -159,10 +146,7 @@ export const ChoicesInputClear = defineComponent({
           ...attrs,
           "aria-label": props.label,
           ...stateAttributes("choices-input-clear", choices.value),
-          onClick: () => {
-            if (choices.value.status.value === "thinking") choices.value.abort();
-            choices.value.clear();
-          },
+          onClick: () => clearChoices(modelOf(choices.value)),
           type: "button",
         },
         slots.render,
@@ -171,13 +155,6 @@ export const ChoicesInputClear = defineComponent({
   },
 });
 
-const statusMessages: Record<ChoicesInputState, string> = {
-  error: "Search unavailable",
-  idle: "",
-  ready: "Ready",
-  thinking: "Thinking",
-};
-
 export const ChoicesInputStatus = defineComponent({
   name: "ChoicesInputStatus",
   slots: Object as SlotsType<{ default?: (scope: { message: string; state: ChoicesInputState }) => VNodeChild; render?: RenderSlot }>,
@@ -185,8 +162,8 @@ export const ChoicesInputStatus = defineComponent({
     const { choices } = useChoicesInputContext("ChoicesInputStatus");
     const renderPart = usePart("div");
     return () => {
-      const { error, status } = choices.value;
-      const message = status.value === "error" ? (error.value?.message || statusMessages.error) : statusMessages[status.value];
+      const { status } = choices.value;
+      const message = choicesStatusMessage(modelOf(choices.value));
       return renderPart(
         { ...attrs, "aria-atomic": "true", "aria-live": "polite", ...stateAttributes("choices-input-status", choices.value), role: "status" },
         slots.render,
@@ -209,7 +186,7 @@ export const ChoicesInputError = defineComponent({
       return renderPart(
         { ...attrs, id: errorId, ...stateAttributes("choices-input-error", choices.value) },
         slots.render,
-        () => slots.default?.({ error: error.value }) ?? (error.value?.message || statusMessages.error),
+        () => slots.default?.({ error: error.value }) ?? choicesErrorMessage(error.value),
       );
     };
   },

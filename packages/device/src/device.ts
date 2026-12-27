@@ -120,6 +120,8 @@ export function createDevice(options: DeviceOptions): Device {
   const maxBytes = options.maxBytes ?? maxDeviceBytes
   const entries = new Map<string, MemoryEntry>()
   let heldBytes = 0
+  let ordered = true
+  let newest = -Infinity
   const pending = new Map<string, StoredEntry | undefined>()
   const listeners = new Set<(event: DeviceEvent) => void>()
   const warned = new Set<string>()
@@ -166,6 +168,8 @@ export function createDevice(options: DeviceOptions): Device {
     epoch++
     entries.clear()
     heldBytes = 0
+    ordered = true
+    newest = -Infinity
     pending.clear()
     emit({ type: "reset" })
   }
@@ -212,7 +216,10 @@ export function createDevice(options: DeviceOptions): Device {
   }
 
   function hold(entry: MemoryEntry): void {
-    heldBytes += entry.bytes - (entries.get(entry.key)?.bytes ?? 0)
+    const previous = entries.get(entry.key)
+    heldBytes += entry.bytes - (previous?.bytes ?? 0)
+    ordered &&= previous ? entry.storedAt === previous.storedAt : entry.storedAt >= newest
+    if (!previous) newest = entry.storedAt
     entries.set(entry.key, entry)
   }
 
@@ -223,7 +230,8 @@ export function createDevice(options: DeviceOptions): Device {
 
   function evict(keep?: string): void {
     if (heldBytes <= maxBytes) return
-    for (const entry of [...entries.values()].sort((a, b) => a.storedAt - b.storedAt)) {
+    const oldestFirst = ordered ? entries.values() : [...entries.values()].sort((a, b) => a.storedAt - b.storedAt)
+    for (const entry of oldestFirst) {
       if (heldBytes <= maxBytes) return
       if (entry.key !== keep) release(entry.key)
     }

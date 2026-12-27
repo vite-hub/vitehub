@@ -6,7 +6,7 @@ import type { ConsoleContributedSection, ConsoleOperationAction, ConsoleOperatio
 import { CopyButton, Status } from "@vite-hub/ui";
 
 import { useViewerTrust } from "../client/plugin-view";
-import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationLink, operationSecondary, operationStatus, operationSwitchCall, operationTime, operationValue } from "../client/operation-view";
+import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationLink, operationSecondary, operationStatus, operationSwitchCall, operationTime, operationValue, runOperationAction } from "../client/operation-view";
 import { commentsPageVisitUrl } from "../client/comment-on-site";
 import { consoleSiteAccessProject } from "../client/site-access";
 import { isConsoleSectionReadOnly } from "../client/read-only";
@@ -128,7 +128,7 @@ async function act(item: Record<string, unknown>, action: ConsoleOperationAction
   }
   acting.value = new Set([...acting.value, id]);
   try {
-    const result = await requestConsoleOperation(call.operation, call.input);
+    const result = await runOperationAction(call, action);
     const url = tab ? operationActionUrl(result) : undefined;
     if (tab && url) {
       tab.location.href = url;
@@ -249,6 +249,7 @@ onBeforeUnmount(() => controller?.abort());
             variant="naked"
             class="flex-1 py-12"
             icon="i-lucide-search"
+            data-export-omit
             :title="`No items match “${search.trim()}”`"
             :actions="[{ label: 'Clear search', color: 'neutral', variant: 'outline', onClick: () => { search = '' } }]"
            />

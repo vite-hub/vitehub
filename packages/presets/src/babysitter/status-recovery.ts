@@ -103,7 +103,7 @@ export function createBabysitterStatusRecovery(options: {
       }
     },
     async recover(signal?: AbortSignal): Promise<void> {
-      for (const snapshot of await inbox.waitsToEvaluate(true, true)) {
+      for (const snapshot of await inbox.workerBlockerCandidates()) {
         signal?.throwIfAborted();
         if (!isWorkerBlocker(snapshot)) continue;
         const head = snapshot.pr?.head?.sha;

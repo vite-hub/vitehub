@@ -43,6 +43,20 @@ describe("webContainer in a built Node server", () => {
 })
 
 describe("webContainer in built Cloudflare assets", () => {
+  it("writes isolation headers to the final public folder after relocation", async () => {
+    const { cloudflareWebContainerHeaders } = await import("../../web-container/src/cloudflare.ts")
+    const root = await createProject({ ".output/public/index.html": "<title>Play</title>" })
+    const options = { baseURL: "/", dev: false, preset: "cloudflare_module", output: { dir: join(root, "dist"), publicDir: join(root, "dist") } }
+    const compiled: Array<() => Promise<void>> = []
+    cloudflareWebContainerHeaders(["/play"], [])({ options, hooks: { hook: (_, callback) => compiled.push(callback) } })
+    options.output = { dir: join(root, ".output"), publicDir: join(root, ".output/public") }
+
+    for (const callback of compiled) await callback()
+
+    const contents = await readFile(join(options.output.publicDir, "_headers"), "utf8")
+    expect(contents).toContain("Cross-Origin-Opener-Policy: same-origin")
+  })
+
   it.each([
     { routes: ["/play/**", "/play/editor"], patterns: ["/play", "/play/*"], path: "/play/editor", canonical: null, docsIsolated: false },
     { routes: ["/**"], patterns: ["/*"], path: "/play/editor", canonical: null, docsIsolated: true },

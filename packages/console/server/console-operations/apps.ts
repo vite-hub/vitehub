@@ -1,3 +1,4 @@
+import { shellArgument } from "@vite-hub/internal/shell-quote"
 import { archiveProject, checkProject, consoleTeamOf, linkProject, moveProject, renameProject } from "../utils/console.ts"
 import { ConsoleOperationProblem, answerOf, consoleOperationTeams } from "./context.ts"
 import { readConsoleEnvConfig } from "../../src/env-values.ts"
@@ -5,10 +6,6 @@ import { consoleRuntimeEnv } from "../../src/runtime-env.ts"
 
 import type { ConsoleApp, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
 import type { ConsoleOperationGroup } from "./context.ts"
-
-function shellQuote(value: string): string {
-  return /^[\w@%+=:,./-]+$/u.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`
-}
 
 export const appsHandlers: ConsoleOperationGroup<"apps"> = {
   "apps.rename": async ({ id, label }, { member }) => {
@@ -43,7 +40,7 @@ export const appsHandlers: ConsoleOperationGroup<"apps"> = {
     }
     const next = surface === "mcp"
       ? `Set ${project.keyVariable} in the environment of ${project.url}, with console: true in its vitehub config. Deploy it, then call check_app with id ${project.id}. A supported production \`vitehub deploy\` without --no-console can set the key for you. Use \`vitehub whoami\` to check that the CLI is signed in as an owner or admin of the same team in this Console, then verify that deploy reports this app link as linked.`
-      : `Set ${project.keyVariable} in the environment of ${project.url} and enable console: true in its vitehub config. On Node, also set publicUrl: ${JSON.stringify(new URL(project.url).origin)} in that config. Deploy it, then run \`vitehub apps check ${shellQuote(project.id)} --console ${shellQuote(origin)}\`.`
+      : `Set ${project.keyVariable} in the environment of ${project.url} and enable console: true in its vitehub config. On Node, also set publicUrl: ${JSON.stringify(new URL(project.url).origin)} in that config. Deploy it, then run \`vitehub apps check ${shellArgument(project.id)} --console ${shellArgument(origin)}\`.`
     return { app: project, created, variable: `${project.keyVariable}=${project.publicKey}`, next }
   },
   "apps.check": async ({ id }, { member, request, surface }) => {

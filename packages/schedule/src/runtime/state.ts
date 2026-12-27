@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
 import { createMemoryScheduleRunStore } from "./store.ts"
+import { unwrapDefinitionExport } from "./unwrap.ts"
 import { isRecordOrFunction as isObjectRecord } from "@vite-hub/internal/object"
 
 import type { OccurrenceClaims } from "./claims.ts"
@@ -33,12 +34,6 @@ const loadingRegistryEntries = new Map<string, {
   version: number
 }>()
 const loadingRegistryStorage = new AsyncLocalStorage<Set<string>>()
-
-function isScheduleDefinition(value: unknown): value is ScheduleRegistryDefinition {
-  return isObjectRecord(value)
-    && Object.hasOwn(value, "run")
-    && typeof Reflect.get(value, "run") === "function"
-}
 
 export function setScheduleRuntimeRegistry(registry: ScheduleDefinitionRegistry | undefined): void {
   runtimeRegistry = registry
@@ -133,14 +128,9 @@ export async function loadScheduleDefinition(name: string): Promise<ScheduleRegi
   nextActiveLoads.add(name)
   const loadingEntry = Promise.resolve().then(() => loadingRegistryStorage.run(nextActiveLoads, async () => {
     const loaded = await entry()
-    if (isScheduleDefinition(loaded)) {
-      return loaded
-    }
-    if (isObjectRecord(loaded) && Object.hasOwn(loaded, "default")) {
-      const definition = Reflect.get(loaded, "default")
-      if (isScheduleDefinition(definition)) return definition
-    }
-    return undefined
+    const direct = isObjectRecord(loaded) && Object.hasOwn(loaded, "run") && typeof Reflect.get(loaded, "run") === "function" ? loaded : undefined
+    // SAFETY: Direct or default-exported entries are verified above to expose a callable `run` method.
+    return (direct ?? unwrapDefinitionExport(loaded)) as ScheduleRegistryDefinition | undefined
   }))
   loadingRegistryEntries.set(name, { promise: loadingEntry, version: loadingVersion })
   try {

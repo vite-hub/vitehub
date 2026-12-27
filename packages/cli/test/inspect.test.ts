@@ -62,7 +62,7 @@ describe("vitehub inspect", () => {
 
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain("inspect")
-    expect(result.stdout).toContain("Inspect the final ViteHub options, discovered Definitions, host resources, server routes, and generated Provider Output.")
+    expect(result.stdout).toMatch(/^  inspect +Inspect what ViteHub resolves for this app\.$/m)
   })
 
   it("prints every contributed Definition kind in human output", async () => {

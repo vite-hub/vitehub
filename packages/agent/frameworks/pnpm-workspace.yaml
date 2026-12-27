@@ -1,0 +1,6 @@
+# This folder has its own install and lockfile. In the main workspace, React and Svelte change the peers that pnpm
+# resolves for other packages.
+packages:
+  - "."
+minimumReleaseAgeExclude:
+  - svelte-check@4.8.2

@@ -39,7 +39,7 @@ const upstreamTools = [
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", maxLength: 200, description: "Words to look for, such as \"rate limit\" or an error code. The best matches come first." },
+        query: { type: "string", maxLength: 200, description: "Words to look for, such as \"rate limit\" or an error code, in at most 200 characters. The best matches come first." },
         offset: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "Pages to skip, for the pages after the first call. Defaults to 0." },
       },
     },

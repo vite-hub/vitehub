@@ -1,0 +1,17 @@
+export default [
+  { name: "Tab to the start date", run: page => page.keyboard.press("Tab") },
+  { name: "ArrowUp raises the first part", run: page => page.keyboard.press("ArrowUp") },
+  { name: "ArrowRight moves to the next part", run: page => page.keyboard.press("ArrowRight") },
+  { name: "typing sets the part", run: page => page.keyboard.type("12") },
+  { name: "typing fills the last part", run: page => page.keyboard.type("2027") },
+  { name: "ArrowLeft moves back", run: page => page.keyboard.press("ArrowLeft") },
+  { name: "Backspace clears the part", run: page => page.keyboard.press("Backspace") },
+  { name: "Home moves to the first part", run: page => page.keyboard.press("Home") },
+  { name: "End moves to the last part", run: page => page.keyboard.press("End") },
+  { name: "ArrowDown lowers the last part", run: page => page.keyboard.press("ArrowDown") },
+  { name: "Tab to the end date", run: page => page.keyboard.press("Tab") },
+  { name: "typing a whole date", run: page => page.keyboard.type("03042028") },
+  { name: "Tab to the invalid date", run: page => page.keyboard.press("Tab") },
+  { name: "ArrowUp sets its first part", run: page => page.keyboard.press("ArrowUp") },
+  { name: "Tab leaves the date", run: page => page.keyboard.press("Tab") },
+];

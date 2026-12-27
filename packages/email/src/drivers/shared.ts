@@ -1,49 +1,30 @@
-import * as v from "valibot";
-
 import { emailProviderError } from "../provider.ts";
 
 import type { EmailAddress, EmailAddressList, EmailMessage } from "../types.ts";
 
-const mailboxSchema = v.object({ email: v.string(), name: v.optional(v.string()) });
-
 function isAddressArray(input: EmailAddressList): input is readonly EmailAddress[] {
-  try {
-    return Array.isArray(input);
-  } catch {
-    return false;
-  }
-}
-
-function isString(value: unknown): value is string {
-  try {
-    return Object.prototype.toString.call(value) === "[object String]" && !(value instanceof String);
-  } catch {
-    return false;
-  }
+  return Array.isArray(input);
 }
 
 export function addresses(input: EmailAddressList): EmailAddress[] {
-  if (isAddressArray(input)) {
-    try {
-      return [...input];
-    } catch {
-      return [{ email: "" }];
-    }
+  try {
+    return isAddressArray(input) ? [...input] : [input];
+  } catch {
+    return [{ email: "" }];
   }
-  return [input];
 }
 
 export function addressValue(input: EmailAddress): { email: string; name?: string } {
-  if (!isString(input)) {
-    let parsed: v.SafeParseResult<typeof mailboxSchema>;
+  if (typeof input !== "string") {
     try {
-      parsed = v.safeParse(mailboxSchema, input);
+      if (typeof input !== "object" || input === null) return { email: "" };
+      const email = Reflect.get(input, "email");
+      const name = Reflect.get(input, "name");
+      if (typeof email !== "string" || (name !== undefined && typeof name !== "string")) return { email: "" };
+      return name === undefined ? { email: email.trim() } : { email: email.trim(), name };
     } catch {
       return { email: "" };
     }
-    if (!parsed.success) return { email: "" };
-    const { email, name } = parsed.output;
-    return name === undefined ? { email: email.trim() } : { email: email.trim(), name };
   }
   const match = /^\s*(.*?)\s*<([^<>]+)>\s*$/.exec(input);
   if (!match) return { email: input.trim() };
@@ -163,24 +144,12 @@ export function applyUnsubscribe(message: EmailMessage, driver = "email"): Email
     try {
       parsedUrl = new URL(url);
     } catch (cause) {
-      throw emailProviderError(driver, "INVALID_OPTIONS", "unsubscribe requires a valid URL.", {
-        cause,
-      });
+      throw emailProviderError(driver, "INVALID_OPTIONS", "unsubscribe requires a valid URL.", { cause });
     }
-    if (oneClickEnabled && parsedUrl.protocol !== "https:") {
-      throw emailProviderError(
-        driver,
-        "INVALID_OPTIONS",
-        "one-click unsubscribe requires a valid HTTPS URL.",
-      );
-    }
-    normalizedUrl = parsedUrl.href;
-  } else if (oneClickEnabled) {
-    throw emailProviderError(
-      driver,
-      "INVALID_OPTIONS",
-      "one-click unsubscribe requires a valid HTTPS URL.",
-    );
+    if (!oneClickEnabled || parsedUrl.protocol === "https:") normalizedUrl = parsedUrl.href;
+  }
+  if (oneClickEnabled && !normalizedUrl) {
+    throw emailProviderError(driver, "INVALID_OPTIONS", "one-click unsubscribe requires a valid HTTPS URL.");
   }
   const values = [
     normalizedUrl ? `<${normalizedUrl}>` : undefined,

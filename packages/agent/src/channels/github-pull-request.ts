@@ -7,7 +7,7 @@
  * does not match is skipped.
  * Does not: register triggers or post comments.
  */
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import {
   forgeChannelFetch,
   forgeChannelRead,

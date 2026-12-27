@@ -6,9 +6,10 @@ import { normalizeRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import * as v from "valibot"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 
 import type { AgentInvocationRecord, AgentInvocationStoreCreateInput, AgentInvocationSummary } from "../invocations.ts"
+import type { AgentInvocationUsage } from "../usage.ts"
 import type { RuntimeDiagnosticError } from "@vite-hub/runtime"
 
 const invocationStatusSchema = v.picklist(["pending", "running", "completed", "failed", "cancelled"])
@@ -83,6 +84,7 @@ const traceEventLogEntrySchema = v.object({
 const storedSummaryEntries = {
   agentName: v.optional(v.string()),
   annotations: v.optional(dictionarySchema(annotationValueSchema)),
+  authUserId: v.optional(v.string()),
   cancelNotEnforcedBy: v.optional(v.string()),
   cancelRequestedAt: v.optional(v.string()),
   cancelWarningOwnerId: v.optional(v.string()),
@@ -110,7 +112,31 @@ const storedSummaryEntries = {
   workflow: v.optional(workflowBindingSchema),
 }
 
-const storedSummarySchema = v.object(storedSummaryEntries)
+const usageCostSchema = v.object({
+  display: v.string(),
+  estimated: v.boolean(),
+  source: v.string(),
+  usd: v.string(),
+})
+
+const invocationUsageSchema: v.GenericSchema<unknown, AgentInvocationUsage> = v.lazy(() => v.object({
+  cacheWriteTokens: v.optional(v.number()),
+  cachedInputTokens: v.optional(v.number()),
+  calls: v.optional(v.array(invocationUsageSchema)),
+  cost: v.optional(usageCostSchema),
+  inputTokens: v.optional(v.number()),
+  model: v.optional(v.string()),
+  outputTokens: v.optional(v.number()),
+  reasoningTokens: v.optional(v.number()),
+  totalTokens: v.optional(v.number()),
+}))
+
+const storedSummarySchema = v.object({
+  ...storedSummaryEntries,
+  inputTokens: v.optional(v.number()),
+  usage: v.optional(invocationUsageSchema),
+  usageIncomplete: v.optional(v.boolean()),
+})
 
 const storedRecordSchema = v.object({
   ...storedSummaryEntries,

@@ -25,11 +25,36 @@ it.each([
   { warmup: 1, instrumented: [true, false, false] },
   { warmup: 2, instrumented: [false, true, false, false] },
 ])("keeps instrumentation out of timed runs with $warmup warmups", async ({ warmup, instrumented }) => {
-  const run = vi.fn(async (count: boolean) => ({ counts: count ? { reads: 10 } : undefined, rediscoverMs: count ? 50 : 15 }))
-  const { counts, runs } = await sampleRuns(warmup, 2, run)
+  const run = vi.fn(async (_root: string, count: boolean) => ({ counts: count ? { reads: 10 } : undefined, rediscoverMs: count ? 50 : 15 }))
+  const [{ counts, runs }] = await sampleRuns(["app"], warmup, 2, run)
   expect(counts).toEqual({ reads: 10 })
   expect(runs.map(sample => sample.rediscoverMs)).toEqual([15, 15])
-  expect(run.mock.calls.map(([count]) => count)).toEqual(instrumented)
+  expect(run.mock.calls.map(([, count]) => count)).toEqual(instrumented)
+})
+
+it("gives both CI sizes equal time in each slot without dropping slow samples", async () => {
+  let index = 0
+  const apps = await sampleRuns(["small", "large"], 1, 10, async (root, count) => ({
+    counts: count ? root : undefined,
+    listenMs: count ? 0 : ++index % 2 === 0 ? 2132.8 : 2000,
+  }))
+  expect(apps.map(app => app.counts)).toEqual(["small", "large"])
+  for (const { runs } of apps) {
+    expect(runs).toHaveLength(10)
+    expect(runs.filter(run => run.listenMs === 2132.8)).toHaveLength(5)
+  }
+})
+
+it("spreads a late runner slowdown across sizes and keeps each size’s samples separate", async () => {
+  let index = 0
+  const apps = await sampleRuns(["small", "large"], 1, 9, async (root, count) => ({
+    counts: count ? root : undefined,
+    listenMs: count ? 0 : ++index > 12 ? 2123.5 : 2000,
+  }))
+  expect(apps.map(app => app.counts)).toEqual(["small", "large"])
+  for (const { runs } of apps) {
+    expect(runs.map(run => run.listenMs)).toEqual([2000, 2000, 2000, 2000, 2000, 2000, 2123.5, 2123.5, 2123.5])
+  }
 })
 
 it("samples only the edited route after the last environment's hot update hooks", async () => {

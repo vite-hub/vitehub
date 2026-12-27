@@ -1,7 +1,7 @@
 import { isPlainRecord } from "@vite-hub/internal/object"
 
-import { fieldsJsonSchema } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { fieldsJsonSchema } from "./fields-schema.ts"
 
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { AnyContentCollection, ContentDocumentSummary, ContentPage, ContentRef } from "./collections-runtime.ts"

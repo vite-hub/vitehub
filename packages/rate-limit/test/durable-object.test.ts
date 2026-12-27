@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
@@ -13,15 +12,13 @@ import { createRateLimitCounter } from "../src/internal/durable-object-counter.t
 import { setRateLimitRuntimeConfig } from "../src/runtime.ts"
 import { hubRateLimit } from "../src/vite.ts"
 import { memoryDurableObjects } from "./fixtures/memory-durable-object.ts"
+import { tempRoot } from "./support/temp.ts"
 
 import type { RateLimitCounterState } from "../src/internal/durable-object-counter.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
+afterEach(() => {
   setRateLimitRuntimeConfig({ driver: "memory" })
   vi.restoreAllMocks()
-  await Promise.all(roots.splice(0).map(async root => await rm(root, { force: true, recursive: true })))
 })
 
 describe("Durable Object Rate Limit sliding window", () => {
@@ -238,8 +235,7 @@ describe("Durable Object Rate Limit sliding window", () => {
     expect(durableObjectRateLimitCapabilities["sliding-window"]).toBe(true)
     expect(durableObjectRateLimitCapabilities["token-bucket"]).toBe(false)
 
-    const root = await mkdtemp(join(tmpdir(), "vitehub-rate-limit-do-sliding-"))
-    roots.push(root)
+    const root = await tempRoot("vitehub-rate-limit-do-sliding-")
     await writeFile(join(root, "upload.ts"), [
       'import { requireRateLimit } from "@vite-hub/rate-limit"',
       "export async function upload(event) {",

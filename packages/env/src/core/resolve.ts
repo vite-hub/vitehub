@@ -19,7 +19,6 @@ import type {
   EnvDiagnosticEntry,
   EnvMode,
   EnvRuntimeConfigOptions,
-  EnvRuntimeStaticValue,
   EnvRuntimeRegistry,
   EnvRuntimeRegistryValue,
   EnvSource,
@@ -49,11 +48,9 @@ export function validateEnvConfigShape(config: EnvOptions | undefined, _target: 
   }
 
   for (const [key, declaration] of Object.entries(viteConfig.public || {})) {
-    assertEnvVariableDeclaration(`env.public.${key}`, declaration)
-    if (declaration.secret) {
-      const path = `env.public.${key}`
-      throw invalidEnvDeclaration(path, `${path} cannot be marked secret.`)
-    }
+    const path = `env.public.${key}`
+    if (!isEnvVariableDeclaration(declaration)) throw invalidEnvDeclaration(path, `Invalid declaration at ${path}. Use env().`)
+    if (declaration.secret) throw invalidEnvDeclaration(path, `${path} cannot be marked secret.`)
   }
 
   validateBuildDeclarations(viteConfig.define, "env.define")
@@ -224,15 +221,12 @@ export function markBuiltInServerEnv(declarations: unknown, seen: WeakSet<object
   for (const value of Object.values(declarations)) markBuiltInServerEnv(value, seen)
 }
 
-function declarationDescription(declaration: EnvVariableDeclaration): { description?: string } {
-  return declaration.description === undefined ? {} : { description: declaration.description }
-}
-
 function registryEntry<TEntry extends object>(declaration: EnvVariableDeclaration, entry: TEntry): TEntry {
-  if (builtInDeclarations.has(declaration)) builtInRegistryEntries.add(entry)
-  if (!packageDeclarations.has(declaration)) return entry
+  const described = declaration.description === undefined ? entry : { ...entry, description: declaration.description }
+  if (builtInDeclarations.has(declaration)) builtInRegistryEntries.add(described)
+  if (!packageDeclarations.has(declaration)) return described
   const sourcePatterns = packageDeclarations.get(declaration)
-  const configured = sourcePatterns ? { ...entry, sourcePatterns } : entry
+  const configured = sourcePatterns ? { ...described, sourcePatterns } : described
   packageRegistryEntries.add(configured)
   return configured
 }
@@ -382,7 +376,7 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
     return Object.fromEntries(Object.entries(declarations).map(([key, value]) => {
     const valuePath = `${path}.${key}`
     if (!isEnvVariableDeclaration(value)) {
-      if (isRuntimeStaticValue(value)) {
+      if (isBuildStaticValue(value)) {
         return [key, { kind: "literal", value }]
       }
       if (!isPlainRecordSafe(value)) {
@@ -404,7 +398,6 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
       }
       return [key, registryEntry(value, {
         default: value.default,
-        ...declarationDescription(value),
         required: value.required,
         schemaModule,
         secret: value.secret,
@@ -426,7 +419,6 @@ function buildRegistry(declarations: EnvRuntimeConfigOptions | undefined, path: 
       default: typeof value.default === "undefined"
         ? undefined
         : parseRuntimeDefault(schema, value.default, valuePath),
-      ...declarationDescription(value),
       required: value.required,
       schema,
       secret: value.secret,
@@ -483,21 +475,11 @@ export function resolveEnvSource(declaration: EnvVariableDeclaration, path: stri
 }
 
 function inferTypeName(value: unknown): string {
-  if (Array.isArray(value)) {
-    return "unknown[]"
-  }
-  switch (typeof value) {
-    case "boolean":
-    case "number":
-    case "string":
-      return typeof value
-    case "object":
-      return value === null ? "null" : "Record<string, unknown>"
-    case "undefined":
-      return "undefined"
-    default:
-      return "unknown"
-  }
+  if (Array.isArray(value)) return "unknown[]"
+  if (value === null) return "null"
+  const type = typeof value
+  if (type === "boolean" || type === "number" || type === "string" || type === "undefined") return type
+  return type === "object" ? "Record<string, unknown>" : "unknown"
 }
 
 async function resolveSourceValue(source: EnvSource, context: EnvSourceContext): Promise<{ label: string, value: unknown }> {
@@ -568,12 +550,6 @@ function validateBuildDeclarations(
   }
 }
 
-function assertEnvVariableDeclaration(path: string, declaration: unknown): asserts declaration is EnvVariableDeclaration {
-  if (!isEnvVariableDeclaration(declaration)) {
-    throw invalidEnvDeclaration(path, `Invalid declaration at ${path}. Use env().`)
-  }
-}
-
 function inferEnvSource(path: string): EnvSource {
   const name = pathToEnvName(path)
   return {
@@ -588,20 +564,15 @@ function pathToEnvName(path: string): string {
   return path
     .split(".")
     .slice(1)
-    .flatMap(segment => segmentToEnvParts(segment))
+    .flatMap(segment => segment
+      .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+      .replace(/[^A-Za-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .split("_")
+      .map(part => part.toUpperCase()))
     .filter(Boolean)
     .join("_")
-}
-
-function segmentToEnvParts(segment: string): string[] {
-  return segment
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
-    .replace(/[^A-Za-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .split("_")
-    .map(part => part.toUpperCase())
-    .filter(Boolean)
 }
 
 function isEnvVariableDeclaration(value: unknown): value is EnvVariableDeclaration {
@@ -624,10 +595,6 @@ function isPlainRecordSafe(value: unknown): value is Record<string, unknown> {
   catch {
     return false
   }
-}
-
-function isRuntimeStaticValue(value: unknown): value is EnvRuntimeStaticValue {
-  return isBuildStaticValue(value)
 }
 
 function isBuildStaticValue(value: unknown, ancestors: Set<object> = new Set()): value is EnvBuildStaticValue {

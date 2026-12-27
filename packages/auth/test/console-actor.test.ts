@@ -1,44 +1,20 @@
 import { admin } from "better-auth/plugins";
 import { adminAc, defaultStatements } from "better-auth/plugins/admin/access";
 import { createAccessControl } from "better-auth/plugins/access";
-import type { SecondaryStorage } from "better-auth";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { createAuthConsole } from "../src/console-runtime.ts";
 import { consoleEventsFixture } from "./fixtures/console-events.ts";
+import { memoryStorage } from "./support/http.ts";
 
 const origin = "http://localhost:5173";
-const closers: Array<() => void> = [];
-afterEach(() => {
-  for (const close of closers.splice(0)) close();
-});
 
 async function app(options?: Parameters<typeof consoleEventsFixture>[0]) {
   const fixture = await consoleEventsFixture(options);
-  closers.push(() => fixture.database.sqlite.close());
+  onTestFinished(() => fixture.database.sqlite.close());
   return fixture;
 }
 
 const signedCall = () => new Request(`${origin}/_vitehub/rpc/project.get`, { method: "POST", headers: { origin: "https://console.vitehub.dev" } });
-
-function sessionStorage() {
-  const cache = new Map<string, string>();
-  const secondaryStorage: SecondaryStorage = {
-    get: async (key) => cache.get(key) ?? null,
-    set: async (key, value) => { cache.set(key, value); },
-    delete: async (key) => { cache.delete(key); },
-    getAndDelete: async (key) => {
-      const value = cache.get(key) ?? null;
-      cache.delete(key);
-      return value;
-    },
-    increment: async (key) => {
-      const value = Number(cache.get(key) ?? 0) + 1;
-      cache.set(key, String(value));
-      return value;
-    },
-  };
-  return { cache, secondaryStorage };
-}
 
 describe("Auth changes for a signed Console person", () => {
   it("runs as the app user with the same email, with that user's live session, and records that actor", async () => {
@@ -95,7 +71,7 @@ describe("Auth changes for a signed Console person", () => {
   });
 
   it("finds the actor's session in secondaryStorage, where Better Auth keeps sessions by default", async () => {
-    const { cache, secondaryStorage } = sessionStorage();
+    const { cache, storage: secondaryStorage } = memoryStorage();
     const fixture = await app({ secondaryStorage });
     expect((await fixture.request("sign-in/email", { email: "operator@example.com", password: "passwordpassword" })).status).toBe(200);
     expect([...cache.keys()].some((key) => key.startsWith("active-sessions-"))).toBe(true);
@@ -109,7 +85,7 @@ describe("Auth changes for a signed Console person", () => {
   });
 
   it("checks the current actor account before changing roles with a stored session", async () => {
-    const { secondaryStorage } = sessionStorage();
+    const { storage: secondaryStorage } = memoryStorage();
     const fixture = await app({ secondaryStorage });
     const { sqlite } = fixture.database;
     const verification = sqlite.prepare("UPDATE user SET emailVerified = ? WHERE id = ?");
