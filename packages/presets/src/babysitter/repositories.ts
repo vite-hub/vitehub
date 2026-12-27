@@ -90,7 +90,7 @@ export function babysitterRepositories(
   };
 }
 
-export async function bootstrapRepositoriesWithLimit(repositories: readonly string[], step: (name: string, subject?: string) => void, run: (repository: string) => Promise<void>) {
+export async function bootstrapRepositoriesWithLimit(repositories: readonly string[], step: (name: string, subject?: string) => void, run: (repository: string) => Promise<void>): Promise<void> {
   const active = new Set<string>();
   const report = () => step("bootstrap", active.size === 1 ? active.values().next().value : undefined);
   await mapWithLimit(repositories, 8, async repository => {
