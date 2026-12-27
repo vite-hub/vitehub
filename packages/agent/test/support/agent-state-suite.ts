@@ -251,7 +251,7 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
 
       const queue = reopen()
       await queue.connect()
-      await expect(sql("SELECT MAX(version) AS version FROM test_agent_state_schema_version")).resolves.toMatchObject([{ version: 6 }])
+      await expect(sql("SELECT MAX(version) AS version FROM test_agent_state_schema_version")).resolves.toMatchObject([{ version: 7 }])
       await sql(`ANALYZE ${table}`)
 
       const statements = vi.spyOn(queue as unknown as { sql(executor: unknown, statement: string, args?: unknown[]): Promise<unknown> }, "sql")
@@ -267,7 +267,7 @@ export function describeAgentStateBehavior(store: AgentStateStore): void {
 
       for (const statement of [/^SELECT DISTINCT scope/, /^SELECT delivery_id, /, /^UPDATE .* AS candidate/, /^SELECT candidate\.delivery_id/, /SET status = 'completed'[^]*delivery_id != \?/]) {
         const lines = (await plan(statement)).split("\n")
-        expect(lines.filter(line => /scan|search/i.test(line) && (line.includes(table) || line.includes("candidate"))).every(line => /_unsettled|_group|_key|SEARCH candidate .*_claim .*status=/.test(line)), lines.join("\n")).toBe(true)
+        expect(lines.filter(line => /scan|search/i.test(line) && (line.includes(table) || line.includes("candidate"))).every(line => /_unsettled|_debounce|_group|_key|SEARCH candidate .*_claim .*status=/.test(line)), lines.join("\n")).toBe(true)
       }
       await queue.disconnect()
     })

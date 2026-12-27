@@ -13,11 +13,11 @@ import { postgresSummaryMatch } from "./postgres-summary.ts"
 import { postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
 import { countRetentionDue, createAgeRetentionCadence } from "./retention.ts"
 import { commitIncrementalSearchState, incrementalSearchableAgentInvocationText, isAppendedObservationPrefix } from "./search.ts"
-import { sqlTrimWhitespace } from "./sql-whitespace.ts"
+import { sqlTrimWhitespace, sqlTrimWhitespaceLiteral } from "./sql-whitespace.ts"
 import { registerCreateAndClaimOwner } from "./store-capabilities.ts"
 import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation, storedRecord } from "./stored-record.ts"
 
-import type { AgentInvocationObservationBudgetState, AgentInvocationRecord, AgentInvocationStore, AgentInvocationSummary } from "../invocations.ts"
+import type { AgentInvocationGetOptions, AgentInvocationObservationBudgetState, AgentInvocationRecord, AgentInvocationStore, AgentInvocationSummary } from "../invocations.ts"
 import type { AgentRetentionPolicy } from "../retention.ts"
 import type { ObservationRow } from "./observation-rows.ts"
 import type { IncrementalSearchDelta, IncrementalSearchState } from "./search.ts"
@@ -75,6 +75,8 @@ interface CachedActiveInvocation {
   stored: AgentInvocationRecord
   tableId: string
   id: string
+  lastSearch: string
+  lastCapabilities: string
   rawRecord: string
   rows: ObservationRow[]
 }
@@ -250,6 +252,88 @@ function observationRows(rows: readonly PostgresRow[]): ObservationRow[] {
   })
 }
 
+function jsonProjectionSafe(column: string): string {
+  return `strpos(${column}, chr(92) || 'u0000') = 0 AND strpos(${column}, chr(92) || 'ud') = 0 AND strpos(${column}, chr(92) || 'uD') = 0`
+}
+
+const jsonbSafeRecordCheck = jsonProjectionSafe("r.record")
+const inlineObservationNameParamLimit = 64
+
+function observationProjectionClauses(
+  observationTable: string,
+  options: AgentInvocationGetOptions | undefined,
+  startParamIndex: number,
+): { appendedExpr: string, fromLateral: string, params: PostgresValue[], recordExpr: string } {
+  const observationNames = options?.observationNames
+  const afterSequence = options?.afterSequence
+  const filterNames = observationNames !== undefined && !observationNames.some(name => name.includes("\u0000"))
+  const params: PostgresValue[] = []
+  if (filterNames && observationNames.length === 0) {
+    return {
+      appendedExpr: "NULL::text AS appended",
+      fromLateral: "",
+      params,
+      recordExpr: `CASE WHEN ${jsonbSafeRecordCheck} THEN jsonb_set(r.record::jsonb, '{observations}', '[]'::jsonb)::text ELSE r.record END AS record`,
+    }
+  }
+  if (!filterNames && afterSequence === undefined) {
+    return {
+      appendedExpr: `(SELECT string_agg(o.observation, ',' ORDER BY o.position) FROM ${observationTable} o WHERE o.invocation_sequence = r.sequence) AS appended`,
+      fromLateral: "",
+      params,
+      recordExpr: "r.record",
+    }
+  }
+  const elemConditions: string[] = []
+  const obsConditions: string[] = []
+  const addParam = (value: PostgresValue) => {
+    params.push(value)
+    return `$${startParamIndex + params.length - 1}`
+  }
+  if (filterNames) {
+    if (observationNames.length === 1) {
+      const nameParam = addParam(observationNames[0]!)
+      elemConditions.push(`obs.elem ->> 'name' = ${nameParam}`)
+      obsConditions.push(` AND md5(o.name) = md5(${nameParam}) AND o.name = ${nameParam}`)
+    }
+    else if (observationNames.length <= inlineObservationNameParamLimit) {
+      const placeholders = observationNames.map(name => addParam(name))
+      const nameParams = placeholders.join(", ")
+      elemConditions.push(`obs.elem ->> 'name' IN (${nameParams})`)
+      obsConditions.push(` AND md5(o.name) IN (${placeholders.map(param => `md5(${param})`).join(", ")}) AND o.name IN (${nameParams})`)
+    }
+    else {
+      const namesParam = addParam(JSON.stringify(observationNames))
+      elemConditions.push(`obs.elem ->> 'name' = ANY(ARRAY(SELECT jsonb_array_elements_text(${namesParam}::text::jsonb)))`)
+      obsConditions.push(` AND md5(o.name) = ANY(ARRAY(SELECT md5(value) FROM jsonb_array_elements_text(${namesParam}::text::jsonb))) AND o.name = ANY(ARRAY(SELECT jsonb_array_elements_text(${namesParam}::text::jsonb)))`)
+    }
+  }
+  if (afterSequence !== undefined) {
+    const seqParam = addParam(afterSequence)
+    elemConditions.push(`CASE WHEN jsonb_typeof(obs.elem -> 'sequence') = 'number' THEN (obs.elem ->> 'sequence')::double precision > ${seqParam}::double precision ELSE false END`)
+    obsConditions.push(` AND CASE WHEN NOT (${jsonProjectionSafe("o.observation")}) THEN true WHEN json_typeof(o.observation::json -> 'sequence') = 'number' THEN (o.observation::json ->> 'sequence')::double precision > ${seqParam}::double precision ELSE false END`)
+  }
+  return {
+    appendedExpr: `(SELECT string_agg(o.observation, ',' ORDER BY o.position) FROM ${observationTable} o WHERE o.invocation_sequence = r.sequence${obsConditions.join("")}) AS appended`,
+    fromLateral: ` LEFT JOIN LATERAL (SELECT CASE WHEN ${jsonbSafeRecordCheck} THEN r.record::jsonb END AS doc OFFSET 0) projected ON true`,
+    params,
+    recordExpr: `CASE WHEN projected.doc IS NULL THEN r.record WHEN jsonb_array_length(projected.doc -> 'observations') = 0 THEN r.record ELSE jsonb_set(projected.doc, '{observations}', COALESCE((SELECT jsonb_agg(obs.elem ORDER BY obs.ord) FROM jsonb_array_elements(projected.doc -> 'observations') WITH ORDINALITY AS obs(elem, ord) WHERE ${elemConditions.join(" AND ")}), '[]'::jsonb))::text END AS record`,
+  }
+}
+
+function hydrateReadRow(
+  row: PostgresRow,
+  selected: ReadonlySet<string> | undefined,
+  afterSequence: number | undefined,
+): AgentInvocationRecord {
+  const parsed = parseRecord(row.record, row.sequence)
+  const appended = typeof row.appended === "string" ? parseAppended(row.appended) : []
+  let observations = appended.length ? [...parsed.observations, ...appended] : parsed.observations
+  if (selected) observations = observations.filter(observation => selected.has(observation.name))
+  if (afterSequence !== undefined) observations = observations.filter(observation => observation.sequence > afterSequence)
+  return observations === parsed.observations ? parsed : { ...parsed, observations }
+}
+
 /**
  * Agent Invocation journal on a Postgres Database. The tables come from `postgresAgentInvocationTables()` and the
  * Database migrations. The store does not create them. A Database without the steps table keeps no step log. Claims expire by the database clock, and each update locks
@@ -290,18 +374,16 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     return sql
   }
 
-  const read = async (sql: AgentInvocationPostgresQuery, id: string, observationNames?: readonly string[]): Promise<AgentInvocationRecord | undefined> => {
-    const filter = observationNames !== undefined && !observationNames.some(name => name.includes("\u0000"))
-    const [row] = await sql.unsafe(`SELECT r.sequence::text AS sequence, r.record, (SELECT string_agg(o.observation, ',' ORDER BY o.position)
-      FROM ${observationTable} o WHERE o.invocation_sequence = r.sequence${filter ? " AND o.name IN (SELECT jsonb_array_elements_text($2::text::jsonb))" : ""}) AS appended
-      FROM ${table} r WHERE r.id = $1`, filter ? [id, JSON.stringify(observationNames)] : [id])
+  const read = async (sql: AgentInvocationPostgresQuery, id: string, getOptions?: AgentInvocationGetOptions): Promise<AgentInvocationRecord | undefined> => {
+    const projection = observationProjectionClauses(observationTable, getOptions, 2)
+    const [row] = await sql.unsafe(
+      `SELECT r.sequence::text AS sequence, ${projection.recordExpr}, ${projection.appendedExpr}
+      FROM ${table} r${projection.fromLateral} WHERE r.id = $1`,
+      [id, ...projection.params],
+    )
     if (!row) return
-    const record = parseRecord(row.record, row.sequence)
-    const appended = typeof row.appended === "string" ? parseAppended(row.appended) : []
-    const observations = appended.length ? [...record.observations, ...appended] : record.observations
-    if (observationNames === undefined) return appended.length ? { ...record, observations } : record
-    const selected = new Set(observationNames)
-    return { ...record, observations: observations.filter(observation => selected.has(observation.name)) }
+    const selected = getOptions?.observationNames === undefined ? undefined : new Set(getOptions.observationNames)
+    return hydrateReadRow(row, selected, getOptions?.afterSequence)
   }
 
   const runClaim = async (
@@ -493,6 +575,8 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           id: input.id,
           maxPosition: 0,
           observationBytes,
+          lastSearch: String(built.values[3]),
+          lastCapabilities: String(built.values[5]),
           rawRecord,
           revision: Number(insertedRow.revision),
           rows: [],
@@ -582,28 +666,22 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       return { dryRun, ids: [...ids] }
     },
     async get(id, getOptions) {
-      return await read(await client(), id, getOptions?.observationNames)
+      return await read(await client(), id, getOptions)
     },
     async getMany(ids, getOptions) {
       const sql = await client()
-      const observationNames = getOptions?.observationNames
-      const filter = observationNames !== undefined && !observationNames.some(name => name.includes("\u0000"))
+      const selected = getOptions?.observationNames === undefined ? undefined : new Set(getOptions.observationNames)
       const afterSequence = getOptions?.afterSequence
+      const projection = observationProjectionClauses(observationTable, getOptions, 2)
       return await fetchByIds(ids, async (chunk) => {
         const valid = chunk.filter(id => !id.includes("\u0000"))
         if (!valid.length) return []
-        const rows = await sql.unsafe(`SELECT r.sequence::text AS sequence, r.record, (SELECT string_agg(o.observation, ',' ORDER BY o.position)
-          FROM ${observationTable} o WHERE o.invocation_sequence = r.sequence${filter ? " AND o.name IN (SELECT jsonb_array_elements_text($2::text::jsonb))" : ""}) AS appended
-          FROM ${table} r WHERE r.id IN (SELECT jsonb_array_elements_text($1::text::jsonb))`, filter ? [JSON.stringify(valid), JSON.stringify(observationNames)] : [JSON.stringify(valid)])
-        const selected = observationNames === undefined ? undefined : new Set(observationNames)
-        return rows.map((row) => {
-          const parsed = parseRecord(row.record, row.sequence)
-          const appended = typeof row.appended === "string" ? parseAppended(row.appended) : []
-          let observations = appended.length ? [...parsed.observations, ...appended] : parsed.observations
-          if (selected) observations = observations.filter(observation => selected.has(observation.name))
-          if (afterSequence !== undefined) observations = observations.filter(observation => observation.sequence > afterSequence)
-          return observations === parsed.observations ? parsed : { ...parsed, observations }
-        })
+        const rows = await sql.unsafe(
+          `SELECT r.sequence::text AS sequence, ${projection.recordExpr}, ${projection.appendedExpr}
+          FROM ${table} r${projection.fromLateral} WHERE r.id IN (SELECT jsonb_array_elements_text($1::text::jsonb))`,
+          [JSON.stringify(valid), ...projection.params],
+        )
+        return rows.map(row => hydrateReadRow(row, selected, afterSequence))
       })
     },
     async getSummary(id) {
@@ -692,7 +770,15 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           serialized: serializedAdded,
         }
         const updated = applyAgentInvocationStoreUpdateWithBudget(record, input, budgetState)
-        if (updated === record) return record
+        if (updated === record) {
+          if (input.releaseClaim && claimId !== undefined && terminalStatus(record.status)) {
+            await transaction.unsafe(
+              `UPDATE ${table} SET revision = revision + 1, claim_id = NULL, claim_token = NULL, claim_expires_at = NULL WHERE sequence = $1::bigint AND claim_id = $2`,
+              [sequence, claimId],
+            )
+          }
+          return record
+        }
         remembered.sequence = sequence
         const next = storedRecord(updated)
         const ended = terminalStatus(updated.status)
@@ -707,10 +793,19 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         const releaseSql = ended && claimId !== undefined && input.releaseClaim === true
           ? ", claim_id = NULL, claim_token = NULL, claim_expires_at = NULL"
           : ""
+        const params: PostgresValue[] = [sequence]
+        const assignments: string[] = []
+        for (const [index, column] of recordColumns.entries()) {
+          const value = built.values[index]!
+          if (cacheHit && column === "search" && value === cached.lastSearch) continue
+          if (cacheHit && column === "capability_ids" && value === cached.lastCapabilities) continue
+          params.push(value)
+          assignments.push(`${column} = $${params.length}${column === "capability_ids" ? "::text::jsonb" : ""}`)
+        }
         await transaction.unsafe(
-          `UPDATE ${table} SET ${recordColumns.map((column, index) => `${column} = $${index + 2}${column === "capability_ids" ? "::text::jsonb" : ""}`).join(", ")}, revision = revision + 1${releaseSql}
+          `UPDATE ${table} SET ${assignments.join(", ")}, revision = revision + 1${releaseSql}
             WHERE sequence = $1::bigint`,
-          [sequence, ...built.values],
+          params,
         )
         if (changes) {
           if (changes.removed.length) {
@@ -753,6 +848,8 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
             id,
             maxPosition: nextRows.length ? nextRows.at(-1)!.position : 0,
             observationBytes: budgetState.bytes,
+            lastSearch: String(built.values[3]),
+            lastCapabilities: String(built.values[5]),
             rawRecord,
             revision: revision + 1,
             stored: nextStored,
@@ -820,7 +917,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         filters.push(postgresSummaryMatch("threadId", parameter(JSON.stringify(listOptions.conversation.threadId))))
       }
       if (listOptions.capabilityId) filters.push(`capability_ids @> ${parameter(JSON.stringify([plainText(listOptions.capabilityId)]))}::text::jsonb`)
-      if (listOptions.triggeredBy) filters.push(`triggered_by IS NOT NULL AND btrim(triggered_by, ${parameter(sqlTrimWhitespace)}) = ${parameter(plainText(listOptions.triggeredBy))}`)
+      if (listOptions.triggeredBy) filters.push(`triggered_by IS NOT NULL AND btrim(triggered_by, ${sqlTrimWhitespaceLiteral}) = ${parameter(plainText(listOptions.triggeredBy))}`)
       if (listOptions.search) filters.push(`search LIKE ${parameter(`%${plainText(listOptions.search.toLowerCase()).replace(/[\\%_]/g, match => `\\${match}`)}%`)} ESCAPE '\\'`)
       const sql = await client()
       const rows = await sql.unsafe(

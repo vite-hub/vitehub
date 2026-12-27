@@ -2,6 +2,7 @@ import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { registerChatStreamSql } from "../internal/chat-stream-sql.ts"
 import { agentInvocationsAreInstanceLocal, createMemoryAgentInvocationStore, defineAgentInvocations, markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import { createDefaultAgentInvocations, defaultAgentInvocationsUrlEnv } from "./default-core.ts"
+import { lazyAgentInvocationStore } from "./lazy-store.ts"
 import { defaultAgentJournalPostgresPrefix } from "./postgres-table-names.ts"
 import { databaseStoreLoaderKey, defaultInvocationsKey, installAgentInvocations } from "./install.ts"
 
@@ -89,7 +90,7 @@ export interface DefaultAgentJournalLocation {
   stateUrl?: string
 }
 
-type ErasableAgentInvocationStore = AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete" | "deleteUser" | "prune">>
+type DeferredDatabaseAgentInvocationStore = Required<Omit<AgentInvocationStore, "open">> & Pick<AgentInvocationStore, "open">
 
 type AgentInvocationsRuntime = {
   [databaseStoreLoaderKey]?: () => Promise<DatabaseStoreModule>
@@ -118,7 +119,7 @@ async function loadDatabaseModule(): Promise<DatabaseStoreModule> {
   return await load()
 }
 
-async function loadDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Promise<ErasableAgentInvocationStore> {
+async function loadDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Promise<DeferredDatabaseAgentInvocationStore> {
   return (await loadDatabaseModule()).createDatabaseAgentInvocationStore(options)
 }
 
@@ -128,30 +129,13 @@ async function databaseChatStreamSql(database: string | undefined): Promise<Chat
   return open(database)
 }
 
-function deferredDatabaseStore(options: DatabaseAgentInvocationStoreOptions): AgentInvocationStore {
-  let pending: Promise<ErasableAgentInvocationStore> | undefined
+function deferredDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Required<AgentInvocationStore> {
+  let pending: Promise<DeferredDatabaseAgentInvocationStore> | undefined
   const store = () => pending ??= loadDatabaseStore(options).catch((error: unknown) => {
     pending = undefined
     throw error
   })
-  const deferred: AgentInvocationStore = {
-    claim: async (...args) => await (await store()).claim(...args),
-    create: async input => await (await store()).create(input),
-    delete: async id => await (await store()).delete(id),
-    deleteUser: async userId => await (await store()).deleteUser(userId),
-    get: async (...args) => await (await store()).get(...args),
-    getClaimToken: async id => await (await store()).getClaimToken(id),
-    getSteps: async id => await (await store()).getSteps?.(id) ?? [],
-    getSummary: async id => await (await store()).getSummary(id),
-    list: async options => await (await store()).list(options),
-    listAgentNames: async () => await (await store()).listAgentNames?.() ?? [],
-    listCapabilityIds: async agentName => await (await store()).listCapabilityIds?.(agentName) ?? [],
-    listTriggeredBy: async agentName => await (await store()).listTriggeredBy?.(agentName) ?? [],
-    prune: async options => await (await store()).prune(options),
-    putStep: async (...args) => await (await store()).putStep?.(...args) ?? false,
-    release: async (...args) => await (await store()).release(...args),
-    update: async (...args) => await (await store()).update(...args),
-  }
+  const deferred = lazyAgentInvocationStore(() => store())
   registerChatStreamSql(deferred, () => databaseChatStreamSql(options.database))
   return markInstanceLocalAgentInvocationStore(deferred, async () => agentInvocationsAreInstanceLocal(await store()))
 }

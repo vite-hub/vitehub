@@ -1,6 +1,6 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 
-import { applyAgentInvocationStoreUpdateWithBudget, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength } from "../invocations.ts"
+import { applyAgentInvocationStoreUpdateWithBudget, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength, terminalStatus } from "../invocations.ts"
 import { fetchByIds } from "./batch-ids.ts"
 import { countRetentionDue, createAgeRetentionCadence, createSizeRetentionCadence } from "./retention.ts"
 import { normalizeRetention } from "../internal/retention-policy.ts"
@@ -31,7 +31,7 @@ import {
   triggeredByProjection,
   withObservationRows,
 } from "./sqlite-schema.ts"
-import { sqlTrimWhitespace } from "./sql-whitespace.ts"
+import { sqlTrimWhitespaceLiteral } from "./sql-whitespace.ts"
 import { registerCreateAndClaimOwner } from "./store-capabilities.ts"
 import { storedRecord } from "./stored-record.ts"
 
@@ -315,9 +315,12 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           serialized: serializedAdded,
         }
         let updated = record
+        let releaseClaim = false
         const results = inputs.map((input) => {
+          if (releaseClaim) return undefined
           try {
             updated = applyAgentInvocationStoreUpdateWithBudget(updated, input, budgetState)
+            releaseClaim = claimId !== undefined && input.releaseClaim === true && terminalStatus(updated.status)
             return updated
           }
           catch (error) {
@@ -325,6 +328,12 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           }
         })
         if (updated === record) {
+          if (releaseClaim && claimId !== undefined) {
+            await transaction.execute({
+              args: [id, claimId],
+              sql: `DELETE FROM ${table}_claims WHERE id = ? AND claim_id = ?`,
+            })
+          }
           await transaction.commit()
           return results
         }
@@ -366,7 +375,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             }
           }
         }
-        if (terminal && claimId !== undefined && inputs.some(input => input.releaseClaim === true)) {
+        if (releaseClaim && claimId !== undefined) {
           await transaction.execute({
             args: [id, claimId],
             sql: `DELETE FROM ${table}_claims WHERE id = ? AND claim_id = ?`,
@@ -955,8 +964,8 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
       const triggeredBy = listOptions.triggeredBy?.trim()
       if (triggeredBy) {
-        filters.push("json_type(summary, '$.annotations.triggeredBy') = 'text' AND trim(json_extract(summary, '$.annotations.triggeredBy'), ?) = ?")
-        args.push(sqlTrimWhitespace, triggeredBy)
+        filters.push(`json_type(summary, '$.annotations.triggeredBy') = 'text' AND trim(json_extract(summary, '$.annotations.triggeredBy'), ${sqlTrimWhitespaceLiteral}) = ?`)
+        args.push(triggeredBy)
       }
       if (search) {
         await ensureSearchBackfill()

@@ -138,8 +138,9 @@ describe("Collection history Invocation joins", () => {
 
     let inFlight = 0
     let maxInFlight = 0
+    const { getMany: _getMany, ...storeWithoutGetMany } = store
     const customStore = {
-      ...store,
+      ...storeWithoutGetMany,
       async get(id: string, options?: Parameters<typeof store.get>[1]) {
         inFlight += 1
         maxInFlight = Math.max(maxInFlight, inFlight)
@@ -148,7 +149,6 @@ describe("Collection history Invocation joins", () => {
         finally { inFlight -= 1 }
       },
     }
-    delete customStore.getMany
     const base = defineAgentInvocations({ store: customStore })
     const customInvocations = layer === "store" ? base : { ...base, getMany: undefined }
     const channel = channelAdapter("productlane", {

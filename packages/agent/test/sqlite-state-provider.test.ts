@@ -440,7 +440,7 @@ describe("SQLite Agent State Provider", () => {
     const state = createSqliteAgentState({
       driver: {
         execute(statement) {
-          if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 6 }] }
+          if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 7 }] }
           if (statement.startsWith("DELETE FROM vitehub_agent_state_locks") && ++sweeps === 2) throw new Error("connection dropped")
           return { rows: [] }
         },
@@ -485,7 +485,7 @@ describe("SQLite Agent State Provider", () => {
     let transactions = 0
     const driver: SqliteAgentStateDriver = {
       async execute(statement: string) {
-        if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 6 }] }
+        if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 7 }] }
         return { rows: [] }
       },
       async transaction(run) {

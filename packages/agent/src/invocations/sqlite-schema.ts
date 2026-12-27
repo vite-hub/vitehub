@@ -5,6 +5,8 @@ import { summaryUsageFields } from "../usage-summary.ts"
 import { peakInputTokens } from "./observation-projection.ts"
 import { parsedObservation } from "./observation-rows.ts"
 
+import { sqlTrimWhitespaceLiteral } from "./sql-whitespace.ts"
+
 import type { AgentInvocationRecord, AgentInvocationSummary } from "../invocations.ts"
 import type { Client, InStatement, Row } from "@libsql/client"
 import type { ObservationRow } from "./observation-rows.ts"
@@ -107,7 +109,7 @@ export function triggeredByProjection(): string {
     THEN json_extract(summary, '$.annotations.triggeredBy') END`
 }
 
-export function journalSchema(table: string) {
+export function journalSchema(table: string): { columns: Record<string, string[]>, indexes: string[], tables: string[], triggers: string[] } {
   const claimsTable = `${table}_claims`
   const supersededTable = `${table}_superseded_claims`
   const observationTable = `${table}_observations`
@@ -178,6 +180,9 @@ export function journalSchema(table: string) {
         ON ${table} (sequence DESC, capability_ids, status, agent_name, updated_at)`,
       `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name
         ON ${table} (${triggeredByProjection()}, agent_name)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_trimmed
+        ON ${table} (trim(json_extract(summary, '$.annotations.triggeredBy'), ${sqlTrimWhitespaceLiteral}), sequence DESC)
+        WHERE json_type(summary, '$.annotations.triggeredBy') = 'text'`,
       `CREATE INDEX IF NOT EXISTS ${table}_conversation_sequence
         ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), sequence DESC)
         WHERE json_extract(summary, '$.origin') IS NOT NULL AND json_extract(summary, '$.threadId') IS NOT NULL`,
@@ -240,7 +245,7 @@ export async function hasCurrentJournalSchema(client: Client, table: string): Pr
   const names = new Set(objects!.rows.map(row => `${row.type}:${row.name}`))
   return [...schema.tables, ...schema.triggers, ...schema.indexes].every((sql) => {
     const object = /^CREATE (TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/.exec(sql)
-    if (object?.[2] === `${table}_conversation_sequence` || object?.[2] === `${table}_auth_user_id`) return true
+    if (object?.[2] === `${table}_conversation_sequence` || object?.[2] === `${table}_auth_user_id` || object?.[2] === `${table}_triggered_by_trimmed`) return true
     return !object || object[2] === `${table}_schema` || names.has(`${object[1]}:${object[2]}`.toLowerCase())
   })
     && Object.values(schema.columns).every((expected, index) => expected.every(name => columns[index]!.rows.some(row => row.name === name)))

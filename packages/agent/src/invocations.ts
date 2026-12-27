@@ -1647,7 +1647,7 @@ export async function agentInvocationsAreInstanceLocal(invocations: AgentInvocat
 
 
 
-export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete" | "deleteUser" | "getSteps" | "prune" | "putStep">> {
+export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Omit<AgentInvocationStore, "open">> {
   const claims = new Map<string, { claimId: string, expiresAt: number, token: string }>()
   const supersededClaims = new Map<string, Set<string>>()
   const records = new Map<string, AgentInvocationRecord>()
