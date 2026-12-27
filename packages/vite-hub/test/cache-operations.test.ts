@@ -1,5 +1,6 @@
 import { setImmediate } from "node:timers/promises"
 
+import { createStorage, prefixStorage } from "unstorage"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { collectOperationContributions, operationCliPath, operationsOf } from "@vite-hub/internal/operations"
@@ -63,6 +64,25 @@ afterEach(() => {
 })
 
 describe("cache operations", () => {
+  it("passes only capped relative keys to the KV driver behind a prefixed cache", async () => {
+    const root = createStorage()
+    const keys = Array.from({ length: 1_001 }, (_, index) => `group:${String(index).padStart(4, "0")}`)
+    const driver = {
+      name: "vitehub-kv",
+      getKeys: () => keys,
+      hasItem: () => true,
+      getItem: () => null,
+      removeItem: vi.fn(),
+      removeItems: vi.fn(async () => {}),
+    }
+    root.mount("cache", driver)
+    mount.storage = prefixStorage(root, "cache")
+    const result = await call("cache.delete", { prefix: "group:" })
+    expect(result.body).toMatchObject({ value: { deleted: 1_000, more: true } })
+    expect(driver.removeItems).toHaveBeenCalledExactlyOnceWith(keys.slice(0, 1_000))
+    expect(driver.removeItem).not.toHaveBeenCalled()
+  })
+
   it("are the `vitehub cache` commands of the cache plugin", async () => {
     const contributed = await collectOperationContributions([viteHubCachePlugin()])
     const operations = operationsOf(await contributed[0]!.load!())

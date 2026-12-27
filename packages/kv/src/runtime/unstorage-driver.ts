@@ -21,7 +21,7 @@ async function unwrap<T>(pending: Promise<Result<T, string>>): Promise<T> {
  * Unstorage driver over one KV store, for Nitro storage mounts such as `kv` and `cache`.
  * It resolves the store on each call, so a Cloudflare store uses the binding of the current request.
  */
-export default function createKVStorageDriver(options: KVStorageDriverOptions = {}): Driver<KVStorageDriverOptions> {
+export default function createKVStorageDriver(options: KVStorageDriverOptions = {}): Driver<KVStorageDriverOptions> & { removeItems(keys: readonly string[]): Promise<void> } {
   const base = normalizeKey(options.base)
   const prefix = base ? `${base}:` : ""
   const key = (name: string | undefined) => prefix + normalizeKey(name)
@@ -35,9 +35,14 @@ export default function createKVStorageDriver(options: KVStorageDriverOptions = 
     options,
     hasItem: name => unwrap(store().has(key(name))),
     getItem: name => unwrap(store().get(key(name), { type: "text" })),
+    async getItems(items) {
+      const values = await unwrap(store().getMany(items.map(item => key(item.key)), { type: "text" }))
+      return items.map((item, index) => ({ key: item.key, value: values[index] ?? null }))
+    },
     getItemRaw: name => unwrap(store().get(key(name), { type: "bytes" })),
     setItem: (name, value, opts: TransactionOptions) => unwrap(store().set(key(name), value, typeof opts?.ttl === "number" && opts.ttl > 0 ? { ttl: `${opts.ttl}s` } : undefined)),
     removeItem: name => unwrap(store().delete(key(name))),
+    removeItems: names => unwrap(store().setMany(names.map(name => ({ key: key(name), value: undefined })))),
     async getKeys(keyBase) {
       return (await unwrap(store().list({ prefix: below(keyBase) }))).items.map(item => item.key.slice(prefix.length))
     },

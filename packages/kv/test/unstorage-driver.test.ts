@@ -1,5 +1,5 @@
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
-import { createStorage } from "unstorage"
+import { createStorage, prefixStorage } from "unstorage"
 import { describe, expect, it, vi } from "vitest"
 
 import { kv } from "../src/index.ts"
@@ -26,6 +26,35 @@ function mountCache(base = "nitro-cache") {
 }
 
 describe("KV unstorage driver", () => {
+  it("batches prefixed cache keys in the named store", async () => {
+    const sessions = createCloudflareNamespace()
+    const root = createStorage()
+    const driver = createKVStorageDriver({ base: "tenant", store: "sessions" })
+    root.mount("cache", driver)
+    const cache = prefixStorage(root, "cache")
+    await runWithActiveCloudflareEnv({ SESSIONS: sessions }, async () => {
+      const store = kv.store("sessions")
+      const lookup = vi.spyOn(kv, "store").mockReturnValue(store)
+      const reads = vi.spyOn(store, "getMany")
+      const writes = vi.spyOn(store, "setMany")
+      try {
+        await cache.setItem("a", { value: 1 })
+        await cache.setItem("b", { value: 2 })
+        expect(await cache.getItems(["a", "b"])).toEqual([{ key: "a", value: { value: 1 } }, { key: "b", value: { value: 2 } }])
+        expect(reads).toHaveBeenCalledExactlyOnceWith(["tenant:a", "tenant:b"], { type: "text" })
+        await driver.removeItems(["a", "b"])
+        expect(writes).toHaveBeenCalledTimes(1)
+        expect([...sessions.values.keys()]).toEqual([])
+        expect(lookup).toHaveBeenCalledWith("sessions")
+      }
+      finally {
+        reads.mockRestore()
+        writes.mockRestore()
+        lookup.mockRestore()
+      }
+    })
+  })
+
   it("maps the `kv` mount 1:1 to the default store, with TTL", async () => {
     const namespace = createCloudflareNamespace()
     const storage = createStorage()
