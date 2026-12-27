@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest"
 
-import { consoleClockTime, consoleDateTime, dayLabel, exactTimestamps, recentTimestamp } from "../src/console/runtime/client/format.ts"
+import { consoleClockTime, consoleDateTime, consoleRelativeTime, dayLabel, exactTimestamps, recentTimestamp } from "../src/console/runtime/client/format.ts"
+
+it("switches between relative times and UTC dates as session rows change", () => {
+  const now = Date.parse("2026-10-06T12:00:00Z")
+  expect(consoleRelativeTime("2026-10-06T11:59:00Z", now)).toEqual({ label: "1 minute ago", short: "1m" })
+  expect(consoleRelativeTime("2026-10-05T00:05:00Z", now)).toEqual({ label: "Oct 5, 2026, 12:05 AM", short: "Oct 5" })
+  expect(consoleRelativeTime("2026-10-06T09:00:00Z", now)).toEqual({ label: "3 hours ago", short: "3h" })
+  expect(consoleRelativeTime("2026-10-06T12:00:01Z", now)).toBeUndefined()
+  expect(consoleRelativeTime("invalid", now)).toBeUndefined()
+})
 
 describe("recentTimestamp", () => {
   const now = Date.parse("2026-10-06T12:00:00.000Z")
