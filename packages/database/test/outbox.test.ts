@@ -492,7 +492,7 @@ describe("outbox batch statement", () => {
           await db.transaction(tx => outbox.stage(tx, { payload: { index }, topic: "jobs" }, () => {}))
         })
       }
-      expect(counts).toEqual({ advisory: 1, ddl: 4 })
+      expect(counts).toEqual({ advisory: 1, ddl: 5 })
       await runWithActiveCloudflareEnv(primaryEnv, async () => {
         expect(await outbox.list()).toHaveLength(10)
       })
@@ -500,7 +500,7 @@ describe("outbox batch statement", () => {
       await runWithActiveCloudflareEnv(secondaryEnv, async () => {
         await db.transaction(tx => outbox.stage(tx, { payload: { secondary: true }, topic: "jobs" }, () => {}))
       })
-      expect(counts).toEqual({ advisory: 2, ddl: 8 })
+      expect(counts).toEqual({ advisory: 2, ddl: 10 })
     }
     finally {
       await primaryBackend.close()
