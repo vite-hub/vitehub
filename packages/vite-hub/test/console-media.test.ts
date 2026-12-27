@@ -387,4 +387,63 @@ describe("Console media library", () => {
     await expect(media("remove", { pathnames: ["../a.txt"] })).resolves.toMatchObject({ status: 400 })
     await expect(upload({ file: file("a.txt", "a"), folder: "posts/../../outside" })).resolves.toMatchObject({ status: 400 })
   })
+
+  it("keeps overlapping move chains sequential while preserving order for bulk moves and deletes", async () => {
+    await uploadMany([
+      { file: file("a.txt", "alpha") },
+      { file: file("b.txt", "beta") },
+      { file: file("x.txt", "ex") },
+      { file: file("y.txt", "why") },
+    ])
+    const chained = await media("move", {
+      moves: [
+        { from: "b.txt", to: "c.txt" },
+        { from: "a.txt", to: "b.txt" },
+      ],
+    })
+    expect(chained.body.value).toMatchObject({
+      failed: [],
+      moved: [{ pathname: "c.txt" }, { pathname: "b.txt" }],
+    })
+    const [, movedB] = await storage.get("b.txt")
+    const [, movedC] = await storage.get("c.txt")
+    expect(await movedB?.text()).toBe("alpha")
+    expect(await movedC?.text()).toBe("beta")
+
+    const parallelMove = await media("move", {
+      moves: [
+        { from: "x.txt", to: "moved/x.txt" },
+        { from: "missing.txt", to: "moved/missing.txt" },
+        { from: "y.txt", to: "moved/y.txt" },
+      ],
+    })
+    expect(parallelMove.body.value).toMatchObject({
+      failed: [{ pathname: "missing.txt" }],
+      moved: [{ pathname: "moved/x.txt" }, { pathname: "moved/y.txt" }],
+    })
+
+    const removed = await media("remove", { pathnames: ["moved/y.txt", "moved/x.txt", "b.txt", "c.txt"] })
+    expect(removed.body.value).toEqual({
+      failed: [],
+      removed: ["moved/y.txt", "moved/x.txt", "b.txt", "c.txt"],
+    })
+  })
+
+  it("preserves sequential suffixes across same-name batches and deduped uploads", async () => {
+    await upload({ file: file("photo.txt", "existing"), folder: "album" })
+    const batch = await uploadMany([
+      { file: file("photo.txt", "one") },
+      { file: file("photo.txt", "one") },
+      { file: file("photo.txt", "two") },
+      { file: file("photo.txt", "three") },
+    ], "album")
+    expect(batch.body.value).toMatchObject({
+      uploads: [
+        { duplicate: false, file: { pathname: "album/photo-2.txt" } },
+        { duplicate: true, file: { pathname: "album/photo-2.txt" } },
+        { duplicate: false, file: { pathname: "album/photo-3.txt" } },
+        { duplicate: false, file: { pathname: "album/photo-4.txt" } },
+      ],
+    })
+  })
 })

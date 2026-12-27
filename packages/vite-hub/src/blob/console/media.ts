@@ -21,6 +21,8 @@ const listLimit = 200
 const searchScanLimit = 5_000
 const searchResultLimit = 60
 const maximumBulk = 100
+const bulkConcurrency = 8
+const uploadListPageLimit = 10
 const hiddenRootFolders = new Set(["vitehub"])
 
 export type ConsoleMediaType = "image" | "video" | "audio" | "document" | "other"
@@ -223,13 +225,55 @@ function focalPoint(value: unknown, name: string): MediaFocalPoint | null | unde
   return { x: value.x, y: value.y }
 }
 
-async function freePathname(storage: BlobStorage, folder: string, name: string): Promise<string> {
+async function mapConcurrent<T, R>(items: readonly T[], concurrency: number, task: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results: R[] = []
+  let cursor = 0
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++
+      results[index] = await task(items[index]!, index)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
+function hasOverlappingMoves(moves: readonly { from: string, to: string }[]): boolean {
+  const froms = new Set<string>()
+  const tos = new Set<string>()
+  for (const { from, to } of moves) {
+    if (froms.has(from) || tos.has(to)) return true
+    froms.add(from)
+    tos.add(to)
+  }
+  for (const to of tos) {
+    if (froms.has(to)) return true
+  }
+  return false
+}
+
+async function listFolderPathnames(storage: BlobStorage, folder: string): Promise<{ complete: boolean, taken: Set<string> }> {
+  const taken = new Set<string>()
+  const prefix = folder ? `${folder}/` : ""
+  let cursor: string | undefined
+  let pages = 0
+  do {
+    const page = await blobCall(() => storage.list({ folded: true, limit: 1_000, prefix, ...(cursor ? { cursor } : {}) }))
+    for (const object of page.items) taken.add(object.pathname)
+    cursor = page.cursor ?? undefined
+    pages++
+  } while (cursor && pages < uploadListPageLimit)
+  return { complete: cursor === undefined, taken }
+}
+
+async function freePathname(storage: BlobStorage, folder: string, name: string, taken: ReadonlySet<string>, complete: boolean): Promise<string> {
   const dot = name.lastIndexOf(".")
   const stem = dot > 0 ? name.slice(0, dot) : name
   const extension = dot > 0 ? name.slice(dot) : ""
   for (let attempt = 1; attempt < 1_000; attempt++) {
     const candidate = joinPath(folder, attempt === 1 ? name : `${stem}-${attempt}${extension}`)
-    if (!unwrap(await storage.head(candidate))) return candidate
+    if (taken.has(candidate)) continue
+    if (complete || !unwrap(await storage.head(candidate))) return candidate
   }
   throw failure(409, "BLOB_CONFLICT", `Too many files named ${name} in this folder.`)
 }
@@ -363,13 +407,28 @@ async function move(context: MediaContext, input: Record<string, unknown>): Prom
   })
   const moved: ConsoleMediaFile[] = []
   const failed: BulkFailure[] = []
-  for (const { from, to } of moves) {
+  if (hasOverlappingMoves(moves)) {
+    for (const { from, to } of moves) {
+      try {
+        moved.push(mediaFile(await blobCall(() => context.storage.media.move(from, to))))
+      }
+      catch (error) {
+        failed.push(bulkFailure(from, error))
+      }
+    }
+    return { failed, moved }
+  }
+  const outcomes = await mapConcurrent(moves, bulkConcurrency, async ({ from, to }) => {
     try {
-      moved.push(mediaFile(await blobCall(() => context.storage.media.move(from, to))))
+      return { file: mediaFile(await blobCall(() => context.storage.media.move(from, to))), ok: true as const }
     }
     catch (error) {
-      failed.push(bulkFailure(from, error))
+      return { failure: bulkFailure(from, error), ok: false as const }
     }
+  })
+  for (const outcome of outcomes) {
+    if (outcome.ok) moved.push(outcome.file)
+    else failed.push(outcome.failure)
   }
   return { failed, moved }
 }
@@ -379,14 +438,18 @@ async function remove(context: MediaContext, input: Record<string, unknown>): Pr
   const removed: string[] = []
   const failed: BulkFailure[] = []
   const pathnames = textList(input.pathnames, "pathnames").map(raw => mediaPath(raw, "pathname"))
-  for (const pathname of pathnames) {
+  const outcomes = await mapConcurrent(pathnames, bulkConcurrency, async (pathname) => {
     try {
       await blobCall(() => context.storage.media.remove(pathname))
-      removed.push(pathname)
+      return { ok: true as const, pathname }
     }
     catch (error) {
-      failed.push(bulkFailure(pathname, error))
+      return { failure: bulkFailure(pathname, error), ok: false as const }
     }
+  })
+  for (const outcome of outcomes) {
+    if (outcome.ok) removed.push(outcome.pathname)
+    else failed.push(outcome.failure)
   }
   return { failed, removed }
 }
@@ -526,15 +589,17 @@ export async function uploadConsoleMedia(input: ConsoleMediaUploadInput, access:
     return { entry, name }
   })
   return await withUploadLock(context.storage, folder, async () => {
+    const { complete, taken } = await listFolderPathnames(context.storage, folder)
     const uploads: ConsoleMediaUpload[] = []
     for (const { entry, name } of entries) {
       const file = uploadedFile(entry)
-      const target = await freePathname(context.storage, folder, name)
+      const target = await freePathname(context.storage, folder, name, taken, complete)
       const record = await blobCall(() => context.storage.media.put(target, file, {
         ...(entry.alt?.trim() ? { alt: entry.alt } : {}),
         ...(file.type ? { contentType: file.type } : {}),
         dedupe: true,
       }))
+      taken.add(record.pathname)
       uploads.push({ duplicate: record.pathname !== target, file: mediaFile(record) })
     }
     return { uploads }

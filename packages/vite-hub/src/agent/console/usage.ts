@@ -56,6 +56,7 @@ export async function createUsageSummary(
   do {
     const page = await invocations.list({
       ...(options.agentName ? { agentName: options.agentName } : {}),
+      ...(options.status ? { status: options.status } : {}),
       ...(cursor === undefined ? {} : { cursor }),
       limit: 100,
     });
@@ -66,9 +67,10 @@ export async function createUsageSummary(
     let byId: Map<string, AgentInvocationRecord> | undefined;
     if (legacy.length > 0) {
       const legacyIds = legacy.map((summary) => summary.id);
+      const observationNames = legacyUsageObservationNames(legacy);
       const records = typeof invocations.getMany === "function"
-        ? await invocations.getMany(legacyIds, { observationNames: legacyUsageObservationNames(legacy) })
-        : (await Promise.all(legacyIds.map((id) => invocations.get(id)))).filter(
+        ? await invocations.getMany(legacyIds, { observationNames })
+        : (await Promise.all(legacyIds.map((id) => invocations.get(id, { observationNames })))).filter(
             (record): record is AgentInvocationRecord => record !== undefined,
           );
       byId = new Map(records.map((record) => [record.id, record]));

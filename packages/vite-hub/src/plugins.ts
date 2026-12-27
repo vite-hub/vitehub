@@ -29,7 +29,7 @@ import { viteHubTypesPlugin } from "./internal/types.ts"
 import { assertEmailBuildDriver, assertHostService, browserProviderWarning, defaultEmailDriver } from "./internal/feature-support.ts"
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, requireOptionalOwner } from "./internal/optional-owners.ts"
-import { commentsOffPlugin, flagsImports, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerModules } from "./internal/owner-modules.ts"
+import { commentsOffPlugin, flagsImports, hasOwnerModule, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerModules } from "./internal/owner-modules.ts"
 import { featureOptionsResolved, withCmsStorePlugins } from "./internal/cms-store-features.ts"
 import { guardFrameworkPlugins } from "./internal/framework-entry.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
@@ -1349,16 +1349,15 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["workspace", options.workspace],
   ] as const).filter(([, enabled]) => enabled).map(([feature]) => feature)
   assertFeaturePackages(enabledFeatures, hostFeaturePackages(enabledFeatures, plan.host, options), reportVersionError)
-  const { blobVite, browserVite, channelsVite, connectionsVite, emailVite, kvVite, markdownTemplateVite, queueVite, rateLimitVite, sandboxTaskVite, workflowVite } = ownerModules
   const configuredBlob = blobEnabled ? hostBlobOptions(plan, options.blob) : undefined
   const resolvedConsoleBlob = configuredBlob
-    ? requireOptionalOwner(blobVite, "blob").resolveBlobViteConfig(configuredBlob, { hosting: plan.nitroPreset }).blob
+    ? requireOptionalOwner(ownerModules.blobVite, "blob").resolveBlobViteConfig(configuredBlob, { hosting: plan.nitroPreset }).blob
     : false
   const blobStoreNames = resolvedConsoleBlob
     ? Object.keys(resolvedConsoleBlob.stores || { default: resolvedConsoleBlob.store })
     : []
   const consoleSections = resolveConsoleSectionIds({ ...options, env: options.env !== false, blob: blobEnabled, sandbox: { tasks: sandboxTaskEnabled } })
-  const plugins: unknown[] = [nuxtLayersPlugin(), doctorPlugin(), viteHubHintsPlugin(), ...markdownTemplateVite ? [markdownTemplateVite.hubMarkdownTemplate()] : []]
+  const plugins: unknown[] = [nuxtLayersPlugin(), doctorPlugin(), viteHubHintsPlugin(), ...hasOwnerModule("markdownTemplateVite") && ownerModules.markdownTemplateVite ? [ownerModules.markdownTemplateVite.hubMarkdownTemplate()] : []]
   const requestedServices: HostSelectedService[] = []
   if (options.blob !== undefined && options.blob !== false && !hasExplicitBlobStore(options.blob)) requestedServices.push("blob")
   if (queueEnabled) requestedServices.push("queue")
@@ -1405,7 +1404,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const kvHosting = options.kv ? plan.nitroPreset : undefined
   configureProviderOptionalImportAliases(providerImportAliases, options, configuredKV, kvHosting)
   const workspaceDependencyRuntimeImports = frameworkWorkspaceDependencyRuntimeImports(
-    sandboxTaskEnabled ? requireOptionalOwner(sandboxTaskVite, "sandbox").sandboxTaskRuntimeStateModule : undefined,
+    sandboxTaskEnabled ? requireOptionalOwner(ownerModules.sandboxTaskVite, "sandbox").sandboxTaskRuntimeStateModule : undefined,
   )
   if (workspaceDependencyRuntimeImports.shellWorkspace && (options.agent || workflowEnabled || sandboxTaskEnabled)) {
     plugins.push(workspaceShellPlugin(workspaceDependencyRuntimeImports))
@@ -1447,7 +1446,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     plugins.push(compressOwner.compressOperationsPlugin(options.compress, plan.host))
   }
   if (options.health) {
-    const resolvedKV = options.kv && kvVite ? kvVite.resolveKVViteConfig(configuredKV, { hosting: kvHosting }).kv : false
+    const resolvedKV = options.kv && hasOwnerModule("kvVite") && ownerModules.kvVite ? ownerModules.kvVite.resolveKVViteConfig(configuredKV, { hosting: kvHosting }).kv : false
     plugins.push(healthVitePlugin(options.health === true ? {} : options.health, {
       database: Boolean(options.database),
       kv: resolvedKV ? Object.keys(resolvedKV.stores || { default: resolvedKV.store }) : [],
@@ -1469,8 +1468,8 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     db: options.database ? "@vite-hub/database/runtime/registry" : false,
     i18n: options.i18n ? "vite-hub/i18n/server" : false,
     realtime: options.realtime ? "vite-hub/realtime/agent" : false,
-    ...emailVite && options.email ? { email: "vite-hub/email" } : {},
-    ...kvVite ? { kv: "vite-hub/kv" } : {},
+    ...hasOwnerModule("emailVite") && options.email ? { email: "vite-hub/email" } : {},
+    ...hasOwnerModule("kvVite") ? { kv: "vite-hub/kv" } : {},
   } satisfies Record<string, false | string>
 
   plugins.push(setupDevPlugin())
@@ -1498,7 +1497,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       resolveBlobStores: (blob) => {
         if (blob === false) return false
         if (blob === undefined && !options.blob) return false
-        const resolved = requireOptionalOwner(blobVite, "blob").resolveBlobViteConfig(
+        const resolved = requireOptionalOwner(ownerModules.blobVite, "blob").resolveBlobViteConfig(
           // SAFETY: The Console plugin passes the Blob options that the deployment hook resolved for this config.
           (blob ?? configuredBlob) as BlobOptions | undefined,
           { hosting: plan.nitroPreset },
@@ -1511,7 +1510,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         if (kvPlugin?.api?.getConfig) return Boolean(kvPlugin.api.getConfig().kv)
         if (kv === false) return false
         if (kv === undefined && !options.kv) return false
-        const resolved = requireOptionalOwner(kvVite, "kv").resolveKVViteConfig(
+        const resolved = requireOptionalOwner(ownerModules.kvVite, "kv").resolveKVViteConfig(
           // SAFETY: The Console plugin passes KV options of the same shape.
           (kv ?? configuredKV) as KVOptions | undefined,
           { hosting: plan.nitroPreset },
@@ -1548,7 +1547,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       providerImportSpecifier: "vite-hub/sandbox/task",
     }
     // SAFETY: hubSandboxTask() removes the two package-private integration fields before it reads the public options.
-    plugins.push(afterApplicationConfig(requireOptionalOwner(sandboxTaskVite, "sandbox").hubSandboxTask(sandboxTaskPluginOptions as SandboxTaskOptions)))
+    plugins.push(afterApplicationConfig(requireOptionalOwner(ownerModules.sandboxTaskVite, "sandbox").hubSandboxTask(sandboxTaskPluginOptions as SandboxTaskOptions)))
   }
   if (options.agent) {
     const { invocations: _invocations, ...agentOptions } = options.agent === true ? {} : options.agent
@@ -1562,6 +1561,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       })))
     }
     if (plan.host === "vercel" && workflowEnabled && !(queueEnabled && plan.services.queue.supported)) plugins.push(agentTurnQueueOffVitePlugin())
+    // SAFETY: hubAgent() accepts these internal framework wiring fields alongside the public AgentOptions shape.
     plugins.push(requireOptionalOwner(ownerModules.agentVite, "agent").hubAgent({
       ...agentOptions,
       channelProjectRoot: typeof options.channels === "object" ? options.channels.projectRoot : undefined,
@@ -1578,27 +1578,28 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
             index: "vite-hub/workflow",
             ...(netlifyTurns ? { queue: "vite-hub/queue", turnQueueHost: "netlify" } : {}),
             ...(plan.host === "vercel" && queueEnabled && plan.services.queue.supported ? { queue: "vite-hub/queue" } : {}),
-            state: requireOptionalOwner(workflowVite, "workflow").workflowRuntimeModule("state"),
+            state: requireOptionalOwner(ownerModules.workflowVite, "workflow").workflowRuntimeModule("state"),
           }
         : false,
       workspaceDependencyRuntimeImports,
     } as AgentPluginOptions))
   }
-  if (options.browser) plugins.push(requireOptionalOwner(browserVite, "browser").hubBrowser(options.browser === true ? undefined : options.browser))
-  if (options.channels) plugins.push(requireOptionalOwner(channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels, { databaseImport: "vite-hub/database", operationsImport: "vite-hub/channels/operations", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" }))
+  if (options.browser) plugins.push(requireOptionalOwner(ownerModules.browserVite, "browser").hubBrowser(options.browser === true ? undefined : options.browser))
+  if (options.channels) plugins.push(requireOptionalOwner(ownerModules.channelsVite, "channels").hubChannels(options.channels === true ? undefined : options.channels, { databaseImport: "vite-hub/database", operationsImport: "vite-hub/channels/operations", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" }))
   if (options.connections) {
     const { database: databaseName, ...connections } = options.connections === true ? {} : options.connections
     const connectionsOptions: ConnectionsVitePluginOptions = { ...connections, database: "@vite-hub/database/runtime/registry", ...(databaseName !== undefined ? { databaseName } : {}), importBase: "vite-hub/connections" }
-    plugins.push(requireOptionalOwner(connectionsVite, "connections").hubConnections(connectionsOptions))
+    plugins.push(requireOptionalOwner(ownerModules.connectionsVite, "connections").hubConnections(connectionsOptions))
   }
-  else if (connectionsVite) plugins.push(connectionsVite.hubConnectionsTypesCleanup())
+  else if (hasOwnerModule("connectionsVite") && ownerModules.connectionsVite) plugins.push(ownerModules.connectionsVite.hubConnectionsTypesCleanup())
   if (options.database) plugins.push(requireOptionalOwner(ownerModules.databaseVite, "database").hubDatabase(options.database === true ? undefined : options.database))
   if (blobEnabled) {
-    plugins.push(afterApplicationConfig(requireOptionalOwner(blobVite, "blob").hubBlob(configuredBlob, { importBase: "vite-hub/blob", presetDriver: blob => Boolean(blob && hostBlobConfigs.has(blob)) })))
+    plugins.push(afterApplicationConfig(requireOptionalOwner(ownerModules.blobVite, "blob").hubBlob(configuredBlob, { importBase: "vite-hub/blob", presetDriver: blob => Boolean(blob && hostBlobConfigs.has(blob)) })))
   }
   if (options.email) {
     const emailOptions = options.email === true ? { driver: defaultEmailDriver(plan.host) } : options.email
-    plugins.push(requireOptionalOwner(emailVite, "email").hubEmail({
+    // SAFETY: hubEmail() accepts these internal hosting and import-base fields alongside the public EmailOptions shape.
+    plugins.push(requireOptionalOwner(ownerModules.emailVite, "email").hubEmail({
       ...emailOptions,
       ...options.database ? { databaseImport: "vite-hub/database" } : {},
       hosting: plan.nitroPreset,
@@ -1606,16 +1607,16 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       runtimeEnvImport: envServerRuntimeImport,
     } as EmailOptions))
   }
-  else if (emailVite) plugins.push(emailVite.hubEmailOptionalPeerResolver())
+  else if (hasOwnerModule("emailVite") && ownerModules.emailVite) plugins.push(ownerModules.emailVite.hubEmailOptionalPeerResolver())
   if (options.kv || (options.cache && options.cache !== true && options.cache.driver === "kv")) {
-    plugins.push(requireOptionalOwner(kvVite, "kv").hubKV(configuredKV, { ...(kvHosting ? { hosting: kvHosting } : {}), databaseImport: "@vite-hub/database/runtime/registry" }))
+    plugins.push(requireOptionalOwner(ownerModules.kvVite, "kv").hubKV(configuredKV, { ...(kvHosting ? { hosting: kvHosting } : {}), databaseImport: "@vite-hub/database/runtime/registry" }))
   }
-  else if (kvVite) plugins.push(kvVite.hubKVOptionalPeerResolver())
+  else if (hasOwnerModule("kvVite") && ownerModules.kvVite) plugins.push(ownerModules.kvVite.hubKVOptionalPeerResolver())
   if (queueEnabled && plan.services.queue.supported) {
     const driver = configuredQueue?.driver ?? (plan.host === "node" ? undefined : plan.services.queue.driver)
     const queueOptions = options.queue === true || configuredQueue ? { ...configuredQueue, ...(driver ? { driver } : {}) } : options.queue
     // SAFETY: The driver is the host's Queue driver or the app's own `queue.driver`. hubQueue() rejects a value of another shape.
-    plugins.push(afterApplicationConfig(requireOptionalOwner(queueVite, "queue").hubQueue(queueOptions as QueueOptions, { databaseImport: "@vite-hub/database/runtime/registry", importBase: "vite-hub/queue" })))
+    plugins.push(afterApplicationConfig(requireOptionalOwner(ownerModules.queueVite, "queue").hubQueue(queueOptions as QueueOptions, { databaseImport: "@vite-hub/database/runtime/registry", importBase: "vite-hub/queue" })))
   }
   if (options.i18n) {
     // SAFETY: ViteHub adds the public import path of its re-exports to the public i18n options.
@@ -1637,13 +1638,13 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   }
   if (options.rateLimit) {
     // SAFETY: ViteHub adds its KV re-export path to the public Rate Limit options for generated imports.
-    plugins.push(afterApplicationConfig(requireOptionalOwner(rateLimitVite, "rateLimit").hubRateLimit({
+    plugins.push(afterApplicationConfig(requireOptionalOwner(ownerModules.rateLimitVite, "rateLimit").hubRateLimit({
       ...(options.rateLimit === true ? {} : options.rateLimit),
       ...buildRateLimitDriver(plan, options),
       kvImport: "vite-hub/kv",
     } as RateLimitOptions & { kvImport: string })))
   }
-  const commentsPlugin = options.comments === false ? undefined : ownerModules.commentsVite?.hubComments({
+  const commentsPlugin = options.comments === false || !hasOwnerModule("commentsVite") ? undefined : ownerModules.commentsVite?.hubComments({
     ...options.comments === true ? {} : options.comments,
     enabled: Boolean(options.comments),
     auth: Boolean(options.auth),
@@ -1660,7 +1661,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       runtime: "vite-hub/comments/runtime",
       ...(configuredConsole ? { siteVisitor: generatedModules.consoleSiteVisitor } : {}),
     },
-    ...configuredConsole ? { pillSegments: [{ module: generatedModules.consolePill, export: "installConsolePill", options: { version: readViteHubVersion(), content: Boolean(ownerModules.contentVite) } }] } : {},
+    ...configuredConsole ? { pillSegments: [{ module: generatedModules.consolePill, export: "installConsolePill", options: { version: readViteHubVersion(), content: hasOwnerModule("contentVite") } }] } : {},
   })
   if (options.realtime) {
     plugins.push(requireOptionalOwner(ownerModules.realtimeVite, "realtime").hubRealtime({
@@ -1712,7 +1713,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     }))
   }
   if (workflowEnabled) {
-    plugins.push(requireOptionalOwner(workflowVite, "workflow").hubWorkflow(
+    plugins.push(requireOptionalOwner(ownerModules.workflowVite, "workflow").hubWorkflow(
       options.workflow && options.workflow !== true ? options.workflow : {},
       {
       databaseImport: "vite-hub/database/postgres",
@@ -1852,7 +1853,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       types: "vite-hub/webhooks",
     },
   }))
-  if (!ownerModules.commentsVite || !ownerModules.contentVite || !ownerModules.cmsVite || !ownerModules.flagsVite || !ownerModules.formsVite || !ownerModules.paymentsVite || !ownerModules.quotasVite || !ownerModules.searchVite || !ownerModules.webhooksVite || !ownerModules.syncVite) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
+  if (!hasOwnerModule("commentsVite") || !hasOwnerModule("contentVite") || !hasOwnerModule("cmsVite") || !hasOwnerModule("flagsVite") || !hasOwnerModule("formsVite") || !hasOwnerModule("paymentsVite") || !hasOwnerModule("quotasVite") || !hasOwnerModule("searchVite") || !hasOwnerModule("webhooksVite") || !hasOwnerModule("syncVite")) plugins.push(optionalOwnerEntriesPlugin({ database: options.database !== false }))
   plugins.push(optionalOwnerImportsPlugin())
   plugins.push(viteHubTaskPlugin())
   if (options.cache) plugins.push(viteHubCachePlugin())

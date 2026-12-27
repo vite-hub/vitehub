@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { beforeEach, expect, it, vi } from "vitest"
 import { resolveConfig } from "vite"
 
-import { commentsOffPlugin, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin } from "../src/internal/owner-modules.ts"
+import { commentsOffPlugin, createLazyOwnerModules, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin } from "../src/internal/owner-modules.ts"
 import { assertFeaturePackages } from "../src/internal/optional-owners.ts"
 import { tempDir } from "./support/slice-b/temp-dir.ts"
 
@@ -157,4 +157,43 @@ it("checks the owner package of each vite-hub facade that the app imports", () =
   vi.mocked(assertFeaturePackages).mockClear()
   for (const source of ["vite-hub", "vite-hub/blobs", "vite-hub/env", "vite-hub/runtime", "vite-hub/source", "vite-hub/uikit", "vite-hub/shells", "vite-hub/forges", "vite-hub/console", "vite-hub/console/uikit", "@vite-hub/forge", "@vite-hub/ui", "@vite-hub/kv", "./ui", "./notes.md", "/app/welcome.template.md?raw"]) resolve(source)
   expect(assertFeaturePackages).not.toHaveBeenCalled()
+})
+
+it("lazy-loads owner modules on demand, respects setter overrides, and handles missing or async modules", async () => {
+  const loaded: string[] = []
+  const installed = new Set<string>(["@vite-hub/forms", "@vite-hub/kv", "@vite-hub/sync"])
+  const formsReal = await import("@vite-hub/forms/vite")
+  const kvReal = await import("@vite-hub/kv/vite")
+  const lazy = createLazyOwnerModules(
+    (specifier) => {
+      loaded.push(specifier)
+      if (specifier === "@vite-hub/forms/vite") return formsReal
+      if (specifier === "@vite-hub/kv/vite") return kvReal
+      if (specifier === "@vite-hub/sync/vite") throw Object.assign(new Error("async module"), { code: "ERR_REQUIRE_ASYNC_MODULE" })
+      throw Object.assign(new Error("missing"), { code: "ERR_MODULE_NOT_FOUND" })
+    },
+    packageName => installed.has(packageName),
+  )
+
+  expect(loaded).toEqual([])
+  expect(lazy.has("formsVite")).toBe(true)
+  expect(lazy.has("blobVite")).toBe(false)
+  expect(loaded).toEqual([])
+
+  expect(lazy.modules.blobVite).toBeUndefined()
+  expect(loaded).toEqual([])
+
+  expect(lazy.modules.formsVite).toBe(formsReal)
+  expect(lazy.modules.formsVite).toBe(formsReal)
+  expect(loaded).toEqual(["@vite-hub/forms/vite"])
+
+  lazy.modules.formsVite = undefined
+  expect(lazy.has("formsVite")).toBe(false)
+  expect(lazy.modules.formsVite).toBeUndefined()
+  lazy.modules.formsVite = formsReal
+  expect(lazy.has("formsVite")).toBe(true)
+  expect(lazy.modules.formsVite).toBe(formsReal)
+
+  expect(lazy.modules.syncVite).toBeUndefined()
+  expect(loaded).toEqual(["@vite-hub/forms/vite", "@vite-hub/sync/vite"])
 })
