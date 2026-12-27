@@ -11,6 +11,7 @@ const output = await build({
 })
 const client = (Array.isArray(output) ? output[0] : output).output.find(chunk => chunk.type === "chunk" && chunk.isEntry).code
 const origin = "http://localhost:4873"
+const clientUrl = `${origin}/client.js`
 
 test("a waiting comment keeps its picture in IndexedDB across a reload", { timeout: 120_000 }, async (t) => {
   const browser = await chromium.launch()
@@ -87,7 +88,7 @@ async function outboxContext(t) {
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const context = await browser.newContext()
-  await context.route(`${origin}/**`, route => route.fulfill(route.request().url().endsWith("/client.js")
+  await context.route(`${origin}/**`, route => route.fulfill(route.request().url() === clientUrl
     ? { contentType: "text/javascript", body: client }
     : { contentType: "text/html", body: "" }))
   return context
@@ -97,8 +98,8 @@ test("replay reads the queue for selection and removal and checks each claim by 
   const context = await outboxContext(t)
   const page = await context.newPage()
   await page.goto(origin)
-  const result = await page.evaluate(async () => {
-    const { createCommentsClient, createIndexedDBOutboxStore } = await import("/client.js")
+  const result = await page.evaluate(async (url) => {
+    const { createCommentsClient, createIndexedDBOutboxStore } = await import(url)
     const store = createIndexedDBOutboxStore()
     const account = "ana"
     const input = { subject: { kind: "page", id: "/" }, anchor: { kind: "page" }, body: "Draft" }
@@ -154,7 +155,7 @@ test("replay reads the queue for selection and removal and checks each claim by 
     await cleared
     stop()
     return { sent, retries, replay }
-  })
+  }, clientUrl)
   assert.deepEqual(result.sent, ["d", "c", "b", "a"])
   assert.equal(result.retries, 4)
   const startupRefreshAndFinalCheck = 3
@@ -167,8 +168,8 @@ test("a peer edit during reload survives a pending retry and a claim handoff", a
   const peer = await context.newPage()
   for (const page of [first, peer]) {
     await page.goto(origin)
-    await page.evaluate(async () => {
-      const { createCommentsClient, createIndexedDBOutboxStore } = await import("/client.js")
+    await page.evaluate(async (url) => {
+      const { createCommentsClient, createIndexedDBOutboxStore } = await import(url)
       window.store = createIndexedDBOutboxStore()
       window.sent = []
       window.mount = () => {
@@ -185,7 +186,7 @@ test("a peer edit during reload survives a pending retry and a claim handoff", a
         })
         window.stopClient = window.comments.start()
       }
-    })
+    }, clientUrl)
   }
   await first.evaluate(async () => {
     await window.store.update("ana", drafts => {
