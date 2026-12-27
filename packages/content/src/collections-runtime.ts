@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
+import { createMarkdownCache } from "./markdown-cache.ts"
 import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
@@ -1287,8 +1288,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     warnUntypedFields(name, schema)
     const comarkSchema: JsonSchema = comarkJsonSchema(schema)
     const parsedTexts = new BoundedCache<Promise<ParsedText>>(10_000)
-    const parsedNodes = new BoundedCache<Promise<MarkdownDocument["nodes"]>>(256)
-    const parsing = new AsyncLocalStorage<readonly string[]>()
+    const parsedNodes = createMarkdownCache()
     const sessionCollection: SessionCollection = {
       name,
       lease: definition.editing.lease,
@@ -1494,7 +1494,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         }
         if (posted) {
           const { document, text } = posted
-          return withNodes ? await addNodes(document, () => text, true) : document
+          return withNodes ? await addNodes(opened, document, () => text, true) : document
         }
       }
       const digest = opened.files.get(target.path)
@@ -1503,7 +1503,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const parsed = await parseEntry(opened, entry)
       if (!listable(opened, parsed)) return null
       const document = documentOf(target.id, entry, parsed, opened.revision, updatedAt, sourceLocale)
-      return withNodes ? await addNodes(document, () => readText(opened, entry.path), true) : document
+      return withNodes ? await addNodes(opened, document, () => readText(opened, entry.path), true) : document
     }
 
     const { listing, referenceIndex } = createCollectionListing({ definition, fieldPath, index, searchFields, withUpdatedAt })
@@ -1558,21 +1558,20 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (!opened) return null
       const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale, options.canReadDocument)
       if (historical === undefined) return null
-      if (opened.files.has(pathFor(historical, locale))) return await withLocales(await read(opened, historical, locale, nodes), opened)
+      const ref = options.revision === undefined ? options.ref ?? defaultRef() : "historical"
+      if (opened.files.has(pathFor(historical, locale))) return await withLocales(await read(opened, historical, locale, nodes, ref), opened)
       if (locale === sourceLocale) return null
-      const source = await read(opened, historical, sourceLocale, nodes)
+      const source = await read(opened, historical, sourceLocale, nodes, ref)
       return await withLocales(source && fallbackOf(source, locale), opened)
     }
 
-    async function addNodes(document: IndexedDocument, text: () => string | Promise<string>, marked = false): Promise<IndexedDocument> {
+    async function addNodes(opened: OpenedRevision, document: IndexedDocument, text: () => string | Promise<string>, marked = false, ref = "draft"): Promise<IndexedDocument> {
       if (!parseMarkdown || format !== "markdown") return document
       options.assertMarkdownOpen?.()
       const { path, digest } = document
       const parse = async () => await parseMarkdown(name, path, await text(), comarkSchema, marked)
-      const key = `${digest}:${path}${marked ? ":marked" : ""}`
-      const active = parsing.getStore() ?? []
-      if (active.includes(key)) throw contentErrorDiagnostics.CONTENT_PARSER_CYCLE({ path })
-      document.nodes = await memoize(parsedNodes, key, () => parsing.run([...active, key], parse))
+      const key = JSON.stringify([opened.key, ref, defaultRef(), previewFrame(), path, digest, marked])
+      document.nodes = await parsedNodes(key, path, parse)
       return document
     }
 
@@ -1604,7 +1603,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return document
     }
 
-    async function read(opened: OpenedRevision, id: string, locale: string | undefined, nodes: boolean): Promise<IndexedDocument | null> {
+    async function read(opened: OpenedRevision, id: string, locale: string | undefined, nodes: boolean, ref: string): Promise<IndexedDocument | null> {
       const path = pathFor(id, locale)
       const digest = opened.files.get(path)
       if (digest === undefined) return null
@@ -1612,7 +1611,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const parsed = await parseEntry(opened, entry)
       if (parsed.malformed || (parsed.issues && opened.revision.ref === "published")) throw contentInvalid(name, id, path, parsed.issues)
       const document = documentOf(id, entry, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
-      return nodes ? await addNodes(document, () => readText(opened, path)) : document
+      return nodes ? await addNodes(opened, document, () => readText(opened, path), false, ref) : document
     }
 
     async function raw(id: string, options: ContentReadOptions = {}): Promise<ContentRawDocument | null> {

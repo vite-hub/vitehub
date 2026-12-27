@@ -178,6 +178,32 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
     }
   })
 
+  it("keeps draft dependencies out of unchanged published Markdown", async () => {
+    let related: (() => Promise<string>) | undefined
+    const plugin: ContentPlugin = {
+      name: "related-title",
+      setup(instance) {
+        instance.hooks.hook("file:parsed", async ({ file }) => {
+          if (related && file?.meta.key.endsWith("/one.md")) file.nodes.push(["p", {}, await related()])
+        })
+      },
+    }
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+      plugins: [plugin],
+    })
+    const posts = content.collection("posts")
+    await posts.save("one", { data: { title: "One" }, body: "Body" })
+    await posts.save("two", { data: { title: "Public" }, body: "Body" })
+    await content.publish()
+    await posts.save("two", { data: { title: "Private" }, body: "Body" })
+    for (const ref of ["draft", "published"] as const) {
+      related = async () => (await posts.get("two", { ref }))?.data.title ?? ""
+      expect((await posts.get("one", { ref }))?.nodes).toContainEqual(["p", {}, ref === "draft" ? "Private" : "Public"])
+    }
+  })
+
   it("rejects cached and cold Markdown reads after disposal", async () => {
     const content = defineContent({
       workspace: await createHistoryWorkspace(),
