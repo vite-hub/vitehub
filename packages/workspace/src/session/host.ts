@@ -3,7 +3,7 @@ import { posix } from "node:path"
 import { normalizeExecutionAuthority } from "@vite-hub/runtime"
 
 import { workspaceConflict, workspaceError } from "../core/errors.ts"
-import { contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { contentToBytes, decodeFile, createWorkspaceExclusionMatcher, normalizeSafeWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { createSnapshotFromEntries, diffSnapshots } from "../storage/utils.ts"
 import { assertDiffInsideSessionPaths, assertPathInSessionScope, createSessionScope, filterSessionDiff, leafDirectories, pathInSessionScope, pathIntersectsSessionScope, scopedSearchQuery } from "./scope.ts"
@@ -421,13 +421,14 @@ async function listHostEntries(host: WorkspaceSessionHost, root: string, options
   abortSignal?.throwIfAborted()
   await assertHostWorkspaceRoot(host, root, abortSignal)
   const workspacePath = normalizeSafeWorkspacePath(path, { allowEmpty: true, allowReserved: true })
-  if (isExcludedWorkspacePath(workspacePath, excluded)) return []
+  const isExcluded = createWorkspaceExclusionMatcher(excluded)
+  if (isExcluded(workspacePath)) return []
   const hostExcluded = excluded.map(item => toHostPath(root, normalizeWorkspacePath(item)))
   const listed = await inspectHost(host, async () => await host.fs.list(toHostPath(root, workspacePath), { exclude: hostExcluded, recursive, signal: abortSignal }), abortSignal)
   const entries = listed
     .map(entry => ({ executable: entry.executable, workspaceEntry: toWorkspaceEntry(root, entry) }))
     .filter(({ workspaceEntry }) => workspaceEntry.path && (includeGit || !gitMetadataRoot(workspaceEntry.path)))
-    .filter(({ workspaceEntry }) => !isExcludedWorkspacePath(workspaceEntry.path, excluded) && (!include || include(workspaceEntry)))
+    .filter(({ workspaceEntry }) => !isExcluded(workspaceEntry.path) && (!include || include(workspaceEntry)))
     .sort((left, right) => left.workspaceEntry.path.localeCompare(right.workspaceEntry.path))
   if (options.resolveExecutable === false) return entries.map(entry => entry.workspaceEntry)
   return await mapHostInspections(host, entries, async ({ executable, workspaceEntry }, batch) => {

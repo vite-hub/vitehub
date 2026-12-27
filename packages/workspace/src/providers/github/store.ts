@@ -7,7 +7,7 @@ import { createWorkspaceGlobMatcher } from "../../core/glob.ts";
 import {
   contentStreamToBytes,
   contentToBytes,
-  isExcludedWorkspacePath,
+  createWorkspaceExclusionMatcher,
   normalizeSafeWorkspacePath,
   normalizeSafeWorkspacePattern,
   normalizeWorkspacePath,
@@ -878,14 +878,15 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     options: ListOptions & { matches?: (path: string) => boolean },
     resolveSymlinks = true,
   ): Promise<WorkspaceEntry[]> {
+    const isExcluded = createWorkspaceExclusionMatcher(options.exclude);
     const entries = new Map<string, WorkspaceEntry>();
     for (const file of this.#files.values()) {
-      if (isReservedWorkspacePath(file.path) || isExcludedWorkspacePath(file.path, options.exclude)) continue;
+      if (isReservedWorkspacePath(file.path) || isExcluded(file.path)) continue;
       if (options.matches) {
         if (!options.matches(file.path)) continue;
       } else {
         for (const dir of parentDirectories(file.path)) {
-          if (isExcludedWorkspacePath(dir, options.exclude)) continue;
+          if (isExcluded(dir)) continue;
           if (this.#entryInPrefix(dir, prefix, options))
             entries.set(dir, { path: dir, type: "directory" });
         }
