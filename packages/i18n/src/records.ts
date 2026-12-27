@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import { editRecord, parseRecord, verifyRecord } from "@diglot/core"
 import { readRecord, serialiseRecord } from "@diglot/store"
 import { generateMessageId } from "@lingui/message-utils/generateMessageId"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { lock } from "proper-lockfile"
 
 import { diglotSegment, isVisible, messageSegment, recordPath, recordSegment, validateMessagePlaceholders } from "./record-format.ts"
@@ -31,6 +32,7 @@ export interface RecordProblem {
 
 const shardRe = /^[\da-f]{2}$/
 const fileRe = /^([\da-f]{16})\.json$/
+const readRecordConcurrency = 32
 
 async function names(folder: string): Promise<string[]> {
   return readdir(folder).then(entries => entries.sort(), (error: NodeJS.ErrnoException) => {
@@ -39,46 +41,61 @@ async function names(folder: string): Promise<string[]> {
   })
 }
 
+type RecordReadOutcome =
+  | { kind: "record", id: string, record: TranslationRecord }
+  | { kind: "problem", problem: RecordProblem }
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+async function readRecordFile({ file, hash, shard }: { file: string, hash: string, shard: string }): Promise<RecordReadOutcome> {
+  let value: unknown
+  try {
+    value = JSON.parse(await readFile(file, "utf8"))
+  }
+  catch (error) {
+    return { kind: "problem", problem: { file, problem: `It is not valid JSON: ${errorMessage(error)}` } }
+  }
+  let record: TranslationRecord
+  try {
+    record = parseRecord(value)
+  }
+  catch (error) {
+    return { kind: "problem", problem: { file, problem: `It is not a Diglot record: ${errorMessage(error)}` } }
+  }
+  if (record.hash !== hash || !hash.startsWith(shard)) {
+    return { kind: "problem", problem: { file, problem: "Its `hash` does not match its path." } }
+  }
+  if (recordSegment(record).hash !== hash) {
+    return { kind: "problem", problem: { file, problem: "Its `source` and `salt` do not match its `hash`. Edit `text` only." } }
+  }
+  return { kind: "record", id: messageId(record.source, record.salt), record }
+}
+
 /**
  * Read the records of one locale from `<locale>/segments/<hh>/<hash>.json`, by message ID. Files that are not
  * records, or whose source does not match their hash, are problems.
  */
 export async function readRecords(root: string, locale: string): Promise<{ records: TranslationRecords, problems: RecordProblem[] }> {
   const folder = join(root, locale, "segments")
-  const records: TranslationRecords = {}
-  const problems: RecordProblem[] = []
-  for (const shard of await names(folder)) {
-    if (!shardRe.test(shard)) continue
-    for (const name of await names(join(folder, shard))) {
+  const shards = (await names(folder)).filter(shard => shardRe.test(shard))
+  const shardFiles = await mapWithLimit(shards, readRecordConcurrency, async (shard) => {
+    const entries = await names(join(folder, shard))
+    const files: Array<{ file: string, hash: string, shard: string }> = []
+    for (const name of entries) {
       const hash = fileRe.exec(name)?.[1]
       if (!hash) continue
-      const file = join(folder, shard, name)
-      let value: unknown
-      try {
-        value = JSON.parse(await readFile(file, "utf8"))
-      }
-      catch (error) {
-        problems.push({ file, problem: `It is not valid JSON: ${(error as Error).message}` })
-        continue
-      }
-      let record
-      try {
-        record = parseRecord(value)
-      }
-      catch (error) {
-        problems.push({ file, problem: `It is not a Diglot record: ${(error as Error).message}` })
-        continue
-      }
-      if (record.hash !== hash || !hash.startsWith(shard)) {
-        problems.push({ file, problem: "Its `hash` does not match its path." })
-        continue
-      }
-      if (recordSegment(record).hash !== hash) {
-        problems.push({ file, problem: "Its `source` and `salt` do not match its `hash`. Edit `text` only." })
-        continue
-      }
-      records[messageId(record.source, record.salt)] = record
+      files.push({ file: join(folder, shard, name), hash, shard })
     }
+    return files
+  })
+  const outcomes = await mapWithLimit(shardFiles.flat(), readRecordConcurrency, readRecordFile)
+  const records: TranslationRecords = {}
+  const problems: RecordProblem[] = []
+  for (const outcome of outcomes) {
+    if (outcome.kind === "record") records[outcome.id] = outcome.record
+    else problems.push(outcome.problem)
   }
   return { records, problems }
 }
