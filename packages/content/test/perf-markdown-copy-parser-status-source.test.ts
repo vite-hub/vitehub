@@ -3,6 +3,7 @@ import { files, github } from "@vite-hub/source"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
+import { draftBases } from "../src/collections-helpers.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { sourceFileIndex } from "../src/content-source.ts"
 import { contentSource } from "../src/index.ts"
@@ -200,6 +201,12 @@ describe("renderMarkdownCopy() fast-path and pooled parser", () => {
 })
 
 describe("collection.status(id) single-document fast-path", { timeout: 30_000 }, () => {
+  it("recovers draft bases when an unrelated digest is malformed", () => {
+    const revision = { id: "draft", ref: "draft", parentId: "parent", createdAt: new Date(), metadata: { content: { bases: { other: 42 } } } }
+    expect(draftBases(revision, "posts/one.md")).toBeUndefined()
+    expect(draftBases(revision)).toBeUndefined()
+  })
+
   it("skips unrelated publish receipts on a fork-backed draft", async () => {
     let calls = 0
     const workspace = await createHistoryWorkspace({

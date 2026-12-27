@@ -86,22 +86,22 @@ export function createComarkHistorySource(input: {
   }
 }
 
+const validatedDraftBases = new WeakSet<object>()
+
 export function draftBases(revision: WorkspaceRevision | null | undefined, target?: string): Record<string, string | null> | undefined {
   const content: unknown = revision?.metadata?.content
   const bases: unknown = content !== null && Object(content) === content ? Reflect.get(Object(content), "bases") : undefined
   if (bases === null || Object(bases) !== bases || Array.isArray(bases)) return
   const result: Record<string, string | null> = Object.create(null)
-  if (target !== undefined) {
-    if (!Object.hasOwn(Object(bases), target)) return result
-    const digest: unknown = Reflect.get(Object(bases), target)
-    if (digest !== null && typeof digest !== "string") return
-    result[target] = digest
+  if (target !== undefined && validatedDraftBases.has(Object(bases))) {
+    if (Object.hasOwn(Object(bases), target)) result[target] = Reflect.get(Object(bases), target)
     return result
   }
   for (const [path, digest] of Object.entries(Object(bases))) {
     if (digest !== null && String(digest) !== digest) return
-    result[path] = digest
+    if (target === undefined || path === target) result[path] = digest
   }
+  validatedDraftBases.add(Object(bases))
   return result
 }
 
