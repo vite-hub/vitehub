@@ -129,6 +129,23 @@ function matchTrackedTag(text: string, pos: number, finish: number): { closing: 
   return { closing, name: text.slice(nameStart, nameEnd).toLowerCase() }
 }
 
+function hasTrailingIncompleteUtf8(chunk: Uint8Array): boolean {
+  const length = chunk.byteLength
+  if (length === 0) return false
+  const last = chunk[length - 1]!
+  if (last < 0x80) return false
+  let continuations = 0
+  let index = length - 1
+  while (index >= 0 && continuations < 3 && (chunk[index]! & 0xC0) === 0x80) {
+    continuations++
+    index--
+  }
+  if (index < 0) return true
+  const lead = chunk[index]!
+  const expected = lead >= 0xF0 ? 3 : lead >= 0xE0 ? 2 : lead >= 0xC0 ? 1 : 0
+  return continuations < expected
+}
+
 /**
  * Scan HTML tokens across chunks; only active script elements can own the loader marker. `late` gives more markup for
  * the end of the body, with the nonce of the loader tag. It is called once, when the transform reaches `</body>` or the
@@ -144,11 +161,17 @@ export function pageToolsHtmlTransform(loader: string, late?: (nonce: string | u
   let templates = 0
   let present = false
   let done = false
+  let decoderPending = false
   const ending = () => late?.(loaderNonce) ?? ""
 
   return new TransformStream({
     transform(chunk, controller) {
+      if (done && !pending && !decoderPending) {
+        if (chunk.byteLength) controller.enqueue(chunk)
+        return
+      }
       const decoded = decoder.decode(chunk, { stream: true })
+      decoderPending = hasTrailingIncompleteUtf8(chunk)
       if (done) {
         const text = pending ? pending + decoded : decoded
         pending = ""

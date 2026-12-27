@@ -56,12 +56,60 @@ export function readEnvironmentReportFolder(dir: string): BundleEnvironmentRepor
   })
 }
 
+const bundleBuildFile = ".build"
+
+interface BuildMarker {
+  build: string
+  files: string[]
+}
+
+function readBuildMarker(dir: string): BuildMarker | undefined {
+  try {
+    const lines = readFileSync(join(dir, bundleBuildFile), "utf8").split("\n").map(line => line.trim()).filter(Boolean)
+    if (!lines.length) return undefined
+    return { build: lines[0]!, files: lines.slice(1) }
+  }
+  catch {
+    return undefined
+  }
+}
+
+function writeBuildMarker(dir: string, build: string, files: readonly string[]): void {
+  writeFileSync(join(dir, bundleBuildFile), `${[build, ...files].join("\n")}\n`)
+}
+
 /** Writes the report of one environment and removes the reports of older builds. */
 export function writeEnvironmentReport(root: string, report: BundleEnvironmentReport): void {
   const dir = join(root, bundleReportDir)
   mkdirSync(dir, { recursive: true })
-  for (const old of readEnvironmentReports(root)) {
-    if (old.build !== report.build) rmSync(join(dir, `${old.environment}.json`), { force: true })
+  const fileName = `${report.environment}.json`
+  const marker = readBuildMarker(dir)
+  if (marker && marker.build === report.build) {
+    writeFileSync(join(dir, fileName), `${JSON.stringify(report)}\n`)
+    if (!marker.files.includes(fileName)) writeBuildMarker(dir, report.build, [...marker.files, fileName])
+    return
   }
-  writeFileSync(join(dir, `${report.environment}.json`), `${JSON.stringify(report)}\n`)
+  const tracked = new Set(marker?.files ?? [])
+  for (const oldFile of tracked) rmSync(join(dir, oldFile), { force: true })
+  let existingFiles: string[] = []
+  try {
+    existingFiles = readdirSync(dir).filter(file => file.endsWith(".json") && !tracked.has(file))
+  }
+  catch {
+    existingFiles = []
+  }
+  const keptFiles = new Set<string>([fileName])
+  for (const file of existingFiles) {
+    try {
+      const value: unknown = JSON.parse(readFileSync(join(dir, file), "utf8"))
+      if (!isReport(value)) continue
+      if (value.build !== report.build) rmSync(join(dir, file), { force: true })
+      else keptFiles.add(file)
+    }
+    catch {
+      continue
+    }
+  }
+  writeFileSync(join(dir, fileName), `${JSON.stringify(report)}\n`)
+  writeBuildMarker(dir, report.build, [...keptFiles])
 }

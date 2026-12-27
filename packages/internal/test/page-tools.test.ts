@@ -1031,6 +1031,11 @@ describe("pageToolsHtmlTransform streaming batching and chunk-boundary parity", 
         late: () => "<!--late-->",
         loader: loaderTag,
       },
+      {
+        html: `<html><body><p>Body</p></body><!-- trailing 🐸日本語 --></html>`,
+        late: () => "<!--late-->",
+        loader: loaderTag,
+      },
     ]
     for (const fixture of fixtures) {
       const bytes = new TextEncoder().encode(fixture.html)
@@ -1040,5 +1045,36 @@ describe("pageToolsHtmlTransform streaming batching and chunk-boundary parity", 
         expect(chunked.output).toEqual(full.output)
       }
     }
+  })
+
+  it("derives distinct cached bootstrap ETags for distinct upstream ETags and script tags", async () => {
+    let upstreamEtag = '"page-a"'
+    let nonce = "n-a"
+    const app = {
+      fetch() {
+        return new Response("<html><body>Hi</body></html>", {
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "etag": upstreamEtag,
+            "cache-control": "public, max-age=60",
+            "content-security-policy": `script-src 'nonce-${nonce}'`,
+          },
+        })
+      },
+    }
+    registerViteHubPageTool(app, comments)
+    installViteHubPageTools(app)
+
+    const etagA = (await app.fetch(new Request("http://site.test/", { headers: { accept: "text/html" } }))).headers.get("etag")
+    upstreamEtag = '"page-b"'
+    const etagB = (await app.fetch(new Request("http://site.test/", { headers: { accept: "text/html" } }))).headers.get("etag")
+    nonce = "n-b"
+    const etagC = (await app.fetch(new Request("http://site.test/", { headers: { accept: "text/html" } }))).headers.get("etag")
+    upstreamEtag = '"page-a"'
+    nonce = "n-a"
+    const etagA2 = (await app.fetch(new Request("http://site.test/", { headers: { accept: "text/html" } }))).headers.get("etag")
+
+    expect(new Set([etagA, etagB, etagC]).size).toBe(3)
+    expect(etagA2).toBe(etagA)
   })
 })
