@@ -179,6 +179,17 @@ describe("native auto-merge", () => {
   })
 
   it.each([
+    "Plain update without at-signs.",
+    "Check a && b and &lt;div&gt; without mentions.",
+    "Use `const x = a & b;` in code.",
+  ])("allows non-mention text without literal at-signs: %s", async (body) => {
+    const f = await fixture({ mentionAllowlist: ["stefina"], restrictCommentMentions: true })
+    await f.operations.comment(body)
+    await f.operations.mention("stefina", body)
+    expect(f.comments()).toEqual([body, `@stefina\n\n${body}`])
+  })
+
+  it.each([
     "foo+@bar_baz.example",
     "foo+@bar.example_test",
     "foo+@bar_.example",
@@ -240,6 +251,11 @@ describe("native auto-merge", () => {
     "~~~text\n@example\n~~~~\n@other-user",
     "Use `unclosed @other-user",
     "Use \\`@other-user\\` as text",
+    "&#64;other-user",
+    "&#0064;other-user",
+    "&#x40;other-user",
+    "&#X040;other-user",
+    "&commat;other-user",
   ])("rejects wrapped mention %s before making GitHub calls", async (body) => {
     const f = await fixture({ restrictCommentMentions: true })
     await expect(f.operations.comment(body)).rejects.toThrow(/guarded mention capability/)

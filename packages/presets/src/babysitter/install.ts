@@ -4,6 +4,7 @@ import { access, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile }
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import type { BabysitterInstall } from "../babysitter.ts";
 import { removeTree } from "../internal/remove-tree.ts";
@@ -46,46 +47,85 @@ async function detectInstallCommand(cwd: string): Promise<string[] | undefined> 
     : ["yarn", "install", "--immutable", "--mode=skip-builds"];
 }
 
+const installKeyIoConcurrency = 32;
+const treeCopyConcurrency = 6;
+const rootInstallFiles = ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", ".npmrc"] as const;
+
+function comparePathSegments(left: readonly string[], right: readonly string[]): number {
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index++) {
+    const order = left[index]!.localeCompare(right[index]!);
+    if (order !== 0) return order;
+  }
+  return left.length - right.length;
+}
+
 /** Scope isolated pnpm trees to a repository and its lockfile, workspace manifests, config, patches and Node. */
 export async function pnpmInstallKey(cwd: string, repository = cwd): Promise<string> {
   const hash = createHash("sha256").update("isolated-v2\0").update(repository).update("\0").update(process.version);
-  for (const file of ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", ".npmrc"]) {
-    hash.update(`\0${file}\0`).update(await readFile(join(cwd, file)).catch(() => ""));
-  }
-  const manifests = async (directory: string): Promise<void> => {
-    for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-      if ([".git", "node_modules"].includes(entry.name)) continue;
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) await manifests(path);
-      else if (entry.name === "package.json" || entry.name === ".npmrc") {
-        hash.update(`\0${relative(cwd, path)}\0`).update(await readFile(path));
+  const rootContentsPromise = Promise.all(rootInstallFiles.map(file => readFile(join(cwd, file)).catch(() => "")));
+  const patchesPromise = readdir(join(cwd, "patches"), { recursive: true, withFileTypes: true }).catch(() => []);
+  const manifestPaths: string[] = [];
+  let frontier: string[] = [cwd];
+  while (frontier.length) {
+    const batches = await mapWithLimit(frontier, installKeyIoConcurrency, async (directory) => {
+      const subdirs: string[] = [];
+      for (const entry of await readdir(directory, { withFileTypes: true })) {
+        if (entry.name === ".git" || entry.name === "node_modules") continue;
+        const path = join(directory, entry.name);
+        if (entry.isDirectory()) subdirs.push(path);
+        else if (entry.name === "package.json" || entry.name === ".npmrc") manifestPaths.push(path);
       }
-    }
-  };
-  await manifests(cwd);
-  const patches = await readdir(join(cwd, "patches"), { recursive: true, withFileTypes: true }).catch(() => []);
-  for (const file of patches.filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name)).sort()) {
-    hash.update(`\0${relative(cwd, file)}\0`).update(await readFile(file));
+      return subdirs;
+    });
+    frontier = batches.flat();
+  }
+  const manifests = manifestPaths
+    .map(path => {
+      const rel = relative(cwd, path);
+      return { path, rel, segments: rel.split(sep) };
+    })
+    .sort((left, right) => comparePathSegments(left.segments, right.segments));
+  const [rootContents, manifestContents, patches] = await Promise.all([
+    rootContentsPromise,
+    mapWithLimit(manifests, installKeyIoConcurrency, entry => readFile(entry.path)),
+    patchesPromise,
+  ]);
+  const patchFiles = patches.filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name)).sort();
+  const patchContents = await mapWithLimit(patchFiles, installKeyIoConcurrency, file => readFile(file));
+  for (let index = 0; index < rootInstallFiles.length; index++) {
+    hash.update(`\0${rootInstallFiles[index]!}\0`).update(rootContents[index]!);
+  }
+  for (let index = 0; index < manifests.length; index++) {
+    hash.update(`\0${manifests[index]!.rel}\0`).update(manifestContents[index]!);
+  }
+  for (let index = 0; index < patchFiles.length; index++) {
+    hash.update(`\0${relative(cwd, patchFiles[index]!)}\0`).update(patchContents[index]!);
   }
   return hash.digest("hex").slice(0, 32);
 }
 
 async function nodeModulesTrees(cwd: string): Promise<string[]> {
   const trees: string[] = [];
-  const walk = async (directory: string, depth: number) => {
-    for (const entry of await readdir(join(cwd, directory), { withFileTypes: true }).catch(() => [])) {
-      if (!entry.isDirectory() || entry.name === ".git") continue;
-      const path = directory ? join(directory, entry.name) : entry.name;
-      if (entry.name === "node_modules") trees.push(path);
-      else if (depth < 4) await walk(path, depth + 1);
-    }
-  };
-  await walk("", 0);
-  return trees;
+  let frontier: Array<{ directory: string; depth: number }> = [{ directory: "", depth: 0 }];
+  while (frontier.length) {
+    const batches = await mapWithLimit(frontier, installKeyIoConcurrency, async ({ directory, depth }) => {
+      const next: Array<{ directory: string; depth: number }> = [];
+      for (const entry of await readdir(join(cwd, directory), { withFileTypes: true }).catch(() => [])) {
+        if (!entry.isDirectory() || entry.name === ".git") continue;
+        const path = directory ? join(directory, entry.name) : entry.name;
+        if (entry.name === "node_modules") trees.push(path);
+        else if (depth < 4) next.push({ directory: path, depth: depth + 1 });
+      }
+      return next;
+    });
+    frontier = batches.flat();
+  }
+  return trees.sort();
 }
 
 async function removeNodeModules(cwd: string): Promise<void> {
-  for (const tree of await nodeModulesTrees(cwd)) await removeTree(join(cwd, tree)).catch(() => {});
+  await mapWithLimit(await nodeModulesTrees(cwd), treeCopyConcurrency, tree => removeTree(join(cwd, tree)).catch(() => {}));
 }
 
 function untilSettled(running: Promise<void>, signal: AbortSignal): Promise<void> {
@@ -157,11 +197,11 @@ export function createBabysitterInstaller(install: BabysitterInstall, env: Recor
     const entry = join(cache.directory, key);
     const trees: unknown = await readFile(join(entry, "trees.json"), "utf8").then(text => JSON.parse(text), () => undefined);
     if (!Array.isArray(trees) || !trees.every(tree => hasRuntimeType(tree, "string") && !isAbsolute(tree) && !tree.split(sep).includes(".."))) return false;
-    for (const tree of trees) if (await exists(join(cwd, tree))) return false;
-    for (const tree of trees) {
+    if ((await mapWithLimit(trees, installKeyIoConcurrency, tree => exists(join(cwd, tree)))).some(Boolean)) return false;
+    await mapWithLimit(trees, treeCopyConcurrency, async (tree) => {
       await mkdir(dirname(join(cwd, tree)), { recursive: true });
       await execFileAsync("cp", ["-a", "--reflink=auto", join(entry, "files", tree), join(cwd, tree)], { signal });
-    }
+    });
     const now = new Date();
     await utimes(entry, now, now).catch(() => {});
     return true;
@@ -175,10 +215,10 @@ export function createBabysitterInstaller(install: BabysitterInstall, env: Recor
     try {
       const trees = await nodeModulesTrees(cwd);
       if (!trees.length) return;
-      for (const tree of trees) {
+      await mapWithLimit(trees, treeCopyConcurrency, async (tree) => {
         await mkdir(dirname(join(staging, "files", tree)), { recursive: true });
         await execFileAsync("cp", ["-a", "--reflink=auto", join(cwd, tree), join(staging, "files", tree)]);
-      }
+      });
       await writeFile(join(staging, "trees.json"), JSON.stringify(trees));
       await rename(staging, entry);
     } catch {

@@ -6,6 +6,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { fileURLToPath } from "node:url";
 import { presetsBuildRevision } from "../internal/build-revision.ts";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { invariant } from "@vite-hub/internal/invariant";
 import * as v from "valibot";
 import { join, resolve } from "node:path";
@@ -1886,14 +1887,15 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const bootstrapRepositories = new Set(eventScopedBootstrap ? [] : repositories);
     step("bootstrap");
     const bootstrap = new Map(bootstrapRepositories.size ? await pullRequestInbox.metaEntries(bootstrapPrefix) : []);
-    for (const repository of bootstrapRepositories) {
+    await mapWithLimit([...bootstrapRepositories], 8, async (repository) => {
+      signal.throwIfAborted();
       step("bootstrap", repository);
       const key = bootstrapPrefix + repository;
       const previous = bootstrap.get(key);
-      if (isRuntimeRecord(previous) && hasRuntimeType(previous.at, "string") && Date.now() - Date.parse(previous.at) < 30 * 60_000) continue;
+      if (isRuntimeRecord(previous) && hasRuntimeType(previous.at, "string") && Date.now() - Date.parse(previous.at) < 30 * 60_000) return;
       const nextKey = `${key}:next`;
       const next = bootstrap.get(nextKey);
-      if (typeof next === "number" && next > Date.now()) continue;
+      if (typeof next === "number" && next > Date.now()) return;
       await pullRequestInbox.setMeta(nextKey, Date.now() + 2 * 60_000, signal);
       try {
         const prs = await readPulls(repository, { state: "open", limit: 10_000 }, signal);
@@ -1905,7 +1907,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         await noteForgeQuota(error, "bootstrap");
         schedulerError("babysitter.bootstrap.failed", error, { repository });
       }
-    }
+    });
     step("main-repair");
     await checkMainRepairs(repositories, track, signal);
     step("fork-head-sweep");
