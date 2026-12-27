@@ -1,6 +1,6 @@
 import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { matchMcpUriTemplate, mcpArgumentsInvalid, mcpElicitationMissing, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
-import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { applicationRequestOrigin, setApplicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { standardIssueText, standardJsonSchema } from "@vite-hub/internal/standard-schema"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
@@ -634,6 +634,7 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
       }
     }
     const { forward, rpc } = await peekRpcRequest(request)
+    if (forward !== request) setApplicationRequestOrigin(forward, applicationRequestOrigin(request))
     const calledToolName = rpc?.method === "tools/call" && typeof rpc.params?.name === "string" ? rpc.params.name : undefined
     const signedIn = caller
     let context: Promise<McpToolContext> | undefined

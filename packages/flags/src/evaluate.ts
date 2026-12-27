@@ -163,7 +163,7 @@ export function evaluateFlag(
 ): FlagExplanation {
   const { rule, usersSet, rolesSet } = resolveCompiledRule(flag, storedRule, options?.compiled)
   const choice = flag.userChoice && user && isFlagValue(flag, storedChoice) ? storedChoice : undefined
-  const base = { flag: name, rule: rule ?? null, choice: choice ?? null }
+  const base = { flag: name, rule: rule ? structuredClone(rule) : null, choice: choice ?? null }
   if (rule && !hasConditions(rule)) return { ...base, value: rule.value, source: "everyone" }
   if (choice !== undefined) return { ...base, value: choice, source: "choice" }
   const condition = rule && matchedCondition(name, rule, user, options?.roles, usersSet, rolesSet)

@@ -12,7 +12,7 @@ import { splitSqlStatements } from "../../database/src/internal/migration-sql.ts
 
 import { flagsConsoleSection } from "../src/console.ts"
 import { createDrizzleFlagsStore, flagsPostgresTables, flagsTableNames, flagsTables } from "../src/database.ts"
-import { percentBucket } from "../src/evaluate.ts"
+import { parseCachedFlagRuleJson, percentBucket } from "../src/evaluate.ts"
 import { defineFlags, setFlagChoice, useFlags } from "../src/index.ts"
 import { flagsOperations } from "../src/operations.ts"
 import { clearFlagRule, explainFlag, handleFlagsRequest, installFlags, listFlags, readPublicFlags, setFlagRule } from "../src/runtime.ts"
@@ -597,14 +597,29 @@ describe("percent", () => {
     expect(ten.size / users.length).toBeGreaterThan(0.07)
     expect(ten.size / users.length).toBeLessThan(0.13)
   })
+})
 
-  it("evicts older entries cleanly when more than 256 distinct rules pass through the LRU cache", async () => {
+describe("cached flag rules", () => {
+  it("isolates explanations from subsequent evaluations", async () => {
     installFlags({ definition, store: await sqliteStore() })
-    for (let index = 0; index < 260; index += 1) {
-      await setFlagRule("newEditor", { value: index % 2 === 0, users: [`lru_user_${index}`] })
-    }
-    expect((await useFlags({ user: { id: "lru_user_259" } })).newEditor).toBe(false)
-    await setFlagRule("newEditor", { value: true, users: ["lru_user_259"] })
-    expect((await useFlags({ user: { id: "lru_user_259" } })).newEditor).toBe(true)
+    const rule = { value: true, users: [ada.id], roles: ["admin"] }
+    await setFlagRule("newEditor", rule)
+    const [, explanation] = await explainFlag("newEditor", ada)
+    if (!explanation?.rule) throw new Error("Missing rule")
+    explanation.rule.value = false
+    Object.assign(explanation.rule.users!, ["other"])
+    Object.assign(explanation.rule.roles!, ["other"])
+    expect((await useFlags({ user: ada })).newEditor).toBe(true)
+    expect((await explainFlag("newEditor", ada))[1]?.rule).toEqual(rule)
+  })
+
+  it("evicts the oldest entry after 256 other distinct rules", () => {
+    const read = (index: number) => parseCachedFlagRuleJson(JSON.stringify({ value: true, users: [`lru_user_${index}`] }))
+    const first = read(0)
+    expect(read(0)).toBe(first)
+    for (let index = 1; index <= 256; index += 1) read(index)
+    const revisited = read(0)
+    expect(revisited).not.toBe(first)
+    expect(revisited.rule).toEqual(first.rule)
   })
 })

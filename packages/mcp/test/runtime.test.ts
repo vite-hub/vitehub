@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm"
 
 import { toStandardJsonSchema } from "@valibot/to-json-schema"
+import { setApplicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { HTTPError } from "h3"
 import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
@@ -26,8 +27,8 @@ const whoami = defineMcpTool({
   handler: (_input, { caller }) => caller ? `Hello ${caller.user.name}` : "Hello stranger",
 })
 
-function event(body: unknown, headers: Record<string, string> = {}): H3Event {
-  const req = new Request("https://app.example.com/mcp", { body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers }, method: "POST" })
+function event(body: unknown, headers: Record<string, string> = {}, url = "https://app.example.com/mcp"): H3Event {
+  const req = new Request(url, { body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers }, method: "POST" })
   return { req, url: new URL(req.url) } as unknown as H3Event
 }
 
@@ -265,6 +266,14 @@ describe("app MCP prompts, resources, and server info", () => {
       tools: { listChanged: false },
     })
     expect((await rpc({}, "prompts/list")).body.error?.code).toBe(-32601)
+  })
+
+  it("preserves the configured browser origin when forwarding a POST behind a proxy", async () => {
+    const handler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { add } })
+    const origin = "https://app.example.com"
+    const incoming = event({ id: 1, jsonrpc: "2.0", method: "tools/list" }, { origin }, "http://upstream/mcp")
+    setApplicationRequestOrigin(incoming.req, origin)
+    expect((await handler(incoming)).status).toBe(200)
   })
 
   it("sends the configured instructions and server info, with icons on the request origin", async () => {
