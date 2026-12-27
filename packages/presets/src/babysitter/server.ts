@@ -55,7 +55,7 @@ import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type Prog
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderInfrastructureError, isProviderRateLimit } from "./provider-quota.ts";
 import { baseFixedSinceFailure, staleBaseOverlap, type BaseFreshnessReader } from "./base-freshness.ts";
 import { createCiQueueLimit, queuedRunLimit, queueParkLimitMs } from "./ci-queue.ts";
-import { currentActionRuns, failedOwnActions, inheritedBypassSafety, inheritedCheckEvaluation, jobFailureFacts, parseFailedActionOutput, sameActionFailure, unrelatedFailureWait, type FailedActionOutput, type FailureCause, type InheritedCheckEvaluation, type JobFailureFacts } from "./ci-attribution.ts";
+import { currentActionRuns, failedOwnActions, inheritedBypassSafety, inheritedCheckEvaluation, parseJobFailure, sameActionFailure, unrelatedFailureWait, type FailureCause, type InheritedCheckEvaluation } from "./ci-attribution.ts";
 import { nonDefaultBase, stackRetargetBase, resolveStackRetargetBase, directMergeBranchSafety, sameRepositoryBranches, stackChildBaseDeletion, foldParent, foldMethod, headInBaseRepository, inGitHubStack, isForkHead, nativeStackCleanupBlocker, nativeStackTrunkBlocker, openStackParent, runsOnPush } from "./stack.ts";
 import { babysitterModelAdmission, type BabysitterAdmissionResult } from "./admission.ts";
 import { boundedMergeReady } from "./merge-ready.ts";
@@ -757,7 +757,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   /** What one failed Actions job's log shows, cached by job and completion. Undefined when the log is unavailable. */
-  const jobFailures = new Map<string, { facts: JobFailureFacts; output: FailedActionOutput | undefined }>();
+  const jobFailures = new Map<string, ReturnType<typeof parseJobFailure>>();
   async function jobFailure(repository: string, check: GitHubEvidence, signal: AbortSignal) {
     const jobId = actionLocation(repository, check)?.jobId;
     if (!jobId) return undefined;
@@ -772,7 +772,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       await noteForgeQuota(error, "job-log");
       return undefined;
     }
-    const value = { facts: jobFailureFacts(log), output: parseFailedActionOutput(log) };
+    const value = parseJobFailure(log);
     if (jobFailures.size >= 128) jobFailures.delete(jobFailures.keys().next().value!);
     jobFailures.set(key, value);
     return value;
