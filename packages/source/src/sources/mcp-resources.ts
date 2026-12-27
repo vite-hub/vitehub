@@ -1,5 +1,6 @@
 import { mcpDiscoveryFetch } from "@vite-hub/internal/mcp-discovery"
 import { abortable } from "@vite-hub/internal/abort"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 
 import { mcpResourcesSourceCapabilities } from "../capabilities.ts"
 import { sourceError } from "../core/errors.ts"
@@ -477,6 +478,8 @@ async function readResourceContents(
   return parseResourceContents(response, await loadMcpSchemas())
 }
 
+const mcpResourceReadConcurrency = 8
+
 async function createEntries<TKey extends string>(
   resources: McpResourceDescriptor[],
   options: McpResourcesSourceOptions<TKey>,
@@ -486,23 +489,41 @@ async function createEntries<TKey extends string>(
   const seen = new Map<string, string>()
   const matchesInclude = createPathMatcher(options.include)
   const matchesIgnore = options.ignore ? createPathMatcher(options.ignore) : () => false
+  const candidates: Array<{
+    candidate: TKey
+    contents?: McpResourceContent[]
+    needsContent: boolean
+    resource: McpResourceDescriptor
+  }> = []
+  const toRead: Array<(typeof candidates)[number]> = []
   for (const resource of resources) {
     const candidate = resourceKey(resource, options)
     if (isIgnoredBeforeContentRead(resource, candidate, options, matchesIgnore)) continue
-    let contents: McpResourceContent[] | undefined
-    let resolvedResource = resource
-    if (client && resourcePathNeedsContentMimeType(resource, options)) {
-      contents = await readResourceContents(client, resource, options.request)
-      resolvedResource = resourceWithContentMimeType(resource, contents)
+    const item = {
+      candidate,
+      needsContent: Boolean(client && resourcePathNeedsContentMimeType(resource, options)),
+      resource,
     }
-    const key = resourceKey(resolvedResource, options, options.path ? candidate : undefined)
+    candidates.push(item)
+    if (item.needsContent) toRead.push(item)
+  }
+  if (client && toRead.length) {
+    await mapWithLimit(toRead, mcpResourceReadConcurrency, async (item) => {
+      options.request?.signal?.throwIfAborted()
+      const contents = await readResourceContents(client, item.resource, options.request)
+      item.contents = contents
+      item.resource = resourceWithContentMimeType(item.resource, contents)
+    })
+  }
+  for (const item of candidates) {
+    const key = resourceKey(item.resource, options, options.path ? item.candidate : undefined)
     if (!matchesInclude(key) || matchesIgnore(key)) continue
     const existingUri = seen.get(key)
     if (seen.has(key)) {
-      throw sourceError(`[vitehub] mcpResources produced duplicate path ${JSON.stringify(key)} for ${JSON.stringify(existingUri)} and ${JSON.stringify(resource.uri)}.`)
+      throw sourceError(`[vitehub] mcpResources produced duplicate path ${JSON.stringify(key)} for ${JSON.stringify(existingUri)} and ${JSON.stringify(item.resource.uri)}.`)
     }
-    seen.set(key, resource.uri)
-    entries.push({ contents, key, resource: resolvedResource })
+    seen.set(key, item.resource.uri)
+    entries.push({ contents: item.contents, key, resource: item.resource })
   }
   return entries
 }

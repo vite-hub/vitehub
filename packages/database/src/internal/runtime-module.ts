@@ -91,7 +91,7 @@ export function renderDatabaseRuntimeModule(options: RenderDatabaseRuntimeModule
       : `const loadMigrations = async () => (${JSON.stringify({ allowDataLoss: false, databases: {}, unsupported: options.migrations.unsupported })})`,
     `export async function ensureMigrations(name) { const { ensureDatabaseMigrations } = await import(${JSON.stringify(options.ensureMigrationsImport)}); return ensureDatabaseMigrations({ databases, load: loadMigrations }, name === undefined ? undefined : [name]) }`,
     `export async function getMigrationStatus(name) { const { readMigrationStatus } = await import(${JSON.stringify(options.ensureMigrationsImport)}); return readMigrationStatus({ databases, load: loadMigrations }, name === undefined ? undefined : [name]) }`,
-    ...(options.shareWithNodeCopy ? ["export default function shareDatabasesOnStartup() { shareRuntimeDatabases(() => ({ configured: new Set(Object.keys(configured())), databases })) }"] : []),
+    ...(options.shareWithNodeCopy ? ["let sharedRuntime", "export default function shareDatabasesOnStartup() { shareRuntimeDatabases(() => (sharedRuntime ??= { configured: new Set(Object.keys(configured())), databases })) }"] : []),
     "",
   ].join("\n")
 }

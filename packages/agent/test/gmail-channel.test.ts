@@ -149,52 +149,85 @@ async function createGoogle(options: { emailAddress?: string, inlineAttachment?:
       return Response.json({ access_token: "access-token", expires_in: 3599 })
     }
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer access-token")
+    const handleSingle = (method: string, url: URL, rawBody?: string): Response => {
+      const path = url.pathname.replace("/gmail/v1/users/me/", "")
+      const body = rawBody ? JSON.parse(rawBody) : undefined
+      calls.push({ body, method, path, query: url.searchParams })
+      if (method === "GET" && path === "labels") {
+        return Response.json({ labels: labels.map(({ id, labelListVisibility, messageListVisibility, name, type }) => ({ id, labelListVisibility, messageListVisibility, name, type })) })
+      }
+      if (method === "GET" && path.startsWith("labels/")) {
+        const label = labels.find(candidate => candidate.id === decodeURIComponent(path.slice("labels/".length)))
+        return label ? Response.json(label) : Response.json({ error: { code: 404, message: "Not Found" } }, { status: 404 })
+      }
+      if (method === "POST" && path === "labels") {
+        const label = { ...body, id: `Label_${labels.length + 1}`, type: "user" }
+        labels.push(label)
+        return Response.json(label)
+      }
+      if (method === "PATCH" && path.startsWith("labels/")) {
+        const label = labels.find(candidate => candidate.id === decodeURIComponent(path.slice("labels/".length)))!
+        Object.assign(label, body)
+        return Response.json(label)
+      }
+      if (method === "POST" && path === "watch") return Response.json({ expiration: String(watchExpiration), historyId: "300" })
+      if (method === "GET" && path === "profile") return Response.json({ emailAddress: options.emailAddress ?? "max@example.com", historyId: "300" })
+      if (method === "GET" && path === "history") {
+        const start = url.searchParams.get("startHistoryId") || ""
+        if (expiredHistory.has(start)) return Response.json({ error: { code: 404, message: "History expired" } }, { status: 404 })
+        const changes = history.get(start) ?? { historyId: start, ids: [] }
+        return Response.json({
+          history: changes.ids.map(id => ({ id: "1", messagesAdded: [{ message: { id, labelIds: ["INBOX"], threadId: `thread-${id}` } }] })),
+          historyId: changes.historyId,
+        })
+      }
+      if (method === "GET" && path === "messages") {
+        const page = pages.get(url.searchParams.get("pageToken") || "")
+        if (!page) return Response.json({ error: { code: 400, message: "Invalid pageToken" } }, { status: 400 })
+        return Response.json({ messages: page.ids.map(id => ({ id, threadId: `thread-${id}` })), ...(page.nextPageToken ? { nextPageToken: page.nextPageToken } : {}) })
+      }
+      const messageMatch = /^messages\/([^/]+)(?:\/(modify|trash))?$/.exec(path)
+      if (messageMatch) {
+        const message = messages.get(decodeURIComponent(messageMatch[1]!))
+        if (!message) return Response.json({ error: { code: 404, message: "Not Found" } }, { status: 404 })
+        return Response.json(messageMatch[2] || url.searchParams.get("format") === "minimal" ? { id: message.id, labelIds: message.labelIds, threadId: message.threadId } : message)
+      }
+      const threadMatch = /^threads\/([^/]+)$/.exec(path)
+      if (threadMatch) return Response.json({ id: threadMatch[1], messages: [...messages.values()].filter(message => message.threadId === threadMatch[1]) })
+      return Response.json({ error: { code: 404, message: `Unexpected ${method} ${path}` } }, { status: 404 })
+    }
     const method = init?.method ?? "GET"
-    const path = url.pathname.replace("/gmail/v1/users/me/", "")
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined
-    calls.push({ body, method, path, query: url.searchParams })
-    if (method === "GET" && path === "labels") {
-      return Response.json({ labels: labels.map(({ id, labelListVisibility, messageListVisibility, name, type }) => ({ id, labelListVisibility, messageListVisibility, name, type })) })
-    }
-    if (method === "GET" && path.startsWith("labels/")) {
-      const label = labels.find(candidate => candidate.id === decodeURIComponent(path.slice("labels/".length)))
-      return label ? Response.json(label) : Response.json({ error: { code: 404, message: "Not Found" } }, { status: 404 })
-    }
-    if (method === "POST" && path === "labels") {
-      const label = { ...body, id: `Label_${labels.length + 1}`, type: "user" }
-      labels.push(label)
-      return Response.json(label)
-    }
-    if (method === "PATCH" && path.startsWith("labels/")) {
-      const label = labels.find(candidate => candidate.id === decodeURIComponent(path.slice("labels/".length)))!
-      Object.assign(label, body)
-      return Response.json(label)
-    }
-    if (method === "POST" && path === "watch") return Response.json({ expiration: String(watchExpiration), historyId: "300" })
-    if (method === "GET" && path === "profile") return Response.json({ emailAddress: options.emailAddress ?? "max@example.com", historyId: "300" })
-    if (method === "GET" && path === "history") {
-      const start = url.searchParams.get("startHistoryId") || ""
-      if (expiredHistory.has(start)) return Response.json({ error: { code: 404, message: "History expired" } }, { status: 404 })
-      const changes = history.get(start) ?? { historyId: start, ids: [] }
-      return Response.json({
-        history: changes.ids.map(id => ({ id: "1", messagesAdded: [{ message: { id, labelIds: ["INBOX"], threadId: `thread-${id}` } }] })),
-        historyId: changes.historyId,
+    if (method === "POST" && url.pathname === "/batch/gmail/v1") {
+      const ct = new Headers(init?.headers).get("content-type") ?? ""
+      const boundaryMatch = /boundary=([^\s;]+)/i.exec(ct)
+      const boundary = boundaryMatch![1]!.replace(/^"|"$/g, "")
+      const rawParts = String(init?.body ?? "").split(`--${boundary}`).slice(1, -1)
+      const respBoundary = "batch_resp_test"
+      const chunks: string[] = []
+      for (let index = 0; index < rawParts.length; index++) {
+        const normalized = rawParts[index]!.replace(/\r\n/g, "\n").trim()
+        const [outerHeaders = "", inner = ""] = normalized.split("\n\n")
+        const cid = /^content-id:\s*<?([^>\n]+)>?/im.exec(outerHeaders)?.[1]?.trim() ?? `item-${index}`
+        const [innerMethod = "GET", innerPath = ""] = (inner.split("\n")[0] ?? "").split(" ")
+        const innerRes = handleSingle(innerMethod, new URL(innerPath, "https://gmail.googleapis.com"))
+        const innerText = await innerRes.text()
+        chunks.push([
+          `--${respBoundary}`,
+          "Content-Type: application/http",
+          `Content-ID: <response-${cid}>`,
+          "",
+          `HTTP/1.1 ${innerRes.status} ${innerRes.ok ? "OK" : "Error"}`,
+          "Content-Type: application/json; charset=UTF-8",
+          "",
+          innerText,
+        ].join("\r\n"))
+      }
+      return new Response(`${chunks.join("\r\n")}\r\n--${respBoundary}--\r\n`, {
+        headers: { "content-type": `multipart/mixed; boundary=${respBoundary}` },
+        status: 200,
       })
     }
-    if (method === "GET" && path === "messages") {
-      const page = pages.get(url.searchParams.get("pageToken") || "")
-      if (!page) return Response.json({ error: { code: 400, message: "Invalid pageToken" } }, { status: 400 })
-      return Response.json({ messages: page.ids.map(id => ({ id, threadId: `thread-${id}` })), ...(page.nextPageToken ? { nextPageToken: page.nextPageToken } : {}) })
-    }
-    const messageMatch = /^messages\/([^/]+)(?:\/(modify|trash))?$/.exec(path)
-    if (messageMatch) {
-      const message = messages.get(decodeURIComponent(messageMatch[1]!))
-      if (!message) return Response.json({ error: { code: 404, message: "Not Found" } }, { status: 404 })
-      return Response.json(messageMatch[2] || url.searchParams.get("format") === "minimal" ? { id: message.id, labelIds: message.labelIds, threadId: message.threadId } : message)
-    }
-    const threadMatch = /^threads\/([^/]+)$/.exec(path)
-    if (threadMatch) return Response.json({ id: threadMatch[1], messages: [...messages.values()].filter(message => message.threadId === threadMatch[1]) })
-    return Response.json({ error: { code: 404, message: `Unexpected ${method} ${path}` } }, { status: 404 })
+    return handleSingle(method, url, init?.body ? String(init.body) : undefined)
   })
 
   const writes = () => calls.filter(call => call.method !== "GET").map(call => `${call.method} ${call.path}`)
@@ -1605,7 +1638,7 @@ describe("gmail() Channel", () => {
     expect(run).toHaveBeenCalledOnce()
     const calls = { notNewer, notNewerInNewProcess, nothingNew, pollNothingNew, oneNewMessage, statusRead }
     expect(Object.fromEntries(Object.entries(calls).map(([name, list]) => [name, list.length])), JSON.stringify(calls)).toEqual({
-      notNewer: 0, notNewerInNewProcess: 1, nothingNew: 2, pollNothingNew: 2, oneNewMessage: 4, statusRead: 1,
+      notNewer: 0, notNewerInNewProcess: 1, nothingNew: 2, pollNothingNew: 2, oneNewMessage: 3, statusRead: 1,
     })
   })
 
@@ -3014,5 +3047,163 @@ describe("gmail({ connection })", () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it("marks contended pushes pending in 1 Durable Object RPC and skips redundant single-page DO writes", async () => {
+    const { requests, state } = countingCloudflareState()
+    await state.connect()
+    await state.set("mail:mailbox", { historyId: "100" })
+    const cursors = new Map([["mail:\n", "100"]])
+
+    const held = await state.acquireLock("mail:sync", 60_000)
+    const contendedCalls = await requests(async () => {
+      const res = await syncGmailMailbox({
+        bodyLimit: 1000,
+        client: async () => ({}),
+        cursors,
+        dispatch: async () => ({ failed: 0, items: [], nextCursor: null, processed: 0, skipped: 0 }),
+        notificationHistoryId: "105",
+        state: { keyPrefix: "mail:", state },
+      })
+      expect(res).toEqual({ finished: false })
+    })
+    expect(contendedCalls).toEqual(["acquireLockWith"])
+    await expect(state.get("mail:sync-pending")).resolves.toBe(true)
+    await state.releaseLock(held!)
+    await state.delete("mail:sync-pending")
+
+    const nonInboxIds = Array.from({ length: 10 }, (_, i) => `sent-${i + 1}`)
+    const nonInboxCalls = await requests(async () => {
+      const res = await syncGmailMailbox({
+        bodyLimit: 1000,
+        client: async (request) => {
+          if (request.path === "history") {
+            return { historyId: "110", history: [{ messagesAdded: nonInboxIds.map(id => ({ message: { id, labelIds: ["SENT"] } })) }] }
+          }
+          return { labelIds: ["SENT"] }
+        },
+        cursors,
+        dispatch: async () => ({ failed: 0, items: [], nextCursor: null, processed: 0, skipped: 0 }),
+        notificationHistoryId: "110",
+        state: { keyPrefix: "mail:", state },
+      })
+      expect(res).toEqual({ finished: true })
+    })
+    expect(nonInboxCalls).toEqual(["acquireLockWith", "cacheMutateWithLock", "releaseLockWith"])
+    await expect(state.get("mail:sync-seen-ids")).resolves.toBeNull()
+    expect(await storedCursor(state)).toBe("110")
+  })
+
+  it("returns finished: false when re-acquiring the lock to drain a pending notification loses to another sync", async () => {
+    const state = await connectedMemoryState({ historyId: "100" })
+    let acquireCount = 0
+    const contended = new Proxy(state, {
+      get(target, property) {
+        if (property === "acquireLock") {
+          return async (threadId: string, ttlMs: number) => {
+            acquireCount += 1
+            if (acquireCount === 2) return null
+            return await target.acquireLock(threadId, ttlMs)
+          }
+        }
+        const value: unknown = Reflect.get(target, property, target)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    const result = await syncGmailMailbox({
+      bodyLimit: 1000,
+      client: async (request) => {
+        if (request.path === "history") {
+          await state.set("mail:sync-pending", true)
+          return { historyId: "105", history: [] }
+        }
+        return {}
+      },
+      dispatch: async () => ({ failed: 0, items: [], nextCursor: null, processed: 0, skipped: 0 }),
+      notificationHistoryId: "105",
+      state: { keyPrefix: "mail:", state: contended },
+    })
+    expect(acquireCount).toBe(2)
+    expect(result).toEqual({ finished: false })
+  })
+
+  it("advances the cursor past own modify writes so echo pushes are covered with 0 DO/Gmail calls, without skipping concurrent mail", async () => {
+    stubGmailEnv()
+    const fake = await createGoogle()
+    const { requests, state } = countingCloudflareState()
+    const agent = defineAgent({
+      channels: { gmail: gmail({ fetch: fake.fetch }) },
+      driver: { run: () => "Work" },
+      hooks: {
+        async "agent:finish"(event) {
+          if (event.message?.channel === "gmail") await event.message.label(String(event.text))
+        },
+      },
+      name: "echo-sweep",
+    })
+    const handler = createChannelWebhookRouteHandler(agent)
+    const routeOptions = { agentName: "echo-sweep", waitUntil: vi.fn(), webhookState: () => state }
+    const push = async (historyId: number, id: string) =>
+      (await handler(await pushRequest(fake, historyId, id), "gmail", routeOptions)).status
+
+    expect(await push(100, "init")).toBe(204)
+    fake.history.set("100", { historyId: "105", ids: ["m1"] })
+    fake.history.set("105", { historyId: "107", ids: [] })
+    expect(await push(105, "new-mail")).toBe(204)
+
+    const callsBeforeEcho = fake.calls.length
+    const echoDoCalls = await requests(async () => {
+      expect(await push(107, "echo-modify")).toBe(204)
+    })
+    expect(echoDoCalls).toEqual([])
+    expect(fake.calls.length).toBe(callsBeforeEcho)
+
+    fake.history.set("107", { historyId: "110", ids: ["m2"] })
+    fake.history.set("110", { historyId: "112", ids: ["m3"] })
+    expect(await push(110, "concurrent-mail")).toBe(204)
+    const afterConcurrent = await requests(async () => {
+      expect(await push(112, "deliver-m3")).toBe(204)
+    })
+    expect(afterConcurrent.length).toBeGreaterThan(0)
+  })
+
+  it("uses lightweight runtime.status instead of runtime.inspect for gmailConnectionGrant and falls back when status is absent", async () => {
+    stubGmailPubSubEnv()
+    const fake = await createGoogle()
+    const connection = await createGmailConnection(fake.fetch, agentAccess)
+    const inspectSpy = vi.spyOn(connection.runtime, "inspect")
+    const statusSpy = vi.spyOn(connection.runtime, "status")
+    const agent = defineAgent({
+      channels: { gmail: gmail({ connection: "google", fetch: fake.fetch }) },
+      driver: { run: () => "ok" },
+      name: "labeller",
+    })
+    const handler = await createDurableGmailWebhookHandler(agent)
+    const push = async (historyId: number, id: string, capabilities = connection.capabilities) =>
+      (await handler(await pushRequest(fake, historyId, id), "gmail", { agentName: "labeller", capabilities, waitUntil: vi.fn() })).status
+
+    expect(await push(100, "status-init")).toBe(204)
+    expect(statusSpy).toHaveBeenCalledTimes(1)
+    expect(inspectSpy).not.toHaveBeenCalled()
+
+    const fallbackInspect = vi.fn(name => connection.runtime.inspect(name))
+    const legacyCapabilities = {
+      connections: {
+        runtime: () => ({
+          client: connection.runtime.client,
+          definition: connection.runtime.definition,
+          inspect: fallbackInspect,
+        }),
+      },
+    }
+    const legacyAgent = defineAgent({
+      channels: { gmail: gmail({ connection: "google", fetch: fake.fetch }) },
+      driver: { run: () => "ok" },
+      name: "labeller",
+    })
+    const legacyHandler = await createDurableGmailWebhookHandler(legacyAgent)
+    const res = await legacyHandler(await pushRequest(fake, 100, "legacy-init"), "gmail", { agentName: "labeller", capabilities: legacyCapabilities, waitUntil: vi.fn() })
+    expect(res.status).toBe(204)
+    expect(fallbackInspect).toHaveBeenCalledTimes(1)
   })
 })

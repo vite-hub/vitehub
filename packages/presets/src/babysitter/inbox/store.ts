@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
 import { isRuntimeNumber, isRuntimeString } from '../../internal/runtime-type.ts'
 import { isRuntimeRecord } from '../../internal/runtime-type.ts'
-import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
+import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
 import { nonDefaultBase } from '../stack.ts'
 import { isBabysitterCheckRun } from '../check-run.ts'
@@ -379,7 +379,7 @@ export class PullRequestInbox {
     return row && this.decodeSnapshot(row)
   }
   private async readSnapshotRow(tx: PullRequestInboxExecutor, repository: string, number: number) {
-    const [row] = await tx.execute(`SELECT value, summary FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
+    const [row] = await tx.execute(`SELECT value, summary, status, generation FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
     return row
   }
   private decodeSnapshot(row: PullRequestInboxRow): Snapshot {
@@ -1035,18 +1035,16 @@ export class PullRequestInbox {
   }
   async seedMany(repository: string, values: readonly unknown[], signal?: AbortSignal): Promise<void> {
     repository = repository.toLowerCase()
-    const batchSize = 32
-    for (let i = 0; i < values.length; i += batchSize) {
+    for (let i = 0; i < values.length; i += snapshotBatchSize) {
       signal?.throwIfAborted()
       this.assertSeedRepository(repository)
-      const batch = values.slice(i, i + batchSize)
+      const batch = values.slice(i, i + snapshotBatchSize)
       try {
         const prs = batch.map(normalizePullRequest)
         const numbers = prs.map(pr => pr.number)
         if (new Set(numbers).size === numbers.length) {
           await this.transaction(async tx => {
-            const rows = await tx.execute(`SELECT number, value, summary, status, generation FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number IN (${numbers.map(() => '?').join(',')})`, [this.scope, repository, ...numbers])
-            const byNumber = new Map(rows.map(row => [Number(row.number), row]))
+            const byNumber = await readSnapshotRows(tx, this.tables.pullRequests, this.scope, repository, numbers)
             for (const pr of prs) {
               signal?.throwIfAborted()
               const row = byNumber.get(pr.number)
@@ -1154,7 +1152,7 @@ export class PullRequestInbox {
         cleanReviewComments: snapshot => this.cleanReviewComments(snapshot),
         readSnapshotRow: (executor, repository, number) => this.readSnapshotRow(executor, repository, number),
         decodeSnapshot: row => this.decodeSnapshot(row),
-        put: (executor, snapshot) => this.put(executor, snapshot),
+        put: (executor, snapshot, prior) => this.put(executor, snapshot, prior),
         empty: (repository, number) => this.empty(repository, number),
         filterContext: pullRequestFilterContext,
         updatePr: (snapshot, pr, ownChanges) => this.updatePr(snapshot, pr, ownChanges),

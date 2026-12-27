@@ -205,6 +205,43 @@ describe("Cloudflare environment context", () => {
     expect(getActiveCloudflareEnv()).toBe(fallback)
   })
 
+  it("short-circuits getCloudflareEnv and resolveWaitUntil on the first matching carrier", () => {
+    let contextReads = 0
+    let reqReads = 0
+    const directEnv = { DB: "direct" }
+    const directWaitUntil = () => {}
+    const directEvent = {
+      env: directEnv,
+      waitUntil: directWaitUntil,
+      get context() {
+        contextReads += 1
+        return undefined
+      },
+      get req() {
+        reqReads += 1
+        return undefined
+      },
+    }
+
+    expect(getCloudflareEnv(directEvent, { fallback: false })).toBe(directEnv)
+    expect(resolveWaitUntil(directEvent)).toBeTypeOf("function")
+    expect(contextReads).toBe(0)
+    expect(reqReads).toBe(0)
+
+    const contextEnv = { DB: "context" }
+    const contextWaitUntil = () => {}
+    const h3Event = {
+      context: { cloudflare: { env: contextEnv, context: { waitUntil: contextWaitUntil } } },
+      get req() {
+        reqReads += 1
+        return undefined
+      },
+    }
+    expect(getCloudflareEnv(h3Event, { fallback: false })).toBe(contextEnv)
+    expect(resolveWaitUntil(h3Event, { preferHost: true })).toBeTypeOf("function")
+    expect(reqReads).toBe(0)
+  })
+
   it("caches unsupported AsyncLocalStorage.enterWith after the first failure", async () => {
     const enterWith = vi.spyOn(AsyncLocalStorage.prototype, "enterWith").mockImplementation(() => {
       throw new Error("AsyncLocalStorage.enterWith is not implemented")

@@ -1,3 +1,4 @@
+import { fromBase64 } from "./internal/base64.ts"
 import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
 import type { AgentUsageRecord } from "./types.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
@@ -298,17 +299,13 @@ export function attachmentStringBytes(value: string, mediaType: string): Uint8Ar
 
 export function attachmentStringByteLength(value: string, mediaType: string): number {
   const dataUrl = /^data:([^,]*?),(.*)$/is.exec(value)
-  if (!dataUrl) {
-    if (isTextAttachmentMediaType(mediaType)) return utf8ByteLength(value)
-    return base64ByteLength(value)
-  }
-  const encoded = dataUrl[2]!
-  if (dataUrl[1]!.split(";").some(parameter => parameter.toLowerCase() === "base64")) {
-    return base64ByteLength(encoded)
-  }
+  const encoded = dataUrl?.[2] ?? value
+  const base64 = dataUrl ? dataUrl[1]!.split(";").some(parameter => parameter.toLowerCase() === "base64") : !isTextAttachmentMediaType(mediaType)
+  if (base64) return base64ByteLength(encoded)
+  if (!dataUrl && !/[\u0080-\uFFFF]/.test(encoded)) return encoded.length
   let byteLength = 0
   for (let index = 0; index < encoded.length;) {
-    if (encoded.charCodeAt(index) === 37) {
+    if (dataUrl && encoded.charCodeAt(index) === 37) {
       const encodedByte = encoded.slice(index + 1, index + 3)
       if (!/^[\da-f]{2}$/i.test(encodedByte)) throw new URIError("URI malformed")
       byteLength++
@@ -323,6 +320,10 @@ export function attachmentStringByteLength(value: string, mediaType: string): nu
 }
 
 function base64ByteLength(value: string): number {
+  if (!/[\s\uD800-\uDBFF]/.test(value)) {
+    const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0
+    return Math.floor(value.length * 3 / 4) - padding
+  }
   let normalizedLength = 0
   let previous = ""
   let last = ""
@@ -336,19 +337,10 @@ function base64ByteLength(value: string): number {
   return Math.floor(normalizedLength * 3 / 4) - padding
 }
 
-function utf8ByteLength(value: string): number {
-  let byteLength = 0
-  for (const character of value) {
-    const codePoint = character.codePointAt(0)!
-    byteLength += codePoint <= 0x7F ? 1 : codePoint <= 0x7FF ? 2 : codePoint <= 0xFFFF ? 3 : 4
-  }
-  return byteLength
-}
-
 function base64Bytes(value: string): Uint8Array {
   const normalized = value.replaceAll(/\s/g, "").replaceAll("-", "+").replaceAll("_", "/")
   const padded = normalized.padEnd(normalized.length + (4 - normalized.length % 4) % 4, "=")
-  return Uint8Array.from(atob(padded), character => character.charCodeAt(0))
+  return fromBase64(padded)
 }
 
 export function isTextAttachmentMediaType(mediaType: string): boolean {

@@ -183,10 +183,17 @@ const stoppedAttemptError: ScheduleRunError = {
 }
 
 async function failStoppedAttempts(run: ScheduleRunRecord, store: ScheduleRunStore): Promise<void> {
+  const running = (await store.listAttempts(run.id)).filter(attempt => attempt.status === "running")
+  if (!running.length) return
   const now = new Date()
-  for (const attempt of await store.listAttempts(run.id)) {
-    if (attempt.status !== "running") continue
-    await store.updateAttempt(attempt.id, { completedAt: now, error: stoppedAttemptError, status: "failed", updatedAt: now })
+  const patch = { completedAt: now, error: stoppedAttemptError, status: "failed" as const, updatedAt: now }
+  const batch = getBatchStore(store)
+  if (batch) {
+    await batch.failAttempts(running.map(attempt => attempt.id), patch)
+    return
+  }
+  for (let offset = 0; offset < running.length; offset += 16) {
+    await Promise.all(running.slice(offset, offset + 16).map(attempt => store.updateAttempt(attempt.id, patch)))
   }
 }
 

@@ -26,6 +26,7 @@ export const analyticsEvents = sqliteTable("vitehub_analytics_events", {
   index("vitehub_analytics_events_name").on(table.name, table.time),
   index("vitehub_analytics_events_time").on(table.time),
   index("vitehub_analytics_events_user").on(table.user).where(sql`"user" IS NOT NULL`),
+  index("vitehub_analytics_events_name_visitor_time").on(table.name, table.visitor, table.time),
 ])
 
 /** The secret that hashes the visitors of one UTC day. ViteHub deletes it after the day. */
@@ -55,6 +56,7 @@ export const analyticsEventsPostgres = pgTable("vitehub_analytics_events", {
   pgIndex("vitehub_analytics_events_name").on(table.name, table.time),
   pgIndex("vitehub_analytics_events_time").on(table.time),
   pgIndex("vitehub_analytics_events_user").on(table.user).where(sql`"user" IS NOT NULL`),
+  pgIndex("vitehub_analytics_events_name_visitor_time").on(table.name, table.visitor, table.time),
 ])
 
 /** The same table for a Postgres Database. */
@@ -77,6 +79,7 @@ function statements(time: "bigint" | "integer"): readonly string[] {
     "CREATE INDEX IF NOT EXISTS \"vitehub_analytics_events_name\" ON \"vitehub_analytics_events\" (\"name\",\"created_at\")",
     "CREATE INDEX IF NOT EXISTS \"vitehub_analytics_events_time\" ON \"vitehub_analytics_events\" (\"created_at\")",
     "CREATE INDEX IF NOT EXISTS \"vitehub_analytics_events_user\" ON \"vitehub_analytics_events\" (\"user\") WHERE \"user\" IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS \"vitehub_analytics_events_name_visitor_time\" ON \"vitehub_analytics_events\" (\"name\",\"visitor\",\"created_at\")",
     "CREATE TABLE IF NOT EXISTS \"vitehub_analytics_salts\" (\"day\" text PRIMARY KEY NOT NULL, \"salt\" text NOT NULL)",
   ]
 }

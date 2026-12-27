@@ -38,13 +38,13 @@ export { AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE, confirmPendingOnRunningSymbo
 import { searchableAgentInvocationText } from "./invocations/search.ts"
 import { createTraceEventLog, isRuntimeDiagnostic, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
-import { isTraceContentAttributeKey } from "@vite-hub/runtime/internal/trace"
+import { isTraceContentAttributeKey, normalizeTraceEvent } from "@vite-hub/runtime/internal/trace"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
 import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
 import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.ts"
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
-import { abortLocalAgentInvocation, createAgentInvocationCancellationError, registerAgentInvocationCancellation } from "./internal/invocation-cancellation.ts"
+import { abortDeletedAgentInvocations, abortLocalAgentInvocation, createAgentInvocationCancellationError, registerAgentInvocationCancellation } from "./internal/invocation-cancellation.ts"
 import { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE, createInvocationObservationStream } from "./internal/invocation-observation-stream.ts"
 import { namedTruncationAttributes, serializedObservationsByteLength, utf8ByteLength } from "./internal/invocation-observation-bytes.ts"
 import { agentInvocationJournalContentTraceLogSymbol, agentInvocationJournalTraceLogSymbol } from "./trace.ts"
@@ -1753,11 +1753,15 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
     return low - 1
   }
   const remove = (id: string): void => {
-    order.splice(indexBefore(Number(records.get(id)!.cursor)) + 1, 1)
     records.delete(id)
     claims.delete(id)
     supersededClaims.delete(id)
     steps.delete(id)
+  }
+  const removeMany = (ids: string[]): void => {
+    if (!ids.length) return
+    for (const id of ids) remove(id)
+    order = [...records.keys()]
   }
   return markAtomicTerminalReleaseStore(markBatchObservationUpdatesStore(markInstanceLocalAgentInvocationStore({
     claim(id, claimId, leaseMs, options) {
@@ -1864,12 +1868,13 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       const record = records.get(id)
       if (!record) return "not-found"
       if (!terminalStatus(record.status)) return "not-terminal"
+      order.splice(indexBefore(Number(record.cursor)) + 1, 1)
       remove(id)
       return "deleted"
     },
     deleteUser(userId) {
       const ids = [...records.values()].flatMap(record => record.authUserId === userId ? [record.id] : [])
-      for (const id of ids) remove(id)
+      removeMany(ids)
       return ids
     },
     prune(options) {
@@ -1878,15 +1883,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
         : [...records.values()]
             .filter(record => terminalStatus(record.status) && record.updatedAt < options.updatedBefore!)
             .map(record => record.id)
-      if (!options.dryRun) {
-        for (const id of ids) {
-          records.delete(id)
-          claims.delete(id)
-          supersededClaims.delete(id)
-          steps.delete(id)
-        }
-        if (ids.length) order = order.filter(id => records.has(id))
-      }
+      if (!options.dryRun) removeMany(ids)
       return { dryRun: options.dryRun === true, ids }
     },
     update(id, input, claimId) {
@@ -1978,21 +1975,31 @@ function journalTraceLog(
     [agentInvocationJournalTraceLogSymbol]: true,
     async append(event: TraceEvent) {
       const auxiliaryTitle = event.attributes?.["vitehub.auxiliary.kind"] === "title"
-      const safeEntryPromise = Promise.resolve(createTraceEventLog({ content: auxiliaryTitle ? "metadata" : content }).append(event))
-      void safeEntryPromise.catch(() => {})
+      let safeEntry: TraceEventLogEntry | undefined
+      let safeEntryError: unknown
+      let hasSafeEntryError = false
+      try {
+        safeEntry = normalizeTraceEvent(event, 1, auxiliaryTitle ? "metadata" : content)
+      }
+      catch (error) {
+        safeEntryError = error
+        hasSafeEntryError = true
+      }
       const metadataContentValues = captureMetadataContentValues(event, metadataContent)
       let entry: TraceEventLogEntry
       try {
         entry = await traceLog.append(event)
       }
       catch {
-        entry = await safeEntryPromise
+        if (hasSafeEntryError) throw safeEntryError
+        entry = safeEntry!
       }
       try {
-        const safeEntry = await safeEntryPromise
-        safeEntry.timestamp = entry.timestamp
-        if (content === "metadata" && !auxiliaryTitle) restoreMetadataContentValues(safeEntry, metadataContentValues)
-        observations.append(safeEntry)
+        if (hasSafeEntryError) throw safeEntryError
+        const bufferedEntry = safeEntry!
+        bufferedEntry.timestamp = entry.timestamp
+        if (content === "metadata" && !auxiliaryTitle) restoreMetadataContentValues(bufferedEntry, metadataContentValues)
+        observations.append(bufferedEntry)
       }
       catch {
         console.warn("[vitehub] Could not buffer an Agent Invocation observation. The trace append is not affected.")
@@ -3109,7 +3116,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       if (!existing) return undefined
       const limits = observationLimits(existing.observationLimits)
       const metadataContentValues = captureMetadataContentValues(event, metadataContent)
-      const entry = await createTraceEventLog({ content }).append(event)
+      const entry = normalizeTraceEvent(event, 1, content)
       if (content === "metadata") restoreMetadataContentValues(entry, metadataContentValues)
       const observation = redact(entry)
       if (!observation) return existing
@@ -3138,7 +3145,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         throw agentDiagnostics.AGENT_R0932({ message: "[vitehub] This Agent Invocation store cannot delete the records of a user. Implement store.deleteUser() or use a ViteHub store." })
       }
       const ids = await publicStore(() => store.deleteUser!(userId))
-      for (const id of ids) abortLocalAgentInvocation(store, id, createAgentInvocationCancellationError(id))
+      abortDeletedAgentInvocations(store, ids)
       return ids
     },
     async prune(pruneOptions = {}) {
