@@ -36,3 +36,14 @@ console.log(rows) // [{ group: "pro", value: 1 }]
 ```
 
 `query()` returns one number, a time series with `every`, a ranking with `by`, or a time series for each value with both.
+
+## Upgrade the user index
+
+If you use `analyticsTables` or `analyticsPostgresTables` and already have the full user index, run this migration once on SQLite or Postgres. Startup keeps an existing index with the same name. The partial index skips anonymous events.
+
+```sql
+BEGIN;
+DROP INDEX IF EXISTS "vitehub_analytics_events_user";
+CREATE INDEX "vitehub_analytics_events_user" ON "vitehub_analytics_events" ("user") WHERE "user" IS NOT NULL;
+COMMIT;
+```

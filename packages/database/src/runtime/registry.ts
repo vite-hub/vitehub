@@ -136,6 +136,8 @@ export type DatabaseSeed<Name extends keyof RuntimeDatabaseLookup = "default"> =
 ) => Promise<void> | void
 
 let cachedRuntime: ReturnType<typeof getRuntimeDatabases> | undefined
+let cachedDatabases: ReturnType<typeof getRuntimeDatabases>["databases"] | undefined
+let cachedConfigured: ReturnType<typeof getRuntimeDatabases>["configured"] | undefined
 let cachedUseDatabase: ReturnType<typeof createUseDatabase<RuntimeDatabaseEntry<Record<string, unknown>>>> | undefined
 
 /** Returns the default or only Database without a name; unknown or ambiguous names throw with the available choices. */
@@ -145,8 +147,15 @@ export function useDatabase<Name extends DefaultDatabaseName = DefaultDatabaseNa
 export function useDatabase<Name extends keyof RuntimeDatabaseRegistry>(name: Name): RuntimeDatabaseRegistry[Name]
 export function useDatabase(name?: string): RuntimeDatabaseEntry<Record<string, unknown>> {
   const runtime = getRuntimeDatabases()
-  if (runtime !== cachedRuntime || !cachedUseDatabase) {
+  if (
+    !cachedUseDatabase
+    || runtime !== cachedRuntime
+    || runtime.databases !== cachedDatabases
+    || runtime.configured !== cachedConfigured
+  ) {
     cachedRuntime = runtime
+    cachedDatabases = runtime.databases
+    cachedConfigured = runtime.configured
     cachedUseDatabase = createUseDatabase(runtime.databases, [...runtime.configured])
   }
   return cachedUseDatabase(name)

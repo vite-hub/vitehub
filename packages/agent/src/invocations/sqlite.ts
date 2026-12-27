@@ -218,6 +218,7 @@ function journalSchema(table: string) {
       `CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`,
       `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_conversation ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), agent_name, sequence DESC) WHERE json_extract(summary, '$.threadId') IS NOT NULL`,
       `CREATE INDEX IF NOT EXISTS ${table}_stale_search_v${searchVersion}
         ON ${table} (sequence) WHERE search IS NULL OR search_version < ${searchVersion}`,
       `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids
@@ -226,6 +227,12 @@ function journalSchema(table: string) {
         ON ${table} (sequence DESC, capability_ids, status, agent_name, updated_at)`,
       `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name
         ON ${table} (${triggeredByProjection()}, agent_name)`,
+      `CREATE INDEX IF NOT EXISTS ${table}_conversation_sequence
+        ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), sequence DESC)
+        WHERE json_extract(summary, '$.origin') IS NOT NULL AND json_extract(summary, '$.threadId') IS NOT NULL`,
+      `CREATE INDEX IF NOT EXISTS ${table}_auth_user_id
+        ON ${table} (json_extract(summary, '$.authUserId'))
+        WHERE json_extract(summary, '$.authUserId') IS NOT NULL`,
       `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation
         ON ${observationTable} (invocation_sequence, position)`,
       `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation_name
@@ -282,6 +289,7 @@ async function hasCurrentJournalSchema(client: Client, table: string): Promise<b
   const names = new Set(objects!.rows.map(row => `${row.type}:${row.name}`))
   return [...schema.tables, ...schema.triggers, ...schema.indexes].every((sql) => {
     const object = /^CREATE (TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/.exec(sql)
+    if (object?.[2] === `${table}_conversation_sequence` || object?.[2] === `${table}_auth_user_id`) return true
     return !object || object[2] === `${table}_schema` || names.has(`${object[1]}:${object[2]}`.toLowerCase())
   })
     && Object.values(schema.columns).every((expected, index) => expected.every(name => columns[index]!.rows.some(row => row.name === name)))
@@ -1115,7 +1123,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       }
       args.push(limit + 1)
       const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : ""
-      const selectedTable = capabilityId && !agentName && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
+      const selectedTable = capabilityId && !agentName && !listOptions.conversation && updatedSince === undefined ? `${table} INDEXED BY ${table}_sequence_capability_ids` : table
       const result = await client.execute({
         args,
         sql: `SELECT sequence, summary${listOptions.includeInputTokens ? `, ${inputTokensProjection(table)}` : ""}

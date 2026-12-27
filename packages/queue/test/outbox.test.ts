@@ -489,4 +489,50 @@ describe("sweepQueueOutbox batching and concurrency", () => {
     })).rejects.toBe(dbError)
     expect(startedSends).toBeLessThan(25)
   })
+
+  it("uses settleMany when available and batches local and postgres sends without dedupeFor", async () => {
+    const now = Date.now()
+    const entries = [
+      ...pendingEntries(5),
+      ...pendingEntries(1, () => ({
+        id: "deduped-0",
+        idempotencyKey: "deduped-key",
+        options: { dedupeUntil: now + 60_000 },
+      })),
+    ]
+    const settleCalls: string[] = []
+    const settleManyBatches: number[] = []
+    const store: QueueOutboxStore = {
+      claim: async () => entries,
+      list: async () => [],
+      prune: async () => 0,
+      retry: async () => false,
+      settle: async (entry) => {
+        settleCalls.push(entry.id)
+        return "sent"
+      },
+      settleMany: async (items) => {
+        settleManyBatches.push(items.length)
+        return items.map(({ options }) => options?.error === undefined ? "sent" : "pending")
+      },
+      stage: async () => ({ duplicate: false, id: "" }),
+      statement: async () => ({ id: "", statement: {} }),
+    }
+    const enqueue = vi.fn<LocalQueueEngine["enqueue"]>(async (_queue, jobs) => jobs.map(job => job.id))
+    const engine = { enqueue, rules: localQueueDeliveryRules.local } as unknown as LocalQueueEngine
+    const localClient = createLocalQueueClient(engine, "audit")
+
+    const result = await sweepQueueOutbox(store, {
+      capabilities: () => queueCapabilities("local"),
+      client: async () => localClient,
+      context: () => ({ driver: "local", rules: "local" }),
+    })
+
+    expect(result).toEqual({ failed: 0, pending: 0, pruned: 0, sent: 6 })
+    expect(enqueue).toHaveBeenCalledTimes(2)
+    expect(enqueue.mock.calls[0]?.[1]).toHaveLength(5)
+    expect(enqueue.mock.calls[1]?.[1]).toHaveLength(1)
+    expect(settleCalls).toEqual([])
+    expect(settleManyBatches).toEqual([5, 1])
+  })
 })

@@ -75,6 +75,9 @@ const defaultSleepAfter = 10 * 60_000;
 const keepAliveTimeout = 6 * 60 * 60_000;
 const fileOptions = { cwd: "/workspace" };
 const maxBufferedOutput = 8 * 1024 * 1024;
+const maxFinishedProcesses = 16;
+const maxFinishedProcessBytes = 16 * 1024 * 1024;
+const finishedProcessRetentionMs = 60_000;
 const maxCancelledExecs = 1024;
 const failedStartBlocksCallsFor = 30_000;
 const coldStartReplyAfter = 10_000;
@@ -114,19 +117,21 @@ kill -"$1" -- "-$(cat -- "$2")" 2>/dev/null || true
 type OutputEvent = { data: string; type: "stderr" | "stdout" } | { exitCode: number; type: "exit" } | { data: string; type: "error" };
 
 class SandboxProcessRecord {
+  readonly completed: Promise<void>;
   readonly exited: Promise<number>;
+  done = false;
   finished = false;
+  streamed = false;
   readonly #events: OutputEvent[] = [];
   readonly #listeners = new Set<(event: OutputEvent) => void>();
   readonly #output = { stderr: "", stdout: "" };
   #buffered = 0;
-  #done = false;
 
   constructor(readonly process: CloudflareContainerExecProcess) {
     const pumps = (["stdout", "stderr"] as const).map(type => this.#pump(type, process[type]));
     this.exited = process.exitCode;
     void this.exited.finally(() => { this.finished = true; }).catch(() => undefined);
-    void Promise.allSettled(pumps)
+    this.completed = Promise.allSettled(pumps)
       .then(async (results) => {
         for (const result of results) {
           if (result.status === "rejected") throw result.reason;
@@ -136,9 +141,13 @@ class SandboxProcessRecord {
       .catch((error: unknown) => ({ data: error instanceof Error ? error.message : String(error), type: "error" as const }))
       .then((event) => {
         this.#emit(event);
-        this.#done = true;
+        this.done = true;
         this.#listeners.clear();
       });
+  }
+
+  get retainedBytes() {
+    return this.#output.stdout.length + this.#output.stderr.length + this.#buffered;
   }
 
   logs() {
@@ -156,7 +165,7 @@ class SandboxProcessRecord {
           if (event.type === "exit" || event.type === "error") controller.close();
         };
         for (const event of this.#events) send(event);
-        if (this.#done) return;
+        if (this.done) return;
         listener = send;
         this.#listeners.add(listener);
       },
@@ -283,6 +292,7 @@ export function createCloudflareSandboxDurableObject(
   return class ViteHubCloudflareSandbox extends DurableObject implements CloudflareSandboxDurableObject {
     readonly #ctx: CloudflareDurableObjectState;
     readonly #processes = new Map<string, SandboxProcessRecord>();
+    readonly #finishedProcesses = new Map<string, ReturnType<typeof setTimeout>>();
     readonly #execs = new Map<string, { process: CloudflareContainerExecProcess; timed: boolean }>();
     readonly #cancelled = new Set<string>();
     #configuration: Promise<CloudflareSandboxConfiguration> | undefined;
@@ -311,6 +321,8 @@ export function createCloudflareSandboxDurableObject(
     }
 
     async destroy() {
+      for (const timer of this.#finishedProcesses.values()) clearTimeout(timer);
+      this.#finishedProcesses.clear();
       for (const record of this.#processes.values()) record.process.kill(signals.KILL);
       this.#processes.clear();
       this.#destroyCount++;
@@ -434,6 +446,11 @@ export function createCloudflareSandboxDurableObject(
       });
       const record = new SandboxProcessRecord(process);
       this.#processes.set(id, record);
+      void record.completed.then(() => {
+        if (this.#processes.get(id) !== record) return;
+        if (record.streamed) this.#deleteProcess(id);
+        else this.#retainFinishedProcess(id);
+      });
       const kill = async (signal?: string) => {
         const number = signalNumber(signal);
         if (record.finished) return;
@@ -452,9 +469,39 @@ export function createCloudflareSandboxDurableObject(
     async streamProcessLogs(processId: string) {
       const record = this.#processes.get(processId);
       if (!record) throw sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_PROCESS_NOT_FOUND({ processId });
+      record.streamed = true;
       const stream = record.stream();
-      void record.exited.finally(() => this.#processes.delete(processId)).catch(() => undefined);
+      if (record.done) this.#deleteProcess(processId);
       return stream;
+    }
+
+    #deleteProcess(processId: string) {
+      const timer = this.#finishedProcesses.get(processId);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        this.#finishedProcesses.delete(processId);
+      }
+      this.#processes.delete(processId);
+    }
+
+    #retainFinishedProcess(processId: string) {
+      const timer = setTimeout(() => this.#deleteProcess(processId), finishedProcessRetentionMs);
+      if (typeof timer === "object" && "unref" in timer) timer.unref();
+      this.#finishedProcesses.set(processId, timer);
+      this.#pruneFinishedProcesses();
+    }
+
+    #pruneFinishedProcesses() {
+      let retainedBytes = 0;
+      for (const finishedId of this.#finishedProcesses.keys()) {
+        retainedBytes += this.#processes.get(finishedId)?.retainedBytes ?? 0;
+      }
+      for (const finishedId of this.#finishedProcesses.keys()) {
+        if (this.#finishedProcesses.size <= maxFinishedProcesses && retainedBytes <= maxFinishedProcessBytes) break;
+        if (this.#finishedProcesses.size <= 1) break;
+        retainedBytes -= this.#processes.get(finishedId)?.retainedBytes ?? 0;
+        this.#deleteProcess(finishedId);
+      }
     }
 
     #container() {

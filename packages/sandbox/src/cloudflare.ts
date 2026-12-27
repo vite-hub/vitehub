@@ -258,6 +258,7 @@ function createCloudflareSession(
   return {
     defaultWorkingDirectory: "/workspace",
     id,
+    supportsListExclude: !stub.listFiles,
     async destroy() {
       await destroy();
     },
@@ -277,7 +278,7 @@ function createCloudflareSession(
           },
         }
       : {}),
-    async listFiles({ abortSignal, path, recursive }) {
+    async listFiles({ abortSignal, exclude, path, recursive }) {
       abortSignal?.throwIfAborted();
       if (stub.listFiles) {
         const result = await request("listFiles", { idempotent: true }, async () => await stub.listFiles!(path, { recursive }));
@@ -288,7 +289,7 @@ function createCloudflareSession(
           .map((file) => ({ path: file.absolutePath, size: file.size, type: file.type }))
           .sort((left, right) => left.path.localeCompare(right.path));
       }
-      return await listCommandFiles(options => run(options, true), { abortSignal, path, recursive }, result => sandboxErrorDiagnostics.SANDBOX_R0029({ message: result.stderr }));
+      return await listCommandFiles(options => run(options, true), { abortSignal, exclude, path, recursive }, result => sandboxErrorDiagnostics.SANDBOX_R0029({ message: result.stderr }));
     },
     async makeDirectory({ abortSignal, path, recursive }) {
       abortSignal?.throwIfAborted();

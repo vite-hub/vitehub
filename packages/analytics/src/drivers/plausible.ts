@@ -1,4 +1,4 @@
-import { compareGroups, stepStart } from "../aggregate.ts"
+import { compareGroups, orderGroupedRows, stepStart } from "../aggregate.ts"
 import { analyticsErrors } from "../errors.ts"
 import { optionalEnv, postJson, refused, requiredEnv, rowsOf, serverUserAgent, unsupported } from "./http.ts"
 
@@ -146,7 +146,8 @@ export function createPlausibleAnalyticsDriver(options: PlausibleAnalyticsOption
       })
       const series = ({ labels: [time = ""], value }: (typeof rows)[number], extra: Pick<AnalyticsRow, "group">): AnalyticsRow => ({ time: new Date(stepStart(labelTime(time), every)).toISOString(), ...extra, value })
       if (!by) return rows.map(row => series(row, {}))
-      return groups.flatMap(({ group, label }) => rows.filter(row => row.labels[1] === label).map(row => series(row, { group })))
+      const groupByLabel = new Map(groups.map(entry => [entry.label, entry.group]))
+      return orderGroupedRows(groups.map(({ label }) => label), rows, row => row.labels[1], (row, label) => series(row, { group: groupByLabel.get(label) }))
     },
   }
 

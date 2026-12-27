@@ -14,7 +14,11 @@ function pathValue(value: unknown, parts: string[]): { value: unknown } | undefi
   return undefined
 }
 
+const jsonLiteralStartPattern = /^\s*(?:["[{\d-]|(?:true|false|null)(?:\s|$))/
+
 export function isJsonLiteral(value: string): boolean {
+  if (value === "true" || value === "false" || value === "null") return true
+  if (!jsonLiteralStartPattern.test(value)) return false
   try {
     JSON.parse(value)
     return true
@@ -48,23 +52,47 @@ export function resolveTemplateAttributes(
   attributes: Record<string, unknown>,
   renderData: NodeRenderData,
 ): Record<string, unknown> {
-  const values: Record<string, unknown> = Object.create(null)
-  const rewritten = { ...attributes }
+  const rewritten: Record<string, unknown> = {}
+  const inScope = renderDataScope(renderData)
   for (const [key, value] of Object.entries(attributes)) {
-    if (!key.startsWith(":") || typeof value !== "string") continue
-    if (isJsonLiteral(value)) continue
-    assertBindingRoot(value, renderDataScope(renderData))
-    const alias = `binding${Object.keys(values).length}`
-    values[alias] = pathValue(renderData, value.split("."))?.value
-    rewritten[key] = `props.${alias}`
+    if (!key.startsWith(":") || typeof value !== "string") {
+      rewritten[key] = value
+      continue
+    }
+    if (isJsonLiteral(value)) {
+      rewritten[key] = value
+      continue
+    }
+    assertBindingRoot(value, inScope)
+    const resolved = pathValue(renderData, value.split("."))?.value
+    rewritten[key] = typeof resolved === "string" ? JSON.stringify(resolved) : resolved
   }
-  return resolveAttributes(rewritten, { ...renderData, props: values }, { parseJson: true })
+  return resolveAttributes(rewritten, renderData, { parseJson: true })
 }
 
 export function resolveTemplateBinding(attributes: Record<string, unknown>, renderData: NodeRenderData, prop = "value"): unknown {
+  const boundKey = `:${prop}`
+  const raw = attributes[boundKey]
+  if ((prop === "value" || prop === "markdown") && typeof raw === "string" && !isJsonLiteral(raw)) {
+    let hasOtherBinding = false
+    for (const key in attributes) {
+      if (key !== boundKey && key.charCodeAt(0) === 58) {
+        hasOtherBinding = true
+        break
+      }
+    }
+    if (!hasOtherBinding) {
+      assertBindingRoot(raw, renderDataScope(renderData))
+      const resolved = pathValue(renderData, raw.split("."))?.value
+      if (resolved === undefined || resolved === null) {
+        throw diagnostics.MARKDOWN_TEMPLATE_R0017({ message: `[vitehub] Markdown template binding "${raw}" is not defined.` })
+      }
+      if (typeof resolved !== "object" && typeof resolved !== "function") return resolved
+    }
+  }
   const props = resolveTemplateAttributes(attributes, renderData)
   if (props[prop] === undefined || props[prop] === null) {
-    throw diagnostics.MARKDOWN_TEMPLATE_R0017({ message: `[vitehub] Markdown template binding "${String(attributes[`:${prop}`] ?? prop)}" is not defined.` })
+    throw diagnostics.MARKDOWN_TEMPLATE_R0017({ message: `[vitehub] Markdown template binding "${String(attributes[boundKey] ?? prop)}" is not defined.` })
   }
   return props[prop]
 }
@@ -92,7 +120,6 @@ export function resolveScalarTemplateAttributes(attributes: Record<string, unkno
 
 export function snapshotTemplateData<T>(value: T, seen = new WeakMap<object, object>()): T {
   if (!value || (typeof value !== "object" && typeof value !== "function")) return value
-  // SAFETY: `value` is an object tracked in this map, so the stored clone has type T.
   // SAFETY: every value inserted into `seen` is the clone of the corresponding input object.
   if (seen.has(value)) return seen.get(value) as T
   const copy = Object.setPrototypeOf(Array.isArray(value) ? [] : {}, null)
@@ -100,16 +127,40 @@ export function snapshotTemplateData<T>(value: T, seen = new WeakMap<object, obj
   seen.set(value, copy)
   for (const key of Object.keys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor && "value" in descriptor) {
+      const entry = descriptor.value
+      if (!entry || (typeof entry !== "object" && typeof entry !== "function")) {
+        copy[key] = entry
+        continue
+      }
+      let resolved: unknown
+      let loaded = false
+      Object.defineProperty(copy, key, {
+        configurable: true,
+        enumerable: true,
+        get() {
+          if (!loaded) {
+            resolved = snapshotTemplateData(entry, seen)
+            loaded = true
+          }
+          return resolved
+        },
+      })
+      continue
+    }
     let resolved: unknown
     let loaded = false
-    const read = () => {
-      if (!loaded) {
-        resolved = snapshotTemplateData(descriptor && "value" in descriptor ? descriptor.value : Reflect.get(value, key), seen)
-        loaded = true
-      }
-      return resolved
-    }
-    Object.defineProperty(copy, key, { enumerable: true, configurable: true, get: read })
+    Object.defineProperty(copy, key, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        if (!loaded) {
+          resolved = snapshotTemplateData(Reflect.get(value, key), seen)
+          loaded = true
+        }
+        return resolved
+      },
+    })
   }
   // SAFETY: `copy` mirrors the input's enumerable data shape and is returned as the same generic type.
   return copy as T

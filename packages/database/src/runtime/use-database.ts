@@ -13,10 +13,8 @@ function withCapabilities<TEntry extends object>(entry: TEntry): WithCapabilitie
   return entry as WithCapabilities<TEntry>
 }
 
-function readOwnEntry<TEntry extends object>(databases: Readonly<Record<string, TEntry>>, name: string): TEntry {
-  const descriptor = Object.getOwnPropertyDescriptor(databases, name)
-  // SAFETY: Every key in `allowed` is an own property on `databases` holding a `TEntry`.
-  return (descriptor ? descriptor.value : Reflect.get(databases, name)) as TEntry
+function readOwnEntry<TEntry extends object>(databases: Readonly<Record<string, TEntry>>, key: string): TEntry | undefined {
+  return Object.hasOwn(databases, key) ? databases[key] : undefined
 }
 
 /**
@@ -24,27 +22,35 @@ function readOwnEntry<TEntry extends object>(databases: Readonly<Record<string, 
  * more entries, such as the placeholder `default` that backs the `db` export, but `useDatabase()` only returns these.
  */
 export function createUseDatabase<TEntry extends object>(databases: Readonly<Record<string, TEntry>>, names: readonly string[]) {
-  const allowed = new Set(names)
+  const configured = new Set(names)
   const defaultResolution = resolveDefaultDatabase(names)
-  const defaultName = defaultResolution.status === "resolved" ? defaultResolution.name : undefined
-  let defaultEntry: WithCapabilities<TEntry> | undefined
   const entries = new Map<string, WithCapabilities<TEntry>>()
+  function lookup(key: string) {
+    const cached = entries.get(key)
+    if (cached) return cached
+    const entry = readOwnEntry(databases, key)
+    if (!entry) return
+    const result = withCapabilities(entry)
+    entries.set(key, result)
+    return result
+  }
+  let sortedNames: string[] | undefined
   return function useDatabase(name?: PropertyKey): WithCapabilities<TEntry> {
     if (name === undefined) {
-      if (defaultName !== undefined) return defaultEntry ??= withCapabilities(readOwnEntry(databases, defaultName))
+      if (defaultResolution.status === "resolved") {
+        const entry = lookup(defaultResolution.name)
+        if (entry) return entry
+      }
       throw defaultResolution.status === "ambiguous"
         ? databaseErrorDiagnostics.DATABASE_NAME_REQUIRED({ choices: defaultResolution.names })
         : databaseErrorDiagnostics.DATABASE_NOT_FOUND({ choices: [], database: "default" })
     }
-    if (typeof name === "string" && allowed.has(name)) {
-      let entry = entries.get(name)
-      if (!entry) {
-        entry = withCapabilities(readOwnEntry(databases, name))
-        entries.set(name, entry)
-      }
-      return entry
+    if (typeof name === "string" && configured.has(name)) {
+      const entry = lookup(name)
+      if (entry) return entry
     }
-    throw databaseErrorDiagnostics.DATABASE_NOT_FOUND({ choices: [...names].sort(), database: String(name) })
+    sortedNames ??= [...names].sort()
+    throw databaseErrorDiagnostics.DATABASE_NOT_FOUND({ choices: sortedNames, database: String(name) })
   }
 }
 

@@ -82,7 +82,45 @@ function usesGitHubSources(project: { projectRoot: string, serverDirs?: readonly
   return ownerModules.contentVite?.usesGitHubSources(project, parseAst) ?? false
 }
 
-function projectOf(config: CmsStoreConfig) {
+interface EnvDiscoveryCache {
+  configRoot: string | undefined
+  projectRootOverride: string | undefined
+  serverDirs: readonly string[] | undefined
+  project: DiscoveryProject
+  cmsStore?: { value: "blob-database" | "github" | undefined }
+  githubSources?: boolean
+}
+
+const envDiscovery = new WeakMap<ConfigEnv, EnvDiscoveryCache>()
+
+function discoveryFor(config: CmsStoreConfig, env: ConfigEnv): EnvDiscoveryCache {
+  const cached = envDiscovery.get(env)
+  if (
+    cached
+    && cached.configRoot === config.root
+    && cached.projectRootOverride === config[VITEHUB_PROJECT_ROOT]
+    && cached.serverDirs === config[VITEHUB_SERVER_DIRS]
+  ) return cached
+  const entry: EnvDiscoveryCache = {
+    configRoot: config.root,
+    projectRootOverride: config[VITEHUB_PROJECT_ROOT],
+    serverDirs: config[VITEHUB_SERVER_DIRS],
+    project: projectOf(config),
+  }
+  envDiscovery.set(env, entry)
+  return entry
+}
+
+function projectForEnv(config: CmsStoreConfig, env?: ConfigEnv): DiscoveryProject {
+  return env ? discoveryFor(config, env).project : projectOf(config)
+}
+
+function usesGitHubSourcesFor(config: CmsStoreConfig, env: ConfigEnv): boolean {
+  const entry = discoveryFor(config, env)
+  return entry.githubSources ??= usesGitHubSources(entry.project)
+}
+
+function projectOf(config: CmsStoreConfig): DiscoveryProject {
   const viteRoot = resolve(config.root ?? process.cwd())
   const projectRoot = config[VITEHUB_PROJECT_ROOT]
     ? resolve(config[VITEHUB_PROJECT_ROOT])
@@ -130,8 +168,10 @@ export function featureOptionsResolved(options: object): boolean {
   return resolvedFeatureOptions.has(options)
 }
 
-function selectedCmsStoreStore(config: CmsStoreConfig): "blob-database" | "github" | undefined {
-  return cmsStore(projectOf(config))
+function selectedCmsStoreStore(config: CmsStoreConfig, env: ConfigEnv): "blob-database" | "github" | undefined {
+  const entry = discoveryFor(config, env)
+  entry.cmsStore ??= { value: cmsStore(entry.project) }
+  return entry.cmsStore.value
 }
 
 function flattenPluginOptions(option: unknown, plugins: unknown[]): unknown[] {
@@ -170,8 +210,8 @@ export function applyWhen(option: unknown, when: SelectVariant): unknown {
   return option
 }
 
-function selectsDatabaseOwner(config: CmsStoreConfig, options: CmsStoreFeatureOptions): boolean {
-  const project = projectOf(config)
+function selectsDatabaseOwner(config: CmsStoreConfig, options: CmsStoreFeatureOptions, env: ConfigEnv): boolean {
+  const project = projectForEnv(config, env)
   return (options.comments !== false && usesComments(project)) || usesFlags(project) || usesForms(project) || usesPayments(project) || usesQuotas(project) || usesSearch(project) || usesSync(project) || usesAuthDatabase(options.auth, project)
 }
 
@@ -197,7 +237,7 @@ export function withAuthDefinitionPlugins<T extends CmsStoreFeatureOptions>(opti
   return integratedPlugins(composeVariants(flattenPluginOptions(create(options), []), withAuth, (config, env) => {
     const selected = discovery.get(env)
     if (selected !== undefined) return selected
-    const project = projectOf(config)
+    const project = projectForEnv(config, env)
     const file = findAuthActivationFile(project)
     if (file) checkDefinitionPackages(new Map([["auth", relative(project.projectRoot, file)]]))
     discovery.set(env, Boolean(file))
@@ -312,16 +352,22 @@ function composeCmsStorePlugins<T extends CmsStoreFeatureOptions>(options: T, cr
   let merged = flattenPluginOptions(create(options), [])
   if (database) {
     const discovery = new WeakMap<ConfigEnv, boolean>()
+    const ownerSelected = new WeakMap<ConfigEnv, boolean>()
     merged = composeVariants(merged, "error" in database ? failing(database.error) : database, (config, env) => {
-      if (cmsUnset && selectedCmsStoreStore(config)) return false
-      if (selectsDatabaseOwner(config, options)) return true
+      if (cmsUnset && selectedCmsStoreStore(config, env)) return false
+      let owns = ownerSelected.get(env)
+      if (owns === undefined) {
+        owns = selectsDatabaseOwner(config, options, env)
+        ownerSelected.set(env, owns)
+      }
+      if (owns) return true
       const selected = discovery.get(env) ?? selectsDatabaseDefinition(config)
       discovery.set(env, selected)
       return selected
     })
   }
-  if (blob) merged = composeVariants(merged, "error" in blob ? failing(blob.error) : blob, config => selectedCmsStoreStore(config) === "blob-database")
-  if (github) merged = composeVariants(merged, "error" in github ? failing(github.error) : github, config => selectedCmsStoreStore(config) === "github")
+  if (blob) merged = composeVariants(merged, "error" in blob ? failing(blob.error) : blob, (config, env) => selectedCmsStoreStore(config, env) === "blob-database")
+  if (github) merged = composeVariants(merged, "error" in github ? failing(github.error) : github, (config, env) => selectedCmsStoreStore(config, env) === "github")
   return merged
 }
 
@@ -341,5 +387,5 @@ function withContentKVPlugins<T extends CmsStoreFeatureOptions>(options: T, crea
     return create(options)
   }
   // SAFETY: Both lists hold the Vite plugin options of this build.
-  return composeVariants(flattenPluginOptions(create(options), []), withKV, config => usesGitHubSources(projectOf(config))) as PluginOption[]
+  return composeVariants(flattenPluginOptions(create(options), []), withKV, (config, env) => usesGitHubSourcesFor(config, env)) as PluginOption[]
 }

@@ -43,7 +43,7 @@ export interface SqliteAgentStateDriver extends SqliteAgentStateExecutor {
   batch?: (statements: readonly SqliteAgentStateBatchStatement[], mode?: "read" | "write") => MaybePromise<Array<SqliteAgentStateResult | SqliteAgentStateRow[] | void>>
   connect?: () => MaybePromise<void>
   disconnect?: () => MaybePromise<void>
-  transaction?: <T>(run: (executor: SqliteAgentStateExecutor) => MaybePromise<T>) => MaybePromise<T>
+  transaction?: <T>(run: (executor: SqliteAgentStateExecutor) => MaybePromise<T>, scope?: string) => MaybePromise<T>
 }
 
 export interface SqliteAgentStateOptions {

@@ -44,7 +44,10 @@ describe("vitehub() in Vitest", () => {
 
   it("gives code generated for a Cloudflare host the cloudflare:workers stub of Node development", async () => {
     const plugin = vitestInlinePlugin()
-    const call = (hook: Plugin["resolveId"] | Plugin["load"], id: string) => typeof hook === "function" ? Reflect.apply(hook, {}, [id, undefined, {}]) : undefined
+    const call = (hook: Plugin["resolveId"] | Plugin["load"], id: string) => {
+      const fn = typeof hook === "function" ? hook : hook?.handler
+      return typeof fn === "function" ? Reflect.apply(fn, {}, [id, undefined, {}]) : undefined
+    }
     const id = call(plugin.resolveId, "cloudflare:workers")
     expect(call(plugin.load, id)).toBe(cloudflareWorkersDevShimSource)
     expect(call(plugin.resolveId, "cloudflare:email")).toBeUndefined()

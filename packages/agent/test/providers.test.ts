@@ -18339,7 +18339,7 @@ describe("server helpers", () => {
     expect(runs).toEqual([["remember BROWSER-HISTORY"], ["what marker did I ask you to remember?"]])
   })
 
-  it.each(["local bytes", "local buffer", "foreign bytes", "foreign buffer", "foreign subarray", "foreign prototype blob", "spoofed blob", "shadowed local bytes", "shadowed foreign bytes", "tagged local bytes", "tagged foreign bytes", "prototype-tagged foreign bytes", "throwing-tag foreign bytes"])("exports Channel history attachment %s", async (kind) => {
+  it.each(["base64", "wrapped base64 URL", "invalid padding", "local bytes", "local buffer", "foreign bytes", "foreign buffer", "foreign subarray", "foreign prototype blob", "spoofed blob", "shadowed local bytes", "shadowed foreign bytes", "tagged local bytes", "tagged foreign bytes", "prototype-tagged foreign bytes", "throwing-tag foreign bytes"])("exports Channel history attachment %s", async (kind) => {
     let data: unknown = kind === "local bytes"
       ? new Uint8Array([1, 2, 3])
       : kind === "local buffer"
@@ -18364,6 +18364,9 @@ describe("server helpers", () => {
               : kind === "foreign subarray"
                 ? "new Uint8Array([9, 1, 2, 3, 9]).subarray(1, 4)"
                 : "new Uint8Array([1, 2, 3]).buffer")
+    if (kind === "base64") data = "AQID"
+    if (kind === "wrapped base64 URL") data = "data:application/octet-stream;base64,AQ\nID"
+    if (kind === "invalid padding") data = "AQID=="
     if (kind.startsWith("shadowed")) {
       data = kind === "shadowed local bytes"
         ? new Uint8Array([9, 1, 2, 3, 9]).subarray(1, 4)
@@ -18423,7 +18426,7 @@ describe("server helpers", () => {
     }), "telegram")
     expect(response.status).toBe(200)
     expect(tagReads).toBe(0)
-    if (kind === "spoofed blob") {
+    if (kind === "spoofed blob" || kind === "invalid padding") {
       const history = await response.json()
       expect(history).toMatchObject({ messages: [{ attachments: [{ name: "bytes.bin", unavailable: true }] }] })
       expect(history).toMatchObject({ messages: [{ attachments: [expect.not.objectContaining({ data: expect.anything() })] }] })

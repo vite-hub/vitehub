@@ -34,12 +34,15 @@ vi.mock("postgres", () => ({
   },
 }))
 
+const drizzleProto = {
+  select(this: { $client: unknown }) {
+    return this.$client
+  },
+}
+
 vi.mock("drizzle-orm/postgres-js", () => ({
-  drizzle: (config: { client: unknown }) => ({
+  drizzle: (config: { client: unknown }) => Object.assign(Object.create(drizzleProto), {
     $client: config.client,
-    select() {
-      return this.$client
-    },
   }),
 }))
 
@@ -491,6 +494,30 @@ describe("Postgres runtime", () => {
     expect(driver.clients[0]!.end).not.toHaveBeenCalled()
   })
 
+  it("reuses one Cloudflare client across nested runWithActiveCloudflareEnv middlewares with the same env", () => {
+    const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
+    const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
+
+    const clients = runWithActiveCloudflareEnv(env, () => {
+      const databaseClient = clientOf(db)
+      return runWithActiveCloudflareEnv(env, () => {
+        const queueClient = clientOf(db)
+        setActiveCloudflareEnv(env)
+        return runWithActiveCloudflareEnv(env, () => {
+          const blobClient = clientOf(db)
+          return runWithActiveCloudflareEnv(env, () => [databaseClient, queueClient, blobClient, clientOf(db)])
+        })
+      })
+    })
+
+    expect(new Set(clients).size).toBe(1)
+    expect(driver.clients).toHaveLength(1)
+
+    const nextRequestClient = runWithActiveCloudflareEnv(env, () => clientOf(db))
+    expect(nextRequestClient).not.toBe(clients[0])
+    expect(driver.clients).toHaveLength(2)
+  })
+
   it("drops server notices and keeps warnings, on every client", async () => {
     clearActiveCloudflareEnv()
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE", url: "postgres://app" })
@@ -716,5 +743,29 @@ describe("Postgres runtime", () => {
 
     expect(execute).toHaveBeenCalledTimes(3)
     expect(JSON.stringify(execute.mock.calls[2])).toContain("information_schema.columns")
+  })
+
+  it("caches bound prototype methods per Postgres instance and rebinds on reconnect", () => {
+    vi.stubEnv("VITEHUB_TEST_CACHE_URL", "postgres://primary-1/app")
+    const db = createPostgresDatabase(
+      defineDatabase({
+        dialect: "postgresql",
+        schema: { notes },
+      }),
+      {
+        binding: "HYPERDRIVE",
+        url: { kind: "env-variable", source: { kind: "env", name: "VITEHUB_TEST_CACHE_URL" } },
+      },
+    )
+
+    const firstSelect = db.select
+    expect(db.select).toBe(firstSelect)
+    expect(firstSelect()).toBe(driver.clients[0])
+
+    vi.stubEnv("VITEHUB_TEST_CACHE_URL", "postgres://primary-2/app")
+    const secondSelect = db.select
+    expect(secondSelect).not.toBe(firstSelect)
+    expect(db.select).toBe(secondSelect)
+    expect(secondSelect()).toBe(driver.clients[1])
   })
 })

@@ -25,14 +25,41 @@ interface List {
 }
 
 const lists = new WeakMap<HTMLElement, List>();
+let checkedLists: WeakMap<HTMLElement, boolean> | undefined;
 
 const fixed = (element: Element | null) => !!element && getComputedStyle(element).position === "fixed";
+
+function isToastRegion(element: HTMLElement | null): boolean {
+  return element !== null && (element.getAttribute("role") === "region" || element.getAttribute("data-slot") === "toast-region");
+}
+
+function nearRegion(list: HTMLElement): HTMLElement | null {
+  if (isToastRegion(list)) return list;
+  const parent = list.parentElement;
+  if (isToastRegion(parent)) return parent;
+  const grandparent = parent?.parentElement ?? null;
+  return isToastRegion(grandparent) ? grandparent : null;
+}
 
 function isToast(element: HTMLElement): boolean {
   const list = element.parentElement;
   if (!list || (list.tagName !== "OL" && list.tagName !== "UL")) return false;
-  const region = list.closest("[role=region], [data-slot=toast-region]");
-  return !!region && (fixed(list) || fixed(list.parentElement) || fixed(region));
+  if (lists.has(list)) return true;
+  const explicit = element.getAttribute("data-slot") === "toast";
+  if (!explicit && element.closest("[data-slot=markdown], .vh-typeset")) return false;
+  const cached = checkedLists?.get(list);
+  if (cached !== undefined) return cached;
+  const region = explicit ? list.closest<HTMLElement>("[role=region], [data-slot=toast-region]") : nearRegion(list);
+  const parent = list.parentElement;
+  const result = !!region && (fixed(list) || (parent !== list && fixed(parent)) || (region !== list && region !== parent && fixed(region)));
+  if (!checkedLists) {
+    checkedLists = new WeakMap();
+    queueMicrotask(() => {
+      checkedLists = undefined;
+    });
+  }
+  checkedLists.set(list, result);
+  return result;
 }
 
 function edgeOf(rect: { top: number; height: number }): "top" | "bottom" {
@@ -204,7 +231,7 @@ function listOf(element: HTMLElement): List {
  */
 export const toast: MotionEffect = {
   name: "toast",
-  selector: "[role=region] li, [data-slot=toast]",
+  selector: "[role=region] > :is(ol, ul) > li, [role=region] > * > :is(ol, ul) > li, [role=region] > li, [data-slot=toast]",
   enter(element) {
     if (!isToast(element)) return;
     const list = listOf(element);

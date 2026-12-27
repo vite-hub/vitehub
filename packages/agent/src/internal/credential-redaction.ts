@@ -3,10 +3,26 @@ const uppercaseCredentialKeys = [
   "ACCESSTOKEN", "AUTHTOKEN", "REFRESHTOKEN", "CLIENTSECRET", "SESSIONTOKEN",
   "X-API-KEY", "X-ACCESS-TOKEN", "CREDENTIAL", "CREDENTIALS", "AUTHORIZATION", "AUTH", "PASSPHRASE",
 ]
+const uppercaseCredentialKeySet = new Set(uppercaseCredentialKeys)
+const credentialAssignmentPrefix = String.raw`(?<![A-Za-z0-9-])((?:--)?["']?_*((?:[A-Z][A-Z0-9_-]*)?(?:KEY|SECRET|TOKEN|PASSWORD|PASSPHRASE|CREDENTIALS?|AUTHORIZATION|AUTH))(?:\\*["'])?(?:\s*(?::?=|\?=|\+=|:=|:)[\t ]*|\s+))`
+const unquotedCredentialValue = String.raw`(?:\\(?:[\s\S]|$)|[^\s"',;&{}<>\\])`
+const credentialTextPrefilter = /:\/\/|\bph[cx]_|cookie|bearer|basic|key|secret|token|pass(?:word|phrase)|credential|auth/i
+const authorizationPrefilter = /auth|cookie/i
+const trailingDashPattern = /(?<![A-Za-z0-9_-])--?$/
+const trailingUriSchemePattern = /\b[a-z][a-z0-9+.-]*:\/?$/i
+const trailingAuthorizationHeaderPattern = /\b(?:proxy-)?authorization["']?[\t ]*:[\t ]*["']?[!#$%&'*+.^_`|~A-Za-z0-9-]*$/i
+const trailingBearerBasicPattern = /(?:^|[\r\n])[\t "']*(?:bearer|basic)\s+[a-z]*$/i
+const trailingWordPattern = /\b([A-Za-z][A-Za-z0-9_-]*)["']?\s*$/
+const authorizationHeadersPattern = /\b(?:proxy-)?authorization["']?[\t ]*:[\t ]*(["']?)[\t ]*(?:(Bearer|Basic|Digest|Token|ApiKey|Negotiate|AWS4-HMAC-SHA256)[\t ]+)?/gi
+const cookieHeadersPattern = /\b(?:set-)?cookie["']?[\t ]*:[\t ]*(["']?)/gi
+const pendingCredentialSchemePattern = new RegExp(String.raw`\b(Bearer|Basic)\s+(${unquotedCredentialValue}*)$`, "i")
+const unquotedCredentialSchemePattern = new RegExp(String.raw`\b(Bearer|Basic)\s+${unquotedCredentialValue}+`, "gi")
+const credentialAssignmentPrefixPattern = new RegExp(credentialAssignmentPrefix, "gi")
+const pendingCredentialAssignmentQuotePattern = new RegExp(`${credentialAssignmentPrefix}("(?:\\\\[\\s\\S]|[^"\\\\])*\\\\?$|'(?:\\\\[\\s\\S]|[^'\\\\])*\\\\?$)`, "i")
 
 function isCredentialKey(key: string): boolean {
   if (/^(?:(?:max|min|num|count|limit)tokens?|tokens)$/i.test(key)) return false
-  return uppercaseCredentialKeys.includes(key.toUpperCase())
+  return uppercaseCredentialKeySet.has(key.toUpperCase())
     || /(?:^|[_-])(?:key|secret|token|password|passphrase|auth)$/i.test(key)
     || /[a-z0-9](?:Key|Secret|Token|Password|Passphrase|Auth|KEY|SECRET|TOKEN|PASSWORD|PASSPHRASE|AUTH)$/.test(key)
 }
@@ -55,13 +71,13 @@ function isCredentialScheme(scheme: string, prefix: string, token = ""): boolean
 }
 
 export function pendingCredentialScheme(value: string, precedingText = ""): "scheme" | "unquoted" | undefined {
-  const match = new RegExp(String.raw`\b(Bearer|Basic)\s+(${unquotedCredentialValue}*)$`, "i").exec(value)
+  const match = pendingCredentialSchemePattern.exec(value)
   if (!match || !isCredentialScheme(match[1]!, precedingText + value.slice(0, match.index), match[2]!)) return
   return match[2] ? "unquoted" : "scheme"
 }
 
-function pendingAuthorizationHeader(value: string): string | undefined {
-  const match = /["']?\b([A-Za-z-]+)["']?\s*:?\s*["']?$/.exec(value.slice(-128))
+function pendingAuthorizationHeaderTail(tail: string): string | undefined {
+  const match = /["']?\b([A-Za-z-]+)["']?\s*:?\s*["']?$/.exec(tail)
   if (!match) return
   const name = match[1]!.toUpperCase()
   return ["AUTHORIZATION", "PROXY-AUTHORIZATION", "COOKIE", "SET-COOKIE"].some(header => header.startsWith(name)) ? match[0] : undefined
@@ -72,8 +88,9 @@ export function pendingCredentialUri(value: string): { start: number, prefix: st
   return match ? { start: match.index, prefix: match[1]! } : undefined
 }
 
-function pendingCompoundAssignment(value: string): string | undefined {
-  const match = /(?<![A-Za-z0-9-])(?:--)?["']?_*([A-Za-z][A-Za-z0-9_-]*)["']?[\t ]*[?+][\t ]*$/.exec(value.slice(-128))
+function pendingCompoundAssignmentTail(tail: string): string | undefined {
+  if (!tail.includes("?") && !tail.includes("+")) return
+  const match = /(?<![A-Za-z0-9-])(?:--)?["']?_*([A-Za-z][A-Za-z0-9_-]*)["']?[\t ]*[?+][\t ]*$/.exec(tail)
   return match && isCredentialKey(match[1]!) ? match[0] : undefined
 }
 
@@ -85,14 +102,10 @@ export function pendingCredentialTextSuffix(value: string): string | undefined {
     ?? /(?<![A-Za-z0-9_-])--[A-Za-z][A-Za-z0-9_-]*["']?\s*$/.exec(tail)?.[0]
     ?? /(?<![A-Za-z0-9_-])--?$/.exec(tail)?.[0]
     ?? /["']?\b(?:proxy-)?authorization["']?\s*:\s*["']?[!#$%&'*+.^_`|~A-Za-z0-9-]*$/i.exec(tail)?.[0]
-    ?? pendingAuthorizationHeader(value)
-    ?? pendingCompoundAssignment(value)
+    ?? pendingAuthorizationHeaderTail(tail)
+    ?? pendingCompoundAssignmentTail(tail)
     ?? /(?<![A-Za-z0-9-])(?:--)?["']?_*[A-Za-z][A-Za-z0-9_-]*["']?\s*$/.exec(tail)?.[0]
 }
-
-const credentialAssignmentPrefix = String.raw`(?<![A-Za-z0-9-])((?:--)?["']?_*((?:[A-Z][A-Z0-9_-]*)?(?:KEY|SECRET|TOKEN|PASSWORD|PASSPHRASE|CREDENTIALS?|AUTHORIZATION|AUTH))(?:\\*["'])?(?:\s*(?::?=|\?=|\+=|:=|:)[\t ]*|\s+))`
-
-const unquotedCredentialValue = String.raw`(?:\\(?:[\s\S]|$)|[^\s"',;&{}<>\\])`
 
 export interface AuthorizationState {
   escaped: boolean
@@ -116,9 +129,8 @@ export function consumeAuthorization(value: string, state: AuthorizationState): 
 }
 
 function* authorizationValues(value: string) {
-  const headers = /\b(?:proxy-)?authorization["']?[\t ]*:[\t ]*(["']?)[\t ]*(?:(Bearer|Basic|Digest|Token|ApiKey|Negotiate|AWS4-HMAC-SHA256)[\t ]+)?/gi
-  const cookies = /\b(?:set-)?cookie["']?[\t ]*:[\t ]*(["']?)/gi
-  const matches = [...value.matchAll(headers), ...value.matchAll(cookies)].sort((left, right) => left.index - right.index)
+  if (!authorizationPrefilter.test(value)) return
+  const matches = [...value.matchAll(authorizationHeadersPattern), ...value.matchAll(cookieHeadersPattern)].sort((left, right) => left.index - right.index)
   for (const match of matches) {
     if (/^(Bearer|Basic)$/i.test(match[2]!)) continue
     const start = match.index + match[0].length
@@ -149,6 +161,7 @@ function redactAuthorizationHeaders(value: string): string {
 }
 
 export function redactCredentialText(value: string, precedingText = ""): string {
+  if (!credentialTextPrefilter.test(value)) return value
   const redacted = redactAuthorizationHeaders(value)
     .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/\\?#@"<>]+@/gi, "$1[REDACTED]@")
     .replace(/\bph[cx]_[A-Za-z0-9_-]+\b/g, "[REDACTED]")
@@ -163,7 +176,7 @@ export function redactCredentialText(value: string, precedingText = ""): string 
       const closed = quoted.length > 1 && quoted.endsWith(quote) && !/(?:^|[^\\])(?:\\\\)*\\["']$/.test(quoted)
       return `${scheme} ${quote}[REDACTED]${closed ? quote : ""}`
     })
-    .replace(new RegExp(String.raw`\b(Bearer|Basic)\s+${unquotedCredentialValue}+`, "gi"), (match, scheme: string, offset: number, source: string) =>
+    .replace(unquotedCredentialSchemePattern, (match, scheme: string, offset: number, source: string) =>
       (isCredentialScheme(scheme, precedingText + source.slice(0, offset), match.slice(scheme.length).trim()) || /(?:^|[\r\n])[\t "']*$/.test(precedingText + source.slice(0, offset)) && /^[\t ]*(?:$|[\r\n])/.test(source.slice(offset + match.length))) ? `${scheme} [REDACTED]` : match)
 
   return redactCredentialAssignments(redacted, precedingText)
@@ -198,7 +211,7 @@ function assignmentState(source: string, offset: number, prefix: string): Creden
 function redactCredentialAssignments(value: string, precedingText: string): string {
   let result = ""
   let offset = 0
-  for (const match of value.matchAll(new RegExp(credentialAssignmentPrefix, "gi"))) {
+  for (const match of value.matchAll(credentialAssignmentPrefixPattern)) {
     if (match.index < offset || !isCredentialAssignment(match[2]!, match[1]!, precedingText + value.slice(0, match.index))) continue
     const start = match.index + match[0].length
     const content = value.slice(start)
@@ -353,7 +366,7 @@ export function consumeCredentialAssignment(value: string, state: CredentialAssi
 }
 
 export function pendingCredentialAssignmentState(value: string, precedingText = ""): CredentialAssignmentState | undefined {
-  for (const match of value.matchAll(new RegExp(credentialAssignmentPrefix, "gi"))) {
+  for (const match of value.matchAll(credentialAssignmentPrefixPattern)) {
     if (!isCredentialAssignment(match[2]!, match[1]!, precedingText + value.slice(0, match.index))) continue
     const content = value.slice(match.index + match[0].length)
     const state = assignmentState(precedingText + value, precedingText.length + match.index, match[1]!)
@@ -367,18 +380,23 @@ export function pendingCredentialAssignment(value: string, precedingText = ""): 
 }
 
 export function credentialTextMayContinue(value: string, precedingText = ""): boolean {
-  if (pendingCompoundAssignment(value)) return true
-  if (pendingCredentialUri(value) || /\b[a-z][a-z0-9+.-]*:\/?$/i.test(value)) return true
-  if (pendingAuthorizationState(value)) return true
-  if (/\b(?:proxy-)?authorization["']?[\t ]*:[\t ]*["']?[!#$%&'*+.^_`|~A-Za-z0-9-]*$/i.test(value)) return true
-  if (/(?<![A-Za-z0-9_-])--?$/.test(value)) return true
-  if (pendingAuthorizationHeader(value)) return true
-  if (pendingCredentialQuote(value, precedingText)) return true
-  if (pendingCredentialScheme(value, precedingText)) return true
-  if (/(?:^|[\r\n])[\t "']*(?:bearer|basic)\s+[a-z]*$/i.test(precedingText + value)) return true
-  if (pendingCredentialAssignment(value, precedingText)) return true
   const tail = value.slice(-128)
-  const trailingWord = /\b([A-Za-z][A-Za-z0-9_-]*)["']?\s*$/.exec(tail)?.[1]
+  if (pendingCompoundAssignmentTail(tail)) return true
+  if (value.includes(":") && (pendingCredentialUri(value) || trailingUriSchemePattern.test(tail))) return true
+  const mayHaveCredential = credentialTextPrefilter.test(value)
+  if (mayHaveCredential) {
+    if (pendingAuthorizationState(value)) return true
+    if (trailingAuthorizationHeaderPattern.test(value)) return true
+  }
+  if (value.endsWith("-") && trailingDashPattern.test(tail)) return true
+  if (pendingAuthorizationHeaderTail(tail)) return true
+  if (mayHaveCredential) {
+    if (pendingCredentialQuote(value, precedingText)) return true
+    if (pendingCredentialScheme(value, precedingText)) return true
+  }
+  if ((precedingText.length > 0 || mayHaveCredential) && trailingBearerBasicPattern.test(precedingText + value)) return true
+  if (mayHaveCredential && pendingCredentialAssignment(value, precedingText)) return true
+  const trailingWord = trailingWordPattern.exec(tail)?.[1]
   if (!trailingWord) return false
   const normalized = trailingWord.toUpperCase()
   const finalSegment = trailingWord.split(/[_-]|(?<=[a-z0-9])(?=[A-Z])/).at(-1)?.toUpperCase() ?? ""
@@ -391,7 +409,7 @@ export function credentialTextMayContinue(value: string, precedingText = ""): bo
 export function pendingCredentialQuote(value: string, precedingText = ""): string | undefined {
   const scheme = /\b(Bearer|Basic)\s+("(?:\\[\s\S]|[^"\\])*\\?$|'(?:\\[\s\S]|[^'\\])*\\?$)/i.exec(value)
   if (scheme && isCredentialScheme(scheme[1]!, precedingText + value.slice(0, scheme.index), scheme[2]!)) return scheme[2]?.[0]
-  const assignment = new RegExp(`${credentialAssignmentPrefix}("(?:\\\\[\\s\\S]|[^"\\\\])*\\\\?$|'(?:\\\\[\\s\\S]|[^'\\\\])*\\\\?$)`, "i").exec(value)
+  const assignment = pendingCredentialAssignmentQuotePattern.exec(value)
   return assignment && isCredentialAssignment(assignment[2]!, assignment[1]!, precedingText + value.slice(0, assignment.index)) ? assignment[3]?.[0] : undefined
 }
 

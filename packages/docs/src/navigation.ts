@@ -376,11 +376,44 @@ export function docsPageNavigation(found: { page: DocsPage, section: DocsSection
   return { panel, pages, index: pages.findIndex(page => page.path === found?.page.path) }
 }
 
+function outerPanelId(panelIds: ReadonlySet<string>, id: string): string | null {
+  let slash = id.lastIndexOf("/")
+  while (slash >= 0) {
+    const prefix = id.slice(0, slash)
+    if (panelIds.has(prefix)) return prefix
+    if (slash === 0) break
+    slash = id.lastIndexOf("/", slash - 1)
+  }
+  return null
+}
+
 /** The listed panels of a section, each with the number of listed pages inside it. The section sidebar links to each one. */
 export function docsSectionPanels<Page extends DocsAppPage = DocsPage>(section: Pick<DocsSection<Page>, "pages">): { page: Page, count: number }[] {
-  return section.pages
-    .filter(page => page.panel && page.navigation && !section.pages.some(outer => outer.panel && page.id.startsWith(`${outer.id}/`)))
-    .map(page => ({ page, count: page.panelSize ?? docsPanelPages(section, page).filter(candidate => candidate.navigation && candidate.id !== page.id).length }))
+  const panelIds = new Set<string>()
+  for (const page of section.pages) {
+    if (page.panel) panelIds.add(page.id)
+  }
+  if (!panelIds.size) return []
+  const panels: Page[] = []
+  let counts: Map<string, number> | null = null
+  for (const page of section.pages) {
+    if (!page.panel || !page.navigation || outerPanelId(panelIds, page.id) !== null) continue
+    panels.push(page)
+    if (page.panelSize == null) {
+      counts ??= new Map()
+      counts.set(page.id, 0)
+    }
+  }
+  if (counts) {
+    for (const page of section.pages) {
+      if (!page.navigation || panelIds.has(page.id)) continue
+      const owner = outerPanelId(panelIds, page.id)
+      if (owner === null) continue
+      const count = counts.get(owner)
+      if (count !== undefined) counts.set(owner, count + 1)
+    }
+  }
+  return panels.map(page => ({ page, count: page.panelSize ?? counts?.get(page.id) ?? 0 }))
 }
 
 /**
@@ -607,49 +640,83 @@ function allowedTypos(word: string): number {
   return word.length < 4 ? 0 : word.length < 8 ? 1 : 2
 }
 
+let dpRowSize = 64
+let dpRow0 = new Int32Array(dpRowSize)
+let dpRow1 = new Int32Array(dpRowSize)
+let dpRow2 = new Int32Array(dpRowSize)
+
 function editDistance(left: string, right: string, max: number): number {
-  if (Math.abs(left.length - right.length) > max) return max + 1
-  let before: number[] = []
-  let previous = Array.from({ length: right.length + 1 }, (_, index) => index)
-  for (let i = 1; i <= left.length; i++) {
-    const current = [i]
+  const leftLen = left.length
+  const rightLen = right.length
+  if (Math.abs(leftLen - rightLen) > max) return max + 1
+  if (rightLen + 1 > dpRowSize) {
+    dpRowSize = Math.max(dpRowSize * 2, rightLen + 1)
+    dpRow0 = new Int32Array(dpRowSize)
+    dpRow1 = new Int32Array(dpRowSize)
+    dpRow2 = new Int32Array(dpRowSize)
+  }
+  let before = dpRow0
+  let previous = dpRow1
+  let current = dpRow2
+  for (let j = 0; j <= rightLen; j++) previous[j] = j
+  for (let i = 1; i <= leftLen; i++) {
+    current[0] = i
     let best = i
-    for (let j = 1; j <= right.length; j++) {
-      const cost = left[i - 1] === right[j - 1] ? 0 : 1
-      let value = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + cost)
-      if (i > 1 && j > 1 && left[i - 1] === right[j - 2] && left[i - 2] === right[j - 1]) value = Math.min(value, before[j - 2]! + 1)
+    const leftChar = left.charCodeAt(i - 1)
+    const prevLeftChar = i > 1 ? left.charCodeAt(i - 2) : -1
+    for (let j = 1; j <= rightLen; j++) {
+      const rightChar = right.charCodeAt(j - 1)
+      let value = previous[j]! + 1
+      const insert = current[j - 1]! + 1
+      if (insert < value) value = insert
+      const substitute = previous[j - 1]! + (leftChar === rightChar ? 0 : 1)
+      if (substitute < value) value = substitute
+      if (i > 1 && j > 1 && leftChar === right.charCodeAt(j - 2) && prevLeftChar === rightChar) {
+        const transpose = before[j - 2]! + 1
+        if (transpose < value) value = transpose
+      }
       current[j] = value
-      best = Math.min(best, value)
+      if (value < best) best = value
     }
     if (best > max) return max + 1
+    const recycled = before
     before = previous
     previous = current
+    current = recycled
   }
-  return previous[right.length]!
+  return previous[rightLen]!
 }
 
-function wordMatch(query: string, words: readonly string[], fuzzy: boolean): number {
-  let best = 0
-  for (const word of words) {
-    if (word === query) return 1
-    if (word.startsWith(query)) best = Math.max(best, 0.8)
-    else if (query.length >= 3 && word.includes(query)) best = Math.max(best, 0.4)
-    else if (fuzzy && best < 0.6) {
-      const typos = allowedTypos(query)
-      if (typos && editDistance(query, word, typos) <= typos) best = 0.6
-    }
-  }
-  return best
+function wordMask(word: string): number {
+  let mask = 0
+  for (let i = 0; i < word.length; i++) mask |= 1 << (word.charCodeAt(i) & 31)
+  return mask
 }
 
-interface SearchEntry {
-  record: DocsSearchSection
-  order: number
-  originalTitle: string
-  title: string[]
-  keywords: string[]
-  trail: string[]
-  content: string[]
+function lowerBound(words: readonly string[], target: string): number {
+  let lo = 0
+  let hi = words.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (words[mid]! < target) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+interface VocabTerm {
+  word: string
+  mask: number
+  title: number[] | null
+  keywords: number[] | null
+  trail: number[] | null
+  content: number[] | null
+}
+
+interface MetaLengthBucket {
+  words: string[]
+  masks: Int32Array
+  terms: VocabTerm[]
 }
 
 const pageTitleWeight = 100
@@ -664,50 +731,260 @@ const contentWeight = 5
  * matches whole words and prefixes. Ties keep the order of the index, which follows the navigation.
  */
 export function createDocsSearch(records: readonly DocsSearchSection[]): (query: string, limit: number) => DocsSearchSection[] {
-  const entries: SearchEntry[] = records.map((record, order) => ({
-    record,
-    order,
-    originalTitle: searchWords(record.title.toLowerCase()).join(" "),
-    title: indexWords(record.title),
-    keywords: indexWords((record.keywords ?? []).join(" ")),
-    trail: indexWords(record.titles.join(" ")),
-    content: indexWords(record.content),
-  }))
+  const list = [...records]
+  const entryCount = list.length
+  const isPage = new Uint8Array(entryCount)
+  const titleLengths = new Int32Array(entryCount)
+  const unindexed = new Uint8Array(entryCount)
+  const isPanel = new Uint8Array(entryCount)
+  const originalTitles: string[] = []
+
+  const vocabMap = new Map<string, VocabTerm>()
+
+  function addPosting(word: string, field: "title" | "keywords" | "trail" | "content", entryIndex: number) {
+    let term = vocabMap.get(word)
+    if (!term) {
+      term = { word, mask: wordMask(word), title: null, keywords: null, trail: null, content: null }
+      vocabMap.set(word, term)
+    }
+    const postings = term[field]
+    if (postings) postings.push(entryIndex)
+    else term[field] = [entryIndex]
+  }
+
+  for (let i = 0; i < entryCount; i++) {
+    const record = list[i]!
+    isPage[i] = record.level === 1 ? 1 : 0
+    unindexed[i] = record.indexed === false ? 1 : 0
+    isPanel[i] = record.panel === true ? 1 : 0
+    originalTitles.push(searchWords(record.title.toLowerCase()).join(" "))
+
+    const titleWords = indexWords(record.title)
+    titleLengths[i] = titleWords.length
+    for (let j = 0; j < titleWords.length; j++) addPosting(titleWords[j]!, "title", i)
+
+    if (record.keywords?.length) {
+      const keywordWords = indexWords(record.keywords.join(" "))
+      for (let j = 0; j < keywordWords.length; j++) addPosting(keywordWords[j]!, "keywords", i)
+    }
+    if (record.titles.length) {
+      const trailWords = indexWords(record.titles.join(" "))
+      for (let j = 0; j < trailWords.length; j++) addPosting(trailWords[j]!, "trail", i)
+    }
+    if (record.content) {
+      const contentWords = indexWords(record.content)
+      for (let j = 0; j < contentWords.length; j++) addPosting(contentWords[j]!, "content", i)
+    }
+  }
+
+  const allTerms = [...vocabMap.values()].sort((left, right) => (left.word < right.word ? -1 : left.word > right.word ? 1 : 0))
+  const vocabCount = allTerms.length
+  const allWords: string[] = []
+  const allMasks = new Int32Array(vocabCount)
+  const allLengths = new Int32Array(vocabCount)
+  const metaGroups = new Map<number, VocabTerm[]>()
+
+  for (let i = 0; i < vocabCount; i++) {
+    const term = allTerms[i]!
+    const word = term.word
+    allWords.push(word)
+    allMasks[i] = term.mask
+    allLengths[i] = word.length
+    if (term.title || term.keywords || term.trail) {
+      const group = metaGroups.get(word.length)
+      if (group) group.push(term)
+      else metaGroups.set(word.length, [term])
+    }
+  }
+
+  const metaBuckets = new Map<number, MetaLengthBucket>()
+  for (const [len, group] of metaGroups) {
+    const words: string[] = []
+    const masks = new Int32Array(group.length)
+    for (let i = 0; i < group.length; i++) {
+      words.push(group[i]!.word)
+      masks[i] = group[i]!.mask
+    }
+    metaBuckets.set(len, { words, masks, terms: group })
+  }
+
+  const wordStamp = new Int32Array(entryCount)
+  const wordBest = new Uint8Array(entryCount)
+  const wordInTitle = new Uint8Array(entryCount)
+  const alive = new Int32Array(entryCount)
+  const totalScore = new Int32Array(entryCount)
+  const totalInTitles = new Int32Array(entryCount)
+  const nestedFlag = new Uint8Array(entryCount)
+  let opId = 0
+  let stageId = 0
+  let currentOp = 0
+  let filterStage = 0
+  let touched: number[] = []
+
+  function touchEntry(e: number, score: number, inTitle: number) {
+    if (filterStage !== 0 && alive[e] !== filterStage) return
+    if (wordStamp[e] !== currentOp) {
+      wordStamp[e] = currentOp
+      wordBest[e] = score
+      wordInTitle[e] = inTitle
+      touched.push(e)
+    }
+    else {
+      if (score > wordBest[e]!) wordBest[e] = score
+      if (inTitle) wordInTitle[e] = 1
+    }
+  }
+
+  function applyTerm(term: VocabTerm, multiplier: number, fuzzyOnly: boolean) {
+    if (term.title) {
+      const pageScore = multiplier * pageTitleWeight
+      const headScore = multiplier * headingWeight
+      const postings = term.title
+      for (let i = 0; i < postings.length; i++) {
+        const e = postings[i]!
+        touchEntry(e, isPage[e] ? pageScore : headScore, 1)
+      }
+    }
+    if (term.keywords) {
+      const score = multiplier * keywordWeight
+      const postings = term.keywords
+      for (let i = 0; i < postings.length; i++) touchEntry(postings[i]!, score, 1)
+    }
+    if (term.trail) {
+      const score = multiplier * trailWeight
+      const postings = term.trail
+      for (let i = 0; i < postings.length; i++) touchEntry(postings[i]!, score, 1)
+    }
+    if (!fuzzyOnly && term.content) {
+      const score = multiplier * contentWeight
+      const postings = term.content
+      for (let i = 0; i < postings.length; i++) touchEntry(postings[i]!, score, 0)
+    }
+  }
+
   return (query, limit) => {
     const words = [...new Set(searchWords(query.toLowerCase()))]
-    if (!words.length) return []
-    const phrase = words.join(" ")
-    const hits: { entry: SearchEntry, inTitles: number, score: number, nested: boolean }[] = []
-    for (const entry of entries) {
-      const titleWeight = entry.record.level === 1 ? pageTitleWeight : headingWeight
-      let inTitles = 0
-      let score = 0
-      let missed = false
-      for (const word of words) {
-        const title = wordMatch(word, entry.title, true) * titleWeight
-        const keyword = wordMatch(word, entry.keywords, true) * keywordWeight
-        const trail = wordMatch(word, entry.trail, true) * trailWeight
-        const content = wordMatch(word, entry.content, false) * contentWeight
-        const best = Math.max(title, keyword, trail, content)
-        if (!best) {
-          missed = true
-          break
-        }
-        if (title || keyword || trail) inTitles++
-        score += best
-      }
-      if (missed) continue
-      const exact = entry.originalTitle === phrase
-      if (exact) score += titleWeight / 2
-      hits.push({ entry, inTitles, score, nested: entry.record.panel === true && !exact })
+    const wordCount = words.length
+    if (!wordCount || !entryCount) return []
+
+    if (opId + wordCount >= 0x7fffffff) {
+      wordStamp.fill(0)
+      opId = 0
     }
-    hits.sort((left, right) =>
-      right.inTitles - left.inTitles
-      || Number(left.entry.record.indexed === false) - Number(right.entry.record.indexed === false)
-      || Number(left.nested) - Number(right.nested)
-      || right.score - left.score
-      || left.entry.title.length - right.entry.title.length
-      || left.entry.order - right.entry.order)
-    return hits.slice(0, limit).map(hit => hit.entry.record)
+    if (stageId + wordCount >= 0x7fffffff) {
+      alive.fill(0)
+      stageId = 0
+    }
+
+    let candidates: number[] = []
+    for (let k = 0; k < wordCount; k++) {
+      const q = words[k]!
+      const qLen = q.length
+      currentOp = ++opId
+      filterStage = k === 0 ? 0 : stageId
+      touched = []
+
+      if (qLen < 3) {
+        let idx = lowerBound(allWords, q)
+        while (idx < vocabCount && allWords[idx]!.startsWith(q)) {
+          applyTerm(allTerms[idx]!, allLengths[idx] === qLen ? 1 : 0.8, false)
+          idx++
+        }
+      }
+      else {
+        const exactTerm = vocabMap.get(q)
+        if (exactTerm) applyTerm(exactTerm, 1, false)
+
+        const qMask = wordMask(q)
+        for (let i = 0; i < vocabCount; i++) {
+          if ((qMask & ~allMasks[i]!) !== 0 || allLengths[i]! <= qLen) continue
+          const matchIndex = allWords[i]!.indexOf(q)
+          if (matchIndex === 0) applyTerm(allTerms[i]!, 0.8, false)
+          else if (matchIndex > 0) applyTerm(allTerms[i]!, 0.4, false)
+        }
+
+        const typos = allowedTypos(q)
+        if (typos > 0) {
+          const minLen = qLen - typos
+          const maxLen = qLen + typos
+          for (let len = minLen; len <= maxLen; len++) {
+            const bucket = metaBuckets.get(len)
+            if (!bucket) continue
+            const { words: bucketWords, masks: bucketMasks, terms: bucketTerms } = bucket
+            for (let i = 0; i < bucketWords.length; i++) {
+              const wMask = bucketMasks[i]!
+              const missing = qMask & ~wMask
+              if (typos === 1) {
+                if ((missing & (missing - 1)) !== 0) continue
+                const extra = wMask & ~qMask
+                if ((extra & (extra - 1)) !== 0) continue
+              }
+              else {
+                const m1 = missing & (missing - 1)
+                if ((m1 & (m1 - 1)) !== 0) continue
+                const extra = wMask & ~qMask
+                const e1 = extra & (extra - 1)
+                if ((e1 & (e1 - 1)) !== 0) continue
+              }
+              const word = bucketWords[i]!
+              if (len >= qLen && missing === 0 && word.includes(q)) continue
+              if (editDistance(q, word, typos) <= typos) applyTerm(bucketTerms[i]!, 0.6, true)
+            }
+          }
+        }
+      }
+
+      if (!touched.length) return []
+
+      if (wordCount > 1) {
+        const nextStage = ++stageId
+        if (k === 0) {
+          for (let i = 0; i < touched.length; i++) {
+            const e = touched[i]!
+            alive[e] = nextStage
+            totalScore[e] = wordBest[e]!
+            totalInTitles[e] = wordInTitle[e]!
+          }
+        }
+        else {
+          for (let i = 0; i < touched.length; i++) {
+            const e = touched[i]!
+            alive[e] = nextStage
+            totalScore[e] = totalScore[e]! + wordBest[e]!
+            totalInTitles[e] = totalInTitles[e]! + wordInTitle[e]!
+          }
+        }
+      }
+      candidates = touched
+    }
+
+    const phrase = words.join(" ")
+    if (wordCount === 1) {
+      for (let i = 0; i < candidates.length; i++) {
+        const e = candidates[i]!
+        const exact = originalTitles[e] === phrase
+        totalScore[e] = wordBest[e]! + (exact ? (isPage[e] ? pageTitleWeight / 2 : headingWeight / 2) : 0)
+        totalInTitles[e] = wordInTitle[e]!
+        nestedFlag[e] = isPanel[e]! && !exact ? 1 : 0
+      }
+    }
+    else {
+      for (let i = 0; i < candidates.length; i++) {
+        const e = candidates[i]!
+        const exact = originalTitles[e] === phrase
+        if (exact) totalScore[e] = totalScore[e]! + (isPage[e] ? pageTitleWeight / 2 : headingWeight / 2)
+        nestedFlag[e] = isPanel[e]! && !exact ? 1 : 0
+      }
+    }
+
+    candidates.sort((left, right) =>
+      totalInTitles[right]! - totalInTitles[left]!
+      || unindexed[left]! - unindexed[right]!
+      || nestedFlag[left]! - nestedFlag[right]!
+      || totalScore[right]! - totalScore[left]!
+      || titleLengths[left]! - titleLengths[right]!
+      || left - right)
+
+    return candidates.slice(0, limit).map(index => list[index]!)
   }
 }

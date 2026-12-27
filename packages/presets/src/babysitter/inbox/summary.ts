@@ -18,3 +18,17 @@ export function parseSummary(value: unknown): GitHubInboxSummary {
   if (dailyPassBudget !== undefined) parsed.dailyPassBudget = parseDailyPassBudget(dailyPassBudget)
   return parsed
 }
+
+export const ciRecoveryFilter = `AND generation<=handled AND CASE
+  WHEN json_valid(summary) THEN json_type(summary, '$.failedChecks') IS NOT 'false'
+  ELSE 1 END`
+
+export const dueWaitFilter = `AND (generation>handled OR COALESCE(
+  CASE WHEN json_valid(summary) THEN json_extract(summary, '$.waitUntil') END <= ?, 1))`
+
+export const workerBlockerFilter = `AND CASE
+  WHEN NOT json_valid(summary) THEN 1
+  WHEN json_type(summary, '$.wait') IS NOT 'object' THEN 1
+  ELSE json_extract(summary, '$.wait.kind')='external'
+    AND json_extract(summary, '$.wait.wake') IS NULL
+    AND json_extract(summary, '$.wait.retryAt') IS NULL END`

@@ -468,4 +468,85 @@ describe("Agent Chat approval custody", () => {
       ),
     ).rejects.toThrow("State write failed")
   })
+
+  it("batches authorize() reads and writes into acquireLockWith and releaseLockWith and observes split SSE frames", async () => {
+    const values = new Map<string, unknown>()
+    const heldLocks = new Set<string>()
+    let rpcs = 0
+    let commitResult = true
+    const batchedAdapter: unknown = {
+      acquireLock: vi.fn(async () => { throw new Error("expected acquireLockWith") }),
+      acquireLockWith: vi.fn(async (key: string, ttlMs: number, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]) => {
+        rpcs++
+        if (heldLocks.has(key)) return { lock: null, values: [] }
+        heldLocks.add(key)
+        for (const mutation of mutations) {
+          if (mutation.type === "delete") values.delete(mutation.key)
+          else values.set(mutation.key, mutation.value)
+        }
+        return {
+          lock: { expiresAt: Date.now() + ttlMs, threadId: key, token: `lock:${key}` },
+          values: keys.map(readKey => values.get(readKey) ?? null),
+        }
+      }),
+      delete: vi.fn(async (key: string) => { values.delete(key) }),
+      get: vi.fn(async (key: string) => { rpcs++; return values.get(key) ?? null }),
+      mutateWithLock: vi.fn(async () => { throw new Error("expected releaseLockWith") }),
+      releaseLock: vi.fn(async (lock: Lock) => { rpcs++; heldLocks.delete(lock.threadId) }),
+      releaseLockWith: vi.fn(async (lock: Lock, mutations: readonly AgentStateCacheMutation[], keys: readonly string[]) => {
+        rpcs++
+        heldLocks.delete(lock.threadId)
+        if (!commitResult) return { committed: false, values: [] }
+        for (const mutation of mutations) {
+          if (mutation.type === "delete") values.delete(mutation.key)
+          else values.set(mutation.key, mutation.value)
+        }
+        return { committed: true, values: keys.map(readKey => values.get(readKey) ?? null) }
+      }),
+      set: vi.fn(async (key: string, value: unknown) => { values.set(key, value) }),
+    }
+
+    const owner = custody(batchedAdapter as StateAdapter, { ttlMs: 60_000 })
+    const encoder = new TextEncoder()
+    const payload = [
+      'data: {"type":"text-delta","delta":"hello "}\n\n',
+      `data: ${JSON.stringify(approvalRequestEvents("a-1")[0])}\n\n`,
+      `data: ${JSON.stringify(approvalRequestEvents("a-1")[1])}\n\n`,
+      `data: ${JSON.stringify(approvalRequestEvents("a-2")[0])}\n\n`,
+      `data: ${JSON.stringify(approvalRequestEvents("a-2")[1])}\n\n`,
+      `data: ${JSON.stringify(approvalRequestEvents("a-3")[0])}\n\n`,
+      `data: ${JSON.stringify(approvalRequestEvents("a-3")[1])}\n\n`,
+      "data: [DONE]\n\n",
+    ].join("")
+    const splitStream = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        const bytes = encoder.encode(payload)
+        for (let offset = 0; offset < bytes.length; offset += 7) {
+          controller.enqueue(bytes.slice(offset, offset + 7))
+        }
+        controller.close()
+      },
+    }), { headers: { "x-vercel-ai-ui-message-stream": "v1" } })
+    await owner.observe(splitStream).text()
+
+    rpcs = 0
+    const authorized = await owner.authorize([{
+      id: "assistant-1",
+      parts: ["a-1", "a-2", "a-3"].map(id => ({
+        approval: { approved: true, id },
+        input: {},
+        state: "approval-responded",
+        toolCallId: `call:${id}`,
+        toolName: "github__createOrUpdateFile",
+        type: "dynamic-tool",
+      })),
+      role: "assistant",
+    }])
+    expect(rpcs).toBe(2)
+    expect(grantedTools(authorized.grant)).toEqual(["github__createOrUpdateFile"])
+
+    await issueApproval(owner, "a-expired")
+    commitResult = false
+    await expect(owner.authorize(approvalResponse("a-expired"))).rejects.toMatchObject({ statusCode: 409 })
+  })
 })

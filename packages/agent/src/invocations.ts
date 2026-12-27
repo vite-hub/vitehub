@@ -4,6 +4,7 @@ import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
 import { registerAgentInvocationsStore } from "./internal/invocation-store.ts"
+import { collectTriggerLabels } from "./invocations/trigger-labels.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { arrayBufferByteLength, isAggregateErrorValue, isArray, isArrayBufferView, isDateValue, isInstance, isRegExpValue, reflectedMapEntries, reflectedSetValues } from "./internal/intrinsic-values.ts"
@@ -38,7 +39,7 @@ export { AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE, confirmPendingOnRunningSymbo
 import { searchableAgentInvocationText } from "./invocations/search.ts"
 import { createTraceEventLog, isRuntimeDiagnostic, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
-import { isTraceContentAttributeKey } from "@vite-hub/runtime/internal/trace"
+import { isTraceContentAttributeKey, normalizeTraceEvent } from "@vite-hub/runtime/internal/trace"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { emitRunFailed, toRunFailedError } from "@vite-hub/runtime/internal/run-failed"
 import { logStartedWork } from "@vite-hub/internal/runtime/request-log"
@@ -1506,10 +1507,12 @@ export function applyAgentInvocationStoreUpdate(
 }
 
 export function applyAgentInvocationStoreUpdateWithBudget(
-  record: AgentInvocationRecord,
-  input: AgentInvocationStoreUpdateInput,
-  budgetState?: AgentInvocationObservationBudgetState,
+  record: AgentInvocationRecord, input: AgentInvocationStoreUpdateInput, budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
+  return applyStoreUpdate(record, input, budgetState)
+}
+
+function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationStoreUpdateInput, budgetState?: AgentInvocationObservationBudgetState, appendIdentities?: Set<string | undefined>): AgentInvocationRecord {
   if (input.observations?.length) {
     if (input.observation || input.appendObservation || input.appendObservations) {
       throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
@@ -1527,7 +1530,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     }
     return updated
   }
-  if (input.appendObservations) return appendObservationBatch(record, input, budgetState, applyAgentInvocationStoreUpdateWithBudget)
+  if (input.appendObservations) return appendObservationBatch(record, input, budgetState, applyStoreUpdate)
   const { appendObservation: appended, otlpAgentName } = input
   const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
   const isAppend = input.appendObservation !== undefined
@@ -1541,7 +1544,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     if (input.observation) throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
     const identity = observationIdentity({ ...input.appendObservation, sequence: 0 })
     if (!identity) throw agentDiagnostics.AGENT_R0899({ message: "[vitehub] Appended observations require a stable identity." })
-    if (record.observations.some(observation => observationIdentity(observation) === identity)) {
+    if (appendIdentities?.has(identity) ?? record.observations.some(observation => observationIdentity(observation) === identity)) {
       if (!otlpHarness) return record
       const updated = { ...record }
       reconcileOtlpMetadata(updated, input.appendObservation, otlpHarness, otlpAgentName)
@@ -1582,7 +1585,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   if (terminalStatus(record.status) && input.observation && !recoverableOutcomeObservation(input.observation)) return record
   if (terminalStatus(record.status) && !input.observation && !input.observationsTruncated) return record
   const incomingObservation = input.observation
-  const duplicateObservation = incomingObservation !== undefined
+  const duplicateObservation = !isAppend && incomingObservation !== undefined
     && record.observations.some(observation => sameObservation(observation, incomingObservation))
   const status = input.status && (!terminalStatus(record.status) || input.status === record.status)
     ? input.status
@@ -1854,6 +1857,11 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       return [...new Set([...records.values()].flatMap(record => record.agentName?.trim() || []))]
         .sort()
     },
+    listTriggeredBy(agentName) {
+      const labels = new Set<string>()
+      collectTriggerLabels(labels, records.values(), agentName?.trim())
+      return [...labels].sort()
+    },
     listCapabilityIds(agentName) {
       const selectedAgent = agentName?.trim()
       return [...new Set([...records.values()]
@@ -1975,21 +1983,31 @@ function journalTraceLog(
     [agentInvocationJournalTraceLogSymbol]: true,
     async append(event: TraceEvent) {
       const auxiliaryTitle = event.attributes?.["vitehub.auxiliary.kind"] === "title"
-      const safeEntryPromise = Promise.resolve(createTraceEventLog({ content: auxiliaryTitle ? "metadata" : content }).append(event))
-      void safeEntryPromise.catch(() => {})
+      let safeEntry: TraceEventLogEntry | undefined
+      let safeEntryError: unknown
+      let hasSafeEntryError = false
+      try {
+        safeEntry = normalizeTraceEvent(event, 1, auxiliaryTitle ? "metadata" : content)
+      }
+      catch (error) {
+        safeEntryError = error
+        hasSafeEntryError = true
+      }
       const metadataContentValues = captureMetadataContentValues(event, metadataContent)
       let entry: TraceEventLogEntry
       try {
         entry = await traceLog.append(event)
       }
       catch {
-        entry = await safeEntryPromise
+        if (hasSafeEntryError) throw safeEntryError
+        entry = safeEntry!
       }
       try {
-        const safeEntry = await safeEntryPromise
-        safeEntry.timestamp = entry.timestamp
-        if (content === "metadata" && !auxiliaryTitle) restoreMetadataContentValues(safeEntry, metadataContentValues)
-        observations.append(safeEntry)
+        if (hasSafeEntryError) throw safeEntryError
+        const bufferedEntry = safeEntry!
+        bufferedEntry.timestamp = entry.timestamp
+        if (content === "metadata" && !auxiliaryTitle) restoreMetadataContentValues(bufferedEntry, metadataContentValues)
+        observations.append(bufferedEntry)
       }
       catch {
         console.warn("[vitehub] Could not buffer an Agent Invocation observation. The trace append is not affected.")
@@ -3106,7 +3124,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       if (!existing) return undefined
       const limits = observationLimits(existing.observationLimits)
       const metadataContentValues = captureMetadataContentValues(event, metadataContent)
-      const entry = await createTraceEventLog({ content }).append(event)
+      const entry = normalizeTraceEvent(event, 1, content)
       if (content === "metadata") restoreMetadataContentValues(entry, metadataContentValues)
       const observation = redact(entry)
       if (!observation) return existing
@@ -3291,10 +3309,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         const page = await publicStore(() => store.list({ ...(selectedAgent ? { agentName: selectedAgent } : {}), cursor, limit: MAX_LIST_LIMIT }))
         if (page.cursor && seenCursors.has(page.cursor)) throw invocationDiagnostics.AGENT_INVOCATION_CURSOR_REPEATED()
         if (page.cursor) seenCursors.add(page.cursor)
-        for (const invocation of page.invocations) {
-          const label = invocation.annotations?.triggeredBy
-          if (typeof label === "string" && label.trim()) triggeredBy.add(label.trim())
-        }
+        collectTriggerLabels(triggeredBy, page.invocations)
         cursor = page.cursor
       } while (cursor)
       return [...triggeredBy].sort()
