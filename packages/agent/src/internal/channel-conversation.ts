@@ -346,6 +346,7 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
   const matchedEntries = new Set<Entry>()
   const ambiguousEntries = new Set<Entry>()
   if (replies.length) {
+    const starts = new Map<ReplyCandidate[], number>()
     for (const exact of [true, false]) {
       for (let position = 0; position < list.length; position++) {
         const entry = list[position]!
@@ -354,8 +355,15 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
         const sourceReplies = exact ? repliesByBody.get(body) : replies
         if (!sourceReplies?.length) continue
         const candidates: ReplyCandidate[] = []
-        for (const item of sourceReplies) {
-          if (!exact && allCreatedFinite && entry.time !== undefined && item.created - replyWindowBeforeMs > entry.time) break
+        let start = 0
+        if (entry.time !== undefined && sourceReplies.length > 1) {
+          start = starts.get(sourceReplies) ?? 0
+          while (start < sourceReplies.length && sourceReplies[start]!.updated + replyWindowAfterMs < entry.time) start++
+          starts.set(sourceReplies, start)
+        }
+        for (let index = start; index < sourceReplies.length; index++) {
+          const item = sourceReplies[index]!
+          if (allCreatedFinite && entry.time !== undefined && item.created - replyWindowBeforeMs > entry.time) break
           if (position <= item.triggerPosition) continue
           if (entry.time !== undefined && !(entry.time >= item.created - replyWindowBeforeMs && entry.time <= item.updated + replyWindowAfterMs)) continue
           if (exact || similar(body, item.body)) candidates.push(item)
