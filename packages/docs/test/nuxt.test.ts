@@ -496,6 +496,24 @@ describe("docs Nuxt setup", () => {
     expect(excluded("https://docs.example.com/mcp/install")).toBe(false)
   })
 
+  it("checks the written HTML when prerender routes share an output file", async () => {
+    const options = await setupDocs({ seoAudit: "warn" })
+    const publicDir = join(options.buildDir, "public")
+    const contents = '<a href="/missing-output">Missing</a>'
+    writeFilesSync(publicDir, { "index.html": contents })
+    const nitroHooks = new Map<string, Hook[]>()
+    await callHook("nitro:init", {
+      options: { output: { publicDir } },
+      hooks: { hook: (name: string, hook: Hook) => nitroHooks.set(name, [...nitroHooks.get(name) ?? [], hook]) },
+    })
+    for (const route of ["/", "/index"]) {
+      for (const hook of nitroHooks.get("prerender:generate") ?? []) {
+        await hook({ route, contents: route === "/" ? contents : "<p>Skipped</p>", fileName: "/index.html", contentType: "text/html" } as never)
+      }
+    }
+    await expect(nitroHooks.get("compiled")![0]!()).rejects.toThrow("/missing-output")
+  })
+
   it("tells the link checker module that indexed pages exist, but still checks them in the compiled output", async () => {
     const options = await setupDocs({})
     const { excludeLinks } = Reflect.get(options, "linkChecker") as { excludeLinks: Array<string | RegExp> }

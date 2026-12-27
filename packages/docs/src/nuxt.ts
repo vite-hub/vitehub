@@ -1018,7 +1018,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           titleTemplate: `%s · ${config.site.name}`,
         })
       })()
-      const preparsedLinks = new Map<string, DocsLinkDocument>()
+      const preparsedLinks = new Map<string, DocsLinkDocument | undefined>()
       if (options.linkChecker !== false && building) {
         const serverRoutes = docsServerRoutes(nitro.routing?.routes.routes ?? [], resolver.resolve("./runtime"))
         const problems = docsRedirectProblems(manifest, redirects, serverRoutes)
@@ -1055,7 +1055,8 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           else if (options.linkChecker !== false && nitro.options.output && route.fileName) {
             const parsed = readDocsSeoAndLinks(route.route, contents, origin)
             pages.push(parsed.seo)
-            preparsedLinks.set(resolve(nitro.options.output.publicDir, route.fileName.replace(/^[/\\]+/, "")), parsed.links)
+            const file = resolve(nitro.options.output.publicDir, route.fileName.replace(/^[/\\]+/, ""))
+            preparsedLinks.set(file, preparsedLinks.has(file) ? undefined : parsed.links)
           }
           else pages.push(readDocsSeoPage(route.route, contents, origin))
         })

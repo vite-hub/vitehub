@@ -28,7 +28,7 @@ export interface DocsLinkCheckOptions {
   /** Application redirects that the route rules cannot describe, such as legacy host redirects. */
   redirect?: (url: URL) => string | undefined;
   /** Pre-parsed HTML documents keyed by absolute output file path, reused from prerender auditing. */
-  parsed?: ReadonlyMap<string, DocsLinkDocument>;
+  parsed?: ReadonlyMap<string, DocsLinkDocument | undefined>;
 }
 
 /** `DOCS_LINKS_BROKEN`, with the list of problems in `problems`. */
