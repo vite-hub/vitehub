@@ -11,6 +11,7 @@ import { nitroConfigRoot, withNitroConfigHost } from "../nitro-config-host.ts"
 import { isNitroOrderPlugin, nitroOrderPlugins } from "../nitro-order.ts"
 import { assertViteHubOptions } from "../option-checks.ts"
 import { viteHubPlugins } from "../plugins.ts"
+import { isolatePluginConfig } from "./cms-store-features.ts"
 import { guardFrameworkPlugins } from "./framework-entry.ts"
 
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite"
@@ -123,5 +124,5 @@ export function viteConfigFilePlugins(options: ViteHubOptions, defaults: PluginO
       },
     },
   }
-  return [...defaultPlugins.map(plugin => configureWithoutFile(plugin, useLoader)), configureWithoutFile(metadata, useLoader), loader]
+  return [...defaultPlugins.map(plugin => configureWithoutFile(plugin, useLoader)), configureWithoutFile(metadata, useLoader), isolatePluginConfig(loader.name, useLoader), loader]
 }
