@@ -17,7 +17,7 @@ import { hubEventListener, hubEventListenerNames, installHubEventEmitter } from 
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
-import { claimLeaseMs } from "./outbox.ts"
+import { claimLeaseMs, markerNamespace, markerTopic } from "./outbox.ts"
 import { createEventRelay } from "./event-sources.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -110,8 +110,6 @@ export interface EventSweepResult {
 type StoredEvent = EventPublication["event"]
 
 export const eventsNamespace = "vitehub-events"
-const markerNamespace = "vitehub-event-keys"
-const markerTopic = `${markerNamespace}:key`
 const sentRetentionMs = 7 * 24 * 60 * 60 * 1000
 const failedRetentionMs = 30 * 24 * 60 * 60 * 1000
 const pruneIntervalMs = 60_000
@@ -324,7 +322,7 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
   }
 
   async function statements(event: StoredEvent, messages: OutboxMessage[], marker: OutboxMessage | undefined, ifChanged = false, onCommit: (id: string) => unknown = deliver) {
-    const group = marker && await outbox.statement(marker, () => {}, { id: event.id, ifChanged, marker: true })
+    const group = marker && await outbox.statement(marker, () => {}, { id: event.id, ifChanged })
     const deliveries = []
     for (const message of messages) deliveries.push(await outbox.statement(message, onCommit, { createdAt: event.emittedAt, requires: group?.id }))
     return group ? [group, ...deliveries] : deliveries
@@ -338,7 +336,7 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
     const { id } = event
     const messages = messagesFor(event, listeners)
     const publish = async (tx: unknown): Promise<EmitResult> => {
-      const group = marker && await outbox.stage(tx, marker, () => {}, { id, marker: true })
+      const group = marker && await outbox.stage(tx, marker, () => {}, { id })
       if (group?.duplicate) return { duplicate: true, id: group.id, listeners }
       for (const message of messages) await outbox.stage(tx, message, onCommit, { createdAt: event.emittedAt })
       return { duplicate: false, id, listeners }

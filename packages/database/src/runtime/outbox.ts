@@ -101,7 +101,6 @@ export interface OutboxSettleOptions {
 
 interface OutboxInsertOptions {
   id?: string
-  marker?: boolean
   requires?: string
   createdAt?: number
 }
@@ -148,6 +147,10 @@ export interface Outbox {
 
 export const outboxTable = "vitehub_outbox"
 const table = sql.raw(outboxTable)
+export const markerNamespace = "vitehub-event-keys"
+export const markerTopic = `${markerNamespace}:key`
+export const sourceNamespace = "vitehub-event-sources"
+export const sourceTopic = `${sourceNamespace}:database`
 export const claimLeaseMs = 300_000
 const retryBaseMs = 30_000
 const retryMaxMs = 3_600_000
@@ -219,14 +222,14 @@ function toEntry(row: Record<string, unknown>): OutboxEntry {
     ...(options ? { options } : {}),
     payload: JSON.parse(String(row.payload)),
     ...(row.sent_at === null || row.sent_at === undefined ? {} : { sentAt: toNumber(row.sent_at) }),
-    // SAFETY: only this module writes `state`; non-deliverable markers stay internal to reserved namespaces.
-    state: row.state as OutboxEntry["state"],
+    state: row.state === "sent" || row.state === "failed" ? row.state : "pending",
     topic: String(row.topic),
   }
 }
 
-function insertStatement(id: string, message: OutboxMessage, now: number, requires?: string, ifChanged = false, marker = false): SQL {
+function insertStatement(id: string, message: OutboxMessage, now: number, requires?: string, ifChanged = false): SQL {
   const options = message.options === undefined ? null : JSON.stringify(message.options)
+  const marker = message.topic === markerTopic || message.topic === sourceTopic
   const initialState = sql.raw(marker ? "'marker'" : "'pending'")
   const values = sql`${id}, ${message.topic}, ${message.idempotencyKey ?? id}, ${JSON.stringify(message.payload ?? null)}, ${options}, ${initialState}, 0, CAST(${now} AS BIGINT), CAST(${now} AS BIGINT)`
   const rows = ifChanged ? sql`SELECT ${values} WHERE changes() = 1`
@@ -306,12 +309,12 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
   }
 
   return {
-    async stage(tx, message, onCommit, { id = crypto.randomUUID(), marker, requires, createdAt = Date.now() }: OutboxInsertOptions = {}) {
+    async stage(tx, message, onCommit, { id = crypto.randomUUID(), requires, createdAt = Date.now() }: OutboxInsertOptions = {}) {
       const root = openTransactionRoot(tx)
       if (root !== transactionDatabase(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_WRONG_DATABASE()
       const executor = asDatabase(tx)
       await createTableInTransaction(executor, db)
-      const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, createdAt, requires, false, marker)} RETURNING id`)).length > 0
+      const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, createdAt, requires)} RETURNING id`)).length > 0
       if (!await insert()) {
         const [existing] = await queryRows(executor, sql`SELECT id, options, state FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
         if (existing?.state !== "sent" || (dedupeDeadline(existing.options) ?? Infinity) > Date.now()) return { duplicate: true, id: existing ? String(existing.id) : id }
@@ -324,12 +327,12 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       afterCommit(tx, () => onCommit(id))
       return { duplicate: false, id }
     },
-    async statement(message, onCommit, { id = crypto.randomUUID(), marker, requires, ifChanged, createdAt = Date.now() }: OutboxStatementOptions = {}) {
+    async statement(message, onCommit, { id = crypto.randomUUID(), requires, ifChanged, createdAt = Date.now() }: OutboxStatementOptions = {}) {
       if (ifChanged && isPostgres(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
       await createTable(db)
       const run: unknown = Reflect.get(db, isPostgres(db) ? "execute" : "run")
       if (typeof run !== "function") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
-      const statement: unknown = Reflect.apply(run, db, [insertStatement(id, message, createdAt, requires, ifChanged, marker)])
+      const statement: unknown = Reflect.apply(run, db, [insertStatement(id, message, createdAt, requires, ifChanged)])
       if (statement === null || typeof statement !== "object") throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_NO_TRANSACTION()
       return { id, statement: afterBatchCommit(statement, () => onCommit(id)) }
     },
@@ -408,7 +411,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       const baseFilters = [
         ...topicFilters,
         ...(id === undefined ? [] : [sql`id = ${id}`]),
-        ...(state ? [sql`state = ${state}`] : []),
+        ...(state === "pending" ? [sql`state IN ('pending', 'marker')`] : state ? [sql`state = ${state}`] : []),
       ]
       if (keyFamily !== undefined) {
         const family = `${keyFamily}:`

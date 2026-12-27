@@ -521,7 +521,7 @@ describe("outbox marker state and list query plans", () => {
     const { db, outbox } = await openOutbox()
     const now = Date.now()
     const freshMarker = await db.transaction(tx =>
-      outbox.stage(tx, { idempotencyKey: "hash-new", payload: null, topic: "vitehub-event-keys:key" }, () => {}, { id: "evt_new", marker: true }),
+      outbox.stage(tx, { idempotencyKey: "hash-new", payload: null, topic: "vitehub-event-keys:key" }, () => {}, { id: "evt_new" }),
     )
     await db.all!(sql`INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at)
       VALUES ('evt_legacy', 'vitehub-event-keys:key', 'hash-legacy', 'null', NULL, 'pending', 0, ${now}, ${now})`)
@@ -538,16 +538,20 @@ describe("outbox marker state and list query plans", () => {
       { id: freshMarker.id, state: "marker" },
     ])
 
+    const filter = { namespace: "vitehub-event-keys", id: freshMarker.id }
+    expect(await outbox.list(filter)).toMatchObject([{ state: "pending" }])
+    expect(await outbox.list({ ...filter, state: "pending" })).toMatchObject([{ id: freshMarker.id }])
+
     expect(await outbox.claim({ namespace: "vitehub-event-keys", now: now + 1000 })).toEqual([
       expect.objectContaining({ id: "evt_legacy" }),
       expect.objectContaining({ id: "evt_legacy_used" }),
     ])
 
     const dupFresh = await db.transaction(tx =>
-      outbox.stage(tx, { idempotencyKey: "hash-new", payload: null, topic: "vitehub-event-keys:key" }, () => {}, { marker: true }),
+      outbox.stage(tx, { idempotencyKey: "hash-new", payload: null, topic: "vitehub-event-keys:key" }, () => {}),
     )
     const dupLegacy = await db.transaction(tx =>
-      outbox.stage(tx, { idempotencyKey: "hash-legacy", payload: null, topic: "vitehub-event-keys:key" }, () => {}, { marker: true }),
+      outbox.stage(tx, { idempotencyKey: "hash-legacy", payload: null, topic: "vitehub-event-keys:key" }, () => {}),
     )
     expect(dupFresh).toEqual({ duplicate: true, id: "evt_new" })
     expect(dupLegacy).toEqual({ duplicate: true, id: "evt_legacy" })
