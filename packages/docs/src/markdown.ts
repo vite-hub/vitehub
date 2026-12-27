@@ -229,12 +229,10 @@ const searchVisualOff: PresetOptions = {
   bundle: false,
   chips: false,
   cjk: false,
-  codeNotes: false,
   diagrams: false,
   fileTree: false,
   gitGraph: false,
   icon: false,
-  keys: false,
   links: false,
   magicMove: false,
   media: false,
@@ -246,7 +244,6 @@ const searchVisualOff: PresetOptions = {
   tableLayout: false,
   time: false,
   typeset: false,
-  xref: false,
   zoom: false,
 }
 
