@@ -12,6 +12,7 @@ export const commentsTables: readonly string[] = [
   "CREATE INDEX IF NOT EXISTS `vitehub_comment_threads_updated` ON `vitehub_comment_threads` (`updated_at`,`id`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_comment_threads_scope_updated` ON `vitehub_comment_threads` (`scope`,`updated_at`,`id`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_comment_threads_subject_updated` ON `vitehub_comment_threads` (`subject_kind`,`subject_id`,`updated_at`,`id`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_comment_threads_scope_subject_updated` ON `vitehub_comment_threads` (`scope`,`subject_kind`,`subject_id`,`updated_at`,`id`)",
   "CREATE INDEX IF NOT EXISTS `vitehub_comment_threads_author_updated` ON `vitehub_comment_threads` (`author_id`,`updated_at`,`id`)",
   "CREATE TABLE IF NOT EXISTS `vitehub_comment_messages` (`id` text PRIMARY KEY NOT NULL, `thread_id` text NOT NULL, `body` text NOT NULL, `author_id` text NOT NULL, `author_name` text, `author_image` text, `actor` text, `mentions` text NOT NULL, `attachments` text NOT NULL, `created_at` integer NOT NULL, `edited_at` integer)",
   "CREATE INDEX IF NOT EXISTS `vitehub_comment_messages_thread` ON `vitehub_comment_messages` (`thread_id`,`created_at`)",
