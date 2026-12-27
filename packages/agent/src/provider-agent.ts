@@ -37,6 +37,7 @@ import { chmod, mkdir, mkdtemp, lstat, open, readFile, readlink, readdir, rename
 import { createServer } from "node:http"
 import { homedir, hostname, tmpdir } from "node:os"
 import { basename, delimiter, dirname, extname, join, posix, relative, resolve } from "node:path"
+import { toUSVString } from "node:util"
 
 import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
 import { shellQuote } from "@vite-hub/internal/shell-quote"
@@ -676,7 +677,7 @@ async function providerLaunchFailure(
   const redactedStderr = typeof diagnostic.stderr === "string"
     ? redactProviderDiagnostic(diagnostic.stderr, environment, secretEnvironmentKeys, additionalSecrets).trim()
     : undefined
-  const stderr = redactedStderr?.slice(-16_384).toWellFormed()
+  const stderr = redactedStderr && toUSVString(redactedStderr.slice(-16_384))
   const requestId = `provider-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`
   return new ViteHubError("PROVIDER_LAUNCH_FAILED", "[vitehub] Provider launch command failed.", {
     cause,
