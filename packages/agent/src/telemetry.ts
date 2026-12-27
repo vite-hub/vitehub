@@ -40,11 +40,12 @@ function consumeOtlpBinaryBudget(budget: OtlpEncodingBudget, byteLength: number)
   budget.binaryBytesRemaining -= byteLength
 }
 
-function objectTag(value: object): string {
+function objectTag(value: unknown): string {
   return Object.prototype.toString.call(value)
 }
 
-function isDomException(value: object): value is DOMException {
+function isDomException(value: unknown): value is DOMException {
+  if (!value || typeof value !== "object") return false
   return !isUnbrandedValue(value) && objectTag(value) === "[object DOMException]"
     && "code" in value && typeof value.code === "number"
     && "name" in value && typeof value.name === "string"
