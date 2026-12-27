@@ -176,8 +176,8 @@ function lazyReadonlyArray<T>(resolve: () => readonly T[]): readonly T[] {
   let hydrated = false
   const hydrate = (): readonly T[] => {
     if (!hydrated) {
-      hydrated = true
       target.push(...resolve())
+      hydrated = true
     }
     return target
   }
