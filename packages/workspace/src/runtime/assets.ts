@@ -1,5 +1,5 @@
 import { isWorkspaceError, workspaceError } from "../core/errors.ts"
-import { compareWorkspacePaths, decodeFile, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
+import { compareWorkspacePaths, decodeFile, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeWorkspacePath, pathInWorkspaceRoots, sha256 } from "../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { searchText } from "../core/search.ts"
 
@@ -163,10 +163,13 @@ export function createWorkspaceAssets<TKey extends string = string>(files: Works
       if (query.cwd && !query.paths?.length) query = { ...query, paths: [query.cwd] }
       const result = []
       const limit = query.limit ?? 100
-      const normalizedPaths = query.paths?.map(path => normalizeWorkspacePath(path))
+      const selected = query.paths?.map(path => normalizeWorkspacePath(path))
+      const roots = selected && selected.length > 1 && !selected.includes("") ? new Set(selected) : undefined
+      const single = selected?.length === 1 ? selected[0] : undefined
       for (const path of paths) {
         if (result.length >= limit) break
-        if (normalizedPaths?.length && !normalizedPaths.some(prefix => path === prefix || isNestedUnder(path, prefix))) continue
+        if (single && path !== single && !isNestedUnder(path, single)) continue
+        if (roots && !pathInWorkspaceRoots(path, roots)) continue
         const content = await readContent(path)
         const text = typeof content === "string" ? content : new TextDecoder().decode(content)
         result.push(...searchText(path, text, { ...query, limit: limit - result.length }))
