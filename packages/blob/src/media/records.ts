@@ -560,8 +560,10 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         meta: read.object,
       }
     }
-    const [meta, body] = await Promise.all([driver.head(sourcePathname), driver.get(sourcePathname)])
-    return meta && body ? { body, meta } : undefined
+    const meta = await driver.head(sourcePathname, { fresh: true })
+    if (!meta) return undefined
+    const body = await driver.get(sourcePathname, { fresh: true })
+    return body ? { body, meta } : undefined
   }
 
   async function prepareScreens(

@@ -438,20 +438,30 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     expect(await driver.head("probe.txt")).toBeFalsy()
   })
 
-  it("skips the second hash-index GET after local initialization or a first-page miss", async () => {
+  it("skips the second hash-index GET after local initialization", async () => {
     const { driver, storage } = createTestStore()
     ok(await storage.media.put("seed.txt", "seed"))
 
     const initializedGetSpy = vi.spyOn(driver, "get")
     const fresh = ok(await storage.media.put("fresh.txt", "unique-1"))
     expect(initializedGetSpy.mock.calls.filter(([pathname]) => pathname === `${mediaHashesPrefix}${fresh.hash}.json`)).toHaveLength(1)
-    initializedGetSpy.mockRestore()
+  })
 
-    await driver.delete([`${mediaHashesPrefix}initialized.json`])
-    const coldLegacy = createBlobStorage(driver, "default", { images: false })
-    const legacyGetSpy = vi.spyOn(driver, "get")
-    const second = ok(await coldLegacy.media.put("second.txt", "unique-2"))
-    expect(legacyGetSpy.mock.calls.filter(([pathname]) => pathname === `${mediaHashesPrefix}${second.hash}.json`)).toHaveLength(1)
+  it("finds an owner published after listing the last backfill page", async () => {
+    const { driver, storage } = createTestStore()
+    const reader = createBlobStorage({
+      ...driver,
+      async list(options) {
+        const page = await driver.list(options)
+        if (options?.prefix?.startsWith(mediaRecordsPrefix)) {
+          ok(await storage.media.put("owner.txt", "same"))
+        }
+        return page
+      },
+    }, "default", { images: false })
+
+    expect(ok(await reader.media.put("probe.txt", "same", { dedupe: true })).pathname).toBe("owner.txt")
+    expect(await driver.head("probe.txt")).toBeFalsy()
   })
 
   it("does not trigger hash-index backfill when serving a cold image variant", async () => {

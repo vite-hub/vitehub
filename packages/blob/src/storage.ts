@@ -319,9 +319,26 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       }
     })
   }
+  async function sourceMatches(pathname: string, meta: BlobObject, version: string | undefined) {
+    const current = await driver.head(pathname, { fresh: true })
+    if (!current || current.contentType !== meta.contentType) return false
+    if (meta.etag) return current.etag === meta.etag
+    const body = await driver.get(pathname, { fresh: true })
+    return Boolean(body && await hashBlob(body) === version)
+  }
+  async function writeDerivative(pathname: string, key: string, hadCached: boolean, fingerprint: string, transformKey: string, derived: Blob) {
+    if (hadCached) await driver.delete([key])
+    await driver.put(key, new Blob([
+      JSON.stringify({ fingerprint, key: transformKey, type: derived.type }), "\n", derived,
+    ]), {
+      contentType: "application/octet-stream",
+    })
+    if (!await driver.head(pathname, { fresh: true })) await driver.delete([key])
+  }
   async function prepareDerived({ body, fresh, meta, pathname, sourceHash, transform }: BlobPrepareDerivedInput): Promise<void> {
     const sourcePath = canonical(pathname)
-    const sourceVersion = meta.etag ?? sourceHash ?? await hashBlob(body)
+    const sourceVersion = meta.etag ?? await hashBlob(body)
+    if (!meta.etag && sourceHash && sourceVersion !== sourceHash) return
     const fingerprint = await hashCacheKey([sourcePath, sourceVersion, meta.contentType, transform.key])
     const etag = `"${fingerprint}"`
     const cachePath = `${await derivedCachePrefix(sourcePath)}${await hashCacheKey(transform.key)}`
@@ -345,12 +362,9 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       }
     }
     const derived = await transform.run(body)
-    if (hadCached) await driver.delete([cachePath])
-    await driver.put(cachePath, new Blob([
-      JSON.stringify({ fingerprint: etag, key: transform.key, type: derived.type }), "\n", derived,
-    ]), {
-      contentType: "application/octet-stream",
-    })
+    if (await sourceMatches(pathname, meta, sourceVersion)) {
+      await writeDerivative(pathname, cachePath, hadCached, etag, transform.key, derived)
+    }
   }
   const resolvedImages = resolveBlobImages(options.images)
   const media = createBlobMedia({
@@ -797,26 +811,13 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
               const derived = await transform.run(original)
               const writeDerived = async () => {
                 try {
-                  if (hadCached) await driver.delete([key])
-                  await driver.put(key, new Blob([
-                    JSON.stringify({ fingerprint: etag, key: transform.key, type: derived.type }), "\n", derived,
-                  ]), {
-                    contentType: "application/octet-stream",
-                  })
-                  if (!await driver.head(normalizedPath)) await driver.delete([key])
+                  await writeDerivative(normalizedPath, key, hadCached, etag!, transform.key, derived)
                 }
                 catch (error) {
                   logCacheFailure("transform-cache-write", "Blob transform cache write failed", error, () => console.error("[vitehub/blob] Transform cache write failed", error), request)
                 }
               }
-              const checkCurrentVersion = async () => {
-                const current = await driver.head(normalizedPath)
-                const currentBody = current && !meta.etag ? await driver.get(normalizedPath) : null
-                const sameVersion = meta.etag
-                  ? current?.etag === meta.etag
-                  : currentBody && await hashBlob(currentBody) === sourceVersion
-                return Boolean(current && current.contentType === meta.contentType && sameVersion)
-              }
+              const checkCurrentVersion = () => sourceMatches(normalizedPath, meta, sourceVersion)
               if (waitUntil && !planned?.sourceBody) {
                 waitUntil((async () => {
                   if (await checkCurrentVersion()) await writeDerived()
