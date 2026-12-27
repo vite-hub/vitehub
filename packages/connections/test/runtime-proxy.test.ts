@@ -2,11 +2,11 @@ import { afterEach, expect, it, vi } from "vitest"
 
 vi.mock("#vitehub/connections/registry", () => ({ default: {}, activityRetention: undefined, database: undefined, docs: undefined }))
 
-import { setConnectionsRuntimeConfig, useConnection } from "../src/runtime/state.ts"
+import { getConnectionsRuntime, setConnectionsRuntimeConfig, useConnection } from "../src/runtime/state.ts"
 import { apiKey } from "../src/api-key.ts"
 import { defineConnection } from "../src/definition.ts"
 import { connectionsErrorDiagnostics } from "../src/error-diagnostics.ts"
-import { connect, createTestRuntime, testProvider } from "./helpers.ts"
+import { connect, createStore, createTestRuntime, mailConnection, testProvider } from "./helpers.ts"
 import { connectMail, MAIL_LABELS_URL } from "./support/runtime.ts"
 import * as connections from "../src/index.ts"
 import * as connectionsServer from "../src/server.ts"
@@ -116,4 +116,49 @@ it("uses the registry that the vite dev Nitro plugin installs", async () => {
     docs: undefined,
   })
   await expect(getConnectionsRuntime().inspect("mail")).rejects.toThrow("installed database")
+})
+
+it("reads status directly without loading docs or calling inspect", async () => {
+  const test = await connectMail()
+  const loadDocs = vi.fn(async () => "# Mail docs")
+  setConnectionsRuntimeConfig({
+    definitions: mailDefinitions,
+    docs: { mail: loadDocs },
+    fetch: test.provider.fetch,
+    now: () => test.now.value,
+    store: test.store,
+  })
+  const inspectSpy = vi.spyOn(getConnectionsRuntime(), "inspect")
+
+  await expect(useConnection("mail").status()).resolves.toEqual([undefined, "connected"])
+  expect(loadDocs).not.toHaveBeenCalled()
+  expect(inspectSpy).not.toHaveBeenCalled()
+
+  await test.store.state.put({ name: "mail", scopes: ["mail.modify"], status: "reauth_required", updatedAt: "2026-10-01T00:00:00.000Z" })
+  await expect(useConnection("mail").status()).resolves.toEqual([undefined, "reauth_required"])
+  await test.store.state.put({ name: "mail", scopes: ["mail.modify"], status: "revoked", updatedAt: "2026-10-01T00:00:00.000Z" })
+  await expect(useConnection("mail").status()).resolves.toEqual([undefined, "revoked"])
+  expect(loadDocs).not.toHaveBeenCalled()
+})
+
+it("batches state reads in runtime.list() through state.getMany()", async () => {
+  const store = createStore()
+  await store.state.put({ name: "alpha", scopes: ["mail.modify"], status: "connected", updatedAt: "2026-10-01T00:00:00.000Z" })
+  await store.state.put({ name: "beta", scopes: [], status: "reauth_required", updatedAt: "2026-10-01T00:00:00.000Z" })
+  const getSpy = vi.spyOn(store.state, "get")
+  const getManySpy = vi.spyOn(store.state, "getMany")
+  setConnectionsRuntimeConfig({
+    definitions: { alpha: mailConnection(), beta: mailConnection(), gamma: mailConnection() },
+    store,
+  })
+
+  const listed = await getConnectionsRuntime().list()
+
+  expect(listed.map(item => [item.name, item.status])).toEqual([
+    ["alpha", "connected"],
+    ["beta", "reauth_required"],
+    ["gamma", "disconnected"],
+  ])
+  expect(getManySpy).toHaveBeenCalledTimes(1)
+  expect(getSpy).not.toHaveBeenCalled()
 })

@@ -186,21 +186,27 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
     }
   }
   for (const [id, entry] of labeled) list.push(transcriptEntry(entry, id))
-  const absorbed = new Set<Entry>()
-  for (const entry of unlabeled) {
-    const body = normalized(entry.text)
-    const same = list.find(other => !absorbed.has(other)
-      && other.message.role === entry.role
-      && normalized(other.message.text) === body
-      && other.time !== undefined
-      && Math.abs(other.time - entry.timestamp) <= unlabeledMatchMs)
-    if (same) {
-      absorbed.add(same)
-      continue
+  if (unlabeled.length) {
+    const unmatchedTimes = new Map<string, number[]>()
+    const matchKey = (message: ChannelTranscriptEntry | ChannelConversationMessage) => `${message.role}:${normalized(message.text)}`
+    for (const { message, time } of list) {
+      if (time === undefined) continue
+      const id = matchKey(message)
+      const matches = unmatchedTimes.get(id)
+      if (matches) matches.push(time)
+      else unmatchedTimes.set(id, [time])
     }
-    const added = transcriptEntry(entry, `transcript:${entry.id}`)
-    absorbed.add(added)
-    list.push(added)
+    for (const entry of unlabeled) {
+      const matches = unmatchedTimes.get(matchKey(entry))
+      if (matches) {
+        const index = matches.findIndex(time => Math.abs(time - entry.timestamp) <= unlabeledMatchMs)
+        if (index !== -1) {
+          matches.splice(index, 1)
+          continue
+        }
+      }
+      list.push(transcriptEntry(entry, `transcript:${entry.id}`))
+    }
   }
   list.sort(compareEntries)
   const mark = (entry: Entry, invocationId: string) => {

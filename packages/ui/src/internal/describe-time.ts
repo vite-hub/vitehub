@@ -14,6 +14,8 @@ export type DescribeTimeOptions = {
   timeZone?: string;
   /** How long the words are, as `Intl.RelativeTimeFormat` takes it: `long` ("3 weeks ago"), `short` ("3 wk. ago"), or `narrow`. Default `long`. */
   style?: Intl.RelativeTimeFormatStyle;
+  /** Whether to format the tooltip text (`tip`). Set `false` when the caller never renders a tooltip. Default `true`. */
+  includeTip?: boolean;
 };
 
 /**
@@ -49,6 +51,11 @@ const THRESHOLD_PATTERN = /^(\d+(?:\.\d+)?)\s*(s|m|h|d|w|mo|y)$/i;
 const NONE_THRESHOLD_PATTERN = /^(none|never)$/i;
 const ISO_DATE_TIME_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i;
+const UTC_ZONES = new Set(["utc", "etc/utc", "gmt", "etc/gmt"]);
+
+function isUtcZone(zone: string | undefined): boolean {
+  return typeof zone === "string" && UTC_ZONES.has(zone.toLowerCase());
+}
 
 const DATE_TIME_FORMATS = {
   parts: {
@@ -154,7 +161,7 @@ export function describeTime(
   at: Date | string | number,
   options: DescribeTimeOptions = {},
 ): TimeDescription | undefined {
-  const { threshold = "3w", locale = "en-US", style = "long" } = options;
+  const { threshold = "3w", locale = "en-US", style = "long", includeTip = true } = options;
   const [, amount, unit] = THRESHOLD_PATTERN.exec(threshold) ?? [];
   const limit = NONE_THRESHOLD_PATTERN.test(threshold)
     ? Number.POSITIVE_INFINITY
@@ -168,7 +175,8 @@ export function describeTime(
     throw uiErrorDiagnostics.UI_RELATIVE_TIME_NOW_INVALID();
   const zone = options.timeZone ?? resolveDefaultTimeZone();
   const relative = getRelativeTimeFormat(locale, style);
-  const partsFormatter = getCachedDateTimeFormat("parts", "en-US", zone);
+  const utc = isUtcZone(zone);
+  const partsFormatter = utc ? undefined : getCachedDateTimeFormat("parts", "en-US", zone);
 
   const parts = (moment: number) => {
     let year = 0;
@@ -177,7 +185,7 @@ export function describeTime(
     let hour = 0;
     let minute = 0;
     let second = 0;
-    for (const part of partsFormatter.formatToParts(moment)) {
+    for (const part of partsFormatter!.formatToParts(moment)) {
       switch (part.type) {
         case "year": year = Number(part.value); break;
         case "month": month = Number(part.value); break;
@@ -234,6 +242,7 @@ export function describeTime(
         wall: false,
       };
     }
+    if (utc) return { at: stamp, wall: false };
     const candidates = new Set(
       [stamp - DAY, stamp, stamp + DAY].map((moment) => stamp - offsetAt(moment)),
     );
@@ -243,8 +252,8 @@ export function describeTime(
     return found === undefined ? undefined : { at: found, wall: false };
   };
 
-  const nowParts = parts(now);
-  const today = Math.floor((now + offsetFromParts(nowParts, now)) / DAY);
+  const nowParts = utc ? undefined : parts(now);
+  const today = utc ? Math.floor(now / DAY) : Math.floor((now + offsetFromParts(nowParts!, now)) / DAY);
   const instant = typeof at === "string" ? Number.NaN : new Date(at).getTime();
   const when =
     typeof at === "string"
@@ -255,39 +264,49 @@ export function describeTime(
   if (!when) return undefined;
 
   const distance = when.wall ? (when.at / DAY - today) * DAY : when.at - now;
-  const size = when.wall ? Math.max(Math.abs(distance), DAY) : Math.abs(distance);
-  const [name, per]: [Intl.RelativeTimeFormatUnit, number] =
-    size < MINUTE
-      ? ["second", SECOND]
-      : size < HOUR
-        ? ["minute", MINUTE]
-        : size < DAY
-          ? ["hour", HOUR]
-          : size < WEEK
-            ? ["day", DAY]
-            : size < MONTH
-              ? ["week", WEEK]
-              : size < YEAR
-                ? ["month", MONTH]
-                : ["year", YEAR];
-  const words = relative.format(Math.trunc(distance / per) || 0, name);
+  const absolute = Math.abs(distance) >= limit;
+  let words = "";
+  if (!absolute || includeTip) {
+    const size = when.wall ? Math.max(Math.abs(distance), DAY) : Math.abs(distance);
+    const [name, per]: [Intl.RelativeTimeFormatUnit, number] =
+      size < MINUTE
+        ? ["second", SECOND]
+        : size < HOUR
+          ? ["minute", MINUTE]
+          : size < DAY
+            ? ["hour", HOUR]
+            : size < WEEK
+              ? ["day", DAY]
+              : size < MONTH
+                ? ["week", WEEK]
+                : size < YEAR
+                  ? ["month", MONTH]
+                  : ["year", YEAR];
+    words = relative.format(Math.trunc(distance / per) || 0, name);
+  }
   const formatZone = when.wall ? "UTC" : zone;
   const format = (kind: CachedDateTimeFormatKind) =>
     getCachedDateTimeFormat(kind, locale, formatZone).format(when.at);
-  const absolute = Math.abs(distance) >= limit;
+  const whenDate = new Date(when.at);
   const label = absolute
-    ? format((when.wall ? new Date(when.at).getUTCFullYear() : parts(when.at).year) === nowParts.year ? "short" : "shortYear")
+    ? format(
+        (when.wall || utc ? whenDate.getUTCFullYear() : parts(when.at).year) === (utc ? new Date(now).getUTCFullYear() : nowParts!.year)
+          ? "short"
+          : "shortYear",
+      )
     : words;
   return {
     datetime: when.wall
-      ? new Date(when.at).toISOString().slice(0, 10)
-      : new Date(when.at).toISOString().replace(/\.000Z$/, "Z"),
+      ? whenDate.toISOString().slice(0, 10)
+      : whenDate.toISOString().replace(/\.000Z$/, "Z"),
     mode: absolute ? "absolute" : "relative",
     label,
-    tip: !absolute
-      ? format(when.wall ? "fullWall" : "fullInstant")
-      : when.wall
-        ? words
-        : `${words} · ${format("clock")}`,
+    tip: !includeTip
+      ? ""
+      : !absolute
+        ? format(when.wall ? "fullWall" : "fullInstant")
+        : when.wall
+          ? words
+          : `${words} · ${format("clock")}`,
   };
 }

@@ -86,6 +86,13 @@ export function registerAgentInvocationCancellation(owner: AgentInvocationStore,
   }
 }
 
+export function abortDeletedAgentInvocations(owner: AgentInvocationStore, ids: readonly string[]): void {
+  const active = handles(owner)
+  for (const id of ids) {
+    if (active.has(id)) abortLocalAgentInvocation(owner, id, createAgentInvocationCancellationError(id))
+  }
+}
+
 /** Aborts every run in this process that holds the journaled Invocation. */
 export function abortLocalAgentInvocation(owner: AgentInvocationStore, id: string, reason: unknown): LocalAgentInvocationCancellation {
   const entries = [...handles(owner).get(id) ?? []]
@@ -104,8 +111,9 @@ export function abortLocalAgentInvocation(owner: AgentInvocationStore, id: strin
   return result
 }
 
-export function agentInvocationCancellationDriver(driver: { kind: "model" | "provider" | "run", provider?: string }): AgentInvocationCancellationDriver {
+export function agentInvocationCancellationDriver(driver: { kind: "ask" | "model" | "provider" | "run", provider?: string }): AgentInvocationCancellationDriver {
   if (driver.kind === "provider") return { enforced: true, name: driver.provider || "provider" }
+  if (driver.kind === "ask") return { enforced: true, name: "ask" }
   if (driver.kind === "run") return { enforced: false, name: "run" }
   return { enforced: true, name: "model" }
 }

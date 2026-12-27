@@ -2,7 +2,7 @@ import { parseDuration } from "@vite-hub/runtime"
 import { and, count, countDistinct, desc, eq, gte, inArray, is, isNotNull, isNull, lt, min, or, sql } from "drizzle-orm"
 import { PgAsyncDatabase } from "drizzle-orm/pg-core"
 
-import { compareGroups, intervalMs, sessionGap, weekOffset } from "../aggregate.ts"
+import { compareGroups, intervalMs, orderGroupedRows, sessionGap, weekOffset } from "../aggregate.ts"
 import { analyticsEvents, analyticsEventsPostgres, analyticsSalts, analyticsSaltsPostgres } from "../database.ts"
 import { analyticsErrors } from "../errors.ts"
 
@@ -136,7 +136,7 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
       if (!top.length) return []
       const names = top.map(row => row.group ?? null)
       const rows = await read(query, names)
-      return names.flatMap(name => rows.filter(row => row.group === name))
+      return orderGroupedRows(names, rows, row => row.group)
     }),
     funnel: query => guarded(async () => {
       const table = events()
@@ -145,15 +145,28 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
       const visitor = sql<string>`${table.visitor}`.as("visitor")
       const reached = min(table.time).as("reached")
       const alias = (index: number): string => `step${index}`
-      const chain = [db().select({ visitor, reached }).from(table).where(reach(first)).groupBy(table.visitor).as(alias(0))]
+      const ctes = [
+        db().$with(alias(0)).as(db().select({ visitor, reached }).from(table).where(reach(first)).groupBy(table.visitor)),
+      ]
       for (const [index, name] of rest.entries()) {
-        const previous = chain[index]!
-        chain.push(db().select({ visitor, reached }).from(table).innerJoin(previous, and(eq(previous.visitor, table.visitor), gte(table.time, previous.reached))).where(reach(name)).groupBy(table.visitor).as(alias(index + 1)))
+        const previous = ctes[index]!
+        ctes.push(
+          db().$with(alias(index + 1)).as(
+            db().select({ visitor, reached }).from(table)
+              .innerJoin(previous, and(eq(previous.visitor, table.visitor), gte(table.time, previous.reached)))
+              .where(reach(name))
+              .groupBy(table.visitor),
+          ),
+        )
       }
-      return await Promise.all(chain.map(async (from, index) => {
-        const [row] = await db().select({ visitors: count() }).from(from)
-        return { event: query.steps[index]!, visitors: Number(row?.visitors ?? 0) }
-      }))
+      const fields = Object.fromEntries(
+        ctes.map((_, index) => [
+          `s${index}`,
+          index === 0 ? count().as("s0") : sql<number>`(select count(*) from ${sql.identifier(alias(index))})`.as(`s${index}`),
+        ]),
+      )
+      const [row] = await db().with(...ctes).select(fields).from(ctes[0]!)
+      return query.steps.map((event, index) => ({ event, visitors: Number(row?.[`s${index}`] ?? 0) }))
     }),
     deleteUser: user => guarded(async () => {
       await db().update(events()).set({ user: null }).where(eq(events().user, user))

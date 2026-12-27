@@ -212,7 +212,7 @@ describe("media records on the fs driver", () => {
     ok(await storage.media.replaceCrop("gone.jpg", "wide", await photo(160, 90)))
     await (await storage.serve(request(), "gone.jpg", { variant: { crop: "wide", width: 64 } })).body?.cancel()
     ok(await storage.media.remove("gone.jpg"))
-    expect(ok(await storage.list({ prefix: "_vitehub/" })).items).toEqual([])
+    expect(ok(await storage.list({ prefix: "_vitehub/" })).items.map(item => item.pathname)).toEqual(["_vitehub/media/hashes/initialized.json"])
     expect(ok(await storage.media.put("again.jpg", await photo(100, 100), { dedupe: true })).pathname).toBe("again.jpg")
     expect(record.hash).toBeDefined()
   })
@@ -228,7 +228,7 @@ describe("media records on the fs driver", () => {
     return () => pages
   }
 
-  it("updates the hash index in O(1) without scanning records when removing a duplicate", async () => {
+  it("repairs the hash index without scanning records when references are tracked", async () => {
     ok(await storage.media.put("original.txt", "same"))
     ok(await storage.media.put("a.txt", "other"))
     ok(await storage.media.put("b.txt", "same"))
@@ -253,10 +253,11 @@ describe("media records on the fs driver", () => {
   it("recovers an unindexed pre-upgrade record after removing a newer owner", async () => {
     ok(await storage.put("older.txt", "same"))
     const older = ok(await storage.media.get("older.txt"))!
-    await driver.delete([`_vitehub/media/hashes/${older.hash}.json`])
-    ok(await storage.media.put("newer.txt", "same"))
-    ok(await storage.media.remove("newer.txt"))
-    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("older.txt")
+    await driver.delete([`_vitehub/media/hashes/${older.hash}.json`, "_vitehub/media/hashes/initialized.json"])
+    const upgraded = createBlobStorage(driver, "default", { images: false })
+    ok(await upgraded.media.put("newer.txt", "same"))
+    ok(await upgraded.media.remove("newer.txt"))
+    expect(ok(await upgraded.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("older.txt")
   })
 
   it("indexes a plain upload when media analysis saves its record", async () => {
@@ -287,7 +288,7 @@ describe("media records on the fs driver", () => {
     expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
   })
 
-  it("falls back to scanning records and stops at the first matching page for legacy hash entries", async () => {
+  it("rebuilds all owners from record pages for legacy hash entries", async () => {
     const original = ok(await storage.media.put("original.txt", "same"))
     ok(await storage.media.put("a.txt", "other"))
     ok(await storage.media.put("b.txt", "same"))
@@ -298,7 +299,7 @@ describe("media records on the fs driver", () => {
     ok(await storage.media.remove("original.txt"))
 
     expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
-    expect(pages()).toBe(2)
+    expect(pages()).toBe(3)
   })
 
   it("removes owner-scoped crop replacements without scanning other records", async () => {
@@ -325,7 +326,7 @@ describe("media records on the fs driver", () => {
     expect(ok(await storage.media.put("deduped.txt", "shared-content", { dedupe: true })).pathname).toBe("keep.txt")
 
     ok(await storage.media.remove("keep.txt"))
-    expect(ok(await storage.list({ prefix: "_vitehub/media/hashes/" })).items).toEqual([])
+    expect(ok(await storage.list({ prefix: "_vitehub/media/hashes/" })).items.map(item => item.pathname)).toEqual(["_vitehub/media/hashes/initialized.json"])
   })
 
   it("stops at the first non-marker page in an occupied move destination", async () => {
@@ -588,13 +589,13 @@ describe("image variants on the fs driver", () => {
     let reads: string[][]
     let pending: number
 
-    function track<T>(read: (pathname: string) => Promise<T>) {
-      return async (pathname: string) => {
+    function track<T, TArgs extends unknown[]>(read: (pathname: string, ...args: TArgs) => Promise<T>) {
+      return async (pathname: string, ...args: TArgs) => {
         if (pending++ === 0) reads.push([])
         reads.at(-1)!.push(pathname)
         try {
           await new Promise(resolve => setTimeout(resolve, 5))
-          return await read(pathname)
+          return await read(pathname, ...args)
         }
         finally {
           pending--
@@ -606,8 +607,9 @@ describe("image variants on the fs driver", () => {
       await (await storage.serve(request(), "photo.jpg", { variant: { width: 640 } })).body?.cancel()
       reads = []
       pending = 0
-      const { get, head } = driver
+      const { get, getStream, head } = driver
       vi.spyOn(driver, "get").mockImplementation(track(pathname => get.call(driver, pathname)))
+      if (getStream) vi.spyOn(driver, "getStream").mockImplementation(track((pathname, options) => getStream.call(driver, pathname, options)))
       vi.spyOn(driver, "head").mockImplementation(track(pathname => head.call(driver, pathname)))
     })
 

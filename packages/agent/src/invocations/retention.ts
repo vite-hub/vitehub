@@ -7,6 +7,20 @@ export function countRetentionDue(maxRecords: false | number): boolean {
   return maxRecords !== false && Math.random() * Math.ceil(maxRecords / 100) < 1
 }
 
+/** Tracks age pruning across committed writes, including when the clock moves backwards. */
+export function createAgeRetentionCadence(maxAgeMs: false | number) {
+  const interval = maxAgeMs === false ? false : Math.min(60_000, maxAgeMs)
+  let checkedAt: number | undefined
+  return {
+    due: (now: number) => interval !== false && (checkedAt === undefined || now < checkedAt || now - checkedAt >= interval),
+    checked(now: number) { checkedAt = now },
+    expired: (status: string, updatedAt: string, now: number) =>
+      maxAgeMs !== false
+      && (status === "completed" || status === "failed" || status === "cancelled")
+      && updatedAt < new Date(now - maxAgeMs).toISOString(),
+  }
+}
+
 export interface SizeRetentionCadence {
   /** Counts bytes that a committed write added. */
   record(bytes: number): void

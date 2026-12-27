@@ -106,7 +106,7 @@ describe("media on Vercel Blob", () => {
     ok(await storage.media.move("c.txt", "d.txt"))
     ok(await storage.media.remove("a.txt"))
     const entry = JSON.parse(new TextDecoder().decode(vercel.objects.get(path)!.body))
-    expect(entry.pathnames).toEqual(["d.txt", "b.txt"])
+    expect(entry.pathnames).toEqual(["b.txt", "d.txt"])
   })
 
   it.each(["private", "public"] as const)("deduplicates on a %s store even when the cached hash pointer is stale", async (access) => {
@@ -145,7 +145,7 @@ describe("media on Vercel Blob", () => {
     expect(listed.items.map(item => item.pathname)).toEqual(["a/one.jpg"])
     const moved = ok(await storage.media.move("a/one.jpg", "b/one.jpg"))
     expect(moved).toMatchObject({ etag: expect.any(String), pathname: "b/one.jpg", width: 20 })
-    expect([...vercel.objects.keys()].sort()).toEqual(["_vitehub/media/hashes/" + moved.hash + ".json", "_vitehub/media/records/b/one.jpg.json", "a/empty/.keep", "b/one.jpg"])
+    expect([...vercel.objects.keys()].sort()).toEqual(["_vitehub/media/hashes/" + moved.hash + ".json", "_vitehub/media/hashes/initialized.json", "_vitehub/media/records/b/one.jpg.json", "a/empty/.keep", "b/one.jpg"])
   })
 })
 

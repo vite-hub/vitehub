@@ -67,8 +67,13 @@ function githubInstallationId(payload: unknown): number | undefined {
   return typeof id === "number" ? id : undefined
 }
 
-export function createAgentWebhookTriggerInput(request: Request, registration: AgentWebhookRegistrationDefinition, body = ""): Record<string, unknown> {
-  const payload = parseWebhookPayload(body)
+export function createAgentWebhookTriggerInput(
+  request: Request,
+  registration: AgentWebhookRegistrationDefinition,
+  body = "",
+  parsedPayload?: { value: unknown },
+): Record<string, unknown> {
+  const payload = parsedPayload ? parsedPayload.value : parseWebhookPayload(body)
   const headers = requestHeaders(request)
   const webhook = {
     ...(registration.channelId ? { channelId: registration.channelId } : {}),
