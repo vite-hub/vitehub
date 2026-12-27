@@ -852,4 +852,147 @@ describe("mcpResources", () => {
       'mcpResources produced duplicate path "example/same.json" for "resource://example/same?v=1" and "resource://example/same?v=2".',
     )
   })
+
+  it("caches the entry map per SourceContext so getMeta does 0 RPCs and getItem skips re-listing", async () => {
+    const listResources = vi.fn(async (params?: { cursor?: string }) => {
+      if (!params?.cursor) {
+        return {
+          nextCursor: "page-2",
+          resources: [
+            { description: "First", mimeType: "text/markdown", name: "a.md", uri: "resource://docs/a.md" },
+          ],
+        }
+      }
+      return {
+        resources: [
+          { description: "Second", mimeType: "text/markdown", name: "b.md", uri: "resource://docs/b.md" },
+        ],
+      }
+    })
+    const readResource = vi.fn(async ({ uri }: { uri: string }) => ({
+      contents: [{ mimeType: "text/markdown", text: `content:${uri}`, uri }],
+    }))
+    const source = mcpResources({ server: { listResources, readResource } })
+    const ctx = { rootDir: "/tmp" }
+
+    await expect(source.getKeys(ctx)).resolves.toEqual(["docs/a.md", "docs/b.md"])
+    expect(listResources).toHaveBeenCalledTimes(2)
+    expect(readResource).not.toHaveBeenCalled()
+
+    await expect(source.getMeta?.("docs/a.md", ctx)).resolves.toMatchObject({ description: "First", uri: "resource://docs/a.md" })
+    await expect(source.getMeta?.("docs/b.md", ctx)).resolves.toMatchObject({ description: "Second", uri: "resource://docs/b.md" })
+    await expect(source.getMeta?.("docs/missing.md", ctx)).resolves.toBeUndefined()
+    expect(listResources).toHaveBeenCalledTimes(2)
+    expect(readResource).not.toHaveBeenCalled()
+
+    await expect(source.getItem("docs/a.md", ctx)).resolves.toMatchObject({ content: "content:resource://docs/a.md" })
+    await expect(source.getItem("docs/b.md", ctx)).resolves.toMatchObject({ content: "content:resource://docs/b.md" })
+    expect(listResources).toHaveBeenCalledTimes(2)
+    expect(readResource).toHaveBeenCalledTimes(2)
+  })
+
+  it("reuses untyped resource contents cached during mimeType detection across getKeys, getMeta, and getItem", async () => {
+    const listResources = vi.fn(async () => ({
+      resources: [
+        { name: "guide", uri: "resource://docs/guide" },
+      ],
+    }))
+    const readResource = vi.fn(async ({ uri }: { uri: string }) => ({
+      contents: [{ mimeType: "text/markdown", text: "# Guide", uri }],
+    }))
+    const source = mcpResources({ server: { listResources, readResource } })
+    const ctx = { rootDir: "/tmp" }
+
+    await expect(source.getKeys(ctx)).resolves.toEqual(["docs/guide.md"])
+    await expect(source.getMeta?.("docs/guide.md", ctx)).resolves.toMatchObject({ mimeType: "text/markdown" })
+    await expect(source.getItem("docs/guide.md", ctx)).resolves.toMatchObject({ content: "# Guide", mediaType: "text/markdown" })
+    await expect(source.getItems?.(ctx)).resolves.toMatchObject([{ content: "# Guide", key: "docs/guide.md" }])
+
+    expect(listResources).toHaveBeenCalledTimes(1)
+    expect(readResource).toHaveBeenCalledTimes(1)
+  })
+
+  it("deduplicates concurrent cold calls on the same SourceContext and evicts rejected listings", async () => {
+    let attempt = 0
+    const listResources = vi.fn(async () => {
+      attempt++
+      if (attempt === 1) throw new Error("transient list failure")
+      await new Promise(resolve => setTimeout(resolve, 10))
+      return {
+        resources: [
+          { mimeType: "text/plain", name: "a.txt", uri: "resource://docs/a.txt" },
+          { mimeType: "text/plain", name: "b.txt", uri: "resource://docs/b.txt" },
+        ],
+      }
+    })
+    const readResource = vi.fn(async ({ uri }: { uri: string }) => ({
+      contents: [{ mimeType: "text/plain", text: uri, uri }],
+    }))
+    const source = mcpResources({ server: { listResources, readResource } })
+    const ctx = { rootDir: "/tmp" }
+
+    await expect(source.getKeys(ctx)).rejects.toThrow("transient list failure")
+    expect(listResources).toHaveBeenCalledTimes(1)
+
+    const [keys, meta, itemA, itemB] = await Promise.all([
+      source.getKeys(ctx),
+      source.getMeta?.("docs/a.txt", ctx),
+      source.getItem("docs/a.txt", ctx),
+      source.getItem("docs/b.txt", ctx),
+    ])
+    expect(keys).toEqual(["docs/a.txt", "docs/b.txt"])
+    expect(meta).toMatchObject({ uri: "resource://docs/a.txt" })
+    expect(itemA.content).toBe("resource://docs/a.txt")
+    expect(itemB.content).toBe("resource://docs/b.txt")
+    expect(listResources).toHaveBeenCalledTimes(2)
+    expect(readResource).toHaveBeenCalledTimes(2)
+  })
+
+  it("isolates cached listings across distinct contexts and omits caching when no context is passed", async () => {
+    let version = 0
+    const listResources = vi.fn(async () => {
+      version++
+      return {
+        resources: [{ mimeType: "text/plain", name: `v${version}.txt`, uri: `resource://docs/v${version}.txt` }],
+      }
+    })
+    const source = mcpResources({
+      server: {
+        listResources,
+        async readResource({ uri }) {
+          return { contents: [{ mimeType: "text/plain", text: uri, uri }] }
+        },
+      },
+    })
+
+    const ctx1 = { rootDir: "/tmp" }
+    const ctx2 = { rootDir: "/tmp" }
+    await expect(source.getKeys(ctx1)).resolves.toEqual(["docs/v1.txt"])
+    await expect(source.getKeys(ctx2)).resolves.toEqual(["docs/v2.txt"])
+    await expect(source.getKeys(ctx1)).resolves.toEqual(["docs/v1.txt"])
+    await expect(source.getKeys(undefined as never)).resolves.toEqual(["docs/v3.txt"])
+    await expect(source.getKeys(undefined as never)).resolves.toEqual(["docs/v4.txt"])
+    expect(listResources).toHaveBeenCalledTimes(4)
+  })
+
+  it("honors abort signals on cached SourceContext hits", async () => {
+    const controller = new AbortController()
+    const source = mcpResources({
+      server: {
+        async listResources() {
+          return { resources: [{ name: "guide", uri: "resource://docs/guide" }] }
+        },
+        async readResource({ uri }) {
+          return { contents: [{ mimeType: "text/markdown", text: "# Guide", uri }] }
+        },
+      },
+    })
+    const ctx = { rootDir: "/tmp", signal: controller.signal }
+    await expect(source.getKeys(ctx)).resolves.toEqual(["docs/guide.md"])
+
+    const reason = new Error("aborted after list")
+    controller.abort(reason)
+    await expect(source.getMeta?.("docs/guide.md", ctx)).rejects.toBe(reason)
+    await expect(source.getItem("docs/guide.md", ctx)).rejects.toBe(reason)
+  })
 })

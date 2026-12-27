@@ -145,4 +145,82 @@ describe("@vite-hub/source glob symbolic links", () => {
     await expect(docs.getKeys({ rootDir: root })).resolves.toEqual(["linked.md"])
     await expect(docs.getKeys({ rootDir: workspace })).resolves.toEqual([])
   })
+
+  it("still rejects leaf symlink swaps after sibling reads populate the ancestor directory cache", async () => {
+    const root = await createRoot()
+    const outside = await createRoot()
+    await mkdir(join(root, "a", "b", "c"), { recursive: true })
+    await writeFile(join(root, "a", "b", "c", "first.md"), "first")
+    await writeFile(join(root, "a", "b", "c", "second.md"), "second")
+    await writeFile(join(outside, "secret.md"), "secret")
+
+    const docs = glob({ include: "**/*.md" })
+    const ctx = { rootDir: root }
+    await expect(docs.getKeys(ctx)).resolves.toEqual(["a/b/c/first.md", "a/b/c/second.md"])
+    await expect(docs.getItem("a/b/c/first.md", ctx)).resolves.toMatchObject({
+      content: new TextEncoder().encode("first"),
+    })
+
+    await rm(join(root, "a", "b", "c", "second.md"))
+    await symlink(join(outside, "secret.md"), join(root, "a", "b", "c", "second.md"))
+
+    await expect(docs.getItem("a/b/c/second.md", ctx)).rejects.toThrow("glob could not find")
+    await expect(docs.getMeta?.("a/b/c/second.md", ctx)).rejects.toThrow("glob could not find")
+  })
+
+  it("clears cached ancestor directory verification on prepare and evicts rejected cwd path resolution", async () => {
+    const root = await createRoot()
+    const outside = await createRoot()
+    await writeFile(join(outside, "guide.md"), "secret")
+
+    const missingCwd = glob({ cwd: "docs", include: "**/*.md" })
+    const ctx = { rootDir: root }
+    await expect(missingCwd.getKeys(ctx)).rejects.toMatchObject({ code: "SOURCE_GLOB_CWD_MISSING" })
+
+    await mkdir(join(root, "docs", "nested"), { recursive: true })
+    await writeFile(join(root, "docs", "nested", "guide.md"), "public")
+    await expect(missingCwd.getKeys(ctx)).resolves.toEqual(["nested/guide.md"])
+    await expect(missingCwd.getItem("nested/guide.md", ctx)).resolves.toMatchObject({
+      content: new TextEncoder().encode("public"),
+    })
+
+    await rm(join(root, "docs", "nested"), { recursive: true })
+    await symlink(outside, join(root, "docs", "nested"))
+    await missingCwd.prepare?.(ctx)
+    await expect(missingCwd.getKeys(ctx)).resolves.toEqual([])
+    await expect(missingCwd.getItem("nested/guide.md", ctx)).rejects.toThrow("glob could not find")
+  })
+
+  it("validates many followSymlinks entries concurrently in sorted order while filtering escapes", async () => {
+    const root = await createRoot()
+    const outside = await createRoot()
+    await mkdir(join(root, "workspace"), { recursive: true })
+    await mkdir(join(root, "shared"), { recursive: true })
+
+    for (let i = 0; i < 40; i++) {
+      const name = `file-${String(i).padStart(2, "0")}.md`
+      await writeFile(join(root, "workspace", name), `content-${i}`)
+    }
+    for (let i = 0; i < 10; i++) {
+      const name = `inside-${String(i).padStart(2, "0")}.md`
+      await writeFile(join(root, "shared", name), `inside-${i}`)
+      await symlink(join(root, "shared", name), join(root, "workspace", name))
+    }
+    for (let i = 0; i < 10; i++) {
+      const name = `escape-${String(i).padStart(2, "0")}.md`
+      await writeFile(join(outside, name), `secret-${i}`)
+      await symlink(join(outside, name), join(root, "workspace", name))
+    }
+
+    const docs = glob({ cwd: "workspace", followSymlinks: true, include: "**/*.md" })
+    const ctx = { rootDir: root }
+    const keys = await docs.getKeys(ctx)
+    expect(keys).toHaveLength(50)
+    expect(keys.some(k => k.startsWith("escape-"))).toBe(false)
+    expect(keys).toEqual([...keys].sort((left, right) => left.localeCompare(right)))
+    await expect(docs.getItem("inside-05.md", ctx)).resolves.toMatchObject({
+      content: new TextEncoder().encode("inside-5"),
+      metadata: { mtime: expect.any(Number) },
+    })
+  })
 })
