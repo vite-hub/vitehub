@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { webhookQueueShutdown } from "@vite-hub/channels/server"
 import { createWebhookQueue } from "@vite-hub/channels/server/internal"
+import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 
 import type { WebhookQueueLease, WebhookQueueStateAdapter } from "@vite-hub/channels/server/internal"
 
@@ -247,5 +248,115 @@ describe("Agent webhook queue owner", () => {
     finishDiscovery()
     await stopping
     expect(stopped).toBe(true)
+  })
+
+  it("issues zero claim and settleSuperseded calls on idle scopes during resume polling", async () => {
+    const settleSuperseded = vi.fn(async () => {})
+    const state = queueState().state
+    state.webhookDeliveryScopes = vi.fn(async () => [])
+    const queue = createWebhookQueue({
+      execute: async () => undefined,
+      resolveWaitUntil: async () => undefined,
+      retryMs: 15,
+      settleSuperseded,
+    })
+    const stop = queue.resume(async (registrar) => {
+      for (let i = 0; i < 5; i++) {
+        await registrar.register({ backendId: "backend", options: {}, scope: `scope-${i}`, state })
+      }
+    })
+    await queue.idle()
+    await vi.waitFor(() => expect(state.webhookDeliveryScopes).toHaveBeenCalled())
+    vi.mocked(state.claimWebhookDelivery).mockClear()
+    settleSuperseded.mockClear()
+    const scopesBefore = vi.mocked(state.webhookDeliveryScopes).mock.calls.length
+
+    await new Promise(resolve => setTimeout(resolve, 90))
+    await stop()
+
+    expect(vi.mocked(state.webhookDeliveryScopes).mock.calls.length).toBeGreaterThan(scopesBefore)
+    expect(state.claimWebhookDelivery).not.toHaveBeenCalled()
+    expect(settleSuperseded).not.toHaveBeenCalled()
+  })
+
+  it("scopes completion cross-drain to peers sharing the same concurrencyGroup", async () => {
+    const sharedPeer = queueState([delivery("peer")])
+    const unrelated = queueState()
+    const active = queueState([{ ...delivery("first"), concurrencyGroup: "group-a" }])
+    sharedPeer.queued[0]!.concurrencyGroup = "group-a"
+    const executed: string[] = []
+    let blocked = true
+    sharedPeer.state.claimWebhookDelivery = vi.fn(async () => blocked ? null : sharedPeer.queued.shift() ?? null)
+    sharedPeer.state.webhookDeliveries = vi.fn(async () => [...sharedPeer.queued])
+
+    const queue = createWebhookQueue({
+      execute: async ({ delivery: lease }) => {
+        executed.push(lease.deliveryId)
+        if (lease.deliveryId === "first") blocked = false
+        return undefined
+      },
+      resolveWaitUntil: async () => undefined,
+      retryMs: 60_000,
+    })
+    await queue.admit({ backendId: "b", options: {}, scope: "scope-peer", state: sharedPeer.state }, sharedPeer.queued[0]!)
+    await queue.register({ backendId: "b", options: {}, scope: "scope-other", state: unrelated.state })
+    await queue.idle()
+    vi.mocked(unrelated.state.claimWebhookDelivery).mockClear()
+
+    await queue.admit({ backendId: "b", options: {}, scope: "scope-active", state: active.state }, active.queued[0]!)
+    await vi.waitFor(() => expect(executed).toEqual(["first", "peer"]))
+    await queue.idle()
+    await queue.stop()
+
+    expect(unrelated.state.claimWebhookDelivery).not.toHaveBeenCalled()
+  })
+
+  it("wakes delayed available_at deliveries and recovers expired leases under resume()", async () => {
+    const state = createLibsqlAgentState({ url: ":memory:" })
+    await state.connect()
+    try {
+      const executed: string[] = []
+      const queue = createWebhookQueue({
+        execute: async ({ delivery: lease }) => {
+          executed.push(lease.deliveryId)
+          await state.completeWebhookDelivery(lease.scope, lease.deliveryId, lease.leaseToken)
+          return undefined
+        },
+        resolveWaitUntil: async () => undefined,
+        retryMs: 25,
+      })
+
+      const now = Date.now()
+      const delayed = {
+        ...delivery("delayed-1"),
+        availableAt: now + 60,
+        enqueuedAt: now,
+        scope: "scope:delayed",
+      }
+      const leased = {
+        ...delivery("expired-lease-1"),
+        enqueuedAt: now,
+        leaseTtlMs: 40,
+        scope: "scope:lease",
+      }
+      await state.enqueueWebhookDelivery(leased)
+      const stolen = await state.claimWebhookDelivery("scope:lease")
+      expect(stolen?.deliveryId).toBe("expired-lease-1")
+
+      const stop = queue.resume(async (registrar) => {
+        await registrar.register({ backendId: "sqlite", options: {}, scope: "scope:delayed", state })
+        await registrar.register({ backendId: "sqlite", options: {}, scope: "scope:lease", state })
+      })
+      await queue.admit({ backendId: "sqlite", options: {}, scope: "scope:delayed", state }, delayed)
+
+      await vi.waitFor(() => {
+        expect(executed).toContain("delayed-1")
+        expect(executed).toContain("expired-lease-1")
+      }, { timeout: 2_000 })
+      await stop()
+    }
+    finally {
+      await state.disconnect()
+    }
   })
 })
