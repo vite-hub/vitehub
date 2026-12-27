@@ -24,7 +24,7 @@ import { blobDriverCapabilities } from "./internal/driver-capabilities.ts"
 import { downloadDisposition, isActiveContentType } from "./internal/active-content.ts"
 import { checkBlobReadSize, readBlobBytes } from "./internal/bounded-read.ts"
 import { matchesETag, parseByteRange, selectByteRange } from "./internal/serve-request.ts"
-import { edgeCacheKey, keepInEdgeCache, matchEdgeCache } from "./internal/edge-cache.ts"
+import { canonicalVariantKey, edgeCacheKey, keepInEdgeCache, matchEdgeCache } from "./internal/edge-cache.ts"
 import isBlob from "./internal/is-blob.ts"
 import { fitsDerivedStreamHeader, readDerivedHeader, readDerivedStreamHeader } from "./internal/derived-header.ts"
 import { withHostPathnameLimits } from "./internal/host-limits.ts"
@@ -318,11 +318,12 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       }
     })
   }
+  const resolvedImages = resolveBlobImages(options.images)
   const media = createBlobMedia({
     clearDerived,
     derivedPrefix: derivedCachePrefix,
     driver,
-    images: resolveBlobImages(options.images),
+    images: resolvedImages,
     normalizePathname: pathname => normalizePathname(pathname, { prefix: true }),
     storage: {
       serve: (request, path, options) => storage.serve(request, path, options),
@@ -497,10 +498,18 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       const issue = pathnameIssue(decodedPath)
       if (issue) return blobErrorResponse(request, options, 400, `Invalid Blob pathname: it ${issue}.`)
       if (isReservedPath(decodedPath)) return blobErrorResponse(request, options, 404, "Blob not found.")
-      const edge = edgeCache && !options.variant && !options.transform
-        ? { key: edgeCacheKey(request, store, canonical(decodedPath)), maxAge: edgeCache.maxAge }
+      const edge = edgeCache && !options.transform
+        ? {
+            key: edgeCacheKey(
+              request,
+              store,
+              canonical(decodedPath),
+              options.variant ? canonicalVariantKey(options.variant, resolvedImages) : undefined,
+            ),
+            maxAge: edgeCache.maxAge,
+          }
         : undefined
-      const kept = edge && await matchEdgeCache(request, edge.key)
+      const kept = edge && await matchEdgeCache(request, edge.key, !options.variant)
       if (kept) return keptResponse(kept, options, decodedPath)
       const [error, response] = await serveRequest(request, decodedPath, options)
       if (!error) return edge ? keepInEdgeCache(request, edge.key, response, edge.maxAge) : response
@@ -542,7 +551,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       const value = kept.headers.get(name)
       if (value !== null) headers.set(name, value)
     }
-    headers.set("Accept-Ranges", "bytes")
+    if (!options.variant || kept.headers.get("accept-ranges") === "bytes") headers.set("Accept-Ranges", "bytes")
     if (contentType) headers.set("Content-Type", contentType)
     headers.set("X-Content-Type-Options", "nosniff")
     return new Response(kept.body, { headers, status: kept.status })

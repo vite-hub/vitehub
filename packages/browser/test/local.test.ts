@@ -1,22 +1,57 @@
+import { execFile } from "node:child_process"
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { promisify } from "node:util"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { ok } from "./result.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 
 import { createBrowser } from "../src/client.ts"
 import { cdp } from "../src/controllers/cdp.ts"
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
-import { findChromiumExecutable, localBrowser } from "../src/drivers/local.ts"
+import { findChromiumExecutable, localBrowser, localBrowserWithEgress } from "../src/drivers/local.ts"
 
 const busyRunnerStartupTimeout = "45s"
 const markerExtension = join(import.meta.dirname, "fixtures", "marker-extension")
 
 const tempDirectories: string[] = []
 
+function stubFakeCDPWebSocket() {
+  let nextContext = 0
+  let nextTarget = 0
+  const commands: { method: string, params: object }[] = []
+  class FakeSocket extends EventTarget {
+    readyState = 0
+    constructor(readonly endpoint: string) {
+      super()
+      queueMicrotask(() => {
+        this.readyState = 1
+        this.dispatchEvent(new Event("open"))
+      })
+    }
+
+    close() {
+      this.readyState = 3
+      this.dispatchEvent(new Event("close"))
+    }
+
+    send(text: string) {
+      const { id, method, params }: { id: number, method: string, params: object } = JSON.parse(text)
+      commands.push({ method, params })
+      const result = method === "Target.createBrowserContext" ? { browserContextId: `context-${++nextContext}` }
+        : method === "Target.createTarget" ? { targetId: `target-${++nextTarget}` }
+          : {}
+      this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, result }) }))
+    }
+  }
+  vi.stubGlobal("WebSocket", FakeSocket)
+  return commands
+}
+
 afterEach(async () => {
+  vi.unstubAllGlobals()
   await Promise.all(tempDirectories.splice(0).map(path => rm(path, { force: true, recursive: true })))
 })
 
@@ -40,6 +75,7 @@ describe("localBrowser", () => {
   })
 
   it("resolves the debugging endpoint from Chromium stderr even when split across chunks", async () => {
+    stubFakeCDPWebSocket()
     const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
     tempDirectories.push(root)
     const executablePath = join(root, "chromium-stderr")
@@ -54,7 +90,7 @@ describe("localBrowser", () => {
       "",
     ].join("\n"))
     await chmod(executablePath, 0o755)
-    const session = await localBrowser({ executablePath }).open()
+    const session = await localBrowserWithEgress({ executablePath }, {}, { pooled: false }).open()
     try {
       expect(session.connection.endpoint).toBe(`ws://127.0.0.1:43211${path}`)
     }
@@ -81,6 +117,7 @@ describe("localBrowser", () => {
   })
 
   it("uses the debugging port Chromium binds for this profile", async () => {
+    stubFakeCDPWebSocket()
     const root = await mkdtemp(join(tmpdir(), "vitehub-browser-test-"))
     tempDirectories.push(root)
     const executablePath = join(root, "chromium")
@@ -96,13 +133,62 @@ describe("localBrowser", () => {
       "",
     ].join("\n"))
     await chmod(executablePath, 0o755)
-    const session = await localBrowser({ executablePath }).open()
+    const session = await localBrowserWithEgress({ executablePath }, {}, { pooled: false }).open()
     try {
       expect(session.connection.endpoint).toBe(`ws://127.0.0.1:43210${path}`)
     }
     finally {
       await session.close()
     }
+  })
+
+  it("pools warm Chromium processes by launch config, respawns after a crash, and evicts on idle", async () => {
+    const commands = stubFakeCDPWebSocket()
+    const root = await mkdtemp(join(tmpdir(), "vitehub-browser-pool-"))
+    tempDirectories.push(root)
+    const executablePath = join(root, "fake-chromium")
+    const pidsFile = join(root, "pids.log")
+    await writeFile(executablePath, [
+      "#!/usr/bin/env node",
+      'import { appendFileSync } from "node:fs"',
+      `appendFileSync(${JSON.stringify(pidsFile)}, process.pid + "\\n")`,
+      `process.stderr.write("DevTools listening on ws://127.0.0.1:43219/devtools/browser/00000000-0000-0000-0000-000000000001\\n")`,
+      "setInterval(() => {}, 1000)",
+      "",
+    ].join("\n"))
+    await chmod(executablePath, 0o755)
+
+    const driver = localBrowserWithEgress({ executablePath }, {}, { idleMs: 80 })
+    const first = await driver.open()
+    const second = await driver.open()
+    expect(first.connection.preferredTargetId).not.toBe(second.connection.preferredTargetId)
+    expect(first.id.split(":")[1]).toBe(second.id.split(":")[1])
+    await first.close()
+    await second.close()
+
+    const third = await driver.open()
+    expect(third.id.split(":")[1]).toBe(first.id.split(":")[1])
+    const pidBeforeCrash = Number(third.id.split(":")[1])
+    await third.close()
+
+    process.kill(pidBeforeCrash, "SIGKILL")
+    await vi.waitFor(() => {
+      expect(() => process.kill(pidBeforeCrash, 0)).toThrow()
+    })
+
+    const fourth = await driver.open()
+    const pidAfterCrash = Number(fourth.id.split(":")[1])
+    expect(pidAfterCrash).not.toBe(pidBeforeCrash)
+    await fourth.close()
+
+    await vi.waitFor(() => {
+      expect(() => process.kill(pidAfterCrash, 0)).toThrow()
+    }, { timeout: 3_000 })
+
+    expect(commands.filter(command => command.method === "Target.createBrowserContext")).toHaveLength(4)
+    expect(commands.filter(command => command.method === "Target.disposeBrowserContext")).toHaveLength(4)
+    const spawnedPids = (await readFile(pidsFile, "utf8")).trim().split("\n")
+    expect(spawnedPids).toHaveLength(2)
   })
 
   it("applies startupTimeout while the Chromium endpoint is unresponsive", async () => {
@@ -301,5 +387,46 @@ describe.skipIf(!findChromiumExecutable())("localBrowser with the Chromium of th
     finally {
       await session.close()
     }
+  }, 60_000)
+
+  it("isolates cookies across pooled sessions and exits cleanly with zero orphan Chromium processes", async () => {
+    const driver = localBrowser({ sandbox: false, startupTimeout: busyRunnerStartupTimeout })
+    const browser = createBrowser({ driver })
+    const first = await ok(browser.open())
+    const second = await ok(browser.open())
+    try {
+      expect(first.id.split(":")[1]).toBe(second.id.split(":")[1])
+      const firstControl = await ok(first.attach(cdp()))
+      const secondControl = await ok(second.attach(cdp()))
+      try {
+        const firstPage = await attachCDPPage(firstControl.client)
+        const secondPage = await attachCDPPage(secondControl.client)
+        await firstPage.page.goto("data:text/html,<title>One</title>")
+        await secondPage.page.goto("data:text/html,<title>Two</title>")
+        expect(await firstPage.page.title()).toBe("One")
+        expect(await secondPage.page.title()).toBe("Two")
+      }
+      finally {
+        await secondControl.release()
+        await firstControl.release()
+      }
+    }
+    finally {
+      await second.close()
+      await first.close()
+    }
+
+    const script = [
+      `import { localBrowser } from ${JSON.stringify(new URL("../dist/drivers/local.js", import.meta.url).href)}`,
+      `const session = await localBrowser({ sandbox: false, startupTimeout: "45s" }).open()`,
+      `console.log(session.id.split(":")[1])`,
+      `await session.close()`,
+    ].join("\n")
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "--eval", script], { timeout: 20_000 })
+    const chromiumPid = Number(stdout.trim())
+    expect(Number.isInteger(chromiumPid) && chromiumPid > 0).toBe(true)
+    await vi.waitFor(() => {
+      expect(() => process.kill(chromiumPid, 0)).toThrow()
+    }, { timeout: 5_000 })
   }, 60_000)
 })

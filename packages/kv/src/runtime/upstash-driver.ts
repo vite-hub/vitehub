@@ -7,12 +7,18 @@ import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { chunks } from "./batch.ts"
 import { createPortableRedisKeyLister, escapeRedisGlob, redisDeleteIfEqualsScript, redisExpiry, redisIncrementResult, redisIncrementScript, redisTTLSeconds } from "./redis-shared.ts"
 
+interface UpstashPipeline {
+  exec: () => Promise<unknown[]>
+  set: (key: string, value: string, options?: { ex?: number; nx?: true }) => UpstashPipeline
+}
+
 interface UpstashClient {
   del: (...keys: string[]) => Promise<number>
   eval: (script: string, keys: string[], args: string[]) => Promise<number>
   // doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- This models the caller-typed Upstash read command used by the unstorage adapter.
   getdel: <T = unknown>(key: string) => Promise<T | null>
   mget: (...keys: string[]) => Promise<(string | null)[]>
+  pipeline?: () => UpstashPipeline
   pttl: (key: string) => Promise<number>
   scan: (cursor: string, options: { count: number; match: string }) => Promise<[number | string, string[]]>
   set: (key: string, value: string, options?: { ex?: number; nx?: true }) => Promise<"OK" | null>
@@ -57,10 +63,33 @@ export default function createUpstashKVDriver(options: ResolvedUpstashKVStoreCon
     getItem: async (key, opts) => await (await getDriver()).getItem(key, opts),
     getKeys: async (prefix, opts) => await (await getDriver()).getKeys(prefix, opts),
     removeItem: async (key, opts) => await (await getDriver()).removeItem?.(key, opts),
+    removeItems: async (keys) => {
+      const target = await client()
+      for (const batch of chunks(keys, keyBatchSize)) await target.del(...batch.map(prefixed))
+    },
     setItem: async (key, value, setOptions?: { ttl?: unknown }) => {
       const ttl = setOptions?.ttl
       if (ttl !== undefined && ttl !== null && ttl !== 0 && typeof ttl !== "number") throw kvErrorDiagnostics.KV_INVALID_TTL()
       await (await client()).set(prefixed(key), value, typeof ttl === "number" && ttl !== 0 ? { ex: redisTTLSeconds(ttl) } : undefined)
+    },
+    setItems: async (items, setOptions?: { ttl?: unknown }) => {
+      const prepared = items.map((item) => {
+        const itemTtl = item.options && "ttl" in item.options ? item.options.ttl : undefined
+        const ttl = itemTtl ?? setOptions?.ttl
+        if (ttl !== undefined && ttl !== null && ttl !== 0 && typeof ttl !== "number") throw kvErrorDiagnostics.KV_INVALID_TTL()
+        const opts = typeof ttl === "number" && ttl !== 0 ? { ex: redisTTLSeconds(ttl) } : undefined
+        return { key: prefixed(item.key), value: item.value, opts }
+      })
+      const target = await client()
+      if (typeof target.pipeline === "function") {
+        for (const batch of chunks(prepared, keyBatchSize)) {
+          const pipe = target.pipeline()
+          for (const item of batch) pipe.set(item.key, item.value, item.opts)
+          await pipe.exec()
+        }
+        return
+      }
+      for (const item of prepared) await target.set(item.key, item.value, item.opts)
     },
     getItems: async (items) => {
       const values: (string | null)[] = []

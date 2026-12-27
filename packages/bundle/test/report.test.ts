@@ -228,6 +228,130 @@ describe("environment reports", () => {
     expect(calls).toBeLessThanOrEqual(2 * (2 * levels + 3))
   })
 
+  it("handles cyclic diamond graphs for static and dynamic importers at depth 20 in milliseconds", () => {
+    const depth = 20
+    const leaf = "/app/src/leaf.ts"
+    const lazyLeaf = "/app/src/lazy-leaf.ts"
+    const cycA = "/app/src/cyc-a.ts"
+    const cycB = "/app/src/cyc-b.ts"
+    const modules: Record<string, number> = {
+      [leaf]: 10,
+      [lazyLeaf]: 10,
+      [cycA]: 0,
+      [cycB]: 0,
+    }
+    const staticEdges: Record<string, string[]> = {
+      [cycA]: [cycB, leaf],
+      [cycB]: [cycA],
+    }
+    const dynamicEdges: Record<string, string[]> = {
+      [cycB]: [lazyLeaf],
+    }
+    for (let level = 0; level < depth; level++) {
+      const a = `/app/src/a${level}.ts`
+      const b = `/app/src/b${level}.ts`
+      modules[a] = 0
+      modules[b] = 0
+      const next = level + 1 < depth ? [`/app/src/a${level + 1}.ts`, `/app/src/b${level + 1}.ts`] : [cycA]
+      staticEdges[a] = next
+      staticEdges[b] = next
+    }
+    const top = ["/app/src/a0.ts", "/app/src/b0.ts"]
+    const staticImporters: string[] = []
+    const dynamicImporters: string[] = []
+    for (let index = 0; index < 20; index++) {
+      const staticMod = `/app/src/static-${index}.ts`
+      const dynamicMod = `/app/src/dynamic-${index}.ts`
+      modules[staticMod] = 5
+      modules[dynamicMod] = 5
+      staticEdges[staticMod] = top
+      dynamicEdges[dynamicMod] = top
+      staticImporters.push(staticMod)
+      dynamicImporters.push(dynamicMod)
+    }
+
+    const read = graph(staticEdges, [staticImporters[0]!], dynamicEdges)
+    const callsById = new Map<string, number>()
+    const started = performance.now()
+    const report = collectEnvironmentReport({
+      "entry.js": chunk("entry.js", "x".repeat(400), modules, { entry: staticImporters[0]! }),
+    }, {
+      build: "b", environment: "client", side: "client", root, outDir: `${root}/dist`,
+      getModuleInfo: (id) => {
+        callsById.set(id, (callsById.get(id) ?? 0) + 1)
+        return read(id)
+      },
+    })
+    const elapsedMs = performance.now() - started
+
+    const byId = new Map(report.chunks[0]!.modules.map(module => [module.id, module]))
+    for (let index = 0; index < 20; index++) {
+      expect(byId.get(`src/static-${index}.ts`)!.imports).toEqual(["src/leaf.ts"])
+      expect(byId.get(`src/static-${index}.ts`)!.dynamicImports).toEqual(["src/lazy-leaf.ts"])
+      expect(byId.get(`src/dynamic-${index}.ts`)!.imports).toEqual([])
+      expect(byId.get(`src/dynamic-${index}.ts`)!.dynamicImports).toEqual(["src/lazy-leaf.ts", "src/leaf.ts"])
+    }
+    for (let level = 0; level < depth; level++) {
+      expect(callsById.get(`/app/src/a${level}.ts`)).toBeLessThanOrEqual(2)
+      expect(callsById.get(`/app/src/b${level}.ts`)).toBeLessThanOrEqual(2)
+    }
+    expect(elapsedMs).toBeLessThan(250)
+  })
+
+  it("preserves static-vs-dynamic promotion, multi-cycle SCCs, rendered boundaries, and missing module info", () => {
+    const entryA = "/app/src/entry-a.ts"
+    const entryB = "/app/src/entry-b.ts"
+    const shared = "/app/src/shared.ts"
+    const onlyDynamic = "/app/src/only-dynamic.ts"
+    const beyondBoundary = "/app/src/beyond-boundary.ts"
+    const scc1 = "/app/src/scc-1.ts"
+    const scc2 = "/app/src/scc-2.ts"
+    const scc3 = "/app/src/scc-3.ts"
+    const dual = "/app/src/dual.ts"
+    const dynLoop = "/app/src/dyn-loop.ts"
+    const missing = "/app/src/missing.ts"
+    const unknown = "/app/src/unknown.ts"
+
+    const infoMap: Record<string, ModuleInfoLike | null> = {
+      [entryA]: { importedIds: [scc1, dual, missing], dynamicallyImportedIds: [dual, unknown], isEntry: true },
+      [entryB]: { importedIds: [scc3, unknown], dynamicallyImportedIds: [scc2], isEntry: true },
+      [scc1]: { importedIds: [scc2, entryA, missing], dynamicallyImportedIds: [dynLoop], isEntry: false },
+      [scc2]: { importedIds: [scc3, scc1], dynamicallyImportedIds: [onlyDynamic], isEntry: false },
+      [scc3]: { importedIds: [scc1, entryB], dynamicallyImportedIds: [], isEntry: false },
+      [dual]: { importedIds: [shared], dynamicallyImportedIds: [onlyDynamic], isEntry: false },
+      [dynLoop]: { importedIds: [scc1, shared], dynamicallyImportedIds: [dynLoop], isEntry: false },
+      [shared]: { importedIds: [beyondBoundary], dynamicallyImportedIds: [], isEntry: false },
+      [onlyDynamic]: { importedIds: [], dynamicallyImportedIds: [], isEntry: false },
+      [beyondBoundary]: { importedIds: [], dynamicallyImportedIds: [], isEntry: false },
+      [missing]: null,
+    }
+
+    const report = collectEnvironmentReport({
+      "entry.js": chunk("entry.js", "x".repeat(200), {
+        [entryA]: 20,
+        [entryB]: 20,
+        [shared]: 20,
+        [onlyDynamic]: 20,
+        [beyondBoundary]: 20,
+        [scc1]: 0,
+        [scc2]: 0,
+        [scc3]: 0,
+        [dual]: 0,
+        [dynLoop]: 0,
+      }, { entry: entryA }),
+    }, {
+      build: "b", environment: "client", side: "client", root, outDir: `${root}/dist`,
+      getModuleInfo: id => infoMap[id],
+    })
+
+    const byId = new Map(report.chunks[0]!.modules.map(module => [module.id, module]))
+    expect(byId.get("src/entry-a.ts")!.imports).toEqual(["src/entry-b.ts", "src/shared.ts"])
+    expect(byId.get("src/entry-a.ts")!.dynamicImports).toEqual(["src/only-dynamic.ts"])
+    expect(byId.get("src/entry-b.ts")!.imports).toEqual(["src/entry-a.ts"])
+    expect(byId.get("src/entry-b.ts")!.dynamicImports).toEqual(["src/only-dynamic.ts", "src/shared.ts"])
+    expect(byId.get("src/shared.ts")!.imports).toEqual(["src/beyond-boundary.ts"])
+  })
+
   it("marks the static closure of the entry as startup and gives each module its share of the file", () => {
     const [client] = nuxtBuild()
     expect(client!.chunks.map(row => [row.file, row.startup])).toEqual([["entry.js", true], ["heavy.js", false], ["shared.js", true]])

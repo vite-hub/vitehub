@@ -159,3 +159,12 @@ export type ConnectionModule = ConnectionDefinition | ConnectionInstancesDefinit
 export function isConnectionModule(value: unknown): value is ConnectionModule {
   return isConnectionDefinition(value) || isConnectionInstances(value)
 }
+
+const LEASE_BACKOFF_INITIAL_MS = 50
+const LEASE_BACKOFF_MAX_MS = 500
+
+export function leaseBackoffMs(attempt: number, remainingMs: number): number {
+  const base = Math.min(LEASE_BACKOFF_MAX_MS, LEASE_BACKOFF_INITIAL_MS * 2 ** Math.min(attempt, 4))
+  const jittered = Math.round(base * (0.75 + Math.random() * 0.5))
+  return Math.max(1, Math.min(remainingMs, LEASE_BACKOFF_MAX_MS, jittered))
+}

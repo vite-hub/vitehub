@@ -7,6 +7,8 @@ import { createDeliveryId, deliverMemberDelivery, inspectDelivery, memberWebhook
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { ListMemberEndpointsOptions, ListWebhookDeliveriesOptions, MemberEndpoint, MemberLastDelivery, StoredMemberEndpoint, WebhookDelivery, WebhookDeliveryState } from "./database.ts"
 import type { CreateMemberEndpointErrorCode, MemberEndpointErrorCode, SendToMemberEndpointErrorCode } from "./errors.ts"
+import type { InstalledWebhooks } from "./runtime.ts"
+import type { OpenedSubscription } from "./subscriptions.ts"
 
 /** The hosts that a member endpoint URL may use when `createMemberEndpoint()` gets no `hosts`: the T3 Code relay. */
 export const memberEndpointHosts: readonly string[] = ["relay.t3.codes"]
@@ -249,38 +251,64 @@ export async function enableMemberEndpoint(id: string): Promise<Result<MemberEnd
  * })
  * ```
  */
-export async function sendToMemberEndpoint(owner: string, body: unknown, options: SendToMemberEndpointOptions): Promise<Result<SendToMemberEndpointResult, SendToMemberEndpointErrorCode>> {
-  const installed = requireMemberEndpoints()
+export async function sendToLoadedMemberEndpoint(
+  installed: InstalledWebhooks,
+  endpoint: StoredMemberEndpoint,
+  body: unknown,
+  options: SendToMemberEndpointOptions,
+  preloaded?: { openedSubscription?: OpenedSubscription },
+): Promise<Result<SendToMemberEndpointResult, SendToMemberEndpointErrorCode>> {
   const { store } = installed
-  let json = jsonStringify(body)
-  if (json === undefined) return [webhooksErrors.WEBHOOKS_BODY_INVALID({ webhook: `of the member ${JSON.stringify(owner)}` }), undefined]
+  const plainJson = jsonStringify(body)
+  if (plainJson === undefined) return [webhooksErrors.WEBHOOKS_BODY_INVALID({ webhook: `of the member ${JSON.stringify(endpoint.owner)}` }), undefined]
   return tryStore(async () => {
-    const endpoint = await selectEndpoint(installed.endpoints, owner, options)
-    if (!endpoint) return [webhooksErrors.WEBHOOKS_ENDPOINT_NOT_FOUND({ match: options.endpointId === undefined ? `the owner ${JSON.stringify(owner)}` : JSON.stringify(options.endpointId) }), undefined]
     if (endpoint.disabledAt !== null) return [webhooksErrors.WEBHOOKS_ENDPOINT_DISABLED({ id: endpoint.id }), undefined]
     let target: { url: string, secret: string } | undefined
     if (endpoint.sealed !== null) {
-      const [keyError, opened] = await unsealEndpoint({ ...endpoint, sealed: endpoint.sealed }, installed.developmentKey)
-      if (keyError) return [keyError, undefined]
+      let opened = preloaded?.openedSubscription ? { url: preloaded.openedSubscription.url, secret: preloaded.openedSubscription.secret } : undefined
+      if (!opened) {
+        const [keyError, unsealed] = await unsealEndpoint({ ...endpoint, sealed: endpoint.sealed }, installed.developmentKey)
+        if (keyError) return [keyError, undefined]
+        opened = unsealed
+      }
       const outside = options.hosts && outsideHosts(new URL(opened.url), options.hosts)
       if (outside) return [webhooksErrors.WEBHOOKS_URL_REFUSED({ reason: outside }), undefined]
       target = opened
     }
     const webhook = `${memberWebhookPrefix}${endpoint.id}`
+    let storedBody = plainJson
     if (options.sealBody) {
-      const [error, sealed] = await sealWebhooksText(memberBodyLabel(webhook, options.event), json!, installed.developmentKey)
+      const [error, sealed] = await sealWebhooksText(memberBodyLabel(webhook, options.event), plainJson, installed.developmentKey)
       if (error) return [error, undefined]
-      json = JSON.stringify(`${sealedMemberBodyPrefix}${sealed}`)
+      storedBody = JSON.stringify(`${sealedMemberBodyPrefix}${sealed}`)
     }
     const now = Date.now()
     await pruneWebhookDeliveries(installed, now)
-    const recorded = await store.recordOnce({ id: options.deliveryId ?? createDeliveryId(), webhook, owner: endpoint.owner, key: options.key, event: options.event, body: json!, dueAt: now, now, keepTerminal: options.keepTerminal })
+    const recorded = await store.recordOnce({ id: options.deliveryId ?? createDeliveryId(), webhook, owner: endpoint.owner, key: options.key, event: options.event, body: storedBody, dueAt: now, now, keepTerminal: options.keepTerminal })
     const done = target ? "sent" : "inbox"
     if (recorded.state === "sent") return [undefined, { id: recorded.id, status: done }]
     if (recorded.state === "dead") return [undefined, { id: recorded.id, status: "failed" }]
     if (recorded.state === "cancelled") return [undefined, { id: recorded.id, status: "cancelled" }]
     if (!recorded.created && recorded.state !== "sending") return [undefined, { id: recorded.id, status: "pending" }]
-    return await deliverMemberDelivery(installed, { ...recorded, webhook }, target, { takeOver: !recorded.created })
+    return await deliverMemberDelivery(installed, { ...recorded, webhook }, target, {
+      takeOver: !recorded.created,
+      preloaded: {
+        endpoint,
+        ...preloaded?.openedSubscription ? { openedSubscription: preloaded.openedSubscription } : {},
+        ...recorded.created ? { plainBodyJson: plainJson } : {},
+      },
+    })
+  })
+}
+
+export async function sendToMemberEndpoint(owner: string, body: unknown, options: SendToMemberEndpointOptions): Promise<Result<SendToMemberEndpointResult, SendToMemberEndpointErrorCode>> {
+  const installed = requireMemberEndpoints()
+  const json = jsonStringify(body)
+  if (json === undefined) return [webhooksErrors.WEBHOOKS_BODY_INVALID({ webhook: `of the member ${JSON.stringify(owner)}` }), undefined]
+  return tryStore(async () => {
+    const endpoint = await selectEndpoint(installed.endpoints, owner, options)
+    if (!endpoint) return [webhooksErrors.WEBHOOKS_ENDPOINT_NOT_FOUND({ match: options.endpointId === undefined ? `the owner ${JSON.stringify(owner)}` : JSON.stringify(options.endpointId) }), undefined]
+    return await sendToLoadedMemberEndpoint(installed, endpoint, body, options)
   })
 }
 

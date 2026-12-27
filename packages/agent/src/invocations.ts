@@ -1507,10 +1507,12 @@ export function applyAgentInvocationStoreUpdate(
 }
 
 export function applyAgentInvocationStoreUpdateWithBudget(
-  record: AgentInvocationRecord,
-  input: AgentInvocationStoreUpdateInput,
-  budgetState?: AgentInvocationObservationBudgetState,
+  record: AgentInvocationRecord, input: AgentInvocationStoreUpdateInput, budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
+  return applyStoreUpdate(record, input, budgetState)
+}
+
+function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationStoreUpdateInput, budgetState?: AgentInvocationObservationBudgetState, appendIdentities?: Set<string | undefined>): AgentInvocationRecord {
   if (input.observations?.length) {
     if (input.observation || input.appendObservation || input.appendObservations) {
       throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
@@ -1528,7 +1530,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     }
     return updated
   }
-  if (input.appendObservations) return appendObservationBatch(record, input, budgetState, applyAgentInvocationStoreUpdateWithBudget)
+  if (input.appendObservations) return appendObservationBatch(record, input, budgetState, applyStoreUpdate)
   const { appendObservation: appended, otlpAgentName } = input
   const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
   const isAppend = input.appendObservation !== undefined
@@ -1542,7 +1544,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     if (input.observation) throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
     const identity = observationIdentity({ ...input.appendObservation, sequence: 0 })
     if (!identity) throw agentDiagnostics.AGENT_R0899({ message: "[vitehub] Appended observations require a stable identity." })
-    if (record.observations.some(observation => observationIdentity(observation) === identity)) {
+    if (appendIdentities?.has(identity) ?? record.observations.some(observation => observationIdentity(observation) === identity)) {
       if (!otlpHarness) return record
       const updated = { ...record }
       reconcileOtlpMetadata(updated, input.appendObservation, otlpHarness, otlpAgentName)
@@ -1583,7 +1585,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   if (terminalStatus(record.status) && input.observation && !recoverableOutcomeObservation(input.observation)) return record
   if (terminalStatus(record.status) && !input.observation && !input.observationsTruncated) return record
   const incomingObservation = input.observation
-  const duplicateObservation = incomingObservation !== undefined
+  const duplicateObservation = !isAppend && incomingObservation !== undefined
     && record.observations.some(observation => sameObservation(observation, incomingObservation))
   const status = input.status && (!terminalStatus(record.status) || input.status === record.status)
     ? input.status

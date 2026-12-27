@@ -84,6 +84,35 @@ describe("Agent Invocation session thread", () => {
         vi.useRealTimers();
       }
     });
+
+    it("isolates 1 Hz elapsed ticks to the leaf timer without re-rendering the invocation transcript", async () => {
+      const active = invocation([
+        message("user", "Run it.", { "message.id": "user" }),
+        tool("start", "shell", "shell", { "tool.input": { command: "pnpm test" } }),
+      ], { startedAt: timestamp, status: "running", updatedAt: "2026-08-22T00:00:09.000Z" });
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(active.updatedAt));
+      let parentRenders = 0;
+      const wrapper = mount(AgentInvocation, {
+        props: { invocation: active },
+        slots: {
+          footer: () => {
+            parentRenders++;
+            return null;
+          },
+        },
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(0);
+        const initialRenders = parentRenders;
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(wrapper.get(".vh-invocation-work__elapsed").text()).toBe("0:14");
+        expect(parentRenders).toBe(initialRenders);
+      } finally {
+        wrapper.unmount();
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe("messages", () => {

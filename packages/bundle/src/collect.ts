@@ -71,80 +71,162 @@ interface Edges {
 function createEdgeReader(ids: ReadonlyMap<string, string>, getModuleInfo: CollectOptions["getModuleInfo"]): (raw: string) => Edges {
   const infos = new Map<string, ModuleInfoLike | null | undefined>()
   const staticMemo = new Map<string, Edges>()
-  const dynamicMemo = new Map<string, Set<string>>()
+  const dynamicMemo = new Map<string, ReadonlySet<string>>()
   const infoOf = (raw: string) => {
     if (!infos.has(raw)) infos.set(raw, getModuleInfo(raw))
     return infos.get(raw)
   }
 
-  function resolveDynamic(raw: string, visiting: Set<string>): { targets: Set<string>, cyclic: boolean } {
-    const cached = dynamicMemo.get(raw)
-    if (cached) return { targets: cached, cyclic: false }
-    if (visiting.has(raw)) return { targets: new Set(), cyclic: true }
-    visiting.add(raw)
-    const targets = new Set<string>()
-    let cyclic = false
-    const info = infoOf(raw)
-    if (info) {
-      for (const next of info.importedIds) {
-        const id = ids.get(next)
-        if (id) {
-          targets.add(id)
-          continue
+  function walkSccs<T>(
+    start: string,
+    memo: Map<string, T>,
+    neighborsOf: (raw: string) => string[],
+    buildScc: (members: readonly string[]) => T,
+  ): T {
+    const cached = memo.get(start)
+    if (cached) return cached
+
+    let nextIndex = 0
+    const index = new Map<string, number>()
+    const lowlink = new Map<string, number>()
+    const onStack = new Set<string>()
+    const stack: string[] = []
+    const frames: Array<{ raw: string, neighbors: string[], pos: number }> = []
+
+    const enter = (raw: string) => {
+      const idx = nextIndex++
+      index.set(raw, idx)
+      lowlink.set(raw, idx)
+      stack.push(raw)
+      onStack.add(raw)
+      frames.push({ raw, neighbors: neighborsOf(raw), pos: 0 })
+    }
+
+    enter(start)
+    while (frames.length) {
+      const frame = frames[frames.length - 1]!
+      if (frame.pos < frame.neighbors.length) {
+        const next = frame.neighbors[frame.pos++]!
+        if (memo.has(next)) continue
+        const nextIdx = index.get(next)
+        if (nextIdx === undefined) {
+          enter(next)
         }
-        const sub = resolveDynamic(next, visiting)
-        if (sub.cyclic) cyclic = true
-        for (const item of sub.targets) targets.add(item)
+        else if (onStack.has(next)) {
+          const currentLow = lowlink.get(frame.raw)!
+          if (nextIdx < currentLow) lowlink.set(frame.raw, nextIdx)
+        }
+        continue
       }
-      for (const next of info.dynamicallyImportedIds) {
-        const id = ids.get(next)
-        if (id) {
-          targets.add(id)
-          continue
-        }
-        const sub = resolveDynamic(next, visiting)
-        if (sub.cyclic) cyclic = true
-        for (const item of sub.targets) targets.add(item)
+      frames.pop()
+      const raw = frame.raw
+      const rawLow = lowlink.get(raw)!
+      if (frames.length) {
+        const parent = frames[frames.length - 1]!
+        const parentLow = lowlink.get(parent.raw)!
+        if (rawLow < parentLow) lowlink.set(parent.raw, rawLow)
+      }
+      if (rawLow === index.get(raw)) {
+        const members: string[] = []
+        let member: string
+        do {
+          member = stack.pop()!
+          onStack.delete(member)
+          members.push(member)
+        } while (member !== raw)
+        const value = buildScc(members)
+        for (const item of members) memo.set(item, value)
       }
     }
-    visiting.delete(raw)
-    if (!cyclic) dynamicMemo.set(raw, targets)
-    return { targets, cyclic }
+
+    return memo.get(start)!
   }
 
-  function resolveStatic(raw: string, visiting: Set<string>): { edges: Edges, cyclic: boolean } {
-    const cached = staticMemo.get(raw)
-    if (cached) return { edges: cached, cyclic: false }
-    if (visiting.has(raw)) return { edges: { imports: new Set(), dynamicImports: new Set() }, cyclic: true }
-    visiting.add(raw)
-    const edges: Edges = { imports: new Set(), dynamicImports: new Set() }
-    let cyclic = false
-    const info = infoOf(raw)
-    if (info) {
-      for (const next of info.importedIds) {
-        const id = ids.get(next)
-        if (id) {
-          edges.imports.add(id)
-          continue
+  function resolveDynamic(start: string): ReadonlySet<string> {
+    return walkSccs(
+      start,
+      dynamicMemo,
+      (raw) => {
+        const info = infoOf(raw)
+        if (!info) return []
+        const neighbors: string[] = []
+        for (const next of info.importedIds) if (!ids.has(next)) neighbors.push(next)
+        for (const next of info.dynamicallyImportedIds) if (!ids.has(next)) neighbors.push(next)
+        return neighbors
+      },
+      (members) => {
+        const targets = new Set<string>()
+        for (const member of members) {
+          const info = infoOf(member)
+          if (!info) continue
+          for (const next of info.importedIds) {
+            const id = ids.get(next)
+            if (id) {
+              targets.add(id)
+            }
+            else {
+              const sub = dynamicMemo.get(next)
+              if (sub) for (const item of sub) targets.add(item)
+            }
+          }
+          for (const next of info.dynamicallyImportedIds) {
+            const id = ids.get(next)
+            if (id) {
+              targets.add(id)
+            }
+            else {
+              const sub = dynamicMemo.get(next)
+              if (sub) for (const item of sub) targets.add(item)
+            }
+          }
         }
-        const sub = resolveStatic(next, visiting)
-        if (sub.cyclic) cyclic = true
-        for (const item of sub.edges.imports) edges.imports.add(item)
-        for (const item of sub.edges.dynamicImports) edges.dynamicImports.add(item)
-      }
-      for (const next of info.dynamicallyImportedIds) {
-        const id = ids.get(next)
-        if (id) {
-          edges.dynamicImports.add(id)
-          continue
+        return targets
+      },
+    )
+  }
+
+  function resolveStatic(start: string): Edges {
+    return walkSccs(
+      start,
+      staticMemo,
+      (raw) => {
+        const info = infoOf(raw)
+        if (!info) return []
+        const neighbors: string[] = []
+        for (const next of info.importedIds) if (!ids.has(next)) neighbors.push(next)
+        return neighbors
+      },
+      (members) => {
+        const edges: Edges = { imports: new Set(), dynamicImports: new Set() }
+        for (const member of members) {
+          const info = infoOf(member)
+          if (!info) continue
+          for (const next of info.importedIds) {
+            const id = ids.get(next)
+            if (id) {
+              edges.imports.add(id)
+            }
+            else {
+              const sub = staticMemo.get(next)
+              if (sub) {
+                for (const item of sub.imports) edges.imports.add(item)
+                for (const item of sub.dynamicImports) edges.dynamicImports.add(item)
+              }
+            }
+          }
+          for (const next of info.dynamicallyImportedIds) {
+            const id = ids.get(next)
+            if (id) {
+              edges.dynamicImports.add(id)
+            }
+            else {
+              for (const item of resolveDynamic(next)) edges.dynamicImports.add(item)
+            }
+          }
         }
-        const sub = resolveDynamic(next, new Set())
-        for (const item of sub.targets) edges.dynamicImports.add(item)
-      }
-    }
-    visiting.delete(raw)
-    if (!cyclic) staticMemo.set(raw, edges)
-    return { edges, cyclic }
+        return edges
+      },
+    )
   }
 
   return (root) => {
@@ -157,44 +239,9 @@ function createEdgeReader(ids: ReadonlyMap<string, string>, getModuleInfo: Colle
         result.imports.add(id)
         continue
       }
-      const { edges, cyclic } = resolveStatic(next, new Set())
-      if (!cyclic) {
-        for (const item of edges.imports) result.imports.add(item)
-        for (const item of edges.dynamicImports) result.dynamicImports.add(item)
-      }
-      else {
-        const seenStatic = new Set<string>([next])
-        const seenDynamic = new Set<string>()
-        const pending: Array<{ raw: string, dynamic: boolean }> = [{ raw: next, dynamic: false }]
-        while (pending.length) {
-          const current = pending.pop()!
-          const currentInfo = infoOf(current.raw)
-          if (!currentInfo) continue
-          for (const target of currentInfo.importedIds) {
-            const targetId = ids.get(target)
-            if (targetId) {
-              (current.dynamic ? result.dynamicImports : result.imports).add(targetId)
-              continue
-            }
-            const reached = current.dynamic ? seenDynamic : seenStatic
-            if (!reached.has(target)) {
-              reached.add(target)
-              pending.push({ raw: target, dynamic: current.dynamic })
-            }
-          }
-          for (const target of currentInfo.dynamicallyImportedIds) {
-            const targetId = ids.get(target)
-            if (targetId) {
-              result.dynamicImports.add(targetId)
-              continue
-            }
-            if (!seenDynamic.has(target)) {
-              seenDynamic.add(target)
-              pending.push({ raw: target, dynamic: true })
-            }
-          }
-        }
-      }
+      const edges = resolveStatic(next)
+      for (const item of edges.imports) result.imports.add(item)
+      for (const item of edges.dynamicImports) result.dynamicImports.add(item)
     }
     for (const next of info.dynamicallyImportedIds) {
       const id = ids.get(next)
@@ -202,35 +249,7 @@ function createEdgeReader(ids: ReadonlyMap<string, string>, getModuleInfo: Colle
         result.dynamicImports.add(id)
         continue
       }
-      const { targets, cyclic } = resolveDynamic(next, new Set())
-      if (!cyclic) {
-        for (const item of targets) result.dynamicImports.add(item)
-      }
-      else {
-        const seenDynamic = new Set<string>([next])
-        const pending = [next]
-        while (pending.length) {
-          const current = pending.pop()!
-          const currentInfo = infoOf(current)
-          if (!currentInfo) continue
-          for (const target of currentInfo.importedIds) {
-            const targetId = ids.get(target)
-            if (targetId) result.dynamicImports.add(targetId)
-            else if (!seenDynamic.has(target)) {
-              seenDynamic.add(target)
-              pending.push(target)
-            }
-          }
-          for (const target of currentInfo.dynamicallyImportedIds) {
-            const targetId = ids.get(target)
-            if (targetId) result.dynamicImports.add(targetId)
-            else if (!seenDynamic.has(target)) {
-              seenDynamic.add(target)
-              pending.push(target)
-            }
-          }
-        }
-      }
+      for (const item of resolveDynamic(next)) result.dynamicImports.add(item)
     }
     return result
   }

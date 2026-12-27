@@ -2,9 +2,11 @@ import type { CDPClient } from "../controllers/cdp.ts"
 import type { BrowserControllerLease } from "../types.ts"
 
 export const attachManagedCDP: unique symbol = Symbol("vitehub.browser.cdp.attach")
+export const remoteManagedCDP: unique symbol = Symbol("vitehub.browser.cdp.remote")
 
 export interface CDPBrowserConnection {
   [attachManagedCDP]?: () => BrowserControllerLease<CDPClient>
+  [remoteManagedCDP]?: true
   endpoint: string
   headers?: Record<string, string>
   kind: "cdp"
