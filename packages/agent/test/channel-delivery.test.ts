@@ -471,15 +471,14 @@ describe("Agent Channel delivery journal", () => {
     for (let index = 1; index < 10_000; index++) {
       await state.appendToList("deliveries:index", `filler-${index}`)
     }
-    const getList = state.getList.bind(state)
+    const appendToList = state.appendToList.bind(state)
     let retry: Awaited<ReturnType<typeof openAgentChannelDelivery>> | undefined
-    state.getList = async <T>(key: string) => {
-      const snapshot = await getList<T>(key)
-      if (key === "deliveries:index" && !snapshot.includes(oldest.delivery.id as T) && !retry) {
-        state.getList = getList
+    state.appendToList = async (key, value, options) => {
+      await appendToList(key, value, options)
+      if (key === "deliveries:index" && options?.maxLength && !retry) {
+        state.appendToList = appendToList
         retry = await openAgentChannelDelivery(state, input)
       }
-      return snapshot
     }
 
     await state.delete("deliveries:index:trim")
@@ -505,7 +504,9 @@ describe("Agent Channel delivery journal", () => {
       await state.appendToList("deliveries:index", `filler-${index}`)
     }
     const lockKey = `deliveries:${oldest.delivery.id}:journal-lock`
+    const recordKey = `deliveries:${oldest.delivery.id}`
     const acquireLock = state.acquireLock.bind(state)
+    const get = state.get.bind(state)
     const getList = state.getList.bind(state)
     let trimHoldsOldest = false
     let retried = false
@@ -515,9 +516,9 @@ describe("Agent Channel delivery journal", () => {
       if (threadId === lockKey && lock) trimHoldsOldest = true
       return lock
     }
-    state.getList = async <T>(key: string) => {
-      const snapshot = await getList<T>(key)
-      if (key === "deliveries:index" && trimHoldsOldest && !retried) {
+    state.get = async <T>(key: string) => {
+      const snapshot = await get<T>(key)
+      if (key === recordKey && trimHoldsOldest && !retried) {
         retried = true
         await state.releaseLock({ expiresAt: 0, threadId: lockKey, token: lockKey })
         retry = await openAgentChannelDelivery(state, input)
@@ -548,7 +549,114 @@ describe("Agent Channel delivery journal", () => {
       await openGithubDelivery(state, `delivery-${index}`)
     }
 
-    expect(getList.mock.calls.filter(([key]) => key === "deliveries:index")).toHaveLength(3)
+    expect(getList.mock.calls.filter(([key]) => key === "deliveries:index")).toHaveLength(1)
+  })
+
+  it("skips a trimmed delivery locked by an active worker without blocking or deleting it", async () => {
+    silenceConsole("info")
+    const state = stateAdapter()
+    const input = { agentName: "support", provider: "github", scope: "webhook:support" }
+    const locked = await openAgentChannelDelivery(state, { ...input, sourceId: "locked-oldest" })
+    const unlocked = await openAgentChannelDelivery(state, { ...input, sourceId: "unlocked-second" })
+    for (let index = 2; index < 10_001; index++) {
+      await state.appendToList("deliveries:index", `filler-${index}`)
+    }
+    const heldLock = await state.acquireLock(`deliveries:${locked.delivery.id}:journal-lock`, 30_000)
+    expect(heldLock).not.toBeNull()
+    await state.delete("deliveries:index:trim")
+
+    await openAgentChannelDelivery(state, { ...input, sourceId: "overflow" })
+
+    expect(await state.get(`deliveries:${locked.delivery.id}`)).toMatchObject({ id: locked.delivery.id })
+    expect(await state.getList(`deliveries:${locked.delivery.id}:events`)).toHaveLength(1)
+    expect(await state.get(`deliveries:${unlocked.delivery.id}`)).toBeNull()
+    await state.releaseLock(heldLock!)
+  })
+
+  it("offloads trim cleanup through waitUntil when provided and awaits it when omitted", async () => {
+    silenceConsole("info")
+    const state = stateAdapter()
+    const input = { agentName: "support", provider: "github", scope: "webhook:support" }
+    const oldest = await openAgentChannelDelivery(state, { ...input, sourceId: "waituntil-oldest" })
+    for (let index = 1; index < 10_000; index++) {
+      await state.appendToList("deliveries:index", `filler-${index}`)
+    }
+    let releaseDelete!: () => void
+    const deleteGate = new Promise<void>((resolve) => { releaseDelete = resolve })
+    const deleteRecord = state.delete.bind(state)
+    state.delete = async (key) => {
+      if (key === `deliveries:${oldest.delivery.id}`) await deleteGate
+      await deleteRecord(key)
+    }
+    const background: Promise<unknown>[] = []
+    await state.delete("deliveries:index:trim")
+
+    await openAgentChannelDelivery(state, { ...input, sourceId: "overflow-bg" }, { waitUntil: (promise) => { background.push(promise) } })
+
+    expect(background).toHaveLength(1)
+    expect(await state.get(`deliveries:${oldest.delivery.id}`)).toMatchObject({ id: oldest.delivery.id })
+    releaseDelete()
+    await Promise.all(background)
+    expect(await state.get(`deliveries:${oldest.delivery.id}`)).toBeNull()
+  })
+
+  it("skips redundant record, event, and source calls on a new delivery admission", async () => {
+    silenceConsole("info")
+    const state = stateAdapter()
+    await state.set("deliveries:index:trim", "active")
+    const get = vi.spyOn(state, "get")
+    const getList = vi.spyOn(state, "getList")
+    const set = vi.spyOn(state, "set")
+
+    const delivery = await openGithubDelivery(state, "fast-path-new")
+
+    expect(delivery.duplicate).toBe(false)
+    expect(get).not.toHaveBeenCalled()
+    expect(getList).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
+    await expect(readAgentChannelDeliveries(state)).resolves.toEqual([
+      expect.objectContaining({ id: delivery.delivery.id, sourceId: "fast-path-new", status: "received" }),
+    ])
+  })
+
+  it("reads deliveries in bounded parallel batches preserving order and scope filtering", async () => {
+    silenceConsole("info")
+    const state = stateAdapter()
+    await state.set("deliveries:index:trim", "active")
+    for (let index = 0; index < 25; index++) {
+      await openAgentChannelDelivery(state, {
+        agentName: "support",
+        provider: "github",
+        scope: index % 2 === 0 ? "webhook:alpha" : "webhook:beta",
+        sourceId: `item-${index}`,
+      })
+    }
+    const getList = vi.spyOn(state, "getList")
+
+    const alpha = await readAgentChannelDeliveries(state, 5, "webhook:alpha")
+
+    expect(alpha.map((entry) => entry.sourceId)).toEqual(["item-24", "item-22", "item-20", "item-18", "item-16"])
+    expect(getList.mock.calls.filter(([key]) => String(key).endsWith(":events"))).toHaveLength(5)
+  })
+
+  it("serializes concurrent same-process delivery events without timer polling", async () => {
+    silenceConsole("info")
+    vi.useFakeTimers()
+    try {
+      const state = stateAdapter()
+      const delivery = await openGithubDelivery(state, "concurrent-events")
+
+      await Promise.all([
+        delivery.event({ type: "invocation.failed", error: "timeout" }),
+        delivery.event({ type: "outbound.failed", error: "timeout" }),
+        delivery.event({ type: "failed", error: "timeout" }),
+      ])
+
+      const [inspected] = await readAgentChannelDeliveries(state)
+      expect(inspected?.events.map((entry) => entry.type)).toEqual(["received", "invocation.failed", "outbound.failed", "failed"])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("trims the index after overlapping admissions", async () => {

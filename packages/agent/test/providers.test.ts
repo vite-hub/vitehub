@@ -13909,7 +13909,7 @@ describe("server helpers", () => {
     10_000,
   )
 
-  it("keeps failed-start steer ownership until pending acknowledgement recovers", async () => {
+  it.each([false, true])("keeps failed-start steer ownership until pending acknowledgement recovers (retry unavailable: %s)", async (retryUnavailable) => {
     const state = Object.assign(await createChannelState(), { workflowCustody: true })
     const replaceQueueHead = state.queueReplaceHead.bind(state)
     let remainingPendingAcknowledgementFailures = 2
@@ -13925,7 +13925,7 @@ describe("server helpers", () => {
     const workflowPayloads: Array<{ input?: AgentRunInput }> = []
     const createBatch = vi.fn(async ([{ id, params }]: Array<{ id: string; params: { input?: AgentRunInput } }>) => {
       workflowPayloads.push(params)
-      if ([1, 2, 4, 5].includes(createBatch.mock.calls.length)) {
+      if (retryUnavailable || [1, 2, 4, 5].includes(createBatch.mock.calls.length)) {
         throw Object.assign(new Error("Workflow provider unavailable"), { status: 503 })
       }
       return [{ id, status: async () => ({ status: "queued" }) }]
@@ -13943,6 +13943,12 @@ describe("server helpers", () => {
     })
     await state.connect()
     const runtime = caloriesRuntime(env)
+    if (retryUnavailable) {
+      await expect(handler(chatWebhookRequest(91_164), "telegram", runtime)).rejects.toThrow("settlement retry could not start")
+      expect(errorFallbackText).not.toHaveBeenCalled()
+      expect(adapter.postMessage).not.toHaveBeenCalled()
+      return
+    }
     await expect(handler(chatWebhookRequest(91_164), "telegram", runtime)).resolves.toMatchObject({ status: 200 })
     expect(remainingPendingAcknowledgementFailures).toBe(1)
     expect(createBatch).toHaveBeenCalledTimes(3)
@@ -14946,6 +14952,48 @@ describe("server helpers", () => {
     await expect(
       Promise.race([Promise.all(waitUntilTasks).then(() => "settled"), new Promise((resolve) => setTimeout(() => resolve("blocked"), 100))]),
     ).resolves.toBe("settled")
+  })
+
+  it("stops typing refresh for a queued durable steer message without stopping the first invocation's typing", async () => {
+    fakeTimers()
+    const state = Object.assign(await createChannelState(), { workflowCustody: true })
+    const adapter = createTestChatAdapter()
+    const firstWaitUntil: Array<Promise<unknown>> = []
+    const secondWaitUntil: Array<Promise<unknown>> = []
+    const createBatch = vi.fn(async ([{ id }]: Array<{ id: string }>) => [{ id, status: async () => ({ status: "queued" }) }])
+    const agent = telegramAgent(adapter, () => "unused", { concurrency: "steer", delivery: "manual", durable: true, state, timeout: 20_000 })
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    setWorkflowRuntimeConfig({ driver: "cloudflare" })
+
+    onTestFinished(() => resetWorkflowRuntime())
+    await state.connect()
+    const firstResponse = await handler(chatWebhookRequest(91_109), "telegram", {
+      ...caloriesRuntime(caloriesEnv(createBatch)),
+      waitUntil: (task) => firstWaitUntil.push(task),
+    })
+    expect(firstResponse.status).toBe(200)
+    expect(createBatch).toHaveBeenCalledOnce()
+
+    const secondResponse = await handler(chatWebhookRequest(91_110), "telegram", {
+      ...caloriesRuntime(caloriesEnv(createBatch)),
+      waitUntil: (task) => secondWaitUntil.push(task),
+    })
+    expect(secondResponse.status).toBe(200)
+    expect(createBatch).toHaveBeenCalledOnce()
+
+    await expect(Promise.all(secondWaitUntil)).resolves.toBeDefined()
+
+    const callsAfterQueue = adapter.startTyping.mock.calls.length
+    expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91109" })
+    expect(adapter.startTyping).toHaveBeenCalledWith("telegram:456", undefined, { initiatorUserId: "123", messageId: "91110" })
+
+    await vi.advanceTimersByTimeAsync(4_000)
+    const refreshCalls = adapter.startTyping.mock.calls.slice(callsAfterQueue)
+    expect(refreshCalls.length).toBeGreaterThan(0)
+    expect(refreshCalls.every(([, , metadata]) => (metadata as { messageId?: string } | undefined)?.messageId === "91109")).toBe(true)
+
+    await vi.advanceTimersByTimeAsync(20_000)
+    await expect(Promise.all(firstWaitUntil)).resolves.toBeDefined()
   })
 
   it("keeps auto manual delivery inline when an explicit Agent Workflow is unavailable", async () => {
