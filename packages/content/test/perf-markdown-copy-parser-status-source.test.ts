@@ -169,6 +169,10 @@ describe("renderMarkdownCopy() fast-path and pooled parser", () => {
       },
     },
     {
+      name: "Unicode separators do not start reference definitions",
+      page: { title: "Separators", body: "text\u2028[one]: /keep\u2029[two]: /keep\n[real]: /rewrite" },
+    },
+    {
       name: "CRLF line endings with links and reference definitions",
       page: {
         title: "CRLF",
@@ -196,6 +200,34 @@ describe("renderMarkdownCopy() fast-path and pooled parser", () => {
 })
 
 describe("collection.status(id) single-document fast-path", { timeout: 30_000 }, () => {
+  it("skips unrelated publish receipts on a fork-backed draft", async () => {
+    let calls = 0
+    const workspace = await createHistoryWorkspace({
+      wrap({ history }) {
+        history.forksFrom = async ref => ref === "draft" ? "published" : undefined
+        const list = history.list.bind(history)
+        history.list = async (...args) => {
+          calls++
+          return await list(...args)
+        }
+      },
+    })
+    const content = createContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) } })
+    const posts = content.collection("posts")
+    await posts.save("one", { data: { title: "One" }, body: "Before" })
+    await posts.save("two", { data: { title: "Two" }, body: "Same" })
+    await content.publish()
+    await posts.save("one", { data: { title: "One" }, body: "After" })
+    await posts.save("three", { data: { title: "Three" }, body: "New" })
+    await content.publish({ collection: "posts", ids: ["three"] })
+    const all = await posts.status()
+    calls = 0
+    for (const id of ["one", "two", "three", "missing"]) {
+      expect(await posts.status(id)).toEqual(all.find(entry => entry.id === id) ?? null)
+    }
+    expect(calls).toBe(0)
+  })
+
   it("avoids retained.list() for documents on both refs or neither, and matches collection.status() across all states, renames, issues, and locales", async () => {
     let retainedListCalls = 0
     const workspace = await createHistoryWorkspace({

@@ -435,7 +435,7 @@ function mayContainCodeBlock(markdown: string): boolean {
 function rewriteRelativeLinks(markdown: string, site: string, codeLines?: ReadonlySet<number>): string {
   if (!codeLines?.size && !markdown.includes("\r")) {
     let rewritten = markdown.includes("](/") ? markdown.replace(/\]\(\/(?!\/)/g, `](${site}/`) : markdown
-    if (rewritten.includes("]:")) rewritten = rewritten.replace(/^( {0,3}\[(?:\\.|[^\]\\\n])+\]:[ \t]*<?)\/(?!\/)/gm, `$1${site}/`)
+    if (rewritten.includes("]:")) rewritten = rewritten.replace(/((?:^|\n) {0,3}\[(?:\\.|[^\]\\\n])+\]:[ \t]*<?)\/(?!\/)/g, `$1${site}/`)
     return rewritten
   }
   return markdown.split("\n").map((line, index) => {
