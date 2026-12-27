@@ -259,6 +259,38 @@ describe("createDatabaseAgentInvocationStore", () => {
     expect(all).toHaveBeenCalledTimes(1)
   })
 
+  it("removes drizzle-orm/sqlite-core runtime import and falls back cleanly in databaseChatStreamSql when mock D1 omits .all()", async () => {
+    const { readFileSync } = await import("node:fs")
+    const { fileURLToPath } = await import("node:url")
+    const source = readFileSync(fileURLToPath(new URL("../src/invocations/database.ts", import.meta.url)), "utf8")
+    expect(source).not.toContain('import("drizzle-orm/sqlite-core")')
+    expect(source).not.toContain("SQLiteDialect")
+
+    const fallbackAll = vi.fn(async () => [{ ok: 1 }])
+    const mockD1WithoutAll = {
+      batch: vi.fn(async (stmts: unknown[]) => stmts.map(() => ({ results: [] }))),
+      prepare: (sqlText: string) => ({ bind: (...params: unknown[]) => ({ params, sql: sqlText }) }),
+    }
+    useDatabase.mockReturnValue({ db: { $client: mockD1WithoutAll, all: fallbackAll, batch: vi.fn() } })
+
+    const { databaseChatStreamSql } = await import("../src/invocations/database.ts")
+    const streamFallback = databaseChatStreamSql("no-all")
+    await expect(streamFallback.query("SELECT 1 AS ok WHERE ? = ?", [1, 1])).resolves.toEqual([{ ok: 1 }])
+    expect(fallbackAll).toHaveBeenCalledTimes(1)
+
+    const nativeAll = vi.fn(async () => ({ meta: { changes: 0 }, results: [{ ok: 2 }] }))
+    const drizzleAll = vi.fn(async () => [{ ok: 99 }])
+    const mockD1WithAll = {
+      batch: vi.fn(async () => []),
+      prepare: () => ({ bind: () => ({ all: nativeAll }) }),
+    }
+    useDatabase.mockReturnValue({ db: { $client: mockD1WithAll, all: drizzleAll, batch: vi.fn() } })
+    const streamNative = databaseChatStreamSql("with-all")
+    await expect(streamNative.query("SELECT 2 AS ok")).resolves.toEqual([{ ok: 2 }])
+    expect(nativeAll).toHaveBeenCalledTimes(1)
+    expect(drizzleAll).not.toHaveBeenCalled()
+  })
+
   it("detects Postgres databases via Drizzle entity kinds without importing drizzle-orm/pg-core", async () => {
     const { readFileSync } = await import("node:fs")
     const { fileURLToPath } = await import("node:url")

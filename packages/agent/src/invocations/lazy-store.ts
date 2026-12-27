@@ -4,15 +4,25 @@ import {
   storeSupportsAtomicTerminalRelease,
   storeSupportsBatchObservationUpdates,
 } from "../invocations.ts"
+import { registerCreateAndClaimOwner } from "./store-capabilities.ts"
 import type { AgentInvocationStore } from "../invocations.ts"
 
-export function lazyAgentInvocationStore(open: () => Promise<Required<Omit<AgentInvocationStore, "open">> & Pick<AgentInvocationStore, "open">>): Required<AgentInvocationStore> {
-  let resolved: (Required<Omit<AgentInvocationStore, "open">> & Pick<AgentInvocationStore, "open">) | undefined
+type LazyTargetStore = Required<Omit<AgentInvocationStore, "open" | "createAndClaim">> & Pick<AgentInvocationStore, "open" | "createAndClaim">
+
+export function lazyAgentInvocationStore(open: () => Promise<LazyTargetStore>): Required<AgentInvocationStore> {
+  let resolved: LazyTargetStore | undefined
   const load = async () => resolved ??= await open()
   const store: Required<AgentInvocationStore> = {
     open: async () => { await (await load()).open?.() },
     claim: async (...input) => (await load()).claim(...input),
     create: async input => (await load()).create(input),
+    createAndClaim: async (input, claimId, leaseMs, claimOptions) => {
+      const loaded = await load()
+      if (loaded.createAndClaim) return await loaded.createAndClaim(input, claimId, leaseMs, claimOptions)
+      const created = await loaded.create(input)
+      const claimed = await loaded.claim(created.record.id, claimId, leaseMs, claimOptions)
+      return { ...created, claimed }
+    },
     delete: async id => (await load()).delete(id),
     deleteUser: async userId => (await load()).deleteUser(userId),
     get: async (...input) => (await load()).get(...input),
@@ -30,6 +40,7 @@ export function lazyAgentInvocationStore(open: () => Promise<Required<Omit<Agent
     release: async (id, claimId) => (await load()).release(id, claimId),
     update: async (...input) => (await load()).update(...input),
   }
+  registerCreateAndClaimOwner(store)
   markBatchObservationUpdatesStore(store, () => Boolean(resolved && storeSupportsBatchObservationUpdates(resolved)))
   markAtomicTerminalReleaseStore(store, () => Boolean(resolved && storeSupportsAtomicTerminalRelease(resolved)))
   return store
