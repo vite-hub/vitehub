@@ -2,6 +2,7 @@ import { existsSync } from "node:fs"
 import { chmod, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -63,6 +64,9 @@ describe("local SQLite WAL defaults", () => {
   it("respects VITEHUB_SQLITE_JOURNAL_MODE=delete opt-out", async () => {
     vi.stubEnv("VITEHUB_SQLITE_JOURNAL_MODE", "delete")
     const { file } = await tempDb()
+    const seed = new DatabaseSync(file)
+    seed.exec("PRAGMA journal_mode = WAL")
+    seed.close()
     const client = createLocalSqliteClient({ url: `file:${file}` })
     closers.push(() => client.close())
     await client.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY)")

@@ -31,15 +31,18 @@ function isWritableLocalSqliteFile(url: string): boolean {
 
 async function configureLocalSqliteClient(client: Client, url: string): Promise<void> {
   if (!isWritableLocalSqliteFile(url)) return
-  if (process.env.VITEHUB_SQLITE_JOURNAL_MODE?.toLowerCase() === "delete") return
   try {
+    if (process.env.VITEHUB_SQLITE_JOURNAL_MODE?.toLowerCase() === "delete") {
+      await client.execute("PRAGMA journal_mode = DELETE")
+      return
+    }
     const result = await client.execute("PRAGMA journal_mode = WAL")
     if (String(result.rows[0]?.journal_mode ?? "").toLowerCase() === "wal") {
       await client.executeMultiple(localSqliteWalPragmas)
     }
   }
   catch {
-    // Restricted or read-only filesystems may refuse WAL; keep SQLite's default journal mode.
+    // SQLite can refuse a journal change when another connection holds the file.
   }
 }
 
