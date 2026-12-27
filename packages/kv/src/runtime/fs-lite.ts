@@ -432,16 +432,50 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     }
   }
 
-  async function liveKeys(candidates: readonly (string | undefined)[]): Promise<string[]> {
-    const keys: string[] = []
-    for (let start = 0; start < candidates.length; start += maxTasksPerLock) {
-      await queueUnderFolderLock(layout, async () => {
-        for (const key of candidates.slice(start, start + maxTasksPerLock)) {
-          if (key !== undefined && await live(key, await itemFileName(key))) keys.push(key)
-        }
-      }, "single")
+  async function liveKeys(candidates: readonly (string | undefined)[]): Promise<Array<{ expiresAt: number | undefined, key: string }>> {
+    const present = candidates.filter((key): key is string => key !== undefined)
+    if (present.length === 0) return []
+    const now = Date.now()
+    const candidatesWithExpiry = await mapWithLimit(present, kvBatchConcurrency, async (key) => {
+      const expiresAt = await readExpiry(key)
+      if (expiresAt === undefined && !await itemFileExists(await itemFileName(key))) return
+      return { expiresAt, key }
+    })
+    const checked = candidatesWithExpiry.filter(entry => entry !== undefined)
+    const expiredIndices: number[] = []
+    for (let index = 0; index < checked.length; index++) {
+      const expiresAt = checked[index]!.expiresAt
+      if (expiresAt !== undefined && expiresAt <= now) expiredIndices.push(index)
     }
-    return keys
+    const removed = new Set<number>()
+    if (expiredIndices.length > 0) {
+      for (let start = 0; start < expiredIndices.length; start += maxTasksPerLock) {
+        const batch = expiredIndices.slice(start, start + maxTasksPerLock)
+        await queueUnderFolderLock(layout, async () => {
+          for (const index of batch) {
+            const entry = checked[index]!
+            const name = await itemFileName(entry.key)
+            const current = await readExpiry(entry.key)
+            if (current === undefined && !await itemFileExists(name)) {
+              removed.add(index)
+              continue
+            }
+            if (current === undefined || current > Date.now()) {
+              entry.expiresAt = current
+              continue
+            }
+            await rm(join(root, name), { force: true })
+            await forget(entry.key, name)
+            removed.add(index)
+          }
+        }, "single")
+      }
+    }
+    const result: Array<{ expiresAt: number | undefined, key: string }> = []
+    for (let index = 0; index < checked.length; index++) {
+      if (!removed.has(index)) result.push(checked[index]!)
+    }
+    return result
   }
 
   const expired = () => kvErrorDiagnostics.KV_INVALID_CURSOR({ problem: "expired" })
@@ -493,6 +527,27 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     },
     setItem: locked((key, value, operationOptions) => writeItem(key, value, operationOptions, false)),
     setItemRaw: locked((key, value, operationOptions) => writeItem(key, value, operationOptions, true)),
+    setItems: async (items, commonOptions) => {
+      if (items.length === 0) return
+      const prepared = items.map((item) => {
+        const merged = commonOptions || item.options ? { ...commonOptions, ...item.options } : undefined
+        setExpiry(merged)
+        return { key: item.key, options: merged, value: item.value }
+      })
+      for (let start = 0; start < prepared.length; start += maxTasksPerLock) {
+        const slice = prepared.slice(start, start + maxTasksPerLock)
+        await queueUnderFolderLock(layout, async () => {
+          const deduped = new Map<string, (typeof slice)[number]>()
+          for (const entry of slice) {
+            deduped.delete(entry.key)
+            deduped.set(entry.key, entry)
+          }
+          await mapWithLimit([...deduped.values()], kvBatchConcurrency, async (entry) => {
+            await writeItem(entry.key, entry.value, entry.options, false)
+          })
+        }, "single")
+      }
+    },
     removeItem: locked(async (key, operationOptions) => {
       const name = await itemFileName(key)
       await base.removeItem?.(name, operationOptions)
@@ -591,7 +646,7 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
     getKeys: async () => {
       const candidates: (string | undefined)[] = []
       for await (const key of walk()) candidates.push(key)
-      return await liveKeys(candidates)
+      return (await liveKeys(candidates)).map(entry => entry.key)
     },
     dispose: async () => {
       try { await continuations.dispose() }
@@ -612,11 +667,16 @@ export default async function createFsLiteKVDriver(options: ResolvedFsLiteKVStor
           }
           candidates.push(entry.value)
         }
-        const keys = await liveKeys(candidates.filter(key => key?.startsWith(prefix)))
+        const liveEntries = await liveKeys(candidates.filter(key => key?.startsWith(prefix)))
+        const keys = liveEntries.map(entry => entry.key)
         const details = new Map<string, KVItemDetails>()
-        for (const key of keys) {
-          const [expiresAt, metadata] = await Promise.all([readExpiry(key), readMetadata(key)])
-          if (expiresAt !== undefined || metadata !== undefined) details.set(key, { ...expiresAt === undefined ? {} : { expiresAt }, ...metadata === undefined ? {} : { metadata } })
+        const metadataList = await mapWithLimit(liveEntries, kvBatchConcurrency, entry => readMetadata(entry.key))
+        for (let index = 0; index < liveEntries.length; index++) {
+          const { expiresAt, key } = liveEntries[index]!
+          const metadata = metadataList[index]
+          if (expiresAt !== undefined || metadata !== undefined) {
+            details.set(key, { ...expiresAt === undefined ? {} : { expiresAt }, ...metadata === undefined ? {} : { metadata } })
+          }
         }
         page = details.size === 0 ? { keys } : { keys, details }
       }
