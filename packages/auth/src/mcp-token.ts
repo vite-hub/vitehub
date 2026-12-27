@@ -9,7 +9,6 @@ import { trustsProxyHeaders } from "./runtime-options.ts"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecord } from "@vite-hub/internal/object"
 
-import type { webcrypto } from "node:crypto"
 import type { Result, ResultError } from "@vite-hub/runtime"
 
 const mcpErrors = /*#__PURE__*/ defineErrors({
@@ -180,15 +179,30 @@ const base64UrlPattern = /^[A-Za-z0-9_-]+$/
 const textDecoder = new TextDecoder()
 const textEncoder = new TextEncoder()
 
+type SubtleCryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>
+
+interface PublicJwk {
+  alg?: string
+  crv?: string
+  e?: string
+  ext?: boolean
+  key_ops?: string[]
+  kty?: string
+  n?: string
+  use?: string
+  x?: string
+  y?: string
+}
+
 interface CachedJwk {
   alg: string | undefined
   crv: string | undefined
-  jwk: webcrypto.JsonWebKey
+  jwk: PublicJwk
   keyOps: readonly string[] | undefined
   kid: string | undefined
   kty: string | undefined
   use: string | undefined
-  cryptoKey: webcrypto.CryptoKey | undefined
+  cryptoKey: SubtleCryptoKey | undefined
 }
 
 interface CachedJwks {
@@ -240,7 +254,7 @@ function parseJwks(jwks: unknown, now: number): CachedJwks | undefined {
     alg: typeof key.alg === "string" ? key.alg : undefined,
     crv: typeof key.crv === "string" ? key.crv : undefined,
     // SAFETY: Each entry in `jwks.keys` is a JSON Web Key object validated by `isRecord`.
-    jwk: key as webcrypto.JsonWebKey,
+    jwk: key as PublicJwk,
     keyOps: Array.isArray(key.key_ops) ? key.key_ops.filter((op): op is string => typeof op === "string") : undefined,
     kid: typeof key.kid === "string" ? key.kid : undefined,
     kty: typeof key.kty === "string" ? key.kty : undefined,
@@ -258,9 +272,19 @@ function parseJwks(jwks: unknown, now: number): CachedJwks | undefined {
   }
 }
 
+type SubtleImportParams =
+  | { name: "Ed25519" | "Ed448" }
+  | { name: "ECDSA", namedCurve: "P-256" | "P-384" | "P-521" }
+  | { name: "RSASSA-PKCS1-v1_5" | "RSA-PSS", hash: "SHA-256" | "SHA-384" | "SHA-512" }
+
+type SubtleVerifyParams =
+  | { name: "Ed25519" | "Ed448" | "RSASSA-PKCS1-v1_5" }
+  | { name: "ECDSA", hash: "SHA-256" | "SHA-384" | "SHA-512" }
+  | { name: "RSA-PSS", saltLength: 32 | 48 | 64 }
+
 interface SubtleAlgSpec {
-  importParams: webcrypto.AlgorithmIdentifier | webcrypto.RsaHashedImportParams | webcrypto.EcKeyImportParams
-  verifyParams: webcrypto.AlgorithmIdentifier | webcrypto.RsaPssParams | webcrypto.EcdsaParams
+  importParams: SubtleImportParams
+  verifyParams: SubtleVerifyParams
   kty: string
   crv?: string
 }

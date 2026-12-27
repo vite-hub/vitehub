@@ -336,5 +336,11 @@ describe("forwardAuth()", () => {
     expect((await getSession(definition, { [header]: "tok_v2", cookie })).status).toBe(200)
     expect(accountWrites).toBe(1)
     expect(tables.account![0]!.accessToken).toBe("tok_v2")
+
+    tables.account![0]!.accessToken = "tok_external"
+    accountWrites = 0
+    expect((await getSession(definition, { [header]: "tok_v2", cookie })).status).toBe(200)
+    expect(accountWrites).toBe(1)
+    expect(tables.account![0]!.accessToken).toBe("tok_v2")
   })
 })

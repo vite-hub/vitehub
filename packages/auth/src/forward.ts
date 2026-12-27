@@ -151,8 +151,14 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
 
           const refreshToken = async (userId: string, existingAccount?: Awaited<ReturnType<typeof findAccount>>, cachedAccessToken?: string) => {
             if (!identity.accessToken || ctx.context.options.account?.updateAccountOnSignIn === false) return
+            if (existingAccount) {
+              if (existingAccount.accessToken === identity.accessToken) return
+              if (ctx.context.options.account?.encryptOAuthTokens === true && cachedAccessToken === identity.accessToken) return
+              await internalAdapter.updateAccount(existingAccount.id, { accessToken: await setTokenUtil(identity.accessToken, ctx.context) })
+              return
+            }
             if (cachedAccessToken === identity.accessToken) return
-            const account = existingAccount ?? await findAccount(userId)
+            const account = await findAccount(userId)
             if (!account || account.accessToken === identity.accessToken) return
             await internalAdapter.updateAccount(account.id, { accessToken: await setTokenUtil(identity.accessToken, ctx.context) })
           }
