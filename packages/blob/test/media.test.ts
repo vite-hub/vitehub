@@ -976,6 +976,34 @@ describe("image transformer selection", () => {
     }
   })
 
+  it("reads variant headers via 4 KB range reads and falls back to full reads when a header exceeds 4 KB", async () => {
+    const { driver } = await fsDriver("vitehub-blob-variant-range-")
+    const storage = createBlobStorage(driver, "default")
+    ok(await storage.media.put("photo.jpg", await photo(20, 20)))
+    const seed = await storage.serve(request(), "photo.jpg", { variant: { width: 16 } })
+    await seed.arrayBuffer()
+    const [existing] = ok(await storage.media.variants("photo.jpg"))
+    const prefix = existing!.cachePathname.slice(0, existing!.cachePathname.lastIndexOf("/") + 1)
+    const smallHeader = `${JSON.stringify({ key: "w=100", type: "image/webp" })}\n`
+    const largeKey = `w=200&pad=${"x".repeat(5000)}`
+    const largeHeader = `${JSON.stringify({ key: largeKey, type: "image/avif" })}\n`
+    const payload = new Uint8Array(12_000)
+    await driver.put(`${prefix}small`, new Blob([smallHeader, payload]))
+    await driver.put(`${prefix}large`, new Blob([largeHeader, payload]))
+
+    const getSpy = vi.spyOn(driver, "get")
+    const streamSpy = vi.spyOn(driver, "getStream")
+
+    const listed = ok(await storage.media.variants("photo.jpg"))
+    const byKey = new Map(listed.map(entry => [entry.key, entry]))
+    expect(byKey.get("w=100")).toMatchObject({ contentType: "image/webp", size: payload.byteLength })
+    expect(byKey.get(largeKey)).toMatchObject({ contentType: "image/avif", size: payload.byteLength })
+    expect(streamSpy).toHaveBeenCalledWith(`${prefix}small`, { range: { length: 4096, offset: 0 } })
+    expect(streamSpy).toHaveBeenCalledWith(`${prefix}large`, { range: { length: 4096, offset: 0 } })
+    expect(getSpy).not.toHaveBeenCalledWith(`${prefix}small`)
+    expect(getSpy).toHaveBeenCalledWith(`${prefix}large`)
+  })
+
   it("auto-selects installed sharp on Node and produces a resized WebP", async () => {
     const { driver } = await fsDriver("vitehub-blob-transformer-")
     const storage = createBlobStorage(driver, "default")

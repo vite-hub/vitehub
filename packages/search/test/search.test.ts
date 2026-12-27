@@ -18,7 +18,7 @@ import { searchStatements } from "../src/database.ts"
 import { defineSearch, searchErrors, snippetParts, useSearch } from "../src/index.ts"
 import { searchOperations } from "../src/operations.ts"
 import { installSearch, listSearchIndexes, rebuildSearch, testSearch } from "../src/runtime.ts"
-import { MATCH_END, MATCH_START, postgresFoldTable, storedText, textWords } from "../src/text.ts"
+import { MATCH_END, MATCH_START, postgresFoldTable, queryWords, storedText, textWords } from "../src/text.ts"
 
 import type { SearchPage, SearchRebuildResult, SearchRow } from "../src/index.ts"
 
@@ -539,22 +539,64 @@ it("folds the same accents in the Postgres snippet function as in the text", () 
   expect([...from].length).toBe([...to].length)
 })
 
-it("uses the composite rebuild index for nextMark and unseen on SQLite and Postgres", async () => {
+it("uses the composite rebuild index for nextMark and unseen without temporary sorting on SQLite and Postgres", async () => {
   const sqlite = createClient({ url: ":memory:" })
   for (const statement of migration("sqlite")) await sqlite.execute(statement)
   const sqliteNextMark = (await sqlite.execute({ sql: "EXPLAIN QUERY PLAN SELECT max(seen) FROM vitehub_search_rows WHERE idx = ?", args: ["drops"] })).rows.map(row => String(row.detail)).join("\n")
-  const sqliteUnseen = (await sqlite.execute({ sql: "EXPLAIN QUERY PLAN SELECT row FROM vitehub_search_rows WHERE idx = ? AND seen < ? AND row > ? AND row <= ? ORDER BY row LIMIT ?", args: ["drops", 2, 0, 100, 500] })).rows.map(row => String(row.detail)).join("\n")
+  const sqliteUnseenFirst = (await sqlite.execute({ sql: "EXPLAIN QUERY PLAN SELECT row, seen FROM vitehub_search_rows WHERE idx = ? AND seen < ? AND row <= ? ORDER BY seen ASC, row ASC LIMIT ?", args: ["drops", 2, 100, 500] })).rows.map(row => String(row.detail)).join("\n")
+  const sqliteUnseenNext = (await sqlite.execute({ sql: "EXPLAIN QUERY PLAN SELECT row, seen FROM vitehub_search_rows WHERE idx = ? AND seen = ? AND row > ? AND row <= ? UNION ALL SELECT row, seen FROM vitehub_search_rows WHERE idx = ? AND seen > ? AND seen < ? AND row <= ? ORDER BY seen ASC, row ASC LIMIT ?", args: ["drops", 0, 50, 100, "drops", 0, 2, 100, 500] })).rows.map(row => String(row.detail)).join("\n")
   expect(sqliteNextMark).toContain("vitehub_search_rows_idx_seen_row")
-  expect(sqliteUnseen).toContain("vitehub_search_rows_idx_seen_row")
+  expect(sqliteUnseenFirst).toContain("vitehub_search_rows_idx_seen_row")
+  expect(sqliteUnseenFirst).not.toContain("TEMP B-TREE")
+  expect(sqliteUnseenNext).toContain("vitehub_search_rows_idx_seen_row")
+  expect(sqliteUnseenNext).not.toContain("TEMP B-TREE")
+
+  const db = drizzle({ client: sqlite })
+  const stmts = searchStatements(db)
+  await sqlite.execute("INSERT INTO vitehub_search_rows (idx, id, seen) VALUES ('drops', 'a', 0), ('drops', 'b', 1), ('drops', 'c', 0), ('drops', 'd', 1), ('drops', 'e', 2), ('drops', 'f', 0)")
+  const collected: Array<{ row: number, seen: number }> = []
+  let after: { row: number, seen: number } | undefined
+  for (;;) {
+    const page = await stmts.unseen("drops", 2, after, 5, 2)
+    collected.push(...page)
+    if (page.length < 2) break
+    after = page.at(-1)!
+  }
+  expect(collected).toEqual([
+    { row: 1, seen: 0 },
+    { row: 3, seen: 0 },
+    { row: 2, seen: 1 },
+    { row: 4, seen: 1 },
+  ])
+  sqlite.close()
 
   const pg = new PGlite()
   for (const statement of migration("postgresql")) await pg.exec(statement)
   await pg.exec("SET enable_seqscan = off")
   const pgNextMark = (await pg.query<{ "QUERY PLAN": string }>("EXPLAIN SELECT max(seen) FROM vitehub_search WHERE idx = $1", ["drops"])).rows.map(row => row["QUERY PLAN"]).join("\n")
-  const pgUnseen = (await pg.query<{ "QUERY PLAN": string }>("EXPLAIN SELECT row FROM vitehub_search WHERE idx = $1 AND seen < $2 AND row > $3 AND row <= $4 ORDER BY row LIMIT $5", ["drops", 2, 0, 100, 500])).rows.map(row => row["QUERY PLAN"]).join("\n")
+  const pgUnseen = (await pg.query<{ "QUERY PLAN": string }>("EXPLAIN SELECT row, seen FROM vitehub_search WHERE idx = $1 AND seen < $2 AND (seen, row) > ($3, $4) AND row <= $5 ORDER BY seen ASC, row ASC LIMIT $6", ["drops", 2, 0, 50, 100, 500])).rows.map(row => row["QUERY PLAN"]).join("\n")
   await pg.exec("RESET enable_seqscan")
   expect(pgNextMark).toContain("vitehub_search_idx_seen_row")
   expect(pgUnseen).toContain("vitehub_search_idx_seen_row")
+  expect(pgUnseen).not.toContain("Sort")
+
+  const pgDb = drizzlePostgres({ client: pg })
+  const pgStmts = searchStatements(pgDb)
+  await pg.exec("INSERT INTO vitehub_search (idx, id, f0, f1, f2, f3, doc, seen) VALUES ('drops', 'a', 'Cloud guide', 'alpha', '', '', to_tsvector('simple', 'cloud guide alpha'), 0), ('drops', 'b', 'Cloud cloud guide', 'beta', '', '', to_tsvector('simple', 'cloud cloud guide beta'), 1), ('drops', 'c', 'Cloud', 'gamma', '', '', to_tsvector('simple', 'cloud gamma'), 0), ('drops', 'd', 'Keep', 'delta', '', '', to_tsvector('simple', 'keep delta'), 2)")
+  const pgCollected: Array<{ row: number, seen: number }> = []
+  let pgAfter: { row: number, seen: number } | undefined
+  for (;;) {
+    const page = await pgStmts.unseen("drops", 2, pgAfter, 10, 2)
+    pgCollected.push(...page)
+    if (page.length < 2) break
+    pgAfter = page.at(-1)!
+  }
+  expect(pgCollected.map(entry => [entry.seen, entry.row])).toEqual([[0, 1], [0, 3], [1, 2]])
+  const top = await pgStmts.best("drops", queryWords("cloud"), 2)
+  expect(top).toHaveLength(2)
+  expect(top[0]!.id).toBe("b")
+  expect(top[0]!.snippet).toContain(MATCH_START)
+  await pg.close()
 })
 
 it("batches SQLite addAbsent within the D1 parameter limit without overwriting existing rows", async () => {

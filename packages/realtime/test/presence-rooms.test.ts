@@ -1,4 +1,5 @@
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import type { WebSocketPeer } from "h3"
 import { describe, expect, it, vi } from "vitest"
 import * as Y from "yjs"
 
@@ -531,6 +532,46 @@ describe("rooms of a definition without a document", () => {
       expect(durableTargets([key], durable)).toHaveLength(1)
     }
     expect(sockets.every(socket => socket.deserializeAttachment.mock.calls.length === 1)).toBe(true)
+  })
+
+  it("indexes open rooms and durable sockets by document and removes entries on room cleanup", () => {
+    const now = Date.now()
+    const openRooms = new Map<string, { peers: Set<WebSocketPeer> }>()
+    const peerSeen = new Map<string, number>()
+    const { connectedUsers, indexOpenRoom, unindexOpenRoom } = createRoomTargets(openRooms, peerSeen)
+
+    for (let i = 0; i < 200; i++) {
+      const key = JSON.stringify(["docs", `doc-${i}`, `user:u-${i}`])
+      const peer = { id: `p-${i}` } as WebSocketPeer
+      openRooms.set(key, { peers: new Set([peer]) })
+      peerSeen.set(peer.id, now)
+      indexOpenRoom(key)
+    }
+    expect(connectedUsers("docs", "doc-42", undefined)).toEqual(["u-42"])
+    expect(connectedUsers("docs", "doc-42", "u-42")).toEqual(["u-42"])
+
+    const removedKey = JSON.stringify(["docs", "doc-42", "user:u-42"])
+    openRooms.delete(removedKey)
+    unindexOpenRoom(removedKey)
+    expect(connectedUsers("docs", "doc-42", undefined)).toEqual([])
+
+    const active = [
+      {
+        deserializeAttachment: () => ({ i: "d-1", s: now, t: new Set([`vitehub:realtime:${removedKey}`]) }),
+        send: vi.fn<(data: Uint8Array) => void>(),
+        close: vi.fn<(code: number, reason: string) => void>(),
+      },
+      {
+        deserializeAttachment: () => ({ i: "d-2", s: now, t: new Set([`vitehub:realtime:${JSON.stringify(["docs", "other", "user:bob"])}`]) }),
+        send: vi.fn<(data: Uint8Array) => void>(),
+        close: vi.fn<(code: number, reason: string) => void>(),
+      },
+    ]
+    const durable = { getWebSockets: () => active }
+    expect(connectedUsers("docs", "doc-42", undefined, durable)).toEqual(["u-42"])
+    active.splice(0, 1)
+    expect(connectedUsers("docs", "doc-42", undefined, durable)).toEqual([])
+    expect(connectedUsers("docs", "other", undefined, durable)).toEqual(["bob"])
   })
 })
 

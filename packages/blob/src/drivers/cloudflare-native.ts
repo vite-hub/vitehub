@@ -122,12 +122,32 @@ function encodePathname(pathname: string): string {
   return assertValidPathname(pathname).split("/").map(encodeURIComponent).join("/")
 }
 
+const maxCachedAwsClients = 64
+const awsClients = new Map<string, AwsClient>()
+
+function getAwsClient(accessKeyId: string, secretAccessKey: string): AwsClient {
+  const key = `${accessKeyId}\0${secretAccessKey}`
+  const existing = awsClients.get(key)
+  if (existing) {
+    awsClients.delete(key)
+    awsClients.set(key, existing)
+    return existing
+  }
+  const client = new AwsClient({ accessKeyId, region: "auto", secretAccessKey, service: "s3" })
+  if (awsClients.size >= maxCachedAwsClients) {
+    const oldest = awsClients.keys().next().value
+    if (oldest !== undefined) awsClients.delete(oldest)
+  }
+  awsClients.set(key, client)
+  return client
+}
+
 async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathname: string, signOptions: BlobDriverSignOptions): Promise<BlobSignedRequest> {
   const { accessKeyId, bucket, disposition, endpoint, headers, secretAccessKey } = r2SignContext(options, pathname, signOptions)
   const url = new URL(`${endpoint}/${encodeURIComponent(bucket)}/${encodePathname(pathname)}`)
   url.searchParams.set("X-Amz-Expires", String(signOptions.expiresIn))
   if (disposition) url.searchParams.set("response-content-disposition", disposition)
-  const client = new AwsClient({ accessKeyId, region: "auto", secretAccessKey, service: "s3" })
+  const client = getAwsClient(accessKeyId, secretAccessKey)
   const signed = await client.sign(url, {
     headers: signOptions.method === "PUT" && signOptions.contentLength !== undefined
       ? { ...headers, "Content-Length": String(signOptions.contentLength) }

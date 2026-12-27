@@ -18,9 +18,9 @@
  * the ids of each other. On SQLite, `put()` makes a new entry with `seen` 0. That is safe, because its new `row` is higher
  * than the last `row` at the start of each running rebuild.
  */
-import { and, desc, eq, gt, inArray, is, lt, lte, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, inArray, is, lt, lte, sql } from "drizzle-orm"
 import { bigint, customType, integer as pgInteger, PgAsyncDatabase, pgTable, text as pgText } from "drizzle-orm/pg-core"
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { integer, sqliteTable, text, unionAll } from "drizzle-orm/sqlite-core"
 
 import { MATCH_END, MATCH_START, postgresDocument, postgresQuery, sqliteMatchExpression } from "./text.ts"
 
@@ -90,6 +90,12 @@ export interface SearchTestRow {
   snippet: string
 }
 
+/** One stale row returned by `unseen()` with its `(seen, row)` keyset position. */
+export interface UnseenRow {
+  row: number
+  seen: number
+}
+
 /** The statements of one dialect. Each `BatchItem` runs in the app's `db.batch()` or transaction. */
 export interface SearchStatements {
   put: (index: string, entry: SearchEntry) => BatchItem[]
@@ -113,8 +119,8 @@ export interface SearchStatements {
   lastRow: () => Promise<number>
   /** A number higher than each `seen` of the index, for a new rebuild. */
   nextMark: (index: string) => Promise<number>
-  /** The `row` of the entries of the index with `seen < mark` and `after < row <= upTo`, in `row` order. */
-  unseen: (index: string, mark: number, after: number, upTo: number, limit: number) => Promise<number[]>
+  /** The `(seen, row)` entries of the index with `seen < mark` and `row <= upTo` after `after`, in `(seen, row)` order. */
+  unseen: (index: string, mark: number, after: UnseenRow | undefined, upTo: number, limit: number) => Promise<UnseenRow[]>
 }
 
 const chunkSize = 90
@@ -252,8 +258,24 @@ function sqliteStatements(db: SqliteDatabase): SearchStatements {
       return Number(row?.seen ?? 0) + 1
     },
     async unseen(index, mark, after, upTo, limit) {
-      const found = await db.select({ row: rows.row }).from(rows).where(and(eq(rows.idx, index), lt(rows.seen, mark), gt(rows.row, after), lte(rows.row, upTo))).orderBy(rows.row).limit(limit)
-      return found.map(entry => entry.row)
+      if (!after) {
+        return await db.select({ row: rows.row, seen: rows.seen })
+          .from(rows)
+          .where(and(eq(rows.idx, index), lt(rows.seen, mark), lte(rows.row, upTo)))
+          .orderBy(asc(rows.seen), asc(rows.row))
+          .limit(limit)
+      }
+      if (after.seen >= mark) return []
+      return await unionAll(
+        db.select({ row: rows.row, seen: rows.seen })
+          .from(rows)
+          .where(and(eq(rows.idx, index), eq(rows.seen, after.seen), gt(rows.row, after.row), lte(rows.row, upTo))),
+        db.select({ row: rows.row, seen: rows.seen })
+          .from(rows)
+          .where(and(eq(rows.idx, index), gt(rows.seen, after.seen), lt(rows.seen, mark), lte(rows.row, upTo))),
+      )
+        .orderBy(asc(sql.identifier("seen")), asc(sql.identifier("row")))
+        .limit(limit)
     },
   }
 }
@@ -304,8 +326,29 @@ function postgresStatements(db: PostgresDatabase): SearchStatements {
       return found.map(entry => ({ id: entry.id, row: entry.row, fields: [entry.f0, entry.f1, entry.f2, entry.f3] }))
     },
     async best(index, words, limit) {
-      const match = postgresMatch(db, index, words, "best")
-      return await db.select({ id: match.id, score: match.score, snippet: match.snippet }).from(match).orderBy(desc(match.score)).limit(limit)
+      if (!words.length) return []
+      const query = sql`${postgresQuery(words)}::tsquery`
+      const rank = sql<number>`ts_rank(${table.doc}, ${query})`
+      const ranked = db.$with("ranked").as(
+        db.select({
+          row: table.row,
+          id: table.id,
+          score: sql<number>`ts_rank(${table.doc}, ${query})`.mapWith(Number).as("score"),
+        })
+          .from(table)
+          .where(and(eq(table.idx, index), sql`${table.doc} @@ ${query}`))
+          .orderBy(desc(rank))
+          .limit(limit),
+      )
+      return await db.with(ranked)
+        .select({
+          id: ranked.id,
+          score: ranked.score,
+          snippet: sql<string>`vitehub_search_snippet(${table.f0}, ${table.f1}, ${table.f2}, ${table.f3}, ${query})`.as("snippet"),
+        })
+        .from(ranked)
+        .innerJoin(table, eq(table.row, ranked.row))
+        .orderBy(desc(ranked.score))
     },
     async lastRow() {
       const [row] = await db.select({ row: sql<number | null>`max(${table.row})` }).from(table)
@@ -316,8 +359,16 @@ function postgresStatements(db: PostgresDatabase): SearchStatements {
       return Number(row?.seen ?? 0) + 1
     },
     async unseen(index, mark, after, upTo, limit) {
-      const found = await db.select({ row: table.row }).from(table).where(and(eq(table.idx, index), lt(table.seen, mark), gt(table.row, after), lte(table.row, upTo))).orderBy(table.row).limit(limit)
-      return found.map(entry => entry.row)
+      return await db.select({ row: table.row, seen: table.seen })
+        .from(table)
+        .where(and(
+          eq(table.idx, index),
+          lt(table.seen, mark),
+          after ? sql`(${table.seen}, ${table.row}) > (${after.seen}, ${after.row})` : undefined,
+          lte(table.row, upTo),
+        ))
+        .orderBy(asc(table.seen), asc(table.row))
+        .limit(limit)
     },
   }
 }
