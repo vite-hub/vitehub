@@ -392,6 +392,20 @@ describe("Postgres incremental search/capabilityIds and SQL-side observation pro
         { id: "live", seqs: [500] },
       ])
 
+      await store.create(makeInvocation("live-nul", { observations: [] }))
+      await store.update("live-nul", {
+        observations: [1, 2].map(sequence => ({
+          attributes: { "message.content": "zero\u0000byte" },
+          name: "agent.tool.call",
+          sequence,
+          timestamp: ts,
+          type: "run" as const,
+        })),
+        timestamp: ts,
+      })
+      expect((await store.get("live-nul", { afterSequence: 1 }))?.observations.map(o => o.sequence)).toEqual([2])
+      expect((await store.getMany(["live-nul"], { afterSequence: 1 }))[0]?.observations.map(o => o.sequence)).toEqual([2])
+
       const nulRes = await store.get("nul", { afterSequence: 1, observationNames: ["agent.invocation.finish"] })
       expect(nulRes?.observations).toMatchObject([{ attributes: { "message.content": "done\u0000ok" }, name: "agent.invocation.finish", sequence: 2 }])
 

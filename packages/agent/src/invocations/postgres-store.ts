@@ -252,7 +252,11 @@ function observationRows(rows: readonly PostgresRow[]): ObservationRow[] {
   })
 }
 
-const jsonbSafeRecordCheck = "strpos(r.record, chr(92) || 'u0000') = 0 AND strpos(r.record, chr(92) || 'ud') = 0 AND strpos(r.record, chr(92) || 'uD') = 0"
+function jsonProjectionSafe(column: string): string {
+  return `strpos(${column}, chr(92) || 'u0000') = 0 AND strpos(${column}, chr(92) || 'ud') = 0 AND strpos(${column}, chr(92) || 'uD') = 0`
+}
+
+const jsonbSafeRecordCheck = jsonProjectionSafe("r.record")
 const inlineObservationNameParamLimit = 64
 
 function observationProjectionClauses(
@@ -307,7 +311,7 @@ function observationProjectionClauses(
   if (afterSequence !== undefined) {
     const seqParam = addParam(afterSequence)
     elemConditions.push(`CASE WHEN jsonb_typeof(obs.elem -> 'sequence') = 'number' THEN (obs.elem ->> 'sequence')::double precision > ${seqParam}::double precision ELSE false END`)
-    obsConditions.push(` AND CASE WHEN json_typeof(o.observation::json -> 'sequence') = 'number' THEN (o.observation::json ->> 'sequence')::double precision > ${seqParam}::double precision ELSE false END`)
+    obsConditions.push(` AND CASE WHEN NOT (${jsonProjectionSafe("o.observation")}) THEN true WHEN json_typeof(o.observation::json -> 'sequence') = 'number' THEN (o.observation::json ->> 'sequence')::double precision > ${seqParam}::double precision ELSE false END`)
   }
   return {
     appendedExpr: `(SELECT string_agg(o.observation, ',' ORDER BY o.position) FROM ${observationTable} o WHERE o.invocation_sequence = r.sequence${obsConditions.join("")}) AS appended`,
