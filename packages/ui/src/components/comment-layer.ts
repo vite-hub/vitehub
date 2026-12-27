@@ -165,6 +165,7 @@ export const CommentLayer = defineComponent({
         onCancel: island ? island.onCancel : () => state.cancelDraft(),
         files: draftFiles.value,
         onSubmit: async (submit: CommentComposerSubmit) => {
+          if (props.readOnly) return;
           const draft = given ?? pageDraft(submit.files);
           if (!draft || draft.busy || uploadingDraft.value === draft || state.draft.value !== draft) return;
           draft.error = undefined;
@@ -181,7 +182,7 @@ export const CommentLayer = defineComponent({
           const mentions = draft.mentions;
           try {
             const { attachments, files } = await prepare(submit.files);
-            if (state.draft.value !== draft || draft.body !== body || draft.mentions !== mentions || draftFiles.value !== submitted) return;
+            if (props.readOnly || state.draft.value !== draft || draft.body !== body || draft.mentions !== mentions || draftFiles.value !== submitted) return;
             draft.attachments = attachments;
             if (await state.send({ files }) && draftFiles.value === submitted) draftFiles.value = [];
           } catch (error) {
@@ -377,7 +378,8 @@ export const CommentLayer = defineComponent({
 
       const draft = state.draft.value;
       const draftPosition = draft && state.positions.value.get(draftPositionKey);
-      const pointDraft = draft && draft.anchor.kind !== "page" ? draft : null;
+      const active = state.active.value && !props.readOnly;
+      const pointDraft = !props.readOnly && draft && draft.anchor.kind !== "page" ? draft : null;
       const point = pointDraft && draftPosition && !draftPosition.detached ? draftPosition : pointDraft?.point;
       const margin = inMargin.value ? marginLayout(spots, point?.y) : null;
       const inColumn = (key: string) => {
@@ -426,9 +428,9 @@ export const CommentLayer = defineComponent({
 
       return h(
         "div",
-        { "data-active": state.active.value ? "true" : undefined, "data-comments-ui": "", "data-slot": "comment-layer", ref: layer },
+        { "data-active": active ? "true" : undefined, "data-comments-ui": "", "data-slot": "comment-layer", ref: layer },
         [
-          state.active.value
+          active
             ? h("div", {
                 "data-slot": "comment-layer-overlay",
                 onPointercancel: cancel,

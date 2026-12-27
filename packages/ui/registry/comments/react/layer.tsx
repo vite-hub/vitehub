@@ -51,8 +51,8 @@ function Layer(props: LayerProps & { state: CommentsState }) {
 
   return (
     <CommentsProvider value={state}>
-      <div ref={root} data-active={state.active ? "true" : undefined} data-comments-ui="" data-slot="comment-layer">
-        {state.active ? (
+      <div ref={root} data-active={view.active ? "true" : undefined} data-comments-ui="" data-slot="comment-layer">
+        {view.active ? (
           <div data-slot="comment-layer-overlay" onPointerCancel={layer.gesture.cancel} onPointerDown={e => layer.gesture.press(e.nativeEvent)} onPointerMove={e => layer.gesture.move(e.nativeEvent)} onPointerUp={e => layer.gesture.release(e.nativeEvent)}>
             {drawing ? (
               <div data-slot="comment-layer-area" style={drawing}>

@@ -63,8 +63,8 @@
   });
 </script>
 
-<div bind:this={root} data-active={comments.active ? "true" : undefined} data-comments-ui="" data-slot="comment-layer">
-  {#if comments.active}
+<div bind:this={root} data-active={view.active ? "true" : undefined} data-comments-ui="" data-slot="comment-layer">
+  {#if view.active}
     <!-- svelte-ignore a11y_no_static_element_interactions (The overlay only tracks pointer gestures. The page composer handles keyboard input.) -->
     <div data-slot="comment-layer-overlay" onpointercancel={layer.gesture.cancel} onpointerdown={layer.gesture.press} onpointermove={layer.gesture.move} onpointerup={layer.gesture.release}>
       {#if drawing}

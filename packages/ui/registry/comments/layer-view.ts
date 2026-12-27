@@ -95,6 +95,7 @@ export function createLayerView(host: {
         else if (files.length) pageDraft(files);
       },
       async onSubmit(submit: CommentComposerSubmit) {
+        if (props().readOnly) return;
         const draft = given ?? pageDraft(submit.files);
         if (!draft || draft.busy || uploading === draft || state().draft !== draft) return;
         draft.error = undefined;
@@ -110,7 +111,7 @@ export function createLayerView(host: {
         const { body, mentions, files } = draft;
         try {
           const prepared = await uploads.prepare(submit.files);
-          if (state().draft !== draft || draft.body !== body || draft.mentions !== mentions || draft.files !== files) return;
+          if (props().readOnly || state().draft !== draft || draft.body !== body || draft.mentions !== mentions || draft.files !== files) return;
           draft.attachments = prepared.attachments;
           await state().send({ files: prepared.files });
         } catch (error) {
@@ -210,7 +211,7 @@ export function createLayerView(host: {
     const margin = wide && props().placement === "margin";
     const drawn = s.threads.filter(t => s.shown.has(t.id) || s.leaving.has(t.id));
     const spots = resolveCommentPinSpots(drawn, s.positions, typeof window === "undefined" ? 0 : window.innerHeight);
-    const draft = s.draft?.anchor.kind !== "page" ? s.draft : null;
+    const draft = !props().readOnly && s.draft?.anchor.kind !== "page" ? s.draft : null;
     const pos = s.positions.get(draftPositionKey);
     const point = draft && pos && !pos.detached ? pos : draft?.point;
     const column = margin ? marginPositions(drawn, s.shown, s.openId, spots, heights, point?.y) : undefined;
@@ -244,7 +245,7 @@ export function createLayerView(host: {
     }]);
     const openedColumn = opened && anchor && inColumn(opened.id);
     return {
-      page, pins, drawing, cards, opened, openedColumn, floating: !anchor,
+      active: s.active && !props().readOnly, page, pins, drawing, cards, opened, openedColumn, floating: !anchor,
       threadAnchor: anchor && opened && !openedColumn ? layerPinAnchor(root, anchor, opened.id) : undefined,
       draft, point, draftColumn: inColumn(draftPositionKey), draftAnchor: point && !column ? layerPinAnchor(root, point) : undefined,
     };

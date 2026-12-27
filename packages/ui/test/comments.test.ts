@@ -108,6 +108,19 @@ const textarea = (wrapper: Page) => wrapper.get("textarea");
 const pinComposer = (wrapper: Page) => wrapper.find("[data-slot=comment-card][data-kind=composer] [data-slot=comment-composer]");
 
 describe("comment mode", () => {
+  it("hides pin placement and an existing pin composer while read-only", async () => {
+    const { wrapper } = await layer([], { canComment: false });
+    await drop(wrapper);
+    expect(pinComposer(wrapper).exists()).toBe(true);
+    await wrapper.setProps({ readOnly: true });
+    expect(pinComposer(wrapper).exists()).toBe(false);
+    press("Escape");
+    press("c");
+    await flushPromises();
+    expect(wrapper.find("[data-slot=comment-layer-overlay]").exists()).toBe(false);
+    expect(wrapper.find("textarea").exists()).toBe(false);
+  });
+
   it("enters with C and returns focus on Escape from the composer", async () => {
     const { wrapper } = await layer();
     const root = wrapper.get("[data-slot=comment-layer]");
