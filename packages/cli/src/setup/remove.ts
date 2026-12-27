@@ -311,6 +311,18 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
   }
   const assumedNeeded = new Set(remaining.flatMap(id => packagesOf(id, afterKeys, remaining)))
 
+  async function readSource(file: string, path: string) {
+    try {
+      return await readFile(file, "utf8")
+    }
+    catch {
+      if (!args.force) {
+        throw setupFailure(cliErrorDiagnostics.CLI_SETUP_FAILED({ message: `Cannot check imports in ${path}. Restore read access or pass --force to skip this file.` }), setupExitCodes.conflict)
+      }
+      return undefined
+    }
+  }
+
   const starters = new Map<string, string>()
   const edited: string[] = []
   for (const id of candidates) {
@@ -331,8 +343,8 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
         : listMatchingFiles(folder, () => true)
       for (const file of found) {
         const path = relative(project.root, file)
-        const content = await readFile(file, "utf8")
-        if (isStarter(starter, join("server", relative(directory, file)), content)) {
+        const content = await readSource(file, path)
+        if (content !== undefined && isStarter(starter, join("server", relative(directory, file)), content)) {
           starters.set(path, content)
         }
         else {
@@ -388,16 +400,8 @@ export async function planSetupRemove(project: SetupProject, args: SetupRemoveAr
     filesToScan.push({ file, path, skipBlocking: starters.has(path) || editedSet.has(path) })
   }
   const scanned = await mapWithLimit(filesToScan, removeScanConcurrency, async ({ file, path, skipBlocking }) => {
-    let content: string
-    try {
-      content = await readFile(file, "utf8")
-    }
-    catch {
-      if (!args.force) {
-        throw setupFailure(cliErrorDiagnostics.CLI_SETUP_FAILED({ message: `Cannot check imports in ${path}. Restore read access or pass --force to skip this file.` }), setupExitCodes.conflict)
-      }
-      return undefined
-    }
+    const content = await readSource(file, path)
+    if (content === undefined) return undefined
     const workspaceDefinition = workspaceFolders.some(folder => file.startsWith(folder)) && isDefinitionSourceFile(file)
     const forgePeer = checkForge && usesForgePeer(file, content, workspaceDefinition)
     const fileImported = new Set<string>()

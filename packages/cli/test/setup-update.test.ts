@@ -426,7 +426,7 @@ describe("update across 0.11", () => {
     }
   })
 
-  it("reports unreadable and malformed files without aborting the impact scan", async () => {
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("reports unreadable and malformed files without aborting the impact scan", async () => {
     const root = await createProject({
       "package.json": manifest,
       "good.ts": source,

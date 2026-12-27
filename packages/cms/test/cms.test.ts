@@ -370,6 +370,17 @@ describe("hubCms()", () => {
       .rejects.toThrow("Choose one with store: { database: \"audit\" }.")
   })
 
+  it("detects a new Vite database in an existing source directory", async () => {
+    const root = await project(storeContent, { "src/index.ts": "export {}" })
+    const plugin = hubCms()
+    const context = { projectRoot: root, root, rootDir: root }
+    await plugin.vitehub.databases(context)
+    await writeProjectFile(root, "src/database.ts", "export default defineDatabase({ dialect: 'postgresql', schema: {} })")
+    expect(await plugin.vitehub.databases(context)).toContainEqual(expect.objectContaining({
+      definition: { export: "workspaceHistorySchema", module: "@vite-hub/workspace/blob-database/postgres" },
+    }))
+  })
+
   it("updates the implicit database dialect when a plugin contributes a use", async () => {
     const root = await project(storeContent, {})
     const plugin = hubCms()

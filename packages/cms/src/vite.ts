@@ -151,6 +151,7 @@ interface ResolvedCmsPlan {
 }
 
 interface CachedCmsPlan {
+  handlers?: readonly string[]
   watchedPaths: readonly string[]
   stamps: readonly string[]
   result: ResolvedCmsPlan
@@ -212,7 +213,13 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
     const cached = planCache.get(cacheKey)
     if (cached) {
       const stamps = await Promise.all(cached.watchedPaths.map(fileFingerprint))
-      if (stamps.every((stamp, index) => stamp === cached.stamps[index])) return cached.result
+      if (stamps.every((stamp, index) => stamp === cached.stamps[index])) {
+        const handlers = cached.handlers
+        if (!handlers) return cached.result
+        const { discoverDatabaseDefinitions } = await import("@vite-hub/database/config")
+        const definitions = discoverDatabaseDefinitions(databaseRoot, { contributions: input.contributions, options: input.database, serverDirs: databaseServerDirs })
+        if (definitions.length === handlers.length && definitions.every(({ handler }, index) => handler === handlers[index])) return cached.result
+      }
     }
     const file = await findContentEntry({ projectRoot: root, serverDirs: input.serverDirs?.slice() })
     if (!file) {
@@ -240,6 +247,7 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
     const names = [...databases.keys()]
     const plan = resolveCmsStorePlan(usage, { names, resolveDefault: resolveDefaultDatabase }, root)
     const dialect = databases.get(plan.database)?.dialect
+    const handlers = [...databases.values()].map(database => database.handler)
     const dbDirs = (databaseServerDirs ?? [resolve(databaseRoot, "server")]).map(directory => resolve(directory, "databases"))
     const watchedPaths = [...new Set([
       ...contentDirs,
@@ -247,10 +255,11 @@ export function hubCms(options: CmsVitePluginOptions = {}): CmsVitePlugin {
       plan.file,
       databaseRoot,
       ...dbDirs,
-      ...[...databases.values()].map(database => database.handler),
+      ...handlers,
     ])]
     const result: ResolvedCmsPlan = { dialect, plan }
     planCache.set(cacheKey, {
+      handlers,
       result,
       stamps: await Promise.all(watchedPaths.map(fileFingerprint)),
       watchedPaths,
