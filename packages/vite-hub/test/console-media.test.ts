@@ -12,11 +12,11 @@ import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { consoleState, consoleStateKey } from "../src/console/internal.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
-import { installConsoleAccess, withConsoleAccess } from "../src/console/runtime/server/access.ts"
+import { consoleOperationAccess, installConsoleAccess, withConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleBlob } from "../src/console/runtime/server/blob.ts"
 import { installConsoleDocuments } from "../src/console/runtime/server/documents.ts"
 import { mediaConsoleOperations } from "../src/blob/console/operations.ts"
-import { consoleMediaName } from "../src/blob/console/media.ts"
+import { consoleMediaName, maximumConsoleMediaUploadBytes, uploadConsoleMedia } from "../src/blob/console/media.ts"
 import { handleConsoleRpcRequest } from "../src/console/runtime/server/rpc.ts"
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 
@@ -386,5 +386,349 @@ describe("Console media library", () => {
     await expect(media("createFolder", { name: "../outside" })).resolves.toMatchObject({ status: 400 })
     await expect(media("remove", { pathnames: ["../a.txt"] })).resolves.toMatchObject({ status: 400 })
     await expect(upload({ file: file("a.txt", "a"), folder: "posts/../../outside" })).resolves.toMatchObject({ status: 400 })
+  })
+
+  it("resolves upload collisions with one prefix list reused across the batch and skips list on no collision", async () => {
+    const headSpy = vi.spyOn(storage, "head")
+    const listSpy = vi.spyOn(storage, "list")
+
+    await expect(upload({ file: file("fresh.txt", "fresh"), folder: "gallery" })).resolves.toMatchObject({
+      body: { value: { duplicate: false, file: { pathname: "gallery/fresh.txt" } } },
+      status: 200,
+    })
+    expect(headSpy.mock.calls.filter(([pathname]) => pathname.startsWith("gallery/"))).toEqual([["gallery/fresh.txt"]])
+    expect(listSpy.mock.calls.filter(([options]) => options?.prefix?.startsWith("gallery/"))).toEqual([])
+
+    await storage.put("gallery/photo.txt", "existing-1")
+    for (let index = 2; index <= 12; index++) {
+      await storage.put(`gallery/photo-${index}.txt`, `existing-${index}`)
+    }
+    headSpy.mockClear()
+    listSpy.mockClear()
+
+    const response = await uploadMany(
+      Array.from({ length: 5 }, (_, index) => ({ file: file("photo.txt", `batch-payload-${index}`) })),
+      "gallery",
+    )
+    expect(response).toMatchObject({
+      body: {
+        value: {
+          uploads: [
+            { duplicate: false, file: { pathname: "gallery/photo-13.txt" } },
+            { duplicate: false, file: { pathname: "gallery/photo-14.txt" } },
+            { duplicate: false, file: { pathname: "gallery/photo-15.txt" } },
+            { duplicate: false, file: { pathname: "gallery/photo-16.txt" } },
+            { duplicate: false, file: { pathname: "gallery/photo-17.txt" } },
+          ],
+        },
+      },
+      status: 200,
+    })
+    expect(headSpy.mock.calls.filter(([pathname]) => pathname.startsWith("gallery/"))).toEqual([["gallery/photo.txt"]])
+    expect(listSpy.mock.calls.filter(([options]) => options?.prefix?.startsWith("gallery/"))).toEqual([
+      [{ folded: true, limit: 1_000, prefix: "gallery/photo-" }],
+    ])
+  })
+
+  it("does not mark a deduplicated target pathname as occupied for later files in the same batch", async () => {
+    await upload({ file: file("original.txt", "shared-bytes"), folder: "other" })
+    const response = await uploadMany([
+      { file: file("dup.txt", "shared-bytes") },
+      { file: file("dup.txt", "unique-bytes") },
+    ], "gallery")
+    expect(response).toMatchObject({
+      body: {
+        value: {
+          uploads: [
+            { duplicate: true, file: { pathname: "other/original.txt" } },
+            { duplicate: false, file: { pathname: "gallery/dup.txt" } },
+          ],
+        },
+      },
+      status: 200,
+    })
+  })
+
+  it("falls back to head() when the collision prefix list is truncated and throws 409 when all 999 slots are full", async () => {
+    await storage.put("big/photo.txt", "seed-1")
+    await storage.put("big/photo-2.txt", "seed-2")
+    await storage.put("big/photo-3.txt", "seed-3")
+    await storage.put("big/photo-4.txt", "seed-4")
+
+    const realHead = storage.head.bind(storage)
+    const realList = storage.list.bind(storage)
+    const headCalls: string[] = []
+    vi.spyOn(storage, "head").mockImplementation((pathname) => {
+      headCalls.push(pathname)
+      return realHead(pathname)
+    })
+    vi.spyOn(storage, "list").mockImplementation(async (options) => {
+      if (options?.prefix === "big/photo-") {
+        const [error, page] = await realList(options)
+        if (error) return [error, undefined]
+        return [undefined, {
+          ...page,
+          cursor: "page-2",
+          items: page.items.filter(item => item.pathname === "big/photo-2.txt" || item.pathname === "big/photo-3.txt"),
+        }]
+      }
+      if (options?.prefix === "full/photo-") {
+        return [undefined, {
+          cursor: null,
+          folders: [],
+          items: Array.from({ length: 998 }, (_, index) => ({
+            contentType: "text/plain",
+            etag: `"${index}"`,
+            metadata: {},
+            pathname: `full/photo-${index + 2}.txt`,
+            size: 1,
+            uploadedAt: new Date("2026-01-01T00:00:00Z"),
+          })),
+        }]
+      }
+      return realList(options)
+    })
+
+    const response = await uploadMany([
+      { file: file("photo.txt", "new-five") },
+      { file: file("photo.txt", "new-six") },
+    ], "big")
+    expect(response).toMatchObject({
+      body: {
+        value: {
+          uploads: [
+            { duplicate: false, file: { pathname: "big/photo-5.txt" } },
+            { duplicate: false, file: { pathname: "big/photo-6.txt" } },
+          ],
+        },
+      },
+      status: 200,
+    })
+    expect(headCalls).not.toContain("big/photo-2.txt")
+    expect(headCalls).not.toContain("big/photo-3.txt")
+    expect(headCalls.filter(pathname => pathname === "big/photo-4.txt")).toHaveLength(1)
+
+    await storage.put("full/photo.txt", "seed-full")
+    await expect(upload({ file: file("photo.txt", "overflow"), folder: "full" })).resolves.toMatchObject({
+      body: { code: "BLOB_CONFLICT" },
+      status: 409,
+    })
+  })
+
+  it("removes bulk pathnames in bounded parallel while preserving removed and failed ordering", async () => {
+    const existing = Array.from({ length: 16 }, (_, index) => `rm-${index}.txt`)
+    for (const pathname of existing) await storage.put(pathname, pathname)
+    const failing = new Set(["locked-a.txt", "locked-b.txt", "locked-c.txt"])
+    const pathnames = [
+      ...existing.slice(0, 5),
+      "locked-a.txt",
+      ...existing.slice(5, 11),
+      "locked-b.txt",
+      ...existing.slice(11),
+      "locked-c.txt",
+    ]
+    const delayByPath = new Map(pathnames.map((pathname, index) => [pathname, (pathnames.length - index) * 2]))
+    const realRemove = storage.media.remove.bind(storage.media)
+    let inFlight = 0
+    let maxInFlight = 0
+    vi.spyOn(storage.media, "remove").mockImplementation(async (pathname) => {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      try {
+        await new Promise(resolve => setTimeout(resolve, delayByPath.get(pathname) ?? 0))
+        if (failing.has(pathname)) throw new Error(`Locked ${pathname}`)
+        return await realRemove(pathname)
+      }
+      finally {
+        inFlight--
+      }
+    })
+
+    const response = await media("remove", { pathnames })
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(10)
+    expect(response).toMatchObject({
+      body: {
+        value: {
+          failed: [
+            { message: "Locked locked-a.txt", pathname: "locked-a.txt" },
+            { message: "Locked locked-b.txt", pathname: "locked-b.txt" },
+            { message: "Locked locked-c.txt", pathname: "locked-c.txt" },
+          ],
+          removed: existing,
+        },
+      },
+      status: 200,
+    })
+  })
+
+  it("runs disjoint moves in bounded parallel and falls back to sequential for chained or overlapping moves", async () => {
+    const disjointMoves = Array.from({ length: 14 }, (_, index) => ({
+      from: `src/item-${index}.txt`,
+      to: `dst/item-${index}.txt`,
+    }))
+    for (const entry of disjointMoves) await storage.put(entry.from, entry.from)
+    const requestMoves = [
+      ...disjointMoves.slice(0, 7),
+      { from: "src/missing-mid.txt", to: "dst/missing-mid.txt" },
+      ...disjointMoves.slice(7),
+    ]
+
+    const realMove = storage.media.move.bind(storage.media)
+    let inFlight = 0
+    let maxInFlight = 0
+    const delayByFrom = new Map(requestMoves.map((entry, index) => [entry.from, (requestMoves.length - index) * 2]))
+    vi.spyOn(storage.media, "move").mockImplementation(async (from, to, options) => {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      try {
+        await new Promise(resolve => setTimeout(resolve, delayByFrom.get(from) ?? 5))
+        return await realMove(from, to, options)
+      }
+      finally {
+        inFlight--
+      }
+    })
+
+    const disjointResponse = await media("move", { moves: requestMoves })
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(10)
+    const disjointValue = disjointResponse.body.value as { failed: { pathname: string }[], moved: { pathname: string }[] }
+    expect(disjointValue.moved.map(item => item.pathname)).toEqual(disjointMoves.map(entry => entry.to))
+    expect(disjointValue.failed).toMatchObject([{ pathname: "src/missing-mid.txt" }])
+
+    await storage.put("chain/a.txt", "payload-a")
+    await storage.put("chain/b.txt", "payload-b")
+    maxInFlight = 0
+    const chainResponse = await media("move", {
+      moves: [
+        { from: "chain/b.txt", to: "chain/c.txt" },
+        { from: "chain/a.txt", to: "chain/b.txt" },
+      ],
+    })
+    expect(maxInFlight).toBe(1)
+    expect(chainResponse).toMatchObject({
+      body: {
+        value: {
+          failed: [],
+          moved: [{ pathname: "chain/c.txt" }, { pathname: "chain/b.txt" }],
+        },
+      },
+      status: 200,
+    })
+    const [, movedB] = await storage.get("chain/b.txt")
+    const [, movedC] = await storage.get("chain/c.txt")
+    expect(await movedB?.text()).toBe("payload-a")
+    expect(await movedC?.text()).toBe("payload-b")
+
+    await storage.put("conflict/x.txt", "payload-x")
+    await storage.put("conflict/y.txt", "payload-y")
+    maxInFlight = 0
+    const conflictResponse = await media("move", {
+      moves: [
+        { from: "conflict/x.txt", to: "conflict/shared.txt" },
+        { from: "conflict/y.txt", to: "conflict/shared.txt" },
+      ],
+    })
+    expect(maxInFlight).toBe(1)
+    expect(conflictResponse).toMatchObject({
+      body: {
+        value: {
+          failed: [{ pathname: "conflict/y.txt" }],
+          moved: [{ pathname: "conflict/shared.txt" }],
+        },
+      },
+      status: 200,
+    })
+    const [, shared] = await storage.get("conflict/shared.txt")
+    expect(await shared?.text()).toBe("payload-x")
+
+    await storage.put("dup/z.txt", "payload-z")
+    maxInFlight = 0
+    const dupSourceResponse = await media("move", {
+      moves: [
+        { from: "dup/z.txt", to: "dup/z1.txt" },
+        { from: "dup/z.txt", to: "dup/z2.txt" },
+      ],
+    })
+    expect(maxInFlight).toBe(1)
+    expect(dupSourceResponse).toMatchObject({
+      body: {
+        value: {
+          failed: [{ pathname: "dup/z.txt" }],
+          moved: [{ pathname: "dup/z1.txt" }],
+        },
+      },
+      status: 200,
+    })
+  })
+
+  it("decodes all byte values accurately and strictly rejects invalid base64 padding, chars, and non-ASCII", async () => {
+    const allBytes = Uint8Array.from({ length: 256 }, (_, index) => index)
+    const validCases = [
+      { bytes: new Uint8Array(0), data: "", filename: "empty.bin" },
+      { bytes: new Uint8Array([0]), data: "AA==", filename: "one.bin" },
+      { bytes: new Uint8Array([0, 255]), data: "AP8=", filename: "two.bin" },
+      { bytes: new Uint8Array([1, 2, 3]), data: "AQID", filename: "three.bin" },
+      { bytes: allBytes, data: Buffer.from(allBytes).toString("base64"), filename: "all-bytes.bin" },
+    ]
+    for (const testCase of validCases) {
+      const response = await call("media.upload", {
+        files: [{ contentType: "application/octet-stream", data: testCase.data, filename: testCase.filename }],
+        folder: "b64",
+        section: "content",
+      })
+      expect(response.status, testCase.filename).toBe(200)
+      const [error, stored] = await storage.get(`b64/${testCase.filename}`)
+      expect(error).toBeUndefined()
+      expect(new Uint8Array(await stored!.arrayBuffer())).toEqual(testCase.bytes)
+    }
+
+    const invalidCases = [
+      "A",
+      "AA",
+      "AAA",
+      "=",
+      "==",
+      "A=",
+      "A==",
+      "====",
+      "A===",
+      "AA=A",
+      "AAA=AAAA",
+      "AAAA====",
+      "AA A",
+      "AA\nA",
+      "AA!A",
+      "AA-A",
+      "AA_A",
+      "īAAA",
+      "AĭAA",
+      "café",
+    ]
+    for (const invalid of invalidCases) {
+      await expect(call("media.upload", {
+        files: [{ data: invalid, filename: "bad.bin" }],
+        folder: "invalid",
+        section: "content",
+      }), JSON.stringify(invalid)).resolves.toMatchObject({ body: { code: "MEDIA_INPUT" }, status: 400 })
+    }
+
+    await expect(call("media.upload", {
+      files: [
+        { data: "AQID", filename: "first.bin" },
+        { data: "AA-A", filename: "second.bin" },
+      ],
+      folder: "atomic",
+      section: "content",
+    })).resolves.toMatchObject({ body: { code: "MEDIA_INPUT" }, status: 400 })
+    expect(await storage.head("atomic/first.bin")).toEqual([undefined, null])
+
+    const access = await consoleOperationAccess({ app: { access: { mode: "agent", sections: "all" }, user: null }, caller: "agent" })
+    const oversizedInvalid = "!".repeat(Math.ceil((maximumConsoleMediaUploadBytes + 3) / 3) * 4)
+    await expect(uploadConsoleMedia({
+      files: [{ data: oversizedInvalid, filename: "huge-invalid.bin" }],
+      section: "content",
+    }, access)).rejects.toMatchObject({ code: "MEDIA_INPUT", status: 400 })
   })
 })
