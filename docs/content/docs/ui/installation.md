@@ -48,7 +48,7 @@ Add this entry to `registries` in `components.json`:
 pnpm dlx shadcn@4.24.1 add @vitehub/theme @vitehub/example-button
 ```
 
-```tsx [src/App.tsx]
+```tsx [src/App.tsx] fragment
 import { ButtonExample } from "@/components/vitehub/example-button/ButtonExample"
 
 export default function App() {
@@ -99,7 +99,7 @@ Use your app's components alias in the import. You should see a row of buttons, 
 
 ### Registry examples
 
-Select a component to see its installed files and API names. To install just the component, remove `example-` from the last item in the command.
+Select a component to see its installed files and, where available, API names. To install just the component, remove `example-` from the last item in the command.
 
 ::
 
