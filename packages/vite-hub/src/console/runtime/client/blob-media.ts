@@ -118,7 +118,7 @@ const deleteFallbackConcurrency = 8
 
 function isBatchUnsupportedError(error: unknown): boolean {
   return error instanceof ConsoleRequestError
-    && (error.status === 400 || error.code === "WHOCALLS_INVALID_INPUT" || error.failureCode === "WHOCALLS_INVALID_INPUT")
+    && (error.code === "WHOCALLS_INVALID_INPUT" || error.failureCode === "WHOCALLS_INVALID_INPUT")
 }
 
 function isBatchAbortError(error: unknown): boolean {
@@ -168,12 +168,13 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
     batch: readonly string[],
     removed: string[],
     failed: Array<{ message: string, pathname: string }>,
-  ): Promise<void> {
+  ): Promise<string | undefined> {
+    let abortMessage: string | undefined
     const outcomes = Array.from<{ message: string, ok: false } | { ok: true }>({ length: batch.length })
     let nextIndex = 0
     const workerCount = Math.min(deleteFallbackConcurrency, batch.length)
     await Promise.all(Array.from({ length: workerCount }, async () => {
-      while (nextIndex < batch.length) {
+      while (abortMessage === undefined && nextIndex < batch.length) {
         const index = nextIndex++
         const pathname = batch[index]!
         try {
@@ -182,19 +183,22 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
           outcomes[index] = { ok: true }
         }
         catch (error) {
-          outcomes[index] = {
-            message: error instanceof Error ? error.message : "The object could not be deleted.",
-            ok: false,
-          }
+          const message = error instanceof Error ? error.message : "The object could not be deleted."
+          if (isBatchAbortError(error)) abortMessage ??= message
+          outcomes[index] = { message, ok: false }
         }
       }
     }))
-    for (let index = 0; index < batch.length; index++) {
+    for (let index = 0; index < nextIndex; index++) {
       const pathname = batch[index]!
       const outcome = outcomes[index]!
       if (outcome.ok) removed.push(pathname)
       else failed.push({ message: outcome.message, pathname })
     }
+    if (abortMessage !== undefined) {
+      for (const pathname of batch.slice(nextIndex)) failed.push({ message: abortMessage, pathname })
+    }
+    return abortMessage
   }
 
   async function page(query: { cursor?: string, folded: boolean, limit?: number, prefix: string }, signal?: AbortSignal): Promise<ConsoleBlobPage> {
@@ -272,8 +276,8 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
       for (let start = 0; start < deletable.length; start += deleteBatchSize) {
         const chunk = deletable.slice(start, start + deleteBatchSize)
         if (!batchDeleteSupported || chunk.length === 1) {
-          await removeIndividually(chunk, removed, failed)
-          continue
+          await removeIndividually(deletable.slice(start), removed, failed)
+          break
         }
         try {
           await requestConsole(base, { body: { action: "delete", pathnames: chunk, store: options.store }, method: "POST" })
@@ -289,7 +293,11 @@ export function createConsoleBlobMediaClient(base: string, options: ConsoleBlobM
             break
           }
           if (isBatchUnsupportedError(error)) batchDeleteSupported = false
-          await removeIndividually(chunk, removed, failed)
+          const message = await removeIndividually(chunk, removed, failed)
+          if (message !== undefined) {
+            for (const pathname of deletable.slice(start + chunk.length)) failed.push({ message, pathname })
+            break
+          }
         }
       }
       return { failed, removed }

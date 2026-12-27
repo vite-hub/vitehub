@@ -112,6 +112,28 @@ describe("Console Blob media client", () => {
     expect(mocks.request.mock.calls.every(([, options]) => !("pathnames" in (options?.body ?? {})))).toBe(true)
   })
 
+  it("stops scheduling deletes after a fallback worker loses access", async () => {
+    mocks.request
+      .mockRejectedValueOnce(new ConsoleRequestError(400, "Invalid input", { code: "WHOCALLS_INVALID_INPUT" }))
+      .mockRejectedValue(new ConsoleRequestError(401, "Sign in required."))
+    const client = createConsoleBlobMediaClient("/blob", { store: "media" })
+    const paths = Array.from({ length: 102 }, (_, index) => `${index}.png`)
+    await expect(client.remove(paths)).resolves.toEqual({
+      failed: paths.map(pathname => ({ message: "Sign in required.", pathname })),
+      removed: [],
+    })
+    expect(mocks.request).toHaveBeenCalledTimes(9)
+  })
+
+  it("keeps batching after a Blob input error", async () => {
+    const invalid = new ConsoleRequestError(400, "Invalid pathname", { code: "BLOB_INVALID_INPUT" })
+    mocks.request.mockRejectedValueOnce(invalid).mockRejectedValueOnce(invalid).mockResolvedValue({ deleted: true })
+    const client = createConsoleBlobMediaClient("/blob", { store: "media" })
+    await client.remove(["x".repeat(1025), "a.png"])
+    await client.remove(["b.png", "c.png"])
+    expect(mocks.request).toHaveBeenLastCalledWith("/blob", { body: { action: "delete", pathnames: ["b.png", "c.png"], store: "media" }, method: "POST" })
+  })
+
   it("fails the whole batch immediately on auth or missing-store errors without individual retries", async () => {
     mocks.request.mockRejectedValueOnce(new ConsoleRequestError(401, "Sign in required."))
     const client = createConsoleBlobMediaClient("/blob", { store: "media" })
