@@ -2,7 +2,7 @@ import { destr } from "destr"
 import { normalizeKey } from "unstorage"
 
 import type { KVPageOptions, KVDriverPage, ResolvedKVModuleOptions } from "../types.ts"
-import { assertKVKeyLength, assertKVTextValue } from "../errors.ts"
+import { assertKVKeyLength, assertKVTextValue, markStorageSupportsRawText } from "../errors.ts"
 import { createLazyKVRuntimeDriver, type KVDatabasesLoader } from "./driver.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
 import { createKVStorage, serializeKVValue } from "./create-storage.ts"
@@ -51,7 +51,7 @@ export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | 
   const driver = createLazyKVRuntimeDriver({ store, stores: { default: store, [name]: store } }, loadDatabases)
   const base = createKVStorage(driver)
   const { expiryItem, getAndDeleteItem, incrementItem, setIfAbsentItem, deleteIfEqualsItem } = driver
-  return {
+  const hosted: RuntimeStorage = {
     ...base,
     // SAFETY: The KV runtime decodes each stored value into the caller's type, as it does for getItem().
     getMany: base.getMany as RuntimeStorage["getMany"],
@@ -72,4 +72,6 @@ export function createHostedKVStorage(config: false | ResolvedKVModuleOptions | 
     }),
     deleteIfEqualsItem: deleteIfEqualsItem && (async (key, expected) => deleteIfEqualsItem(normalizedKey(key), serializeKVValue(expected, "deleteIfEquals"))),
   }
+  markStorageSupportsRawText(hosted)
+  return hosted
 }

@@ -35,6 +35,8 @@ export const consoleProjects = sqliteTable("console_projects", {
 }, table => [
   index("console_projects_team_idx").on(table.teamId),
   uniqueIndex("console_projects_team_url_uidx").on(table.teamId, table.url),
+  index("console_projects_public_key_idx").on(table.publicKey),
+  index("console_projects_url_idx").on(table.url),
 ])
 
 /**

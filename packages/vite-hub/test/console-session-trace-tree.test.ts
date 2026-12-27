@@ -4,6 +4,7 @@ import {
   formatTraceTokens,
   slowestTraceSpan,
   traceHarness,
+  traceStartBoundaryMs,
   traceTotals,
   traceTree,
 } from "../src/console/runtime/components/console-session-trace-model";
@@ -88,5 +89,18 @@ describe("Console session trace tree", () => {
 
   it("writes short token counts", () => {
     expect([0, 947, 1_000, 1_250, 2_000_000].map(formatTraceTokens)).toEqual(["0", "947", "1K", "1.3K", "2M"]);
+  });
+
+  it("handles empty, self-parenting, and corrupt spans and large boundary arrays without stack overflow", () => {
+    expect(traceTree([]).rows).toEqual([]);
+    const selfParent = span("self", { operation: "execute_tool", parentSpanId: "self-id", spanId: "self-id" });
+    const missingIds = span("missing", { operation: "chat", parentSpanId: undefined, spanId: undefined });
+    const built = traceTree([selfParent, missingIds]);
+    expect(built.rows).toHaveLength(2);
+    expect(built.subtree(selfParent)).toEqual([selfParent]);
+
+    const largeStarts = Array.from({ length: 150_000 }, (_, index) => 1_000_000 + index);
+    expect(traceStartBoundaryMs(2_000_000, largeStarts)).toBe(1_000_000);
+    expect(Number.isNaN(traceStartBoundaryMs(100, [50, Number.NaN, 10]))).toBe(true);
   });
 });

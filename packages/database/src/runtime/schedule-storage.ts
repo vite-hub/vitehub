@@ -43,8 +43,20 @@ function createTable(db: IdempotencyDatabase): Promise<void> {
   if (current) return current
   const promise = (async () => {
     const expiresAt = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
-    await queryRows(db, sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, expires_at ${expiresAt})`)
-    await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_expires_at ON ${table} (expires_at)`)
+    const statements = [
+      sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, expires_at ${expiresAt})`,
+      sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_expires_at ON ${table} (expires_at)`,
+    ]
+    if (!db.execute) {
+      const batch: unknown = Reflect.get(db, "batch")
+      const run: unknown = Reflect.get(db, "run")
+      if (typeof batch === "function" && typeof run === "function") {
+        await Reflect.apply(batch, db, [statements.map(statement => Reflect.apply(run, db, [statement]))])
+        ready.set(db, true)
+        return
+      }
+    }
+    for (const statement of statements) await queryRows(db, statement)
     if (db.execute) await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_schedule_kv_id_c ON ${table} (id COLLATE "C")`)
     ready.set(db, true)
   })()
@@ -86,15 +98,26 @@ export function createDatabaseScheduleStorage(db: IdempotencyDatabase): Schedule
   }
   const setMany: ScheduleStorage["setMany"] = async (entries) => {
     if (!entries.length) return
+    await createTable(db)
     const now = Date.now()
-    for (const chunk of chunkParameters(entries, { per: 3 })) {
+    const statements = chunkParameters(entries, { per: 3 }).map((chunk) => {
       const values = chunk.map(([key, value, options]) => {
         const expiresAt = options?.ttl === undefined ? null : now + Math.ceil(options.ttl * 1000)
         return sql`(${key}, ${JSON.stringify(value)}, ${expiresAt})`
       })
-      await run(sql`INSERT INTO ${table} (id, value, expires_at) VALUES ${sql.join(values, sql`, `)}
-        ON CONFLICT (id) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at`)
+      return sql`INSERT INTO ${table} (id, value, expires_at) VALUES ${sql.join(values, sql`, `)}
+        ON CONFLICT (id) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at`
+    })
+    if (statements.length > 1 && !db.execute) {
+      const batch: unknown = Reflect.get(db, "batch")
+      const runStatement: unknown = Reflect.get(db, "run")
+      if (typeof batch === "function" && typeof runStatement === "function") {
+        await Reflect.apply(batch, db, [statements.map(statement => Reflect.apply(runStatement, db, [statement]))])
+        await sweep(db, now)
+        return
+      }
     }
+    for (const statement of statements) await queryRows(db, statement)
     await sweep(db, now)
   }
   return {
@@ -107,11 +130,27 @@ export function createDatabaseScheduleStorage(db: IdempotencyDatabase): Schedule
     },
     async getMany(keys) {
       if (!keys.length) return []
+      await createTable(db)
       const found = new Map<string, unknown>()
       const unique = [...new Set(keys)]
-      for (const chunk of chunkParameters(unique, { reserved: 1 })) {
-        const rows = await run(sql`SELECT id, value FROM ${table} WHERE id IN (${sql.join(chunk.map(key => sql`${key}`), sql`, `)}) AND ${live()}`)
-        for (const row of rows) found.set(String(row.id), JSON.parse(String(row.value)))
+      const statements = chunkParameters(unique, { reserved: 1 }).map(chunk =>
+        sql`SELECT id, value FROM ${table} WHERE id IN (${sql.join(chunk.map(key => sql`${key}`), sql`, `)}) AND ${live()}`,
+      )
+      if (statements.length > 1 && !db.execute) {
+        const batch: unknown = Reflect.get(db, "batch")
+        if (typeof batch === "function") {
+          const batched: unknown = await Reflect.apply(batch, db, [statements.map(statement => db.all(statement))])
+          if (Array.isArray(batched)) {
+            for (const result of batched) {
+              if (!Array.isArray(result)) continue
+              for (const row of result) found.set(String(Reflect.get(Object(row), "id")), JSON.parse(String(Reflect.get(Object(row), "value"))))
+            }
+            return keys.map(key => found.has(key) ? found.get(key) : null)
+          }
+        }
+      }
+      for (const statement of statements) {
+        for (const row of await queryRows(db, statement)) found.set(String(row.id), JSON.parse(String(row.value)))
       }
       return keys.map(key => found.has(key) ? found.get(key) : null)
     },

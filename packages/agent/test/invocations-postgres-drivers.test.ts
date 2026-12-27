@@ -12,6 +12,7 @@ import { withDevPglite } from "../../database/src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 import { agentInvocationPostgresClient } from "../src/invocations/postgres-clients.ts"
 import { createPostgresAgentInvocationStore } from "../src/invocations/postgres-store.ts"
+import { postgresSummaryMatch } from "../src/invocations/postgres-summary.ts"
 import { postgresAgentInvocationTables } from "../src/invocations/postgres.ts"
 
 import type { AgentInvocationStoreCreateInput } from "../src/invocations.ts"
@@ -89,7 +90,7 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
     expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_capability_ids`) && /USING gin/i.test(statement))).toBe(true)
     expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_triggered_by`))).toBe(true)
     expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_agent_name_status_sequence`))).toBe(true)
-    expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_conversation`))).toBe(true)
+    expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_conversation_agent`))).toBe(true)
 
     const base = agentInvocationPostgresClient(pglite, "DB")
     const recorded: string[] = []
@@ -187,6 +188,107 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
       await store.create({ ...invocation("conv-other-agent"), agentName: "triage", createdAt: recent, origin: "telegram", status: "completed", threadId: "thread-1", updatedAt: recent })
       await expect(store.list({ agentName: "reviewer", conversation: { origin: "telegram", threadId: "thread-1" } })).resolves.toMatchObject({ invocations: [{ id: "conv-tg" }] })
       await expect(store.list({ conversation: { origin: "telegram", threadId: "thread-1" } })).resolves.toMatchObject({ invocations: [{ id: "conv-other-agent" }, { id: "conv-tg" }] })
+    }
+    finally {
+      await pglite.close()
+    }
+  }, 30_000)
+
+  it("uses expression indexes for conversation list and deleteUser on PGlite and supports unmigrated DML-only journals", async () => {
+    const dataDir = tempDirSync("vitehub-agent-pglite-idx-")
+    const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
+    const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+    const pglite = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
+    const idxPrefix = "pg_idx_"
+    const ddl = await journalMigration(idxPrefix)
+    for (const statement of ddl) await pglite.exec(statement.replaceAll('"public".', ""))
+    expect(ddl.some(statement => statement.includes(`${idxPrefix}invocations_conversation_sequence`))).toBe(true)
+    expect(ddl.some(statement => statement.includes(`${idxPrefix}invocations_auth_user_id`))).toBe(true)
+
+    const base = agentInvocationPostgresClient(pglite, "DB")
+    const recorded: Array<{ params?: unknown[], sql: string }> = []
+    const wrap = (query: AgentInvocationPostgresQuery): AgentInvocationPostgresQuery => ({
+      unsafe: (statement, parameters) => {
+        recorded.push({ params: parameters, sql: statement })
+        return query.unsafe(statement, parameters)
+      },
+    })
+    const tracked: AgentInvocationPostgresClient = {
+      ...wrap(base),
+      begin: run => base.begin(tx => run(wrap(tx))),
+    }
+    try {
+      await pglite.exec(`
+        INSERT INTO ${idxPrefix}invocations (id, status, agent_name, trace_id, search, summary, capability_ids, triggered_by, updated_at, record)
+        SELECT
+          'inv-' || i, 'completed', 'support', 'trace-' || i, 'msg ' || i,
+          json_build_object('id', 'inv-' || i, 'status', 'completed', 'agentName', 'support', 'traceId', 'trace-' || i,
+            'origin', 'web', 'threadId', 'thread-' || (i % 500), 'authUserId', 'user-' || (i % 500),
+            'createdAt', '${timestamp}', 'updatedAt', '${timestamp}')::text,
+          '[]'::jsonb, NULL, '${timestamp}',
+          json_build_object('id', 'inv-' || i, 'status', 'completed', 'agentName', 'support', 'traceId', 'trace-' || i,
+            'origin', 'web', 'threadId', 'thread-' || (i % 500), 'authUserId', 'user-' || (i % 500),
+            'createdAt', '${timestamp}', 'updatedAt', '${timestamp}', 'observations', '[]'::json)::text
+        FROM generate_series(1, 2000) AS i;
+        ANALYZE ${idxPrefix}invocations;
+      `)
+
+      const store = createPostgresAgentInvocationStore({ client: () => tracked, maxAge: false, maxRecords: false, tablePrefix: idxPrefix })
+      recorded.length = 0
+      const page = await store.list({ conversation: { origin: "web", threadId: "thread-7" }, limit: 10 })
+      expect(page.invocations).toHaveLength(4)
+      const listQuery = recorded.find(entry => entry.sql.includes("SELECT sequence::text AS sequence, summary"))!
+      const listPlan = (await base.unsafe(`EXPLAIN (ANALYZE, BUFFERS) ${listQuery.sql}`, listQuery.params as never))
+        .map(row => String(row["QUERY PLAN"])).join("\n")
+      expect(listPlan).toContain(`${idxPrefix}invocations_conversation_sequence`)
+      expect(listPlan).not.toContain("Seq Scan")
+      expect(listPlan).not.toContain("Sort Key:")
+
+      let deletePlan = ""
+      await base.begin(async (tx) => {
+        await tx.unsafe("SAVEPOINT plan_check")
+        deletePlan = (await tx.unsafe(`EXPLAIN (ANALYZE, BUFFERS) DELETE FROM ${idxPrefix}invocations WHERE ${postgresSummaryMatch("authUserId", "$1::text")} RETURNING id`, [JSON.stringify("user-7")]))
+          .map(row => String(row["QUERY PLAN"])).join("\n")
+        await tx.unsafe("ROLLBACK TO SAVEPOINT plan_check")
+      })
+      expect(deletePlan).toContain(`${idxPrefix}invocations_auth_user_id`)
+      expect(deletePlan).not.toContain("Seq Scan")
+      expect(await store.deleteUser("user-7")).toHaveLength(4)
+
+      await pglite.exec(`DROP INDEX ${idxPrefix}invocations_conversation_agent, ${idxPrefix}invocations_conversation_sequence, ${idxPrefix}invocations_auth_user_id`)
+      await pglite.exec(`CREATE INDEX ${idxPrefix}invocations_conversation ON ${idxPrefix}invocations
+        (((summary::json -> 'origin')::text), ((summary::json -> 'threadId')::text), agent_name, sequence DESC)
+        WHERE ((summary::json -> 'threadId')::text) IS NOT NULL`)
+      expect((await store.list({ conversation: { origin: "web", threadId: "thread-8" } })).invocations).toHaveLength(4)
+      expect(await store.deleteUser("user-9")).toHaveLength(4)
+      await pglite.exec(`DROP INDEX ${idxPrefix}invocations_conversation`)
+      const annotations = { note: "before\u0000after\ud800" }
+      await store.create({ ...invocation("legacy"), annotations })
+      const upgraded = createPostgresAgentInvocationStore({ client: () => ({ ...base }), maxAge: false, maxRecords: false, tablePrefix: idxPrefix })
+      await expect(upgraded.list({ conversation: { origin: "web", threadId: "thread-8" } })).resolves.toMatchObject({ invocations: expect.any(Array) })
+      for (const statement of ddl.filter(sql => sql.includes("_conversation_agent") || sql.includes("_conversation_sequence") || sql.includes("_auth_user_id"))) {
+        await pglite.exec(statement.replaceAll('"public".', ""))
+      }
+      const [restored] = await base.unsafe(`SELECT to_regclass($1) IS NOT NULL AS conv, to_regclass($2) IS NOT NULL AS auth`, [`${idxPrefix}invocations_conversation_sequence`, `${idxPrefix}invocations_auth_user_id`])
+      expect(restored).toEqual({ auth: true, conv: true })
+      const longId = Array.from({ length: 120 }, () => crypto.randomUUID()).join("")
+      await upgraded.create({ ...invocation("indexed"), annotations, authUserId: longId, threadId: longId })
+      expect(await upgraded.deleteUser(`${longId}-other`)).toEqual([])
+      for (const id of ["legacy", "indexed"]) {
+        expect((await upgraded.getSummary(id))?.annotations).toEqual(annotations)
+      }
+
+      await pglite.exec(`DROP INDEX ${idxPrefix}invocations_conversation_agent, ${idxPrefix}invocations_conversation_sequence, ${idxPrefix}invocations_auth_user_id`)
+      await pglite.exec("CREATE ROLE inv_dml_only; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO inv_dml_only; SET ROLE inv_dml_only")
+      try {
+        const dmlStore = createPostgresAgentInvocationStore({ client: () => ({ ...base }), maxAge: false, maxRecords: false, tablePrefix: idxPrefix })
+        const res = await dmlStore.list({ conversation: { origin: "web", threadId: "thread-8" } })
+        expect(res.invocations).toHaveLength(4)
+        expect(await dmlStore.deleteUser("user-8")).toHaveLength(4)
+      }
+      finally {
+        await pglite.exec("RESET ROLE; REVOKE ALL ON ALL TABLES IN SCHEMA public FROM inv_dml_only; DROP ROLE inv_dml_only")
+      }
     }
     finally {
       await pglite.close()

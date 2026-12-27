@@ -766,10 +766,7 @@ async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
     if (!ui) return
     ui.addViteHubUIRuntime({
       hook: (name, callback) => Reflect.apply(hook, nuxt, [name, callback]),
-      options: {
-        build: { transpile: ((nuxt.options.build ??= {}).transpile ??= []) },
-        plugins: (nuxt.options.plugins ??= []),
-      },
+      options: { build: { transpile: ((nuxt.options.build ??= {}).transpile ??= []) }, plugins: (nuxt.options.plugins ??= []), vite: (nuxt.options.vite ??= {}) },
     })
     ui.addViteHubUIComponents(nuxt)
   })
@@ -943,6 +940,9 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   }
   nuxt.options.vite ??= {}
   nuxt.options.vite.root ??= rootDir
+  const viteBuild = (nuxt.options.vite.build ??= {})
+  const rolldownExperimental = ((viteBuild.rolldownOptions ??= {}).experimental ??= {})
+  rolldownExperimental.lazyBarrel ??= true
   const configuredDatabaseDiscoveryRoot = configuredProjectRoot(rootDir, options.database)
   const effectiveBlob = consoleOptions ? options.blob : false
   const explicitBlob = explicitBlobOption(effectiveBlob)

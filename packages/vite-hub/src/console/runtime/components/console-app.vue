@@ -58,7 +58,7 @@ import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
 import ConsoleCommandList from "./console-command-list.vue";
 import { createSessionFilterHandler, sessionFilterGroups as buildSessionFilterGroups, sessionAgentScope } from "./console-session-filters";
-import { formatConsoleUsageCost } from "./console-usage-model";
+import { formatConsoleUsageCost, formatConsoleUsageTokens } from "./console-usage-model";
 import { refreshCapabilityFilteredInvocations, useConsoleSessionBootstrap } from "./console-session-bootstrap";
 import { hasActiveConsoleInvocations, resolveConsoleInvocationListPollInterval } from "./console-polling";
 import "./console-session.css";
@@ -573,14 +573,7 @@ function invocationCostDisplay(value: unknown): string | undefined {
 
 function invocationTokenDisplay(value: unknown): string | undefined {
   const total = numericValue(invocationUsage(value)?.totalTokens);
-  return total === undefined ? undefined : formatTokens(total);
-}
-
-function formatTokens(value: number): string {
-  return new Intl.NumberFormat("en", {
-    maximumFractionDigits: 1,
-    notation: value >= 10_000 ? "compact" : "standard",
-  }).format(value);
+  return total === undefined ? undefined : formatConsoleUsageTokens(total);
 }
 
 function invocationConfiguration(value: unknown): AgentInvocationConfiguration | undefined {
