@@ -67,7 +67,7 @@ export type { AgentChannelWebhookRouteOptions } from "./route-runtime.ts"
 export { inheritAgentLayerOptions } from "../agent-layers.ts"
 export { decodeColocatedAgentSkills, inspectAgentSkillFiles, withColocatedAgentSkills } from "../internal/colocated-agent-skills.ts"
 
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import "../index.ts"
 export { runAgentInline, runAgentWithContext, streamAgentInline } from "../internal/agent-run.ts"
 export { opensLibsqlAgentState } from "../internal/agent-state-runtime.ts"

@@ -643,9 +643,11 @@ describe("gmail() Channel", () => {
     const { extendLock, loseLease, state, values } = createLeaseState({ historyId: "100" })
     const [gate, release] = createGate()
     const [running, started] = createGate()
+    let inFlight = 0
     const dispatch = vi.fn(async (messages: readonly { id: string }[]) => {
-      if (messages[0]?.id === "m1") {
-        started()
+      if (messages[0]?.id !== "m6") {
+        inFlight += 1
+        if (inFlight === 5) started()
         await gate
       }
       return { failed: 0, items: [], nextCursor: null, processed: messages.length, skipped: 0 }
@@ -1160,11 +1162,11 @@ describe("gmail() Channel", () => {
     })
     const sync = { bodyLimit: 1000, client: testGmailClient(fetch), dispatch, notificationHistoryId: "110", state: { keyPrefix: "mail:", state } }
     await expect(syncGmailMailbox(sync)).rejects.toBe(failure)
-    expect([...delivered].sort()).toEqual(failureKind === "body" ? ids.slice(0, count - 1).sort() : ["m1", "m2", "m4", "m5"])
+    expect([...delivered].sort()).toEqual(failureKind === "body" ? ids.slice(0, count - 1).sort() : ["m1", "m2", "m4", "m5", "m6"])
     expect(await storedCursor(state)).toBe("100")
     await syncGmailMailbox(sync)
     expect([...delivered].sort()).toEqual([...ids].sort())
-    expect(bodyFetches).toEqual(failureKind === "body" ? [...ids, failingId] : [...ids, "m3", "m6"])
+    expect(bodyFetches).toEqual(failureKind === "body" ? [...ids, failingId] : [...ids, "m3"])
     expect(await storedCursor(state)).toBe(mode === "history" ? "110" : "300")
     expect(await storedProgress(state)).toBeNull()
   })
@@ -1468,7 +1470,7 @@ describe("gmail() Channel", () => {
       if (id) return Response.json(apiMessage(id, `Message ${id}`))
     })
     const driver = vi.fn(({ input }: { input: { prompt?: unknown } }) => {
-      vi.setSystemTime(Date.now() + 1_100)
+      vi.setSystemTime(Date.now() + 3_100)
       return String(input.prompt)
     })
     const agent = defineAgent({ channels: { gmail: gmail({ fetch, prompt: message => message.id }) }, driver: { run: driver }, name: "push-budget" })
@@ -3411,5 +3413,134 @@ describe("gmail({ connection })", () => {
     const status = await readGmailChannelStatus(binding)
     expect(status.retrying).toEqual([])
     expect(status.skipped).toEqual([expect.objectContaining({ attempts: 2, id: "m-500" })])
+  })
+
+  it("coalesces DO checkpoints, slides fast messages past slow ones, and skips duplicate Gmail metadata updates", async () => {
+    const google = await createGoogleWithEnv()
+    const ids = Array.from({ length: 20 }, (_, i) => `m${i + 1}`)
+    const fetch = interceptGoogleFetch(google.fetch, (url) => {
+      const id = /\/messages\/(m\d+)$/.exec(url.pathname)?.[1]
+      if (id) return Response.json(apiMessage(id, `Message ${id}`))
+    })
+    const backing = createMemoryAgentInvocationStore()
+    let metadataUpdates = 0
+    const getSummary = vi.fn(backing.getSummary.bind(backing))
+    const getSummaries = vi.fn(backing.getSummaries!.bind(backing))
+    const store = {
+      ...backing,
+      getSummaries,
+      getSummary,
+      update: async (...args: Parameters<typeof backing.update>) => {
+        const input = args[1]
+        if (input && ("channelId" in input || "origin" in input || "threadId" in input)) metadataUpdates += 1
+        return await backing.update(...args)
+      },
+    }
+    const invocations = defineAgentInvocations({ store })
+    const [slowGate, releaseSlow] = createGate()
+    const started: string[] = []
+    const completed: string[] = []
+    const agent = defineAgent({
+      channels: { gmail: gmail({ fetch, prompt: message => message.id }) },
+      driver: {
+        run: async ({ input }) => {
+          const id = String(input.prompt)
+          started.push(id)
+          if (id === "m1") await slowGate
+          completed.push(id)
+          return `ok:${id}`
+        },
+      },
+      invocations,
+      name: "sliding-coalesced",
+      runtime: false,
+    })
+    const { requests, state } = countingCloudflareState()
+    const handler = createChannelWebhookRouteHandler(agent)
+    const push = async (historyId: number, msgId: string) => {
+      const tasks: Promise<unknown>[] = []
+      const res = await handler(await pushRequest(google, historyId, msgId), "gmail", {
+        agentName: "sliding-coalesced",
+        waitUntil: task => void tasks.push(task),
+        webhookState: () => state,
+      })
+      await Promise.all(tasks)
+      return res.status
+    }
+    expect(await push(100, "init-100")).toBe(204)
+    google.history.set("100", { historyId: "200", ids })
+    getSummary.mockClear()
+    getSummaries.mockClear()
+    metadataUpdates = 0
+
+    let burstStatus = 0
+    const doCalls = await requests(async () => {
+      const running = push(200, "burst-200").then(status => { burstStatus = status })
+      await vi.waitFor(() => expect(completed.length).toBe(19))
+      expect(completed).not.toContain("m1")
+      releaseSlow()
+      await running
+    })
+    expect(burstStatus).toBe(204)
+    expect(completed).toHaveLength(20)
+    expect(doCalls.filter(call => call === "cacheMutateWithLock")).toHaveLength(1)
+    expect(getSummaries).toHaveBeenCalledTimes(1)
+    expect(metadataUpdates).toBe(0)
+    const stored = await invocations.getByRunId(channelMessageRunId("gmail", "m1"), "sliding-coalesced")
+    expect(stored).toMatchObject({ channelId: "gmail", origin: "gmail", status: "completed" })
+  })
+
+  it("checkpoints partial progress on mid-burst deadline and persists per-message failures during coalesced settlement", async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `m${i + 1}`)
+    const client: GmailClient = async (request) => {
+      if (request.path === "history") {
+        return { historyId: "200", history: [{ messagesAdded: ids.map(id => ({ message: { id, labelIds: ["INBOX"] } })) }] }
+      }
+      const id = request.path.replace("messages/", "")
+      return apiMessage(id, `Subject ${id}`)
+    }
+    const { state } = countingCloudflareState()
+    await state.connect()
+    await state.set("mail:mailbox", { historyId: "100" })
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const delivered: string[] = []
+    const deadlineResult = await syncGmailMailbox({
+      bodyLimit: 1000,
+      client,
+      deadlineMs: 3_000,
+      dispatch: async (messages) => {
+        const id = messages[0]!.id
+        delivered.push(id)
+        vi.setSystemTime(Date.now() + 700)
+        return { failed: 0, items: [{ id, key: id, status: "completed" }], nextCursor: null, processed: 1, skipped: 0 }
+      },
+      notificationHistoryId: "200",
+      state: { keyPrefix: "mail:", state },
+    })
+    expect(deadlineResult).toEqual({ finished: false })
+    expect(delivered.length).toBe(5)
+    expect(await storedProgress(state)).toMatchObject({ pendingIds: ["m6", "m7", "m8", "m9", "m10"] })
+
+    vi.useRealTimers()
+    const { state: failState } = countingCloudflareState()
+    await failState.connect()
+    await failState.set("mail:mailbox", { historyId: "100" })
+    const failResult = await syncGmailMailbox({
+      bodyLimit: 1000,
+      client,
+      dispatch: async (messages) => {
+        const id = messages[0]!.id
+        if (id === "m4") return { failed: 1, items: [{ error: "boom", id, key: id, status: "failed" }], nextCursor: null, processed: 0, skipped: 0 }
+        return { failed: 0, items: [{ id, key: id, status: "completed" }], nextCursor: null, processed: 1, skipped: 0 }
+      },
+      notificationHistoryId: "200",
+      state: { keyPrefix: "mail:", state: failState },
+    })
+    expect(failResult).toEqual({ finished: true })
+    expect(await storedProgress(failState)).toMatchObject({
+      attempts: { m4: { attempts: 1, error: "The Invocation failed." } },
+      pendingIds: [],
+      retryIds: ["m4"],
+    })
   })
 })
