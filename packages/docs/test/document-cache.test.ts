@@ -199,12 +199,14 @@ it("serves a page from the parse that built the search index", async () => {
   const search = () => server.fetch(new Request("https://docs.example.com/api/_docs/search.json"))
   expect((await search()).status).toBe(200)
   const reads = getItem.mock.calls.length
+  const parses = parsed.mock.calls.length
   expect((await search()).status).toBe(200)
   const response = await server.fetch(
     new Request("https://docs.example.com/api/_docs/page/docs/kv.json"),
   )
   expect(response.status).toBe(200)
   expect(getItem).toHaveBeenCalledTimes(reads)
+  expect(parsed).toHaveBeenCalledTimes(parses)
 })
 
 it("returns parsed credits beside a cached page document", async () => {

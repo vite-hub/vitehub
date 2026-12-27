@@ -5,8 +5,8 @@ import type { EventHandler, EventHandlerRequest } from "nitro/h3"
 import manifest from "#docs/manifest"
 import { docsIndexedPages, docsManifestPages, docsPanelSearchSections, docsUnindexedSearchSections } from "../../navigation.ts"
 import { docsSearchSections } from "../../markdown.ts"
-import { getCachedDocsPage, readDocsPageSource } from "../content.ts"
-import { parseDocsSearchDocument } from "../documents.ts"
+import { getCachedDocsPage, readDocsPage, readDocsPageSource } from "../content.ts"
+import { parseDocsSearchDocument, searchUsesPageParser } from "../documents.ts"
 import { readDocsFile } from "../files.ts"
 
 import type { DocsPage, DocsSearchSection } from "../../types.ts"
@@ -33,7 +33,7 @@ export function createSearchHandler(dev: boolean): SearchHandler {
       cache.set(page, { markdown, records })
       return records
     }
-    const cached = getCachedDocsPage(page)
+    const cached = searchUsesPageParser ? readDocsPage(page) : getCachedDocsPage(page)
     const document = cached !== undefined
       ? await cached
       : await (async () => {

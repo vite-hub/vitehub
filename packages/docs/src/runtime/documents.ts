@@ -17,6 +17,7 @@ export const docsParserOptions: DocsParserOptions = {
   plugins: [...parser.plugins ?? [], docsImageSizes(imageSizes)],
 }
 export const parseDocsDocument = createDocsParser(docsParserOptions)
+export const searchUsesPageParser = Boolean(parser.plugins?.length)
 let searchParser: ((markdown: string) => Promise<DocsDocument>) | undefined
 export const parseDocsSearchDocument = (markdown: string): Promise<DocsDocument> =>
-  (searchParser ??= parser.plugins?.length ? parseDocsDocument : createDocsSearchParser({ ...docsParserOptions, plugins: [] }))(markdown)
+  (searchParser ??= searchUsesPageParser ? parseDocsDocument : createDocsSearchParser({ ...docsParserOptions, plugins: [] }))(markdown)
