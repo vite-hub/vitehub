@@ -186,7 +186,7 @@ export type AgentRuntimeModule =
 export function agentRuntimeModule(entry: AgentRuntimeModule): string {
   return ownModule(import.meta.url, entry)
 }
-export type ChannelsRuntimeModule = "server" | "server/internal"
+export type ChannelsRuntimeModule = "server" | "server/internal" | "server/install"
 
 /** Resolve generated imports from Agent's own Channels dependency, with a source fallback for unbuilt workspaces. */
 export function channelsRuntimeModule(entry: ChannelsRuntimeModule): string {
@@ -3073,14 +3073,14 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           module: moduleImportSpecifier(join(generatedRoot, generatedAgentRegistryDevPlugin), join(generatedRoot, generatedAgentRegistry)),
         },
         {
-          from: channelsRuntimeModule("server/internal"),
+          from: channelsRuntimeModule("server/install"),
           install: "installChannelKV",
           module: config.plugins?.some(plugin => plugin.name === "@vite-hub/kv/vite")
             ? getInternalAgentOptions(agent)?.kvImport ?? frameworkOptions?.kvImport ?? "@vite-hub/kv"
             : undefined,
         },
         {
-          from: channelsRuntimeModule("server/internal"),
+          from: channelsRuntimeModule("server/install"),
           install: "installChannelServerEnv",
           module: config.plugins?.some(plugin => plugin.name === "@vite-hub/env/vite") ? "#vitehub/env/server" : undefined,
         },
