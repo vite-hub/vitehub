@@ -61,7 +61,37 @@ describe("Auth tables", () => {
     const expected = betterAuthTables()
     const expectedPasskey = expected.passkey!
     expectedPasskey.fields = { ...expectedPasskey.fields, counter: { ...expectedPasskey.fields.counter!, bigint: true } }
+    expected.session!.indexes = [
+      { name: "session_active_organization_idx", columns: ["activeOrganizationId"], where: "active_organization_id IS NOT NULL" },
+    ]
+    expected.account!.indexes = [
+      { name: "account_provider_account_idx", columns: ["providerId", "accountId"] },
+    ]
+    expected.invitation!.indexes = [
+      { name: "invitation_lower_email_status_expires_idx", columns: [{ expression: "lower(email)" }, "status", "expiresAt"] },
+      { name: "invitation_org_status_expires_idx", columns: ["organizationId", "status", "expiresAt"] },
+    ]
     expect(normalized(authTableSpecs)).toEqual(normalized(expected))
+  })
+
+  it("includes composite, partial, and expression lookup indexes on session, account, and invitation in both dialects", () => {
+    const sqliteNames = (table: typeof authSqliteSchema[keyof typeof authSqliteSchema]) =>
+      getSqliteTableConfig(table).indexes.map(index => index.config.name)
+    const postgresNames = (table: typeof authPostgresSchema[keyof typeof authPostgresSchema]) =>
+      getPostgresTableConfig(table).indexes.map(index => index.config.name)
+
+    expect(sqliteNames(authSqliteSchema.session)).toContain("session_active_organization_idx")
+    expect(postgresNames(authPostgresSchema.session)).toContain("session_active_organization_idx")
+    expect(sqliteNames(authSqliteSchema.account)).toContain("account_provider_account_idx")
+    expect(postgresNames(authPostgresSchema.account)).toContain("account_provider_account_idx")
+    expect(sqliteNames(authSqliteSchema.invitation)).toEqual(expect.arrayContaining([
+      "invitation_lower_email_status_expires_idx",
+      "invitation_org_status_expires_idx",
+    ]))
+    expect(postgresNames(authPostgresSchema.invitation)).toEqual(expect.arrayContaining([
+      "invitation_lower_email_status_expires_idx",
+      "invitation_org_status_expires_idx",
+    ]))
   })
 
   it("names SQLite and Postgres columns as the Better Auth CLI does", () => {

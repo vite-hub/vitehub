@@ -223,4 +223,41 @@ describe("readConsoleAccount", () => {
     const { teams } = await readConsoleAccount(db, { id: "u1" }, undefined)
     expect(teams.slice(2).map(team => team.owner)).toEqual(Array.from({ length: 100 }, (_, index) => `Owner ${index + 1}`))
   })
+
+  it("guards the personal team owner subquery with CASE WHEN so shared teams skip scanning members", async () => {
+    const queries: string[] = []
+    const { client, db } = await openConsoleDatabase({
+      foreignKeys: false,
+      logger: {
+        logQuery(query) {
+          queries.push(query)
+        },
+      },
+    })
+    await client.executeMultiple(`
+      INSERT INTO user (id, name, email) VALUES ('u1', 'Ada', 'ada@example.com'), ('U2', 'Bob', 'bob@example.com');
+      INSERT INTO organization (id, name, slug, created_at) VALUES
+        ('t1', 'Personal', 'personal-u1', 1),
+        ('t2', 'Shop', 'shop', 2),
+        ('t3', 'Personal', 'personal-u2', 3),
+        ('t4', 'Personal Lab', 'personal-lab', 4);
+      INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES
+        ('m1', 't1', 'u1', 'owner', 1),
+        ('m2', 't2', 'u1', 'owner', 2),
+        ('m3', 't2', 'U2', 'member', 3),
+        ('m4', 't3', 'U2', 'owner', 4),
+        ('m5', 't3', 'u1', 'member', 5),
+        ('m6', 't4', 'u1', 'owner', 6);
+    `)
+    const { teams } = await readConsoleAccount(db, { id: "u1", name: "Ada", email: "ada@example.com" }, "t2")
+    expect(teams).toEqual([
+      { id: "t1", name: "Personal", slug: "personal-u1" },
+      { id: "t2", name: "Shop", slug: "shop" },
+      { id: "t3", name: "Personal", slug: "personal-u2", owner: "Bob" },
+      { id: "t4", name: "Personal Lab", slug: "personal-lab" },
+    ])
+    const membershipQuery = queries.find(query => query.includes("personal_member"))
+    expect(membershipQuery).toBeDefined()
+    expect(membershipQuery).toMatch(/case\s+when\s+"organization"\."slug"\s+glob\s+\?\s+and\s+"organization"\."slug"\s+<>\s+\?\s+then\s+\(+select/i)
+  })
 })
