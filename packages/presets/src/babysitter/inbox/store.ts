@@ -7,7 +7,7 @@ import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
 import { isRuntimeNumber, isRuntimeRecord, isRuntimeString } from '../../internal/runtime-type.ts'
-import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
+import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, readClaimState, readSnapshotRow, readSnapshotRows, snapshotBatchSize, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
 import { nonDefaultBase } from '../stack.ts'
 import { isBabysitterCheckRun } from '../check-run.ts'
@@ -375,12 +375,8 @@ export class PullRequestInbox {
     return snapshot
   }
   private async getIn(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<Snapshot | undefined> {
-    const row = await this.readSnapshotRow(tx, repository, number)
+    const row = await readSnapshotRow(tx, this.tables.pullRequests, this.scope, repository, number)
     return row && this.decodeSnapshot(row)
-  }
-  private async readSnapshotRow(tx: PullRequestInboxExecutor, repository: string, number: number) {
-    const [row] = await tx.execute(`SELECT value, summary, status, generation FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
-    return row
   }
   private decodeSnapshot(row: PullRequestInboxRow): Snapshot {
     const value = stringValue(row.value)
@@ -401,20 +397,14 @@ export class PullRequestInbox {
   /** Keep a leased PR pending without loading its comments and reviews. */
   async getUnlessLeased(repository: string, number: number): Promise<Snapshot | 'leased' | undefined> {
     await this.init()
-    const [row] = await this.storage.execute(`SELECT CASE WHEN lease IS NULL THEN value END AS value,
-      CASE WHEN lease IS NULL THEN summary END AS summary
-      FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
+    const row = await readSnapshotRow(this.storage, this.tables.pullRequests, this.scope, repository, number, 'unlessLeased')
     if (!row) return undefined
     return row.value === null ? 'leased' : this.decodeSnapshot(row)
   }
   /** Reads only the indexed columns `claimStopReason` needs, with no snapshot parse. */
   async claimState(repository: string, number: number): Promise<ClaimState | undefined> {
     await this.init()
-    const [row] = await this.storage.execute(`SELECT lease, lease_until, status, state, head_sha FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
-    if (!row) return undefined
-    const status = stringValue(row.status)
-    if (status !== 'ready' && status !== 'working' && status !== 'waiting' && status !== 'terminal') return undefined
-    return { lease: row.lease === null ? null : stringValue(row.lease), leaseUntil: Number(row.lease_until), status, state: row.state === null ? undefined : stringValue(row.state), headSha: row.head_sha === null ? undefined : stringValue(row.head_sha) }
+    return await readClaimState(this.storage, this.tables.pullRequests, this.scope, repository, number)
   }
   async all(): Promise<Snapshot[]> {
     if (!this.repositories.length) return []
@@ -1161,7 +1151,7 @@ export class PullRequestInbox {
         isFeedback,
         isOutcomeComment: comment => this.isOutcomeComment(comment),
         cleanReviewComments: snapshot => this.cleanReviewComments(snapshot),
-        readSnapshotRow: (executor, repository, number) => this.readSnapshotRow(executor, repository, number),
+        readSnapshotRow: (executor, repository, number) => readSnapshotRow(executor, this.tables.pullRequests, this.scope, repository, number),
         decodeSnapshot: row => this.decodeSnapshot(row),
         put: (executor, snapshot, prior) => this.put(executor, snapshot, prior),
         empty: (repository, number) => this.empty(repository, number),

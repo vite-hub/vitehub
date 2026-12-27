@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
 import { isRuntimeString } from '../../internal/runtime-type.ts'
 
+import type { ClaimState } from './claim-state.ts'
 import type { SqliteAgentStateExtension, SqliteAgentStateExtensionExecutor, SqliteAgentStateRow } from '@vite-hub/agent/state'
 
 export type PullRequestInboxRow = SqliteAgentStateRow
@@ -11,6 +12,23 @@ export type PullRequestInboxExecutor = SqliteAgentStateExtensionExecutor
 export interface PullRequestInboxTables { pullRequests: string; deliveries: string; meta: string; schemaVersion: string }
 
 export const snapshotBatchSize = 32
+
+export async function readSnapshotRow(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, number: number, mode: 'full' | 'unlessLeased' = 'full') {
+  const columns = mode === 'full'
+    ? 'value, summary, status, generation'
+    : `CASE WHEN lease IS NULL THEN value END AS value,
+       CASE WHEN lease IS NULL THEN summary END AS summary`
+  const [row] = await tx.execute(`SELECT ${columns} FROM ${table} WHERE scope=? AND repository=? AND number=?`, [scope, repository, number])
+  return row
+}
+
+export async function readClaimState(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, number: number): Promise<ClaimState | undefined> {
+  const [row] = await tx.execute(`SELECT lease, lease_until, status, state, head_sha FROM ${table} WHERE scope=? AND repository=? AND number=?`, [scope, repository, number])
+  if (!row) return undefined
+  const status = String(row.status)
+  if (status !== 'ready' && status !== 'working' && status !== 'waiting' && status !== 'terminal') return undefined
+  return { lease: row.lease === null ? null : String(row.lease), leaseUntil: Number(row.lease_until), status, state: row.state === null ? undefined : String(row.state), headSha: row.head_sha === null ? undefined : String(row.head_sha) }
+}
 
 export async function readSnapshotRows(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, numbers: number[]): Promise<Map<number, PullRequestInboxRow>> {
   const rows = await tx.execute(`SELECT number, value, summary, status, generation FROM ${table} WHERE scope=? AND repository=? AND number IN (${numbers.map(() => '?').join(',')})`, [scope, repository, ...numbers])
