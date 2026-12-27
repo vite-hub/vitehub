@@ -194,6 +194,8 @@ it("lazy-loads owner modules on demand, respects setter overrides, and handles m
   expect(lazy.has("formsVite")).toBe(true)
   expect(lazy.modules.formsVite).toBe(formsReal)
 
-  expect(lazy.modules.syncVite).toBeUndefined()
-  expect(loaded).toEqual(["@vite-hub/forms/vite", "@vite-hub/sync/vite"])
+  expect(() => lazy.modules.syncVite).toThrow("async module")
+  installed.add("@vite-hub/blob")
+  expect(() => lazy.modules.blobVite).toThrow("missing")
+  expect(loaded).toEqual(["@vite-hub/forms/vite", "@vite-hub/sync/vite", "@vite-hub/blob/vite"])
 })

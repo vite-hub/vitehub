@@ -119,7 +119,6 @@ export function consoleRouteLucideNames(): string[] {
  */
 export function consoleIcons(): Plugin {
   let cachedSet: IconSet | undefined;
-  const sourceCache = new Map<string, string>();
   const loadLucideSet = (): IconSet => {
     if (cachedSet) return cachedSet;
     const require = createRequire(import.meta.url);
@@ -137,7 +136,7 @@ export function consoleIcons(): Plugin {
     load: {
       filter: { id: /^\0virtual:vitehub-console-icons(?:\/routes)?$/ },
       handler(id) {
-        const names = id === `\0${routeVirtualId}` ? routeLucideNamesWithCache(sourceCache) : bootLucideNamesWithCache(sourceCache);
+        const names = id === `\0${routeVirtualId}` ? consoleRouteLucideNames() : consoleBootLucideNames();
         return `export default ${JSON.stringify(buildIconCollection(loadLucideSet(), names))};\n`;
       },
     },

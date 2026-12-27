@@ -98,11 +98,6 @@ const ownerModuleSpecs: Record<OwnerModuleKey, readonly [OptionalOwnerPackage, s
   workspaceVite: ["@vite-hub/workspace", "@vite-hub/workspace/vite"],
 }
 
-function isOptionalOwnerLoadFallback(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("code" in error)) return false
-  return error.code === "MODULE_NOT_FOUND" || error.code === "ERR_MODULE_NOT_FOUND" || error.code === "ERR_REQUIRE_ASYNC_MODULE"
-}
-
 /** Creates a lazy `ownerModules` container backed by synchronous `require(esm)` on Node 24+. */
 export function createLazyOwnerModules(
   loadSync: (specifier: string) => unknown,
@@ -122,15 +117,9 @@ export function createLazyOwnerModules(
         if (overrides.has(key)) return overrides.get(key)
         if (loaded.has(key)) return loaded.get(key)
         if (!isInstalled(packageName)) return undefined
-        try {
-          const mod = loadSync(specifier)
-          loaded.set(key, mod)
-          return mod
-        }
-        catch (error) {
-          if (isOptionalOwnerLoadFallback(error)) return undefined
-          throw error
-        }
+        const mod = loadSync(specifier)
+        loaded.set(key, mod)
+        return mod
       },
       set(value: unknown) {
         overrides.set(key, value)
