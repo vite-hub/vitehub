@@ -3,28 +3,43 @@ import { createCodeHighlight, highlightCode, plainCodeLines } from "../src/highl
 import { createLatestFunctions, sameContent } from "../src/internal/shallow.ts";
 
 describe("highlightCode caching, ansi fast-path, and dedupe", () => {
-  it("reuses cached lines for repeated calls and aliases, skips cache above 32 KB, and evicts LRU entries past 256", async () => {
+  it("isolates cached lines, tokens and styles across aliases", async () => {
     const first = await highlightCode("const cached = 1", "ts");
+    const expected = structuredClone(first);
+    first[0]![0]!.content = "changed";
+    first[0]![0]!.style!["--shiki-dark"] = "changed";
+    first.pop();
     const second = await highlightCode("const cached = 1", "typescript");
-    expect(second).toBe(first);
+    expect(second).toEqual(expected);
+    second.pop();
+    expect(await highlightCode("const cached = 1", "ts")).toEqual(expected);
+  });
 
-    const large = "line\n".repeat(7_000);
-    expect(large.length).toBeGreaterThan(32_768);
-    const largeA = await highlightCode(large, "ansi");
-    const largeB = await highlightCode(large, "ansi");
-    expect(largeB).toEqual(largeA);
-    expect(largeB).not.toBe(largeA);
-
-    const hot = await highlightCode("const hot = 0", "ansi");
-    const evicted = await highlightCode("const evicted = 0", "ansi");
-    for (let i = 0; i < 255; i++) {
-      await highlightCode(`const filler_${i} = ${i}`, "ansi");
-      if (i === 128) {
-        expect(await highlightCode("const hot = 0", "ansi")).toBe(hot);
+  it("skips large inputs and evicts the least recently used entry past 256", async () => {
+    vi.resetModules();
+    const codeToTokens = vi.fn(() => ({ tokens: [] }));
+    vi.doMock("@shikijs/core", () => ({
+      createHighlighterCore: () => ({ getLoadedLanguages: () => ["typescript"], codeToTokens }),
+    }));
+    try {
+      const mod = await import("../src/internal/highlight-core.ts");
+      const large = "x".repeat(32_769);
+      await mod.highlightCode(large, "ts");
+      await mod.highlightCode(large, "ts");
+      await mod.highlightCode("hot", "ts");
+      await mod.highlightCode("evicted", "ts");
+      for (let i = 0; i < 255; i++) {
+        await mod.highlightCode(String(i), "ansi");
+        if (i === 128) await mod.highlightCode("hot", "typescript");
       }
+      await mod.highlightCode("hot", "ts");
+      expect(codeToTokens).toHaveBeenCalledTimes(4);
+      await mod.highlightCode("evicted", "ts");
+      expect(codeToTokens).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.doUnmock("@shikijs/core");
+      vi.resetModules();
     }
-    expect(await highlightCode("const hot = 0", "ansi")).toBe(hot);
-    expect(await highlightCode("const evicted = 0", "ansi")).not.toBe(evicted);
   });
 
   it("highlights ansi without booting Shiki and preserves exact line/style semantics", async () => {

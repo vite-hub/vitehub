@@ -15,12 +15,19 @@ const HIGHLIGHT_CACHE_MAX_LENGTH = 32_768;
 const highlightCache = new Map<string, HighlightedLine[]>();
 const loadingLanguages = new Map<string, Promise<void>>();
 
+function copyLines(lines: HighlightedLine[]): HighlightedLine[] {
+  return lines.map(line => line.map(token => ({
+    ...token,
+    ...(token.style ? { style: { ...token.style } } : {}),
+  })));
+}
+
 function readHighlightCache(key: string): HighlightedLine[] | undefined {
   const cached = highlightCache.get(key);
   if (cached === undefined) return undefined;
   highlightCache.delete(key);
   highlightCache.set(key, cached);
-  return cached;
+  return copyLines(cached);
 }
 
 function writeHighlightCache(key: string, lines: HighlightedLine[]): void {
@@ -29,7 +36,7 @@ function writeHighlightCache(key: string, lines: HighlightedLine[]): void {
     const oldest = highlightCache.keys().next().value;
     if (oldest !== undefined) highlightCache.delete(oldest);
   }
-  highlightCache.set(key, lines);
+  highlightCache.set(key, copyLines(lines));
 }
 
 const languages = new Map<string, () => Promise<LanguageModule>>(Object.entries({

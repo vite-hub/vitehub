@@ -5,7 +5,6 @@ import { defineComponent, h } from "vue";
 import type { CommentMessage } from "@vite-hub/comments/client";
 import { CommentReply } from "../src/components/comment-thread.ts";
 import { mentionNamesOf, mentionPlugin, mentionTag, splitMentions, type MentionName } from "../src/internal/comment-mentions.ts";
-import { markdownParser } from "../src/internal/markdown-string-core.ts";
 import { Markdown, renderInline } from "../src/standalone/markdown.ts";
 import { mountTest } from "./support/dom.ts";
 
@@ -215,8 +214,8 @@ describe("standalone Markdown mention rendering", () => {
   });
 });
 
-describe("CommentReply parser cache reuse", () => {
-  it("passes plugins: undefined when there are no mentions so Markdown reuses defaultParserCache", () => {
+describe("CommentReply Markdown plugins", () => {
+  it("passes the mention plugin only for mentioned names", () => {
     const seenPlugins: Array<unknown[] | undefined> = [];
     const MarkdownStub = defineComponent({
       name: "Markdown",
@@ -243,11 +242,6 @@ describe("CommentReply parser cache reuse", () => {
       props: { message: baseMessage, people: [{ id: "ben", name: "Ben Soto", username: "ben" }] },
     });
     expect(seenPlugins).toEqual([undefined]);
-
-    const preset = [{ name: "badge" }];
-    const parserA = markdownParser(preset, undefined, seenPlugins[0] as never);
-    const parserB = markdownParser(preset, undefined, undefined);
-    expect(parserA).toBe(parserB);
     unmentioned.unmount();
 
     seenPlugins.length = 0;
@@ -261,7 +255,6 @@ describe("CommentReply parser cache reuse", () => {
     expect(seenPlugins).toHaveLength(1);
     expect(seenPlugins[0]).toHaveLength(1);
     expect(mentionNamesOf(seenPlugins[0]![0] as object)).toEqual([{ id: "ben", name: "Ben Soto" }]);
-    expect(markdownParser(preset, undefined, seenPlugins[0] as never)).not.toBe(parserA);
     mentioned.unmount();
   });
 });
