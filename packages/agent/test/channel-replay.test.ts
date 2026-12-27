@@ -543,6 +543,14 @@ describe("replayChannel()", () => {
     const fallbackSkipped = await replayChannel(fallbackLabeller.agent, "mailbox", { query: { folder: "inbox" } })
     expect(fallbackSkipped).toMatchObject({ failed: 0, processed: 0, skipped: 4 })
     expect(fallbackGetSummary).toHaveBeenCalledTimes(4)
+
+    const unreadable = fallbackGetSummary.mock.calls[0]![0]
+    fallbackGetSummary.mockImplementation(async (id) => {
+      if (id === unreadable) throw new Error("Unreadable summary")
+      return await storeWithoutBatch.getSummary(id)
+    })
+    const partial = await replayChannel(fallbackLabeller.agent, "mailbox", { query: { folder: "inbox" } })
+    expect(partial).toMatchObject({ failed: 1, processed: 0, skipped: 3 })
   })
 })
 
