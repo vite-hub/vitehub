@@ -55,7 +55,15 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
     }
   }
 
-  const inRange = (range: AnalyticsRange) => and(gte(events().time, range.since), lt(events().time, range.until))
+  const inRange = (range: AnalyticsRange) => {
+    const table = salts()
+    const latest = sql`(select max(${table.day}) from ${table})`
+    const midnight = postgres()
+      ? sql`(extract(epoch from ${latest}::date::timestamp) * 1000)::bigint`
+      : sql`unixepoch(${latest}) * 1000`
+    const cutoff = sql`coalesce(${midnight} - ${retention}, ${range.since})`
+    return and(gte(events().time, range.since), gte(events().time, cutoff), lt(events().time, range.until))
+  }
 
   const field = (name: AnalyticsField): SQL<string | null> => {
     const table = events()
@@ -124,16 +132,12 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
     const deleted = postgres()
       ? await db().delete(table).where(sql`ctid = any(array(select ctid from ${table} where ${lt(table.time, cutoff)} limit ${retentionDeleteLimit}))`).returning({ id: table.id })
       : await db().delete(table).where(inArray(sql`rowid`, db().select({ rowId: sql`rowid` }).from(table).where(lt(table.time, cutoff)).limit(retentionDeleteLimit))).returning({ id: table.id })
-    if (deleted.length === retentionDeleteLimit) {
-      pendingRetentionCutoff = pendingRetentionCutoff === undefined ? cutoff : Math.max(pendingRetentionCutoff, cutoff)
+    if (deleted.length === retentionDeleteLimit) return
+    if (postgres()) {
+      const [expired] = await db().select({ id: table.id }).from(table).where(lt(table.time, cutoff)).limit(1)
+      if (expired) return
     }
-    else {
-      if (pendingRetentionCutoff !== undefined && postgres()) {
-        const [expired] = await db().select({ id: table.id }).from(table).where(lt(table.time, cutoff)).limit(1)
-        if (expired) return
-      }
-      if (pendingRetentionCutoff !== undefined && cutoff >= pendingRetentionCutoff) pendingRetentionCutoff = undefined
-    }
+    if (pendingRetentionCutoff === cutoff) pendingRetentionCutoff = undefined
   }
 
   return {
@@ -144,14 +148,14 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
     }),
     salt: day => guarded(async () => {
       const created = await db().insert(salts()).values({ day, salt: crypto.randomUUID() }).onConflictDoNothing().returning({ salt: salts().salt })
+      const cutoff = Date.parse(day) - retention
+      if (pendingRetentionCutoff === undefined || cutoff > pendingRetentionCutoff) pendingRetentionCutoff = cutoff
       if (created[0]) {
         await db().delete(salts()).where(lt(salts().day, day))
-        await pruneExpired(Date.parse(day) - retention)
+        await pruneExpired(cutoff)
         return created[0].salt
       }
       const [row] = await db().select({ salt: salts().salt }).from(salts()).where(eq(salts().day, day))
-      const cutoff = Date.parse(day) - retention
-      if (row && (pendingRetentionCutoff === undefined || cutoff > pendingRetentionCutoff)) pendingRetentionCutoff = cutoff
       return row?.salt ?? crypto.randomUUID()
     }),
     query: query => guarded(async () => {

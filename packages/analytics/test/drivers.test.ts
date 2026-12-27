@@ -276,7 +276,7 @@ describe("database indexes and bounded retention", () => {
       const dayTwoExpired = Date.parse("2026-11-22T12:00:00Z")
       const freshTime = Date.parse("2026-12-20T00:00:00Z")
       const rows = [
-        ...Array.from({ length: 1_250 }, (_, index) => event({ time: dayOneExpired + index })),
+        ...Array.from({ length: 1_250 }, (_, index) => event({ time: dayOneExpired + index, visitor: "expired" })),
         ...Array.from({ length: 1_250 }, (_, index) => event({ time: dayTwoExpired + index })),
         ...Array.from({ length: 5 }, (_, index) => event({ time: freshTime + index })),
       ]
@@ -300,6 +300,11 @@ describe("database indexes and bounded retention", () => {
 
       const afterDayOneSalt = await client.execute("SELECT count(*) AS total FROM vitehub_analytics_events")
       expect(Number(afterDayOneSalt.rows[0]?.total)).toBe(1_505)
+      expect(await driver.query!(query({ since: 0 }))).toEqual([{ value: 1_255 }])
+      expect(await driver.funnel!({ since: 0, until: now, steps: ["pageview", "pageview"] })).toEqual([
+        { event: "pageview", visitors: 0 },
+        { event: "pageview", visitors: 0 },
+      ])
 
       await driver.write([event({ time: freshTime + 100 })])
       const afterDayOneDrain = await client.execute("SELECT count(*) AS total FROM vitehub_analytics_events")
@@ -332,7 +337,7 @@ describe("database indexes and bounded retention", () => {
       const dayTwoExpired = Date.parse("2026-11-22T12:00:00Z")
       const freshTime = Date.parse("2026-12-20T00:00:00Z")
       const rows = [
-        ...Array.from({ length: 1_250 }, (_, index) => event({ time: dayOneExpired + index })),
+        ...Array.from({ length: 1_250 }, (_, index) => event({ time: dayOneExpired + index, visitor: "expired" })),
         ...Array.from({ length: 1_250 }, (_, index) => event({ time: dayTwoExpired + index })),
         ...Array.from({ length: 2_500 }, (_, index) => event({ time: freshTime + index })),
       ]
@@ -361,6 +366,11 @@ describe("database indexes and bounded retention", () => {
 
       const afterDayOneSalt = await original<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
       expect(Number(afterDayOneSalt.rows[0]?.total)).toBe(4_000)
+      expect(await driver.query!(query({ since: 0 }))).toEqual([{ value: 3_750 }])
+      expect(await driver.funnel!({ since: 0, until: now, steps: ["pageview", "pageview"] })).toEqual([
+        { event: "pageview", visitors: 0 },
+        { event: "pageview", visitors: 0 },
+      ])
 
       const fresh = event({ time: freshTime + 5_000 })
       simulateOverlap = true
@@ -374,11 +384,14 @@ describe("database indexes and bounded retention", () => {
       await driver.write([event({ time: freshTime + 5_001 })])
       expect(deleteCount).toBe(deletesBeforeIdleWrite)
 
+      simulateOverlap = true
       await driver.salt("2026-12-23")
+      simulateOverlap = false
       const afterDayTwoSalt = await original<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
-      expect(Number(afterDayTwoSalt.rows[0]?.total)).toBe(2_752)
+      expect(Number(afterDayTwoSalt.rows[0]?.total)).toBe(3_752)
 
       await driver.write([event({ time: freshTime + 5_002 })])
+      await driver.write([fresh])
       vi.restoreAllMocks()
       const afterDayTwoDrain = await client.query<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
       expect(Number(afterDayTwoDrain.rows[0]?.total)).toBe(2_503)
