@@ -608,6 +608,7 @@ async function selectChatTriggerMessages(
   const currentTime = chatMessageTime(message.metadata.dateSent)
   const maxUnindexedScan = Math.max(limit * 2, 50)
   const clockSkewGraceMs = 5 * 60_000
+  let hitScanLimit = false
   let scannedBeforeCurrent = 0
   let olderBeforeCurrent = 0
   try {
@@ -622,8 +623,11 @@ async function selectChatTriggerMessages(
           if (currentTime !== undefined && itemTime !== undefined && itemTime < currentTime - clockSkewGraceMs) {
             olderBeforeCurrent++
           }
-          if (scannedBeforeCurrent >= maxUnindexedScan
-            || (historyThroughCurrent ? olderBeforeCurrent >= Math.min(limit, 5) : unindexedRawNewestFirst.length >= limit && olderBeforeCurrent > 0)) {
+          if (scannedBeforeCurrent >= maxUnindexedScan) {
+            hitScanLimit = true
+            break
+          }
+          if (historyThroughCurrent ? olderBeforeCurrent >= Math.min(limit, 5) : unindexedRawNewestFirst.length >= limit && olderBeforeCurrent > 0) {
             break
           }
           continue
@@ -636,7 +640,12 @@ async function selectChatTriggerMessages(
   } catch {
     console.warn("[vitehub] Could not read the full Channel thread history. Using the available messages.")
   }
-  if (!reachedCurrent && !historyThroughCurrent) fetchedRawNewestFirst.push(...unindexedRawNewestFirst)
+  if (!reachedCurrent && !historyThroughCurrent) {
+    for (const item of unindexedRawNewestFirst) {
+      const time = chatMessageTime(item.metadata.dateSent)
+      if (!hitScanLimit || (currentTime !== undefined && time !== undefined && time < currentTime)) fetchedRawNewestFirst.push(item)
+    }
+  }
 
   let durable = await durablePromise
   if (boundHistory && message.id) {

@@ -15,13 +15,19 @@ async function mapConcurrent<T, R>(
   worker: (item: T, index: number) => Promise<R>,
 ): Promise<R[]> {
   const results = Array.from<R>({ length: items.length })
+  let failure: { error: unknown } | undefined
   let next = 0
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (next < items.length) {
+    while (!failure && next < items.length) {
       const index = next++
-      results[index] = await worker(items[index]!, index)
+      try {
+        results[index] = await worker(items[index]!, index)
+      } catch (error) {
+        failure ??= { error }
+      }
     }
   }))
+  if (failure) throw failure.error
   return results
 }
 

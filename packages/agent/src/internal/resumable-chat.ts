@@ -217,6 +217,7 @@ async function waitForResumableChatRun(
 async function readyResumableChatResponse(run: ResumableChatProcessRun): Promise<Response> {
   await run.ready
   if (run.setupFailed) throw run.setupError
+  if (run.bufferTruncated) return new Response(null, { status: 410 })
   return resumableChatResponse(run)
 }
 
@@ -257,6 +258,7 @@ export function createResumableChatProcessCustody<TContext>(
           run.bufferedBytes += value.byteLength
         } else {
           run.bufferTruncated = true
+          run.chunks.length = 0
         }
         for (const subscriber of run.subscribers) subscriber.enqueue(value)
       }

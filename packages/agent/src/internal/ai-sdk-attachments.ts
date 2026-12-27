@@ -1,5 +1,6 @@
 import { isArrayBufferValue, isAttachmentBlob, isAttachmentData, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "../messages.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
+import { attachmentBatches } from "./input-attachments.ts"
 import { isRuntimeRecord } from "./runtime-type.ts"
 
 import type { AttachmentData, AttachmentPart, Message, MessagePart } from "../messages.ts"
@@ -7,7 +8,6 @@ import type { AgentAdapterRunContext, AgentAttachmentExecutionOptions } from "..
 
 const defaultAiSdkAttachmentMaxBytes = 25 * 1024 * 1024
 const attachmentTextEncoder = new TextEncoder()
-const attachmentResolutionConcurrency = 6
 
 function aiSdkAttachmentMaxBytes(options: AgentAttachmentExecutionOptions | undefined): number {
   const maxBytes = options?.maxBytes ?? defaultAiSdkAttachmentMaxBytes
@@ -85,18 +85,6 @@ async function resolveModelAttachmentPart(part: AttachmentPart, maxBytes: number
   return { byteLength, part: { ...rest, data, ...(mediaType ? { mediaType } : {}) } }
 }
 
-async function mapAttachmentConcurrent<T, R>(items: readonly T[], worker: (item: T) => Promise<R>): Promise<R[]> {
-  const results = Array.from<R>({ length: items.length })
-  let next = 0
-  await Promise.all(Array.from({ length: Math.min(attachmentResolutionConcurrency, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next++
-      results[index] = await worker(items[index]!)
-    }
-  }))
-  return results
-}
-
 export function channelCurrentMessageId(context: AgentAdapterRunContext): string | null | undefined {
   const inputContext = context.input.context
   if (!isRuntimeRecord(inputContext)) return
@@ -119,32 +107,24 @@ export async function resolveModelAttachments(messages: Message[], options: Agen
     for (const part of message.parts) if (isAttachmentPart(part)) target.push(part)
   }
   const resolvedParts = new Map<AttachmentPart, AttachmentPart | undefined>()
-  const currentSettled = await mapAttachmentConcurrent(currentParts, async part => {
-    try { return { ok: true as const, value: await resolveModelAttachmentPart(part, maxBytes) } }
-    catch (error) { return { error, ok: false as const } }
-  })
-  for (let index = 0; index < currentParts.length; index++) {
-    const part = currentParts[index]!
-    const item = currentSettled[index]!
-    assertAttachmentWithinLimit(part, part.size, remainingBytes)
-    if (!item.ok) throw item.error
-    assertAttachmentWithinLimit(part, item.value.byteLength, remainingBytes)
-    remainingBytes -= item.value.byteLength
-    resolvedParts.set(part, item.value.part)
+  for (const batch of attachmentBatches(currentParts, () => remainingBytes)) {
+    const results = await Promise.allSettled(batch.map(part => resolveModelAttachmentPart(part, remainingBytes)))
+    for (const [index, item] of results.entries()) {
+      const part = batch[index]!
+      assertAttachmentWithinLimit(part, part.size, remainingBytes)
+      if (item.status === "rejected") throw item.reason
+      assertAttachmentWithinLimit(part, item.value.byteLength, remainingBytes)
+      remainingBytes -= item.value.byteLength
+      resolvedParts.set(part, item.value.part)
+    }
   }
-  if (remainingBytes > 0 && historyParts.length) {
-    const historyBudget = remainingBytes
-    const historyCandidates = historyParts.filter(part => (part.data || part.fetchData) && (typeof part.size !== "number" || part.size <= historyBudget))
-    const historySettled = await mapAttachmentConcurrent(historyCandidates, async part => {
-      try { return await resolveModelAttachmentPart(part, historyBudget) }
-      catch { return undefined }
-    })
-    for (let index = 0; index < historyCandidates.length; index++) {
-      if (remainingBytes <= 0) break
-      const resolved = historySettled[index]
-      if (!resolved || resolved.byteLength > remainingBytes) continue
-      remainingBytes -= resolved.byteLength
-      resolvedParts.set(historyCandidates[index]!, resolved.part)
+  for (const batch of attachmentBatches(historyParts, () => remainingBytes)) {
+    if (remainingBytes <= 0) break
+    const results = await Promise.allSettled(batch.map(part => resolveModelAttachmentPart(part, remainingBytes)))
+    for (const [index, item] of results.entries()) {
+      if (item.status === "rejected" || item.value.byteLength > remainingBytes) continue
+      remainingBytes -= item.value.byteLength
+      resolvedParts.set(batch[index]!, item.value.part)
     }
   }
   return messages.map(message => message.role === "user"

@@ -76,6 +76,16 @@ describe("chat-messages and chat-message-header perf & bad conditions", () => {
     expect(selected).toHaveLength(20)
     expect(selected.at(-1)?.id).toBe("m-unindexed")
 
+    const burst = Array.from({ length: 50 }, (_, i) => makeChatMessage(`later-${i}`, new Date(base + 50 - i)))
+    const capped = await chatTriggerMessages({
+      ...thread,
+      messages: { async *[Symbol.asyncIterator]() { yield* [...burst, current] } },
+    } as never, current, {
+      concurrency: "steer",
+      triggerHistory: { maxMessages: 20, source: "thread" },
+    })
+    expect(capped.map(item => item.id)).toEqual([current.id])
+
     const skewedCurrent = makeChatMessage("m-skewed", new Date(base + 3 * 60_000))
     const newerBurst = Array.from({ length: 4 }, (_, i) => makeChatMessage(`m-newer-${i}`, new Date(base + (4 - i) * 10_000)))
     const skewedThread = {
@@ -362,13 +372,16 @@ describe("chat-stream-sql, resumable-chat byte cap, github caches, and memory ba
     if (claim.kind !== "claimed") return
     const chunk = new Uint8Array(1024 * 1024)
     const tasks: Promise<unknown>[] = []
+    let finish!: () => void
     const response = claim.complete(new Response(new ReadableStream<Uint8Array>({
       start(controller) {
         for (let i = 0; i < 18; i++) controller.enqueue(chunk)
-        controller.close()
+        finish = () => controller.close()
       },
     })), { waitUntil: task => tasks.push(task) })
 
+    await vi.waitFor(async () => expect((await session.latest())?.status).toBe(410))
+    finish()
     const liveBytes = (await response.arrayBuffer()).byteLength
     await Promise.all(tasks)
     expect(liveBytes).toBe(18 * 1024 * 1024)
@@ -376,8 +389,7 @@ describe("chat-stream-sql, resumable-chat byte cap, github caches, and memory ba
     const replay = session.claim("m1")
     expect(replay.kind).toBe("existing")
     if (replay.kind === "existing") {
-      const replayedBytes = (await (await replay.response).arrayBuffer()).byteLength
-      expect(replayedBytes).toBe(16 * 1024 * 1024)
+      expect((await replay.response).status).toBe(410)
     }
     await session.stop("m1")
   })

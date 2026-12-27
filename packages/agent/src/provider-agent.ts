@@ -71,7 +71,7 @@ import { chatContextModelText, isChatReplyPartType } from "./internal/chat-messa
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
 import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget, withPluginToolHooks } from "./tool-runtime.ts"
 import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, rememberProviderUsage, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
-import { attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
+import { attachmentBatches, attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
 import type { InputAttachmentOrigin, InputAttachmentsReport } from "./internal/input-attachments.ts"
 
 import type { HarnessEvent, Session, Turn } from "ai-harnesses"
@@ -2122,49 +2122,40 @@ async function prepareAttachments(runtime: Session, context: AgentAdapterRunCont
   }
   let remaining = maxBytes
   const resolved = new Map<AttachmentPart, Uint8Array>()
-  const currentSettled = await mapProviderAttachments(current, async part => {
-    try { return { bytes: await attachmentBytes(part, maxBytes), ok: true as const } }
-    catch (error) { return { error, ok: false as const } }
-  })
-  for (let index = 0; index < current.length; index++) {
-    const part = current[index]!
-    const item = currentSettled[index]!
-    if (typeof part.size === "number" && part.size > remaining) {
-      throw agentDiagnostics.AGENT_R0702({ message: `[vitehub] Provider attachment exceeds maxBytes (${remaining}).` })
+  for (const batch of attachmentBatches(current, () => remaining)) {
+    const results = await Promise.allSettled(batch.map(part => attachmentBytes(part, remaining)))
+    for (const [index, item] of results.entries()) {
+      const part = batch[index]!
+      if (typeof part.size === "number" && part.size > remaining) {
+        throw agentDiagnostics.AGENT_R0702({ message: `[vitehub] Provider attachment exceeds maxBytes (${remaining}).` })
+      }
+      if (item.status === "rejected") throw item.reason
+      if (item.value.byteLength > remaining) {
+        throw agentDiagnostics.AGENT_R0707({ message: `[vitehub] Provider attachment exceeds maxBytes (${remaining}).` })
+      }
+      remaining -= item.value.byteLength
+      resolved.set(part, item.value)
     }
-    if (!item.ok) throw item.error
-    if (item.bytes.byteLength > remaining) {
-      throw agentDiagnostics.AGENT_R0707({ message: `[vitehub] Provider attachment exceeds maxBytes (${remaining}).` })
-    }
-    remaining -= item.bytes.byteLength
-    resolved.set(part, item.bytes)
   }
-  if (history.length) {
-    const historyBudget = remaining
-    const historySettled = historyBudget > 0
-      ? await mapProviderAttachments(history, async part => {
-          try { return { bytes: await attachmentBytes(part, historyBudget), ok: true as const } }
-          catch (error) { return { error, ok: false as const } }
-        })
-      : []
-    for (let index = 0; index < history.length; index++) {
-      const part = history[index]!
+  for (const batch of attachmentBatches(history, () => remaining)) {
+    const results = remaining > 0 ? await Promise.allSettled(batch.map(part => attachmentBytes(part, remaining))) : []
+    for (const [index, part] of batch.entries()) {
       if (remaining <= 0) {
         report.skipped.push({ ...entry(part, "history"), reason: "byte-budget" })
         continue
       }
-      const item = historySettled[index]!
-      if (!item.ok) {
-        const code = isRuntimeRecord(item.error) ? item.error.code : undefined
-        report.skipped.push({ ...entry(part, "history"), reason: typeof code === "string" && overBudgetAttachmentCodes.has(code) ? "byte-budget" : attachmentFetchFailure(item.error) })
+      const item = results[index]!
+      if (item.status === "rejected") {
+        const code = isRuntimeRecord(item.reason) ? item.reason.code : undefined
+        report.skipped.push({ ...entry(part, "history"), reason: typeof code === "string" && overBudgetAttachmentCodes.has(code) ? "byte-budget" : attachmentFetchFailure(item.reason) })
         continue
       }
-      if (item.bytes.byteLength > remaining) {
+      if (item.value.byteLength > remaining) {
         report.skipped.push({ ...entry(part, "history"), reason: "byte-budget" })
         continue
       }
-      remaining -= item.bytes.byteLength
-      resolved.set(part, item.bytes)
+      remaining -= item.value.byteLength
+      resolved.set(part, item.value)
     }
   }
   if (!resolved.size) return { report }
