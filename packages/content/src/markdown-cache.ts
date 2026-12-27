@@ -55,6 +55,17 @@ export function createMarkdownCache() {
   }
 }
 
+/** Source reads can depend on a private ref or request. Only nested reads of this parse share its cache. */
+export function createScopedMarkdownCache() {
+  const scope = new AsyncLocalStorage<ReturnType<typeof createMarkdownCache>>()
+  return async (...args: Parameters<ReturnType<typeof createMarkdownCache>>) => {
+    const active = scope.getStore()
+    if (active) return await active(...args)
+    const cache = createMarkdownCache()
+    return await scope.run(cache, () => cache(...args))
+  }
+}
+
 export function createPreviewKey(digest: (text: string) => Promise<string>, state: (ref: "draft" | "published") => Promise<{ opened?: { key: string } | undefined }>) {
   const identities = new WeakMap<object, Promise<string>>()
   function identify(frame?: object) {

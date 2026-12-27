@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { createMarkdownCache, createPreviewKey } from "./markdown-cache.ts"
+import { createMarkdownCache, createPreviewKey, createScopedMarkdownCache } from "./markdown-cache.ts"
 import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
@@ -600,7 +600,7 @@ export interface ContentCollectionsOptions {
    * Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. Marked blocks include their source path.
    */
   parseMarkdown?: (collection: string, path: string, text: string, schema: JsonSchema, marked: boolean) => Promise<MarkdownDocument["nodes"]>
-  markdownDependencies?: boolean
+  markdownDependencies?: "sources" | "collections" | false
   assertMarkdownOpen?: () => void
 }
 
@@ -1290,7 +1290,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     warnUntypedFields(name, schema)
     const comarkSchema: JsonSchema = comarkJsonSchema(schema)
     const parsedTexts = new BoundedCache<Promise<ParsedText>>(10_000)
-    const parsedNodes = createMarkdownCache()
+    const parsedNodes = options.markdownDependencies === "sources" ? createScopedMarkdownCache() : createMarkdownCache()
     const sessionCollection: SessionCollection = {
       name,
       lease: definition.editing.lease,

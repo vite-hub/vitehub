@@ -19,6 +19,25 @@ afterEach(() => {
 })
 
 describe("cached route index for routed sources and history", { timeout: 30_000 }, () => {
+  it("evaluates Source routes and SEO in the current request", async () => {
+    let site = "first"
+    const content = createContent({
+      route: false,
+      sources: {
+        docs: contentSource({
+          keys: () => ["guide.md"],
+          getItem: () => markdownPage("Guide"),
+          getItemRaw: () => markdownPage("Guide"),
+        }, { url: ({ id }) => `/${site}/${id}`, seo: () => ({ title: site }) }),
+      },
+      seo: { site: "https://example.com", markdown: true },
+    })
+    expect(await content.page("/first/guide")).toMatchObject({ title: "first" })
+    site = "second"
+    expect(await content.page("/first/guide")).toBeNull()
+    expect(await content.page("/second/guide")).toMatchObject({ title: "second" })
+  })
+
   it("caches routed source lookups and invalidates on refresh, clear, snapshot, and direct mutations", async () => {
     const pages: Record<string, string> = {
       "guide.md": "---\ntitle: Guide\n---\nRead the [docs](/guide).\n",

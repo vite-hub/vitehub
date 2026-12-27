@@ -32,6 +32,7 @@ export interface ContentRouteIndex {
 export function createContentRouteIndex(options: ContentRouteIndexOptions): ContentRouteIndex {
   const versions = new Map<string, number>()
   const routedSourceNames = options.routedSources.map(source => source.name)
+  const dynamicRoutes = options.routedSources.some(source => typeof source.url === "function" || source.seo)
   const sourceRouteIndexes = new BoundedCache<Promise<ReadonlyMap<string, ContentRoutedPage>>>(32)
   const collectionRouteIndexes = new BoundedCache<Promise<{ byKey: ReadonlyMap<string, ContentRoutedPage>, locs: ReadonlySet<string> }>>(32)
   const historySourcePageIndexes = new BoundedCache<Promise<ReadonlyMap<string, { source: string, key: string }>>>(16)
@@ -67,8 +68,7 @@ export function createContentRouteIndex(options: ContentRouteIndexOptions): Cont
 
   async function sourceMarkdownPage(key: string, site: string | undefined): Promise<ContentRoutedPage | undefined> {
     if (!routedSourceNames.length) return
-    const stamp = await sourceStateStamp(routedSourceNames)
-    const index = await memoize(sourceRouteIndexes, `${site ?? ""}\0${stamp}`, async () => {
+    const load = async () => {
       const byKey = new Map<string, ContentRoutedPage>()
       for (const candidate of await contentRoutedPages([], site, options.routedSources, { all: true })) {
         if (!candidate.markdown) continue
@@ -76,7 +76,10 @@ export function createContentRouteIndex(options: ContentRouteIndexOptions): Cont
         if (!byKey.has(pageKey)) byKey.set(pageKey, candidate)
       }
       return byKey
-    })
+    }
+    if (dynamicRoutes) return (await load()).get(key)
+    const stamp = await sourceStateStamp(routedSourceNames)
+    const index = await memoize(sourceRouteIndexes, `${site ?? ""}\0${stamp}`, load)
     return index.get(key)
   }
 
