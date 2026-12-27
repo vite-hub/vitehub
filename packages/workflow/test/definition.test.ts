@@ -280,6 +280,50 @@ describe("workflow definitions", () => {
     expect(discoverWorkflowDefinitions({ rootDir })).toEqual([])
   })
 
+  it("extracts Agent runtime across comments, strings, templates, nested braces, and Unicode whitespace", async () => {
+    const rootDir = await tempRoot("vitehub-agent-workflow-runtime-edges-", tmpdir())
+    await mkdir(join(rootDir, "server", "agents"), { recursive: true })
+    await Promise.all([
+      writeFile(join(rootDir, "server", "agents", "unicode-driver.ts"), "export default defineAgent({\u00A0\u2003\uFEFFdriver: 'external' })\n", "utf8"),
+      writeFile(join(rootDir, "server", "agents", "unicode-quoted-runtime.ts"), "export default defineAgent({ a: 1,\u00A0\u2028\u3000\"runtime\": agentWorkflow('unicode-quoted') })\n", "utf8"),
+      writeFile(join(rootDir, "server", "agents", "unicode-shorthand.ts"), "const runtime = agentWorkflow('unicode-shorthand')\nexport default defineAgent({\uFEFF\u2000runtime\u2009})\n", "utf8"),
+      writeFile(join(rootDir, "server", "agents", "backtick-external.ts"), "export default defineAgent({ a: 1, /* note */ \"driver\": `external` })\n", "utf8"),
+      writeFile(join(rootDir, "server", "agents", "template-decoys.ts"), "export default defineAgent({\n  instructions: `\n    runtime: false,\n    \"runtime\": false,\n    driver: 'external',\n  `,\n  runtime: agentWorkflow('template-real'),\n})\n", "utf8"),
+      writeFile(join(rootDir, "server", "agents", "nested-and-comments.ts"), "export default defineAgent({\n  nested: { a: { b: 1 }, runtime: false, driver: 'external' },\n  /* runtime: false */\n  // driver: 'external'\n  runtime: agentWorkflow('nested-real'),\n})\n", "utf8"),
+      writeFile(join(rootDir, "server", "agents", "shorthand-closing.ts"), "const runtime = false\nexport default defineAgent({ a: 1, runtime })\n", "utf8"),
+    ])
+
+    expect(discoverWorkflowDefinitions({ rootDir }).map(definition => definition.name)).toEqual([
+      "nested-real",
+      "template-real",
+      "unicode-quoted",
+      "unicode-shorthand",
+    ])
+  })
+
+  it("scans large Agent definitions in linear time", async () => {
+    const rootDir = await tempRoot("vitehub-agent-workflow-large-linear-", tmpdir())
+    await mkdir(join(rootDir, "server", "agents"), { recursive: true })
+    const largePrompt = "Follow every rule carefully and explain your reasoning step by step.\n".repeat(1500)
+    await writeFile(
+      join(rootDir, "server", "agents", "large-named.ts"),
+      `export default defineAgent({\n  instructions: \`${largePrompt}\`,\n  runtime: agentWorkflow("large-linear"),\n})\n`,
+      "utf8",
+    )
+    await writeFile(
+      join(rootDir, "server", "agents", "large-external.ts"),
+      `export default defineAgent({\n  instructions: \`${largePrompt}\`,\n  driver: "external",\n})\n`,
+      "utf8",
+    )
+
+    expect(discoverWorkflowDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["large-linear"])
+    const startedAt = performance.now()
+    for (let index = 0; index < 10; index++) {
+      expect(discoverWorkflowDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["large-linear"])
+    }
+    expect(performance.now() - startedAt).toBeLessThan(1500)
+  })
+
   it("keeps root workflow files when the workflows directory has folder markers", async () => {
     const rootDir = await tempRoot("vitehub-workflow-root-flat-", tmpdir())
     await mkdir(join(rootDir, "server", "workflows"), { recursive: true })

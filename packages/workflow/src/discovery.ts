@@ -32,6 +32,31 @@ const stepFilePattern = /^\d+[.-].*\.(?:c|m)?[jt]s$/i
 const folderAgentFilePattern = /^agent\.(?:c|m)?[jt]s$/i
 const folderAgentIndexFilePattern = /^index\.(?:c|m)?[jt]s$/i
 const agentEvalFilePattern = /\.eval\.(?:c|m)?[jt]s$/i
+const optionsIdentifierPattern = /([A-Za-z_$][\w$]*)\b/y
+const driverExternalPattern = /(?:driver|(["'])driver\1)\s*:\s*(["'`])external\2\s*(?:,|})/y
+const runtimeShorthandPattern = /runtime\s*(?:,|})/y
+const runtimePropertyPattern = /runtime\s*:/y
+const quotedRuntimePropertyPattern = /["']runtime["']\s*:/y
+const exportDefaultReExportPattern = /\bexport\s+\{\s*default\s*\}\s+from\s*(["'])([^"']+)\1/g
+const exportDefaultReExportPrefixPattern = /export\s+\{\s*default\s*\}\s+from\b/y
+const importPrefixPattern = /import\b/y
+const agentWorkflowCallPattern = /^(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*agentWorkflow\s*\(\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*(["'`])([^"'`]+)\1\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*\)(?:\s*(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$)))*\s*$/
+
+function isWhitespaceCode(code: number): boolean {
+  if (code <= 0x20) {
+    return code === 0x20 || (code >= 0x09 && code <= 0x0D)
+  }
+  if (code < 0xA0) return false
+  return code === 0xA0
+    || code === 0xFEFF
+    || code === 0x1680
+    || (code >= 0x2000 && code <= 0x200A)
+    || code === 0x2028
+    || code === 0x2029
+    || code === 0x202F
+    || code === 0x205F
+    || code === 0x3000
+}
 
 function normalizeSuffixWorkflowName(rootDir: string, file: string) {
   return normalizeSuffixDefinitionName(rootDir, file, workflowSuffixPattern, { stripPrefix: "src/" })
@@ -61,7 +86,7 @@ function isSourceFile(file: string) {
 
 function findDefineAgentObjectStart(masked: string, start: number): number | undefined {
   let index = start
-  while (/\s/.test(masked[index] || "")) index++
+  while (index < masked.length && isWhitespaceCode(masked.charCodeAt(index))) index++
   if (masked[index] === "<") {
     let depth = 0
     do {
@@ -70,11 +95,12 @@ function findDefineAgentObjectStart(masked: string, start: number): number | und
       index++
     } while (index < masked.length && depth > 0)
   }
-  while (/\s/.test(masked[index] || "")) index++
+  while (index < masked.length && isWhitespaceCode(masked.charCodeAt(index))) index++
   if (masked[index++] !== "(") return undefined
-  while (/\s/.test(masked[index] || "")) index++
+  while (index < masked.length && isWhitespaceCode(masked.charCodeAt(index))) index++
   if (masked[index] === "{") return index
-  const options = /^([A-Za-z_$][\w$]*)\b/.exec(masked.slice(index))?.[1]
+  optionsIdentifierPattern.lastIndex = index
+  const options = optionsIdentifierPattern.exec(masked)?.[1]
   if (options) {
     const declaration = new RegExp(`\\b(?:const|let|var)\\s+${options}\\s*(?::(?:=>|[^=])*?)?=\\s*\\{`).exec(masked)
     if (declaration) return declaration.index + declaration[0].lastIndexOf("{")
@@ -116,13 +142,17 @@ function hasExportedDefineAgent(source: string, masked: string): boolean {
 }
 
 function findUnmaskedSourceMatch(source: string, masked: string, pattern: RegExp, prefix: RegExp): RegExpMatchArray | undefined {
-  return [...source.matchAll(pattern)].find(match => prefix.test(masked.slice(match.index)))
+  for (const match of source.matchAll(pattern)) {
+    prefix.lastIndex = match.index
+    if (prefix.test(masked)) return match
+  }
+  return undefined
 }
 
 function resolveAgentReExport(file: string, source: string, masked: string): string | undefined {
-  const direct = findUnmaskedSourceMatch(source, masked, /\bexport\s+\{\s*default\s*\}\s+from\s*(["'])([^"']+)\1/g, /^export\s+\{\s*default\s*\}\s+from\b/)
+  const direct = findUnmaskedSourceMatch(source, masked, exportDefaultReExportPattern, exportDefaultReExportPrefixPattern)
   const exported = /\bexport\s+default\s+([A-Za-z_$][\w$]*)\b/.exec(masked)
-  const imported = exported && findUnmaskedSourceMatch(source, masked, new RegExp(`\\bimport\\s+${exported[1]}\\s+from\\s*(["'])([^"']+)\\1`, "g"), /^import\b/)
+  const imported = exported && findUnmaskedSourceMatch(source, masked, new RegExp(`\\bimport\\s+${exported[1]}\\s+from\\s*(["'])([^"']+)\\1`, "g"), importPrefixPattern)
   const specifier = direct?.[2] || imported?.[2]
   if (!specifier?.startsWith(".")) return undefined
   const target = resolve(file, "..", specifier)
@@ -145,6 +175,25 @@ function isFolderAgentImplementationTarget(file: string): boolean {
     && normalize(resolve(file, "../..")).split("/").pop() === "definition"
 }
 
+function readRuntimePropertyValue(source: string, masked: string, index: number): { masked: string, raw: string } {
+  const colon = source.indexOf(":", index + 7)
+  let end = colon + 1
+  let nested = 0
+  for (; end < masked.length; end++) {
+    const ch = masked[end]
+    if (ch === "(" || ch === "[" || ch === "{") nested++
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      if (nested === 0) break
+      nested--
+    }
+    else if (ch === "," && nested === 0) break
+  }
+  return {
+    masked: masked.slice(colon + 1, end).trim(),
+    raw: source.slice(colon + 1, end).trim(),
+  }
+}
+
 function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?: string, raw?: string } | undefined {
   if (seen.has(file)) return undefined
   seen.add(file)
@@ -158,49 +207,73 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
     return /\bexport\s+default\s+[A-Za-z_$][\w$]*Agent\b/.test(masked) ? {} : undefined
   }
   let depth = 0
+  let previous = ""
   for (let index = start; index < masked.length; index++) {
-    if (masked[index] === "{") {
+    const ch = masked[index]!
+    if (ch === "{") {
       depth++
+      previous = "{"
     }
-    else if (masked[index] === "}" && --depth === 0) {
-      return {}
+    else if (ch === "}") {
+      if (--depth === 0) return {}
+      previous = "}"
     }
-    else if (depth === 1) {
-      const previous = masked.slice(0, index).trimEnd().at(-1)
-      if ((previous === "{" || previous === ",") && /^(?:driver|(["'])driver\1)\s*:\s*(["'`])external\2\s*(?:,|})/.test(source.slice(index))) {
-        return { masked: "false", raw: "false" }
-      }
-      if ((previous === "{" || previous === ",") && /^runtime\s*(?:,|})/.test(masked.slice(index))) {
-        return { masked: "runtime", raw: "runtime" }
-      }
-      const runtimeProperty = /^runtime\s*:/.test(masked.slice(index))
-        || ((previous === "{" || previous === ",") && /^["']runtime["']\s*:/.test(source.slice(index)))
-      if (!runtimeProperty) continue
-      const colon = source.indexOf(":", index + 7)
-      let end = colon + 1
-      let nested = 0
-      for (; end < masked.length; end++) {
-        if ("([{".includes(masked[end] || "")) nested++
-        else if (")]}".includes(masked[end] || "")) {
-          if (nested === 0) break
-          nested--
+    else {
+      if (depth === 1) {
+        if (previous === "{" || previous === ",") {
+          const sourceChar = source[index]
+          if (sourceChar === "d" || sourceChar === "\"" || sourceChar === "'") {
+            driverExternalPattern.lastIndex = index
+            if (driverExternalPattern.test(source)) {
+              return { masked: "false", raw: "false" }
+            }
+          }
+          if (ch === "r") {
+            runtimeShorthandPattern.lastIndex = index
+            if (runtimeShorthandPattern.test(masked)) {
+              return { masked: "runtime", raw: "runtime" }
+            }
+            runtimePropertyPattern.lastIndex = index
+            if (runtimePropertyPattern.test(masked)) {
+              return readRuntimePropertyValue(source, masked, index)
+            }
+          }
+          else if (sourceChar === "\"" || sourceChar === "'") {
+            quotedRuntimePropertyPattern.lastIndex = index
+            if (quotedRuntimePropertyPattern.test(source)) {
+              return readRuntimePropertyValue(source, masked, index)
+            }
+          }
         }
-        else if (masked[end] === "," && nested === 0) break
+        else if (ch === "r") {
+          runtimePropertyPattern.lastIndex = index
+          if (runtimePropertyPattern.test(masked)) {
+            return readRuntimePropertyValue(source, masked, index)
+          }
+        }
       }
-      return {
-        masked: masked.slice(colon + 1, end).trim(),
-        raw: source.slice(colon + 1, end).trim(),
+      if (!isWhitespaceCode(masked.charCodeAt(index))) {
+        previous = ch
       }
     }
   }
   return {}
 }
 
-function extractAgentWorkflowName(file: string, fallbackName: string): string | undefined {
+type AgentRuntimeCache = Map<string, { masked?: string, raw?: string } | undefined>
+
+function readCachedAgentRuntime(file: string, cache?: AgentRuntimeCache): { masked?: string, raw?: string } | undefined {
+  if (!cache) return extractAgentRuntime(file)
+  if (cache.has(file)) return cache.get(file)
   const runtime = extractAgentRuntime(file)
+  cache.set(file, runtime)
+  return runtime
+}
+
+function extractAgentWorkflowName(file: string, fallbackName: string, runtimeCache?: AgentRuntimeCache): string | undefined {
+  const runtime = readCachedAgentRuntime(file, runtimeCache)
   if (!runtime) return undefined
-  const workflowPattern = /^(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*agentWorkflow\s*\(\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*(["'`])([^"'`]+)\1\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*\)(?:\s*(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$)))*\s*$/
-  const match = workflowPattern.exec(runtime.raw || "")
+  const match = agentWorkflowCallPattern.exec(runtime.raw || "")
   if (match) {
     return match[2] || fallbackName
   }
@@ -215,21 +288,22 @@ function extractAgentWorkflowName(file: string, fallbackName: string): string | 
       let end = start
       let depth = 0
       for (; end < masked.length; end++) {
-        if ("([{".includes(masked[end] || "")) depth++
-        else if (")]}".includes(masked[end] || "")) depth--
-        else if (depth === 0 && (masked[end] === ";" || masked[end] === "\n")) break
+        const ch = masked[end]
+        if (ch === "(" || ch === "[" || ch === "{") depth++
+        else if (ch === ")" || ch === "]" || ch === "}") depth--
+        else if (depth === 0 && (ch === ";" || ch === "\n")) break
       }
       const initializer = source.slice(start, end).trim()
       if (/^false(?:\s+as\s+const)?$/.test(masked.slice(start, end).trim())) return undefined
-      const shorthandWorkflow = workflowPattern.exec(initializer)
+      const shorthandWorkflow = agentWorkflowCallPattern.exec(initializer)
       if (shorthandWorkflow) return shorthandWorkflow[2] || fallbackName
     }
   }
   return fallbackName
 }
 
-function toAgentWorkflowDefinition(file: string, fallbackName: string): DiscoveredWorkflowDefinition | undefined {
-  const name = extractAgentWorkflowName(file, fallbackName)
+function toAgentWorkflowDefinition(file: string, fallbackName: string, runtimeCache?: AgentRuntimeCache): DiscoveredWorkflowDefinition | undefined {
+  const name = extractAgentWorkflowName(file, fallbackName, runtimeCache)
   return name ? { agentIdentity: fallbackName, handler: file, name, source: "agent-workflow" } : undefined
 }
 
@@ -257,26 +331,37 @@ function findWorkflowFolders(workflowsDir: string): string[] {
   return folders.sort()
 }
 
-function hasFolderAgentDefinition(directory: string): boolean {
-  return readDirEntries(directory).some(entry => entry.isFile() && (folderAgentFilePattern.test(entry.name) || folderAgentIndexFilePattern.test(entry.name)) && isSourceFile(entry.name))
+function hasFolderAgentDefinitionEntries(entries: ReturnType<typeof readDirEntries>): boolean {
+  return entries.some(entry => entry.isFile() && (folderAgentFilePattern.test(entry.name) || folderAgentIndexFilePattern.test(entry.name)) && isSourceFile(entry.name))
+}
+
+function hasFolderAgentDefinition(directory: string, cache?: Map<string, boolean>): boolean {
+  const cached = cache?.get(directory)
+  if (cached !== undefined) return cached
+  const result = hasFolderAgentDefinitionEntries(readDirEntries(directory))
+  cache?.set(directory, result)
+  return result
 }
 
 function findFolderAgentFiles(agentsDir: string): string[] {
+  const entries = readDirEntries(agentsDir)
+  const hasAgentFile = entries.some(entry => entry.isFile() && folderAgentFilePattern.test(entry.name))
+  const hasDefinition = hasFolderAgentDefinitionEntries(entries)
   const files: string[] = []
-  for (const entry of readDirEntries(agentsDir)) {
+  for (const entry of entries) {
     if (entry.name.startsWith(".")) {
       continue
     }
     const absolute = resolve(agentsDir, entry.name)
     if (entry.isDirectory() && !entry.isSymbolicLink()) {
       if (isGitRepositoryDirectory(absolute)) continue
-      if ((entry.name === "workspace" || entry.name === "skills") && hasFolderAgentDefinition(agentsDir)) continue
+      if ((entry.name === "workspace" || entry.name === "skills") && hasDefinition) continue
       files.push(...findFolderAgentFiles(absolute))
       continue
     }
     if (entry.isFile()
       && (folderAgentFilePattern.test(entry.name) || folderAgentIndexFilePattern.test(entry.name))
-      && !(folderAgentIndexFilePattern.test(entry.name) && readDirEntries(agentsDir).some(sibling => sibling.isFile() && folderAgentFilePattern.test(sibling.name)))
+      && !(folderAgentIndexFilePattern.test(entry.name) && hasAgentFile)
       && isSourceFile(entry.name)) {
       files.push(absolute)
     }
@@ -284,49 +369,78 @@ function findFolderAgentFiles(agentsDir: string): string[] {
   return files.sort()
 }
 
-function discoverSuffixAgentWorkflowDefinitions(roots: string[]): DiscoveredWorkflowDefinition[] {
+interface FolderAgentScanEntry {
+  agentsDir: string
+  files: string[]
+  localTargets: Array<{ normalized: string, target: string }>
+}
+
+function scanFolderAgentEntries(scanDirs: string[]): FolderAgentScanEntry[] {
+  return scanDirs.map((scanDir) => {
+    const agentsDir = resolve(scanDir, "agents")
+    const files = findFolderAgentFiles(agentsDir)
+    const localTargets: Array<{ normalized: string, target: string }> = []
+    for (const file of files) {
+      const source = readSourceText(file)
+      const target = resolveAgentReExport(file, source, maskSourceLiterals(source, file))
+      const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
+      if (target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../")) {
+        localTargets.push({ normalized: normalize(target), target })
+      }
+    }
+    return { agentsDir, files, localTargets }
+  })
+}
+
+function discoverSuffixAgentWorkflowDefinitions(roots: string[], runtimeCache: AgentRuntimeCache): DiscoveredWorkflowDefinition[] {
   return discoverDefinitions("agent workflow", [
     createModuleSuffixDefinitionSource<DiscoveredWorkflowDefinition>("agent-workflow", roots, agentSuffixPattern, normalizeSuffixAgentName, {
       createDefinition: ({ file, name }) => ({ handler: file, name, source: "agent-workflow" }),
     }),
   ]).flatMap((definition) => {
-    const workflowDefinition = toAgentWorkflowDefinition(definition.handler, definition.name)
+    const workflowDefinition = toAgentWorkflowDefinition(definition.handler, definition.name, runtimeCache)
     return workflowDefinition ? [workflowDefinition] : []
   })
 }
 
-function discoverFlatServerAgentWorkflowDefinitions(scanDirs: string[], projectRoot: string): DiscoveredWorkflowDefinition[] {
-  const folderAgentFiles = scanDirs.flatMap(scanDir => findFolderAgentFiles(resolve(scanDir, "agents")))
-  const folderAgentDirs = new Set(folderAgentFiles.map(file => normalize(resolve(file, ".."))))
-  const folderAgentTargets = new Set(folderAgentFiles.flatMap((file) => {
-    const source = readSourceText(file)
-    const target = resolveAgentReExport(file, source, maskSourceLiterals(source, file))
-    const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
-    return target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../") && isFolderAgentImplementationTarget(target)
-      ? [normalize(target)]
-      : []
-  }))
+function discoverFlatServerAgentWorkflowDefinitions(
+  scanDirs: string[],
+  projectRoot: string,
+  folderEntries: readonly FolderAgentScanEntry[],
+  runtimeCache: AgentRuntimeCache,
+): DiscoveredWorkflowDefinition[] {
+  const folderAgentFiles = folderEntries.flatMap(entry => entry.files)
+  const folderAgentDirs = [...new Set(folderAgentFiles.map(file => normalize(resolve(file, ".."))))]
+  const folderAgentTargets = new Set(folderEntries.flatMap(entry =>
+    entry.localTargets
+      .filter(item => isFolderAgentImplementationTarget(item.target))
+      .map(item => item.normalized),
+  ))
+  const folderDefinitionCache = new Map<string, boolean>()
   return discoverDefinitions("agent workflow", [
     createDirectoryDefinitionSource<DiscoveredWorkflowDefinition>("agent-workflow", scanDirs, "agents", {
       normalizeName(directory, file) {
-        const fileName = normalize(file).split("/").pop()!
-        const parent = normalize(resolve(file, ".."))
+        const normalizedFile = normalize(file)
+        const fileName = normalizedFile.split("/").pop()!
+        const parentDir = resolve(file, "..")
+        const parent = normalize(parentDir)
+        const normalizedDirectory = normalize(directory)
         const name = normalizePathDefinitionName(directory, file)
-        if (folderAgentTargets.has(normalize(file))) return undefined
-        if ([...folderAgentDirs].some((agentDir) => {
+        if (folderAgentTargets.has(normalizedFile)) return undefined
+        if (folderAgentDirs.some((agentDir) => {
           const path = normalize(relative(agentDir, file))
           return path === "workspace" || path.startsWith("workspace/") || path === "skills" || path.startsWith("skills/")
         })) return undefined
-        if ((folderAgentFilePattern.test(fileName) && parent !== normalize(directory))
+        if ((folderAgentFilePattern.test(fileName) && parent !== normalizedDirectory)
           || agentEvalFilePattern.test(fileName)) {
           return undefined
         }
-        if (parent !== normalize(directory)
-          && hasFolderAgentDefinition(parent)
-          && extractAgentWorkflowName(file, "__vitehub_agent_workflow__") === undefined) {
+        if (parent !== normalizedDirectory
+          && hasFolderAgentDefinition(parentDir, folderDefinitionCache)
+          && extractAgentWorkflowName(file, "__vitehub_agent_workflow__", runtimeCache) === undefined) {
           return undefined
         }
-        if (/^index\.(?:c|m)?[jt]s$/i.test(fileName) && hasFolderAgentDefinition(resolve(file, ".."))) {
+        if (/^index\.(?:c|m)?[jt]s$/i.test(fileName) && hasFolderAgentDefinition(parentDir, folderDefinitionCache)) {
           return undefined
         }
         return name
@@ -334,32 +448,28 @@ function discoverFlatServerAgentWorkflowDefinitions(scanDirs: string[], projectR
       createDefinition: ({ file, name }) => ({ handler: file, name, source: "agent-workflow" }),
     }),
   ]).flatMap((definition) => {
-    const workflowDefinition = toAgentWorkflowDefinition(definition.handler, definition.name)
+    const workflowDefinition = toAgentWorkflowDefinition(definition.handler, definition.name, runtimeCache)
     if (!workflowDefinition) return []
     const sourceRootDir = flatAgentProjectSourceRoot(definition.handler, scanDirs[0], projectRoot)
     return [{ ...workflowDefinition, ...(sourceRootDir ? { sourceRootDir } : {}) }]
   })
 }
 
-function discoverConfiguredServerAgentWorkflowDefinitions(scanDirs: string[]): DiscoveredWorkflowDefinition[] {
+function discoverConfiguredServerAgentWorkflowDefinitions(
+  folderEntries: readonly FolderAgentScanEntry[],
+  runtimeCache: AgentRuntimeCache,
+): DiscoveredWorkflowDefinition[] {
   const definitions = new Map<string, DiscoveredWorkflowDefinition>()
 
-  for (const scanDir of scanDirs) {
-    const agentsDir = resolve(scanDir, "agents")
-    const files = findFolderAgentFiles(agentsDir)
-    const targets = new Set(files.flatMap((file) => {
-      const source = readSourceText(file)
-      const target = resolveAgentReExport(file, source, maskSourceLiterals(source, file))
-      const relativeTarget = target && normalize(relative(resolve(file, ".."), target))
-      return target && relativeTarget && relativeTarget !== ".." && !relativeTarget.startsWith("../") ? [normalize(target)] : []
-    }))
+  for (const { agentsDir, files, localTargets } of folderEntries) {
+    const targets = new Set(localTargets.map(item => item.normalized))
     for (const file of files) {
       if (targets.has(normalize(file))) continue
       const name = normalize(relative(agentsDir, resolve(file, "..")))
       if (!name || name === ".") {
         continue
       }
-      const definition = toAgentWorkflowDefinition(file, name)
+      const definition = toAgentWorkflowDefinition(file, name, runtimeCache)
       if (definition) {
         registerDefinition(definitions, definition, "agent workflow")
       }
@@ -370,11 +480,13 @@ function discoverConfiguredServerAgentWorkflowDefinitions(scanDirs: string[]): D
 }
 
 function discoverAgentWorkflowDefinitions(roots: string[], serverScanDirs: string[], projectRoot: string): DiscoveredWorkflowDefinition[] {
+  const runtimeCache: AgentRuntimeCache = new Map()
+  const folderEntries = scanFolderAgentEntries(serverScanDirs)
   return mergeDefinitions(
     "agent workflow",
-    discoverSuffixAgentWorkflowDefinitions(roots),
-    discoverFlatServerAgentWorkflowDefinitions(serverScanDirs, projectRoot),
-    discoverConfiguredServerAgentWorkflowDefinitions(serverScanDirs),
+    discoverSuffixAgentWorkflowDefinitions(roots, runtimeCache),
+    discoverFlatServerAgentWorkflowDefinitions(serverScanDirs, projectRoot, folderEntries, runtimeCache),
+    discoverConfiguredServerAgentWorkflowDefinitions(folderEntries, runtimeCache),
   )
 }
 
@@ -406,12 +518,21 @@ function discoverWorkflowFolders(scanDirs: string[], source: NonNullable<Discove
 }
 
 function discoverFlatServerWorkflowDefinitions(scanDirs: string[], source: NonNullable<DiscoveredWorkflowDefinition["source"]>): DiscoveredWorkflowDefinition[] {
+  const workflowFolderCache = new Map<string, boolean>()
+  const isCachedWorkflowFolder = (directory: string) => {
+    const cached = workflowFolderCache.get(directory)
+    if (cached !== undefined) return cached
+    const result = statSync(directory).isDirectory() && isWorkflowFolder(directory)
+    workflowFolderCache.set(directory, result)
+    return result
+  }
   return discoverDefinitions("workflow", [
     createDirectoryDefinitionSource("server-workflows", scanDirs, "workflows", {
       normalizeName(directory, file) {
         const normalizedFile = normalize(file)
-        const parent = normalize(resolve(file, ".."))
-        if (parent !== normalize(directory) && statSync(parent).isDirectory() && isWorkflowFolder(parent)) {
+        const parentDir = resolve(file, "..")
+        const parent = normalize(parentDir)
+        if (parent !== normalize(directory) && isCachedWorkflowFolder(parentDir)) {
           return undefined
         }
         const fileName = normalizedFile.split("/").pop()!
