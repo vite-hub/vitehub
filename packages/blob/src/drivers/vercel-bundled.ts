@@ -222,7 +222,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     return true
   }
 
-  function download(source: string, credentials: Awaited<ReturnType<typeof auth>>, abortSignal: AbortSignal | undefined, fresh = false) {
+  function download(source: string, credentials: Awaited<ReturnType<typeof auth>>, abortSignal: AbortSignal | undefined, fresh: boolean) {
     const access = resolveBlobAccess(source, options.access)
     let url = source
     if (fresh && access === "public") {
