@@ -436,6 +436,8 @@ describe("parts of the Auth Definition", () => {
     expect(applyAuthExtensions({ options }, "server/auth.ts", parts).options).toEqual(expected)
     const resolved = applyAuthExtensions({ options: () => options }, "server/auth.ts", parts).options
     expect(typeof resolved === "function" && resolved({ env: {} } as never)).toEqual(expected)
+    expect(applyAuthExtensions({ cacheByInput: true, options: () => options }, "server/auth.ts", parts).cacheByInput).toBe(true)
+    expect(applyAuthExtensions({ options: () => options }, "server/auth.ts", parts).cacheByInput).toBeUndefined()
   })
 
   it("fails at runtime for a plugin id or a field that the build could not compare", () => {

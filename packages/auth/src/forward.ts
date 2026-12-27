@@ -87,6 +87,15 @@ function assertIdentity(value: unknown): asserts value is ForwardedIdentity {
   }
 }
 
+const maxCachedSessions = 4096
+
+interface CachedForwardSession {
+  token: string
+  userId: string
+  expiresAt: number
+  accessToken: string | undefined
+}
+
 /**
  * A Better Auth plugin that signs in the identity of a trusted proxy header. On each Better Auth request with the
  * header, which includes every `getSession()` call and so every ViteHub guard, it asks `verify`. When `verify` returns
@@ -100,8 +109,22 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
     throw authErrorDiagnostics.AUTH_C0067({ message: "`forwardAuth()` needs a `header` name and a `verify` function. Auth never trusts a forwarded header without `verify`." })
   }
   const { onRefused, verify } = options
-  const sessions = new Map<string, { token: string, userId: string, expiresAt: number }>()
+  const sessions = new Map<string, CachedForwardSession>()
   const signIns = new Map<string, Promise<void>>()
+  const rememberSession = (key: string, entry: CachedForwardSession) => {
+    sessions.delete(key)
+    sessions.set(key, entry)
+    if (sessions.size <= maxCachedSessions) return
+    const now = Date.now()
+    for (const [candidate, stored] of sessions) {
+      if (stored.expiresAt <= now) sessions.delete(candidate)
+    }
+    while (sessions.size > maxCachedSessions) {
+      const oldest = sessions.keys().next().value
+      if (oldest === undefined) break
+      sessions.delete(oldest)
+    }
+  }
 
   return {
     id: forwardAuthPluginId,
@@ -119,27 +142,38 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
           const { internalAdapter } = ctx.context
           const { sessionToken } = ctx.context.authCookies
           const key = `${identity.providerId}\n${identity.accountId}`
-          const owns = async (userId: string) => (await internalAdapter.findAccounts(userId))
-            .some(account => account.providerId === identity.providerId && account.accountId === identity.accountId)
+          const findAccount = async (userId: string) => (await internalAdapter.findAccounts(userId))
+            .find(account => account.providerId === identity.providerId && account.accountId === identity.accountId)
           const live = async (token: string) => {
             const stored = await internalAdapter.findSession(token)
             return stored && new Date(stored.session.expiresAt).getTime() > Date.now() ? stored : null
           }
 
-          const refreshToken = async (userId: string) => {
+          const refreshToken = async (userId: string, existingAccount?: Awaited<ReturnType<typeof findAccount>>, cachedAccessToken?: string) => {
             if (!identity.accessToken || ctx.context.options.account?.updateAccountOnSignIn === false) return
-            const account = (await internalAdapter.findAccounts(userId))
-              .find(account => account.providerId === identity.providerId && account.accountId === identity.accountId)
-            if (account) await internalAdapter.updateAccount(account.id, { accessToken: await setTokenUtil(identity.accessToken, ctx.context) })
+            if (cachedAccessToken === identity.accessToken) return
+            const account = existingAccount ?? await findAccount(userId)
+            if (!account || account.accessToken === identity.accessToken) return
+            await internalAdapter.updateAccount(account.id, { accessToken: await setTokenUtil(identity.accessToken, ctx.context) })
           }
 
           const cookieToken = await ctx.getSignedCookie(sessionToken.name, ctx.context.secret)
           if (cookieToken) {
             const current = await live(cookieToken)
-            if (current && await owns(current.session.userId)) {
-              await refreshToken(current.session.userId)
-              sessions.set(key, { token: cookieToken, userId: current.session.userId, expiresAt: new Date(current.session.expiresAt).getTime() })
-              return
+            if (current) {
+              const account = await findAccount(current.session.userId)
+              if (account) {
+                const cached = sessions.get(key)
+                const cachedToken = cached?.userId === current.session.userId ? cached.accessToken : undefined
+                await refreshToken(current.session.userId, account, cachedToken)
+                rememberSession(key, {
+                  token: cookieToken,
+                  userId: current.session.userId,
+                  expiresAt: new Date(current.session.expiresAt).getTime(),
+                  accessToken: identity.accessToken ?? cachedToken,
+                })
+                return
+              }
             }
           }
 
@@ -151,6 +185,7 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
           try {
             const reusable = sessions.get(key)
             let session = reusable ? await live(reusable.token) : null
+            let writtenAccessToken = identity.accessToken
             if (!session || session.session.userId !== reusable?.userId) {
               sessions.delete(key)
               const signIn = () => handleOAuthUserInfo(ctx, {
@@ -186,11 +221,17 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
               }
               session = data
             }
-            else await refreshToken(session.session.userId)
+            else {
+              await refreshToken(session.session.userId, undefined, reusable.accessToken)
+              writtenAccessToken = identity.accessToken ?? reusable.accessToken
+            }
 
-            const now = Date.now()
-            for (const [entry, stored] of sessions) if (stored.expiresAt <= now) sessions.delete(entry)
-            sessions.set(key, { token: session.session.token, userId: session.session.userId, expiresAt: new Date(session.session.expiresAt).getTime() })
+            rememberSession(key, {
+              token: session.session.token,
+              userId: session.session.userId,
+              expiresAt: new Date(session.session.expiresAt).getTime(),
+              accessToken: writtenAccessToken,
+            })
             await setSessionCookie(ctx, session)
             applySetCookies(headers, ctx.responseHeaders?.getSetCookie() ?? [])
           }

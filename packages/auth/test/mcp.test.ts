@@ -726,6 +726,34 @@ describe("MCP verification caching and parallel DB checks", () => {
     expect(getJwks).toHaveBeenCalledTimes(2)
   })
 
+  it("caches imported CryptoKeys across verifications and re-imports after kid rotation", async () => {
+    const auth = await setup()
+    const { accessToken } = await signInAgent(auth)
+    const realJwks = await auth.auth.api.getJwks() as { keys: Array<Record<string, unknown>> }
+    const importSpy = vi.spyOn(crypto.subtle, "importKey")
+    try {
+      for (let i = 0; i < 10; i++) {
+        const [error] = await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth })
+        expect(error).toBeUndefined()
+      }
+      expect(importSpy).toHaveBeenCalledTimes(1)
+
+      importSpy.mockClear()
+      const { publicKey } = generateKeyPairSync("ed25519")
+      const staleKey = { ...publicKey.export({ format: "jwk" }), alg: "EdDSA", kid: "rotated-old-kid", use: "sig" }
+      let rotated = false
+      const rotatingAuth: McpOAuthAuth = { ...auth.auth, api: { ...auth.auth.api, getJwks: async () => rotated ? realJwks : { keys: [staleKey] } } }
+      expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth }))[0]).toMatchObject({ code: "AUTH_MCP_TOKEN_INVALID" })
+      rotated = true
+      expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth }))[0]).toBeUndefined()
+      expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth }))[0]).toBeUndefined()
+      expect(importSpy).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      importSpy.mockRestore()
+    }
+  })
+
   it("runs post-JWT DB checks in parallel while preserving exact error precedence", async () => {
     let allowed = true
     const auth = await setup({}, false, { allow: () => allowed, recheck: "0s" })

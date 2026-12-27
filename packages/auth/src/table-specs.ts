@@ -43,6 +43,8 @@ export interface AuthTableSpec {
   fields: Readonly<Record<string, AuthTableField>>
   /** Unique indexes on more than one field. */
   unique?: readonly (readonly string[])[]
+  /** Non-unique indexes on more than one field. */
+  indexes?: readonly (readonly string[])[]
 }
 
 const coreTableSpecs = {
@@ -52,13 +54,13 @@ const coreTableSpecs = {
       email: { type: "string", required: true, unique: true },
       emailVerified: { type: "boolean", required: true, defaultValue: false },
       image: { type: "string" },
-      createdAt: { type: "date", required: true, defaultValue: "now" },
+      createdAt: { type: "date", required: true, index: true, defaultValue: "now" },
       updatedAt: { type: "date", required: true, defaultValue: "now", onUpdate: true },
     },
   },
   session: {
     fields: {
-      expiresAt: { type: "date", required: true },
+      expiresAt: { type: "date", required: true, index: true },
       token: { type: "string", required: true, unique: true },
       createdAt: { type: "date", required: true, defaultValue: "now" },
       updatedAt: { type: "date", required: true, onUpdate: true },
@@ -83,12 +85,13 @@ const coreTableSpecs = {
       createdAt: { type: "date", required: true, defaultValue: "now" },
       updatedAt: { type: "date", required: true, onUpdate: true },
     },
+    indexes: [["providerId", "accountId"]],
   },
   verification: {
     fields: {
       identifier: { type: "string", required: true, index: true },
       value: { type: "string", required: true },
-      expiresAt: { type: "date", required: true },
+      expiresAt: { type: "date", required: true, index: true },
       createdAt: { type: "date", required: true, defaultValue: "now" },
       updatedAt: { type: "date", required: true, defaultValue: "now", onUpdate: true },
     },
@@ -115,7 +118,7 @@ const coreTableSpecs = {
       scopes: { type: "string[]" },
       clientCredentialsScopes: { type: "string[]", defaultValue: [] },
       userId: { type: "string", index: true, references: { model: "user", field: "id", onDelete: "cascade" } },
-      createdAt: { type: "date" },
+      createdAt: { type: "date", index: true },
       updatedAt: { type: "date" },
       name: { type: "string" },
       uri: { type: "string" },
@@ -219,6 +222,7 @@ const coreTableSpecs = {
       createdAt: { type: "date" },
       updatedAt: { type: "date" },
     },
+    indexes: [["userId", "clientId"]],
   },
   oauthClientAssertion: {
     fields: {
@@ -248,6 +252,7 @@ const coreTableSpecs = {
       role: { type: "string", required: true, defaultValue: "member" },
       createdAt: { type: "date", required: true },
     },
+    indexes: [["userId", "organizationId"]],
   },
   invitation: {
     fields: {
@@ -257,8 +262,9 @@ const coreTableSpecs = {
       status: { type: "string", required: true, defaultValue: "pending" },
       expiresAt: { type: "date", required: true },
       createdAt: { type: "date", required: true, defaultValue: "now" },
-      inviterId: { type: "string", required: true, references: { model: "user", field: "id", onDelete: "cascade" } },
+      inviterId: { type: "string", required: true, index: true, references: { model: "user", field: "id", onDelete: "cascade" } },
     },
+    indexes: [["email", "status"]],
   },
   passkey: {
     fields: {
@@ -376,14 +382,14 @@ const pluginSchemas = {
   },
   phoneNumber: { fields: { user: { phoneNumber: { type: "string", unique: true }, phoneNumberVerified: { type: "boolean" } } } },
   stripe: {
-    fields: { user: { stripeCustomerId: { type: "string" } }, organization: { stripeCustomerId: { type: "string" } } },
+    fields: { user: { stripeCustomerId: { type: "string", index: true } }, organization: { stripeCustomerId: { type: "string", index: true } } },
     tables: {
       subscription: {
         fields: {
           plan: { type: "string", required: true },
-          referenceId: { type: "string", required: true },
-          stripeCustomerId: { type: "string" },
-          stripeSubscriptionId: { type: "string" },
+          referenceId: { type: "string", required: true, index: true },
+          stripeCustomerId: { type: "string", index: true },
+          stripeSubscriptionId: { type: "string", index: true },
           status: { type: "string", defaultValue: "incomplete" },
           periodStart: { type: "date" },
           periodEnd: { type: "date" },

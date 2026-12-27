@@ -74,18 +74,67 @@ function withoutClientAddress(input: ApiInput): ApiInput {
   return result
 }
 
+const isEndpoint = (value: unknown): value is (...args: never[]) => unknown => typeof value === "function"
+
+export function wrapAuthApi(
+  originalApi: Auth["api"],
+  wrap: (endpoint: (...args: never[]) => unknown, api: Auth["api"]) => object,
+): Auth["api"] {
+  const cache = new Map<PropertyKey, unknown>()
+  const wrapEndpoint = (prop: PropertyKey, value: unknown): unknown => {
+    if (cache.has(prop)) return cache.get(prop)
+    if (!isEndpoint(value)) return value
+    const wrapped = Object.assign(wrap(value, originalApi), value)
+    cache.set(prop, wrapped)
+    return wrapped
+  }
+  // SAFETY: every endpoint retains its arguments, result shape, and metadata behind the lazy proxy.
+  return new Proxy(originalApi, {
+    get(target, prop, receiver) {
+      if (cache.has(prop)) return cache.get(prop)
+      const value = Reflect.get(target, prop, target)
+      return Object.hasOwn(target, prop) ? wrapEndpoint(prop, value) : value === undefined ? Reflect.get(target, prop, receiver) : value
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, prop)
+      if (!descriptor) return undefined
+      if ("value" in descriptor && (descriptor.configurable || descriptor.writable)) {
+        return { ...descriptor, value: wrapEndpoint(prop, descriptor.value) }
+      }
+      return descriptor
+    },
+    has(target, prop) {
+      return Reflect.has(target, prop)
+    },
+    ownKeys(target) {
+      return Reflect.ownKeys(target)
+    },
+    set(target, prop, value) {
+      if (!Reflect.set(target, prop, value, target)) return false
+      cache.set(prop, value)
+      return true
+    },
+    defineProperty(target, prop, descriptor) {
+      if (!Reflect.defineProperty(target, prop, descriptor)) return false
+      if ("value" in descriptor) cache.set(prop, descriptor.value)
+      else cache.delete(prop)
+      return true
+    },
+    deleteProperty(target, prop) {
+      cache.delete(prop)
+      return Reflect.deleteProperty(target, prop)
+    },
+  }) as Auth["api"]
+}
+
 /** Give Better Auth the host address of each handler request, and only that address. */
 export function withClientAddress(auth: Auth): Auth {
   const handler = auth.handler
   const addressedHandler: Auth["handler"] = request => handler(addressedRequest(request))
   const originalApi: Auth["api"] | undefined = Object.getOwnPropertyDescriptor(auth, "api")?.value
   if (originalApi) {
-    const api = Object.fromEntries(Object.entries(originalApi).map(([name, endpoint]) => [name, Object.assign(
-      (input?: ApiInput, ...rest: unknown[]) => Reflect.apply(endpoint, originalApi, [withoutClientAddress(input), ...rest]),
-      endpoint,
-    )]))
-    // SAFETY: every endpoint keeps its arguments, result, and metadata; only the client address header is removed.
-    auth.api = api as Auth["api"]
+    auth.api = wrapAuthApi(originalApi, (endpoint, api) => (input?: ApiInput, ...rest: unknown[]) =>
+      Reflect.apply(endpoint, api, [withoutClientAddress(input), ...rest]))
   }
   return Object.assign(auth, { handler: addressedHandler, fetch: addressedHandler })
 }
