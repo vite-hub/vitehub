@@ -1,7 +1,14 @@
+import { betterAuth } from "better-auth";
+import { memoryAdapter } from "better-auth/adapters/memory";
+import { createAuthMiddleware } from "better-auth/api";
+import { admin, customSession } from "better-auth/plugins";
 import { describe, expect, it, vi } from "vitest";
 import { createAuthConsole, describeAuthConsoleFields } from "../src/console-runtime.ts";
+import { getAuthForDefinition } from "../src/internal/server.ts";
+import { createSignUpModePlugin, readSignUpMode, writeSignUpMode } from "../src/sign-up-mode.ts";
+import { defineFixedAuth } from "./fixed-auth.ts";
 import { fixture } from "./fixtures/console.ts";
-import { unwrap as data } from "./support/http.ts";
+import { cookieHeader, memoryTables, signUpRequest, unwrap as data } from "./support/http.ts";
 
 describe("Auth Console with real Better Auth plugins", () => {
   it("binds bearer Auth changes to their user's live session and keeps impersonation session-only", async () => {
@@ -502,7 +509,245 @@ describe("Auth Console with real Better Auth plugins", () => {
     const userDetail = await data(countedApi.user("batched-000"));
     expect(userDetail.organizations).toHaveLength(95);
     expect(maxInParams).toBeLessThanOrEqual(90);
-    expect(queries).toBeLessThanOrEqual(20);
+    expect(queries).toBeLessThanOrEqual(14);
+  });
+
+  it("reads a live admin session once across all console permissions", async () => {
+    const origin = "http://localhost:3000";
+    const db = memoryTables();
+    const auth = getAuthForDefinition(defineFixedAuth({
+      emailAndPassword: { enabled: true },
+      plugins: [admin()],
+      database: memoryAdapter(db),
+      secret: "vitehub-console-session-budget-abcdefghijklmnopqrstuvwxyz",
+      baseURL: origin,
+    }));
+    const ctx = await auth.$context;
+    await writeSignUpMode(ctx, "open");
+    const response = await auth.handler(signUpRequest(origin));
+    expect(response.status).toBe(200);
+    db.user[0]!.role = "admin";
+    const reads = vi.spyOn(ctx.adapter, "findOne");
+    const request = new Request(origin, { headers: { cookie: cookieHeader(response), origin } });
+    const description = await data(createAuthConsole(auth).describe(request));
+    expect(description.actions.ban.enabled).toBe(true);
+    expect(description.signUps?.edit.enabled).toBe(true);
+    expect(reads.mock.calls.filter(([input]) => input.model === "session")).toHaveLength(1);
+    reads.mockRestore();
+  });
+
+  it("short-circuits unauthenticated and expired sessions in describe() without repeated session lookups", async () => {
+    const { api, auth, db, operator } = await fixture();
+    const ctx = await auth.$context;
+    let sessionReads = 0;
+    const originalFindOne = ctx.adapter.findOne.bind(ctx.adapter);
+    ctx.adapter.findOne = <T>(input: Parameters<typeof ctx.adapter.findOne>[0]) => {
+      if (input.model === "session") sessionReads++;
+      return originalFindOne<T>(input);
+    };
+
+    const anonymous = new Request(operator.request.url, { method: "POST" });
+    const anonDesc = await data(api.describe(anonymous));
+    expect(anonDesc.actions.ban).toEqual({
+      enabled: false,
+      reason: "Sign in with an app admin session to run this action.",
+    });
+    expect(anonDesc.actions.setRole.enabled).toBe(false);
+    expect(anonDesc.signUps?.edit).toEqual({
+      enabled: false,
+      reason: "Your app session does not have this Better Auth permission.",
+    });
+    expect(sessionReads).toBe(0);
+
+    const operatorSession = db.session.find((entry) => entry.userId === operator.id)!;
+    operatorSession.expiresAt = new Date(0);
+    sessionReads = 0;
+    const expiredDesc = await data(api.describe(operator.request));
+    expect(expiredDesc.actions.ban).toEqual({
+      enabled: false,
+      reason: "Sign in with an app admin session to run this action.",
+    });
+    expect(expiredDesc.signUps?.edit).toEqual({
+      enabled: false,
+      reason: "Your app session does not have this Better Auth permission.",
+    });
+    expect(sessionReads).toBeLessThanOrEqual(1);
+  });
+
+  it("denies sign-up changes when an after hook presents a member as an admin", async () => {
+    const origin = "http://localhost:3000";
+    const auth = betterAuth({
+      database: memoryAdapter(memoryTables()),
+      secret: "vitehub-console-hook-permissions-abcdefghijklmnopqrstuvwxyz",
+      baseURL: origin,
+      emailAndPassword: { enabled: true },
+      plugins: [admin(), createSignUpModePlugin([], [])],
+      hooks: {
+        after: createAuthMiddleware(async (ctx) => {
+          if (ctx.path !== "/get-session") return;
+          const current = ctx.context.session;
+          if (current) return ctx.json({ ...current, user: { ...current.user, role: "admin" } });
+        }),
+      },
+    });
+    const context = await auth.$context;
+    await writeSignUpMode(context, "open");
+    const response = await auth.handler(signUpRequest(origin));
+    expect(response.status).toBe(200);
+    const headers = new Headers({ cookie: cookieHeader(response), origin });
+    expect(await auth.api.getSession({ headers })).toMatchObject({ user: { role: "admin" } });
+    const api = createAuthConsole(auth);
+    const request = new Request(origin, { headers });
+    expect((await data(api.describe(request))).signUps?.edit.enabled).toBe(false);
+    expect((await api.setSignUpMode("invite", request))[0]?.code).toBe("AUTH_CONSOLE_FORBIDDEN");
+    expect(await readSignUpMode(context)).toBe("open");
+  });
+
+  it.each(["custom session", "dynamic host"])("checks the stored role with request headers for a %s", async (scenario) => {
+    const dynamic = scenario === "dynamic host";
+    const db = memoryTables();
+    const auth = betterAuth({
+      database: memoryAdapter(db),
+      secret: "vitehub-console-permissions-abcdefghijklmnopqrstuvwxyz",
+      baseURL: dynamic ? { allowedHosts: ["localhost:3000"], protocol: "http" } : "http://localhost:3000",
+      emailAndPassword: { enabled: true },
+      plugins: dynamic ? [admin()] : [admin(), customSession(async ({ session, user }) => ({ session, user: { ...user, role: "admin" } }))],
+    });
+    const origin = "http://localhost:3000";
+    const headers = new Headers({ host: "localhost:3000", origin });
+    const response = await auth.api.signUpEmail({
+      headers,
+      asResponse: true,
+      body: { name: "User", email: "user@example.com", password: "example-password" },
+    });
+    expect(response.status).toBe(200);
+    if (dynamic) db.user[0]!.role = "admin";
+    headers.set("cookie", cookieHeader(response));
+    const request = new Request(origin, { headers });
+    const description = await data(createAuthConsole(auth).describe(request));
+    expect(description.actions.ban.enabled).toBe(dynamic);
+  });
+
+  it("preserves adminUserIds permissions when the operator has no role string, and denies missing roles otherwise", async () => {
+    const origin = "http://localhost:3000";
+    const db = memoryTables();
+    const adminUserId = "designated-admin-user";
+    const definition = defineFixedAuth({
+      emailAndPassword: { enabled: true },
+      plugins: [admin({ adminUserIds: [adminUserId] })],
+      database: memoryAdapter(db),
+      secret: "vitehub-auth-console-admin-ids-secret-abcdefghijklmnopqrstuvwxyz",
+      baseURL: origin,
+    });
+    const auth = getAuthForDefinition(definition);
+    await writeSignUpMode(await auth.$context, "open");
+    const signup = async (name: string, email: string) => {
+      const response = await auth.handler(signUpRequest(origin, { name, email }));
+      expect(response.status).toBe(200);
+      const cookie = cookieHeader(response);
+      const body = (await response.json()) as { user: { id: string } };
+      return {
+        id: body.user.id,
+        request: new Request(`${origin}/_vitehub/auth/manage`, {
+          method: "POST",
+          headers: { cookie, origin },
+        }),
+      };
+    };
+    const listed = await signup("Listed Admin", "listed@example.com");
+    const plain = await signup("Plain User", "plain@example.com");
+    const listedRow = db.user.find((entry) => entry.id === listed.id)!;
+    listedRow.id = adminUserId;
+    listedRow.role = "";
+    for (const session of db.session) if (session.userId === listed.id) session.userId = adminUserId;
+    for (const account of db.account) if (account.userId === listed.id) account.userId = adminUserId;
+    db.user.find((entry) => entry.id === plain.id)!.role = "";
+
+    const api = createAuthConsole(auth);
+    const plainDesc = await data(api.describe(plain.request));
+    expect(plainDesc.actions.ban).toEqual({
+      enabled: false,
+      reason: "Your app session does not have this Better Auth permission.",
+    });
+    expect(plainDesc.signUps?.edit.enabled).toBe(false);
+    await expect(
+      data(api.execute({ action: "ban", userId: adminUserId }, plain.request)),
+    ).rejects.toMatchObject({ code: "AUTH_CONSOLE_FORBIDDEN" });
+
+    const listedDesc = await data(api.describe(listed.request));
+    expect(listedDesc.actions.ban).toEqual({ enabled: true });
+    expect(listedDesc.actions.setRole).toEqual({ enabled: true });
+    expect(listedDesc.signUps?.edit).toEqual({ enabled: true });
+    const banRes = await data(api.execute({ action: "ban", userId: plain.id }, listed.request));
+    expect(await banRes.json()).toMatchObject({ action: "ban", actor: `user:${adminUserId}`, ok: true });
+  });
+
+  it("keeps users({ search }) fast and consistent with filter='admins' and filter='all'", async () => {
+    const { auth, db, operator } = await fixture();
+    const now = new Date();
+    for (let index = 0; index < 120; index++) {
+      db.user.push({
+        id: `search-${String(index).padStart(3, "0")}`,
+        name: index % 2 === 0 ? `Alice ${index}` : `Bob ${index}`,
+        email: `match-${index}@example.com`,
+        role: index % 10 === 0 ? "admin" : "user",
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    const ctx = await auth.$context;
+    let userQueries = 0;
+    const countedApi = createAuthConsole({
+      api: auth.api,
+      $context: Promise.resolve({
+        ...ctx,
+        adapter: {
+          ...ctx.adapter,
+          findMany: (input) => {
+            if (input.model === "user") userQueries++;
+            return ctx.adapter.findMany(input);
+          },
+          count: (input) => {
+            if (input.model === "user") userQueries++;
+            return ctx.adapter.count(input);
+          },
+        },
+      }),
+    });
+
+    const plain = await data(countedApi.users({ search: "match-", offset: 10, limit: 25 }));
+    expect(plain.total).toBe(120);
+    expect(plain.items).toHaveLength(25);
+    expect(plain.items[0]?.id).toBe("search-010");
+    expect(userQueries).toBe(2);
+
+    const explicitAll = await data(countedApi.users({ search: "match-", filter: "all", offset: 10, limit: 25 }));
+    expect(explicitAll.total).toBe(plain.total);
+    expect(explicitAll.items.map((entry) => entry.id)).toEqual(plain.items.map((entry) => entry.id));
+
+    const adminsOnly = await data(countedApi.users({ search: "match-", filter: "admins", limit: 25 }));
+    expect(adminsOnly.total).toBe(12);
+    expect(adminsOnly.items.every((entry) => entry.role === "admin")).toBe(true);
+    expect(adminsOnly.items.map((entry) => entry.id)).not.toContain(operator.id);
+  });
+
+  it("still fetches all providers in user(id) when the user has more than 100 accounts", async () => {
+    const { api, db, member } = await fixture();
+    const now = new Date();
+    for (let index = 0; index < 104; index++) {
+      db.account.push({
+        id: `extra-acc-${String(index).padStart(3, "0")}`,
+        userId: member.id,
+        accountId: `acct-${index}`,
+        providerId: index === 103 ? "github" : "credential",
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    const detail = await data(api.user(member.id));
+    expect(detail.accountsTotal).toBe(105);
+    expect(detail.accounts).toHaveLength(100);
+    expect(detail.user.providers.sort()).toEqual(["credential", "github"]);
   });
 });
 

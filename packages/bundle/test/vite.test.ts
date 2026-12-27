@@ -107,6 +107,13 @@ it.each([["ssr", "client"], ["client", "ssr"]])("starts a fresh multi-environmen
   expect(next[0]!.build).not.toBe(reports[0]!.build)
 })
 
+it("lazily loads the bundle CLI contributor through its async factory", async () => {
+  const plugin = hubBundle()
+  expect(typeof plugin.vitehub.cli).toBe("function")
+  const contributor = await (plugin.vitehub.cli as () => Promise<{ namespaces?: Array<{ name: string }> }>)()
+  expect(contributor?.namespaces?.[0]?.name).toBe("bundle")
+})
+
 it("does not combine independent SSR-only and client-only commands", async () => {
   const root = project()
   const config = { configFile: false as const, root, plugins: [hubBundle()], logLevel: "silent" as const, build: { rollupOptions: { input: join(root, "entry.js") } } }
@@ -170,4 +177,11 @@ it("shares an explicit Nuxt build session across serial Vite and Nitro phases", 
   expect(next.map(report => report.environment).sort()).toEqual(["client", "nitro", "ssr"])
   expect(new Set(next.map(report => report.build)).size).toBe(1)
   expect(next[0]!.build).not.toBe(reports[0]!.build)
+})
+
+it("lazily loads the bundle CLI contributor through its async factory", async () => {
+  const plugin = hubBundle()
+  expect(typeof plugin.vitehub.cli).toBe("function")
+  const contributor = await (plugin.vitehub.cli as () => Promise<{ namespaces?: Array<{ name: string }> }>)()
+  expect(contributor?.namespaces?.[0]?.name).toBe("bundle")
 })

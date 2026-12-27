@@ -4,7 +4,6 @@ import { dirname, resolve } from "node:path"
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 
-import { bundleCliContributor } from "./cli.ts"
 import { collectEnvironmentReportAsync } from "./collect.ts"
 import { writeBundleReportRoot, writeEnvironmentReport } from "./files.ts"
 
@@ -169,7 +168,7 @@ export function hubBundle(options: BundleViteOptions = {}): BundleVitePlugin {
     },
     nitro: bundleNitroModule(() => coordinatedBuild, (instance) => { nitro = instance }),
     vitehub: {
-      cli: bundleCliContributor,
+      cli: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./cli.ts" : "./cli.js")).bundleCliContributor,
       operations: [{ export: "bundleOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).bundleOperations, module: ownModule(import.meta.url, "operations") }],
     },
   }

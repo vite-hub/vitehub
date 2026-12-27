@@ -9003,12 +9003,13 @@ describe("server helpers", () => {
     ambiguousSteer = true
     const retriesBeforeAmbiguous = retryDelivery.mock.calls.length
     let ambiguousCompletionFailed = false
-    completeDelivery.mockImplementation((scope, deliveryId, leaseToken) => {
+    completeDelivery.mockImplementation(async (scope, deliveryId, leaseToken) => {
       if (!completionSucceeds && deliveryId === "delivery-ambiguous" && !ambiguousCompletionFailed) {
         ambiguousCompletionFailed = true
-        return Promise.resolve(false)
+        await expect(state.extendWebhookDeliveryLease(scope, deliveryId, leaseToken, 0)).resolves.toBe(true)
+        return false
       }
-      return completeWebhookDelivery(scope, deliveryId, leaseToken)
+      return await completeWebhookDelivery(scope, deliveryId, leaseToken)
     })
     const ambiguous = await handler(request("delivery-ambiguous"), "github", options)
     await expect(ambiguous.json()).resolves.toEqual({ accepted: false, ok: false, outcome: "invalid-state" })

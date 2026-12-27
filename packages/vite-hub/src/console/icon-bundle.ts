@@ -36,22 +36,30 @@ function resolveConsoleSourceImport(importer: string, specifier: string): string
   }
 }
 
-function collectBootFiles(): string[] {
-  const visited = new Set<string>();
+function readCachedSource(file: string, cache: Map<string, string>): string {
+  const cached = cache.get(file);
+  if (cached !== undefined) return cached;
+  const source = readFileSync(file, "utf8");
+  cache.set(file, source);
+  return source;
+}
+
+function collectBootSources(cache: Map<string, string>): string[] {
+  const visited = new Map<string, string>();
   const walk = (file: string): void => {
     if (visited.has(file) || !existsSync(file)) return;
-    visited.add(file);
-    const source = readFileSync(file, "utf8");
+    const source = readCachedSource(file, cache);
+    visited.set(file, source);
     for (const match of source.matchAll(staticRelativeImport)) {
       const target = resolveConsoleSourceImport(file, match[1]!);
       if (target) walk(target);
     }
   };
   for (const root of bootIconRoots) walk(resolve(consoleSource, root));
-  return [...visited].sort();
+  return [...visited.keys()].sort().map(file => visited.get(file)!);
 }
 
-function extractLucideNames(sources: readonly string[]): string[] {
+function extractLucideNames(sources: Iterable<string>): string[] {
   const names = new Set<string>();
   for (const source of sources) {
     for (const match of source.matchAll(lucideName)) names.add(match[1]!);
@@ -75,21 +83,33 @@ function buildIconCollection(set: IconSet, names: readonly string[]) {
   return { prefix: "lucide", icons, aliases, width: set.width, height: set.height };
 }
 
+function bootLucideNamesWithCache(cache: Map<string, string>): string[] {
+  return extractLucideNames(collectBootSources(cache));
+}
+
+function allLucideNamesWithCache(cache: Map<string, string>): string[] {
+  const files = globSync("**/*.{js,ts,vue}", { cwd: consoleSource, exclude: name => name === "node_modules" || /\.test\.[jt]s$/.test(name) });
+  return extractLucideNames([...files.map(file => readCachedSource(resolve(consoleSource, file), cache)), ...consoleContributedSectionIcons]);
+}
+
+function routeLucideNamesWithCache(cache: Map<string, string>): string[] {
+  const boot = new Set(bootLucideNamesWithCache(cache));
+  return allLucideNamesWithCache(cache).filter(name => !boot.has(name));
+}
+
 /** The Lucide names that the Console boot shell and sign-in gate use, without the `i-lucide-` prefix. */
 export function consoleBootLucideNames(): string[] {
-  return extractLucideNames(collectBootFiles().map(file => readFileSync(file, "utf8")));
+  return bootLucideNamesWithCache(new Map());
 }
 
 /** The Lucide names that the Console sources and the contributed sections use, without the `i-lucide-` prefix. */
 export function consoleLucideNames(): string[] {
-  const files = globSync("**/*.{js,ts,vue}", { cwd: consoleSource, exclude: name => name === "node_modules" || /\.test\.[jt]s$/.test(name) });
-  return extractLucideNames([...files.map(file => readFileSync(resolve(consoleSource, file), "utf8")), ...consoleContributedSectionIcons]);
+  return allLucideNamesWithCache(new Map());
 }
 
 /** The Lucide names that only lazy Console routes and contributed sections use, without the `i-lucide-` prefix. */
 export function consoleRouteLucideNames(): string[] {
-  const boot = new Set(consoleBootLucideNames());
-  return consoleLucideNames().filter(name => !boot.has(name));
+  return routeLucideNamesWithCache(new Map());
 }
 
 /**

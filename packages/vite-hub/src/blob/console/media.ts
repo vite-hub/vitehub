@@ -20,7 +20,7 @@ export { maximumConsoleMediaRequestBytes, maximumConsoleMediaUploadBytes, maximu
 
 const listLimit = 200
 const collisionListLimit = 1_000
-const bulkConcurrency = 10
+const bulkConcurrency = 8
 const searchScanLimit = 5_000
 const searchResultLimit = 60
 const maximumBulk = 100

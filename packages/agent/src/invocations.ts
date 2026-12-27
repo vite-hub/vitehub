@@ -1425,6 +1425,9 @@ function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationS
       throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
     }
     const { observations: batch, ...rest } = input
+    const budget = batch.length > 1 && budgetState?.bytes === undefined && !record.observationsTruncated
+      ? { bytes: serializedObservationsByteLength(record.observations) }
+      : budgetState
     let updated = record
     for (let index = 0; index < batch.length; index++) {
       const observation = batch[index]!
@@ -1432,7 +1435,7 @@ function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationS
       updated = applyAgentInvocationStoreUpdateWithBudget(
         updated,
         isLast ? { ...rest, observation } : { observation, timestamp: observation.timestamp },
-        budgetState,
+        budget,
       )
     }
     return updated

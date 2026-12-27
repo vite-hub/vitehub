@@ -226,24 +226,67 @@ function preferredResponseEncoding(header: string | null | undefined): "br" | "g
   return undefined
 }
 
-function compressResponseBytes(bytes: Uint8Array, acceptEncoding: string | null): { body: Uint8Array<ArrayBuffer>, encoding: "br" | "gzip" } | undefined {
-  if (bytes.byteLength <= compressionThresholdBytes) return undefined
+type AsyncCompress = (buffer: Uint8Array, options?: Record<string, unknown>) => Promise<Buffer>
+
+interface CachedZlibCompressors {
+  brotli?: AsyncCompress
+  brotliOptions?: Record<string, unknown>
+  gzip?: AsyncCompress
+  module: unknown
+}
+
+let cachedZlibCompressors: CachedZlibCompressors | undefined
+
+function getZlibCompressors(): CachedZlibCompressors | undefined {
+  const zlib = globalThis.process?.getBuiltinModule?.("node:zlib")
+  if (!zlib) return undefined
+  if (cachedZlibCompressors?.module === zlib) return cachedZlibCompressors
+  const util = globalThis.process?.getBuiltinModule?.("node:util")
+  const promisify = util?.promisify
+  if (!promisify) return undefined
+  const quality = zlib.constants?.BROTLI_PARAM_QUALITY
+  cachedZlibCompressors = {
+    brotli: zlib.brotliCompress ? promisify(zlib.brotliCompress) : undefined,
+    brotliOptions: quality === undefined ? undefined : { params: { [quality]: 4 } },
+    gzip: zlib.gzip ? promisify(zlib.gzip) : undefined,
+    module: zlib,
+  }
+  return cachedZlibCompressors
+}
+
+function bufferToUint8Array(buffer: Buffer): Uint8Array<ArrayBuffer> {
+  if (buffer.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
+  }
+  return new Uint8Array(buffer)
+}
+
+async function compressResponseBytes(
+  bytes: Uint8Array,
+  acceptEncoding: string | null,
+  signal?: AbortSignal,
+): Promise<{ body: Uint8Array<ArrayBuffer>, encoding: "br" | "gzip" } | undefined> {
+  if (signal?.aborted || bytes.byteLength <= compressionThresholdBytes) return undefined
   const preferred = preferredResponseEncoding(acceptEncoding)
   if (!preferred) return undefined
-  const zlib = globalThis.process?.getBuiltinModule?.("node:zlib")
-  if (preferred === "br" && zlib?.brotliCompressSync) {
-    const quality = zlib.constants?.BROTLI_PARAM_QUALITY
-    const compressed = quality === undefined
-      ? zlib.brotliCompressSync(bytes)
-      : zlib.brotliCompressSync(bytes, { params: { [quality]: 4 } })
-    if (compressed.byteLength < bytes.byteLength) return { body: new Uint8Array(compressed), encoding: "br" }
+  const compressors = getZlibCompressors()
+  if (!compressors) return undefined
+  if (preferred === "br" && compressors.brotli) {
+    const compressed = compressors.brotliOptions === undefined
+      ? await compressors.brotli(bytes)
+      : await compressors.brotli(bytes, compressors.brotliOptions)
+    if (!signal?.aborted && compressed.byteLength < bytes.byteLength) {
+      return { body: bufferToUint8Array(compressed), encoding: "br" }
+    }
     return undefined
   }
   const gzipAccepted = preferred === "gzip" || preferredResponseEncoding(acceptEncoding?.replace(/\bbr\b/gi, "")) === "gzip"
   if (!gzipAccepted) return undefined
-  if (zlib?.gzipSync) {
-    const compressed = zlib.gzipSync(bytes, { level: 6 })
-    if (compressed.byteLength < bytes.byteLength) return { body: new Uint8Array(compressed), encoding: "gzip" }
+  if (compressors.gzip) {
+    const compressed = await compressors.gzip(bytes, { level: 6 })
+    if (!signal?.aborted && compressed.byteLength < bytes.byteLength) {
+      return { body: bufferToUint8Array(compressed), encoding: "gzip" }
+    }
     return undefined
   }
   return undefined
@@ -291,7 +334,9 @@ export async function handleConsoleRpcRequest(request: Request, context: Console
   else {
     rawBytes = rpcTextEncoder.encode(JSON.stringify(result))
   }
-  const compressed = context.cloudflare ? undefined : compressResponseBytes(rawBytes, request.headers.get("accept-encoding"))
+  const compressed = context.cloudflare
+    ? undefined
+    : await compressResponseBytes(rawBytes, request.headers.get("accept-encoding"), request.signal)
   headers.set("content-type", "application/json")
   if (compressed) {
     headers.set("content-encoding", compressed.encoding)

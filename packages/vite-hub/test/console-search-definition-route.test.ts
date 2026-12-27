@@ -1,3 +1,4 @@
+import Fuse from "fuse.js"
 import { nextTick } from "vue"
 import { describe, expect, it, vi } from "vitest"
 
@@ -21,6 +22,45 @@ interface SearchState {
 }
 
 describe("Console definition search navigation", () => {
+  it("reuses the installed palette index across both debounce timers until commands change", async () => {
+    mocks.request.mockReset().mockResolvedValue({ sections: ["queues"], contributions: [] })
+    const router = await memoryRouter([{ name: "vitehub-console", path: "/", component: {} }], "/")
+    const { state } = mountHeadless<SearchState & {
+      debouncedSearchTerm: string
+      documentSections: Array<{ details: { id: string }, collections: never[] }>
+      documentResults: Array<{ title: string, id: string, collection: { label: string } }>
+      shownGroups: Array<{ id: string }>
+      kvItems: Array<{ key: string, store: string }>
+    }>(Search, {
+      agentsBase: "/agents", definitionsBase: "/definitions", kvBase: "/kv", searchBase: "/search", sectionsBase: "/sections-index",
+    }, { plugins: [router] })
+    state.open = true
+    await vi.waitFor(() => expect(state.navigationLoading).toBe(false))
+    state.documentSections = [{ details: { id: "content" }, collections: [] }]
+    const builds = vi.spyOn(Fuse.prototype, "setCollection")
+    vi.useFakeTimers()
+    try {
+      for (const term of ["ca", "cat"]) {
+        state.searchTerm = term
+        await nextTick()
+        await vi.advanceTimersByTimeAsync(100)
+        expect(builds).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(50)
+        expect(state.debouncedSearchTerm).toBe(term)
+        state.documentResults = [{ title: term, id: term, collection: { label: "Posts" } }]
+        expect(state.shownGroups).toContainEqual(expect.objectContaining({ id: "documents", items: [expect.objectContaining({ label: term })] }))
+        expect(builds).toHaveBeenCalledTimes(1)
+      }
+      state.kvItems = [{ key: "cat", store: "default" }]
+      expect(state.shownGroups.some(group => group.id === "kv")).toBe(true)
+      expect(builds).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      vi.useRealTimers()
+      builds.mockRestore()
+    }
+  })
+
   it.each(["", "___en"])("targets the selected database and retains other definition routes with suffix %s", async (suffix) => {
     const sectionsBase = `/sections${suffix}`
     const kvProblem = new Error("KV unavailable")

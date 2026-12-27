@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer"
 
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { BranchMovedError } from "forges"
 import type { BaseOptions, CommitFilesInput, FileChange, ForgeProvider, RepoRef } from "forges"
 
@@ -15,6 +16,31 @@ export interface ForgeFileChange extends FileChange {
 
 export interface ForgeCommitFilesInput extends Omit<CommitFilesInput, "changes"> {
   changes: ForgeFileChange[]
+}
+
+const inlineBlobMaxBytes = 1024 * 1024
+const blobUploadConcurrency = 8
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code >= 0xD800 && code <= 0xDBFF) {
+      const next = value.charCodeAt(index + 1)
+      if (next >= 0xDC00 && next <= 0xDFFF) index++
+      else return true
+    }
+    else if (code >= 0xDC00 && code <= 0xDFFF) {
+      return true
+    }
+  }
+  return false
+}
+
+function isInlineUtf8(content: ForgeFileChange["content"]): content is string {
+  return typeof content === "string"
+    && !content.includes("\0")
+    && !hasLoneSurrogate(content)
+    && Buffer.byteLength(content, "utf8") < inlineBlobMaxBytes
 }
 
 /**
@@ -37,18 +63,88 @@ export async function forgeCommitFiles(provider: ForgeProvider, repo: RepoRef, i
     ? input.expectedHead ?? await readHead()
     : await provider.contents.resolveRef(repo, input.createFrom, { signal })
   const baseTree = sha((await provider.request<unknown>("GET", `${base}/commits/${encodeURIComponent(parent)}`, { signal })).data, "tree", "commit")
-  const blobs = new Map<string, Promise<string>>()
-  const tree = await Promise.all(input.changes.map(async (change) => {
-    if (change.content === null) return { mode: change.mode ?? "100644", path: change.path, sha: null, type: "blob" }
-    const content = Buffer.from(change.content).toString("base64")
-    let blob = blobs.get(content)
-    if (!blob) {
-      blob = provider.request<unknown>("POST", `${base}/blobs`, { body: { content, encoding: "base64" }, signal })
-        .then(response => sha(response.data, undefined, "blob"))
-      blobs.set(content, blob)
+  const stringCounts = new Map<string, number>()
+  const nonInlineEncoded = new Map<number, string>()
+  const nonInlineLengths = new Set<number>()
+  const nonInlineBase64 = new Set<string>()
+  for (let index = 0; index < input.changes.length; index++) {
+    const content = input.changes[index]!.content
+    if (content === null) continue
+    if (isInlineUtf8(content)) {
+      stringCounts.set(content, (stringCounts.get(content) ?? 0) + 1)
     }
-    return { mode: change.mode ?? "100644", path: change.path, sha: await blob, type: "blob" }
-  }))
+    else {
+      const buffer = typeof content === "string" ? Buffer.from(content, "utf8") : Buffer.from(content)
+      const encoded = buffer.toString("base64")
+      nonInlineEncoded.set(index, encoded)
+      nonInlineLengths.add(buffer.byteLength)
+      nonInlineBase64.add(encoded)
+    }
+  }
+  const stringEncoded = new Map<string, string>()
+  const encodeString = (value: string): string => {
+    let encoded = stringEncoded.get(value)
+    if (encoded === undefined) {
+      encoded = Buffer.from(value, "utf8").toString("base64")
+      stringEncoded.set(value, encoded)
+    }
+    return encoded
+  }
+  type TreeEntry =
+    | { kind: "delete", mode: ForgeFileMode, path: string }
+    | { kind: "inline", mode: ForgeFileMode, path: string, content: string }
+    | { kind: "blob", mode: ForgeFileMode, path: string, encoded: string }
+  const entries: TreeEntry[] = []
+  const uniqueBlobs: string[] = []
+  const seenBlobs = new Set<string>()
+  const addBlob = (mode: ForgeFileMode, path: string, encoded: string) => {
+    if (!seenBlobs.has(encoded)) {
+      seenBlobs.add(encoded)
+      uniqueBlobs.push(encoded)
+    }
+    entries.push({ encoded, kind: "blob", mode, path })
+  }
+  for (let index = 0; index < input.changes.length; index++) {
+    const change = input.changes[index]!
+    const mode = change.mode ?? "100644"
+    if (change.content === null) {
+      entries.push({ kind: "delete", mode, path: change.path })
+      continue
+    }
+    const existingNonInline = nonInlineEncoded.get(index)
+    if (existingNonInline !== undefined || typeof change.content !== "string") {
+      addBlob(mode, change.path, existingNonInline ?? Buffer.from(change.content).toString("base64"))
+      continue
+    }
+    const text = change.content
+    if ((stringCounts.get(text) ?? 0) > 1) {
+      addBlob(mode, change.path, encodeString(text))
+      continue
+    }
+    if (nonInlineLengths.size > 0 && nonInlineLengths.has(Buffer.byteLength(text, "utf8"))) {
+      const encoded = encodeString(text)
+      if (nonInlineBase64.has(encoded)) {
+        addBlob(mode, change.path, encoded)
+        continue
+      }
+    }
+    entries.push({ content: text, kind: "inline", mode, path: change.path })
+  }
+  const blobShas = new Map<string, string>()
+  if (uniqueBlobs.length) {
+    const uploaded = await mapWithLimit(uniqueBlobs, blobUploadConcurrency, async (content) => {
+      const response = await provider.request<unknown>("POST", `${base}/blobs`, { body: { content, encoding: "base64" }, signal })
+      return sha(response.data, undefined, "blob")
+    })
+    for (let index = 0; index < uniqueBlobs.length; index++) {
+      blobShas.set(uniqueBlobs[index]!, uploaded[index]!)
+    }
+  }
+  const tree = entries.map((entry) => {
+    if (entry.kind === "delete") return { mode: entry.mode, path: entry.path, sha: null, type: "blob" }
+    if (entry.kind === "inline") return { content: entry.content, mode: entry.mode, path: entry.path, type: "blob" }
+    return { mode: entry.mode, path: entry.path, sha: blobShas.get(entry.encoded)!, type: "blob" }
+  })
   const treeSha = sha((await provider.request<unknown>("POST", `${base}/trees`, { body: { base_tree: baseTree, tree }, signal })).data, undefined, "tree")
   const body = { message: input.message, parents: [parent], tree: treeSha }
   let result = (await provider.request<unknown>("POST", `${base}/commits`, { body, signal })).data

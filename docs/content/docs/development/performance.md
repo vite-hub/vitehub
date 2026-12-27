@@ -24,16 +24,18 @@ Each value is the median of 5 runs after 1 warmup run. The spread between runs w
 
 ## Target
 
-The CI check divides each child's first-response time by that same child's listen time, then compares the median of those ratios with the budget. This reduces sensitivity to runner speed. In a historical replay of 65 CI jobs, median listen times ranged from about 1.0 s to 1.9 s.
+The CI check divides each child's first-response time by that same child's listen time, then compares the median of those ratios with the budget. This reduces sensitivity to runner speed.
+
+With lazy loading, the server can listen sooner while the first response takes about the same time. In a CI run with 100 Definitions, the listen median was 1,222 ms and the first response median was 3,922 ms. The median ratios were 3.26 for 10 Definitions and 3.21 for 100.
 
 | Definitions | Ratio limit | Listen ceiling | First response ceiling | Rediscovery ceiling |
 | --- | --- | --- | --- | --- |
-| 10 | 2.8 | 2,100 ms | 6,000 ms | 25 ms |
-| 100 | 2.8 | 2,100 ms | 6,000 ms | 30 ms |
+| 10 | 3.6 | 1,600 ms | 6,000 ms | 25 ms |
+| 100 | 3.6 | 1,600 ms | 6,000 ms | 30 ms |
 
-The 2.8 limit comes from the historical replay, which divided the response median by the listen median. With listen unchanged, a simulated 15 percent response slowdown exceeded that limit in 29 of 65 jobs at 10 Definitions and 22 of 65 at 100; a 20 percent slowdown exceeded it in all 65 at both sizes. Those rates describe the original replay, not the paired calculation.
+The ratio limit gives about 10 percent headroom over 3.26. At a listen time of 1,222 ms, it allows a first response of about 4,400 ms. A 15 percent increase from 3,922 ms would fail.
 
-A slowdown before listen can make the ratio smaller even as startup gets slower. The separate listen ceiling catches large pre-listen regressions and is about 10 percent above the highest historical listen median (1,901 ms). The millisecond ceilings apply to the median of each timing and can still miss smaller regressions.
+A slower start can reduce the ratio. To catch that case, the listen ceiling drops from 2,100 ms to 1,600 ms in proportion to the change in listen time from about 1,600 ms to 1,222 ms. The separate first response and rediscovery ceilings stay the same.
 
 ## Goal
 
@@ -64,7 +66,7 @@ The command prints a table with the value and the limit of each size, along with
 
 ```text [Terminal]
 Definitions  metric           value       limit  result          raw times
-         10  response/listen   2.91         2.8  over by 0.11    response 4900 ms, listen 1684 ms (medians)
+         10  response/listen   3.75         3.6  over by 0.15    response 4500 ms, listen 1200 ms (medians)
 ```
 
 ## CI check

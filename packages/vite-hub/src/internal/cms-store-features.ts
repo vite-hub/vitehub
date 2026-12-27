@@ -8,18 +8,21 @@
  * - The Database guard returns a config patch before the bridges so Vite merges into a fresh config for each environment.
  * - Explicit `false` options are never overridden. Options marked with `markCmsStoreFeaturesResolved()` bypass bridges.
  */
+import { existsSync } from "node:fs"
 import { relative, resolve } from "node:path"
 
+import { findDefinitionActivations } from "@vite-hub/internal/build/suffix-definitions"
 import { resolveNuxtAuthDiscovery, resolveNuxtServerDirs, resolveViteHubProjectRoot, VITEHUB_NUXT_AUTH_DISCOVERY, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { flattenPluginOptions as resolvePluginOptions } from "@vite-hub/internal/contributions"
 import { hasServerDatabaseDefinitions } from "@vite-hub/internal/definition-catalog"
+import { featureDiscovery } from "@vite-hub/internal/features"
 import { mergeConfig, parseAst } from "vite"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 import { withPrintedDiagnostics } from "../hook-errors.ts"
 import { isNitroOrderPlugin } from "../nitro-order.ts"
 import { checkDefinitionPackages, findAuthActivationFile, resolveDefinitionFeatures } from "./definition-features.ts"
-import { ownerModules } from "./owner-modules.ts"
+import { hasOwnerModule, ownerModules } from "./owner-modules.ts"
 
 import type { ViteHubOptions } from "../plugins.ts"
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite"
@@ -71,44 +74,64 @@ export function resolveNuxtCmsDiscoveryProject(options: Parameters<typeof resolv
   }
 }
 
+const contentExtensions = [".ts", ".mts", ".cts", ".js", ".mjs", ".cjs"]
+
+function hasContentFile(project: { projectRoot: string, serverDirs?: readonly string[] }): boolean {
+  const root = resolve(project.projectRoot)
+  const serverDirs = project.serverDirs?.map(directory => resolve(root, directory)) ?? [resolve(root, "server")]
+  for (const directory of serverDirs) {
+    for (const extension of contentExtensions) {
+      if (existsSync(resolve(directory, `content${extension}`))) return true
+    }
+  }
+  return false
+}
+
+function hasFeatureDefinition(
+  id: "comments" | "flags" | "forms" | "payments" | "quotas" | "search" | "sync",
+  project: { projectRoot: string, serverDirs?: readonly string[] },
+): boolean {
+  return findDefinitionActivations(featureDiscovery(id), project.projectRoot, project.serverDirs ?? ["server"]).length > 0
+}
+
 function cmsStore(project: { projectRoot: string, serverDirs?: readonly string[] }) {
-  return ownerModules.cmsVite?.cmsStore(project)
+  return hasOwnerModule("cmsVite") && hasContentFile(project) ? ownerModules.cmsVite?.cmsStore(project) : undefined
 }
 
 function usesComments(project: { projectRoot: string, serverDirs?: readonly string[] }) {
-  return ownerModules.commentsVite?.usesComments(project) ?? false
+  return hasOwnerModule("commentsVite") && hasFeatureDefinition("comments", project) && (ownerModules.commentsVite?.usesComments(project) ?? false)
 }
 
 function usesFlags(project: { projectRoot: string, serverDirs?: readonly string[] }) {
-  return ownerModules.flagsVite?.usesFlags(project) ?? false
+  return hasOwnerModule("flagsVite") && hasFeatureDefinition("flags", project) && (ownerModules.flagsVite?.usesFlags(project) ?? false)
 }
 
 function usesForms(project: { projectRoot: string, serverDirs?: readonly string[] }) {
-  return ownerModules.formsVite?.usesForms(project) ?? false
+  return hasOwnerModule("formsVite") && hasFeatureDefinition("forms", project) && (ownerModules.formsVite?.usesForms(project) ?? false)
 }
 
 function usesPayments(project: { projectRoot: string, serverDirs?: readonly string[] }) {
-  return ownerModules.paymentsVite?.usesPayments(project) ?? false
+  return hasOwnerModule("paymentsVite") && hasFeatureDefinition("payments", project) && (ownerModules.paymentsVite?.usesPayments(project) ?? false)
 }
 
 function usesSearch(project: { projectRoot: string, serverDirs?: readonly string[] }) {
-  return ownerModules.searchVite?.usesSearch(project) ?? false
+  return hasOwnerModule("searchVite") && hasFeatureDefinition("search", project) && (ownerModules.searchVite?.usesSearch(project) ?? false)
 }
 
 function usesSync(project: { projectRoot: string, serverDirs?: readonly string[] }) {
-  return ownerModules.syncVite?.usesSync(project) ?? false
+  return hasOwnerModule("syncVite") && hasFeatureDefinition("sync", project) && (ownerModules.syncVite?.usesSync(project) ?? false)
 }
 
 function usesQuotas(project: { projectRoot: string, serverDirs?: readonly string[] }) {
-  return ownerModules.quotasVite?.findQuotasFile(project.projectRoot, project.serverDirs) !== undefined
+  return hasOwnerModule("quotasVite") && hasFeatureDefinition("quotas", project) && ownerModules.quotasVite?.findQuotasFile(project.projectRoot, project.serverDirs) !== undefined
 }
 
 function usesAuthDatabase(auth: unknown, project: DiscoveryProject) {
-  return auth !== false && (ownerModules.authVite?.usesAuthDatabase(project) ?? false)
+  return auth !== false && hasOwnerModule("authVite") && findAuthActivationFile(project) !== undefined && (ownerModules.authVite?.usesAuthDatabase(project) ?? false)
 }
 
 function usesGitHubSources(project: { projectRoot: string, serverDirs?: readonly string[] }) {
-  return ownerModules.contentVite?.usesGitHubSources(project, parseAst) ?? false
+  return hasOwnerModule("contentVite") && hasContentFile(project) && (ownerModules.contentVite?.usesGitHubSources(project, parseAst) ?? false)
 }
 
 interface EnvDiscoveryCache {
@@ -168,7 +191,7 @@ function hasUnsetCmsStoreFeature(options: CmsStoreFeatureOptions): boolean {
  */
 export function resolveCmsStoreFeatures<T extends CmsStoreFeatureOptions>(options: T, project: DiscoveryProject): T {
   const resolved = resolveStorageFeatures(options, project)
-  return resolved.kv === undefined && ownerModules.kvVite && usesGitHubSources(project) ? { ...resolved, kv: true } : resolved
+  return resolved.kv === undefined && hasOwnerModule("kvVite") && usesGitHubSources(project) ? { ...resolved, kv: true } : resolved
 }
 
 function resolveStorageFeatures<T extends CmsStoreFeatureOptions>(options: T, project: Parameters<typeof resolveCmsStoreFeatures>[1]): T {
@@ -294,7 +317,7 @@ function discoverDeferredFeatures<T extends CmsStoreFeatureOptions>(
     }
   }
 
-  if (resolved.kv === undefined && ownerModules.contentVite && ownerModules.kvVite) {
+  if (resolved.kv === undefined && hasOwnerModule("contentVite") && hasOwnerModule("kvVite")) {
     entry.githubSources ??= usesGitHubSources(project)
     if (entry.githubSources) {
       resolved = { ...resolved, kv: true }
@@ -388,7 +411,7 @@ export function withCmsStorePlugins<T extends CmsStoreFeatureOptions>(
   const needsDiscovery = discoverAuth
     || hasUnsetCmsStoreFeature(options)
     || options.database === undefined
-    || (options.kv === undefined && Boolean(ownerModules.contentVite && ownerModules.kvVite))
+    || (options.kv === undefined && hasOwnerModule("contentVite") && hasOwnerModule("kvVite"))
 
   const basePlugins = integratedPlugins(flattenPluginOptions(createPlain(options), []))
   if (!needsDiscovery) return [...basePlugins, databaseOwnerGuard()]

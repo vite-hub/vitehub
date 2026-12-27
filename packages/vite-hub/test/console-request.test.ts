@@ -357,6 +357,45 @@ describe("Console requests", () => {
       .rejects.toMatchObject({ code: "provider_failed", message: "KV unavailable" })
   })
 
+  it("caps variable-page KV drivers at maxKeys and slices an overflowing page", async () => {
+    const page1 = Array.from({ length: 200 }, (_, i) => `k-${i}`)
+    const page2 = Array.from({ length: 180 }, (_, i) => `k-${200 + i}`)
+    const page3 = Array.from({ length: 250 }, (_, i) => `k-${380 + i}`)
+    mocks.call
+      .mockResolvedValueOnce({ ok: true, value: { cursor: "c1", keys: page1 } })
+      .mockResolvedValueOnce({ ok: true, value: { cursor: "c2", keys: page2 } })
+      .mockResolvedValueOnce({ ok: true, value: { keys: page3 } })
+
+    const result = await loadConsoleKVPages(
+      "/_vitehub/api/kv",
+      "redis",
+      new AbortController().signal,
+      undefined,
+      { limit: 500, maxKeys: 500, maxPages: 10 },
+    )
+    expect(result.truncated).toBe(true)
+    expect(result.pages.flatMap(page => page.keys as string[])).toHaveLength(500)
+    expect(mocks.call).toHaveBeenNthCalledWith(1, "kv.list", { limit: 500, store: "redis" })
+    expect(mocks.call).toHaveBeenNthCalledWith(2, "kv.list", { cursor: "c1", limit: 300, store: "redis" })
+    expect(mocks.call).toHaveBeenNthCalledWith(3, "kv.list", { cursor: "c2", limit: 120, store: "redis" })
+  })
+
+  it("stops immediately when the initial KV page already reaches maxKeys", async () => {
+    const initial = {
+      cursor: "more",
+      keys: Array.from({ length: 500 }, (_, i) => `k-${i}`),
+    }
+    const result = await loadConsoleKVPages(
+      "/_vitehub/api/kv",
+      "default",
+      new AbortController().signal,
+      initial,
+      { limit: 500, maxKeys: 500, maxPages: 10 },
+    )
+    expect(result).toEqual({ pages: [initial], truncated: true })
+    expect(mocks.call).not.toHaveBeenCalled()
+  })
+
   it("retries section discovery after a failed request and caches a successful response", async () => {
     mocks.call
       .mockRejectedValueOnce(new Error("temporary failure"))

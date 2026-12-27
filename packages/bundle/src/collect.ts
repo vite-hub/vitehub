@@ -280,9 +280,18 @@ function prepareEnvironmentReport(bundle: Record<string, unknown>, options: Coll
   const startup = staticChunkFiles(byFile, chunks.filter(chunk => chunk.isEntry).map(chunk => chunk.fileName))
   const ids = new Map<string, string>()
   const packages = new Map<string, string | undefined>()
+  const resolvedModuleIds = new Map<string, string>()
+  const resolveModuleId = (raw: string): string => {
+    let cached = resolvedModuleIds.get(raw)
+    if (cached === undefined) {
+      cached = moduleId(raw, options.root, packages)
+      resolvedModuleIds.set(raw, cached)
+    }
+    return cached
+  }
   const isEntry = (id: string, chunk: OutputChunkLike) => options.getModuleInfo(id)?.isEntry ?? chunk.facadeModuleId === id
   for (const chunk of chunks) {
-    for (const [id, module] of Object.entries(chunk.modules)) if (module.renderedLength > 0 || isEntry(id, chunk)) ids.set(id, moduleId(id, options.root, packages))
+    for (const [id, module] of Object.entries(chunk.modules)) if (module.renderedLength > 0 || isEntry(id, chunk)) ids.set(id, resolveModuleId(id))
   }
   const edges = createEdgeReader(ids, options.getModuleInfo)
   const client = options.side === "client"
@@ -356,7 +365,7 @@ function prepareEnvironmentReport(bundle: Record<string, unknown>, options: Coll
       let files = route.files
       const layout = route.layout
       if (layout) {
-        const rendererId = moduleId(layout.component, options.root, packages)
+        const rendererId = resolveModuleId(layout.component)
         const rendererChunks = moduleToChunks.get(rendererId)
         let usesLayout = false
         if (rendererChunks?.length) {
@@ -367,7 +376,7 @@ function prepareEnvironmentReport(bundle: Record<string, unknown>, options: Coll
             const pending: string[] = []
             for (const file of files) {
               if (file === layout.file) continue
-              const held = moduleToChunks.get(moduleId(file, options.root, packages))
+              const held = moduleToChunks.get(resolveModuleId(file))
               if (held) for (const chunkFile of held) pending.push(chunkFile)
             }
             const loaded = staticChunkFiles(byFile, pending)
@@ -376,7 +385,7 @@ function prepareEnvironmentReport(bundle: Record<string, unknown>, options: Coll
         }
         if (!usesLayout) files = files.filter(file => file !== layout.file)
       }
-      return { path: route.path, components: files.map(file => moduleId(file, options.root, packages)) }
+      return { path: route.path, components: files.map(resolveModuleId) }
     })
   }
 
