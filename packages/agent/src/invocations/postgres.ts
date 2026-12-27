@@ -3,6 +3,7 @@ import { bigint, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, t
 
 import { postgresSummaryIndex } from "./postgres-summary.ts"
 import { defaultAgentJournalPostgresPrefix, postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
+import { sqlTrimWhitespaceLiteral } from "./sql-whitespace.ts"
 
 import type { PgTable } from "drizzle-orm/pg-core"
 
@@ -56,6 +57,9 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
       .where(sql`${sql.raw(postgresSummaryIndex("origin"))} IS NOT NULL AND ${sql.raw(postgresSummaryIndex("threadId"))} IS NOT NULL`),
     index(`${names.invocations}_capability_ids`).using("gin", table.capabilityIds),
     index(`${names.invocations}_triggered_by`).on(table.triggeredBy, table.agentName).where(sql`${table.triggeredBy} IS NOT NULL`),
+    index(`${names.invocations}_triggered_by_trimmed`)
+      .on(sql.raw(`btrim(triggered_by, ${sqlTrimWhitespaceLiteral})`), table.sequence.desc())
+      .where(sql`${table.triggeredBy} IS NOT NULL`),
     index(`${names.invocations}_conversation_sequence`)
       .on(sql.raw(postgresSummaryIndex("origin")), sql.raw(postgresSummaryIndex("threadId")), table.sequence.desc().nullsFirst())
       .where(sql`${sql.raw(postgresSummaryIndex("origin"))} IS NOT NULL AND ${sql.raw(postgresSummaryIndex("threadId"))} IS NOT NULL`),
@@ -70,6 +74,7 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
     observation: text("observation").notNull(),
   }, table => [
     index(`${names.observations}_invocation`).on(table.invocationSequence, table.position),
+    index(`${names.observations}_name`).on(table.invocationSequence, table.name, table.position),
     foreignKey({ name: `${names.observations}_invocation_fk`, columns: [table.invocationSequence], foreignColumns: [invocations.sequence] }).onDelete("cascade"),
   ])
   const steps = pgTable(names.steps, {

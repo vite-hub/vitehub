@@ -9,7 +9,7 @@ import { countRetentionDue } from "./retention.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { searchableAgentInvocationText } from "./search.ts"
 import { observationRecordProjection } from "./observation-projection.ts"
-import { sqlTrimWhitespace } from "./sql-whitespace.ts"
+import { sqlTrimWhitespaceLiteral } from "./sql-whitespace.ts"
 import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation } from "./stored-record.ts"
 
 import type { AgentRetentionPolicy } from "../retention.ts"
@@ -118,6 +118,7 @@ export function d1AgentInvocationSchema(options: Pick<D1AgentInvocationStoreOpti
     `CREATE INDEX IF NOT EXISTS ${table}_auth_user_id ON ${table} (json_extract(summary, '$.authUserId')) WHERE json_extract(summary, '$.authUserId') IS NOT NULL`,
     `CREATE INDEX IF NOT EXISTS ${table}_conversation ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), agent_name, sequence DESC) WHERE json_extract(summary, '$.threadId') IS NOT NULL`,
     `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name ON ${table} (json_extract(summary, '$.annotations.triggeredBy'), agent_name) WHERE json_type(summary, '$.annotations.triggeredBy') = 'text'`,
+    `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_trimmed ON ${table} (trim(json_extract(summary, '$.annotations.triggeredBy'), ${sqlTrimWhitespaceLiteral}), sequence DESC) WHERE json_type(summary, '$.annotations.triggeredBy') = 'text'`,
     `CREATE INDEX IF NOT EXISTS ${table}_capability_fallback ON ${table} (agent_name) WHERE ${needsCapabilityFallback}`,
     `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids ON ${table} (agent_name, json_extract(summary, '$.capabilityIds')) WHERE json_extract(summary, '$.capabilityIds') IS NOT NULL`,
     `CREATE TABLE IF NOT EXISTS ${table}_superseded_claims (
@@ -562,8 +563,8 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         values.push(listOptions.capabilityId.trim(), listOptions.capabilityId.trim())
       }
       if (listOptions.triggeredBy?.trim()) {
-        filters.push("json_type(summary, '$.annotations.triggeredBy') = 'text' AND trim(json_extract(summary, '$.annotations.triggeredBy'), ?) = ?")
-        values.push(sqlTrimWhitespace, listOptions.triggeredBy.trim())
+        filters.push(`json_type(summary, '$.annotations.triggeredBy') = 'text' AND trim(json_extract(summary, '$.annotations.triggeredBy'), ${sqlTrimWhitespaceLiteral}) = ?`)
+        values.push(listOptions.triggeredBy.trim())
       }
       if (search) {
         filters.push("search LIKE ? ESCAPE '\\'")

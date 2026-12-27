@@ -12,10 +12,10 @@ import type { ChatStreamSql } from "../internal/chat-stream-sql.ts"
 import type { AgentInvocationsDefault, DefaultAgentJournalLocation } from "./app.ts"
 import type { DatabaseAgentInvocationStoreOptions } from "./database.ts"
 
-type ErasableAgentInvocationStore = AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete" | "deleteUser" | "prune">>
+type DeferredDatabaseAgentInvocationStore = Required<Omit<AgentInvocationStore, "open">> & Pick<AgentInvocationStore, "open">
 
 export type DatabaseStoreModule = {
-  createDatabaseAgentInvocationStore: (options?: DatabaseAgentInvocationStoreOptions) => ErasableAgentInvocationStore
+  createDatabaseAgentInvocationStore: (options?: DatabaseAgentInvocationStoreOptions) => DeferredDatabaseAgentInvocationStore
   databaseChatStreamSql?: (database?: string) => ChatStreamSql
 }
 

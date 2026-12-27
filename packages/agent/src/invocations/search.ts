@@ -17,10 +17,26 @@ const excludedObservationContent = new Set([
 ])
 
 type SearchValue = boolean | number | string
+interface SearchValueSink {
+  add(value: SearchValue): unknown
+  has(value: SearchValue): boolean
+}
 type SearchValues = {
   characters: number
   maximumCharacters: number
+  values: SearchValueSink
+}
+
+export interface IncrementalObservationSearch {
+  characters: number
+  json: string
   values: Set<SearchValue>
+}
+
+export interface IncrementalObservationSearchDelta {
+  added: SearchValue[]
+  characters: number
+  json: string
 }
 
 const maximumSearchStringCharacters = 16 * 1024
@@ -88,23 +104,91 @@ function searchableSummary(
   return summary
 }
 
+export function searchableSummaryText(
+  record: AgentInvocationRecord | Omit<AgentInvocationRecord, "cursor">,
+): string {
+  const summaryValues = new Set<SearchValue>()
+  appendContentStrings(searchableSummary(record), {
+    characters: 0,
+    maximumCharacters: maximumSummarySearchCharacters,
+    values: summaryValues,
+  }, true)
+  return JSON.stringify([...summaryValues]).toLowerCase()
+}
+
+export function createIncrementalObservationSearch(
+  observations: readonly TraceEventLogEntry[],
+): IncrementalObservationSearch {
+  const values = new Set<SearchValue>()
+  const state: SearchValues = {
+    characters: 0,
+    maximumCharacters: maximumObservationSearchCharacters,
+    values,
+  }
+  for (const observation of observations) {
+    if (state.characters >= state.maximumCharacters) break
+    appendSearchableObservation(observation, state)
+  }
+  return {
+    characters: state.characters,
+    json: JSON.stringify([...values]).toLowerCase(),
+    values,
+  }
+}
+
+export function diffIncrementalObservationSearch(
+  base: IncrementalObservationSearch,
+  addedObservations: readonly TraceEventLogEntry[],
+): IncrementalObservationSearchDelta {
+  if (!addedObservations.length || base.characters >= maximumObservationSearchCharacters) {
+    return { added: [], characters: base.characters, json: base.json }
+  }
+  const delta = new Set<SearchValue>()
+  const state: SearchValues = {
+    characters: base.characters,
+    maximumCharacters: maximumObservationSearchCharacters,
+    values: {
+      add(value) {
+        delta.add(value)
+      },
+      has(value) {
+        return base.values.has(value) || delta.has(value)
+      },
+    },
+  }
+  for (const observation of addedObservations) {
+    if (state.characters >= state.maximumCharacters) break
+    appendSearchableObservation(observation, state)
+  }
+  if (!delta.size) return { added: [], characters: base.characters, json: base.json }
+  const added = [...delta]
+  const serializedAdded = JSON.stringify(added)
+  const json = base.values.size === 0
+    ? serializedAdded.toLowerCase()
+    : `${base.json.slice(0, -1)},${serializedAdded.slice(1).toLowerCase()}`
+  return { added, characters: state.characters, json }
+}
+
+export function applyIncrementalObservationSearchDelta(
+  base: IncrementalObservationSearch,
+  delta: IncrementalObservationSearchDelta,
+): IncrementalObservationSearch {
+  if (!delta.added.length) return base
+  for (const value of delta.added) base.values.add(value)
+  base.characters = delta.characters
+  base.json = delta.json
+  return base
+}
+
+export function combineSearchableText(summaryJson: string, observationsJson: string): string {
+  return `[${summaryJson},${observationsJson}]`
+}
+
 export function searchableAgentInvocationText(
   record: AgentInvocationRecord | Omit<AgentInvocationRecord, "cursor">,
 ): string {
-  const summaryValues: SearchValues = {
-    characters: 0,
-    maximumCharacters: maximumSummarySearchCharacters,
-    values: new Set(),
-  }
-  const observationValues: SearchValues = {
-    characters: 0,
-    maximumCharacters: maximumObservationSearchCharacters,
-    values: new Set(),
-  }
-  appendContentStrings(searchableSummary(record), summaryValues, true)
-  for (const observation of record.observations) {
-    if (observationValues.characters >= observationValues.maximumCharacters) break
-    appendSearchableObservation(observation, observationValues)
-  }
-  return JSON.stringify([[...summaryValues.values], [...observationValues.values]]).toLowerCase()
+  return combineSearchableText(
+    searchableSummaryText(record),
+    createIncrementalObservationSearch(record.observations).json,
+  )
 }

@@ -49,9 +49,10 @@ export async function openAgentInvocationJournalFile(path: string, tablePrefix =
     db.exec("PRAGMA busy_timeout = 5000")
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name))
     if (!tables.has(table)) throw agentDiagnostics.AGENT_INVOCATIONS_JOURNAL_TABLE_MISSING({ table, location: path })
-    const list = db.prepare(`SELECT sequence, summary FROM ${table}
-      WHERE (:before IS NULL OR sequence < :before) AND (:status IS NULL OR status = :status)
-      ORDER BY sequence DESC LIMIT :limit`)
+    const listAll = db.prepare(`SELECT sequence, summary FROM ${table} ORDER BY sequence DESC LIMIT ?`)
+    const listBefore = db.prepare(`SELECT sequence, summary FROM ${table} WHERE sequence < ? ORDER BY sequence DESC LIMIT ?`)
+    const listByStatus = db.prepare(`SELECT sequence, summary FROM ${table} WHERE status = ? ORDER BY sequence DESC LIMIT ?`)
+    const listByStatusBefore = db.prepare(`SELECT sequence, summary FROM ${table} WHERE status = ? AND sequence < ? ORDER BY sequence DESC LIMIT ?`)
     const record = db.prepare(`SELECT sequence, record FROM ${table} WHERE id = ?`)
     const appended = db.prepare(`SELECT observation FROM ${table}_observations WHERE invocation_sequence = ? ORDER BY position`)
     return {
@@ -79,8 +80,16 @@ export async function openAgentInvocationJournalFile(path: string, tablePrefix =
         }
       },
       list({ cursor, limit, status }) {
-        const before = cursor === undefined ? null : Number(cursor)
-        const rows = list.all({ before: Number.isSafeInteger(before) ? before : null, limit: limit + 1, status: status ?? null })
+        const parsedBefore = cursor === undefined ? undefined : Number(cursor)
+        const before = parsedBefore !== undefined && Number.isSafeInteger(parsedBefore) ? parsedBefore : undefined
+        const pageLimit = limit + 1
+        const rows = status !== undefined
+          ? before !== undefined
+            ? listByStatusBefore.all(status, before, pageLimit)
+            : listByStatus.all(status, pageLimit)
+          : before !== undefined
+            ? listBefore.all(before, pageLimit)
+            : listAll.all(pageLimit)
         const invocations = rows.flatMap((row) => {
           const value = parseJson(row.summary)
           return isRuntimeRecord(value) ? [{ ...value, cursor: String(row.sequence) }] : []

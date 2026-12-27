@@ -158,7 +158,7 @@ export async function execute(executor: SqliteAgentStateExecutor, statement: str
 }
 
 function needsMigration(version: number): boolean {
-  return version === 0 || version === 5
+  return version < 7
 }
 
 function sqliteMigrationStatements(tables: AgentStateTables): string[] {
@@ -196,7 +196,8 @@ function sqliteMigrationStatements(tables: AgentStateTables): string[] {
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_key ON ${tables.webhookQueue}(concurrency_key, status, lease_expires_at) WHERE concurrency_key IS NOT NULL`,
     `DROP INDEX IF EXISTS idx_${tables.webhookQueue}_active_scope`,
     unsettledWebhookIndex(tables.webhookQueue),
-    `INSERT OR IGNORE INTO ${tables.schemaVersion} (version) VALUES (6)`,
+    `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_debounce ON ${tables.webhookQueue}(scope, json_extract(value, '$.debounceKey'), id) WHERE status != 'completed' AND json_extract(value, '$.debounceKey') IS NOT NULL`,
+    `INSERT OR IGNORE INTO ${tables.schemaVersion} (version) VALUES (7)`,
   ]
 }
 
