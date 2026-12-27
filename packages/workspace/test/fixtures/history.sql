@@ -31,6 +31,7 @@ CREATE TABLE workspace_history_objects (
   size INTEGER NOT NULL,
   PRIMARY KEY (workspace, digest)
 );
+CREATE INDEX workspace_history_objects_marked ON workspace_history_objects(workspace, digest) WHERE size < 0;
 CREATE TABLE workspace_history_metadata (
   workspace TEXT NOT NULL,
   key TEXT NOT NULL,

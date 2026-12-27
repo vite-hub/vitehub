@@ -43,6 +43,7 @@ const objects = pgTable("workspace_history_objects", {
 }, table => [
   primaryKey({ columns: [table.workspace, table.digest] }),
   index("workspace_history_objects_live_digest").on(table.workspace, sql`left(${table.digest}, 64)`).where(sql`${table.size} >= 0`),
+  index("workspace_history_objects_marked").on(table.workspace, table.digest).where(sql`${table.size} < 0`),
 ])
 
 const metadata = pgTable("workspace_history_metadata", {
