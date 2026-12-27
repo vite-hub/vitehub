@@ -597,17 +597,19 @@ describe("Agent Sandbox provider execution", () => {
       plusSibling = `${cwd}+archive/config`
       const options = openSession.mock.lastCall?.[0]
       const script = "let input = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', chunk => input += chunk); process.stdin.on('end', () => process.stdout.write(JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(1), input, readme: require('node:fs').readFileSync('README.md', 'utf8'), mapped: process.env.PROVIDER_PATH, sibling: process.env.PROVIDER_SIBLING, text: process.env.PROVIDER_TEXT, embeddedPrefix: process.env.PROVIDER_EMBEDDED_PREFIX, url: process.env.PROVIDER_URL, command: process.env.PROVIDER_COMMAND, atReference: process.env.PROVIDER_AT_REFERENCE, quotedPath: process.env.PROVIDER_QUOTED_PATH, unicodeSibling: process.env.PROVIDER_UNICODE_SIBLING, plusSibling: process.env.PROVIDER_PLUS_SIBLING })))"
-      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", script, join(cwd, "notes.txt"), sibling], {
+      const largeArgument = "界".repeat(24 * 1024)
+      const longLine = "🌍".repeat(64 * 1024)
+      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", script, join(cwd, "notes.txt"), sibling, largeArgument], {
         cwd,
         env: { ...options?.environment, PROVIDER_PATH: join(cwd, "notes.txt"), PROVIDER_SIBLING: sibling, PROVIDER_TEXT: embedded, PROVIDER_EMBEDDED_PREFIX: embeddedPrefix, PROVIDER_URL: url, PROVIDER_COMMAND: command, PROVIDER_AT_REFERENCE: atReference, PROVIDER_QUOTED_PATH: quotedPath, PROVIDER_UNICODE_SIBLING: unicodeSibling, PROVIDER_PLUS_SIBLING: plusSibling },
-        stdin: `${cwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\n${url}\n${command}\n${atReference}\n${quotedPath}\n`,
+        stdin: `${cwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\n${url}\n${command}\n${atReference}\n${quotedPath}\n${longLine} ${cwd}/notes.txt\nlast`,
       })
       expect(launched).toMatchObject({ code: 0 })
       const sandboxCwd = openedSandboxSession.current!.cwd
       expect(JSON.parse(launched.stdout)).toMatchObject({
-        argv: [`${sandboxCwd}/notes.txt`, sibling],
+        argv: [`${sandboxCwd}/notes.txt`, sibling, largeArgument],
         cwd: await realpath(sandboxCwd),
-        input: `${sandboxCwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\nURL=file://${sandboxCwd}#section\nCMD=${sandboxCwd}&pwd\n@${sandboxCwd}/notes.txt\n\`${sandboxCwd}/notes.txt\`\n`,
+        input: `${sandboxCwd}/notes.txt\n${sibling}\n${unicodeSibling}\n${plusSibling}\n${embeddedPrefix}\nURL=file://${sandboxCwd}#section\nCMD=${sandboxCwd}&pwd\n@${sandboxCwd}/notes.txt\n\`${sandboxCwd}/notes.txt\`\n${longLine} ${sandboxCwd}/notes.txt\nlast`,
         mapped: `${sandboxCwd}/notes.txt`,
         readme: "independent checkout\n",
         sibling,
