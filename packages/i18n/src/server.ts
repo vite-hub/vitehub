@@ -15,6 +15,7 @@ import { configureI18n, resolveRequestLocale, setI18nScope } from "./runtime.ts"
 import type { ReviewTransition } from "@diglot/core"
 import type { I18n, Messages } from "@lingui/core"
 import type { Result, ResultError } from "@vite-hub/runtime"
+import type { PreviousTranslation } from "./lineage.ts"
 import type { LiveCatalogStatus, LiveTranslations, TranslationsWorkspace, WritableTranslationsWorkspace } from "./live.ts"
 import type { SourceMessages } from "./manifest.ts"
 import type { TranslationRecord, TranslationRecords } from "./record-format.ts"
@@ -71,11 +72,19 @@ interface CachedCatalog {
   value: Catalog | Promise<Catalog>
 }
 
+interface CachedMissing {
+  missingIds: string[]
+  previous: Map<string, PreviousTranslation>
+}
+
 interface ServerState {
   options: I18nServerOptions
   live?: LiveTranslations
   catalogs: Map<string, CachedCatalog>
+  missingCache: Map<string, CachedMissing>
 }
+
+const MAX_MISSING_CACHE_ENTRIES = 64
 
 interface RequestI18nState {
   context?: Record<string, unknown>
@@ -187,8 +196,11 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
         onError: error => console.error(`[vitehub] i18n could not read the Workspace ${JSON.stringify(workspace.name)}. The server keeps its translations.`, error),
       })
     : undefined
-  ;(globalThis as typeof globalThis & { [stateKey]?: ServerState })[stateKey] = { options, live, catalogs: new Map() }
-  const messagesOf = (locale: string): Messages => live ? live.messages(locale) : options.messages[locale] ?? {}
+  Reflect.set(globalThis, stateKey, { options, live, catalogs: new Map(), missingCache: new Map() } satisfies ServerState)
+  const messagesOf = (locale: string): Messages => {
+    if (live) return { ...live.messages(locale) }
+    return Object.hasOwn(options.messages, locale) ? { ...options.messages[locale] } : {}
+  }
 
   const catalogs = Object.fromEntries(options.config.locales.map(locale => [locale, async () => ({ messages: messagesOf(locale) })]))
   configureI18n({ ...options.config, catalogs })
@@ -443,10 +455,29 @@ export function useTranslations(): Translations {
       })
     },
     missing: (locale, options) => withLocale(locale, async (entry) => {
-      const { published, draft } = await drafts([entry])
-      const records = { ...published[entry], ...draft[entry] }
-      const previous = findPreviousTranslations(sources, records)
-      const ids = Object.keys(sources).filter(id => !(id in records)).sort()
+      const workspace = writable(state)
+      const [publishedHead, draftHead] = await Promise.all([
+        workspace.history.head({ ref: publishedRef }).then(workspaceData),
+        workspace.history.head({ ref: draftRef }).then(workspaceData),
+      ])
+      const cacheKey = `${publishedHead?.id ?? ""}\0${draftHead?.id ?? ""}\0${entry}`
+      let cached = state.missingCache.get(cacheKey)
+      if (!cached) {
+        const [published, draft] = await Promise.all([
+          recordsAtHead(workspace, publishedHead, [entry]),
+          recordsAtHead(workspace, draftHead, [entry]),
+        ])
+        const visible = (records: TranslationRecords | undefined): TranslationRecords => records
+          ? Object.fromEntries(Object.entries(records).filter(([, record]) => isVisible(record)))
+          : {}
+        const records = { ...visible(published[entry]), ...visible(draft[entry]) }
+        const previous = findPreviousTranslations(sources, records)
+        const missingIds = Object.keys(sources).filter(id => !Object.hasOwn(records, id)).sort()
+        cached = { missingIds, previous }
+        if (state.missingCache.size >= MAX_MISSING_CACHE_ENTRIES) state.missingCache.clear()
+        state.missingCache.set(cacheKey, cached)
+      }
+      const { missingIds: ids, previous } = cached
       const cursor = options?.cursor
       const after = cursor === undefined ? 0 : ids.findIndex(id => id > cursor)
       const start = after === -1 ? ids.length : after

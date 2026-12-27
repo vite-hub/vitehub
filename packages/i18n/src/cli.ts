@@ -3,6 +3,7 @@ import { userInfo } from "node:os"
 import { join, relative, resolve, sep } from "node:path"
 
 import { formatter as poFormatter } from "@lingui/format-po"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 
 import { inspectI18n } from "./inspect.ts"
 import { findPreviousTranslations } from "./lineage.ts"
@@ -221,7 +222,7 @@ export function createI18nCliContributor(resolveConfig: I18nConfigResolver, work
           const status = await inspectI18n(config)
           const unused = Object.entries(status.records).flatMap(([locale, records]) =>
             Object.entries(records).filter(([id]) => !(id in status.messages)).map(([, record]) => ({ locale, hash: record.hash, source: record.source })))
-          if (flags.yes) for (const record of unused) await removeRecord(recordsRoot(config.rootDir), record.locale, record.hash)
+          if (flags.yes) await mapWithLimit(unused, 32, record => removeRecord(recordsRoot(config.rootDir), record.locale, record.hash))
           if (flags.json) context.stdout.write(`${JSON.stringify({ deleted: flags.yes, records: unused })}\n`)
           else if (!unused.length) context.stdout.write("Every record belongs to a message in the code.\n")
           else {

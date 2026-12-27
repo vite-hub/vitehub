@@ -11,7 +11,8 @@ import { cloudflareBrowserCapabilities, localBrowserCapabilities } from "../src/
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
 import { attachManagedCDP } from "../src/internal/connections.ts"
 import { hostBrowserDriver } from "../src/internal/host-driver.ts"
-import { blockedBrowserUrl, createPublicHostCache } from "../src/internal/network-guard.ts"
+import { leaseManagedPage } from "../src/internal/managed-cdp.ts"
+import { blockedBrowserUrl, createPublicHostCache, guardPublicNetwork } from "../src/internal/network-guard.ts"
 import { defineBrowser } from "../src/runtime.ts"
 
 import type { LookupAddress, LookupAllOptions } from "node:dns"
@@ -53,6 +54,22 @@ function fakeClient(engine?: CDPClient["engine"], navigate: Navigate = async () 
     },
   }
 }
+
+it("keeps pooled popup interception and proxy subscriptions scoped to the owning lease", async () => {
+  const fake = fakeClient()
+  const stop = vi.fn()
+  const first = leaseManagedPage(fake.client, "local", "first", () => stop)
+  const second = leaseManagedPage(fake.client, "local", "second")
+  first.client.onNetworkBlocked?.(vi.fn())
+  await guardPublicNetwork(first.client, { sessionId: "a", targetId: "first" }, vi.fn(), vi.fn())
+  await guardPublicNetwork(second.client, { sessionId: "b", targetId: "second" }, vi.fn(), vi.fn())
+  fake.emit("Target.attachedToTarget", { sessionId: "popup", targetInfo: { openerId: "second", targetId: "child", type: "page" } }, null)
+  await vi.waitFor(() => expect(fake.sent("Runtime.runIfWaitingForDebugger")).toEqual([{ params: {}, sessionId: "popup" }]))
+  expect(fake.sent("Target.detachFromTarget")).toEqual([])
+  await first.release()
+  expect(stop).toHaveBeenCalledOnce()
+  await second.release()
+})
 
 describe("blockedBrowserUrl()", () => {
   it.each([
