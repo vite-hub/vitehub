@@ -463,7 +463,7 @@ async function absoluteLinks(markdown: string, site: string | undefined): Promis
 
 const trimRoute = (route: string) => route.replace(/\/+$/, "") || "/"
 
-async function routedMarkdown(collections: Iterable<AnyContentCollection>, page: string, singletons = false): Promise<{ collection: string, id: string, locale?: string } | null> {
+async function routedMarkdown(collections: Iterable<AnyContentCollection>, page: string, singletons: boolean): Promise<{ collection: string, id: string, locale?: string } | null> {
   const target = trimRoute(page)
   for (const collection of collections) {
     if (!collection.routable || collection.format !== "markdown" || (singletons && collection.kind !== "singleton")) continue
