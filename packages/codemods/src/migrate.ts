@@ -46,7 +46,8 @@ export interface Migration {
   supported: string[]
 }
 
-const skippedFolders = new Set([".cache", ".data", ".git", ".netlify", ".nuxt", ".output", ".turbo", ".vercel", ".wrangler", "coverage", "dist", "node_modules", "public", "static"])
+const skippedFolders = new Set([".cache", ".data", ".git", ".netlify", ".nuxt", ".output", ".turbo", ".vercel", ".wrangler", "node_modules"])
+const skippedRootFolders = new Set(["coverage", "dist", "public", "static"])
 
 /** Scratch directory prefix inside the project, so packages and the lockfile resolve as they do from the project. */
 export const scratchFolder = ".vitehub-migrate"
@@ -128,7 +129,7 @@ export async function runMigration(options: RunMigrationOptions = {}): Promise<M
   const scratch = await mkdtemp(join(cwd, `${scratchFolder}-`))
   try {
     for (const entry of await readdir(cwd)) {
-      if (skippedFolders.has(entry) || entry === scratchFolder || entry.startsWith(`${scratchFolder}-`)) continue
+      if (skippedRootFolders.has(entry) || skippedFolders.has(entry) || entry === scratchFolder || entry.startsWith(`${scratchFolder}-`)) continue
       await cp(join(cwd, entry), join(scratch, entry), { recursive: true, filter: source => !skippedFolders.has(basename(source)) })
     }
     const unscratch = (text: string) => text.replaceAll(scratch, cwd)

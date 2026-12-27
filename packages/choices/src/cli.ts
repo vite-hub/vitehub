@@ -74,8 +74,13 @@ async function findSourceFiles(directory: string, found: string[] = []): Promise
 /** Finds the files that name `defineChoices()`, then loads each one to read its exports. There is no registry. */
 export async function listChoices(rootDir: string): Promise<ListedFile[]> {
   const paths = (await findSourceFiles(rootDir)).sort()
-  const matched = (await Promise.all(paths.map(async path => definesChoices.test(await readFile(path, "utf8")) ? path : undefined)))
-    .filter((path): path is string => path !== undefined)
+  const matched: string[] = []
+  const batchSize = 32
+  for (let offset = 0; offset < paths.length; offset += batchSize) {
+    const batch = paths.slice(offset, offset + batchSize)
+    const matches = await Promise.all(batch.map(async path => definesChoices.test(await readFile(path, "utf8"))))
+    matched.push(...batch.filter((_, index) => matches[index]))
+  }
   if (!matched.length) return []
   const listed: ListedFile[] = []
   const { createServer, createServerModuleRunner } = await import("vite")

@@ -504,7 +504,7 @@ async function decryptPlanned(planned: readonly PlannedValue[], root: string, en
   return planned.map((item) => {
     const value = values.get(item.name)
     if (value === undefined) return item
-    secrets.push(value)
+    addRedaction(value, secrets)
     return { ...item, value }
   })
 }
@@ -514,8 +514,14 @@ function pushRerun(args: EnvArgs): string {
   return ["vitehub env push", ...(args.host ? [`--host ${args.host}`] : []), ...github, ...(args.stage === defaultStage ? [] : [`--stage ${args.stage}`]), ...args.only.map(name => `--only ${name}`), "--yes", ...(args.json ? ["--json"] : [])].join(" ")
 }
 
+function addRedaction(value: string, secrets: string[]): void {
+  secrets.push(value)
+  const escaped = JSON.stringify(value).slice(1, -1)
+  if (escaped !== value) secrets.push(escaped)
+}
+
 function addRedactions(planned: readonly PlannedValue[], secrets: string[]): void {
-  for (const item of planned) if (item.secret || item.value.length >= 4) secrets.push(item.value)
+  for (const item of planned) if (item.secret || item.value.length >= 4) addRedaction(item.value, secrets)
 }
 
 function sourceLabel(source: EnvValueSource): string {

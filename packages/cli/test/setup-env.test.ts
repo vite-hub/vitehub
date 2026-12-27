@@ -594,7 +594,8 @@ SENTRY_DSN=encrypted:BDVAnrfFrkI2lE2NgsxhgRJjKYVTuZ2NR70tJSQ2H95SbqxVLUXNFD3oFwh
   })
 
   it("redacts the values from host CLI error output", async () => {
-    const root = await linkedProject(["cloudflare"], local)
+    const escaped = `prefix"\\${canary}`
+    const root = await linkedProject(["cloudflare"], { ...local, ".env.production": local[".env.production"].replace(canary, escaped) })
     const hosts = await fakeHosts({ ...hostEnv.cloudflare, FAKE_HOST_ECHO_STDIN: "1", FAKE_HOST_FAIL: "wrangler secret bulk" })
     const result = await envCommand<PushJson>(["push", "--yes"], root, hosts.env)
 
