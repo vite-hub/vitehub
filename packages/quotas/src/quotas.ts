@@ -341,7 +341,9 @@ export function createQuotas(definition: QuotasDefinition, options: CreateQuotas
         const db = connect()
         const client: unknown = Reflect.get(db, "$client")
         const d1Http = typeof client === "object" && client !== null && "protocol" in client && client.protocol === "d1-http"
-        const maxTerms = d1Http || is(db, DrizzleD1Database) ? 5 : 500
+        const localD1ParameterLimit = 100
+        const maxSqliteTerms = Math.floor((localD1ParameterLimit - 1) / 3)
+        const maxTerms = d1Http || is(db, DrizzleD1Database) ? 5 : is(db, PgAsyncDatabase) ? 500 : maxSqliteTerms
         const filters = names.map(filter)
         const query = filters.length === 1 || filters.length > maxTerms
           ? select(sql.join(filters, sql` OR `))

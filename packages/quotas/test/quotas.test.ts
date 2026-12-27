@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 
 import { afterBatchCommit, runBatchWithCommitHooks } from "../../database/src/runtime/after-commit.ts"
 import { createDrizzleSqliteAdapter } from "../../database/src/runtime/drizzle-adapter.ts"
+import { localLibsql } from "../../database/src/runtime/local-client.ts"
 import { withPostgresBatch } from "../../database/src/runtime/postgres-batch.ts"
 
 import { quotasPostgresTables, quotasTables } from "../src/database.ts"
@@ -635,6 +636,23 @@ describe("quotas query plan and dialect writes", () => {
     }, defineRelations({}), { missingConnection: "a URL", requireRemoteUrl: true })
     expect(await createQuotas(sixMeters, { db: remote }).list()).toEqual([undefined, []])
     expect(String(request.mock.calls[0]![1]?.body).split("UNION ALL").length).toBeLessThanOrEqual(5)
+  })
+
+  it("lists 34 meters within the local D1 parameter limit", async () => {
+    const db = createDrizzleSqliteAdapter({
+      name: "quotas",
+      connection: { url: ":memory:" },
+      cloudflare: { binding: "DB" },
+      localLimits: "d1",
+    }, defineRelations({}), { libsql: localLibsql, missingConnection: "a URL", requireRemoteUrl: false })
+    for (const statement of quotasTables) await db.run(sql.raw(statement))
+    const names = Array.from({ length: 34 }, (_, index) => `meter${index}`)
+    const quotas = createQuotas(defineQuotas({
+      meters: Object.fromEntries(names.map(name => [name, { per: "day" } as const])),
+      plans: { free: Object.fromEntries(names.map(name => [name, 10])) },
+      plan: () => "free",
+    }), { db })
+    expect(await quotas.list()).toEqual([undefined, []])
   })
 
   it("uses the covering meter/window index for single- and multi-meter list() on SQLite and Postgres", async () => {
