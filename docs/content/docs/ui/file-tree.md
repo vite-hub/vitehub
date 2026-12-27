@@ -13,6 +13,13 @@ icon: i-lucide-network
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="file-tree"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports `FileTree`. Import `useFileTree` and `useFileTreeSelection` (and `FileTree` in Vue with Vite) from `vite-hub/ui`:
 
 ```ts

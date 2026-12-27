@@ -15,6 +15,13 @@ Syntax highlighting with [Shiki](https://shiki.style) is optional and lives in a
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="code-block"}
+::
+
+### Vue package
+
 Install `@vite-hub/ui` as [Installation](/docs/ui/installation) shows. `vite-hub/nuxt` auto-imports the parts. In Vue with Vite, import them and `useHighlightedCode` from `vite-hub/ui`:
 
 ```ts
