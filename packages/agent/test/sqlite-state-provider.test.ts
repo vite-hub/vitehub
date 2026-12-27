@@ -579,6 +579,7 @@ describe("SQLite Agent State Provider", () => {
     const { DatabaseSync } = await import("node:sqlite")
     const database = new DatabaseSync(":memory:")
     let recording = false
+    const clock = vi.spyOn(Date, "now")
     const recordedSql: Array<{ args: unknown[], sql: string }> = []
     let txCalls = 0
     let batchReadCalls = 0
@@ -629,6 +630,7 @@ describe("SQLite Agent State Provider", () => {
       database.prepare("INSERT INTO vitehub_agent_state_lists (key, value, expires_at) VALUES ('expired', '\"stale\"', 1)").run()
 
       recording = true
+      clock.mockReturnValue(Date.now() + 6 * 60_000)
       await expect(state.getList("live")).resolves.toEqual(["one", "two"])
       await expect(state.getList("expired")).resolves.toEqual([])
       await expect(state.getListPage("live", 0, 1)).resolves.toEqual([expect.objectContaining({ value: "one" })])
@@ -640,6 +642,7 @@ describe("SQLite Agent State Provider", () => {
       expect(lists[119]).toEqual([119])
       expect(lists[120]).toEqual([])
       expect(lists[121]).toEqual([])
+      clock.mockRestore()
       const cacheValues = await state.getMany(Array.from({ length: 120 }, (_, index) => `c:${index}`))
       expect(cacheValues[0]).toBe(0)
       expect(cacheValues[119]).toBe(119)
@@ -650,6 +653,7 @@ describe("SQLite Agent State Provider", () => {
       expect(recordedSql.every(({ args }) => args.length <= 90)).toBe(true)
     }
     finally {
+      clock.mockRestore()
       await state.disconnect()
       database.close()
     }

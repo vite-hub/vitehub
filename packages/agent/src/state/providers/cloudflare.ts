@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { invariant } from "@vite-hub/internal/invariant"
 import { acquireLockWithSeparateCalls, releaseLockWithSeparateCalls, type AcquireLockWithResult, type AgentStateCacheMutation, type AtomicAgentStateLockAdapter } from "../../internal/state-lock.ts"
 import type { Lock, QueueEntry, StateAdapter } from "chat"
@@ -175,7 +176,7 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
   async getMany(keys: readonly string[]): Promise<unknown[]> {
     const result = await optionalBatchRpc("cacheGetMany", () => this.stub().cacheGetMany?.(keys))
     if (result) return result.map(parseCacheValue)
-    return await Promise.all(keys.map(key => this.get(key)))
+    return await mapWithLimit(keys, 8, key => this.get(key))
   }
 
   async getList<T = unknown>(
@@ -197,7 +198,7 @@ export class ViteHubAgentStateAdapter implements StateAdapter {
     if (result) {
       return result.map(list => list.map((serialized): unknown => JSON.parse(serialized)))
     }
-    return await Promise.all(keys.map(key => this.getList(key)))
+    return await mapWithLimit(keys, 8, key => this.getList(key))
   }
 
   async isSubscribed(threadId: string): Promise<boolean> {

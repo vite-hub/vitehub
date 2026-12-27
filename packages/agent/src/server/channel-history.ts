@@ -325,10 +325,8 @@ async function channelHistoryInvocations(
       else fallbackIds.push(summary.id)
     }
     if (candidates.length) {
-      const [annotatedRecords, fallbackRecords] = await Promise.all([
-        readInvocationRecords(agent.invocations, annotatedIds, { observationNames: channelHistoryObservationNames }),
-        readInvocationRecords(agent.invocations, fallbackIds),
-      ])
+      const annotatedRecords = await readInvocationRecords(agent.invocations, annotatedIds, { observationNames: channelHistoryObservationNames })
+      const fallbackRecords = await readInvocationRecords(agent.invocations, fallbackIds)
       for (const { annotatedKey, summary } of candidates) {
         const record = annotatedKey !== undefined ? annotatedRecords.get(summary.id) : fallbackRecords.get(summary.id)
         if (!record) continue

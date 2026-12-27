@@ -742,7 +742,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       return value as T
     },
   ): Promise<T[]> {
-    await this.cleanupExpiredStateIfDue()
+    this.ensureConnected()
     const valueRows = await this.sql(
       this.driver,
       `SELECT value FROM ${this.tables.lists}
@@ -763,7 +763,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   }
 
   async getLists(keys: readonly string[]): Promise<unknown[][]> {
-    await this.cleanupExpiredStateIfDue()
+    this.ensureConnected()
     if (keys.length === 0) return []
     const unique = [...new Set(keys)]
     const statements: SqliteAgentStateBatchStatement[] = []
@@ -813,7 +813,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
 
   /** Reads up to `limit` values of a list after row `after`, oldest first. Each `cursor` is the row's position. */
   async getListPage(key: string, after: number, limit: number): Promise<Array<{ cursor: number; value: unknown }>> {
-    await this.cleanupExpiredStateIfDue()
+    this.ensureConnected()
     const valueRows = await this.sql(
       this.driver,
       `SELECT id, value FROM ${this.tables.lists}

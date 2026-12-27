@@ -124,10 +124,10 @@ describe("Collection history Invocation joins", () => {
 
   it("falls back to bounded parallel get when invocations lacks getMany", async () => {
     const store = createMemoryAgentInvocationStore()
-    const keys = Array.from({ length: 12 }, (_, index) => `k-${index}`)
+    const keys = Array.from({ length: 16 }, (_, index) => `k-${index}`)
     for (const key of keys) {
       await store.create({
-        id: key, agentName: "bot-dev", channelId: "productlane", annotations: { "vitehub.channel.key": key },
+        id: key, agentName: "bot-dev", channelId: "productlane", annotations: keys.indexOf(key) < 8 ? { "vitehub.channel.key": key } : {},
         createdAt: timestamp, updatedAt: timestamp, status: "completed", traceId: key,
         observations: [
           { name: "agent.invocation.start", type: "run", sequence: 1, timestamp, attributes: { "input.hasDryRun": false } },
@@ -153,6 +153,7 @@ describe("Collection history Invocation joins", () => {
       messages: false,
       history: {
         collection: { parseQuery: async query => query, page: async () => ({ items: keys.map(key => item(key)), nextCursor: null }) },
+        invocationItem: record => item(record.id),
         key: entry => entry.data.message.id,
       },
       triggers: { webhook: defineChannelTrigger({ invoke: () => ({ input: { prompt: "unused" } }) }) },

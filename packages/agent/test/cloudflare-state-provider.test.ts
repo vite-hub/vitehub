@@ -567,5 +567,15 @@ describe("Cloudflare Agent State Provider", () => {
     })
     await expect(state.getLists(["a", "b"])).resolves.toEqual([[{ n: 1 }, { n: 2 }], [{ n: 3 }]])
     expect(listGetSpy).toHaveBeenCalledTimes(2)
+    let active = 0
+    let peak = 0
+    listGetSpy.mockImplementation(async () => {
+      peak = Math.max(peak, ++active)
+      await Promise.resolve()
+      active--
+      return []
+    })
+    await state.getLists(Array.from({ length: 100 }, (_, index) => String(index)))
+    expect(peak).toBe(8)
   })
 })
