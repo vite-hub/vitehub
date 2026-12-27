@@ -101,7 +101,7 @@ function isUint8Array(value: unknown): value is Uint8Array {
   catch { return false }
 }
 
-function unboxJsonPrimitive(value: object): { value: unknown } | undefined {
+function unboxJsonPrimitive(value: { valueOf(): unknown }): { value: unknown } | undefined {
   if (nodeUtilTypes) {
     if (!nodeUtilTypes.isBoxedPrimitive(value) || nodeUtilTypes.isSymbolObject(value))
       return undefined
