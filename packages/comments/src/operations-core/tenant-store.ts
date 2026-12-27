@@ -56,8 +56,7 @@ export function tenantCommentsStore(store: CommentsStore, options: TenantComment
       return shown(await store.createThread({ ...input, scope: tenant }))
     },
     async addMessage(threadId, input, addOptions) {
-      await own(threadId)
-      return shown(await store.addMessage(threadId, input, addOptions))
+      return shown(await store.addMessage(threadId, input, { ...addOptions, scope: tenant }))
     },
     async editMessage(threadId, messageId, input) {
       await own(threadId)
