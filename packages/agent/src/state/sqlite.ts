@@ -735,6 +735,14 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     return await this.readManyCacheKeys(this.driver, keys)
   }
 
+  private async listRead<T>(run: () => Promise<T>): Promise<T> {
+    return this.dialect.name === "sqlite" ? await this.serialize(run) : await run()
+  }
+
+  private async readListRows(statement: string, args: unknown[]) {
+    return await this.listRead(() => this.sql(this.driver, statement, args))
+  }
+
   async getList<T = unknown>(
     key: string,
     parse: (value: unknown) => T = (value) => {
@@ -743,8 +751,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     },
   ): Promise<T[]> {
     this.ensureConnected()
-    const valueRows = await this.sql(
-      this.driver,
+    const valueRows = await this.readListRows(
       `SELECT value FROM ${this.tables.lists}
         WHERE key = ?
           AND NOT EXISTS (
@@ -765,6 +772,10 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   async getLists(keys: readonly string[]): Promise<unknown[][]> {
     this.ensureConnected()
     if (keys.length === 0) return []
+    return await this.listRead(() => this.readLists(keys))
+  }
+
+  private async readLists(keys: readonly string[]): Promise<unknown[][]> {
     const unique = [...new Set(keys)]
     const statements: SqliteAgentStateBatchStatement[] = []
     for (let offset = 0; offset < unique.length; offset += SQLITE_STATE_READ_CHUNK_SIZE) {
@@ -814,8 +825,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   /** Reads up to `limit` values of a list after row `after`, oldest first. Each `cursor` is the row's position. */
   async getListPage(key: string, after: number, limit: number): Promise<Array<{ cursor: number; value: unknown }>> {
     this.ensureConnected()
-    const valueRows = await this.sql(
-      this.driver,
+    const valueRows = await this.readListRows(
       `SELECT id, value FROM ${this.tables.lists}
         WHERE key = ? AND id > ?
           AND NOT EXISTS (

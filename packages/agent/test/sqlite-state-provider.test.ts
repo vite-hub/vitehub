@@ -578,6 +578,7 @@ describe("SQLite Agent State Provider", () => {
   it("executes getList, getListPage, and chunked getLists as read-only queries without write transactions", async () => {
     const { DatabaseSync } = await import("node:sqlite")
     const database = new DatabaseSync(":memory:")
+    let beforeCommit: (() => void) | undefined
     let recording = false
     const clock = vi.spyOn(Date, "now")
     const recordedSql: Array<{ args: unknown[], sql: string }> = []
@@ -609,6 +610,7 @@ describe("SQLite Agent State Provider", () => {
           database.exec("BEGIN IMMEDIATE")
           try {
             const result = await run({ execute: (statement, args) => runStatement(statement, args) })
+            beforeCommit?.()
             database.exec("COMMIT")
             return result
           }
@@ -628,6 +630,19 @@ describe("SQLite Agent State Provider", () => {
         await state.appendToList(`l:${index}`, index)
       }
       database.prepare("INSERT INTO vitehub_agent_state_lists (key, value, expires_at) VALUES ('expired', '\"stale\"', 1)").run()
+
+      const reads: Promise<unknown>[] = []
+      beforeCommit = () => {
+        reads.push(state.getList("live"), state.getListPage("live", 0, 10), state.getLists(["live"]))
+        throw new Error("rollback append")
+      }
+      await expect(state.appendToList("live", "uncommitted")).rejects.toThrow("rollback append")
+      beforeCommit = undefined
+      await expect(Promise.all(reads)).resolves.toEqual([
+        ["one", "two"],
+        [expect.objectContaining({ value: "one" }), expect.objectContaining({ value: "two" })],
+        [["one", "two"]],
+      ])
 
       recording = true
       clock.mockReturnValue(Date.now() + 6 * 60_000)

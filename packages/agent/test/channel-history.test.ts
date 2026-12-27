@@ -122,12 +122,12 @@ describe("Collection history Invocation joins", () => {
     expect(invocationItem).toHaveBeenCalledTimes(1)
   })
 
-  it("falls back to bounded parallel get when invocations lacks getMany", async () => {
+  it.each(["store", "invocations"])("bounds parallel get when %s lacks getMany", async layer => {
     const store = createMemoryAgentInvocationStore()
-    const keys = Array.from({ length: 16 }, (_, index) => `k-${index}`)
+    const keys = Array.from({ length: 32 }, (_, index) => `k-${index}`)
     for (const key of keys) {
       await store.create({
-        id: key, agentName: "bot-dev", channelId: "productlane", annotations: keys.indexOf(key) < 8 ? { "vitehub.channel.key": key } : {},
+        id: key, agentName: "bot-dev", channelId: "productlane", annotations: keys.indexOf(key) < 16 ? { "vitehub.channel.key": key } : {},
         createdAt: timestamp, updatedAt: timestamp, status: "completed", traceId: key,
         observations: [
           { name: "agent.invocation.start", type: "run", sequence: 1, timestamp, attributes: { "input.hasDryRun": false } },
@@ -135,20 +135,22 @@ describe("Collection history Invocation joins", () => {
         ],
       })
     }
-    const base = defineAgentInvocations({ store })
+
     let inFlight = 0
     let maxInFlight = 0
-    const customInvocations = {
-      ...base,
-      getMany: undefined,
-      async get(id: string, options?: Parameters<typeof base.get>[1]) {
+    const customStore = {
+      ...store,
+      async get(id: string, options?: Parameters<typeof store.get>[1]) {
         inFlight += 1
         maxInFlight = Math.max(maxInFlight, inFlight)
         await new Promise(resolve => setTimeout(resolve, 2))
-        try { return await base.get(id, options) }
+        try { return await store.get(id, options) }
         finally { inFlight -= 1 }
       },
     }
+    delete customStore.getMany
+    const base = defineAgentInvocations({ store: customStore })
+    const customInvocations = layer === "store" ? base : { ...base, getMany: undefined }
     const channel = channelAdapter("productlane", {
       messages: false,
       history: {
