@@ -42,7 +42,13 @@ describe("consoleSearchExcerpt", () => {
     }
     const record = makeRecord("early-exit", [
       {
-        attributes: { "message.content": "First observation contains the needle right here." },
+        attributes: {
+          "message.content": "First observation contains the needle right here.",
+          get later() {
+            laterVisited = true
+            return "another needle"
+          },
+        },
         name: "agent.message",
         sequence: 1,
         timestamp: "2026-08-23T12:00:00.000Z",

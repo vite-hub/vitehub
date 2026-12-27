@@ -356,6 +356,20 @@ describe("Cloudflare KV", () => {
     expect(values.has("keep")).toBe(false)
   })
 
+  it("splits oversized responses and retries a single oversized bulk result as text", async () => {
+    const { binding, calls, values } = createBinding()
+    values.set("large", "a")
+    values.set("small", "b")
+    const get = binding.get
+    binding.get = async (keys) => {
+      if (Array.isArray(keys) && keys.includes("large")) throw new Error("KV GET failed: 413 Payload Too Large")
+      return get(keys)
+    }
+    const storage = createKVStorage(createCloudflareDriver({ binding }))
+    await expect(storage.getMany(["large", "small", "missing", "large"], { type: "text" })).resolves.toEqual(["a", "b", null, "a"])
+    expect(calls).toMatchObject({ bulkGet: 1, get: 1 })
+  })
+
   it("reads 100 keys per bulk get", async () => {
     const { binding, calls, values } = createBinding()
     for (let index = 0; index < 250; index++) values.set(`k${index}`, String(index))

@@ -23,6 +23,10 @@ const maxSearchLimit = 24
 const maxSearchLength = 256
 const invalidCursorCodes = new Set(["AGENT_R0621", "AGENT_R0635", "AGENT_R0920"])
 
+function* propertyValues(value: object): Generator<unknown> {
+  for (const key of Object.keys(value)) yield Reflect.get(value, key)
+}
+
 function findMatchingString(value: unknown, normalizedSearch: string, ancestors = new WeakSet<object>()): string | undefined {
   if (typeof value === "string") {
     return value.toLowerCase().includes(normalizedSearch) ? value : undefined
@@ -35,7 +39,7 @@ function findMatchingString(value: unknown, normalizedSearch: string, ancestors 
   if (ancestors.has(value)) return undefined
   ancestors.add(value)
   try {
-    for (const child of Array.isArray(value) ? value : Object.values(value)) {
+    for (const child of Array.isArray(value) ? value : propertyValues(value)) {
       const match = findMatchingString(child, normalizedSearch, ancestors)
       if (match !== undefined) return match
     }
