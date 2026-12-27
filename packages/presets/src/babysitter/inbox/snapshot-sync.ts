@@ -373,7 +373,7 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
   signal?.throwIfAborted()
   await inbox.setMeta('change-detect-next', now + Math.max(60_000, repositories.length * 1_500), signal)
   signal?.throwIfAborted()
-  const tracked = await inbox.openStatuses(true)
+  const tracked = await inbox.openStatuses()
   const byOwner = new Map<string, OpenRead[]>()
   for (const repository of repositories.map(r => r.toLowerCase())) {
     const [owner, name] = repository.split('/')
@@ -414,7 +414,7 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
     }
     signal?.throwIfAborted()
     const closed: number[] = []
-    for (const [number, status] of statuses ?? []) if (status !== 'terminal' && !open.has(number)) closed.push(number)
+    for (const number of statuses?.keys() ?? []) if (!open.has(number)) closed.push(number)
     const fingerprintKey = (number: number) => `change-fingerprint:${repository}:${number}`
     const changedKey = (number: number) => `snapshot-changed:${repository}:${number}`
     const fingerprints = await inbox.metaByKeys([...open.keys(), ...closed].map(fingerprintKey))
@@ -432,11 +432,11 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
       untracked.push({ number, pr, fingerprint })
     }
     if (untracked.length) {
-      const currentStatuses = (await inbox.openStatuses(true)).get(repository)
+      const trackedNumbers = await inbox.trackedNumbers(repository, untracked.map(item => item.number))
       signal?.throwIfAborted()
       const toSeed: Array<{ number: number; pr: OpenPullRequest; fingerprint: string; value: Record<string, unknown> }> = []
       for (const item of untracked) {
-        if (currentStatuses?.has(item.number)) { queueMark(item.number, item.fingerprint, openPullRequestChecksSettled(item.pr)); continue }
+        if (trackedNumbers.has(item.number)) { queueMark(item.number, item.fingerprint, openPullRequestChecksSettled(item.pr)); continue }
         if (!allowSeed) continue
         const { number, pr, fingerprint } = item
         toSeed.push({
