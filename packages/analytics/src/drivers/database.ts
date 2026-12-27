@@ -127,8 +127,12 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
     if (deleted.length === retentionDeleteLimit) {
       pendingRetentionCutoff = pendingRetentionCutoff === undefined ? cutoff : Math.max(pendingRetentionCutoff, cutoff)
     }
-    else if (pendingRetentionCutoff !== undefined && cutoff >= pendingRetentionCutoff) {
-      pendingRetentionCutoff = undefined
+    else {
+      if (pendingRetentionCutoff !== undefined && postgres()) {
+        const [expired] = await db().select({ id: table.id }).from(table).where(lt(table.time, cutoff)).limit(1)
+        if (expired) return
+      }
+      if (pendingRetentionCutoff !== undefined && cutoff >= pendingRetentionCutoff) pendingRetentionCutoff = undefined
     }
   }
 

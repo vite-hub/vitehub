@@ -341,11 +341,13 @@ describe("database indexes and bounded retention", () => {
 
       let retentionSql = ""
       let retentionParams: unknown[] = []
+      let simulateOverlap = false
       let deleteCount = 0
       const original = client.query.bind(client)
       vi.spyOn(client, "query").mockImplementation(async (text, params, options) => {
         if (text.toLowerCase().includes('delete from "vitehub_analytics_events"')) {
           retentionSql = text
+          if (simulateOverlap) return original(text.replace("where ctid", "where false and ctid"), params, options)
           retentionParams = params ?? []
           deleteCount++
         }
@@ -360,7 +362,11 @@ describe("database indexes and bounded retention", () => {
       const afterDayOneSalt = await original<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
       expect(Number(afterDayOneSalt.rows[0]?.total)).toBe(4_000)
 
-      await driver.write([event({ time: freshTime + 5_000 })])
+      const fresh = event({ time: freshTime + 5_000 })
+      simulateOverlap = true
+      await driver.write([fresh])
+      simulateOverlap = false
+      await driver.write([fresh])
       const afterDayOneDrain = await original<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
       expect(Number(afterDayOneDrain.rows[0]?.total)).toBe(3_751)
 
