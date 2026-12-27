@@ -5,7 +5,7 @@ import type { ComarkPlugin, MarkdownDocument } from "comark"
 import { parseFrontmatter } from "comark/plugins/frontmatter"
 import security from "comark/plugins/security"
 import { comarkContent, memory } from "comark-content"
-import type { CacheDriver, ComarkContent, ContentGetOptions, ContentOptions, ContentPlugin, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
+import type { CacheDriver, ContentGetOptions, ContentOptions, ContentPlugin, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
 import { useSource } from "@vite-hub/source"
 import type { Source, SourceItem, SourceName, SourceResult, SourceRevision } from "@vite-hub/source"
 
@@ -479,18 +479,13 @@ const markdownFrontmatter: ContentPlugin = {
 }
 
 export interface ContentMarkdownDocumentParser {
-  isParsing(): boolean
   parse(name: string, path: string, text: string, schema: JsonSchema, marked: boolean): Promise<MarkdownDocument["nodes"]>
   dispose(): Promise<void>
 }
 
-const maxReusedParserDocuments = 512
-
 /**
- * Reusable Markdown AST parser for collection `get()` reads. Without custom Comark Content plugins or hooks, parses
- * directly with a lazily initialized `createMarkdownParser` per `marked` flag; with plugins or hooks, reuses a
- * serialized single-document `ComarkContent` instance per `(name, marked)` so plugin and `file:parsed` hooks behave
- * identically while avoiding per-document parser bootstrap.
+ * Reuse the direct Markdown parser by marked mode. Content plugins and hooks can retain private document
+ * data in setup closures, so each uncached document gets a separate Comark Content instance.
  */
 export function createContentMarkdownParser(sharedOptions: ContentOptions, markedPlugin: ComarkPlugin): ContentMarkdownDocumentParser {
   const hasPlugins = Boolean(sharedOptions.plugins?.some(Boolean))
@@ -500,7 +495,6 @@ export function createContentMarkdownParser(sharedOptions: ContentOptions, marke
   if (!hasPlugins && !hasHooks) {
     const parsers = new Map<boolean, { parse: ReturnType<typeof createMarkdownParser>, parsesFrontmatter: boolean }>()
     return {
-      isParsing: () => false,
       async parse(_name, path, text, _schema, marked) {
         if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
         const dot = path.lastIndexOf(".")
@@ -528,81 +522,21 @@ export function createContentMarkdownParser(sharedOptions: ContentOptions, marke
     }
   }
 
-  interface ParserSlot {
-    queue: Promise<unknown>
-    instance?: ComarkContent
-    parsedCount: number
-    current: { path: string, text: string, schema: JsonSchema | undefined }
-  }
-  const slots = new Map<string, ParserSlot>()
-  const parsing = new AsyncLocalStorage<boolean>()
-
-  async function resetSlot(slot: ParserSlot): Promise<void> {
-    const stale = slot.instance
-    if (!stale) return
-    slot.instance = undefined
-    slot.parsedCount = 0
-    await stale.dispose()
-  }
-
   return {
-    isParsing: () => parsing.getStore() === true,
     async parse(name, path, text, schema, marked) {
-      const key = `${name}:${marked ? "1" : "0"}`
-      const nested = parsing.getStore() === true
-      let slot = nested ? undefined : slots.get(key)
-      if (!slot) {
-        slot = { queue: Promise.resolve(), parsedCount: 0, current: { path: "", text: "", schema: undefined } }
-        if (!nested) slots.set(key, slot)
+      if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
+      const source: ComarkContentSource = { schema, keys: () => [path], getItem: () => text, getItemRaw: () => text }
+      const markdown = marked ? { ...sharedOptions.markdown, plugins: [markedPlugin, ...sharedOptions.markdown?.plugins ?? []] } : sharedOptions.markdown
+      const instance = createContentInstance(name, source, { ...sharedOptions, markdown, cache: false, basePath: "/api/content" })
+      try {
+        return (await instance.get(`${name}/${path}`))?.nodes ?? []
       }
-      const run = async (): Promise<MarkdownDocument["nodes"]> => {
-        if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
-        slot.current.path = path
-        slot.current.text = text
-        slot.current.schema = schema
-        if (!slot.instance) {
-          const source: ComarkContentSource = {
-            get schema() { return slot.current.schema },
-            keys: () => [slot.current.path],
-            getItem: () => slot.current.text,
-            getItemRaw: () => slot.current.text,
-          }
-          const markdown = marked
-            ? { ...sharedOptions.markdown, plugins: [markedPlugin, ...sharedOptions.markdown?.plugins ?? []] }
-            : sharedOptions.markdown
-          slot.instance = createContentInstance(name, source, { ...sharedOptions, markdown, cache: false, basePath: "/api/content" })
-          slot.parsedCount = 0
-        }
-        try {
-          const file = await slot.instance.get(`${name}/${path}`, { fresh: true })
-          slot.parsedCount++
-          if (slot.instance.status === "created") {
-            const manifest: unknown = Reflect.get(slot.instance, "__manifest__")
-            const items: unknown = manifest && typeof manifest === "object" ? Reflect.get(manifest, "items") : undefined
-            if (items && typeof items === "object") {
-              for (const itemPath of Object.keys(items)) Reflect.deleteProperty(items, itemPath)
-            }
-          }
-          return file?.nodes ?? []
-        }
-        finally {
-          if (slot.instance && (nested || slot.instance.status !== "created" || slot.parsedCount >= maxReusedParserDocuments)) {
-            await resetSlot(slot)
-          }
-        }
+      finally {
+        await instance.dispose()
       }
-      if (nested) return await run()
-      const next = slot.queue.then(() => parsing.run(true, run))
-      slot.queue = next.catch(() => undefined)
-      return await next
     },
     async dispose() {
       disposed = true
-      await Promise.all([...slots.values()].map(async (slot) => {
-        await slot.queue.catch(() => undefined)
-        await resetSlot(slot)
-      }))
-      slots.clear()
     },
   }
 }

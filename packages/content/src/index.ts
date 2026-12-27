@@ -797,7 +797,6 @@ export function defineContent<
     assertMarkdownOpen() {
       if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
     },
-    isParsingMarkdown: documentMarkdownParser.isParsing,
     parseMarkdown: (name, path, text, schema, marked) => documentMarkdownParser.parse(name, path, text, schema, marked),
   }
   const documentsRuntime: ContentCollectionsRuntime | undefined = createCollections?.({ ...collectionsOptions, seed, defaultRef: () => previewing(null) && preview.active() ? "draft" : "published", previewFrame: () => previewing(null) ? preview.frame() : undefined })
@@ -1024,7 +1023,6 @@ export function defineContent<
     }
     const runtime = createCollections({
       ...collectionsOptions,
-      isParsingMarkdown: () => activeParser().isParsing(),
       parseMarkdown: (...args) => activeParser().parse(...args),
       tenant,
       base: requireDocuments().base,

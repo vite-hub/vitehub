@@ -149,7 +149,7 @@ describe("cached route index with github() head moves", { timeout: 30_000 }, () 
 })
 
 describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
-  it("isolates plugin state between tenants and the base", async () => {
+  it("isolates plugin state across tenants, drafts and published documents", async () => {
     const plugin: ContentPlugin = {
       name: "first-title",
       setup(instance) {
@@ -172,6 +172,8 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
       const posts = scope.collection("posts")
       await posts.save("one", { data: { title }, body: "Body" })
       await scope.publish()
+      await posts.save("draft", { data: { title: "Private" }, body: "Draft" })
+      expect((await posts.get("draft", { ref: "draft" }))?.nodes).toContainEqual(["p", {}, "Private"])
       expect((await posts.get("one"))?.nodes).toContainEqual(["p", {}, title])
     }
   })
@@ -214,7 +216,7 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
     expect(empty?.nodes?.filter(node => Array.isArray(node) && node[0] !== "typeset-styles")).toEqual([])
   })
 
-  it.each(["cold", "cached", "concurrent"])("lets a parsed hook read another document (%s)", async (mode) => {
+  it.each(["cold", "cached", "concurrent", "cycle"])("lets a parsed hook read another document (%s)", async (mode) => {
     let relatedParses = 0
     let readRelated: (() => Promise<void>) | undefined
     const plugin: ContentPlugin = {
@@ -238,7 +240,11 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
     await posts.save("two", { data: { title: "Two" }, body: "Second" })
     await content.publish()
     const seen: string[] = []
+    relatedParses = 0
     readRelated = async () => {
+      if (mode === "cycle") {
+        await expect(posts.get("one")).rejects.toMatchObject({ code: "CONTENT_PARSER_CYCLE" })
+      }
       const related = await posts.get("two")
       if (related) seen.push(related.data.title)
     }
@@ -248,10 +254,10 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
     }
     await Promise.all([posts.get("one"), mode === "concurrent" && posts.get("two")])
     expect(seen).toContain("Two")
-    if (mode === "cached") expect(relatedParses).toBe(0)
+    expect(relatedParses).toBe(mode === "cached" ? 0 : 1)
   })
 
-  it("reuses persistent ComarkContent instance for plugins/hooks and handles concurrent + rejected parses", async () => {
+  it("isolates plugin instances for concurrent and rejected parses", async () => {
     const workspace = await createHistoryWorkspace()
     let setupCalls = 0
     const seenKeys: string[] = []
@@ -290,7 +296,7 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
       const [one, two] = await Promise.all([posts.get("one"), posts.get("two")])
       expect(one?.nodes).toContainEqual(["p", {}, "parsed:posts/posts/one.md"])
       expect(two?.nodes).toContainEqual(["p", {}, "parsed:posts/posts/two.md"])
-      expect(setupCalls - setupsBefore).toBe(1)
+      expect(setupCalls - setupsBefore).toBe(2)
 
       const rejected = await posts.get("rejected")
       expect(rejected?.nodes).toEqual([])

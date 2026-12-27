@@ -600,7 +600,6 @@ export interface ContentCollectionsOptions {
    */
   parseMarkdown?: (collection: string, path: string, text: string, schema: JsonSchema, marked: boolean) => Promise<MarkdownDocument["nodes"]>
   assertMarkdownOpen?: () => void
-  isParsingMarkdown?: () => boolean
 }
 
 export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime, "documentSchedules"> {
@@ -1289,7 +1288,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     const comarkSchema: JsonSchema = comarkJsonSchema(schema)
     const parsedTexts = new BoundedCache<Promise<ParsedText>>(10_000)
     const parsedNodes = new BoundedCache<Promise<MarkdownDocument["nodes"]>>(256)
-    const completedParses = new WeakSet<Promise<MarkdownDocument["nodes"]>>()
+    const parsing = new AsyncLocalStorage<readonly string[]>()
     const sessionCollection: SessionCollection = {
       name,
       lease: definition.editing.lease,
@@ -1571,14 +1570,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const { path, digest } = document
       const parse = async () => await parseMarkdown(name, path, await text(), comarkSchema, marked)
       const key = `${digest}:${path}${marked ? ":marked" : ""}`
-      const cached = parsedNodes.get(key)
-      if (cached && options.isParsingMarkdown?.() && !completedParses.has(cached)) {
-        document.nodes = await parse()
-        return document
-      }
-      const result = cached ?? memoize(parsedNodes, key, parse)
-      document.nodes = await result
-      completedParses.add(result)
+      const active = parsing.getStore() ?? []
+      if (active.includes(key)) throw contentErrorDiagnostics.CONTENT_PARSER_CYCLE({ path })
+      document.nodes = await memoize(parsedNodes, key, () => parsing.run([...active, key], parse))
       return document
     }
 
