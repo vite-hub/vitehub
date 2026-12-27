@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { hasFailedActions } from '../src/babysitter/ci-recovery.ts'
 import { babysitterQueueHealth } from '../src/babysitter/queue-health.ts'
 import { budgetParks, PullRequestInbox, type Snapshot } from '../src/babysitter/inbox/store.ts'
 import { tempDir } from './support/git.ts'
@@ -159,6 +160,35 @@ it('loads only changed, due and independently probed waits on a scheduler tick',
   expect(await inbox.acknowledgeWait(retry!, undefined, undefined, { retryAt: now + 90_000 })).toBe(true)
   expect(await due(now + 60_000)).toEqual([3, 4, 5])
   expect(await due(now + 90_000)).toEqual([2, 3, 4, 5])
+})
+
+it('skips healthy idle waits during CI recovery and reads uncertain summaries in full', async () => {
+  const now = 1_000_000
+  const { inbox, execute } = await recorded(() => now)
+  const conclusions = ['success', 'failure', 'cancelled', 'stale', 'failure', 'failure', 'failure', 'failure', 'failure']
+  for (let number = 1; number <= conclusions.length; number++) await inbox.seed(first, pr(number))
+  for (const claim of await inbox.claim(conclusions.length)) {
+    const number = claim.snapshot.number
+    expect(await inbox.hydrate(claim, { checks: { build: {
+      id: number, name: 'build', head_sha: `head-${number}`, status: 'completed', conclusion: conclusions[number - 1],
+      html_url: 'https://github.com/acme/app/actions/runs/1/job/11',
+    } } })).toBe(true)
+    expect(await inbox.finish(claim, { text: 'waiting', wait: {
+      ...wait,
+      ...(number === 2 ? { retryAt: now + 60_000 } : {}),
+      ...(number === 9 ? { wake: { kind: 'pull-request' as const, repository: first, number: 42 } } : {}),
+    } })).toBe(true)
+  }
+  await execute(`UPDATE vitehub_agent_state_babysitter_pull_requests SET summary=CASE number
+    WHEN 5 THEN json_remove(summary, '$.failedChecks')
+    WHEN 6 THEN '{'
+    WHEN 7 THEN json_set(summary, '$.failedChecks', 0)
+    WHEN 8 THEN json_set(summary, '$.failedChecks', 'false') END WHERE number BETWEEN 5 AND 8`)
+  const all = await inbox.waitsToEvaluate(false, true)
+  const candidates = await inbox.ciRecoveryCandidates()
+  expect(all.map(s => s.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+  expect(candidates.map(s => s.number)).toEqual([2, 3, 4, 5, 6, 7, 8])
+  expect(all.filter(hasFailedActions)).toEqual(candidates)
 })
 
 it('reads only the due wait across status recovery and wait evaluation on a normal tick', async () => {
