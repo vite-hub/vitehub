@@ -400,6 +400,9 @@ describe("internal Forge client", () => {
       expect(lookups).toBe(4)
 
       for (let id = 1; id <= 200; id++) await credentials.installationToken(id)
+      const signal = AbortSignal.abort(new Error("cancelled"))
+      await expect(credentials.installation("acme/cached", signal)).rejects.toThrow("cancelled")
+      await expect(credentials.installationToken(1, { signal })).rejects.toThrow("cancelled")
       const afterWarm = mints
       for (let id = 1; id <= 200; id++) await credentials.installationToken(id)
       expect(mints).toBe(afterWarm)

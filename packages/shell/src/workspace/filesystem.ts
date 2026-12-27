@@ -134,6 +134,25 @@ function isMissingWorkspacePath(error: unknown) {
 }
 
 const storedFileReadOptions = { encoding: "binary", [Symbol.for("vitehub.workspace.stored-file-read")]: true } as const
+const workspaceCopyConcurrency = 16
+
+async function mapWithLimit<TItem>(items: readonly TItem[], limit: number, run: (item: TItem) => Promise<void>): Promise<void> {
+  let next = 0
+  let firstFailure: { error: unknown } | undefined
+  async function worker(): Promise<void> {
+    try {
+      while (!firstFailure && next < items.length) {
+        const index = next++
+        await run(items[index]!)
+      }
+    }
+    catch (error) {
+      firstFailure ??= { error }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  if (firstFailure) throw firstFailure.error
+}
 
 async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string, to: string, missingDirectory?: () => Error) {
   const source = await workspace.stat(from)
@@ -148,15 +167,15 @@ async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string
   const files = entries.filter(entry => entry.type === "file").sort((left, right) => left.path.localeCompare(right.path))
 
   await workspace.mkdir(to, { recursive: true })
-  for (const entry of directories) {
+  await mapWithLimit(directories, workspaceCopyConcurrency, async (entry) => {
     const relativePath = from ? entry.path.slice(from.length + 1) : entry.path
     await workspace.mkdir(posix.join(to, relativePath), { recursive: true })
-  }
+  })
 
-  for (const entry of files) {
+  await mapWithLimit(files, workspaceCopyConcurrency, async (entry) => {
     const relativePath = from ? entry.path.slice(from.length + 1) : entry.path
     await workspace.writeFile(posix.join(to, relativePath), await workspace.readFile(entry.path, storedFileReadOptions))
-  }
+  })
 }
 
 class WorkspaceFileSystem implements WorkspaceShellFileSystem {

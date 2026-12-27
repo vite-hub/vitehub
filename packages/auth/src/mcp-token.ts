@@ -6,6 +6,7 @@ import { authForRequest } from "./auth-instance.ts"
 import { clientRequestOrigin } from "./client-request.ts"
 import { mcpConsentClaim, mcpOAuthResources, mcpRegistrationPluginId } from "./mcp-config.ts"
 import { trustsProxyHeaders } from "./runtime-options.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecord } from "@vite-hub/internal/object"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
@@ -151,7 +152,8 @@ export interface VerifyMcpRequestOptions {
 }
 
 const clockToleranceSeconds = 30
-const jwksCacheTtlMs = 60_000
+const jwksCacheTtlMs = 5 * 60 * 1000
+const mcpCleanupConcurrency = 10
 const d1InChunkSize = 90
 const usageBatchLimit = 1000
 
@@ -436,20 +438,19 @@ export async function deleteUnusedMcpClients(options: DeleteUnusedMcpClientsOpti
     if (!clientIds.length) return [undefined, { deleted: 0 }]
 
     const usageModels = ["oauthConsent", "oauthAccessToken", "oauthRefreshToken"] as const
-    const usedSets = await Promise.all(
-      chunkIds(clientIds).flatMap(batch => usageModels.map(model => findUsedClientIds(adapter, model, batch))),
-    )
+    const queries = chunkIds(clientIds).flatMap(batch => usageModels.map(model => ({ batch, model })))
+    const usedSets = await mapWithLimit(queries, mcpCleanupConcurrency, ({ batch, model }) => findUsedClientIds(adapter, model, batch))
     const used = new Set<string>()
     for (const set of usedSets) for (const id of set) used.add(id)
 
     const unusedBatches = chunkIds(clientIds.filter(id => !used.has(id)))
     if (!unusedBatches.length) return [undefined, { deleted: 0 }]
 
-    await Promise.all(
-      unusedBatches.map(batch => adapter.deleteMany({ model: "oauthClientResource", where: [{ field: "clientId", operator: "in", value: batch }] })),
+    await mapWithLimit(unusedBatches, mcpCleanupConcurrency, batch =>
+      adapter.deleteMany({ model: "oauthClientResource", where: [{ field: "clientId", operator: "in", value: batch }] }),
     )
-    const counts = await Promise.all(
-      unusedBatches.map(batch => adapter.deleteMany({ model: "oauthClient", where: [{ field: "clientId", operator: "in", value: batch }] })),
+    const counts = await mapWithLimit(unusedBatches, mcpCleanupConcurrency, batch =>
+      adapter.deleteMany({ model: "oauthClient", where: [{ field: "clientId", operator: "in", value: batch }] }),
     )
     const deleted = counts.reduce((sum, count) => sum + count, 0)
     return [undefined, { deleted }]

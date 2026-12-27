@@ -212,7 +212,7 @@ describe("media records on the fs driver", () => {
     ok(await storage.media.replaceCrop("gone.jpg", "wide", await photo(160, 90)))
     await (await storage.serve(request(), "gone.jpg", { variant: { crop: "wide", width: 64 } })).body?.cancel()
     ok(await storage.media.remove("gone.jpg"))
-    expect(ok(await storage.list({ prefix: "_vitehub/" })).items).toEqual([])
+    expect(ok(await storage.list({ prefix: "_vitehub/" })).items.map(item => item.pathname)).toEqual(["_vitehub/media/hashes/initialized.json"])
     expect(ok(await storage.media.put("again.jpg", await photo(100, 100), { dedupe: true })).pathname).toBe("again.jpg")
     expect(record.hash).toBeDefined()
   })
@@ -228,7 +228,7 @@ describe("media records on the fs driver", () => {
     return () => pages
   }
 
-  it("stops repairing the hash index at the first page with a matching record", async () => {
+  it("repairs the hash index without scanning records when references are tracked", async () => {
     ok(await storage.media.put("original.txt", "same"))
     ok(await storage.media.put("a.txt", "other"))
     ok(await storage.media.put("b.txt", "same"))
@@ -238,7 +238,7 @@ describe("media records on the fs driver", () => {
     ok(await storage.media.remove("original.txt"))
 
     expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
-    expect(pages()).toBe(2)
+    expect(pages()).toBe(0)
   })
 
   it("stops at the first non-marker page in an occupied move destination", async () => {

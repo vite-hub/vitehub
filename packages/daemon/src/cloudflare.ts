@@ -66,6 +66,7 @@ function hasMetadataFields(patch: Record<string, unknown>): boolean {
 
 function createObjectStore(storage: DaemonObjectState["storage"]): DaemonStore {
   let queue: Promise<void> = Promise.resolve()
+  let legacy = false
   let metaLoaded = false
   let cachedMeta: Omit<DaemonRecord, "state"> | undefined
   let stateLoaded = false
@@ -92,6 +93,7 @@ function createObjectStore(storage: DaemonObjectState["storage"]): DaemonStore {
       const parsed = parseDaemonRecord(rawLegacy)
       if (parsed) {
         const { state, ...meta } = parsed
+        legacy = true
         cachedMeta = meta
         cachedState = state
         stateLoaded = true
@@ -99,6 +101,13 @@ function createObjectStore(storage: DaemonObjectState["storage"]): DaemonStore {
     }
     metaLoaded = true
     return cachedMeta
+  }
+
+  async function saveMeta(meta: Omit<DaemonRecord, "state">, stateWritten = false) {
+    if (legacy && !stateWritten && cachedState !== undefined) await storage.put("state", cachedState)
+    await storage.put("meta", meta)
+    legacy = false
+    cachedMeta = meta
   }
 
   async function loadState(): Promise<string | undefined> {
@@ -144,10 +153,9 @@ function createObjectStore(storage: DaemonObjectState["storage"]): DaemonStore {
             await storage.put("state", patch.state)
           }
         }
-        if (writesMeta) {
+        if (writesMeta || legacy) {
           const nextMeta = applyDaemonMetadataPatch(meta, patch)
-          cachedMeta = nextMeta
-          await storage.put("meta", nextMeta)
+          await saveMeta(nextMeta, writesState)
         }
       })
       return queue
@@ -156,8 +164,7 @@ function createObjectStore(storage: DaemonObjectState["storage"]): DaemonStore {
       const result = queue.catch(() => undefined).then(async () => {
         const meta = await loadMeta()
         const nextMeta = applyDaemonMetadataPatch(meta, { heartbeatAt })
-        cachedMeta = nextMeta
-        await storage.put("meta", nextMeta)
+        await saveMeta(nextMeta)
         return { written: true, restartRequestedAt: nextMeta.restartRequestedAt }
       })
       queue = result.then(() => undefined, () => undefined)

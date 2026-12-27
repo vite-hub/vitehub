@@ -125,6 +125,147 @@ describe("describeTime, as comark-time has it", () => {
     expect(sizes.dateTime).toBeGreaterThan(0);
     expect(sizes.relativeTime).toBeGreaterThan(0);
   });
+
+  it("matches Intl UTC parts across leap years, year boundaries, DST dates, pre-1970 dates, and threshold edges with zero formatToParts calls", () => {
+    const referenceUtc = (
+      at: Date | string | number,
+      opts: { locale: string; now: number; style: Intl.RelativeTimeFormatStyle; threshold: string; timeZone: string },
+    ) => {
+      const partsFmt = new Intl.DateTimeFormat("en-US", {
+        day: "numeric",
+        hour: "numeric",
+        hourCycle: "h23",
+        minute: "numeric",
+        month: "numeric",
+        second: "numeric",
+        timeZone: opts.timeZone,
+        year: "numeric",
+      });
+      const partsOf = (moment: number) => {
+        const map = Object.fromEntries(partsFmt.formatToParts(moment).map((p) => [p.type, Number(p.value)]));
+        return { day: map.day!, hour: map.hour!, minute: map.minute!, month: map.month!, second: map.second!, year: map.year! };
+      };
+      const nowParts = partsOf(opts.now);
+      const nowOffset = Date.UTC(nowParts.year, nowParts.month - 1, nowParts.day, nowParts.hour, nowParts.minute, nowParts.second) - Math.floor(opts.now / 1e3) * 1e3;
+      const today = Math.floor((opts.now + nowOffset) / day);
+
+      let whenAt: number;
+      let wall = false;
+      if (typeof at === "string") {
+        const trimmed = at.trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+          whenAt = Date.parse(`${trimmed}T00:00:00Z`);
+          wall = true;
+        }
+        else if (/[zZ]|[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+          whenAt = Date.parse(trimmed);
+        }
+        else {
+          whenAt = Date.parse(`${trimmed.replace(" ", "T")}Z`);
+        }
+      }
+      else {
+        whenAt = new Date(at).getTime();
+      }
+      const distance = wall ? (whenAt / day - today) * day : whenAt - opts.now;
+      const limit = opts.threshold === "none" ? Number.POSITIVE_INFINITY : Number(opts.threshold.slice(0, -1)) * (opts.threshold.endsWith("w") ? 7 * day : day);
+      const size = wall ? Math.max(Math.abs(distance), day) : Math.abs(distance);
+      const [unit, per]: [Intl.RelativeTimeFormatUnit, number] =
+        size < 60_000 ? ["second", 1_000]
+          : size < 3_600_000 ? ["minute", 60_000]
+            : size < day ? ["hour", 3_600_000]
+              : size < 7 * day ? ["day", day]
+                : size < 30 * day ? ["week", 7 * day]
+                  : size < 365 * day ? ["month", 30 * day]
+                    : ["year", 365 * day];
+      const words = new Intl.RelativeTimeFormat(opts.locale, { numeric: "auto", style: opts.style }).format(Math.trunc(distance / per) || 0, unit);
+      const formatZone = wall ? "UTC" : opts.timeZone;
+      const fmt = (formatOptions: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(opts.locale, { timeZone: formatZone, ...formatOptions }).format(whenAt);
+      const absolute = Math.abs(distance) >= limit;
+      const whenYear = wall ? new Date(whenAt).getUTCFullYear() : partsOf(whenAt).year;
+      return {
+        datetime: wall ? new Date(whenAt).toISOString().slice(0, 10) : new Date(whenAt).toISOString().replace(/\.000Z$/, "Z"),
+        label: absolute
+          ? fmt(whenYear === nowParts.year ? { day: "numeric", month: "short" } : { day: "numeric", month: "short", year: "numeric" })
+          : words,
+        mode: absolute ? "absolute" : "relative",
+        tip: !absolute
+          ? fmt(wall ? { day: "numeric", month: "short", weekday: "short", year: "numeric" } : { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", timeZoneName: "short", weekday: "short", year: "numeric" })
+          : wall
+            ? words
+            : `${words} · ${fmt({ hour: "numeric", minute: "2-digit", timeZoneName: "short" })}`,
+      };
+    };
+
+    const edgeCases: Array<{ at: Date | string | number; now: number; locale: string; style: Intl.RelativeTimeFormatStyle; threshold: string; timeZone: string }> = [
+      { at: "2024-02-29T23:59:59Z", locale: "en-US", now: Date.parse("2024-03-01T00:00:00Z"), style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "2024-02-29", locale: "en-US", now: Date.parse("2024-03-21T00:00:00Z"), style: "short", threshold: "3w", timeZone: "Etc/UTC" },
+      { at: "2024-02-29T12:00:00Z", locale: "fr-FR", now: Date.parse("2025-02-28T12:00:00Z"), style: "narrow", threshold: "3w", timeZone: "UTC" },
+      { at: "2025-12-31T23:59:59Z", locale: "en-US", now: Date.parse("2026-01-01T00:00:00Z"), style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "2025-12-31T23:59:59Z", locale: "en-US", now: Date.parse("2026-01-25T00:00:00Z"), style: "long", threshold: "3w", timeZone: "GMT" },
+      { at: "2026-12-31T23:59:59Z", locale: "es-ES", now: Date.parse("2026-01-01T00:00:00Z"), style: "short", threshold: "3w", timeZone: "Etc/GMT" },
+      { at: "2026-03-08T02:30:00", locale: "en-US", now: Date.parse("2026-03-10T12:00:00Z"), style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "2026-03-29 01:30:00", locale: "en-US", now: Date.parse("2026-05-01T12:00:00Z"), style: "long", threshold: "3w", timeZone: "utc" },
+      { at: "2026-10-25T01:30:00Z", locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "2026-11-01 01:30:00", locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "1969-12-31T23:59:59.500Z", locale: "en-US", now: -500, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "1969-12-31", locale: "en-US", now: -500, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "1969-12-01T00:00:00Z", locale: "en-US", now: -500, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "1950-06-15T12:00:00Z", locale: "ja-JP", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: "1900-01-01T00:00:00Z", locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: now - 21 * day + 1, locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: now - 21 * day, locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: now - 21 * day - 1, locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: now + 21 * day - 1, locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+      { at: now + 21 * day, locale: "en-US", now, style: "long", threshold: "3w", timeZone: "UTC" },
+    ];
+
+    const expected = edgeCases.map((c) => referenceUtc(c.at, c));
+    const formatToPartsSpy = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    for (const [index, c] of edgeCases.entries()) {
+      expect(describeTime(c.at, c)).toEqual(expected[index]);
+    }
+    expect(formatToPartsSpy).not.toHaveBeenCalled();
+  });
+
+  it("skips tip formatting when includeTip is false while preserving datetime, mode, and label", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "format");
+    if (!descriptor?.get) throw new Error("Expected Intl.DateTimeFormat.prototype.format getter");
+    let formatCalls = 0;
+    const originalGet = descriptor.get;
+    Object.defineProperty(Intl.DateTimeFormat.prototype, "format", {
+      ...descriptor,
+      get() {
+        formatCalls++;
+        return originalGet.call(this);
+      },
+    });
+    try {
+      const relativePlain = describeTime("2026-11-02T09:30:00Z", { ...settings, includeTip: false });
+      expect(relativePlain).toEqual({
+        datetime: "2026-11-02T09:30:00Z",
+        label: "2 days ago",
+        mode: "relative",
+        tip: "",
+      });
+      expect(formatCalls).toBe(0);
+
+      const absolutePlain = describeTime(now - 21 * day, { ...settings, includeTip: false });
+      expect(absolutePlain).toEqual({
+        datetime: "2026-10-14T12:00:00Z",
+        label: "Oct 14",
+        mode: "absolute",
+        tip: "",
+      });
+      expect(formatCalls).toBe(1);
+
+      expect(describeTime("2026-11-02T09:30:00Z", settings)?.tip).toBe("Mon, Nov 2, 2026, 9:30 AM UTC");
+      expect(describeTime(now - 21 * day, settings)?.tip).toBe("3 weeks ago · 12:00 PM UTC");
+    }
+    finally {
+      Object.defineProperty(Intl.DateTimeFormat.prototype, "format", descriptor);
+    }
+  });
 });
 
 const markup = (html: string) => html.replaceAll(/<!--.*?-->/g, "");

@@ -195,6 +195,31 @@ describe("the ViteHubDaemon Durable Object", () => {
     }
   }, 60_000)
 
+  it("preserves a legacy checkpoint across a heartbeat and eviction", async () => {
+    const checkpoint = JSON.stringify({ offset: 42 })
+    const kv = new Map<string, unknown>([["record", { state: checkpoint, status: "running", restarts: 0 }]])
+    let metaWrites = 0
+    const state = {
+      id: { toString: () => "legacy" },
+      storage: {
+        async get(key: string) { return kv.get(key) },
+        async put(key: string, value: unknown) {
+          if (key === "meta") metaWrites++
+          kv.set(key, structuredClone(value))
+        },
+        async getAlarm() { return null },
+        async setAlarm() {},
+      },
+    }
+    const options = {
+      daemons: { worker: { async run() { await new Promise<void>(() => {}) } } },
+      timing: { heartbeatMs: 5 },
+    }
+    await createDaemonObject(state, options).ensure("worker")
+    await vi.waitFor(() => expect(metaWrites).toBeGreaterThan(1))
+    expect(await createDaemonObject(state, options).read()).toMatchObject({ state: checkpoint })
+  })
+
   it("caches meta and name in memory so heartbeats do zero storage.get calls and never rewrite state", async () => {
     const kv = new Map<string, unknown>()
     let gets = 0

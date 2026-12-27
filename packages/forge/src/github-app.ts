@@ -111,7 +111,6 @@ interface CachedRepoInstallation {
 }
 
 interface TokenMint {
-  generation: number
   minted: Promise<InstallationToken>
   waiters: number
   stop(reason: unknown): void
@@ -127,7 +126,7 @@ const appIdentities = new LruCache<string, ReturnType<typeof appIdentity>>(appPr
 const installationTokens = new LruCache<string, InstallationToken>(installationCacheLimit)
 const repoInstallations = new LruCache<string, CachedRepoInstallation>(installationCacheLimit)
 const tokenMints = new Map<string, TokenMint>()
-const tokenGenerations = new Map<string, number>()
+const tokenGenerations = new Map<string, symbol>()
 const credentialEvictors = new WeakMap<GitHubAppCredentials, (repository: string) => void>()
 
 const fetchIds = new WeakMap<typeof fetch, number>()
@@ -173,16 +172,16 @@ function tokenMint(provider: ForgeProvider, tokenKey: string, installationId: st
   const shared = !refresh && globalThis.navigator?.userAgent !== "Cloudflare-Workers"
   const existing = shared ? tokenMints.get(tokenKey) : undefined
   if (existing) return existing
-  const generation = (tokenGenerations.get(tokenKey) ?? 0) + 1
+  const generation = Symbol()
   tokenGenerations.set(tokenKey, generation)
   if (refresh) tokenMints.delete(tokenKey)
   const controller = new AbortController()
   let stopped = false
   const forget = () => {
+    if (tokenGenerations.get(tokenKey) === generation) tokenGenerations.delete(tokenKey)
     if (tokenMints.get(tokenKey) === mint) tokenMints.delete(tokenKey)
   }
   const mint: TokenMint = {
-    generation,
     waiters: 0,
     minted: provider.request<{ token?: string, expires_at: string }>("POST", `/app/installations/${installationId}/access_tokens`, { signal: controller.signal })
       .then((response) => {
@@ -191,7 +190,7 @@ function tokenMint(provider: ForgeProvider, tokenKey: string, installationId: st
         if (!stopped && tokenGenerations.get(tokenKey) === generation) installationTokens.set(tokenKey, minted)
         return minted
       }, (error: unknown) => {
-        if (isCacheEvictingStatus(forgeErrorStatus(error))) installationTokens.delete(tokenKey)
+        if (tokenGenerations.get(tokenKey) === generation && isCacheEvictingStatus(forgeErrorStatus(error))) installationTokens.delete(tokenKey)
         throw error
       })
       .finally(forget),
@@ -252,6 +251,7 @@ export function githubAppCredentials(input: GitHubAppInput): GitHubAppCredential
   const repoCacheKey = (repository: string) => `${key}\0${repository.toLowerCase()}`
   const credentials: GitHubAppCredentials = {
     async installationToken(installationId, options = {}) {
+      if (options.signal?.aborted) throw abortError(options.signal)
       const id = String(installationId)
       const tokenKey = `${key}\0${id}`
       if (options.refresh) installationTokens.delete(tokenKey)
@@ -267,6 +267,7 @@ export function githubAppCredentials(input: GitHubAppInput): GitHubAppCredential
     },
     async installation(repository, signalOrOptions) {
       const signal = isAbortSignal(signalOrOptions) ? signalOrOptions : signalOrOptions?.signal
+      if (signal?.aborted) throw abortError(signal)
       const refresh = isAbortSignal(signalOrOptions) ? false : Boolean(signalOrOptions?.refresh)
       const cacheKey = repoCacheKey(repository)
       if (refresh) repoInstallations.delete(cacheKey)
