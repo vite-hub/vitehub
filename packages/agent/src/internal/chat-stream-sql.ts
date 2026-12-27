@@ -1,3 +1,4 @@
+import { readSchemaIdentity, stampSchemaIdentity } from "./schema-identity.ts"
 import type { AgentInvocationD1Database } from "../invocations/d1.ts"
 import type { AgentInvocationPostgresQuery } from "../invocations/postgres-store.ts"
 
@@ -60,10 +61,10 @@ export function libsqlChatStreamSql(client: LibsqlExecutor): ChatStreamSql {
 }
 
 export function d1ChatStreamSql(database: AgentInvocationD1Database): ChatStreamSql {
-  return cachedChatStreamSql(database, () => ({
+  return cachedChatStreamSql(database, () => stampSchemaIdentity({
     dialect: "sqlite",
     query: async (text, params = []) => namedRows((await database.prepare(text).bind(...params).all()).results),
-  }))
+  }, readSchemaIdentity(database)))
 }
 
 function postgresPlaceholders(text: string): string {
@@ -72,8 +73,8 @@ function postgresPlaceholders(text: string): string {
 }
 
 export function postgresChatStreamSql(client: AgentInvocationPostgresQuery): ChatStreamSql {
-  return cachedChatStreamSql(client, () => ({
+  return cachedChatStreamSql(client, () => stampSchemaIdentity({
     dialect: "postgres",
     query: async (text, params = []) => namedRows(await client.unsafe(postgresPlaceholders(text), [...params])),
-  }))
+  }, readSchemaIdentity(client)))
 }
