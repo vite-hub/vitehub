@@ -693,6 +693,25 @@ describe("output transfer limits", () => {
     expect(execution.output.error?.message).toContain("Blob subclasses are not supported")
   })
 
+  it("checks sidecar sizes after reading Response bodies", async () => {
+    const execution = await executePackageEntry(
+      `export default () => {
+        const buffer = new ArrayBuffer(1, { maxByteLength: 4 })
+        const stream = new ReadableStream({
+          pull(controller) {
+            buffer.resize(4)
+            controller.close()
+          }
+        }, { highWaterMark: 0 })
+        return [new Response(stream), new Uint8Array(buffer)]
+      }`,
+      { transfer: { maxSidecarBytes: 3 } },
+    )
+    expect(execution.output.error?.code).toBe("SANDBOX_TASK_TRANSFER_LIMIT")
+    expect(execution.output.error?.message).toContain("maxSidecarBytes")
+    await expect(execution.readOutputFile(0)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   it("uses the intrinsic Blob size despite an overridden size property", async () => {
     const execution = await executePackageEntry([
       "export default () => {",

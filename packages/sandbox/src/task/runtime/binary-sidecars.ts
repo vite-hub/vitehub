@@ -338,6 +338,9 @@ export async function encodeSandboxTaskValueStaged(
     async writeSidecars() {
       if (!state.pendingWrites.length) return
       await abortable(sandbox.fs.mkdir(assetsDir, { recursive: true, signal }))
+      const totalBytes = state.pendingWrites.reduce((total, { bytes }) => total + bytes.byteLength, 0)
+      if (totalBytes > limits.maxSidecarBytes)
+        throw transferLimitError(label, 'maxSidecarBytes', totalBytes, limits.maxSidecarBytes)
       await Promise.all(state.pendingWrites.map(({ id, bytes }) => abortable(sandbox.fs.writeFile(`${assetsDir}/${id}`, bytes, { signal }))))
     },
   }

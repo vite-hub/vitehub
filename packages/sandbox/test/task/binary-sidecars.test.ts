@@ -19,6 +19,19 @@ it("encodes boxed primitives created in another realm", async () => {
   }, "/assets", "payload")).resolves.toEqual({ bool: true, number: 7, string: "ready", bigint: 9n })
 })
 
+it("checks the total size again when writing staged sidecars", async () => {
+  const sandbox = { fs: { mkdir: vi.fn(async () => {}), writeFile: vi.fn(async () => {}) } }
+  const buffer: ArrayBuffer = runInNewContext("new ArrayBuffer(1, { maxByteLength: 4 })")
+  const staged = await encodeSandboxTaskValueStaged(sandbox as never, new Uint8Array(buffer), "/assets", "payload", undefined, {
+    maxDepth: 10,
+    maxSidecars: 1,
+    maxSidecarBytes: 3,
+  })
+  runInNewContext("buffer.resize(4)", { buffer })
+  await expect(staged.writeSidecars()).rejects.toMatchObject({ code: "SANDBOX_TASK_TRANSFER_LIMIT" })
+  expect(sandbox.fs.writeFile).not.toHaveBeenCalled()
+})
+
 it("omits properties deleted by an earlier getter", async () => {
   const value = {
     get first() {

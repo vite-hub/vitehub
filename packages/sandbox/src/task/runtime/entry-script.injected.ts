@@ -402,6 +402,8 @@ export function createEntrySource(
     `    if (outputBytes > transferLimits.maxOutputBytes) throw transferLimitError('maxOutputBytes', outputBytes)`,
     `    if (state.pendingWrites.length) {`,
     `      await mkdir(assetsDir, { recursive: true })`,
+    `      const totalBytes = state.pendingWrites.reduce((total, { bytes }) => total + bytes.byteLength, 0)`,
+    `      if (totalBytes > transferLimits.maxSidecarBytes) throw transferLimitError('maxSidecarBytes', totalBytes)`,
     `      await Promise.all(state.pendingWrites.map(({ id, bytes }) => writeFile(assetsDir + '/' + id, bytes)))`,
     `    }`,
     `    return output`,
