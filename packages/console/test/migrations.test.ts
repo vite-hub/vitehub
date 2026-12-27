@@ -97,6 +97,33 @@ describe("Console migrations", () => {
     expect(await readFile(resolve(consoleMigrationsFolder, added, "migration.sql"), "utf8")).not.toMatch(/\b(?:DROP TABLE|INSERT INTO|UPDATE|DELETE FROM)\b/)
   })
 
+  it("add lookup and foreign-key indexes without modifying existing rows", async () => {
+    const added = "20261227052000_console_indexes"
+    const { client, db } = await openBefore(added, true)
+    const now = Date.now()
+    await seedConsole(client, {
+      users: [["u1", "Ada"]],
+      teams: [["t1", "Acme", "acme"]],
+      members: [["m1", "t1", "u1", "owner"]],
+      now,
+    })
+    await client.execute({ sql: "insert into console_projects (id, team_id, url, label, key_sealed, public_key, created_by, created_at) values ('p1', 't1', 'https://app.example.com', 'App', 'sealed', 'public', 'u1', ?)", args: [now] })
+
+    await migrate(db, { migrationsFolder: consoleMigrationsFolder })
+    const indexes = (await client.execute("select name from sqlite_master where type = 'index'")).rows.map(row => String(row.name))
+    expect(indexes).toEqual(expect.arrayContaining([
+      "console_api_keys_team_idx",
+      "console_comment_sessions_grant_idx",
+      "console_comment_sessions_user_idx",
+      "console_projects_public_key_idx",
+      "console_projects_url_idx",
+      "console_site_grants_link_idx",
+      "console_site_grants_user_idx",
+      "console_site_links_user_idx",
+    ]))
+    expect(await readFile(resolve(consoleMigrationsFolder, added, "migration.sql"), "utf8")).not.toMatch(/\b(?:DROP TABLE|ALTER TABLE|INSERT INTO|UPDATE|DELETE FROM)\b/)
+  })
+
   it("backs up the old admin columns before migrating a self-hosted Console", async () => {
     const removal = "20261204100915_drop_admin_plugin_columns"
     const root = await tempDir("console-upgrade-")
@@ -129,5 +156,61 @@ describe("Console migrations", () => {
     onTestFinished(() => { backup.close() })
     expect((await backup.execute("select role, banned, ban_reason, ban_expires from user where id = 'u1'")).rows[0]).toMatchObject({ role: "admin" })
     expect((await backup.execute("select name from pragma_table_info('session')")).rows.map(row => row.name)).toContain("impersonated_by")
+  })
+
+  it("adds site grant link_id and composite comment indexes without modifying existing rows", async () => {
+    const added = "20261227041500_site_grants_and_comment_indexes"
+    const { client, db } = await openBefore(added, true)
+    const now = Date.now()
+    await seedConsole(client, {
+      users: [["u1", "Ada"]],
+      teams: [["t1", "Acme", "acme"]],
+      members: [["m1", "t1", "u1", "owner"]],
+      now,
+    })
+    await client.execute({ sql: "insert into console_projects (id, team_id, url, label, key_sealed, public_key, created_by, created_at) values ('p1', 't1', 'https://app.example.com', 'App', 'sealed', 'public', 'u1', ?)", args: [now] })
+    await client.execute({ sql: "insert into console_site_links (id, project_id, kind, secret_hash, path, created_by, created_by_name, created_at, expires_at) values ('l1', 'p1', 'invite', 'lh1', '/', 'u1', 'Ada', ?, ?)", args: [now, now + 60_000] })
+    await client.execute({ sql: "insert into console_site_grants (id, project_id, kind, name, roles, secret_hash, device, link_id, created_by, created_at, last_seen_at, expires_at) values ('g1', 'p1', 'guest', 'Grace', '[\"comments-read\"]', 'gh1', 'Chrome', 'l1', 'u1', ?, ?, ?)", args: [now, now, now + 60_000] })
+    await client.execute({ sql: "insert into console_comment_threads (id, scope, n, subject_kind, subject_id, anchor, status, author_id, created_at, updated_at) values ('th1', 'p1', 1, 'page', '/', '{\"kind\":\"page\"}', 'open', 'u1', ?, ?)", args: [now, now] })
+    await client.execute({ sql: "insert into console_comment_messages (id, thread_id, body, author_id, mentions, attachments, created_at) values ('m1', 'th1', 'Hello', 'u1', '[]', '[]', ?)", args: [now] })
+
+    await migrate(db, { migrationsFolder: consoleMigrationsFolder })
+
+    const sql = await readFile(resolve(consoleMigrationsFolder, added, "migration.sql"), "utf8")
+    expect(sql).not.toMatch(/\b(?:DROP TABLE|ALTER TABLE|INSERT INTO|UPDATE|DELETE FROM)\b/)
+
+    const indexes = (await client.execute("select name from sqlite_master where type = 'index'")).rows.map(row => String(row.name))
+    expect(indexes).toEqual(expect.arrayContaining([
+      "console_site_grants_link_idx",
+      "console_comment_threads_updated",
+      "console_comment_threads_scope_updated",
+      "console_comment_threads_subject_updated",
+      "console_comment_threads_scope_subject_updated",
+      "console_comment_threads_author_updated",
+      "console_comment_messages_author_created",
+      "vitehub_comment_threads_updated",
+      "vitehub_comment_threads_scope_updated",
+      "vitehub_comment_threads_subject_updated",
+      "vitehub_comment_threads_scope_subject_updated",
+      "vitehub_comment_threads_author_updated",
+      "vitehub_comment_messages_author_created",
+    ]))
+
+    expect((await client.execute("select id, link_id from console_site_grants")).rows.map(row => ({ ...row }))).toEqual([{ id: "g1", link_id: "l1" }])
+    expect((await client.execute("select id, scope from console_comment_threads")).rows.map(row => ({ ...row }))).toEqual([{ id: "th1", scope: "p1" }])
+
+    const invitesPlan = (await client.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT * FROM console_site_links WHERE project_id = ? AND kind = 'invite' AND NOT EXISTS (SELECT id FROM console_site_grants WHERE link_id = console_site_links.id) AND revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC",
+      args: ["p1", now],
+    })).rows.map(row => String(row.detail)).join(" | ")
+    expect(invitesPlan).toContain("console_site_grants_link_idx")
+    expect(invitesPlan).not.toContain("SCAN console_site_grants")
+
+    const threadsPlan = (await client.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT * FROM console_comment_threads WHERE scope = ? AND subject_kind = 'page' AND subject_id = '/' ORDER BY updated_at DESC, id DESC LIMIT 50",
+      args: ["p1"],
+    })).rows.map(row => String(row.detail)).join(" | ")
+    expect(threadsPlan).toContain("console_comment_threads_scope_subject_updated")
+    expect(threadsPlan).not.toContain("TEMP B-TREE")
   })
 })

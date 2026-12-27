@@ -3,7 +3,7 @@ import { createStorage, normalizeKey } from "unstorage"
 import type { Driver, StorageValue, TransactionOptions } from "unstorage"
 
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
-import { assertKVKeyLength, assertKVTextValue, isDriverKeyLengthChecked, kvBytesAbove, kvMaxKeyBytes } from "../errors.ts"
+import { assertKVKeyLength, assertKVTextValue, isDriverKeyLengthChecked, kvBytesAbove, kvMaxKeyBytes, markStorageSupportsRawText } from "../errors.ts"
 import { kvBatchConcurrency, setItemsOneByOne } from "./batch.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
 
@@ -57,8 +57,11 @@ export function serializeKVValue(value: unknown, operation: "deleteIfEquals" | "
 }
 
 /** Gives `clear(prefix)` the text-prefix meaning of `list({ prefix })`, and adds the batch methods. */
-export function createKVStorage(driver: Driver & { validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void> }) {
-  const { getItem, getItemRaw, getItems, getMeta, hasItem, removeItem, setItem, setItemRaw, setItems } = driver
+export function createKVStorage(driver: Driver & {
+  removeItems?: (keys: readonly string[], options?: TransactionOptions) => Promise<void>
+  validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void>
+}) {
+  const { getItem, getItemRaw, getItems, getMeta, hasItem, removeItem, removeItems, setItem, setItemRaw, setItems } = driver
   const rawDriver = { ...driver }
   let listedStorage: ReturnType<typeof createStorage> | undefined
   const getListedStorage = () => (listedStorage ??= createStorage({ driver: rawDriver }))
@@ -78,6 +81,12 @@ export function createKVStorage(driver: Driver & { validateBatch?: (items: Param
     if (getMeta) driver.getMeta = guardKey(getMeta)
     driver.hasItem = guardKey(hasItem)
     if (removeItem) driver.removeItem = guardKey(removeItem)
+    if (removeItems) {
+      driver.removeItems = (keys, options) => {
+        for (const key of keys) assertKVKeyLength(key)
+        return removeItems.call(driver, keys, options)
+      }
+    }
     if (setItemRaw) driver.setItemRaw = guardKey(setItemRaw)
     if (setItems) driver.setItems = guardItems(setItems)
   }
@@ -135,8 +144,13 @@ export function createKVStorage(driver: Driver & { validateBatch?: (items: Param
       for (const { value } of writes) assertKVTextValue(value, "setMany")
       await driver.validateBatch?.(writes, removals, options)
       if (writes.length > 0) await writeBatch(writes, options)
-      if (removals.length > 0) await mapWithLimit(removals, kvBatchConcurrency, async key => removeItem ? removeItem.call(driver, key, options ?? {}) : storage.removeItem(key, options))
+      if (removals.length > 0) {
+        if (removeItems) await removeItems.call(driver, removals, options ?? {})
+        else await mapWithLimit(removals, kvBatchConcurrency, async key => removeItem ? removeItem.call(driver, key, options ?? {}) : storage.removeItem(key, options))
+      }
     },
   }
-  return Object.assign(storage, batch)
+  const result = Object.assign(storage, batch)
+  markStorageSupportsRawText(result)
+  return result
 }

@@ -47,6 +47,14 @@ function mockExec(
   }))
 }
 
+function mockWarmCheckout(session: ReturnType<typeof gitSession>, sha: string) {
+  mockExec(session, (command, args) => {
+    if (command !== "sh") return {}
+    const marker = args[1]?.match(/__VH_PR_INSPECT_[a-f0-9]+__/)?.[0]
+    return { stdout: [`${marker}:inside:0`, "", `${marker}:head:0`, sha, `${marker}:origin:0`, "https://github.com/vite-hub/vitehub.git"].join("\n") }
+  })
+}
+
 function pullRequestContext(pullRequest: Record<string, unknown> = {}) {
   return {
     pullRequest: {
@@ -292,7 +300,6 @@ describe("git capability", () => {
   it("prepares pull request checkout and defaults cwd to the source mount", async () => {
     const session = gitSession()
     mockExec(session, (command, args) => ({
-      exitCode: command === "git" && args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
       stdout: command === "git" && args.join(" ") === "status --short" ? "ok\n" : "",
     }))
     const { startSession, tools } = await capabilityTools(git(), session, pullRequestContext({
@@ -306,7 +313,7 @@ describe("git capability", () => {
     })
 
     expect(startSession).toHaveBeenCalledWith({ paths: ["vitehub"] })
-    expect(session.exec).toHaveBeenNthCalledWith(1, "git", ["rev-parse", "--is-inside-work-tree"], expect.objectContaining({ cwd: "/workspace/vitehub" }))
+    expect(session.exec).toHaveBeenNthCalledWith(1, "sh", ["-c", expect.stringContaining("git rev-parse --is-inside-work-tree")], expect.objectContaining({ cwd: "/workspace/vitehub" }))
     expect(session.exec).toHaveBeenNthCalledWith(2, "sh", ["-c", expect.stringContaining(`git fetch -q --no-tags --depth=100 origin '${pullRequestHeadSha}:refs/vitehub/head' 'refs/heads/main:refs/remotes/origin/main'`)], expect.objectContaining({ cwd: "/workspace" }))
     expect(session.exec).toHaveBeenNthCalledWith(3, "git", ["status", "--short"], expect.objectContaining({ cwd: "/workspace/vitehub" }))
   })
@@ -314,7 +321,6 @@ describe("git capability", () => {
   it("uses the Agent forge access for the pull request checkout and fetch", async () => {
     const session = gitSession()
     mockExec(session, (command, args) => ({
-      exitCode: command === "git" && args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
       stdout: command === "git" && args[0] === "remote" ? "origin\n" : "",
     }))
     const access = vi.fn(async () => ({ token: "installation-token" }))
@@ -325,7 +331,7 @@ describe("git capability", () => {
     await tools.shell!.execute?.({ command: "git fetch origin main" })
 
     expect(access).toHaveBeenCalledWith(expect.anything(), { repository: "vite-hub/vitehub", minLifetime: 55 * 60_000 })
-    const setup = session.exec.mock.calls.find(([command]) => command === "sh")
+    const setup = session.exec.mock.calls[1]
     expect(setup?.[2]).toMatchObject({
       env: {
         GH_TOKEN: "installation-token",
@@ -369,7 +375,6 @@ describe("git capability", () => {
   it("prepares explicit root pull request checkouts without deleting Workspace artifacts", async () => {
     const session = gitSession()
     mockExec(session, (command, args) => ({
-      exitCode: command === "git" && args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
       stdout: command === "git" && args.join(" ") === "status --short" ? "ok\n" : "",
     }))
     const { startSession, tools } = await capabilityTools(git(), session, pullRequestContext({
@@ -382,7 +387,7 @@ describe("git capability", () => {
     })
 
     expect(startSession).toHaveBeenCalledWith(undefined)
-    expect(session.exec).toHaveBeenNthCalledWith(1, "git", ["rev-parse", "--is-inside-work-tree"], expect.objectContaining({ cwd: "/workspace" }))
+    expect(session.exec).toHaveBeenNthCalledWith(1, "sh", ["-c", expect.stringContaining("git rev-parse --is-inside-work-tree")], expect.objectContaining({ cwd: "/workspace" }))
     const setupScript = session.exec.mock.calls[1]?.[1]?.[1]
     expect(setupScript).toContain("cd -- .")
     expect(setupScript).toContain("git reset -q --hard refs/vitehub/head")
@@ -414,26 +419,18 @@ describe("git capability", () => {
 
   it("verifies an existing pull request checkout against the exact head SHA", async () => {
     const session = gitSession()
-    mockExec(session, (command, args) => ({
-      stdout: command === "git" && args.join(" ") === "rev-parse HEAD"
-        ? `${pullRequestHeadSha}\n`
-        : command === "git" && args.join(" ") === "remote get-url origin"
-          ? "https://github.com/vite-hub/vitehub.git\n"
-          : "",
-    }))
+    mockWarmCheckout(session, pullRequestHeadSha)
     const { tools } = await capabilityTools(git(), session, pullRequestContext())
 
     await expect(tools.shell!.execute?.({ command: "git status --short" })).resolves.toMatchObject({
       cwd: "/workspace/vitehub",
     })
-    expect(session.exec).toHaveBeenNthCalledWith(2, "git", ["rev-parse", "HEAD"], expect.objectContaining({ cwd: "/workspace/vitehub" }))
+    expect(session.exec).toHaveBeenNthCalledWith(1, "sh", ["-c", expect.stringContaining("git rev-parse HEAD")], expect.objectContaining({ cwd: "/workspace/vitehub" }))
   })
 
   it("rejects an existing pull request checkout at a different head", async () => {
     const session = gitSession()
-    mockExec(session, (command, args) => ({
-      stdout: command === "git" && args.join(" ") === "rev-parse HEAD" ? `${"b".repeat(40)}\n` : "",
-    }))
+    mockWarmCheckout(session, "b".repeat(40))
     const { tools } = await capabilityTools(git(), session, pullRequestContext())
 
     await expect(tools.shell!.execute?.({ command: "git status --short" })).rejects.toThrow("does not match the expected SHA")
@@ -454,16 +451,14 @@ describe("git capability", () => {
 
   it("does not guess a base branch when preparing pull request checkout", async () => {
     const session = gitSession()
-    mockExec(session, (command, args) => ({
-      exitCode: command === "git" && args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
-    }))
+    mockExec(session, () => ({}))
     const { tools } = await capabilityTools(git(), session, pullRequestContext())
 
     await expect(tools.shell!.execute?.({ command: "git status --short" })).resolves.toMatchObject({
       cwd: "/workspace/vitehub",
     })
 
-    const setupScript = session.exec.mock.calls.find(([command]) => command === "sh")?.[1]?.[1]
+    const setupScript = session.exec.mock.calls[1]?.[1]?.[1]
     expect(setupScript).toContain(`git fetch -q --no-tags --depth=100 origin '${pullRequestHeadSha}:refs/vitehub/head'`)
     expect(setupScript).not.toContain("refs/heads/main")
     expect(setupScript).not.toContain("vitehub-base")
@@ -471,9 +466,7 @@ describe("git capability", () => {
 
   it("keeps internally prepared pull request checkouts out of write commits", async () => {
     const session = gitSession()
-    mockExec(session, (command, args) => ({
-      exitCode: command === "git" && args.join(" ") === "rev-parse --is-inside-work-tree" ? 1 : 0,
-    }))
+    mockExec(session, () => ({}))
     const { tools } = await capabilityTools(git({ mode: "write" }), session, pullRequestContext({ base: { ref: "main" } }))
 
     await expect(tools.shell!.execute?.({ command: "git switch vitehub-base" })).resolves.toMatchObject({

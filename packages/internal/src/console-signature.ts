@@ -217,13 +217,44 @@ export function readConsolePublicKey(value: string): Uint8Array<ArrayBuffer> | u
   return cachePublicKey(trimmed, bytes).raw.slice()
 }
 
-async function importPrivateKey(seed: string) {
-  const bytes = fromBase64url(seed.trim())
+type ConsoleSignKey = Awaited<ReturnType<ConsoleSubtleCrypto["importKey"]>>
+
+interface CachedPrivateKey {
+  cryptoKey: Promise<ConsoleSignKey>
+  subtle: ConsoleSubtleCrypto
+}
+
+const maxCachedPrivateKeys = 64
+const privateKeyBySeed = new Map<string, CachedPrivateKey>()
+
+async function importPrivateKey(seed: string): Promise<ConsoleSignKey> {
+  const trimmed = seed.trim()
+  const subtle = crypto.subtle
+  const cached = privateKeyBySeed.get(trimmed)
+  if (cached && cached.subtle === subtle) {
+    privateKeyBySeed.delete(trimmed)
+    privateKeyBySeed.set(trimmed, cached)
+    return await cached.cryptoKey
+  }
+  const bytes = fromBase64url(trimmed)
   if (bytes?.length !== 32) throw internalErrorDiagnostics.INTERNAL_CONSOLE_PRIVATE_KEY_INVALID()
   const der = new Uint8Array(pkcs8Prefix.length + 32)
   der.set(pkcs8Prefix)
   der.set(bytes, pkcs8Prefix.length)
-  return await crypto.subtle.importKey("pkcs8", der, ed25519, false, ["sign"])
+  const entry: CachedPrivateKey = {
+    cryptoKey: subtle.importKey("pkcs8", der, ed25519, false, ["sign"]).catch((error) => {
+      if (privateKeyBySeed.get(trimmed) === entry) privateKeyBySeed.delete(trimmed)
+      throw error
+    }),
+    subtle,
+  }
+  privateKeyBySeed.delete(trimmed)
+  if (privateKeyBySeed.size >= maxCachedPrivateKeys) {
+    const oldest = privateKeyBySeed.keys().next().value
+    if (oldest !== undefined) privateKeyBySeed.delete(oldest)
+  }
+  privateKeyBySeed.set(trimmed, entry)
+  return await entry.cryptoKey
 }
 
 /** A new key pair: the public key for the app, the private key (the seed) for the caller. Both are base64url. */

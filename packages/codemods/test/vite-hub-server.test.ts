@@ -20,6 +20,17 @@ async function migrate(files: Record<string, string>) {
 }
 
 describe("vite-hub-server", () => {
+  it("keeps nested public and static routes in scratch migrations", async () => {
+    const routes = ["server/api/public/ping.ts", "server/api/static/ping.ts"]
+    const cwd = await createApp({
+      ...Object.fromEntries(routes.map(path => [path, "export { readBody } from 'nitro/h3'\n"])),
+      "server/caller.ts": 'import { requireCaller } from "vite-hub/auth/server"\nexport async function read(event: Event, checkCaller: unknown) { const [error] = await requireCaller(event); return [error, checkCaller] }\n',
+    })
+    const migration = await runMigration({ cwd, dryRun: true })
+    expect(migration.steps.length).toBeGreaterThan(1)
+    expect(migration.edits.map(edit => edit.path)).toEqual(expect.arrayContaining(routes))
+  })
+
   it("moves h3 and nitro/h3 sources and keeps the specifiers and quotes", async () => {
     const { run, after } = await migrate({
       "server/api/a.get.ts": "import { defineEventHandler, HTTPError } from \"h3\"\nimport type { H3Event } from 'nitro/h3'\n\nexport default defineEventHandler(() => new HTTPError({ status: 404 }))\n",

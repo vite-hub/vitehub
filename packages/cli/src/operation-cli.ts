@@ -16,13 +16,14 @@ import { throughConsole } from "./console-route.ts"
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
 import { failureOf, operationIo, operationRegistry, refused } from "./operation-registry.ts"
 
-import type { ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
+import type { ViteHubCliCommandNamespace, ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { AnyOperation } from "@vite-hub/internal/operations"
 import type { Failure, Result } from "whocalls"
 import type { Cli } from "whocalls/cli"
 import type { OperationCall } from "./operation-registry.ts"
 
 type AppTarget = { target: string, roots?: string[], url?: string } | { failure: Failure }
+type ConsoleRouteCache = Map<string, Promise<ViteHubCliConsoleRoute | undefined>>
 
 function resolveTarget(url: string | undefined, context: Pick<ViteHubCliContext, "env" | "rootDir">): AppTarget {
   if (url) {
@@ -40,10 +41,21 @@ function resolveTarget(url: string | undefined, context: Pick<ViteHubCliContext,
   }
 }
 
-async function callApp({ app, confirmed, input, operation, signal }: OperationCall<AppTarget>, context: ViteHubCliContext): Promise<Result> {
+function cachedThroughConsole(cache: ConsoleRouteCache, url: string, context: ViteHubCliContext, signal: AbortSignal): Promise<ViteHubCliConsoleRoute | undefined> {
+  const existing = cache.get(url)
+  if (existing) return existing
+  const pending = throughConsole(url, context, signal).then((route) => {
+    if (signal.aborted && cache.get(url) === pending) cache.delete(url)
+    return route
+  })
+  cache.set(url, pending)
+  return pending
+}
+
+async function callApp({ app, confirmed, input, operation, signal }: OperationCall<AppTarget>, context: ViteHubCliContext, consoleRoutes: ConsoleRouteCache): Promise<Result> {
   if ("failure" in app) return refused(operation.name, app.failure)
   const { roots, target, url } = app
-  const proxy = url ? await throughConsole(url, context, signal ?? AbortSignal.timeout(30_000)) : undefined
+  const proxy = url ? await cachedThroughConsole(consoleRoutes, url, context, signal ?? AbortSignal.timeout(30_000)) : undefined
   return await callOperation({
     ...(proxy ? { authorization: proxy.authorization, ...(proxy.team ? { team: proxy.team } : {}) } : {}),
     confirmed,
@@ -57,7 +69,8 @@ async function callApp({ app, confirmed, input, operation, signal }: OperationCa
 
 /** The CLI of the app operations. */
 export function createOperationCli(operations: readonly AnyOperation[], context: ViteHubCliContext, version: string): Cli {
-  return createCli(operationRegistry<AppTarget>(operations, version, call => callApp(call, context)), {
+  const consoleRoutes: ConsoleRouteCache = new Map()
+  return createCli(operationRegistry<AppTarget>(operations, version, call => callApp(call, context, consoleRoutes)), {
     approvalMessage: ({ app, operation }) => `${operation.description} This changes data at ${"target" in app ? app.target : "the app"}. Continue?`,
     context: ({ url }) => ({ app: resolveTarget(url, context) }),
     cwd: context.cwd,

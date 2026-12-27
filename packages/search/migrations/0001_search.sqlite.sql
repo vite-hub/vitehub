@@ -4,3 +4,4 @@ CREATE VIRTUAL TABLE `vitehub_search` USING fts5(`idx` UNINDEXED, `f0`, `f1`, `f
 -- of the last rebuild that found the id in rows().
 CREATE TABLE `vitehub_search_rows` (`row` integer PRIMARY KEY AUTOINCREMENT, `idx` text NOT NULL, `id` text NOT NULL, `seen` integer NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX `vitehub_search_rows_idx_id` ON `vitehub_search_rows` (`idx`, `id`);
+CREATE INDEX IF NOT EXISTS `vitehub_search_rows_idx_seen_row` ON `vitehub_search_rows` (`idx`, `seen`, `row`);

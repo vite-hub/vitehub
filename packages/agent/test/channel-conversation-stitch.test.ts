@@ -35,6 +35,34 @@ const stitch = (input: Partial<Parameters<typeof stitchChannelConversation>[0]>)
 const show = (messages: ReturnType<typeof stitch>) => messages.map(message => `${message.source}:${message.id}:${message.text}`)
 
 describe("stitchChannelConversation", () => {
+  it("inserts a single missing prompt and reply between provider messages", () => {
+    const time = new Date(at(2)).toISOString()
+    const messages = stitch({
+      invocations: [{ createdAt: time, id: "run", prompt: "ask", replies: ["answer"], sourceMessageId: "missing", status: "completed", updatedAt: time }],
+      provider: [provider("first", "before", 1), provider("last", "after", 3)],
+    })
+    expect(messages.map(message => message.text)).toEqual(["before", "ask", "answer", "after"])
+  })
+
+  it("orders synthesized messages with tied times before undated messages", () => {
+    const time = new Date(at(1)).toISOString()
+    const messages = stitch({
+      invocations: ["b", "a"].map(id => ({
+        createdAt: time, id, prompt: id, replies: [id + "1", id + "2"], sourceMessageId: id, status: "completed", updatedAt: time,
+      })),
+      provider: [provider("missing", "undated", 2, false, { metadata: {} }), provider("earlier", "first", 1)],
+    })
+    expect(messages.map(message => message.text)).toEqual(["first", "a", "b", "a1", "a2", "b1", "b2", "undated"])
+  })
+
+  it("keeps an assistant reply already linked to its invocation once", () => {
+    const messages = stitch({
+      invocations: [{ createdAt: new Date(at(1)).toISOString(), id: "run", replies: ["Done"], status: "completed", updatedAt: new Date(at(2)).toISOString() }],
+      provider: [provider("1", "Done", 2, true, { invocationId: "run" })],
+    })
+    expect(show(messages)).toEqual(["provider:1:Done"])
+  })
+
   it("keeps a message once when two sources have it, by id or by role, text, and time", () => {
     const messages = stitch({
       provider: [provider("2", "second", 2), provider("3", "reply", 3, true)],

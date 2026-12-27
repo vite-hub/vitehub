@@ -317,4 +317,42 @@ describe("PostHog Email driver", () => {
   ])("rejects the options %o", (options, problem) => {
     expect(() => posthog(options)).toThrow(problem)
   })
+
+  it("uploads multiple distinct attachments concurrently with bounded concurrency", async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const fetchFake = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).endsWith("/attachments/uploads/")) {
+        const { files } = JSON.parse(String(init?.body)) as { files: Array<{ sha256: string }> }
+        return Response.json({
+          files: files.map(file => ({
+            headers: { "x-hash": file.sha256 },
+            sha256: file.sha256,
+            status: "upload",
+            url: `https://files.example.com/${file.sha256}`,
+          })),
+        })
+      }
+      if (init?.method === "PUT") {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 15))
+        inFlight -= 1
+        return new Response(null, { status: 200 })
+      }
+      return accepted()
+    })
+    const attachments = Array.from({ length: 12 }, (_, index) => ({
+      content: `content-${index}`,
+      filename: `file-${index}.txt`,
+    }))
+
+    const [error, sent] = await posthog({ apiKey: "phs_test", fetch: fetchFake }).send({ ...message, attachments }, context)
+
+    expect(error).toBeUndefined()
+    expect(sent?.id).toBe("01963d8a")
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(8)
+    expect(fetchFake).toHaveBeenCalledTimes(14)
+  })
 })

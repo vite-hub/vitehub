@@ -72,13 +72,29 @@ export function getI18n(): I18n {
   return current.app
 }
 
+const proxyMethods = new Map<PropertyKey, (...args: unknown[]) => unknown>()
+
+function ambientMethod(key: PropertyKey): (...args: unknown[]) => unknown {
+  let fn = proxyMethods.get(key)
+  if (!fn) {
+    fn = (...args: unknown[]) => {
+      const target = getI18n()
+      const value: unknown = Reflect.get(target, key, target)
+      if (typeof value !== "function") return value
+      return Reflect.apply(value, target, args)
+    }
+    proxyMethods.set(key, fn)
+  }
+  return fn
+}
+
 // SAFETY: Every property read forwards to a real I18n instance.
 export const i18n: I18n = new Proxy({} as I18n, {
   get(_target, key) {
     state().track?.()
     const target = getI18n()
     const value: unknown = Reflect.get(target, key, target)
-    return typeof value === "function" ? value.bind(target) : value
+    return typeof value === "function" ? ambientMethod(key) : value
   },
 })
 

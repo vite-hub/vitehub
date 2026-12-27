@@ -2,6 +2,7 @@ import { getActiveCloudflareBinding, getActiveCloudflareRequestScope } from "@vi
 import { withReplicas } from "drizzle-orm/pg-core/async/db"
 
 import { resolveConfigValue } from "../config-value.ts"
+import { schemaDatabaseKey } from "./after-commit.ts"
 import { databaseCapabilitiesKey, pgliteDatabaseCapabilities, postgresDatabaseCapabilities } from "./capabilities.ts"
 import { runPostgresBatch } from "./postgres-batch.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
@@ -136,11 +137,21 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
 ): RuntimePostgresDatabase<TSchema, TRelations> {
   const bindingName = definition.cloudflare?.binding?.trim() || defaults.binding
   const requestInstances = new WeakMap<object, PostgresInstance<TRelations>>()
+  const schemaIdentities = new Map<string, object>()
   let sharedInstance: PostgresInstance<TRelations> | undefined
   let warnedHyperdriveReplicas = false
   const { relations } = definition
   const configuredReplicas = definition.connection?.replicas
   const rawUrl = definition.connection?.url ?? defaults.url
+
+  function schemaIdentity(key: string): object {
+    let identity = schemaIdentities.get(key)
+    if (!identity) {
+      identity = {}
+      schemaIdentities.set(key, identity)
+    }
+    return identity
+  }
 
   function resolveReplicas(): string[] {
     if (!configuredReplicas?.length) return emptyReplicas
@@ -182,6 +193,7 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     const primary = connect<TRelations>({ ...options, ...connection.url ? { url: connection.url } : {}, ...definition.driver === "supabase" && { supabase: true } })
     const replicas = connection.replicas.map(url => connect<TRelations>({ ...options, url }))
     for (const { db, transactionQueryOptions } of [primary, ...replicas]) trackPostgresTransactionScopes(db, transactionQueryOptions)
+    Object.defineProperty(primary.db, schemaDatabaseKey, { configurable: true, value: schemaIdentity(connection.key) })
     const [first, ...rest] = replicas.map(replica => replica.db)
     const db = first ? keepOwnClient(withReplicas(primary.db, [first, ...rest]), Reflect.get(primary.db, "$client")) : primary.db
     addPostgresQuery(db, primary.db, primary.transactionQueryOptions)

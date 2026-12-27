@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { SQLiteDialect } from "drizzle-orm/sqlite-core"
 import { Miniflare } from "miniflare"
@@ -70,9 +71,13 @@ describe("createDatabaseAgentInvocationStore", () => {
 
     await expect(store.create(input)).resolves.toMatchObject({ created: true, record: { id: input.id, cursor: "1" } })
     expect(useDatabase).toHaveBeenCalledWith("journal")
-    expect(queries).toHaveLength(17)
+    const { d1AgentInvocationSchema } = await import("../src/invocations/d1.ts")
+    const schema = d1AgentInvocationSchema()
+    expect(queries).toHaveLength(schema.length + 3)
     expect(queries[0]).toBe(probe)
-    expect(queries.slice(1, 9).every(query => /^CREATE (?:TABLE|INDEX)/i.test(query))).toBe(true)
+    expect(queries.slice(1, 1 + schema.length)).toEqual(schema)
+    expect(queries).toContainEqual(expect.stringContaining("CREATE INDEX IF NOT EXISTS vitehub_agent_invocations_conversation_sequence"))
+    expect(queries).toContainEqual(expect.stringContaining("CREATE INDEX IF NOT EXISTS vitehub_agent_invocations_auth_user_id"))
   })
 
   it("rejects a proxy driver that returns row matrices for named rows on every operation, before schema creation or writes", async () => {
@@ -270,5 +275,276 @@ describe("createDatabaseAgentInvocationStore", () => {
     const store = createDatabaseAgentInvocationStore({ database: "replicated", maxAge: false, maxRecords: false })
     await expect(store.create(input)).rejects.toMatchObject({ code: "AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED" })
     expect(() => databaseChatStreamSql("replicated")).toThrow(expect.objectContaining({ code: "AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED" }))
+  })
+})
+
+describe("schema identity across per-request sessions", () => {
+  const schemaDatabaseKey = Symbol.for("vitehub.database.schema-database")
+
+  beforeEach(() => {
+    vi.resetModules()
+    useDatabase.mockReset()
+  })
+
+  function createD1BindingHarness() {
+    const sqlite = new DatabaseSync(":memory:")
+    const binding = { kind: "d1-binding" }
+
+    function execSql(sqlText: string, params: unknown[]) {
+      const statement = sqlite.prepare(sqlText)
+      const bound = params.map(value => (value === undefined || value === null ? null : typeof value === "string" || typeof value === "number" || value instanceof Uint8Array ? value : String(value)))
+      const returnsRows = /^\s*SELECT\b/i.test(sqlText) || /\bRETURNING\b/i.test(sqlText)
+      if (returnsRows) {
+        const results = statement.all(...bound) as Record<string, unknown>[]
+        return { meta: { changes: /^\s*SELECT\b/i.test(sqlText) ? 0 : results.length }, results, success: true }
+      }
+      const info = statement.run(...bound)
+      return { meta: { changes: Number(info.changes) }, results: [], success: true }
+    }
+
+    async function createSession() {
+      const { drizzle } = await import("drizzle-orm/d1")
+      const queries: string[] = []
+      const specs = new WeakMap<object, { params: unknown[], sql: string }>()
+
+      const makeStatement = (sqlText: string, params: unknown[] = []) => {
+        const statement = {
+          bind: (...next: unknown[]) => makeStatement(sqlText, next),
+          all: async () => {
+            queries.push(sqlText)
+            return execSql(sqlText, params)
+          },
+          raw: async () => {
+            queries.push(sqlText)
+            return execSql(sqlText, params).results.map(row => Object.values(row))
+          },
+          run: async () => {
+            queries.push(sqlText)
+            return execSql(sqlText, params)
+          },
+          first: async (column?: string) => {
+            queries.push(sqlText)
+            const row = execSql(sqlText, params).results[0]
+            if (!row) return null
+            return column ? row[column] : row
+          },
+        }
+        specs.set(statement, { params, sql: sqlText })
+        return statement
+      }
+
+      const session = {
+        getBookmark: () => "bookmark",
+        prepare: (sqlText: string) => makeStatement(sqlText),
+        async batch(statements: object[]) {
+          const resolved = statements.map(statement => specs.get(statement)!)
+          sqlite.exec("BEGIN")
+          try {
+            const results = resolved.map((spec) => {
+              queries.push(spec.sql)
+              return execSql(spec.sql, spec.params)
+            })
+            sqlite.exec("COMMIT")
+            return results
+          }
+          catch (error) {
+            sqlite.exec("ROLLBACK")
+            throw error
+          }
+        },
+      }
+
+      const db = drizzle(session as never)
+      Object.defineProperty(db, schemaDatabaseKey, { value: binding })
+      return { db, queries, session }
+    }
+
+    return { binding, close: () => sqlite.close(), createSession, sqlite }
+  }
+
+  it("skips probes and shares DDL, retention throttle, and optimistic cache across D1 readReplication sessions while executing on each request's own session", async () => {
+    const harness = createD1BindingHarness()
+    try {
+      let activeDb: unknown
+      useDatabase.mockImplementation(() => ({ db: activeDb }))
+
+      const { createDatabaseAgentInvocationStore, databaseChatStreamSql } = await import("../src/invocations/database.ts")
+      const { d1AgentInvocationSchema } = await import("../src/invocations/d1.ts")
+      const { registerChatStreamSql } = await import("../src/internal/chat-stream-sql.ts")
+      const { createSharedChatStreams } = await import("../src/internal/resumable-chat-shared.ts")
+
+      const store = createDatabaseAgentInvocationStore({ database: "default", maxAge: "30d", maxRecords: false })
+      const journal = {}
+      registerChatStreamSql(journal, async () => databaseChatStreamSql("default"))
+      const sharedStreams = createSharedChatStreams({ journal: () => journal, ttlMs: 60_000 })
+      const schemaLength = d1AgentInvocationSchema().length
+      const now = new Date().toISOString()
+
+      const req1 = await harness.createSession()
+      activeDb = req1.db
+      await expect(store.create({ ...input, createdAt: now, id: "rr-1", status: "pending", updatedAt: now })).resolves.toMatchObject({ created: true })
+      const stream1 = await sharedStreams.session("chat-1")
+      await stream1.claim("msg-1")
+
+      expect(probes(req1.queries)).toBe(0)
+      expect(req1.queries.filter(q => /^CREATE /i.test(q) && !q.includes("vitehub_agent_chat_stream"))).toHaveLength(schemaLength)
+      expect(req1.queries.filter(q => /^CREATE /i.test(q) && q.includes("vitehub_agent_chat_stream"))).toHaveLength(5)
+      expect(req1.queries.filter(q => /^DELETE FROM vitehub_agent_invocations WHERE status IN/i.test(q))).toHaveLength(1)
+      const req1CountAfterReq1 = req1.queries.length
+
+      const req2 = await harness.createSession()
+      activeDb = req2.db
+      const updated = await store.update("rr-1", { status: "running", timestamp: now })
+      expect(updated).toMatchObject({ id: "rr-1", status: "running" })
+      await expect(store.getSummary("rr-1")).resolves.toMatchObject({ id: "rr-1", status: "running" })
+      const stream2 = await sharedStreams.session("chat-2")
+      await stream2.claim("msg-2")
+
+      expect(req1.queries).toHaveLength(req1CountAfterReq1)
+      expect(probes(req2.queries)).toBe(0)
+      expect(req2.queries.filter(q => /^CREATE /i.test(q))).toHaveLength(0)
+      expect(req2.queries.filter(q => /^SELECT sequence, record, revision/i.test(q))).toHaveLength(0)
+      expect(req2.queries.some(q => /^UPDATE vitehub_agent_invocations SET status = \?/i.test(q))).toBe(true)
+      expect(req2.queries.some(q => /^SELECT sequence, summary FROM vitehub_agent_invocations/i.test(q))).toBe(true)
+      expect(req2.queries.some(q => /INSERT INTO vitehub_agent_chat_streams/i.test(q))).toBe(true)
+      const req2CountAfterReq2 = req2.queries.length
+
+      const req3 = await harness.createSession()
+      activeDb = req3.db
+      await expect(store.update("rr-1", { status: "completed", timestamp: now })).resolves.toMatchObject({ id: "rr-1", status: "completed" })
+
+      expect(req1.queries).toHaveLength(req1CountAfterReq1)
+      expect(req2.queries).toHaveLength(req2CountAfterReq2)
+      expect(probes(req3.queries)).toBe(0)
+      expect(req3.queries.filter(q => /^CREATE /i.test(q))).toHaveLength(0)
+      expect(req3.queries.filter(q => /^DELETE FROM vitehub_agent_invocations WHERE status IN/i.test(q))).toHaveLength(0)
+      expect(req3.queries.filter(q => /^SELECT sequence, record, revision/i.test(q))).toHaveLength(0)
+      expect(req3.queries.some(q => /^UPDATE vitehub_agent_invocations SET status = \?/i.test(q))).toBe(true)
+
+      const req4 = await harness.createSession()
+      activeDb = req4.db
+      await store.create({ ...input, createdAt: now, id: "rr-cas", status: "pending", updatedAt: now })
+      harness.sqlite.prepare("UPDATE vitehub_agent_invocations SET revision = revision + 1 WHERE id = ?").run("rr-cas")
+
+      const req5 = await harness.createSession()
+      activeDb = req5.db
+      await expect(store.update("rr-cas", { status: "running", timestamp: now })).resolves.toMatchObject({ id: "rr-cas", status: "running" })
+      expect(req5.queries.filter(q => /^SELECT sequence, record, revision/i.test(q))).toHaveLength(1)
+    }
+    finally {
+      harness.close()
+    }
+  })
+
+  it("isolates distinct D1 bindings with different [schemaDatabaseKey] objects", async () => {
+    const bindingA = createD1BindingHarness()
+    const bindingB = createD1BindingHarness()
+    try {
+      let activeDb: unknown
+      useDatabase.mockImplementation(() => ({ db: activeDb }))
+
+      const { createDatabaseAgentInvocationStore, databaseChatStreamSql } = await import("../src/invocations/database.ts")
+      const { d1AgentInvocationSchema } = await import("../src/invocations/d1.ts")
+      const { registerChatStreamSql } = await import("../src/internal/chat-stream-sql.ts")
+      const { createSharedChatStreams } = await import("../src/internal/resumable-chat-shared.ts")
+
+      const store = createDatabaseAgentInvocationStore({ database: "default", maxAge: "30d", maxRecords: false })
+      const journal = {}
+      registerChatStreamSql(journal, async () => databaseChatStreamSql("default"))
+      const sharedStreams = createSharedChatStreams({ journal: () => journal, ttlMs: 60_000 })
+      const schemaLength = d1AgentInvocationSchema().length
+      const now = new Date().toISOString()
+
+      const a1 = await bindingA.createSession()
+      activeDb = a1.db
+      await store.create({ ...input, createdAt: now, id: "same-id", status: "pending", traceId: "trace-a", updatedAt: now })
+      await sharedStreams.session("chat-a")
+
+      const b1 = await bindingB.createSession()
+      activeDb = b1.db
+      await store.create({ ...input, createdAt: now, id: "same-id", status: "pending", traceId: "trace-b", updatedAt: now })
+      await sharedStreams.session("chat-b")
+
+      for (const session of [a1, b1]) {
+        expect(probes(session.queries)).toBe(0)
+        expect(session.queries.filter(q => /^CREATE /i.test(q) && !q.includes("vitehub_agent_chat_stream"))).toHaveLength(schemaLength)
+        expect(session.queries.filter(q => /^CREATE /i.test(q) && q.includes("vitehub_agent_chat_stream"))).toHaveLength(5)
+        expect(session.queries.filter(q => /^DELETE FROM vitehub_agent_invocations WHERE status IN/i.test(q))).toHaveLength(1)
+      }
+
+      const b2 = await bindingB.createSession()
+      activeDb = b2.db
+      const updatedB = await store.update("same-id", { status: "running", timestamp: now })
+      expect(updatedB).toMatchObject({ id: "same-id", status: "running", traceId: "trace-b" })
+      expect(probes(b2.queries)).toBe(0)
+      expect(b2.queries.filter(q => /^SELECT sequence, record, revision/i.test(q))).toHaveLength(0)
+
+      const a2 = await bindingA.createSession()
+      activeDb = a2.db
+      await expect(store.getSummary("same-id")).resolves.toMatchObject({ id: "same-id", status: "pending", traceId: "trace-a" })
+      expect(probes(a2.queries)).toBe(0)
+    }
+    finally {
+      bindingA.close()
+      bindingB.close()
+    }
+  })
+
+  it("shares Postgres table checks across per-request pools with the same [schemaDatabaseKey] while executing on each pool", async () => {
+    const { drizzle } = await import("drizzle-orm/pg-proxy")
+    const schemaA = { key: "pg-schema-a" }
+    const schemaB = { key: "pg-schema-b" }
+
+    function createPgRequest(schemaId: object) {
+      const queries: string[] = []
+      const pool = {
+        totalCount: 1,
+        connect: vi.fn(),
+        query: vi.fn(async (text: string) => {
+          queries.push(text)
+          if (text.includes("to_regclass")) {
+            return { rows: [{ chunks: true, fenced: true, invocations: true, observations: true, steps: true, streams: true }] }
+          }
+          return { rows: [] }
+        }),
+      }
+      const db = drizzle(async () => ({ rows: [] }))
+      Object.defineProperty(db, "$client", { configurable: true, value: pool })
+      Object.defineProperty(db, schemaDatabaseKey, { configurable: true, value: schemaId })
+      return { db, pool, queries }
+    }
+
+    let activeDb: unknown
+    useDatabase.mockImplementation(() => ({ db: activeDb }))
+
+    const { createDatabaseAgentInvocationStore, databaseChatStreamSql } = await import("../src/invocations/database.ts")
+    const { registerChatStreamSql } = await import("../src/internal/chat-stream-sql.ts")
+    const { createSharedChatStreams } = await import("../src/internal/resumable-chat-shared.ts")
+
+    const store = createDatabaseAgentInvocationStore({ database: "pg", maxAge: false, maxRecords: false })
+    const journal = {}
+    registerChatStreamSql(journal, async () => databaseChatStreamSql("pg"))
+    const sharedStreams = createSharedChatStreams({ journal: () => journal, ttlMs: 60_000 })
+
+    const pg1 = createPgRequest(schemaA)
+    activeDb = pg1.db
+    await store.getSummary("missing")
+    await sharedStreams.session("chat-1")
+    expect(pg1.queries.filter(q => q.includes("to_regclass"))).toHaveLength(2)
+    const pg1Count = pg1.queries.length
+
+    const pg2 = createPgRequest(schemaA)
+    activeDb = pg2.db
+    await store.getSummary("missing")
+    await sharedStreams.session("chat-2")
+    expect(pg1.queries).toHaveLength(pg1Count)
+    expect(pg2.queries.filter(q => q.includes("to_regclass"))).toHaveLength(0)
+    expect(pg2.queries.some(q => q.includes("SELECT sequence::text AS sequence, summary"))).toBe(true)
+
+    const pg3 = createPgRequest(schemaB)
+    activeDb = pg3.db
+    await store.getSummary("missing")
+    await sharedStreams.session("chat-3")
+    expect(pg3.queries.filter(q => q.includes("to_regclass"))).toHaveLength(2)
   })
 })

@@ -3739,6 +3739,9 @@ Report unexpected failures and wasted work, then continue the task.
 
   it("marks listed lazy source files as materialized when stored metadata is present", async () => {
     list.mockResolvedValue([
+      { path: "docs/guides/start.md", type: "file" },
+      { path: "docs/guides", type: "directory" },
+      { path: "docs/guides/end.md", type: "file" },
       { mtime: 1710000000000, path: "docs/guides/start.md", size: 128, type: "file" },
     ])
     const agent = withExplicitWorkspaceName(defineAgent({
@@ -3758,6 +3761,9 @@ Report unexpected failures and wasted work, then continue the task.
       files: [{
         children: [{
           children: [{
+            kind: "file",
+            path: "docs/guides/end.md",
+          }, {
             kind: "file",
             materialized: true,
             materializedAt: "2024-03-09T16:00:00.000Z",

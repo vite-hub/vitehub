@@ -101,8 +101,10 @@ export function requestProvider(
   const { ready, pending } = requestProviders(definition)
   const cached = ready.get(key)
   if (cached) {
-    ready.delete(key)
-    ready.set(key, cached)
+    if (ready.size > 1) {
+      ready.delete(key)
+      ready.set(key, cached)
+    }
     return cached.auth
   }
   let starting = pending.get(request)
@@ -134,10 +136,14 @@ export function authForRequest(
   event?: ViteHubContext,
   definition: AuthDefinition = resolveDefaultDefinition(),
 ): RegisteredAuth {
-  if (!hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl() && getBaseURL()) {
+  const configuredURL = !hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl() && getBaseURL()
+  if (configuredURL) {
+    const resolved = resolveAuthOptions(definition, { event })
+    const key = resolved.providerKey
+    // SAFETY: The configured URL branch uses the registered Definition without request origin overrides.
     return requestProvider(definition, {
-      providerKey: "static",
-      get providerOptions() { return createBetterAuthOptions(definition) },
+      providerKey: key === undefined ? undefined : JSON.stringify([configuredURL, key]),
+      get providerOptions() { return resolved.providerOptions },
     }, request) as RegisteredAuth
   }
   // SAFETY: resolveRequestAuthOptions uses the same registered Definition that supplies the provider type.
@@ -169,9 +175,11 @@ export function resolveRequestAuthOptions(
   if (providerKey === undefined) return resolve()
   const { options, ready } = requestProviders(definition)
   const cached = ready.get(providerKey)?.options ?? options.get(providerKey) ?? resolve().options
-  options.delete(providerKey)
-  options.set(providerKey, cached)
-  if (options.size > maxRequestProviders) options.delete(options.keys().next().value!)
+  if (options.size > 1 || !options.has(providerKey)) {
+    options.delete(providerKey)
+    options.set(providerKey, cached)
+    if (options.size > maxRequestProviders) options.delete(options.keys().next().value!)
+  }
   return {
     options: cached,
     providerKey,

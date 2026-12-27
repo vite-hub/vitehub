@@ -23,6 +23,16 @@ function parseVersionedSecrets(value: string | undefined) {
   })
 }
 
+export function readRootAuthSecret(
+  bindings: Record<string, unknown> | undefined,
+  env: Record<string, unknown> | undefined = globalThis.process?.env,
+): string | undefined {
+  if (bindings && Object.prototype.propertyIsEnumerable.call(bindings, "VITEHUB_SECRET")) {
+    return readViteHubSecret(bindings)
+  }
+  return env ? readViteHubSecret(env) : undefined
+}
+
 export function resolveAuthSecrets(
   options: Pick<AuthRuntimeOptions, "secret" | "secrets">,
   bindings: Record<string, unknown> | undefined,
@@ -36,7 +46,7 @@ export function resolveAuthSecrets(
   const secrets = options.secrets ?? parseVersionedSecrets(readEnvSecret("BETTER_AUTH_SECRETS"))
   const legacySecret = options.secret || readEnvSecret("BETTER_AUTH_SECRET") || readEnvSecret("AUTH_SECRET")
   const keepDevelopmentDefault = development && (Object.hasOwn(options, "secret") || Object.hasOwn(options, "secrets"))
-  const secret = legacySecret ?? (secrets || keepDevelopmentDefault ? undefined : deriveAuthSecret({ ...env, ...bindings }))
+  const secret = legacySecret ?? (secrets || keepDevelopmentDefault ? undefined : deriveAuthSecret(bindings, env))
   const secretMissing = !development && (
     (!secret && !secrets) || secret === publicDefaultSecret || secrets?.some(key => key.value === publicDefaultSecret) === true
   )
@@ -49,8 +59,11 @@ function hex(buffer: ArrayBuffer): string {
   return [...new Uint8Array(buffer)].map(byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
-function deriveAuthSecret(environment: Record<string, unknown>): string | undefined {
-  const root = readViteHubSecret(environment)
+function deriveAuthSecret(
+  bindings: Record<string, unknown> | undefined,
+  env: Record<string, unknown> | undefined,
+): string | undefined {
+  const root = readRootAuthSecret(bindings, env)
   if (!root) return undefined
   if (root.length < viteHubSecretMinimumLength) {
     throw authErrorDiagnostics.AUTH_R0016({ message: `[vitehub] VITEHUB_SECRET must be at least ${viteHubSecretMinimumLength} characters. Generate one with \`openssl rand -base64 32\`.` })

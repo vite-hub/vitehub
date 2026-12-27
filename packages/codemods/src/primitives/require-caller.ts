@@ -5,6 +5,7 @@ import type { Node } from "@vite-hub/internal/ast"
 import { requireCallerRewrite } from "@vite-hub/internal/renames"
 import MagicString from "magic-string"
 
+import type { File } from "@babel/types"
 import type { Planned } from "./syntax.ts"
 
 const authModules = [`vite-hub/${requireCallerRewrite.module}`, `@vite-hub/${requireCallerRewrite.module}`]
@@ -23,9 +24,9 @@ function isTupleRead(path: NodePath): boolean {
   return owner?.isAssignmentExpression() === true && owner.node.right === awaited.node && owner.node.left.type === "ArrayPattern"
 }
 
-export function planRequireCaller(file: string, code: string): Planned | undefined {
+export function planRequireCaller(file: string, code: string, parse?: () => File): Planned | undefined {
   if (!code.includes(requireCallerRewrite.from)) return undefined
-  const program = parseProgram(code, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
+  const program = parse ? parse() : parseProgram(code, { jsx: file.endsWith("x"), typescript: /\.[cm]?tsx?$/.test(file) })
   const output = new MagicString(code)
   const followUps: Planned["followUps"] = []
   let changed = false

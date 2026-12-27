@@ -48,6 +48,7 @@ export function commentsSqliteTables(options: CommentsSqliteTablesOptions) {
     index(`${prefix}_threads_updated`).on(table.updatedAt, table.id),
     index(`${prefix}_threads_scope_updated`).on(table.scope, table.updatedAt, table.id),
     index(`${prefix}_threads_subject_updated`).on(table.subjectKind, table.subjectId, table.updatedAt, table.id),
+    index(`${prefix}_threads_scope_subject_updated`).on(table.scope, table.subjectKind, table.subjectId, table.updatedAt, table.id),
     index(`${prefix}_threads_author_updated`).on(table.authorId, table.updatedAt, table.id),
   ])
   const commentMessages = sqliteTable(`${prefix}_messages`, {

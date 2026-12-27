@@ -137,14 +137,21 @@ export function viteHubTypesPlugin(options: ViteHubTypesPluginOptions = {}): Plu
   let additionalProjectRoots = options.additionalProjectRoots
   let prepareSources = options.prepareSources
   let serverDirs: string[] | undefined
+  let buildStartRun: Promise<void> | undefined
+  let buildEndRun: Promise<void> | undefined
+  let sourcesPreparedInPass = false
+  let expectedEnvironments = 0
+  const completedEnvironments = new Set<string>()
+  function resetPass() {
+    buildStartRun = undefined
+    buildEndRun = undefined
+    sourcesPreparedInPass = false
+    completedEnvironments.clear()
+  }
+
   const prepareTypes: typeof writeViteHubTypes = async (typesOptions) => {
     await Promise.all((options.disabledTypeFiles ?? []).map(file => rm(resolve(typesOptions.projectRoot, ".vitehub", file), { force: true })))
     await writeViteHubTypes({ serverDirs, ...typesOptions })
-  }
-  const refreshGeneratedTypes = async () => {
-    if (!projectRoot) return
-    if (prepareSources) await prepareSources({ projectRoot, serverDirs })
-    await prepareTypes({ additionalProjectRoots, projectRoot })
   }
 
   return {
@@ -156,7 +163,7 @@ export function viteHubTypesPlugin(options: ViteHubTypesPluginOptions = {}): Plu
         prepareSources = nextPrepareSources
       },
     },
-    async config(config) {
+    config(config) {
       // SAFETY: Vite passes the mutable user config object, which this plugin augments through ViteHub's shared symbols.
       const viteConfig = config as ViteHubPluginConfig
       if (viteConfig[VITEHUB_NITRO_CONFIG_CONTEXT]) return
@@ -164,17 +171,51 @@ export function viteHubTypesPlugin(options: ViteHubTypesPluginOptions = {}): Plu
       projectRoot = resolveViteHubProjectRoot(viteRoot)
       additionalProjectRoots = options.additionalProjectRoots?.map(root => resolve(viteRoot, root))
       serverDirs = viteConfig[VITEHUB_SERVER_DIRS]
-      await prepareTypes({ additionalProjectRoots, projectRoot })
     },
     async configResolved(config) {
       projectRoot = resolveViteHubProjectRoot(config.root)
       additionalProjectRoots = options.additionalProjectRoots?.map(root => resolve(config.root, root))
       // SAFETY: Vite's resolved config retains the ViteHub symbols added during the config hook.
       serverDirs = (config as ViteHubPluginConfig)[VITEHUB_SERVER_DIRS]
+      resetPass()
+      expectedEnvironments = config.command === "build" && config.environments ? Object.keys(config.environments).length : 0
       await prepareTypes({ additionalProjectRoots, projectRoot })
     },
-    buildStart: refreshGeneratedTypes,
-    buildEnd: refreshGeneratedTypes,
+    watchChange: resetPass,
+    async buildStart() {
+      if (!projectRoot) return
+      if (buildStartRun) return await buildStartRun
+      const root = projectRoot
+      buildStartRun = (async () => {
+        if (prepareSources) {
+          await prepareSources({ projectRoot: root, serverDirs })
+          sourcesPreparedInPass = true
+        }
+        await prepareTypes({ additionalProjectRoots, projectRoot: root })
+      })().catch((error) => {
+        buildStartRun = undefined
+        throw error
+      })
+      return await buildStartRun
+    },
+    async buildEnd() {
+      if (!projectRoot) return
+      const envName = this?.environment?.name
+      if (envName && expectedEnvironments > 1) {
+        completedEnvironments.add(envName)
+        if (completedEnvironments.size < expectedEnvironments) return
+      }
+      if (buildEndRun) return await buildEndRun
+      const root = projectRoot
+      buildEndRun = (async () => {
+        if (prepareSources && !sourcesPreparedInPass) await prepareSources({ projectRoot: root, serverDirs })
+        await prepareTypes({ additionalProjectRoots, projectRoot: root })
+      })().catch((error) => {
+        buildEndRun = undefined
+        throw error
+      })
+      return await buildEndRun
+    },
     vitehub: {
       cli: {
         namespaces: [{
