@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/flags",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "description": "Feature flags in the app Database: one defineFlags() file, rules that change with no deploy, and a user choice that a kill switch can override.",
   "keywords": [
     "feature-flags",
