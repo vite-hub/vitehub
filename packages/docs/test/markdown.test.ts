@@ -451,6 +451,13 @@ describe("docs examples", () => {
     const doc = [
       source,
       "",
+      "Color: `#1e90ff`",
+      "",
+      "```mermaid",
+      "graph TD",
+      "  Start --> End",
+      "```",
+      "",
       '## Run :suggestion[npm]{to="pnpm"}',
       "",
       "::diff",

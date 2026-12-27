@@ -35,6 +35,14 @@ const stitch = (input: Partial<Parameters<typeof stitchChannelConversation>[0]>)
 const show = (messages: ReturnType<typeof stitch>) => messages.map(message => `${message.source}:${message.id}:${message.text}`)
 
 describe("stitchChannelConversation", () => {
+  it("keeps an assistant reply already linked to its invocation once", () => {
+    const messages = stitch({
+      invocations: [{ createdAt: new Date(at(1)).toISOString(), id: "run", replies: ["Done"], status: "completed", updatedAt: new Date(at(2)).toISOString() }],
+      provider: [provider("1", "Done", 2, true, { invocationId: "run" })],
+    })
+    expect(show(messages)).toEqual(["provider:1:Done"])
+  })
+
   it("keeps a message once when two sources have it, by id or by role, text, and time", () => {
     const messages = stitch({
       provider: [provider("2", "second", 2), provider("3", "reply", 3, true)],

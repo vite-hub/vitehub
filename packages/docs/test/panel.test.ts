@@ -156,3 +156,59 @@ describe("docsPanelGroupWindow", () => {
     expect(findDocsPage(appManifest, "/docs/queue/diagnostics/queue_missing_region/")?.section?.id).toBe("queue")
   })
 })
+
+describe("docsSectionPanels", () => {
+  const makePage = (id: string, extra: Partial<Parameters<typeof docsSectionPanels>[0]["pages"][number]> = {}) => ({
+    id,
+    path: `/docs/test/${id}`,
+    title: id,
+    sourceTitle: id,
+    description: null,
+    icon: null,
+    layout: "article" as const,
+    sidebar: true as const,
+    toc: true,
+    kind: null,
+    group: null,
+    navigation: true,
+    order: 0,
+    ...extra,
+  })
+
+  it("counts listed pages per top-level panel while excluding nested panels, hidden panels, and prefix lookalikes", () => {
+    const pages = [
+      makePage("index"),
+      makePage("panel-1", { panel: true }),
+      makePage("panel-1/a"),
+      makePage("panel-1/b"),
+      makePage("panel-1/hidden", { navigation: false }),
+      makePage("panel-1/nested", { panel: true }),
+      makePage("panel-1/nested/leaf"),
+      makePage("panel-10", { panel: true }),
+      makePage("panel-10/only"),
+      makePage("hidden-panel", { panel: true, navigation: false }),
+      makePage("hidden-panel/child"),
+      makePage("hidden-panel/sub-panel", { panel: true }),
+      makePage("hidden-panel/sub-panel/leaf"),
+      makePage("preset", { panel: true, panelSize: 7 }),
+      makePage("preset/ignored-because-panelSize"),
+      makePage("preset-zero", { panel: true, panelSize: 0 }),
+      makePage("preset-zero/ignored-too"),
+      makePage("empty-panel", { panel: true }),
+      makePage("empty-panel/unlisted", { navigation: false }),
+    ]
+
+    expect(docsSectionPanels({ pages }).map(entry => [entry.page.id, entry.count])).toEqual([
+      ["panel-1", 2],
+      ["panel-10", 1],
+      ["preset", 7],
+      ["preset-zero", 0],
+      ["empty-panel", 0],
+    ])
+  })
+
+  it("returns an empty list for sections with no panels", () => {
+    expect(docsSectionPanels({ pages: [] })).toEqual([])
+    expect(docsSectionPanels({ pages: [makePage("index"), makePage("guide")] })).toEqual([])
+  })
+})

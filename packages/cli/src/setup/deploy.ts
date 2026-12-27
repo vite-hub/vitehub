@@ -17,14 +17,10 @@ import { build, readBuildOutput, requireBuildScript } from "./build-output.ts"
 import { formatFailedChecks, rollbackFor, runDeployChecks, submitIndexNow } from "./deploy/after.ts"
 import { formatDeployConsole, linkDeployedApp, openDeployConsole, readsConsoleKey } from "./deploy/console.ts"
 import { checkoutPushError, formatDeployCheckouts, prepareDeployCheckouts, pushDeployCheckouts } from "./deploy/checkouts.ts"
-import { cloudflareAdapter } from "./deploy/cloudflare.ts"
-import { denoAdapter, denoOrganization } from "./deploy/deno.ts"
 import { createDeployRun, readDeployCommit } from "./deploy/host.ts"
 import { readLiveDeployment } from "./deployments.ts"
-import { netlifyAdapter } from "./deploy/netlify.ts"
 import { checkPreviewResources, consumePreview, type PreviewResource } from "./deploy/preview.ts"
 import { provisionForDeploy } from "./deploy/provision.ts"
-import { hasVercelLogin, resolveVercelTarget, vercelAdapter, vercelDeployLink } from "./deploy/vercel.ts"
 import { setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { checkDeployEnv, hostEnvs } from "./env.ts"
 import { addSetupLink, ensureViteHubGitignore, hostRequired, readSetupLinks, selectSetupLink, writeSeparateResourcesNote } from "./link.ts"
@@ -247,10 +243,13 @@ function credentialsMissing(host: DeployHost, credentials: Extract<HostCredentia
 
 async function hostAdapter(host: DeployHost, context: DeployContext): Promise<DeployAdapter> {
   switch (host) {
-    case "cloudflare": return await cloudflareAdapter(context)
-    case "vercel": return vercelAdapter(context)
-    case "netlify": return netlifyAdapter(context)
-    case "deno": return await denoAdapter(context, denoOrganization(context.link, context.env))
+    case "cloudflare": return await (await import("./deploy/cloudflare.ts")).cloudflareAdapter(context)
+    case "vercel": return (await import("./deploy/vercel.ts")).vercelAdapter(context)
+    case "netlify": return (await import("./deploy/netlify.ts")).netlifyAdapter(context)
+    case "deno": {
+      const { denoAdapter, denoOrganization } = await import("./deploy/deno.ts")
+      return await denoAdapter(context, denoOrganization(context.link, context.env))
+    }
   }
 }
 
@@ -300,11 +299,12 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   const { host, link: savedLink } = await deployTarget(project, links, args.host, context.env)
   if (args.preview && host === "deno") throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_UNSUPPORTED({ host }), setupExitCodes.conflict)
   const credentials = await resolveHostCredentials(host, { cwd: project.root, env: context.env, ...(context.runHostCli ? { run: context.runHostCli } : {}) })
-  const vercelLogin = host === "vercel" && !credentials.ok && await hasVercelLogin(project.root, context)
+  const vercelModule = host === "vercel" ? await import("./deploy/vercel.ts") : undefined
+  const vercelLogin = vercelModule && !credentials.ok ? await vercelModule.hasVercelLogin(project.root, context) : false
   if (args.temporary && vercelLogin) throw temporaryUnsupported("It is for a machine without a vercel login, and a saved CLI login was found.")
   if (args.temporary) assertTemporary(host, args, credentials, project, context.env)
   else if (!credentials.ok && !vercelLogin) throw credentialsMissing(host, credentials, args)
-  const link = host === "vercel" && !args.temporary ? await resolveVercelTarget(project.root, context.env, savedLink) : savedLink
+  const link = vercelModule && !args.temporary ? await vercelModule.resolveVercelTarget(project.root, context.env, savedLink) : savedLink
 
   const interactive = !args.json && interactiveTerminal(context.env)
   if (!args.yes) {
@@ -330,7 +330,7 @@ async function runDeploy(args: SetupDeployArgs, context: ViteHubCliContext): Pro
   const projectName = link?.project.name ?? output.identityName
   if (!args.temporary && savedLink && link && output.identityName && output.identityName !== link.project.name) writeLinkedNameNote(context, host, link, output.identityName)
   if (!projectName) throw setupFailure(cliErrorDiagnostics.SETUP_LINK_NAME_REQUIRED(), setupExitCodes.inputNeeded, { missing: [{ field: "project" }], rerun: "vitehub link --project <name>" })
-  const deployLink = host === "vercel" && !args.temporary ? link ?? vercelDeployLink(projectName, context.env) : link
+  const deployLink = vercelModule && !args.temporary ? link ?? vercelModule.vercelDeployLink(projectName, context.env) : link
   const secrets = credentials.ok ? [credentials.token] : []
   const run = createDeployRun(context.stderr, secrets)
   const consoleStep = args.console && !args.temporary && readsConsoleKey(output.env) ? await openDeployConsole(context) : undefined

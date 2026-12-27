@@ -1,3 +1,8 @@
+/*
+ * Media records, named crops, folders and variants. Shared hash and crop
+ * references are maintained by indexes.ts.
+ */
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { eventRequest } from "../internal/event-request.ts"
 import { createError } from "nitro/h3"
 
@@ -826,7 +831,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const paths = await snapshotFolderPaths(folder)
       const content = paths.filter(pathname => baseName(pathname) !== mediaFolderMarker)
       if (content.length && !options.force) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Folder ${folder}/ in store ${store} is not empty. Pass { force: true } to remove ${content.length} objects.` })
-      for (const pathname of content) await removeMedia(pathname)
+      await mapWithLimit(content, 8, removeMedia)
       const markers = paths.filter(pathname => baseName(pathname) === mediaFolderMarker)
       if (markers.length) unwrap(await context.storage.delete(markers))
       return { removed: content.length }

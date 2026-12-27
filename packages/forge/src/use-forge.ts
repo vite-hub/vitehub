@@ -7,7 +7,7 @@ import type { GitHubProvider } from "forges/github"
 
 import { forgeEnv, readForgeEnv } from "./env.ts"
 import { forgeErrors } from "./errors.ts"
-import { githubAppCredentials, readGitHubAppPrivateKey } from "./github-app.ts"
+import { evictGitHubAppRepositoryInstallation, githubAppCredentials, readGitHubAppPrivateKey } from "./github-app.ts"
 import { githubInstallationFor, githubInstallationRouting } from "./github-installations.ts"
 import { githubUser } from "./github-user.ts"
 import { abortError, forgeErrorStatus, forgeProvider } from "./provider.ts"
@@ -225,10 +225,11 @@ export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOp
     const { repository, signal } = call
     const client = await appCredentials(config)
     let installation = call.installation ?? githubInstallationFor(config.installations, repository)
+    const lookedUpRepository = installation === undefined ? repository : undefined
     if (installation === undefined) {
       if (!repository) throw forgeErrors.FORGE_MISSING_INSTALLATION()
       try {
-        installation = await client.installation(repository, signal)
+        installation = await client.installation(repository, { refresh: call.refresh, signal })
       }
       catch (cause) {
         if (signal?.aborted) throw abortError(signal)
@@ -247,6 +248,10 @@ export function useForge<TKind extends ForgeKind = "github">(options: UseForgeOp
       return [undefined, { token: minted.token, expiresAt: minted.expiresAt, identity: `app:${config.appId}:${installation}` }]
     }
     catch (cause) {
+      const status = forgeErrorStatus(cause)
+      if (lookedUpRepository && (status === 401 || status === 403 || status === 404)) {
+        evictGitHubAppRepositoryInstallation(client, lookedUpRepository)
+      }
       return [requestFailed(`POST /app/installations/${installation}/access_tokens`, cause, signal), undefined]
     }
   }

@@ -17,6 +17,9 @@ const metrics = ["events", "visitors", "sessions", "users"]
 const intervals = ["hour", "day", "week", "month"]
 const propertyKey = /^[\w.$-]{1,64}$/
 const maxSteps = 1_000
+const dayMs = 86_400_000
+const encoder = new TextEncoder()
+const hexByte = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"))
 
 function invalidEvent(issue: string) {
   return analyticsErrors.ANALYTICS_EVENT_INVALID({ issue })
@@ -76,8 +79,6 @@ function resolveQuery(query: AnalyticsQuery): ResolvedAnalyticsQuery {
   }
 }
 
-const encoder = new TextEncoder()
-
 function importHmacKey(secret: string) {
   return crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
 }
@@ -87,8 +88,14 @@ type HmacKey = Awaited<ReturnType<typeof importHmacKey>>
 async function hash(key: HmacKey, value: string): Promise<string> {
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(value)))
   let hex = ""
-  for (let index = 0; index < 16; index++) hex += signature[index]!.toString(16).padStart(2, "0")
+  for (let index = 0; index < 16; index++) hex += hexByte[signature[index]!]!
   return hex
+}
+
+interface DailySalt {
+  dayNumber: number
+  secret: Promise<string>
+  key?: Promise<HmacKey>
 }
 
 /** An event that the browser sent, with the request that carried it. */
@@ -107,7 +114,7 @@ export interface AnalyticsInstance extends Analytics {
 
 /** Creates Analytics over a driver, for a script or a test. In an app, import `analytics`. */
 export function createAnalytics(driver: AnalyticsDriver): AnalyticsInstance {
-  let salt: { day: string, key: Promise<HmacKey> } | undefined
+  let salt: DailySalt | undefined
 
   const run = async <T>(action: string, task: () => Promise<T>): Promise<Result<T, AnalyticsErrorCode>> => {
     try {
@@ -119,30 +126,38 @@ export function createAnalytics(driver: AnalyticsDriver): AnalyticsInstance {
     }
   }
 
-  const saltKeyOf = (time: number): Promise<HmacKey> => {
-    const day = new Date(time).toISOString().slice(0, 10)
-    if (salt?.day === day) return salt.key
-    const key = driver.salt(day).then(importHmacKey)
-    const entry = { day, key }
+  const saltOf = (time: number): DailySalt => {
+    const dayNumber = Math.floor(time / dayMs)
+    if (salt?.dayNumber === dayNumber) return salt
+    const secret = driver.salt(new Date(time).toISOString().slice(0, 10))
+    const entry: DailySalt = { dayNumber, secret }
     salt = entry
-    key.catch(() => {
-      if (salt === entry) salt = undefined
-    })
+    secret.catch(() => { if (salt === entry) salt = undefined })
+    return entry
+  }
+
+  const keyOf = (entry: DailySalt): Promise<HmacKey> => {
+    if (entry.key) return entry.key
+    const key = entry.secret.then(importHmacKey)
+    entry.key = key
+    key.catch(() => { if (entry.key === key) entry.key = undefined })
     return key
   }
 
   const record = (name: string, props: AnalyticsProperties, request: Request | undefined, user: string | undefined, page?: AnalyticsPage) => run("record the event", async () => {
     checkEvent(name, props)
     const time = Date.now()
-    const key = await saltKeyOf(time)
+    const entry = saltOf(time)
     const client = request && clientOf(request)
+    const visitor = client ? await hash(await keyOf(entry), visitorKey(client)) : null
+    if (!client) await entry.secret
     const none = { path: null, referrer: null, country: null, device: null, browser: null, os: null, source: null, medium: null, campaign: null }
     const event: AnalyticsEvent = {
       ...request ? requestFields(request, page) : none,
       id: crypto.randomUUID(),
       name,
       time,
-      visitor: client ? await hash(key, visitorKey(client)) : null,
+      visitor,
       user: user ?? null,
       props,
     }

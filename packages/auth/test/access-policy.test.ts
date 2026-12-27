@@ -210,7 +210,7 @@ describe("access.policy", () => {
     expect(() => createAuth(definition)).toThrow(expect.objectContaining({ code: "AUTH_C0066" }))
   })
 
-  it("reuses stored.user from findSession and hashes the session token once on recheck", async () => {
+  it("reuses stored.user from findSession and avoids async WebCrypto hashing on recheck", async () => {
     const { definition } = createPolicyAuth(() => true, "0s")
     const auth = getAuthForDefinition(definition)
     const signup = await auth.handler(signUpRequest(origin, { email: "ada@example.com" }))
@@ -223,7 +223,7 @@ describe("access.policy", () => {
 
     expect(response.status).toBe(200)
     expect(findUserById).not.toHaveBeenCalled()
-    expect(digestSpy).toHaveBeenCalledTimes(1)
+    expect(digestSpy).not.toHaveBeenCalled()
     findUserById.mockRestore()
     digestSpy.mockRestore()
   })
@@ -292,5 +292,24 @@ describe("access.policy", () => {
 
     expect(await plugin.allows(user, "session:evict-cold")).toBe(true)
     expect(allow).toHaveBeenCalledTimes(callsBefore + 1)
+  })
+
+  it("evicts expired entries lazily on lookup and prevents key delimiter collisions", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const allow = vi.fn(({ user }: AuthAccessPolicyContext) => user.id !== "a")
+    const plugin = createAccessPolicyPlugin({ policy: { allow, recheck: "1m" } })
+    plugin.init?.({} as never)
+    const baseUser = { email: "ada@example.com", name: "Ada", emailVerified: true, createdAt: new Date(), updatedAt: new Date() }
+
+    expect(await plugin.allows({ ...baseUser, id: "a:b" }, "c")).toBe(true)
+    expect(await plugin.allows({ ...baseUser, id: "a" }, "b:c")).toBe(false)
+    expect(allow).toHaveBeenCalledTimes(2)
+
+    expect(await plugin.allows({ ...baseUser, id: "a:b" }, "c")).toBe(true)
+    expect(allow).toHaveBeenCalledTimes(2)
+
+    vi.advanceTimersByTime(60_001)
+    expect(await plugin.allows({ ...baseUser, id: "a:b" }, "c")).toBe(true)
+    expect(allow).toHaveBeenCalledTimes(3)
   })
 })

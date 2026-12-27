@@ -1,10 +1,10 @@
 import { createRuntimePackageResolver, isPackageResolutionMiss } from "./runtime-package-resolution.ts"
-import { access, copyFile, mkdir, readFile, realpath, rm, stat } from "node:fs/promises"
+import { access, copyFile, readFile, realpath, rm, stat } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { dirname, join, relative, resolve } from "node:path"
 
 import { updateRuntimePackageDirectory } from "./runtime-package-directory.ts"
-import { copyRuntimePackageFiles, hasNodeModulesSegment } from "./runtime-package-files.ts"
+import { copyRuntimePackageFiles, createDirEnsurer, hasNodeModulesSegment, runBounded } from "./runtime-package-files.ts"
 import { createDefaultVercelOutputRoot } from "./vercel-config.ts"
 import { buildDiagnostics } from "../build-diagnostics.ts"
 import { isPathInside } from "../paths.ts"
@@ -225,15 +225,16 @@ async function copyTracedPackageFiles(
   })
 
   fileList.add(relative(packageDir, packageJsonPath))
-  for (const file of fileList) {
+  const ensureDir = createDirEnsurer()
+  await runBounded(fileList, 16, async (file) => {
     const source = resolve(packageDir, file)
-    if (!isPathInside(packageDir, source) || hasNodeModulesSegment(file)) continue
+    if (!isPathInside(packageDir, source) || hasNodeModulesSegment(file)) return
     const sourceStat = await stat(source)
-    if (!sourceStat.isFile()) continue
+    if (!sourceStat.isFile()) return
     const target = resolve(targetDir, file)
-    await mkdir(dirname(target), { recursive: true })
+    await ensureDir(dirname(target))
     await copyFile(source, target)
-  }
+  })
 
   return true
 }

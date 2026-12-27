@@ -432,4 +432,154 @@ describe("Auth request instances", () => {
     await app.fetch(request("https://app.example/private/data"))
     expect(provider.getSession).toHaveBeenCalledTimes(2)
   })
+
+  it("reuses one provider across Cloudflare env wrappers with identical values and isolates differing secrets, URLs, and bindings", async () => {
+    class D1Binding { query() {} }
+    class WorkerEnv {
+      SECRET: string
+      APP_URL: string
+      DB: D1Binding
+      constructor(secret: string, appUrl: string, db: D1Binding) {
+        this.SECRET = secret
+        this.APP_URL = appUrl
+        this.DB = db
+      }
+    }
+    const sharedDb = new D1Binding()
+    const otherDb = new D1Binding()
+    const resolver = vi.fn(({ env, requestOrigin }: { env: Record<string, unknown>, requestOrigin: string }) => ({
+      appName: String(env.APP_URL),
+      baseURL: requestOrigin,
+      secret: String(env.SECRET),
+      plugins: [admin()],
+    }))
+    const definition = defineAuth(resolver, { cacheByInput: true })
+    setAuthRuntimeEnvResolver(
+      event => ((event as { env?: Record<string, unknown> } | undefined)?.env ?? {}),
+      definition,
+    )
+
+    try {
+      const secretA = "first-cloudflare-secret-at-least-32-chars"
+      const secretB = "second-cloudflare-secret-at-least-32-chars"
+
+      const firstReq = request("https://app.example/one")
+      const first = authForRequest(
+        firstReq,
+        requestEvent(firstReq, new WorkerEnv(secretA, "https://app.example", sharedDb) as unknown as Record<string, unknown>),
+        definition,
+      )
+      await first.$context
+
+      const secondReq = request("https://app.example/two")
+      const second = authForRequest(
+        secondReq,
+        requestEvent(secondReq, new WorkerEnv(secretA, "https://app.example", sharedDb) as unknown as Record<string, unknown>),
+        definition,
+      )
+      expect(second).toBe(first)
+
+      const getterEnv: Record<string, unknown> = {}
+      Object.defineProperty(getterEnv, "DB", { enumerable: true, get: () => sharedDb })
+      Object.defineProperty(getterEnv, "SECRET", { enumerable: true, get: () => secretA })
+      Object.defineProperty(getterEnv, "APP_URL", { enumerable: true, get: () => "https://app.example" })
+      const thirdReq = request("https://app.example/three")
+      expect(authForRequest(thirdReq, requestEvent(thirdReq, getterEnv), definition)).toBe(first)
+
+      const shuffledReq = request("https://app.example/four")
+      expect(authForRequest(shuffledReq, requestEvent(shuffledReq, { DB: sharedDb, APP_URL: "https://app.example", SECRET: secretA }), definition)).toBe(first)
+      expect(resolver).toHaveBeenCalledOnce()
+      expect(provider.betterAuth).toHaveBeenCalledOnce()
+
+      const diffSecretReq = request("https://app.example/five")
+      const diffSecret = authForRequest(
+        diffSecretReq,
+        requestEvent(diffSecretReq, new WorkerEnv(secretB, "https://app.example", sharedDb) as unknown as Record<string, unknown>),
+        definition,
+      )
+      await diffSecret.$context
+      expect(diffSecret).not.toBe(first)
+
+      const diffUrlReq = request("https://app.example/six")
+      const diffUrl = authForRequest(
+        diffUrlReq,
+        requestEvent(diffUrlReq, new WorkerEnv(secretA, "https://other.example", sharedDb) as unknown as Record<string, unknown>),
+        definition,
+      )
+      await diffUrl.$context
+      expect(diffUrl).not.toBe(first)
+      expect(diffUrl).not.toBe(diffSecret)
+
+      const diffDbReq = request("https://app.example/seven")
+      const diffDb = authForRequest(
+        diffDbReq,
+        requestEvent(diffDbReq, new WorkerEnv(secretA, "https://app.example", otherDb) as unknown as Record<string, unknown>),
+        definition,
+      )
+      await diffDb.$context
+      expect(diffDb).not.toBe(first)
+      expect(provider.betterAuth).toHaveBeenCalledTimes(4)
+
+      class PrivateEnv {
+        [key: string]: unknown
+        APP_URL = "https://app.example"
+        #secret: string
+        constructor(secret: string) { this.#secret = secret }
+        get SECRET() { return this.#secret }
+      }
+      const resolve = (env: Record<string, unknown>) => {
+        const req = request("https://app.example/private")
+        return authForRequest(req, requestEvent(req, env), definition)
+      }
+      const hidden = (secret: string) => Object.defineProperty({ APP_URL: "https://app.example" }, "SECRET", { value: secret })
+      for (const wrap of [(secret: string) => new PrivateEnv(secret), hidden]) {
+        const previous = resolve(wrap(secretA))
+        await previous.$context
+        expect(resolve(wrap(secretB))).not.toBe(previous)
+        expect(provider.betterAuth).toHaveBeenLastCalledWith(expect.objectContaining({ secret: secretB }))
+      }
+    }
+    finally {
+      setAuthRuntimeEnvResolver(undefined, definition)
+    }
+  })
+
+  it("caches static defineAuth providers per (origin, env) and invalidates cleanly when env changes", async () => {
+    const definition = defineAuth({ appName: "ViteHub Static", plugins: [admin()] })
+    const guard = withAuth(() => "ok", definition)
+
+    vi.stubEnv("VITEHUB_ADMINS", "github:1")
+    await guard(request("https://one.example/a"))
+    await guard(request("https://one.example/b"))
+    expect(provider.betterAuth).toHaveBeenCalledTimes(1)
+
+    await guard(request("https://two.example/a"))
+    await guard(request("https://two.example/b"))
+    expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+
+    await guard(request("https://one.example/c"))
+    expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+
+    vi.stubEnv("VITEHUB_ADMINS", "github:2")
+    await guard(request("https://one.example/d"))
+    expect(provider.betterAuth).toHaveBeenCalledTimes(3)
+    await guard(request("https://one.example/e"))
+    expect(provider.betterAuth).toHaveBeenCalledTimes(3)
+
+    const cfReq = request("https://one.example/f")
+    await guard(requestEvent(cfReq, { VITEHUB_ADMINS: "github:3" }))
+    expect(provider.betterAuth).toHaveBeenCalledTimes(4)
+
+    const direct = (secret: string) => {
+      const req = request("https://one.example/direct")
+      return authForRequest(req, requestEvent(req, { BETTER_AUTH_SECRET: secret }), definition)
+    }
+    const firstSecret = "first-cloudflare-secret-at-least-32-chars"
+    const secondSecret = "second-cloudflare-secret-at-least-32-chars"
+    const first = direct(firstSecret)
+    await first.$context
+    expect(direct(firstSecret)).toBe(first)
+    expect(direct(secondSecret)).not.toBe(first)
+    expect(provider.betterAuth).toHaveBeenLastCalledWith(expect.objectContaining({ secret: secondSecret }))
+  })
 })
