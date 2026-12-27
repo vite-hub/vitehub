@@ -2,7 +2,7 @@ import type { CommentThread } from "@vite-hub/comments/client";
 import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, type PropType, provide, ref, type Ref, type SlotsType, type VNode, watch } from "vue";
 import type { AvatarStackPerson } from "../components/avatar-stack.ts";
 import { AvatarStack } from "../components/avatar-stack.ts";
-import { useViteHubUIIcons } from "../config.ts";
+import { useViteHubUIIcons } from "./config-base.ts";
 import type { CommentDraft, CommentsState } from "../headless/comments.ts";
 import { morphText } from "../motion/helpers/text.ts";
 import { commentThreadPortals, consumedPointerEvents, hasDirtyComposer, pathOf, shakeDirtyComposers, swallowNextClick, useDocumentPointerDown } from "./comment-outside.ts";
@@ -11,7 +11,8 @@ import CommentTrigger from "../../registry/comments/CommentTrigger.vue";
 import CommentRow from "../../registry/comments/CommentRow.vue";
 import { ViteHubIcon } from "../ui-sdk/components.ts";
 
-export type CommentPageIslandState = "none" | "count" | "compose" | "open";
+import { pageIslandStatus } from "./comment-layer-core.ts";
+export type { CommentPageIslandState } from "./comment-layer-core.ts";
 
 /** The scope of the island's `composer` slot. */
 export interface CommentPageIslandComposerScope {
@@ -63,17 +64,10 @@ export const CommentPageIsland = defineComponent({
       return node instanceof ShadowRoot ? node : document;
     };
 
-    const status = computed<CommentPageIslandState>(() => {
-      if (opened.value) return "open";
-      if (commentMode.value) {
-        if (state.opened.value || (state.draft.value && !draft.value)) return "none";
-        return "compose";
-      }
-      if (draft.value) return "open";
-      if (expanded.value && (listed.value.length > 0 || mayComment.value)) return "open";
-      if (hidden.value) return "none";
-      return openThreads.value.length > 0 ? "count" : "none";
-    });
+    const status = computed(() => pageIslandStatus({
+      opened: Boolean(opened.value), commentMode: commentMode.value, occupied: Boolean(state.opened.value || (state.draft.value && !draft.value)),
+      draft: Boolean(draft.value), expanded: expanded.value, listed: listed.value.length, mayComment: mayComment.value, hidden: hidden.value, count: openThreads.value.length,
+    }));
 
     const label = ref<HTMLElement>();
     const count = computed(() => (hidden.value ? 0 : openThreads.value.length));

@@ -1,10 +1,10 @@
 import { drizzleAdapter } from "@better-auth/drizzle-adapter/relations-v2"
+import { postgresConnectionUrl } from "@vite-hub/database/runtime/postgres-connection"
 import { databases } from "@vite-hub/database/runtime/registry"
 import { isRecord } from "@vite-hub/internal/object"
 import { APIError } from "better-auth/api"
 import { getAuthTables } from "better-auth/db"
-import { getTableColumns, is, isTable } from "drizzle-orm"
-import { PgAsyncDatabase } from "drizzle-orm/pg-core"
+import { getTableColumns, isTable } from "drizzle-orm"
 
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { assertAuthDatabaseIdStrategy, authDatabaseIdColumnError, authDatabaseSchemaError } from "./database-options.ts"
@@ -66,7 +66,7 @@ export function authDatabase(name: string = "default"): AuthAppDatabase {
     if (!entry || !Object.hasOwn(entry.schema, "user")) {
       throw authErrorDiagnostics.AUTH_R0019({ message: `[vitehub] \`authDatabase(${JSON.stringify(name)})\` found no Better Auth tables in the ${JSON.stringify(name)} Database. Pass \`authDatabase()\` inline as the \`database\` of \`defineAuth()\` so that Auth adds them, then run \`vitehub database generate\` and \`vitehub database migrate\`. \`vitehub inspect definitions --kind database\` lists the tables of each Database.` })
     }
-    const postgres = is(entry.db, PgAsyncDatabase)
+    const postgres = typeof Reflect.get(entry.db, postgresConnectionUrl) === "function" || typeof Reflect.get(entry.db, "execute") === "function"
     assertAuthDatabaseSchema(options, entry.schema, name, postgres)
     assertAuthDatabaseJoins(options, entry.relations, entry.schema, name)
     const instance = drizzleAdapter(entry.db, { provider: postgres ? "pg" : "sqlite", schema: entry.schema })(options)

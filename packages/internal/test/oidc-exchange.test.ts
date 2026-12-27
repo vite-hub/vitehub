@@ -26,7 +26,7 @@ describe("awsWebIdentityCredentials", () => {
     await expect(credentials()).resolves.toEqual({ accessKeyId: "AKIA1", expiresAt: Date.parse("2026-01-01T01:00:00Z"), secretAccessKey: "secret-AKIA1", sessionToken: "session-AKIA1" })
     const [url, init] = fetch.mock.calls[0]!
     expect(url).toBe("https://sts.eu-west-1.amazonaws.com/")
-    expect(init?.redirect).toBe("error")
+    expect(init?.redirect).toBe("manual")
     const body = new URLSearchParams(String(init?.body))
     expect(Object.fromEntries(body)).toMatchObject({ Action: "AssumeRoleWithWebIdentity", DurationSeconds: "3600", RoleArn: "arn:aws:iam::1:role/app", WebIdentityToken: "oidc-1" })
   })
@@ -156,6 +156,21 @@ describe("entraClientAssertionToken", () => {
       grant_type: "client_credentials",
       scope: "https://storage.azure.com/.default",
     })
+  })
+
+  it("runs one exchange per caller without sharing, and still keeps the credential", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ access_token: "entra", expires_in: 3599 }))
+    const source = entraClientAssertionToken({ ...options, fetch, shareExchange: false })
+    await Promise.all([source(), source()])
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await source()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not follow a redirect with the identity token", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.redirect("https://other.example.com/", 307))
+    await expect(entraClientAssertionToken({ ...options, fetch })()).rejects.toThrow("HTTP 307")
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it("names the host and status of a refused exchange, never the token or the response body", async () => {

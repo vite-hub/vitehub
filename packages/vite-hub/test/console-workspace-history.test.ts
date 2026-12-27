@@ -1,7 +1,8 @@
 import { createSSRApp, h } from "vue"
 import { renderToString } from "vue/server-renderer"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import History from "../src/console/runtime/components/console-workspace-history.vue"
+import { readWorkspaceRevision, type WorkspaceHistoryReader } from "../src/console/runtime/server/workspace-history.ts"
 
 import type { App } from "vue"
 
@@ -56,5 +57,47 @@ describe("Console Workspace history navigator", () => {
     const html = await renderToString(app)
     expect(html).not.toContain("Open revision on GitHub")
     expect(html).not.toContain("javascript:")
+  })
+
+  it("lists the selected revision once when computing changes against a base ref", async () => {
+    const baseRevision = { ...revision, id: "rev-1", parentId: null, ref: "main" }
+    const featureRevision = { ...revision, id: "rev-2", parentId: "rev-1", ref: "feat" }
+    const featureList = vi.fn(async () => [
+      { digest: "h1", path: "docs/a.md", type: "file" },
+      { digest: "h2-new", path: "docs/b.md", type: "file" },
+    ])
+    const baseList = vi.fn(async () => [
+      { digest: "h1", path: "docs/a.md", type: "file" },
+      { digest: "h2-old", path: "docs/b.md", type: "file" },
+    ])
+    const history: WorkspaceHistoryReader = {
+      list: async () => ({ revisions: [featureRevision] }),
+      open: async (id) => ({
+        list: id === "rev-2" ? featureList : baseList,
+        readFile: async () => "",
+        revision: id === "rev-2" ? featureRevision : baseRevision,
+        stat: async () => ({}),
+      }),
+      refs: async () => [
+        { head: baseRevision, name: "main" },
+        { head: featureRevision, name: "feat" },
+      ],
+    }
+
+    const result = await readWorkspaceRevision(history, {
+      base: "main",
+      path: null,
+      ref: "feat",
+      repository: "docs",
+      revision: "rev-2",
+    })
+
+    expect(featureList).toHaveBeenCalledTimes(1)
+    expect(baseList).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({
+      base: { ref: "main", revision: "rev-1" },
+      changes: [{ path: "docs/b.md", status: "modified" }],
+      paths: ["docs/a.md", "docs/b.md"],
+    })
   })
 })

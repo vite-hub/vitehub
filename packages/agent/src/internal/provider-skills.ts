@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { invariantError } from "@vite-hub/internal/invariant"
 import { cp, lstat, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { dirname, join, posix, relative } from "node:path"
@@ -67,6 +68,7 @@ export async function selectProviderSkills(input: {
   provider: ProviderHarness
   /** True when the provider runs in a private Home that ViteHub creates, so a `private-home` harness can receive Skills. */
   privateHome?: boolean
+  signal?: AbortSignal
   /** Mount paths of the Sources, relative to `workspaceRoot`, in declaration order. */
   sources?: readonly string[]
   workspaceRoot: string
@@ -115,12 +117,20 @@ export async function selectProviderSkills(input: {
     }
   }
   for (const [name, files] of owned) add(name, { files })
-  for (const mount of input.sources ?? []) {
+  const mountedSkills = await mapWithLimit(input.sources ?? [], 16, async (mount) => {
+    input.signal?.throwIfAborted()
     const sourceRoot = join(input.workspaceRoot, mount)
-    if (!await hasSafeProviderPath(input.workspaceRoot, sourceRoot)) continue
+    const found: { name: string, directory: string }[] = []
+    if (!await hasSafeProviderPath(input.workspaceRoot, sourceRoot)) return found
     for (const skillRoot of skillRoots) {
-      for (const name of await skillDirectories(sourceRoot, skillRoot)) add(name, { directory: join(sourceRoot, skillRoot, name) })
+      input.signal?.throwIfAborted()
+      for (const name of await skillDirectories(sourceRoot, skillRoot)) found.push({ name, directory: join(sourceRoot, skillRoot, name) })
     }
+    return found
+  })
+  input.signal?.throwIfAborted()
+  for (const source of mountedSkills) {
+    for (const { name, directory } of source) add(name, { directory })
   }
   return skills
 }

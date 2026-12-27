@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { stripe, webhook } from "../src/adapters.ts"
 import { defineChannel } from "../src/index.ts"
 import { handleChannelWebhook, setChannelRuntimeRegistry } from "../src/server.ts"
+import { openWebhookInbox, replayWebhookInbox, type WebhookStateAdapter } from "../src/server/internal.ts"
 
 import type { ChannelHandler } from "../src/index.ts"
 
@@ -148,5 +149,145 @@ describe("handleChannelWebhook()", () => {
     const response = await handleChannelWebhook("alerts", new Request("https://app.test/", { method: "POST", body: "{}" }))
 
     expect(response.status).toBe(404)
+  })
+})
+
+describe("replayWebhookInbox()", () => {
+  it("reads hourly buckets in parallel, batches state lookups via getMany, and falls back to get", async () => {
+    const createMemoryState = (withGetMany: boolean) => {
+      const lists = new Map<string, unknown[]>()
+      const cache = new Map<string, unknown>()
+      let inFlightLists = 0
+      let maxInFlightLists = 0
+      let getCalls = 0
+      let getManyCalls = 0
+      const state: WebhookStateAdapter = {
+        async acquireLock(threadId, ttlMs) { return { expiresAt: Date.now() + ttlMs, threadId, token: "t" } },
+        async appendToList(key, value) { const list = lists.get(key) ?? []; list.push(value); lists.set(key, list) },
+        async delete(key) { cache.delete(key) },
+        async get(key) { getCalls += 1; return cache.get(key) ?? null },
+        async getList(key) {
+          inFlightLists += 1
+          if (inFlightLists > maxInFlightLists) maxInFlightLists = inFlightLists
+          await new Promise(resolve => setTimeout(resolve, 2))
+          inFlightLists -= 1
+          return [...(lists.get(key) ?? [])]
+        },
+        ...(withGetMany ? { async getMany(keys: readonly string[]) { getManyCalls += 1; return keys.map(key => cache.get(key) ?? null) } } : {}),
+        async releaseLock() {},
+        async set(key, value) { cache.set(key, value) },
+      }
+      return { getCalls: () => getCalls, getManyCalls: () => getManyCalls, maxInFlightLists: () => maxInFlightLists, reset: () => { getCalls = 0; getManyCalls = 0 }, state }
+    }
+
+    const batched = createMemoryState(true)
+    const oldTime = new Date(Date.now() - 60_000).toISOString()
+    for (let i = 0; i < 20; i++) {
+      const entry = await openWebhookInbox({ keyPrefix: "wh:", state: batched.state }, {
+        id: `settled-${i}`,
+        receivedAt: oldTime,
+        request: { body: "{}", headers: {}, method: "POST", url: "https://example.com/wh" },
+        webhookId: "github",
+      })
+      await entry.settle()
+    }
+    const pending = await openWebhookInbox({ keyPrefix: "wh:", state: batched.state }, {
+      id: "pending-1",
+      receivedAt: oldTime,
+      request: { body: "{\"ok\":true}", headers: { "content-type": "application/json" }, method: "POST", url: "https://example.com/wh" },
+      webhookId: "github",
+    })
+    await pending.release()
+    batched.reset()
+
+    const replayed: string[] = []
+    await replayWebhookInbox([{ keyPrefix: "wh:", state: batched.state }], Date.now(), async (request, webhookId) => {
+      replayed.push(`${webhookId}:${await request.text()}`)
+      return new Response("ok")
+    })
+    expect(batched.maxInFlightLists()).toBeGreaterThan(1)
+    expect(batched.getManyCalls()).toBe(2)
+    expect(replayed).toEqual(["github:{\"ok\":true}"])
+
+    const fallback = createMemoryState(false)
+    const fallbackEntry = await openWebhookInbox({ keyPrefix: "wh:", state: fallback.state }, {
+      id: "pending-2",
+      receivedAt: oldTime,
+      request: { body: "{\"fallback\":true}", headers: {}, method: "POST", url: "https://example.com/wh" },
+      webhookId: "stripe",
+    })
+    await fallbackEntry.release()
+    fallback.reset()
+    const fallbackReplayed: string[] = []
+    await replayWebhookInbox([{ keyPrefix: "wh:", state: fallback.state }], Date.now(), async (request, webhookId) => {
+      fallbackReplayed.push(`${webhookId}:${await request.text()}`)
+      return new Response("ok")
+    })
+    expect(fallback.getManyCalls()).toBe(0)
+    expect(fallback.getCalls()).toBeGreaterThan(0)
+    expect(fallbackReplayed).toEqual(["stripe:{\"fallback\":true}"])
+  })
+
+  it("parallelizes independent openWebhookInbox and settle pairs and cleans up on pair failures", async () => {
+    const cache = new Map<string, unknown>()
+    const lists = new Map<string, unknown[]>()
+    let active = 0
+    let maxActiveOpen = 0
+    let maxActiveSettle = 0
+    let phase: "open" | "settle" = "open"
+    const track = async <T>(run: () => T): Promise<T> => {
+      active += 1
+      if (phase === "open" && active > maxActiveOpen) maxActiveOpen = active
+      if (phase === "settle" && active > maxActiveSettle) maxActiveSettle = active
+      await new Promise(resolve => setTimeout(resolve, 5))
+      try { return run() }
+      finally { active -= 1 }
+    }
+    const baseState: WebhookStateAdapter = {
+      async acquireLock(threadId, ttlMs) { return { expiresAt: Date.now() + ttlMs, threadId, token: "tok" } },
+      async appendToList(key, value) { const list = lists.get(key) ?? []; list.push(value); lists.set(key, list) },
+      async delete(key) { await track(() => { cache.delete(key) }) },
+      async get(key) { return await track(() => cache.get(key) ?? null) },
+      async getList(key) { return [...(lists.get(key) ?? [])] },
+      async releaseLock() {},
+      async set(key, value) { await track(() => { cache.set(key, value) }) },
+    }
+    const entry = {
+      id: "pair-1",
+      receivedAt: new Date().toISOString(),
+      request: { body: "{}", headers: {}, method: "POST", url: "https://example.com/wh" },
+      webhookId: "github",
+    }
+    const inbox = await openWebhookInbox({ keyPrefix: "wh:", state: baseState }, entry)
+    expect(maxActiveOpen).toBe(2)
+    phase = "settle"
+    await inbox.settle()
+    expect(maxActiveSettle).toBe(2)
+
+    const deletedKeys: string[] = []
+    let releasedLocks = 0
+    const failGetState: WebhookStateAdapter = {
+      ...baseState,
+      async delete(key) { deletedKeys.push(key); cache.delete(key) },
+      async get() { throw new Error("read failed") },
+      async releaseLock() { releasedLocks += 1 },
+      async set(key, value) { cache.set(key, value) },
+    }
+    await expect(openWebhookInbox({ keyPrefix: "wh:", state: failGetState }, { ...entry, id: "pair-fail-get" })).rejects.toThrow("read failed")
+    expect(deletedKeys).toEqual(["wh:inbox:pair-fail-get:owner"])
+    expect(releasedLocks).toBe(1)
+
+    const deletedOnSetFail: string[] = []
+    let releasedOnSetFail = 0
+    const failSetState: WebhookStateAdapter = {
+      ...baseState,
+      async delete(key) { deletedOnSetFail.push(key) },
+      async get() { return null },
+      async releaseLock() { releasedOnSetFail += 1 },
+      async set() { throw new Error("owner write failed") },
+    }
+    await expect(openWebhookInbox({ keyPrefix: "wh:", state: failSetState }, { ...entry, id: "pair-fail-set" })).rejects.toThrow("owner write failed")
+    expect(deletedOnSetFail).toEqual([])
+    expect(releasedOnSetFail).toBe(1)
   })
 })

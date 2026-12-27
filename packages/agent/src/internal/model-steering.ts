@@ -103,12 +103,16 @@ export function openModelSteering(invocationId: string | undefined, { acceptedSt
         let messages = options.messages
         let nextIndex = 0
         for (const entry of injected) {
-          const index = messages.findIndex((message, index) => index >= Math.max(nextIndex, entry.index)
-            && message.role === "user"
-            && (typeof message.content === "string"
+          let index = Math.max(nextIndex, entry.index)
+          for (; index < messages.length; index++) {
+            const message = messages[index]!
+            if (message.role !== "user") continue
+            const text = typeof message.content === "string"
               ? message.content
-              : message.content.map(part => part.type === "text" ? part.text : "").join("")) === entry.message.content)
-          if (index >= 0) {
+              : message.content.map(part => part.type === "text" ? part.text : "").join("")
+            if (text === entry.message.content) break
+          }
+          if (index < messages.length) {
             nextIndex = index + 1
           }
           else {

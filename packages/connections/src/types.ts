@@ -214,17 +214,19 @@ export interface ConnectionBlueskyProvider<TApis extends object = object> {
   readonly "~apis"?: TApis
 }
 
-/** An AWS or Google Cloud identity that the host signs requests with. `aws()` and `googleCloud()` create it. */
+/** A cloud identity that the host signs requests with. `aws()`, `azure()`, and `googleCloud()` create it. */
 export interface ConnectionFederatedProvider<TApis extends object = object> {
   readonly kind: "federated"
-  readonly id: "aws" | "google-cloud"
+  readonly id: "aws" | "azure" | "google-cloud"
   /** Origins that receive signed requests. API catalog root URLs are also allowed. */
   readonly origins: readonly string[]
   readonly apis: { readonly [TApi in keyof TApis]: ConnectionApiCatalog }
   readonly requests?: ConnectionRequestPolicy
   readonly mcp?: never
-  /** The identity that inspection shows: a Worker binding, a role, or a service account. An approval belongs to it. */
+  /** The identity that inspection shows: a Worker binding, a role, a service account, or an app registration. An approval belongs to it. */
   readonly identity: string
+  /** Additional credential settings that must match when a write is approved. */
+  readonly approvalContext?: string
   /** Where to stop the access. ViteHub holds no grant, so a revoke is refused with this text. */
   readonly revokeAt: string
   /** Read the credential for one attempt, and return the function that signs and sends it. */
@@ -332,13 +334,17 @@ export type ConnectionDefinitionRegistry = Record<string, () => Promise<unknown>
 export type ConnectionsDatabaseLoader = () => Promise<EnvStoreDatabase>
 
 /**
- * How long the database keeps Connection activity. Connections write one activity event per
- * provider request. Each limit is a positive integer.
+ * How long the database keeps Connection activity. Connections log the start and outcome of each
+ * provider request. Each limit is a positive integer. Each prune deletes at most 500 events.
  */
 export interface ConnectionActivityRetention {
   /** Delete events older than this time. Default: `"14d"`. */
   maxAge?: Duration
-  /** Keep at most this many events, the newest first. Defaults to 10,000. */
+  /**
+   * Target number of newest events to keep. Defaults to 10,000.
+   * About 1 in `min(ceil(maxRecords / 100), 125)` completions checks the count.
+   * The count can exceed the target between checks or while a backlog clears.
+   */
   maxRecords?: number
 }
 

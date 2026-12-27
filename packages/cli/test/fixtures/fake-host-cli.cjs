@@ -3,14 +3,45 @@
 // A state with `missingWorker: true` answers `wrangler secret list` as Wrangler does for a deleted Worker.
 // FAKE_HOST_FAIL names a step that exits 1, such as "wrangler secret list". FAKE_HOST_ECHO_STDIN prints stdin then.
 // FAKE_HOST_HANG names the start of a step that never ends, so a test can interrupt the CLI while it waits.
-const { appendFileSync, existsSync, fstatSync, mkdirSync, readFileSync, statSync, writeFileSync } = require("node:fs")
+const { appendFileSync, existsSync, fstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs")
 const { dirname, join, resolve } = require("node:path")
 
 const name = process.env.FAKE_HOST_NAME
 const argv = process.argv.slice(2)
 const stateFile = process.env.FAKE_HOST_STATE
-const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { secrets: {}, deploys: 0 }
-const save = () => writeFileSync(stateFile, JSON.stringify(state))
+const lockWait = new Int32Array(new SharedArrayBuffer(4))
+function withStateLock(run) {
+  const lockDir = `${stateFile}.lock`
+  while (true) {
+    try {
+      mkdirSync(lockDir)
+      break
+    }
+    catch (error) {
+      if (!error || error.code !== "EEXIST") throw error
+      Atomics.wait(lockWait, 0, 0, 5)
+    }
+  }
+  try {
+    return run()
+  }
+  finally {
+    rmSync(lockDir, { force: true, recursive: true })
+  }
+}
+const readState = () => existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : { secrets: {}, deploys: 0 }
+const writeState = next => {
+  const tempFile = `${stateFile}.${process.pid}.tmp`
+  writeFileSync(tempFile, JSON.stringify(next))
+  renameSync(tempFile, stateFile)
+}
+const state = withStateLock(readState)
+const save = () => withStateLock(() => writeState(state))
+const updateState = mutate => withStateLock(() => {
+  const current = readState()
+  mutate(current)
+  writeState(current)
+})
 const step = `${name} ${argv.filter(arg => !arg.startsWith("-")).slice(0, 2).join(" ")}`.trim()
 const flag = key => {
   const index = argv.indexOf(key)
@@ -38,7 +69,7 @@ function readDenoEnvFile(file) {
   return readFileSync(file, "utf8")
 }
 
-const usesStdin = /secret put|env add|env load/u.test(argv.join(" "))
+const usesStdin = /secret put|secret bulk|env add|env load/u.test(argv.join(" "))
 const stdin = name === "deno" && argv[2] === "load" ? readDenoEnvFile(argv[3]) : usesStdin ? readStdin() : ""
 const config = name === "wrangler" ? flag("--config") : name === "vercel" && argv[0] === "deploy" ? ".vercel/output/functions/__server.func/.vc-config.json" : undefined
 const generated = config ? JSON.parse(readFileSync(resolve(config), "utf8")) : undefined
@@ -70,6 +101,18 @@ function wrangler() {
     state.uploadedSecrets = { ...state.secrets }
     save()
     process.stdout.write(`Success! Uploaded secret ${argv[2]}\n`)
+    return
+  }
+  if (argv[0] === "secret" && argv[1] === "bulk") {
+    if (state.missingWorker) {
+      state.missingWorker = false
+      state.placeholderDeploys = (state.placeholderDeploys ?? 0) + 1
+    }
+    const entries = JSON.parse(stdin)
+    for (const [key, value] of Object.entries(entries)) state.secrets[key] = value
+    state.uploadedSecrets = { ...state.secrets }
+    save()
+    process.stdout.write(`Success! Uploaded ${Object.keys(entries).length} secrets\n`)
     return
   }
   if (argv[0] === "secret" && argv[1] === "list") {
@@ -180,9 +223,10 @@ function vercel() {
   // Variables live in `state.vercel[environment]`, as Vercel keeps one value for each environment.
   if (argv[0] === "env" && argv[1] === "add") {
     const environment = flag("--environment")
-    state.vercel = state.vercel ?? {}
-    state.vercel[environment] = { ...state.vercel[environment], [argv[2]]: stdin }
-    save()
+    updateState(current => {
+      current.vercel = current.vercel ?? {}
+      current.vercel[environment] = { ...current.vercel[environment], [argv[2]]: stdin }
+    })
     process.stderr.write(`Added Environment Variable ${argv[2]} to Project ${flag("--project")} [${environment}]\n`)
     return
   }
@@ -227,20 +271,33 @@ function deno() {
   }
   if (argv[0] === "deploy" && argv[1] === "env" && argv[2] === "load") {
     if (!state.denoApp) process.exit(4)
-    // One `KEY='value'` line, as @std/dotenv reads a single-quoted value.
-    const match = /^(\w+)='([^']*)'\n$/u.exec(stdin)
-    if (!match) {
+    const lines = stdin.split("\n").filter(Boolean)
+    if (!lines.length) {
       process.stderr.write("could not parse the dotenv file\n")
       process.exit(1)
     }
-    const existed = match[1] in state.secrets
-    if (existed && !argv.includes("--replace")) {
-      process.stderr.write("Existing env vars found and prompting is disabled.\n")
-      process.exit(1)
+    const parsed = []
+    for (const line of lines) {
+      const match = /^(\w+)='([^']*)'$/u.exec(line)
+      if (!match) {
+        process.stderr.write("could not parse the dotenv file\n")
+        process.exit(1)
+      }
+      parsed.push([match[1], match[2]])
     }
-    state.secrets[match[1]] = match[2]
+    const added = []
+    const updated = []
+    for (const [key, value] of parsed) {
+      const existed = key in state.secrets
+      if (existed && !argv.includes("--replace")) {
+        process.stderr.write("Existing env vars found and prompting is disabled.\n")
+        process.exit(1)
+      }
+      state.secrets[key] = value
+      ;(existed ? updated : added).push(key)
+    }
     save()
-    process.stdout.write(JSON.stringify({ file: argv[3], added: existed ? [] : [match[1]], updated: existed ? [match[1]] : [], skipped: [] }))
+    process.stdout.write(JSON.stringify({ file: argv[3], added, updated, skipped: [] }))
     return
   }
   if (argv[0] === "deploy" && argv[1] === "env" && argv[2] === "list") {

@@ -22,8 +22,12 @@ export function consoleMountPath(base: string, path: string): string {
 
 const consoleRouteNamePattern = /^vitehub-console(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?/
 
+export function routableAgentName(name?: string): string | undefined {
+  return name && name.trim() === name && name.length <= 512 ? name : undefined
+}
+
 export function encodeAgentRouteParam(name: string): string {
-  if (!name || name.trim() !== name || name.length > 512) {
+  if (!routableAgentName(name)) {
     throw consoleBootErrorDiagnostics.VITE_HUB_R0045({ message: `[vitehub] Agent name ${JSON.stringify(name)} must be a non-empty trimmed string of at most 512 characters.` })
   }
   return encodeRouteSegment(name)
@@ -40,6 +44,7 @@ export function resolveUsageSessionsAgent(
   query: { agent?: string | null | (string | null)[]; returnAgent?: string | null | (string | null)[] },
   selectedAgent?: string,
 ): string | undefined {
+  if (query.agent === "") return ""
   for (const value of [query.agent, selectedAgent, query.returnAgent]) {
     if (typeof value !== "string") continue
     const name = value.trim()

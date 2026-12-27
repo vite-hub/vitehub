@@ -115,6 +115,8 @@ describe("API keys of a restricted member", () => {
     const team = await keyOf("u-bob")
     const wide = await keyOf("u-bob", { accountWide: true })
     const named = await keyOf("u-bob", { projectIds: [shop.id] })
+    const reversed = await keyOf("u-bob", { projectIds: [shop.id, docs.id] })
+    await expect(reversed("account.whoami")).resolves.toMatchObject({ projectIds: [shop.id, docs.id] })
     expect(await appIds(team("apps.list"))).toEqual([docs.id, shop.id].sort())
     await restrict("m2", [docs.id])
     expect(await appIds(team("apps.list"))).toEqual([docs.id])
@@ -123,6 +125,7 @@ describe("API keys of a restricted member", () => {
     await expect(team("apps.check", { id: shop.id })).rejects.toMatchObject({ code: "CONSOLE_PROJECT_NOT_FOUND", status: 404 })
     await expect(wide("account.whoami")).resolves.toMatchObject({ projectIds: [docs.id] })
     await expect(named("account.whoami")).resolves.toMatchObject({ projectIds: [] })
+    await expect(reversed("account.whoami")).resolves.toMatchObject({ projectIds: [docs.id] })
   })
 
   it("refuses to make a key for an app outside the member's list", async () => {

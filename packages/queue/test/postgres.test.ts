@@ -176,6 +176,7 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     })
     await admin`create role ${role}`
     await engine({ connection: { url: connection.href }, table: name }).status()
+    await admin`drop index ${schema}.${admin(`${name}_dedupe_until`)}`
     await admin`grant usage on schema ${schema} to ${role}`
     await admin`grant select, insert, update, delete on all tables in schema ${schema} to ${role}`
     connection.searchParams.set("role", roleName)
@@ -558,6 +559,70 @@ describe.skipIf(!url)("postgres Queue provider", () => {
     const [error] = await createPostgresQueueClient(producer, "jobs").sendBatch([{ payload: 1 }, { payload: 2, delay: "-1s" as never }])
     expect(error?.code).toBe("RUNTIME_DURATION_INVALID")
     expect(await producer.jobs()).toEqual([])
+  })
+
+  it("sends a batch in the same number of statements at any size, and runs it in the order it was sent", async () => {
+    const name = table()
+    const statements: string[] = []
+    const connection = postgres(url!, { debug: (_connection, query) => { statements.push(query) }, max: 2, onnotice: () => {} })
+    onTestFinished(() => connection.end())
+    const seen: unknown[] = []
+    const consumer = engine({ connection: { client: connection }, definition: { concurrency: 1 }, run: (job) => { seen.push(job.payload) }, table: name })
+    const client = createPostgresQueueClient(consumer, "jobs")
+    const batch = (size: number, key: string) => Array.from({ length: size }, (_, index) => ({
+      payload: index === 1 ? null : index,
+      ...(index % 3 === 0 ? { idempotencyKey: `${key}:${index % 30}` } : {}),
+    }))
+    await client.sendBatch(batch(2, "warm"), { delay: "1h" })
+    statements.length = 0
+    await client.sendBatch(batch(2, "small"), { delay: "1h" })
+    const small = statements.length
+    statements.length = 0
+    const [error, sent] = await client.sendBatch(batch(300, "large"))
+    expect(error).toBeUndefined()
+    expect(statements).toHaveLength(small)
+    expect(statements.filter(text => text.includes(`insert into "${name}"`))).toHaveLength(1)
+
+    const unkeyedOrFirstOfKey = Array.from({ length: 300 }, (_, index) => index).filter(index => index % 3 !== 0 || index < 30)
+    expect(sent!.filter(result => result.status === "queued")).toHaveLength(unkeyedOrFirstOfKey.length)
+    expect(sent![60]).toEqual({ messageId: sent![0]!.messageId, status: "duplicate" })
+    expect(new Set(sent!.map(result => result.messageId)).size).toBe(unkeyedOrFirstOfKey.length)
+    const [ties] = await sql!`select count(*) - count(distinct run_at) as n from ${sql!(name)} where run_at < now() + interval '1 minute'`
+    expect(Number(ties!.n)).toBe(0)
+
+    await consumer.start()
+    await until(async () => seen.length, count => count === unkeyedOrFirstOfKey.length)
+    expect(seen).toEqual(unkeyedOrFirstOfKey.map(index => index === 1 ? null : index))
+  })
+
+  it("gives the jobs of one send the same dedupe result as separate sends", async () => {
+    const name = table()
+    const producer = engine({ table: name })
+    const enqueue = (entries: { dedupeSeconds?: number, idempotencyKey?: string }[]) => producer.enqueue("jobs", entries.map(entry => ({ ...entry, delaySeconds: 60, id: randomUUID(), payload: null })))
+    const [held] = await enqueue([{ dedupeSeconds: 3600, idempotencyKey: "held" }])
+    const [live] = await enqueue([{ idempotencyKey: "live" }])
+    await sql!`delete from ${sql!(name)} where idempotency_key = 'held'`
+
+    const ids = await enqueue([
+      { idempotencyKey: "held" },
+      { dedupeSeconds: 60, idempotencyKey: "held" },
+      { dedupeSeconds: 60, idempotencyKey: "live" },
+      { idempotencyKey: "late-window" },
+      { dedupeSeconds: 60, idempotencyKey: "late-window" },
+      { dedupeSeconds: 60, idempotencyKey: "window" },
+      { dedupeSeconds: 3600, idempotencyKey: "window" },
+      {},
+    ])
+    expect(ids).toEqual([held, held, live, ids[3], ids[3], ids[5], ids[5], ids[7]])
+    expect(new Set(ids).size).toBe(5)
+    expect((await producer.jobs()).map(job => job.id).sort()).toEqual([live, ids[3], ids[5], ids[7]].sort())
+    const holds = await sql!`select idempotency_key as key, message_id as id, until > now() + interval '10 minutes' as long from ${sql!(`${name}_dedupe`)} order by 1`
+    expect(holds.map(row => ({ ...row }))).toEqual([
+      { id: held, key: "held", long: true },
+      { id: ids[3], key: "late-window", long: false },
+      { id: live, key: "live", long: false },
+      { id: ids[5], key: "window", long: false },
+    ])
   })
 
   it("retries with backoff, keeps a dead job after 4 attempts, and retries it on request", async () => {
@@ -1173,6 +1238,20 @@ describe.skipIf(!url)("postgres Queue sends in a Database transaction", () => {
         await expect(client.send("retained", { transaction: retained })).resolves.toMatchObject([error, undefined])
       })
       expect(await producer.jobs()).toEqual([])
+    }, false)
+  })
+
+  it.each(["postgres-js", "node-postgres"] as const)("rejects a second %s send when a temporary table shadows the jobs table", async (driver) => {
+    await withRuntime(driver, async (db) => {
+      const name = table()
+      const client = createPostgresQueueClient(engine({ table: name }), "jobs")
+      await db.transaction(async (tx) => {
+        expect((await client.send("first", { transaction: tx }))[0]).toBeUndefined()
+        await tx.execute(`create temporary table ${name} (like ${name} including all) on commit drop`)
+        const [error] = await client.send("second", { transaction: tx })
+        expect(error).toMatchObject({ code: "QUEUE_TRANSACTION_DATABASE_MISMATCH" })
+      })
+      expect(await sql!`select id from ${sql!(name)}`).toHaveLength(1)
     }, false)
   })
 

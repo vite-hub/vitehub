@@ -158,7 +158,7 @@
         },
         {
           "name": "surfaces",
-          "type": "AgentSessionSurface[] | undefined",
+          "type": "AgentSessionSurface<Component>[] | undefined",
           "required": false,
           "default": "[]"
         },
@@ -1371,7 +1371,6 @@
       ],
       "events": [],
       "slots": [
-        "*",
         "actions",
         "composer",
         "default",
@@ -2327,6 +2326,8 @@
         "data-variant"
       ],
       "types": [
+        "CommentComposerProps",
+        "CommentComposerEmits",
         "CommentComposerSlots"
       ]
     },
@@ -2778,6 +2779,8 @@
         "data-view"
       ],
       "types": [
+        "CommentPanelProps",
+        "CommentPanelEmits",
         "CommentPanelSlots"
       ]
     },
@@ -2972,6 +2975,7 @@
         "data-size"
       ],
       "types": [
+        "CommentReplyProps",
         "CommentReplySlots"
       ]
     },
@@ -3256,6 +3260,8 @@
         "data-status"
       ],
       "types": [
+        "CommentThreadProps",
+        "CommentThreadEmits",
         "CommentThreadSlots"
       ]
     },
@@ -4268,7 +4274,7 @@
         },
         {
           "name": "field",
-          "type": "((field: ComponentField) => VNodeChild) | undefined",
+          "type": "((field: K) => VNodeChild) | undefined",
           "required": false
         },
         {
@@ -5151,13 +5157,13 @@
           "name": "format",
           "type": "((value: number) => string) | undefined",
           "required": false,
-          "default": "value.toLocaleString(\"en\")"
+          "default": "formatChartNumber"
         },
         {
           "name": "formatX",
           "type": "((x: number) => string) | undefined",
           "required": false,
-          "default": "x.toLocaleString(\"en\")"
+          "default": "formatChartNumber"
         },
         {
           "name": "label",
@@ -5314,7 +5320,7 @@
         },
         {
           "name": "field",
-          "type": "((field: ComponentField) => VNodeChild) | undefined",
+          "type": "((field: K) => VNodeChild) | undefined",
           "required": false
         },
         {
@@ -8145,7 +8151,7 @@
         },
         {
           "name": "surfaces",
-          "type": "WorkbenchSurface[] | undefined",
+          "type": "WorkbenchSurface<Component>[] | undefined",
           "required": false,
           "default": "[]"
         }

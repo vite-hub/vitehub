@@ -351,7 +351,12 @@ export async function sampleRuns(roots, warmup, repetitions, run) {
     for (const app of apps) app.counts = (await run(app.root, index === warmup - 1)).counts
   }
   for (let index = 0; index < repetitions; index++) {
-    for (const app of apps) app.runs.push(await run(app.root, false))
+    const cycle = Math.floor(index / apps.length)
+    const offset = (index + cycle) % apps.length
+    for (let slot = 0; slot < apps.length; slot++) {
+      const app = apps[(offset + slot) % apps.length]
+      app.runs.push(await run(app.root, false))
+    }
   }
   for (const app of apps) app.counts ??= (await run(app.root, true)).counts
   return apps

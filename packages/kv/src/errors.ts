@@ -1,3 +1,4 @@
+import { destr } from "destr"
 import { isRuntimeDiagnostic, toResultError } from "@vite-hub/runtime"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isPlainRecord } from "@vite-hub/internal/object"
@@ -35,7 +36,7 @@ export function kvKeyError(keys: unknown): ResultError<"KV_INVALID_KEY" | "KV_KE
     if (typeof key !== "string") continue
     if (key.includes("\u0000") || key.includes("?")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
     const normalized = normalizeKey(key)
-    if (!normalized || /\p{Surrogate}/u.test(normalized) || normalized.split(":").some(segment => segment === "." || segment === "..")) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
+    if (!normalized || /\p{Surrogate}/u.test(normalized) || (normalized.includes(".") && normalized.split(":").some(segment => segment === "." || segment === ".."))) return kvErrorDiagnostics.KV_INVALID_KEY({ key })
     const bytes = kvBytesAbove(normalized, kvMaxKeyBytes)
     if (bytes !== undefined) return kvErrorDiagnostics.KV_KEY_TOO_LONG({ bytes, limit: kvMaxKeyBytes })
   }
@@ -57,6 +58,22 @@ export function kvBytesAbove(value: string, limit: number): number | undefined {
   if (value.length * 3 <= limit) return
   const bytes = keyEncoder.encode(value).byteLength
   return bytes > limit ? bytes : undefined
+}
+
+const keyLengthCheckedDrivers = new WeakSet<object>()
+
+export function markDriverKeyLengthChecked(driver: object): void {
+  keyLengthCheckedDrivers.add(driver)
+}
+
+export function isDriverKeyLengthChecked(driver: object): boolean {
+  return keyLengthCheckedDrivers.has(driver)
+}
+
+const rawTextStorages = new WeakSet<object>()
+
+export function markStorageSupportsRawText(storage: object): void {
+  rawTextStorages.add(storage)
 }
 
 /** Throws `KV_KEY_TOO_LONG` when a normalized key exceeds 512 UTF-8 bytes. */
@@ -121,17 +138,30 @@ const listAllPageSize = 1000
 
 /** One page with `limit`. Without it, every key from `cursor` on, in one page without a cursor. */
 export async function listKVKeys(listKeys: (options: KVPageOptions) => Promise<KVDriverPage>, options: KVListOptions): Promise<KVDriverPage> {
-  if (options.limit !== undefined) return listKeys({ cursor: options.cursor, limit: options.limit, prefix: options.prefix })
+  const includeValues = options.values ? { values: true } : {}
+  if (options.limit !== undefined) return listKeys({ cursor: options.cursor, limit: options.limit, prefix: options.prefix, ...includeValues })
   const keys: string[] = []
   const details: NonNullable<KVDriverPage["details"]> = new Map()
+  const values: NonNullable<KVDriverPage["values"]> = new Map()
+  let hasValues = Boolean(options.values)
   let cursor = options.cursor
   do {
-    const page = await listKeys({ cursor, limit: listAllPageSize, prefix: options.prefix })
+    const page = await listKeys({ cursor, limit: listAllPageSize, prefix: options.prefix, ...includeValues })
     keys.push(...page.keys)
     for (const [key, detail] of page.details ?? []) details.set(key, detail)
+    if (hasValues && page.values !== undefined) {
+      for (const [key, value] of page.values) values.set(key, value)
+    }
+    else {
+      hasValues = false
+    }
     cursor = page.cursor
   } while (cursor)
-  return details.size === 0 ? { keys } : { keys, details }
+  return {
+    keys,
+    ...(details.size === 0 ? {} : { details }),
+    ...(hasValues ? { values } : {}),
+  }
 }
 
 /** One page of `list()`: the keys of the driver page as items, with the values when `options.values` is set. */
@@ -146,10 +176,18 @@ export async function kvListPage(storage: Pick<RuntimeStorage, "getListedValues"
     }
   })
   if (options.values) {
-    const values = await storage.getListedValues(page.keys)
-    for (const [index, item] of items.entries()) {
-      const value = values[index]
-      if (value !== undefined) item.value = value
+    if (page.values !== undefined) {
+      for (const item of items) {
+        const raw = page.values.get(item.key)
+        if (raw !== undefined) item.value = destr(raw)
+      }
+    }
+    else {
+      const values = await storage.getListedValues(page.keys)
+      for (const [index, item] of items.entries()) {
+        const value = values[index]
+        if (value !== undefined) item.value = value
+      }
     }
   }
   return { items, cursor: page.cursor ?? null }
@@ -165,15 +203,34 @@ export async function kvCheckedValue(value: unknown, schema: KVSchema | undefine
 
 /** `get()` of one key with the `type` or `schema` of `options`. */
 export async function kvReadValue(storage: Pick<RuntimeStorage, "getItem" | "hasItem">, key: string, options: KVGetOptions | undefined): Promise<unknown> {
+  const schema = options?.schema
+  if (schema !== undefined && options?.type === undefined && rawTextStorages.has(storage)) {
+    const raw = await storage.getItem(key, { type: "text" })
+    if (raw === null) return null
+    const value = typeof raw === "string" ? destr(raw) : raw
+    return kvCheckedValue(value, schema, "get", true)
+  }
   const value = await storage.getItem(key, options?.type === undefined ? undefined : { type: options.type })
-  if (value === null && options?.schema && await storage.hasItem(key)) return kvCheckedValue(value, options.schema, "get", true)
-  return kvCheckedValue(value, options?.schema, "get")
+  if (value === null && schema && await storage.hasItem(key)) return kvCheckedValue(value, schema, "get", true)
+  return kvCheckedValue(value, schema, "get")
 }
 
 /** `getMany()` of keys with the `type` or `schema` of `options`. */
-export async function kvReadValues(storage: Pick<RuntimeStorage, "getMany" | "hasItem">, keys: readonly string[], options: KVGetOptions | undefined): Promise<unknown[]> {
-  const values = await storage.getMany(keys, options?.type === undefined ? undefined : { type: options.type })
+export async function kvReadValues(
+  storage: { getMany(keys: readonly string[], options?: { type?: KVGetOptions["type"] }): Promise<unknown[]>, hasItem(key: string): Promise<boolean> },
+  keys: readonly string[],
+  options: KVGetOptions | undefined,
+): Promise<unknown[]> {
   const schema = options?.schema
+  if (schema !== undefined && options?.type === undefined && rawTextStorages.has(storage)) {
+    const rawValues = await storage.getMany(keys, { type: "text" })
+    return mapWithLimit(rawValues, kvBatchConcurrency, async (raw) => {
+      if (raw === null) return null
+      const value = typeof raw === "string" ? destr(raw) : raw
+      return kvCheckedValue(value, schema, "getMany", true)
+    })
+  }
+  const values = await storage.getMany(keys, options?.type === undefined ? undefined : { type: options.type })
   if (schema === undefined) return values
   return mapWithLimit(values, kvBatchConcurrency, async (value, index) => {
     const stored = value === null && await storage.hasItem(keys[index]!)

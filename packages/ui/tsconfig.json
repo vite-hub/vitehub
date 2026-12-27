@@ -14,7 +14,8 @@
       "@vite-hub/ui/highlight": ["./src/highlight.ts"],
       "@vite-hub/ui/markdown": ["./src/markdown.ts"],
       "@vite-hub/ui/message-parts": ["./src/message-parts.ts"],
-      "@vite-hub/ui/motion": ["./src/motion.ts"]
+      "@vite-hub/ui/motion": ["./src/motion.ts"],
+      "@vite-hub/ui/motion/core": ["./src/motion-core.ts"]
     }
   },
   "include": ["contract/**/*.ts", "src/**/*.ts", "src/**/*.d.ts", "test/**/*.ts", "test/**/*.test-d.ts"],

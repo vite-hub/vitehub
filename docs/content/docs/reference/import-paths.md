@@ -23,7 +23,7 @@ the same behavior.
 | `vite-hub/server` | The H3 server API of Nitro 3: `defineHandler()`, `HTTPError`, `readBody()`, and the rest of `nitro/h3`. Import route helpers from here, not from `h3`. |
 | `vite-hub/seo` | `defineSitemap()` for the pages of `server/sitemap.ts`. See [Sitemap and robots.txt](/docs/hosts/sitemap). |
 | `vite-hub/skills` | Define and serve [Agent Skills](/docs/console/skills) through HTTP discovery and MCP. |
-| `vite-hub/agent-plugins` | `definePlugin()`, `pluginFiles()`, `pluginArchive()`, `pluginDigest()`, and `servePlugin()`: package the app's Skills and MCP server as an Agent Plugins 1.1.0 package and serve it over HTTP. |
+| `vite-hub/agent-plugins` | [`definePlugin()`, `servePlugin()`, and `handlePluginHook()`](/docs/agents/publish-a-plugin): package the app's Skills, MCP server, and hooks as an Agent Plugins 1.1.0 package, serve it over HTTP, and answer its remote hooks. `pluginFiles()`, `pluginArchive()`, and `pluginDigest()` give the package files, archive, and digest. |
 | `vite-hub/agent/vite` | Process Agent host and generated health and Workspace routes for Vite. |
 | `vite-hub/agent` | Agent Definition, invocation, trigger, and Agent Invoker APIs. |
 | `vite-hub/agent/capabilities` | Official Capability factories. |
@@ -37,6 +37,7 @@ the same behavior.
 | `vite-hub/logs/host` | Install and resolve a project's LogSource in the process-wide registry, without Evlog. |
 | `vite-hub/logs/client` | `reportBrowserError()`: send an error that the page caught, or a warning, to the server logs. Needs `observability.browserErrors`. |
 | `vite-hub/agent/cloudflare` | Cloudflare Agent state helpers. |
+| `vite-hub/agent/cloudflare/tracing` | [`cloudflareTracing()`](/docs/agents/observability): sends Agent spans to the Cloudflare `otlp` binding. |
 | `vite-hub/agent/vue` | Vue Agent client handle and AI SDK chat composable. `useChat(agent, { page })` connects the page's ui-sdk bridge. |
 | `vite-hub/agent/react` | The same Agent client as hooks for React: `useAgent()`, `useChat()`, `useAgentInvocation()`, and `useAgentInvocations()`. Needs `react` and `@ai-sdk/react`. |
 | `vite-hub/agent/svelte` | The same Agent client for Svelte 5. Each function returns an object whose properties read `$state`. Needs `svelte` and `@ai-sdk/svelte`. |
@@ -151,7 +152,7 @@ the same behavior.
 | `vite-hub/connections`, `vite-hub/connections/google`, and `vite-hub/connections/server` | Connection Definitions and `createConnectionsHandler()` (the management and OAuth routes that `connections.management` mounts), the Google preset with typed Gmail Operations, and runtime access. |
 | `vite-hub/connections/chatgpt` | The `chatgpt()` Connection provider for signing in with a ChatGPT plan. |
 | `vite-hub/connections/bluesky` | The `bluesky()` Connection provider for a Bluesky account with an app password, and the XRPC types. |
-| `vite-hub/connections/aws` and `vite-hub/connections/google-cloud` | The `aws()` and `googleCloud()` Connection providers, which call AWS and Google Cloud without a stored key. |
+| `vite-hub/connections/aws`, `vite-hub/connections/azure`, and `vite-hub/connections/google-cloud` | The `aws()`, `azure()`, and `googleCloud()` Connection providers, which call AWS, Azure, and Google Cloud without a stored key. |
 | `vite-hub/connections/operations` | The `connections.list`, `connections.connect`, and `connections.revoke` operations of the Console and MCP. Re-exports `@vite-hub/connections/operations`. |
 | `vite-hub/sandbox` | Sandbox Definitions and built-in runtime selection for trusted-host, Crabbox, Cloudflare Sandbox, and Vercel Sandbox execution. |
 | `vite-hub/sandbox/ssh` | `sshLaunch` for provider Driver launch callbacks and `serveSsh` for a trusted SSH runner. |
@@ -182,8 +183,8 @@ the same behavior.
 | `vite-hub/mcp/agent` | `appMcp()` to give an Agent the tools of the app's MCP server in process, as the Invoker. Requires `@vite-hub/mcp`. See [MCP Capability](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
 | `vite-hub/mcp/eval` | `runMcpEval()` to score a model's tool use against a remote MCP server. Requires `@vite-hub/mcp`, `@ai-sdk/mcp`, and `ai`. See [MCP tool-use evals](/docs/mcp/evals). |
 | `vite-hub/operations` | `defineOperation()` and its types. See [Operations](/docs/console/operations). |
-| `vite-hub/payments` | [Payments](/docs/payments): `payments.checkout()` and `payments.get()` for one-time Stripe Checkout orders, and `definePayments()` and `stripe()` for `server/payments.ts`. Requires `@vite-hub/payments`. |
-| `vite-hub/payments/database` | The `vitehub_payments` table and `createPaymentsStore()`. Re-exports `@vite-hub/payments/database`. |
+| `vite-hub/payments` | [Payments](/docs/payments): `payments.checkout()` and `payments.get()` for one-time orders, and `definePayments()`, `stripe()`, and the type `PaymentProvider` for `server/payments.ts`. Requires `@vite-hub/payments`. |
+| `vite-hub/payments/database` | The `vitehub_payments` and `vitehub_payment_sessions` tables and `createPaymentsStore()`. Re-exports `@vite-hub/payments/database`. |
 | `vite-hub/payments/operations` | The `payments.list`, `payments.get`, and `payments.retry` operations of the Console, `vitehub payments`, and MCP. Re-exports `@vite-hub/payments/operations`. |
 | `vite-hub/payments/runtime` | `installedPayments()`: the Payments runtime of the running app, for server code. Re-exports `@vite-hub/payments/runtime`. |
 | `vite-hub/web-push` | [`webPush`](/docs/web-push/server-api) sends notifications from the server, and `createWebPush()` does so in a script or a test. Re-exports `@vite-hub/web-push`. |

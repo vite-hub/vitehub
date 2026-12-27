@@ -19,6 +19,7 @@ export interface KVSqlClient {
   dialect: "postgresql" | "sqlite"
   maxParams?: number
   query(sql: string, params: KVSqlParam[]): Promise<readonly Record<string, unknown>[]>
+  batch?(statements: readonly { sql: string, params: KVSqlParam[] }[]): Promise<readonly (readonly Record<string, unknown>[])[]>
 }
 
 /** The databases of the app, as `@vite-hub/database/runtime/registry` exports them. */
@@ -36,9 +37,14 @@ interface LibsqlClient {
   execute(statement: { sql: string, args: KVSqlParam[] }): Promise<{ rows: readonly Record<string, unknown>[] }>
 }
 
+interface D1PreparedStatement {
+  bind(...params: KVSqlParam[]): D1PreparedStatement
+  all(): Promise<{ results?: Record<string, unknown>[] }>
+}
+
 interface D1Client {
-  batch(statements: unknown[]): Promise<unknown>
-  prepare(sql: string): { bind(...params: KVSqlParam[]): { all(): Promise<{ results?: Record<string, unknown>[] }> } }
+  batch(statements: readonly D1PreparedStatement[]): Promise<readonly { results?: Record<string, unknown>[] }[]>
+  prepare(sql: string): D1PreparedStatement
 }
 
 const d1MaxParams = 100
@@ -109,7 +115,16 @@ export function kvSqlClientFromDatabase(db: DatabaseAdapter, database: string): 
   const postgresql = isPostgresDatabase || kind === "postgres.js" || kind === "node-postgres-or-pglite"
   return {
     dialect: postgresql ? "postgresql" : "sqlite",
-    ...(kind === "d1" ? { maxParams: d1MaxParams } : {}),
+    ...(kind === "d1" ? {
+      maxParams: d1MaxParams,
+      batch: async (statements: readonly { sql: string, params: KVSqlParam[] }[]) => {
+        const target = sqlClient(client())
+        if (target?.kind !== "d1") throw kvErrorDiagnostics.KV_DATABASE_UNAVAILABLE({ database, problem: "unsupported" })
+        const prepared = statements.map(({ sql, params }) => params.length > 0 ? target.client.prepare(sql).bind(...params) : target.client.prepare(sql))
+        const results = await target.client.batch(prepared)
+        return results.map(result => result.results ?? [])
+      },
+    } : {}),
     query: (sql, params) => runStatement(client(), database, sql, params),
   }
 }
@@ -141,6 +156,14 @@ function decodeCursor(cursor: string | undefined): string | undefined {
   throw kvErrorDiagnostics.KV_INVALID_CURSOR({ problem: "invalid" })
 }
 
+function prefixEnd(prefix: string): string | undefined {
+  const points = Array.from(prefix)
+  while (points.at(-1) === "\u{10FFFF}") points.pop()
+  const last = points.pop()?.codePointAt(0)
+  if (last === undefined) return undefined
+  return points.join("") + String.fromCodePoint(last === 0xD7FF ? 0xE000 : last + 1)
+}
+
 /**
  * KV in a table of the app's Database. Each atomic operation is one statement, so two servers that write one key at
  * the same time get one winner. Expiry uses the clock of the Database. Works on Postgres (postgres.js, node-postgres,
@@ -153,29 +176,68 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   let sweptAt = 0
   let sweeping = false
   let sweepFailing = false
+  let utf8: boolean | undefined
+  let keyOrder = `"key"`
+
+  /**
+   * Prefix ranges compare bytes, so Postgres needs an index in that order. It only makes lists faster, so an app role
+   * that does not own the table keeps working without it. The lock makes two servers that start together build it once.
+   */
+  async function preparePostgres(client: KVSqlClient): Promise<void> {
+    const name = `${table}_key_bytes`
+    const expiryIndex = `${table}_namespace_expires_at`
+    const [state] = await client.query(`select to_regclass('${name}') as found, to_regclass('${expiryIndex}') as expiry_found, pg_encoding_to_char(d.encoding) as encoding, to_jsonb(d)->>'datlocprovider' as provider, d.datcollate as collation from pg_database d where d.datname = current_database()`, [])
+    utf8 = state?.encoding === "UTF8"
+    if (utf8) {
+      const provider = state?.provider ?? "c"
+      if (provider === "b" || (provider === "c" && /^(?:C|POSIX|C\.UTF-?8)$/i.test(String(state?.collation)))) keyOrder = `"key" collate "C"`
+    }
+    const missingKey = utf8 && !state?.found
+    const missingExpiry = !state?.expiry_found
+    if (!missingKey && !missingExpiry) return
+    const statements = [
+      ...(missingKey ? [`create index if not exists ${name} on ${table} (namespace, "key" collate "C");`] : []),
+      ...(missingExpiry ? [`create index if not exists ${expiryIndex} on ${table} (namespace, expires_at) where expires_at is not null;`] : []),
+    ].join(" ")
+    await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); ${statements} exception when insufficient_privilege or read_only_sql_transaction then null; end $$`, [])
+  }
 
   async function ready(): Promise<KVSqlClient> {
     pending ??= (async () => {
       const client = await connect()
       const columns = `(namespace text not null, "key" text not null, value text not null, expires_at bigint, metadata text, primary key (namespace, "key"))`
-      const index = `create index if not exists ${table}_expires_at on ${table} (expires_at)`
-      try {
-        await client.query(`select metadata from ${table} limit 0`, [])
+      const partialIndex = `create index if not exists ${table}_namespace_expires_at on ${table} (namespace, expires_at) where expires_at is not null`
+      if (client.dialect === "sqlite" && client.batch) {
+        const results = await client.batch([
+          { sql: `create table if not exists ${table} ${columns}`, params: [] },
+          { sql: partialIndex, params: [] },
+          { sql: `select metadata from ${table} limit 0`, params: [] },
+          { sql: "select length(cast('a' as blob)) as bytes", params: [] },
+        ]).catch(() => undefined)
+        if (results) {
+          utf8 = results[3]?.[0]?.bytes === 1
+        }
+        else {
+          await client.query(`create table if not exists ${table} ${columns}`, [])
+          await client.query(`select metadata from ${table} limit 0`, []).catch(async () => {
+            await client.query(`alter table ${table} add column metadata text`, []).catch(() => client.query(`select metadata from ${table} limit 0`, []))
+          })
+          await client.query(partialIndex, [])
+        }
         return client
       }
-      catch {
-        // Missing table or metadata column triggers schema migration below.
+      const migrated = await client.query(`select metadata from ${table} limit 0`, []).then(() => true, () => false)
+      if (!migrated && client.dialect === "postgresql") {
+        await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create table if not exists ${table} ${columns}; alter table ${table} add column if not exists metadata text; ${partialIndex}; end $$`, [])
       }
-      if (client.dialect === "postgresql") {
-        await client.query(`do $$ begin perform pg_advisory_xact_lock(hashtext('${table}')); create table if not exists ${table} ${columns}; alter table ${table} add column if not exists metadata text; ${index}; end $$`, [])
-      }
-      else {
+      else if (!migrated) {
         await client.query(`create table if not exists ${table} ${columns}`, [])
         await client.query(`select metadata from ${table} limit 0`, []).catch(async () => {
           await client.query(`alter table ${table} add column metadata text`, []).catch(() => client.query(`select metadata from ${table} limit 0`, []))
         })
-        await client.query(index, [])
+        await client.query(partialIndex, [])
       }
+      if (client.dialect === "postgresql") await preparePostgres(client)
       return client
     })()
     pending.catch(() => {
@@ -184,27 +246,48 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     return pending
   }
 
-  async function query(sql: string, params: KVSqlParam[]): Promise<readonly Record<string, unknown>[]> {
-    const client = await ready()
-    const now = client.dialect === "postgresql"
+  function formatSql(dialect: KVSqlClient["dialect"], sql: string): string {
+    const now = dialect === "postgresql"
       ? "(extract(epoch from statement_timestamp()) * 1000)::bigint"
       : "cast((julianday('now') - 2440587.5) * 86400000 as integer)"
     let index = 0
     const text = sql.replaceAll("{now}", now)
-    return client.query(client.dialect === "postgresql" ? text.replace(/\?/g, () => `$${++index}`) : text, params)
+    return dialect === "postgresql" ? text.replace(/\?/g, () => `$${++index}`) : text
+  }
+
+  async function query(sql: string, params: KVSqlParam[]): Promise<readonly Record<string, unknown>[]> {
+    const client = await ready()
+    return client.query(formatSql(client.dialect, sql), params)
+  }
+
+  async function queryBatch(statements: readonly { sql: string, params: KVSqlParam[] }[]): Promise<readonly (readonly Record<string, unknown>[])[]> {
+    if (statements.length === 0) return []
+    const client = await ready()
+    const formatted = statements.map(({ sql, params }) => ({ sql: formatSql(client.dialect, sql), params }))
+    if (client.batch && formatted.length > 1) return client.batch(formatted)
+    const results: (readonly Record<string, unknown>[])[] = []
+    for (const statement of formatted) results.push(await client.query(statement.sql, statement.params))
+    return results
+  }
+
+  function textProjection(dialect: KVSqlClient["dialect"], columns: readonly ("key" | "value")[]): string {
+    const prefix = "!"
+    return columns.map(column => dialect === "postgresql" ? `'${prefix}' || ${table}."${column}" as "${column}"` : `"${column}"`).join(", ")
+  }
+
+  function decodeTextRows(dialect: KVSqlClient["dialect"], rows: readonly Record<string, unknown>[], columns: readonly ("key" | "value")[]): readonly Record<string, unknown>[] {
+    if (dialect !== "postgresql") return rows
+    return rows.map((row) => {
+      const decoded = { ...row }
+      for (const column of columns) decoded[column] = String(row[column]).slice(1)
+      return decoded
+    })
   }
 
   async function queryText(sql: string, params: KVSqlParam[], columns: readonly ("key" | "value")[]) {
     const { dialect } = await ready()
-    const prefix = "!"
-    const projection = columns.map(column => dialect === "postgresql" ? `'${prefix}' || ${table}."${column}" as "${column}"` : `"${column}"`).join(", ")
-    const rows = await query(sql.replace("{text}", projection), params)
-    if (dialect !== "postgresql") return rows
-    return rows.map((row) => {
-      const decoded = { ...row }
-      for (const column of columns) decoded[column] = String(row[column]).slice(prefix.length)
-      return decoded
-    })
+    const rows = await query(sql.replace("{text}", textProjection(dialect, columns)), params)
+    return decodeTextRows(dialect, rows, columns)
   }
 
   const live = `(expires_at is null or expires_at > {now})`
@@ -217,7 +300,7 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
       const { dialect } = await ready()
       const lock = dialect === "postgresql" ? " for update skip locked" : ""
       const rows = await query(`delete from ${table} where (namespace, "key") in (
-        select namespace, "key" from ${table} where namespace = ? and expires_at <= {now} limit ${sweepBatchSize}${lock}
+        select namespace, "key" from ${table} where namespace = ? and expires_at is not null and expires_at <= {now} limit ${sweepBatchSize}${lock}
       ) returning 1`, [namespace])
       sweepFailing = false
       if (rows.length === sweepBatchSize) sweptAt = 0
@@ -236,18 +319,21 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
   }
 
   async function prefixFilter(prefix: string | undefined, after?: string): Promise<[string, KVSqlParam[]]> {
+    const client = await ready()
+    const postgresql = client.dialect === "postgresql"
     if (!prefix) return ["", []]
-    if (prefix.endsWith(":") && (await ready()).dialect === "sqlite") {
-      const exclusiveEnd = prefix.slice(0, -1) + ";"
-      if (after?.startsWith(prefix)) return [` and "key" < ?`, [exclusiveEnd]]
-      return [` and "key" >= ? and "key" < ?`, [prefix, exclusiveEnd]]
-    }
-    return [` and substr("key", 1, ?) = ?`, [[...prefix].length, prefix]]
+    utf8 ??= (await client.query("select length(cast('a' as blob)) as bytes", []))[0]?.bytes === 1
+    if (!utf8) return [` and substr("key", 1, ?) = ?`, [[...prefix].length, prefix]]
+    const column = postgresql ? `"key" collate "C"` : `"key"`
+    const end = prefixEnd(prefix)
+    const upper: [string, KVSqlParam[]] = end === undefined ? ["", []] : [` and ${column} < ?`, [end]]
+    if (!postgresql && after?.startsWith(prefix)) return upper
+    return [` and ${column} >= ?${upper[0]}`, [prefix, ...upper[1]]]
   }
 
   async function keys(prefix: string | undefined): Promise<string[]> {
     const [filter, params] = await prefixFilter(prefix)
-    const rows = await queryText(`select {text} from ${table} where namespace = ? and ${live}${filter} order by ${table}."key"`, [namespace, ...params], ["key"])
+    const rows = await queryText(`select {text} from ${table} where namespace = ? and ${live}${filter} order by ${table}.${keyOrder}`, [namespace, ...params], ["key"])
     return rows.map(row => String(row.key))
   }
 
@@ -259,13 +345,12 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     const row = `(?, ?, ?, ${ms === undefined ? "null" : "{now} + cast(? as bigint)"}, ?)`
     const { maxParams } = await ready()
     const perRow = ms === undefined ? 4 : 5
-    for (const batch of chunks(items, maxParams === undefined ? batchRows : Math.floor(maxParams / perRow))) {
-      await query(
-        `insert into ${table} (namespace, "key", value, expires_at, metadata) values ${batch.map(() => row).join(", ")}
+    const statements = chunks(items, maxParams === undefined ? batchRows : Math.floor(maxParams / perRow)).map(batch => ({
+      sql: `insert into ${table} (namespace, "key", value, expires_at, metadata) values ${batch.map(() => row).join(", ")}
          on conflict (namespace, "key") do update set value = excluded.value, expires_at = excluded.expires_at, metadata = excluded.metadata`,
-        batch.flatMap(item => ms === undefined ? [namespace, item.key, item.value, metadata] : [namespace, item.key, item.value, ms, metadata]),
-      )
-    }
+      params: batch.flatMap(item => ms === undefined ? [namespace, item.key, item.value, metadata] : [namespace, item.key, item.value, ms, metadata]),
+    }))
+    await queryBatch(statements)
   }
 
   const driver: KVRuntimeDriver = {
@@ -280,14 +365,15 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     },
     async getItems(items) {
       const values = new Map<string, string>()
-      const { maxParams } = await ready()
-      for (const batch of chunks([...new Set(items.map(item => item.key))], maxParams === undefined ? batchRows : maxParams - 1)) {
-        const rows = await queryText(
-          `select {text} from ${table} where namespace = ? and "key" in (${batch.map(() => "?").join(", ")}) and ${live}`,
-          [namespace, ...batch],
-          ["key", "value"],
-        )
-        for (const row of rows) values.set(String(row.key), String(row.value))
+      const { dialect, maxParams } = await ready()
+      const columns = ["key", "value"] as const
+      const projection = textProjection(dialect, columns)
+      const statements = chunks([...new Set(items.map(item => item.key))], maxParams === undefined ? batchRows : maxParams - 1).map(batch => ({
+        sql: `select ${projection} from ${table} where namespace = ? and "key" in (${batch.map(() => "?").join(", ")}) and ${live}`,
+        params: [namespace, ...batch],
+      }))
+      for (const batchRows of await queryBatch(statements)) {
+        for (const row of decodeTextRows(dialect, batchRows, columns)) values.set(String(row.key), String(row.value))
       }
       return items.map(item => ({ key: item.key, value: values.get(item.key) ?? null }))
     },
@@ -301,30 +387,46 @@ export default function createDatabaseKVDriver(options: ResolvedDatabaseKVStoreC
     async removeItem(key) {
       await query(`delete from ${table} where namespace = ? and "key" = ?`, [namespace, key])
     },
+    async removeItems(keysToDelete) {
+      const { maxParams } = await ready()
+      const statements = chunks([...new Set(keysToDelete)], maxParams === undefined ? batchRows : maxParams - 1).map(batch => ({
+        sql: `delete from ${table} where namespace = ? and "key" in (${batch.map(() => "?").join(", ")})`,
+        params: [namespace, ...batch],
+      }))
+      await queryBatch(statements)
+    },
     getKeys: base => keys(base),
     async clear(base) {
       const [filter, params] = await prefixFilter(base)
       await query(`delete from ${table} where namespace = ?${filter}`, [namespace, ...params])
     },
-    async listKeys({ cursor, limit, prefix }: KVPageOptions): Promise<KVDriverPage> {
+    async listKeys({ cursor, limit, prefix, values: includeValues }: KVPageOptions): Promise<KVDriverPage> {
       const after = decodeCursor(cursor)
       const [filter, params] = await prefixFilter(prefix, after)
+      const columns = includeValues ? (["key", "value"] as const) : (["key"] as const)
       const rows = await queryText(
-        `select {text}, expires_at, metadata from ${table} where namespace = ? and ${live}${filter}${after === undefined ? "" : ` and "key" > ?`} order by ${table}."key" limit ?`,
+        `select {text}, expires_at, metadata from ${table} where namespace = ? and ${live}${filter}${after === undefined ? "" : ` and ${keyOrder} > ?`} order by ${table}.${keyOrder} limit ?`,
         [namespace, ...params, ...after === undefined ? [] : [after], limit + 1],
-        ["key"],
+        columns,
       )
       const pageRows = rows.slice(0, limit)
       const page = pageRows.map(row => String(row.key))
       const details = new Map<string, KVItemDetails>()
+      const listedValues = includeValues ? new Map<string, string>() : undefined
       for (const row of pageRows) {
+        const key = String(row.key)
         const detail: KVItemDetails = {}
         if (row.expires_at !== null && row.expires_at !== undefined) detail.expiresAt = Number(row.expires_at)
         const metadata = typeof row.metadata === "string" ? decodeMetadata(row.metadata) : undefined
         if (metadata) detail.metadata = metadata
-        if (detail.expiresAt !== undefined || detail.metadata !== undefined) details.set(String(row.key), detail)
+        if (detail.expiresAt !== undefined || detail.metadata !== undefined) details.set(key, detail)
+        if (listedValues) listedValues.set(key, String(row.value))
       }
-      const found = details.size === 0 ? { keys: page } : { keys: page, details }
+      const found: KVDriverPage = {
+        keys: page,
+        ...(details.size === 0 ? {} : { details }),
+        ...(listedValues ? { values: listedValues } : {}),
+      }
       if (rows.length <= limit) return found
       return { ...found, cursor: encodeURIComponent(JSON.stringify({ after: page.at(-1) })) }
     },

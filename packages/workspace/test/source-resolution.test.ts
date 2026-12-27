@@ -2,6 +2,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
+import { readSourceOrigin } from "@vite-hub/internal/object"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -1784,4 +1785,11 @@ describe("Workspace Source Resolution", () => {
       await session.close()
     }
   })
+})
+
+it("keeps the GitHub pin when a subset intersects an existing include filter", () => {
+  const ref = "a".repeat(40)
+  const source = github({ repo: "acme/tools", include: "plugins/**", ref })
+  const subset = source.subset!(["plugins/tool/**"])
+  expect(readSourceOrigin(subset)).toMatchObject({ kind: "github", ref })
 })

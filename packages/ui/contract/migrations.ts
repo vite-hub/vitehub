@@ -75,6 +75,8 @@ export const uiMigrations: readonly UIMigration[] = [
   { component: "CommentThread", from: "dismissible", fromKind: "prop", to: "persistent", kind: "prop", note: "`:dismissible=\"false\"` becomes `persistent`." },
   { component: "CommentPin", from: "n", fromKind: "prop", to: "number", kind: "prop", note: "Use `number` with the same value." },
 
+  { component: "ChatSession", from: "*", fromKind: "slot", to: "default", kind: "slot", note: "No change in your code. `ChatSession` still passes every slot except `#header` and `#footer` to `Chat`, and the contract now lists them by name." },
+
   { component: "AgentSession", from: "defaultDetailsOpen", fromKind: "prop", to: "defaultDetailsClosed", kind: "prop", note: "`:default-details-open=\"false\"` becomes `default-details-closed`." },
   { component: "AgentSessionDetailsRow", from: "icon", fromKind: "prop", to: "icon", kind: "slot", note: "Put the icon component in the `#icon` slot." },
   { component: "AgentSessionDetailsRow", from: "tone", fromKind: "prop", to: "tone", kind: "prop", note: "`tone=\"default\"` and `tone=\"muted\"` become `tone=\"neutral\"`." },

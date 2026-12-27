@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { mount } from "@vue/test-utils";
-import { describe, expect, it } from "vitest";
-import { createSSRApp } from "vue";
+import { describe, expect, it, vi } from "vitest";
+import { createSSRApp, nextTick } from "vue";
 import { renderToString } from "vue/server-renderer";
+import { chartNearest, chartSteps, chartValuesByX } from "../registry/line-chart/core.ts";
 import { LineChart, lineChartTicks } from "../src/components/line-chart.ts";
 import type { LineChartProps } from "../src/components/line-chart.ts";
 
@@ -45,6 +46,18 @@ describe("LineChart", () => {
     expect(paths()).toEqual(["M0.000,100.000L25.000,0.000", "M75.000,100.000L100.000,0.000"]);
   });
 
+  it("removes stale dots when isolated points at the same x spread apart", async () => {
+    const series = (xs: number[]) => [{ id: "a", label: "A", points: xs.flatMap(x => [{ x, y: 50 }, { x, y: null }]) }];
+    const chart = mount(LineChart, { props: { ...props, series: series([1, 1]) } });
+    expect(chart.findAll(slot("dot"))).toHaveLength(2);
+    await chart.setProps({ series: series([0, 1, 2]) });
+    expect(chart.findAll(slot("dot")).map(dot => dot.attributes("style"))).toEqual([
+      expect.stringContaining("--line-chart-x: 0%"),
+      expect.stringContaining("--line-chart-x: 50%"),
+      expect.stringContaining("--line-chart-x: 100%"),
+    ]);
+  });
+
   it("breaks the line at an unknown value and shows a lone point as a dot", () => {
     const chart = mount(LineChart, { props: { ...props, series: [{ id: "a", label: "A", points: [{ x: 0, y: 50 }, { x: 1, y: null }, { x: 2, y: 100 }, { x: 4, y: 0 }] }] } });
     expect(chart.find(slot("line")).attributes("d")).toBe("M0.000,50.000M50.000,0.000L100.000,100.000");
@@ -61,16 +74,71 @@ describe("LineChart", () => {
   });
 
   it("moves the tooltip with the pointer and hides it when the pointer leaves", async () => {
+    const flushFrame = async () => {
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      await nextTick();
+    };
     const chart = mount(LineChart, { props });
     const plot = chart.find(slot("plot"));
     plot.element.getBoundingClientRect = () => new DOMRect(100, 0, 200, 100);
     expect(chart.find(slot("tooltip")).exists()).toBe(false);
     await plot.trigger("pointermove", { clientX: 160 });
+    await flushFrame();
     expect(chart.find(slot("tooltip")).text()).toBe("Hour 10All files80%");
     await plot.trigger("pointermove", { clientX: 252 });
+    await flushFrame();
     expect(chart.find(slot("tooltip")).text()).toBe("Hour 30All files100%");
     await plot.trigger("pointerleave");
     expect(chart.find(slot("tooltip")).exists()).toBe(false);
+  });
+
+  it("coalesces burst pointermoves into one animation frame and cancels on pointerleave", async () => {
+    const frames: FrameRequestCallback[] = [];
+    const stubRaf = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+    const stubCancel = vi.spyOn(globalThis, "cancelAnimationFrame").mockImplementation(() => undefined);
+    try {
+      const chart = mount(LineChart, { props });
+      const plot = chart.find(slot("plot"));
+      const rect = vi.fn(() => new DOMRect(100, 0, 200, 100));
+      plot.element.getBoundingClientRect = rect;
+      await plot.trigger("pointermove", { clientX: 120 });
+      await plot.trigger("pointermove", { clientX: 160 });
+      await plot.trigger("pointermove", { clientX: 252 });
+      expect(frames).toHaveLength(1);
+      expect(rect).not.toHaveBeenCalled();
+      frames.shift()!(16);
+      await nextTick();
+      expect(rect).toHaveBeenCalledTimes(1);
+      expect(chart.find(slot("tooltip")).text()).toBe("Hour 30All files100%");
+
+      await plot.trigger("pointermove", { clientX: 160 });
+      expect(frames).toHaveLength(1);
+      await plot.trigger("pointerleave");
+      expect(stubCancel).toHaveBeenCalled();
+      expect(chart.find(slot("tooltip")).exists()).toBe(false);
+    }
+    finally {
+      stubRaf.mockRestore();
+      stubCancel.mockRestore();
+    }
+  });
+
+  it("handles 150,000 points without stack overflow and binary-searches nearest x with tie-breaking", () => {
+    const points = Array.from({ length: 150_000 }, (_, i) => ({ x: i, y: i === 149_999 ? 950 : i % 100 }));
+    const steps = chartSteps([{ id: "big", label: "Big", points }]);
+    expect(steps.at(-1)).toBeGreaterThanOrEqual(950);
+
+    const xs = [0, 10, 20, 30, 40];
+    expect(chartNearest(xs, -5)).toBe(0);
+    expect(chartNearest(xs, 0)).toBe(0);
+    expect(chartNearest(xs, 37.5)).toBe(2);
+    expect(chartNearest(xs, 50)).toBe(2);
+    expect(chartNearest(xs, 105)).toBe(4);
+    expect(chartNearest([], 50)).toBe(0);
+    expect(chartNearest([5], 50)).toBe(0);
+
+    const byX = chartValuesByX(props.series);
+    expect(byX.get(30)?.[0]?.value).toBe(100);
   });
 
   it("reads each point from the keyboard, starting where the projection starts", async () => {

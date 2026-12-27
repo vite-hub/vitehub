@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import {
   consoleBodySha256,
@@ -11,6 +11,7 @@ import {
   encodeConsoleCaller,
   readConsolePublicKeys,
   readConsoleSigningKey,
+  signConsoleBytes,
   signConsoleRequest,
   verifyConsoleSignature,
 } from "../src/console-signature.ts"
@@ -142,6 +143,66 @@ describe("Console signatures", () => {
     const caller = { user: { id: "u", name: "Ada" }, via: "console" } as const
     expect(decodeConsoleCaller(encodeConsoleCaller(caller))).toEqual(caller)
     expect(decodeConsoleCaller("not base64url!")).toBeUndefined()
+  })
+
+  it("caches imported Ed25519 verify keys per raw key and invalidates immediately on rotation", async () => {
+    const first = await createConsoleKeyPair()
+    const second = await createConsoleKeyPair()
+    const firstHeaders = new Headers(await signConsoleRequest({ body, caller: { via: "cli" }, key: { name: "ROTATE", privateKey: first.privateKey }, method: "POST", now, url }))
+    const secondHeaders = new Headers(await signConsoleRequest({ body, caller: { via: "cli" }, key: { name: "ROTATE", privateKey: second.privateKey }, method: "POST", now, url }))
+    const importSpy = vi.spyOn(crypto.subtle, "importKey")
+    try {
+      const firstKeys = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_ROTATE: first.publicKey })
+      if (!(firstKeys instanceof Map)) throw new Error(firstKeys.message)
+      for (let round = 0; round < 5; round++) {
+        await expect(verifyConsoleSignature({ headers: firstHeaders, keys: firstKeys, method: "POST", now, origin: "https://app.example.com", url })).resolves.toMatchObject({ ok: true })
+      }
+      expect(importSpy).toHaveBeenCalledTimes(1)
+
+      const rotatedKeys = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_ROTATE: second.publicKey })
+      if (!(rotatedKeys instanceof Map)) throw new Error(rotatedKeys.message)
+      await expect(verifyConsoleSignature({ headers: firstHeaders, keys: rotatedKeys, method: "POST", now, origin: "https://app.example.com", url })).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_INVALID", ok: false })
+      await expect(verifyConsoleSignature({ headers: secondHeaders, keys: rotatedKeys, method: "POST", now, origin: "https://app.example.com", url })).resolves.toMatchObject({ ok: true })
+      expect(importSpy).toHaveBeenCalledTimes(2)
+
+      const current = firstKeys.get("ROTATE")
+      const replacement = rotatedKeys.get("ROTATE")
+      if (!current || !replacement) throw new Error("Missing rotation key")
+      current.set(replacement)
+      await expect(verifyConsoleSignature({ headers: firstHeaders, keys: firstKeys, method: "POST", now, origin: "https://app.example.com", url })).resolves.toMatchObject({ ok: false })
+      const original = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_ROTATE: first.publicKey })
+      if (!(original instanceof Map)) throw new Error(original.message)
+      expect(original.get("ROTATE")).not.toEqual(replacement)
+      expect(importSpy).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      importSpy.mockRestore()
+    }
+  })
+
+  it("caches imported private signing keys per seed and still rejects malformed seeds", async () => {
+    const first = await createConsoleKeyPair()
+    const second = await createConsoleKeyPair()
+    const payload = new TextEncoder().encode("payload")
+    const importSpy = vi.spyOn(crypto.subtle, "importKey")
+    try {
+      for (let round = 0; round < 5; round++) {
+        await signConsoleBytes({ name: "SIGN_A", privateKey: first.privateKey }, payload)
+      }
+      expect(importSpy).toHaveBeenCalledTimes(1)
+
+      await signConsoleBytes({ name: "SIGN_B", privateKey: second.privateKey }, payload)
+      expect(importSpy).toHaveBeenCalledTimes(2)
+
+      await signConsoleBytes({ name: "SIGN_A", privateKey: ` ${first.privateKey} ` }, payload)
+      expect(importSpy).toHaveBeenCalledTimes(2)
+
+      await expect(signConsoleBytes({ name: "SIGN_BAD", privateKey: "not-a-valid-seed" }, payload)).rejects.toThrow()
+      expect(importSpy).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      importSpy.mockRestore()
+    }
   })
 
   it("reads one CLI signing key from the env, and refuses two or a malformed one", async () => {

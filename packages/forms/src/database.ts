@@ -1,6 +1,6 @@
 import { isRecord } from "@vite-hub/internal/object"
 import { canStageHubEvent, emitCommittedHubEvent, emitHubEvent, hasHubEventListeners, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
-import { and, asc, desc, eq, is, lt, lte, ne, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, is, isNotNull, lt, lte, ne, or, sql } from "drizzle-orm"
 import { bigint, index as pgIndex, PgAsyncDatabase, pgTable, text as pgText } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import * as v from "valibot"
@@ -39,8 +39,11 @@ export const formSubmissions = sqliteTable("vitehub_form_submissions", {
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 }, table => [
-  index("vitehub_form_submissions_form").on(table.form, table.createdAt),
-  index("vitehub_form_submissions_status").on(table.status, table.createdAt),
+  index("vitehub_form_submissions_created").on(table.createdAt, table.id),
+  index("vitehub_form_submissions_form").on(table.form, table.createdAt, table.id),
+  index("vitehub_form_submissions_status").on(table.status, table.createdAt, table.id),
+  index("vitehub_form_submissions_form_status").on(table.form, table.status, table.createdAt, table.id),
+  index("vitehub_form_submissions_user_id").on(sql`json_extract(user, '$.id')`).where(sql`user IS NOT NULL`),
 ])
 
 /** The same table for a Postgres Database. Times are `bigint` columns that read as numbers. */
@@ -55,8 +58,11 @@ export const formSubmissionsPostgres = pgTable("vitehub_form_submissions", {
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 }, table => [
-  pgIndex("vitehub_form_submissions_form").on(table.form, table.createdAt),
-  pgIndex("vitehub_form_submissions_status").on(table.status, table.createdAt),
+  pgIndex("vitehub_form_submissions_created").on(table.createdAt, table.id),
+  pgIndex("vitehub_form_submissions_form").on(table.form, table.createdAt, table.id),
+  pgIndex("vitehub_form_submissions_status").on(table.status, table.createdAt, table.id),
+  pgIndex("vitehub_form_submissions_form_status").on(table.form, table.status, table.createdAt, table.id),
+  pgIndex("vitehub_form_submissions_user_id").on(sql`(("user")::jsonb ->> 'id')`).where(sql`"user" IS NOT NULL`),
 ])
 
 /** The tables of Forms, for `defineDatabase({ schema })` or a Database contribution. */
@@ -70,15 +76,21 @@ export { formsTableNames } from "./table-names.ts"
 /** The tables of `formsSchema` as SQLite statements that are safe to run on every start. */
 export const formsTables: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS `vitehub_form_submissions` (`id` text PRIMARY KEY NOT NULL, `form` text NOT NULL, `data` text NOT NULL, `page` text, `anchor` text, `user` text, `status` text NOT NULL, `created_at` integer NOT NULL, `updated_at` integer NOT NULL)",
-  "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_form` ON `vitehub_form_submissions` (`form`,`created_at`)",
-  "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_status` ON `vitehub_form_submissions` (`status`,`created_at`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_created` ON `vitehub_form_submissions` (`created_at`,`id`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_form` ON `vitehub_form_submissions` (`form`,`created_at`,`id`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_status` ON `vitehub_form_submissions` (`status`,`created_at`,`id`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_form_status` ON `vitehub_form_submissions` (`form`,`status`,`created_at`,`id`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_form_submissions_user_id` ON `vitehub_form_submissions` (json_extract(`user`, '$.id')) WHERE `user` IS NOT NULL",
 ]
 
 /** The tables of `formsPostgresSchema` as Postgres statements that are safe to run on every start. */
 export const formsPostgresTables: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS \"vitehub_form_submissions\" (\"id\" text PRIMARY KEY NOT NULL, \"form\" text NOT NULL, \"data\" text NOT NULL, \"page\" text, \"anchor\" text, \"user\" text, \"status\" text NOT NULL, \"created_at\" bigint NOT NULL, \"updated_at\" bigint NOT NULL)",
-  "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_form\" ON \"vitehub_form_submissions\" (\"form\",\"created_at\")",
-  "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_status\" ON \"vitehub_form_submissions\" (\"status\",\"created_at\")",
+  "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_created\" ON \"vitehub_form_submissions\" (\"created_at\",\"id\")",
+  "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_form\" ON \"vitehub_form_submissions\" (\"form\",\"created_at\",\"id\")",
+  "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_status\" ON \"vitehub_form_submissions\" (\"status\",\"created_at\",\"id\")",
+  "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_form_status\" ON \"vitehub_form_submissions\" (\"form\",\"status\",\"created_at\",\"id\")",
+  "CREATE INDEX IF NOT EXISTS \"vitehub_form_submissions_user_id\" ON \"vitehub_form_submissions\" (((\"user\")::jsonb ->> 'id')) WHERE \"user\" IS NOT NULL",
 ]
 
 type FormsSqliteDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
@@ -287,7 +299,10 @@ export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDa
       return row ? toSubmission(row) : undefined
     }),
     deleteUser: userId => guarded("delete the submissions of a user", async () => {
-      await db().delete(table()).where(postgres() ? sql`(${table().user})::jsonb ->> 'id' = ${userId}` : sql`json_extract(${table().user}, '$.id') = ${userId}`)
+      await db().delete(table()).where(and(
+        isNotNull(table().user),
+        postgres() ? sql`((${table().user})::jsonb ->> 'id') = ${userId}` : sql`json_extract(${table().user}, '$.id') = ${userId}`,
+      ))
     }),
     reservations: {
       list: (options: ListFormReservationsOptions = {}) => guarded("list submission reservations", async () => {

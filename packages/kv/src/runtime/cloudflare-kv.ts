@@ -8,14 +8,14 @@ import { createKVStorage } from "./create-storage.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
 import { createCursorHistory, recordCursor } from "./cursor-history.ts"
-import { assertCloudflareKVKey, assertCloudflareKVWrite, installCloudflareKVLimits, validateCloudflareKVBatch } from "./cloudflare-kv-limits.ts"
-import { chunks, kvBatchConcurrency, setItemsOneByOne } from "./batch.ts"
+import { assertCloudflareKVKey, assertCloudflareKVWrite, cloudflareKVSetOptions, installCloudflareKVLimits, validateCloudflareKVBatch } from "./cloudflare-kv-limits.ts"
+import { chunks, kvBatchConcurrency } from "./batch.ts"
 
 import type { KVDriverPage, KVItemDetails, KVPageOptions } from "../types.ts"
 import type { KVRuntimeDriver } from "./driver.ts"
 
 interface CloudflareKVNamespace {
-  get: (keys: string[], type: "text") => Promise<unknown>
+  get: (keys: string | string[], type: "text") => Promise<unknown>
   list: (options: { cursor?: string; limit: number; prefix?: string }) => Promise<unknown>
 }
 
@@ -42,6 +42,7 @@ function isCloudflareKVListPage(value: unknown): value is CloudflareKVListPage {
 }
 
 const cloudflareKVBulkGetKeys = 100
+const cloudflareKVBulkGetConcurrency = 5
 const cloudflareKVMaximumListLimit = 1000
 
 function cloudflareKVDetails(keys: readonly CloudflareKVListKey[]): Map<string, KVItemDetails> {
@@ -82,25 +83,50 @@ function createCloudflareDriver(options: Record<string, unknown>): KVRuntimeDriv
     getInstance: () => CloudflareKVNamespace | Promise<CloudflareKVNamespace>
     removeItem: NonNullable<KVRuntimeDriver["removeItem"]>
   }
+  const rawSetItem = driver.setItem
   installCloudflareKVLimits(driver)
   driver.validateBatch = validateCloudflareKVBatch
   driver.getItems = async (items) => {
     for (const item of items) assertCloudflareKVKey(item.key)
+    const uniqueKeys = [...new Set(items.map(item => item.key))]
+    if (uniqueKeys.length === 0) return []
+    const instance = await driver.getInstance()
     const values = new Map<string, string | null>()
-    for (const batch of chunks([...new Set(items.map(item => item.key))], cloudflareKVBulkGetKeys)) {
-      const page = await (await driver.getInstance()).get(batch, "text")
+    async function readBatch(batch: string[]): Promise<void> {
+      let page: unknown
+      try {
+        page = await instance.get(batch, "text")
+      }
+      catch (error) {
+        const oversized = (isRecord(error) && (error.status === 413 || error.statusCode === 413))
+          // provider-message-match: The Cloudflare KV binding can report HTTP 413 only in the error message.
+          || (error instanceof Error && /\b413\b/.test(error.message))
+        if (!oversized) throw error
+        if (batch.length === 1) {
+          const key = batch[0]!
+          const value = await instance.get(key, "text")
+          values.set(key, typeof value === "string" ? value : null)
+          return
+        }
+        const middle = Math.floor(batch.length / 2)
+        await readBatch(batch.slice(0, middle))
+        await readBatch(batch.slice(middle))
+        return
+      }
       if (!(page instanceof Map)) throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: "Cloudflare KV bulk get did not return a Map." })
       for (const key of batch) {
         const value: unknown = page.get(key)
         values.set(key, typeof value === "string" ? value : null)
       }
     }
+    await mapWithLimit(chunks(uniqueKeys, cloudflareKVBulkGetKeys), cloudflareKVBulkGetConcurrency, readBatch)
     return items.map(item => ({ key: item.key, value: values.get(item.key) ?? null }))
   }
-  const setItemsOneByOneWithLimits = setItemsOneByOne(driver)
   driver.setItems = async (items, commonOptions) => {
     for (const item of items) assertCloudflareKVWrite(item.key, item.value)
-    await setItemsOneByOneWithLimits(items, commonOptions)
+    if (!rawSetItem) return
+    const resolvedCommon = commonOptions ? cloudflareKVSetOptions(commonOptions) : undefined
+    await mapWithLimit(items, kvBatchConcurrency, async item => rawSetItem.call(driver, item.key, item.value, item.options ? cloudflareKVSetOptions({ ...commonOptions, ...item.options }) : (resolvedCommon ?? {})))
   }
   const cursorNamespace = cloudflareBindingNamespace(bindingName, namespaceId)
   const cursorHistories = createCursorHistory(cursorNamespace)
@@ -152,24 +178,28 @@ function createCloudflareDriver(options: Record<string, unknown>): KVRuntimeDriv
   }
   driver.expiryItem = async (key) => {
     assertCloudflareKVKey(key)
+    const instance = await driver.getInstance()
     let cursor: string | undefined
+    let seen: Set<string> | undefined
     do {
-      const page = await (await driver.getInstance()).list({ ...cursor ? { cursor } : {}, limit: cloudflareKVMaximumListLimit, prefix: key })
+      const page = await instance.list({ ...cursor ? { cursor } : {}, limit: 1, prefix: key })
       if (!isCloudflareKVListPage(page)) throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: "Cloudflare KV list returned an invalid page." })
-      const found = page.keys.find(item => item.name === key)
-      if (found) return found.expiration === undefined ? null : found.expiration * 1000
-      cursor = page.list_complete ? undefined : page.cursor
+      const first = page.keys[0]
+      if (first) return first.name === key ? (first.expiration === undefined ? null : first.expiration * 1000) : undefined
+      if (page.list_complete) return undefined
+      seen ??= new Set()
+      if (seen.has(page.cursor!)) throw kvErrorDiagnostics.KV_PROVIDER_INVALID_RESPONSE({ problem: "ViteHub rejected a repeated pagination cursor." })
+      seen.add(page.cursor!)
+      cursor = page.cursor
     } while (cursor)
   }
   driver.clear = async (prefix = "") => {
-    const keys: string[] = []
     let cursor: string | undefined
     do {
       const page = await driver.listKeys({ cursor, limit: cloudflareKVMaximumListLimit, prefix })
-      keys.push(...page.keys)
+      if (page.keys.length > 0) await mapWithLimit(page.keys, kvBatchConcurrency, async key => driver.removeItem(key, {}))
       cursor = page.cursor
     } while (cursor)
-    await mapWithLimit(keys, kvBatchConcurrency, async key => driver.removeItem(key, {}))
   }
   return driver
 }

@@ -1,5 +1,3 @@
-import * as v from "valibot";
-
 export type TraceObservationIdentity = {
   attributes?: Record<string, unknown>;
   name: string;
@@ -15,29 +13,34 @@ const lifecycleTerminalSuffixes = [
   "cancel",
   "cancelled",
 ] as const;
-const finiteNumberSchema = v.pipe(
-  v.number(),
-  v.check((value) => Number.isFinite(value)),
-);
-const stringSchema = v.string();
+const traceEventIdKeys = [
+  "step.id",
+  "tool.id",
+  "gen_ai.tool.call.id",
+  "approval.id",
+  "model.call.id",
+  "agent.run.id",
+  "agent.invocation.id",
+] as const;
+const standaloneStepIdentityKeys = [
+  "step.id",
+  "tool.id",
+  "gen_ai.tool.call.id",
+  "approval.id",
+  "model.call.id",
+] as const;
 
 export function isLifecycleStartObservation(name: string): boolean {
   return name.endsWith(".start") || name.endsWith(".started");
 }
 
 export function traceEventId(observation: TraceObservationIdentity): string {
-  const attributes = observation.attributes ?? {};
-  for (const key of [
-    "step.id",
-    "tool.id",
-    "gen_ai.tool.call.id",
-    "approval.id",
-    "model.call.id",
-    "agent.run.id",
-    "agent.invocation.id",
-  ]) {
-    const result = v.safeParse(stringSchema, attributes[key]);
-    if (result.success && result.output) return result.output;
+  const attributes = observation.attributes;
+  if (attributes) {
+    for (let index = 0; index < traceEventIdKeys.length; index++) {
+      const value = attributes[traceEventIdKeys[index]!];
+      if (typeof value === "string" && value.length > 0) return value;
+    }
   }
   if (
     observation.name.startsWith("agent.invocation.") &&
@@ -57,8 +60,7 @@ export function traceDurationMs(
     operation === "execute_tool"
       ? attributes["tool.durationMs"]
       : attributes["invocation.durationMs"];
-  const result = v.safeParse(finiteNumberSchema, recorded);
-  return result.success ? result.output : fallback;
+  return typeof recorded === "number" && Number.isFinite(recorded) ? recorded : fallback;
 }
 
 export function traceSpanEndMs(startMs: number, endMs: number, durationMs: number): number {
@@ -66,7 +68,14 @@ export function traceSpanEndMs(startMs: number, endMs: number, durationMs: numbe
 }
 
 export function traceStartBoundaryMs(invocationStartMs: number, spanStartMs: number[]): number {
-  return Math.min(invocationStartMs, ...spanStartMs);
+  let min = invocationStartMs;
+  if (Number.isNaN(min)) return min;
+  for (let index = 0; index < spanStartMs.length; index++) {
+    const value = spanStartMs[index]!;
+    if (Number.isNaN(value)) return Number.NaN;
+    if (value < min) min = value;
+  }
+  return min;
 }
 
 export function isDeniedApproval(operation: string, attributes: Record<string, unknown>): boolean {
@@ -91,17 +100,16 @@ export function isStandaloneCancellationObservation(name: string): boolean {
 export function isStandaloneSuccessfulLifecycleObservation(
   observation: TraceObservationIdentity,
 ): boolean {
-  const attributes = observation.attributes ?? {};
-  const hasStepIdentity = [
-    "step.id",
-    "tool.id",
-    "gen_ai.tool.call.id",
-    "approval.id",
-    "model.call.id",
-  ].some((key) => {
-    const result = v.safeParse(stringSchema, attributes[key]);
-    return result.success && result.output.length > 0;
-  });
+  const attributes = observation.attributes;
+  if (!attributes) return false;
+  let hasStepIdentity = false;
+  for (let index = 0; index < standaloneStepIdentityKeys.length; index++) {
+    const value = attributes[standaloneStepIdentityKeys[index]!];
+    if (typeof value === "string" && value.length > 0) {
+      hasStepIdentity = true;
+      break;
+    }
+  }
   return (
     hasStepIdentity &&
     (observation.name.endsWith(".finish") ||
@@ -152,6 +160,7 @@ export function invocationSpanStatus(
 export function invocationOutcomeTimestamp(
   status: "cancelled" | "completed" | "failed" | "pending" | "running",
   timestamps: {
+    origin?: string;
     cancelledAt?: string;
     completedAt?: string;
     failedAt?: string;
@@ -160,6 +169,7 @@ export function invocationOutcomeTimestamp(
 ): string | undefined {
   if (status === "cancelled") return timestamps.cancelledAt ?? timestamps.updatedAt;
   if (status === "completed") return timestamps.completedAt ?? timestamps.updatedAt;
+  if (status === "failed" && timestamps.origin === "otlp" && timestamps.completedAt) return timestamps.completedAt;
   if (status === "failed") return timestamps.failedAt ?? timestamps.updatedAt;
   return timestamps.updatedAt;
 }
@@ -444,7 +454,9 @@ export function traceTree<Span extends TraceTreeSpan>(spans: readonly Span[]): T
     if (span === root) continue;
     const parent = span.parentSpanId ? bySpanId.get(span.parentSpanId) : undefined;
     const key = parent && parent !== span ? parent : root;
-    children.set(key, [...(children.get(key) ?? []), span]);
+    const siblings = children.get(key);
+    if (siblings) siblings.push(span);
+    else children.set(key, [span]);
   }
   for (const group of children.values())
     group.sort((left, right) => left.startMs - right.startMs || left.sequence - right.sequence);

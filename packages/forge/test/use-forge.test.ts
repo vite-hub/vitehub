@@ -222,6 +222,23 @@ describe("useForge() with a GitHub App", () => {
     expect(JSON.stringify(error)).not.toContain("BEGIN PRIVATE KEY")
   })
 
+  it.each([401, 403, 404])("evicts cached repo installation after HTTP %i from token minting so the next call re-resolves", async (status) => {
+    const forge = useForge({ baseUrl: github.url, env: appEnv() })
+    await expect(forge.token({ repository: "acme/web" })).resolves.toMatchObject([undefined, { token: "ghs_42_1" }])
+    await expect(forge.token({ repository: "acme/web" })).resolves.toMatchObject([undefined, { token: "ghs_42_1" }])
+    expect(github.count("GET", "/repos/acme/web/installation")).toBe(1)
+
+    github.tokenStatus = status
+    const [error] = await forge.token({ repository: "acme/web", refresh: true })
+    expect(error).toMatchObject({ code: "FORGE_REQUEST_FAILED" })
+    expect(github.count("GET", "/repos/acme/web/installation")).toBe(2)
+
+    github.tokenStatus = 201
+    github.installations.set("acme/web", 99)
+    await expect(forge.token({ repository: "acme/web" })).resolves.toMatchObject([undefined, { token: expect.stringMatching(/^ghs_99_/) }])
+    expect(github.count("GET", "/repos/acme/web/installation")).toBe(3)
+  })
+
   it("returns FORGE_REQUEST_FAILED when the private key does not belong to the App", async () => {
     const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "pem", type: "pkcs8" }).toString()
     const [error] = await useForge({ baseUrl: github.url, env: appEnv({ VITEHUB_GITHUB_PRIVATE_KEY: other }) }).app()

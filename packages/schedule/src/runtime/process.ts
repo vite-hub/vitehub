@@ -11,7 +11,7 @@ import { createProcessWakeDriver, DEFAULT_CATCH_UP_MS } from "../internal/proces
 import { scheduleErrorDiagnostics } from "../error-diagnostics.ts"
 import { createScheduleError } from "../errors.ts"
 import { createOccurrenceClaims } from "./claims.ts"
-import { isScheduleDue } from "./due.ts"
+import { isScheduleDue, scheduleOccurrencesBetween } from "./due.ts"
 import { executeStaticSchedule, toRunId } from "./execute.ts"
 import { markLoggedScheduleError } from "./static.ts"
 import { getScheduleOccurrenceClaims, getScheduleRunStore, getScheduleRuntimeRegistry, registerProcessScheduleDefinitions, setProcessScheduleRuntimeInstallation, setScheduleOccurrenceClaims, setScheduleRunStore, setScheduleRuntimeRegistry } from "./state.ts"
@@ -207,6 +207,14 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
       const [run] = await options.scheduleRunStore.listRuns({ scheduleId, idPrefix: "srun_static_", limit: 1 })
       return run?.scheduledAt
     },
+    ...(options.scheduleRunStore.listRunsBatch && {
+      async latestScheduledAtBatch(scheduleIds) {
+        const results = await options.scheduleRunStore.listRunsBatch!(
+          scheduleIds.map(scheduleId => ({ scheduleId, idPrefix: "srun_static_", limit: 1 })),
+        )
+        return results.map(runs => runs[0]?.scheduledAt)
+      },
+    }),
     reportError,
     retries() {
       const currentMinute = Math.floor((options.now?.() ?? new Date()).getTime() / minuteMs) * minuteMs
@@ -275,11 +283,12 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
   async function recoverUnfinishedOccurrences(): Promise<void> {
     if (catchUpMs <= 0) return
     const currentMinute = Math.floor((options.now?.() ?? new Date()).getTime() / minuteMs) * minuteMs
-    const since = currentMinute - catchUpMs
+    const firstMinute = Math.ceil((currentMinute - catchUpMs) / minuteMs) * minuteMs
+    if (firstMinute >= currentMinute) return
     const batchSize = 16
     for (const entry of definitions.values()) {
       try {
-        const cron = scheduleCronRecord(entry)
+        const schedule = scheduleCronRecord(entry)
         let dueIds: string[] = []
         const recoverBatch = async (ids: string[]) => {
           for (const run of await readRecoveryRuns(ids)) {
@@ -287,13 +296,15 @@ async function installRuntime(options: ProcessScheduleRuntimeOptions): Promise<S
             held.set(run.id, { scheduleId: entry.name, scheduledAt: run.scheduledAt })
           }
         }
-        for (let minute = currentMinute - minuteMs; minute >= since; minute -= minuteMs) {
-          const scheduledAt = new Date(minute)
-          if (!isScheduleDue(cron, scheduledAt)) continue
-          dueIds.push(toRunId("static", entry.name, scheduledAt))
-          if (dueIds.length === batchSize) {
-            await recoverBatch(dueIds)
-            dueIds = []
+        for (let end = currentMinute; end > firstMinute; end -= 24 * 60 * minuteMs) {
+          const start = Math.max(firstMinute, end - 24 * 60 * minuteMs)
+          const occurrences = scheduleOccurrencesBetween(schedule, start, end)
+          for (let index = occurrences.length - 1; index >= 0; index--) {
+            dueIds.push(toRunId("static", entry.name, occurrences[index]!))
+            if (dueIds.length === batchSize) {
+              await recoverBatch(dueIds)
+              dueIds = []
+            }
           }
         }
         if (dueIds.length > 0) await recoverBatch(dueIds)

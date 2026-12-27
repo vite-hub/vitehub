@@ -1,7 +1,15 @@
+/*
+ * Owns runtime contexts, execution authority descriptors, capability handles, waitUntil controllers,
+ * trace event logs, and OpenTelemetry span/log projections.
+ *
+ * Trace attribute projection lives in `internal/trace-attributes.ts`, and trace activity/payload
+ * snapshotting lives in `internal/trace-payload.ts`.
+ */
 import { isRuntimeObject } from "./internal/runtime-type.ts"
 import { ViteHubError } from "./errors.ts"
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { normalizeTraceAttributes } from "./internal/trace-attributes.ts"
+import { normalizedTraceActivity, normalizedTracePayload } from "./internal/trace-payload.ts"
 
 import type { ViteHubContext } from "./standard-context.ts"
 
@@ -371,347 +379,6 @@ function timestamp(value: Date | string | undefined): string {
   return new Date().toISOString()
 }
 
-function normalizedTraceActivity(activity: TraceActivityContext | undefined): TraceActivityContext | undefined {
-  if (!activity || typeof activity !== "object") return
-  try {
-    if (Array.isArray(activity)) return
-    const owner = Object.getOwnPropertyDescriptor(activity, "owner")
-    const phase = Object.getOwnPropertyDescriptor(activity, "phase")
-    if (!owner || !("value" in owner) || !phase || !("value" in phase)) return
-    if (owner.value !== "agent" && owner.value !== "vitehub") return
-    if (!["delivery", "execution", "setup", "teardown"].includes(phase.value)) return
-    return { owner: owner.value, phase: phase.value }
-  }
-  catch {
-    return
-  }
-}
-
-function reflectedMapEntries(value: unknown): Array<[unknown, unknown]> | undefined {
-  if (!value || typeof value !== "object") return
-  try {
-    return Array.from(Map.prototype.entries.call(value))
-  }
-  catch {
-    return
-  }
-}
-
-function reflectedSetValues(value: unknown): unknown[] | undefined {
-  if (!value || typeof value !== "object") return
-  try {
-    return Array.from(Set.prototype.values.call(value))
-  }
-  catch {
-    return
-  }
-}
-
-function isCryptoKey(value: unknown): boolean {
-  if (!value || typeof value !== "object") return false
-  const CryptoKeyConstructor = Object.getOwnPropertyDescriptor(globalThis, "CryptoKey")?.value
-  return typeof CryptoKeyConstructor === "function" && value instanceof CryptoKeyConstructor
-}
-
-interface WebAssemblyIntrinsics {
-  Memory?: new (descriptor: { initial: number, maximum: number, shared: boolean }) => { buffer: ArrayBufferLike }
-  Module?: (abstract new (...args: never[]) => object) & { exports: (module: object) => unknown }
-}
-
-function webAssembly(): WebAssemblyIntrinsics | undefined {
-  // SAFETY: Node, Bun, Deno, workerd, and browsers define this standard global with the declared members.
-  return (globalThis as { WebAssembly?: WebAssemblyIntrinsics }).WebAssembly
-}
-
-function isWebAssemblyModule(value: unknown): boolean {
-  const Module = webAssembly()?.Module
-  if (!value || typeof value !== "object" || !Module) return false
-  if (value instanceof Module) return true
-  try {
-    Module.exports(value)
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
-function captureSharedBufferByteLength(): (() => unknown) | undefined {
-  try {
-    const Memory = webAssembly()?.Memory
-    const sample = typeof SharedArrayBuffer === "function"
-      ? new SharedArrayBuffer(0)
-      : Memory && new Memory({ initial: 0, maximum: 1, shared: true }).buffer
-    return sample ? Object.getOwnPropertyDescriptor(Object.getPrototypeOf(sample), "byteLength")?.get : undefined
-  }
-  catch {
-    return
-  }
-}
-
-const sharedBufferByteLength = /* @__PURE__ */ captureSharedBufferByteLength()
-
-function isSharedArrayBuffer(value: unknown): boolean {
-  if (!sharedBufferByteLength || !value || typeof value !== "object") return false
-  try {
-    sharedBufferByteLength.call(value)
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
-function containsSharedArrayBuffer(value: unknown, seen = new Set<object>()): boolean {
-  if (!value || typeof value !== "object") return false
-  if (isSharedArrayBuffer(value)) return true
-  const WebAssemblyMemory = webAssembly()?.Memory
-  if (WebAssemblyMemory && value instanceof WebAssemblyMemory) {
-    return isSharedArrayBuffer(value.buffer)
-  }
-  if (seen.has(value)) return false
-  seen.add(value)
-  if (ArrayBuffer.isView(value)) return containsSharedArrayBuffer(value.buffer, seen)
-  const mapEntries = reflectedMapEntries(value)
-  if (mapEntries) {
-    return mapEntries.some(([key, entry]) => containsSharedArrayBuffer(key, seen) || containsSharedArrayBuffer(entry, seen))
-  }
-  const setValues = reflectedSetValues(value)
-  if (setValues) return setValues.some(entry => containsSharedArrayBuffer(entry, seen))
-  return Reflect.ownKeys(value).some((key) => {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    return descriptor !== undefined && "value" in descriptor && containsSharedArrayBuffer(descriptor.value, seen)
-  })
-}
-
-function reflectedRegExpState(value: unknown): { flags: string, lastIndex: number, source: string } | undefined {
-  if (!value || typeof value !== "object") return
-  try {
-    const source = Object.getOwnPropertyDescriptor(RegExp.prototype, "source")?.get?.call(value)
-    const flags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags")?.get?.call(value)
-    const lastIndex = Reflect.get(value, "lastIndex")
-    if (typeof source !== "string" || typeof flags !== "string" || typeof lastIndex !== "number") return
-    return { flags, lastIndex, source }
-  }
-  catch {
-    return
-  }
-}
-
-function reflectedArrayBufferViewState(value: unknown): { byteLength: number, kind: string } | undefined {
-  if (!ArrayBuffer.isView(value)) return
-  try {
-    const bufferConstructor = Object.getOwnPropertyDescriptor(globalThis, "Buffer")?.value ?? globalThis.Buffer
-    const isBuffer = typeof bufferConstructor === "function"
-      ? Object.getOwnPropertyDescriptor(bufferConstructor, "isBuffer")?.value
-      : undefined
-    const isNodeBuffer = typeof isBuffer === "function"
-      && Reflect.apply(isBuffer, bufferConstructor, [value]) === true
-    const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype)
-    if (isNodeBuffer) {
-      const byteLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength")?.get?.call(value)
-      return typeof byteLength === "number" ? { byteLength, kind: "Buffer" } : undefined
-    }
-    const typedArrayTag = Object.getOwnPropertyDescriptor(typedArrayPrototype, Symbol.toStringTag)?.get?.call(value)
-    if (typeof typedArrayTag === "string") {
-      const byteLength = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength")?.get?.call(value)
-      return typeof byteLength === "number" ? { byteLength, kind: typedArrayTag } : undefined
-    }
-    const dataViewByteLength = Object.getOwnPropertyDescriptor(DataView.prototype, "byteLength")?.get?.call(value)
-    return typeof dataViewByteLength === "number" ? { byteLength: dataViewByteLength, kind: "DataView" } : undefined
-  }
-  catch {
-    return
-  }
-}
-
-interface ReflectedBlobState {
-  intrinsicSymbols: ReadonlySet<symbol>
-  lastModified?: number
-  name?: string
-  size: number
-  type: string
-}
-
-function reflectedBlobState(value: unknown): ReflectedBlobState | undefined {
-  const BlobConstructor = globalThis.Blob
-  if (typeof BlobConstructor !== "function" || !(value instanceof BlobConstructor)) return
-  try {
-    const FileConstructor = globalThis.File
-    const file = typeof FileConstructor === "function" && value instanceof FileConstructor ? value : undefined
-    const intrinsic = file ? new FileConstructor([], "") : new BlobConstructor([])
-    const size = Object.getOwnPropertyDescriptor(BlobConstructor.prototype, "size")?.get?.call(value)
-    const type = Object.getOwnPropertyDescriptor(BlobConstructor.prototype, "type")?.get?.call(value)
-    if (typeof size !== "number" || typeof type !== "string") return
-    const state: ReflectedBlobState = {
-      intrinsicSymbols: new Set(Reflect.ownKeys(intrinsic).filter((key): key is symbol =>
-        typeof key === "symbol" && Object.getOwnPropertyDescriptor(intrinsic, key)?.enumerable === true
-      )),
-      size,
-      type,
-    }
-    if (file) {
-      const lastModified = Object.getOwnPropertyDescriptor(FileConstructor.prototype, "lastModified")?.get?.call(file)
-      const name = Object.getOwnPropertyDescriptor(FileConstructor.prototype, "name")?.get?.call(file)
-      if (typeof lastModified !== "number" || typeof name !== "string") return
-      state.lastModified = lastModified
-      state.name = name
-    }
-    return state
-  }
-  catch {
-    return
-  }
-}
-
-function containsUnsafeStructuredCloneState(value: unknown, seen = new Set<object>()): boolean {
-  if (!value || typeof value !== "object" || seen.has(value)) return false
-  if (isCryptoKey(value) || isWebAssemblyModule(value)) return true
-  seen.add(value)
-  for (const key of Reflect.ownKeys(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    if (!descriptor?.enumerable) continue
-    if (!("value" in descriptor) || containsUnsafeStructuredCloneState(descriptor.value, seen)) return true
-  }
-  for (const key of ["cause", "errors"] as const) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    if (descriptor && (!("value" in descriptor) || containsUnsafeStructuredCloneState(descriptor.value, seen))) return true
-  }
-  const mapEntries = reflectedMapEntries(value)
-  if (mapEntries) {
-    for (const [key, entry] of mapEntries) {
-      if (containsUnsafeStructuredCloneState(key, seen) || containsUnsafeStructuredCloneState(entry, seen)) return true
-    }
-  }
-  else {
-    const setValues = reflectedSetValues(value)
-    if (setValues) {
-      for (const entry of setValues) {
-        if (containsUnsafeStructuredCloneState(entry, seen)) return true
-      }
-    }
-  }
-  return false
-}
-
-function preservesEnumerableFields(source: unknown, snapshot: unknown, seen = new Map<object, object>()): boolean {
-  if (!source || typeof source !== "object") return true
-  if (!snapshot || typeof snapshot !== "object") return false
-  if (seen.has(source)) return seen.get(source) === snapshot
-  seen.set(source, snapshot)
-
-  const sourceView = reflectedArrayBufferViewState(source)
-  if (sourceView) {
-    const snapshotView = reflectedArrayBufferViewState(snapshot)
-    if (!snapshotView || sourceView.kind !== snapshotView.kind || sourceView.byteLength !== snapshotView.byteLength) return false
-  }
-  if (source instanceof Date && (!(snapshot instanceof Date) || !Object.is(source.getTime(), snapshot.getTime()))) return false
-  const sourceRegExp = reflectedRegExpState(source)
-  if (sourceRegExp) {
-    const snapshotRegExp = reflectedRegExpState(snapshot)
-    if (!snapshotRegExp
-      || sourceRegExp.source !== snapshotRegExp.source
-      || sourceRegExp.flags !== snapshotRegExp.flags
-      || sourceRegExp.lastIndex !== snapshotRegExp.lastIndex) return false
-  }
-  const sourceBlob = reflectedBlobState(source)
-  if (sourceBlob) {
-    const snapshotBlob = reflectedBlobState(snapshot)
-    if (!snapshotBlob
-      || sourceBlob.size !== snapshotBlob.size
-      || sourceBlob.type !== snapshotBlob.type
-      || sourceBlob.name !== snapshotBlob.name
-      || sourceBlob.lastModified !== snapshotBlob.lastModified) return false
-  }
-  const sourceAggregateErrors = Object.getOwnPropertyDescriptor(source, "errors")
-  if (sourceAggregateErrors && "value" in sourceAggregateErrors) {
-    const snapshotAggregateErrors = Object.getOwnPropertyDescriptor(snapshot, "errors")
-    if (!snapshotAggregateErrors
-      || !("value" in snapshotAggregateErrors)
-      || !preservesEnumerableFields(sourceAggregateErrors.value, snapshotAggregateErrors.value, seen)) return false
-  }
-  if (source instanceof AggregateError) {
-    if (!(snapshot instanceof AggregateError)
-      || source.name !== snapshot.name
-      || source.message !== snapshot.message
-      || !preservesEnumerableFields(source.errors, snapshot.errors, seen)
-      || !preservesEnumerableFields(source.cause, snapshot.cause, seen)) return false
-  }
-  else if (source instanceof DOMException) {
-    if (!(snapshot instanceof DOMException)
-      || source.name !== snapshot.name
-      || source.message !== snapshot.message
-      || source.code !== snapshot.code) return false
-  }
-  else if (source instanceof Error) {
-    if (!(snapshot instanceof Error)
-      || source.name !== snapshot.name
-      || source.message !== snapshot.message
-      || !preservesEnumerableFields(source.cause, snapshot.cause, seen)) return false
-  }
-
-  for (const key of Reflect.ownKeys(source)) {
-    const sourceDescriptor = Object.getOwnPropertyDescriptor(source, key)
-    if (!sourceDescriptor?.enumerable) continue
-    if (typeof key === "symbol") {
-      if (sourceBlob?.intrinsicSymbols.has(key)) continue
-      return false
-    }
-    if (!("value" in sourceDescriptor)) return false
-    const snapshotDescriptor = Object.getOwnPropertyDescriptor(snapshot, key)
-    if (!snapshotDescriptor || !("value" in snapshotDescriptor)) return false
-    if (!preservesEnumerableFields(sourceDescriptor.value, snapshotDescriptor.value, seen)) return false
-  }
-  const sourceMapEntries = reflectedMapEntries(source)
-  if (sourceMapEntries) {
-    const snapshotEntries = reflectedMapEntries(snapshot)
-    if (!snapshotEntries || sourceMapEntries.length !== snapshotEntries.length) return false
-    return sourceMapEntries.every(([key, value], index) => {
-      const snapshotEntry = snapshotEntries[index]
-      return snapshotEntry !== undefined
-        && preservesEnumerableFields(key, snapshotEntry[0], seen)
-        && preservesEnumerableFields(value, snapshotEntry[1], seen)
-    })
-  }
-  const sourceSetValues = reflectedSetValues(source)
-  if (sourceSetValues) {
-    const snapshotValues = reflectedSetValues(snapshot)
-    if (!snapshotValues || sourceSetValues.length !== snapshotValues.length) return false
-    return sourceSetValues.every((value, index) => preservesEnumerableFields(value, snapshotValues[index], seen))
-  }
-  return true
-}
-
-function normalizedTracePayload(payload: TraceEventPayload | undefined): TraceEventPayload | undefined {
-  if (payload === undefined) return
-  if (!payload || typeof payload !== "object") return { visibility: "private" }
-  try {
-    if (Array.isArray(payload)) return { visibility: "private" }
-    const visibility = Object.getOwnPropertyDescriptor(payload, "visibility")
-    if (!visibility || !("value" in visibility)) return { visibility: "private" }
-    if (visibility.value === "public") {
-      const value = Object.getOwnPropertyDescriptor(payload, "value")
-      if (value && "value" in value && !containsUnsafeStructuredCloneState(value.value)) {
-        const snapshot = structuredClone(value.value)
-        if (preservesEnumerableFields(value.value, snapshot) && !containsSharedArrayBuffer(snapshot)) {
-          return { value: snapshot, visibility: "public" }
-        }
-      }
-    }
-    if (visibility.value === "summary") {
-      const summary = Object.getOwnPropertyDescriptor(payload, "summary")
-      if (summary && "value" in summary && typeof summary.value === "string") {
-        return { summary: summary.value, visibility: "summary" }
-      }
-    }
-    if (visibility.value === "redacted") return { visibility: "redacted" }
-  }
-  catch {
-    return { visibility: "private" }
-  }
-  return { visibility: "private" }
-}
-
 function traceEventAttributes(
   event: Pick<TraceEvent, "activity" | "attributes" | "payload">,
   content: TraceEventContentPolicy,
@@ -758,7 +425,12 @@ function snapshotTraceContext({ id, parentId, sampled }: TraceContext): TraceCon
   return trace
 }
 
-function normalizeTraceEvent(event: TraceEvent, sequence: number, content: TraceEventContentPolicy): TraceEventLogEntry {
+/** Normalize one trace event into a log entry without allocating a TraceEventLog. */
+export function normalizeTraceEvent(
+  event: TraceEvent,
+  sequence = 1,
+  content: TraceEventContentPolicy = "metadata",
+): TraceEventLogEntry {
   const { activity: rawActivity, attributes: _attributes, payload: rawPayload, ...rest } = event
   const activity = normalizedTraceActivity(rawActivity)
   const payload = normalizedTracePayload(rawPayload)
@@ -784,6 +456,41 @@ export async function emitTraceEvent<TContext extends RuntimeHostContext<any>>(
   })
 }
 
+const fallbackCloneSentinel: unique symbol = Symbol("fallback-clone")
+
+function tryClonePlainValue(value: unknown, seen: Set<object>, depth: number): unknown {
+  if (value === null || typeof value !== "object") return value
+  if (depth > 32 || seen.has(value)) return fallbackCloneSentinel
+  seen.add(value)
+  if (Array.isArray(value)) {
+    if (Object.keys(value).length !== value.length) return fallbackCloneSentinel
+    const out: unknown[] = []
+    for (let index = 0; index < value.length; index += 1) {
+      if (!Object.hasOwn(value, index)) return fallbackCloneSentinel
+      const cloned = tryClonePlainValue(value[index], seen, depth + 1)
+      if (cloned === fallbackCloneSentinel) return fallbackCloneSentinel
+      out.push(cloned)
+    }
+    return out
+  }
+  const proto: unknown = Object.getPrototypeOf(value)
+  if (proto !== null && Object.getPrototypeOf(proto) !== null) return fallbackCloneSentinel
+  const out: Record<string, unknown> = proto === null ? Object.create(null) : {}
+  for (const [key, item] of Object.entries(value)) {
+    const cloned = tryClonePlainValue(item, seen, depth + 1)
+    if (cloned === fallbackCloneSentinel) return fallbackCloneSentinel
+    if (key === "__proto__") Object.defineProperty(out, key, { configurable: true, enumerable: true, value: cloned, writable: true })
+    else out[key] = cloned
+  }
+  return out
+}
+
+function clonePublicPayloadValue(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value
+  const fast = tryClonePlainValue(value, new Set(), 0)
+  return fast === fallbackCloneSentinel ? structuredClone(value) : fast
+}
+
 export function createTraceEventLog(options: TraceEventLogOptions = {}): TraceEventLog {
   const content = options.content || "metadata"
   const entries: TraceEventLogEntry[] = []
@@ -793,7 +500,9 @@ export function createTraceEventLog(options: TraceEventLogOptions = {}): TraceEv
     if (entry.activity) copy.activity = { ...entry.activity }
     if (entry.attributes) copy.attributes = { ...entry.attributes }
     if (entry.payload) {
-      copy.payload = structuredClone(entry.payload)
+      copy.payload = entry.payload.visibility === "public"
+        ? { value: clonePublicPayloadValue(entry.payload.value), visibility: "public" }
+        : { ...entry.payload }
       if (copy.payload.visibility === "public" && copy.attributes) {
         copy.attributes["vitehub.payload.value"] = copy.payload.value
       }
@@ -804,7 +513,7 @@ export function createTraceEventLog(options: TraceEventLogOptions = {}): TraceEv
     async append(event) {
       const entry = normalizeTraceEvent(event, entries.length + 1, content)
       entries.push(entry)
-      await options.onEntry?.(cloneEntry(entry))
+      if (options.onEntry) await options.onEntry(cloneEntry(entry))
       return cloneEntry(entry)
     },
     entries() {
@@ -869,18 +578,25 @@ function isTraceRunFailureEvidence(event: TraceEventLogEntry): boolean {
 }
 
 export function deriveTraceRuns(events: Iterable<TraceEventLogEntry>): TraceRunView[] {
-  const groups = new Map<string, TraceEventLogEntry[]>()
+  const groups = new Map<string, { entries: TraceEventLogEntry[], lastSequence: number, sorted: boolean }>()
   for (const event of events) {
     const id = runId(event)
     const group = groups.get(id)
-    if (group) group.push(event)
-    else groups.set(id, [event])
+    if (group) {
+      if (event.sequence < group.lastSequence) group.sorted = false
+      group.lastSequence = event.sequence
+      group.entries.push(event)
+    }
+    else {
+      groups.set(id, { entries: [event], lastSequence: event.sequence, sorted: true })
+    }
   }
 
   return [...groups.entries()].map(([id, group]) => {
-    const sorted = group.sort((a, b) => a.sequence - b.sequence)
+    const sorted = group.sorted ? group.entries : group.entries.sort((a, b) => a.sequence - b.sequence)
     const first = sorted[0]!
     const steps = new Map<string, TraceStepView>()
+    const stepStartMs = new Map<string, number>()
     for (const event of sorted) {
       const id = stepId(event)
       if (!id) continue
@@ -900,21 +616,42 @@ export function deriveTraceRuns(events: Iterable<TraceEventLogEntry>): TraceRunV
         continue
       }
       existing.events.push(event)
-      const attributes = { ...existing.attributes }
-      if (event.attributes?.["vitehub.payload.visibility"] !== undefined) {
-        delete attributes["vitehub.payload.summary"]
-        delete attributes["vitehub.payload.value"]
-        delete attributes["vitehub.payload.visibility"]
+      const eventAttributes = event.attributes
+      if (eventAttributes) {
+        let attributes = existing.attributes
+        if (attributes && eventAttributes["vitehub.payload.visibility"] !== undefined) {
+          delete attributes["vitehub.payload.summary"]
+          delete attributes["vitehub.payload.value"]
+          delete attributes["vitehub.payload.visibility"]
+        }
+        for (const key in eventAttributes) {
+          if (!Object.hasOwn(eventAttributes, key) || key === "vitehub.activity.owner" || key === "vitehub.activity.phase") continue
+          attributes ??= {}
+          attributes[key] = eventAttributes[key]
+        }
+        let hasKeys = false
+        if (attributes) {
+          for (const _key in attributes) {
+            hasKeys = true
+            break
+          }
+        }
+        existing.attributes = hasKeys ? attributes : undefined
       }
-      existing.attributes = stepTraceAttributes({ ...attributes, ...event.attributes })
       if (status !== "running") {
         existing.endTime = event.timestamp
         existing.status = status
-        existing.durationMs = durationMs(existing.startTime, existing.endTime)
+        let startMs = stepStartMs.get(id)
+        if (startMs === undefined) {
+          startMs = millis(existing.startTime)
+          stepStartMs.set(id, startMs)
+        }
+        const diff = millis(existing.endTime) - startMs
+        existing.durationMs = Number.isFinite(diff) && diff >= 0 ? diff : undefined
       }
     }
 
-    const terminal = sorted.slice().reverse().find(isTraceRunTerminal)
+    const terminal = sorted.findLast(isTraceRunTerminal)
     const failed = sorted.some(isTraceRunFailureEvidence)
     const status: TraceRunStatus = failed || (terminal && isTraceRunError(terminal))
       ? "failed"
@@ -936,16 +673,32 @@ export function deriveTraceRuns(events: Iterable<TraceEventLogEntry>): TraceRunV
   })
 }
 
-function traceRunTraceId(run: TraceRunView): string {
-  return firstString(...run.events.map(event => event.trace?.id), run.id) || run.id
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined
 }
 
-function traceRunParentId(run: TraceRunView): string | undefined {
-  return firstString(...run.events.map(event => event.trace?.parentId))
+function isExcludedAggregateAttributeKey(key: string): boolean {
+  return key === "vitehub.activity.owner"
+    || key === "vitehub.activity.phase"
+    || key === "vitehub.payload.summary"
+    || key === "vitehub.payload.value"
+    || key === "vitehub.payload.visibility"
+}
+
+function traceRunTraceId(run: TraceRunView): string {
+  for (const event of run.events) {
+    const id = nonEmptyString(event.trace?.id)
+    if (id) return id
+  }
+  return run.id
 }
 
 function traceRunSpanId(run: TraceRunView): string {
-  return firstString(...run.events.map(event => event.attributes?.["agent.invocation.id"]), run.id) || run.id
+  for (const event of run.events) {
+    const id = nonEmptyString(event.attributes?.["agent.invocation.id"])
+    if (id) return id
+  }
+  return run.id
 }
 
 function stepSpanId(runSpanId: string, stepId: string): string {
@@ -1059,30 +812,63 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
     attributes: traceEventAttributes(entry, options.content === "metadata" ? "metadata" : "content"),
   }))
   return deriveTraceRuns(entries).flatMap((run) => {
-    const rawParentSpanId = firstString(...run.events.map(event => event.attributes?.["agent.invocation.parent.invocation.id"])) ?? traceRunParentId(run)
-    const rawTraceId = traceRunTraceId(run)
-    const parentToolId = firstString(...run.events.map(event => event.attributes?.["agent.invocation.parent.tool.id"]))
+    let rawParentInvocationId: string | undefined
+    let rawTraceParentId: string | undefined
+    let rawTraceId: string | undefined
+    let parentToolId: string | undefined
+    let rawRunSpanId: string | undefined
+    let errorMessage: string | undefined
+    let runAttrs: Record<string, unknown> | undefined
+    const runSpanEvents: OpenTelemetrySpanEventView[] = []
+
+    for (const event of run.events) {
+      const attrs = event.attributes
+      if (rawParentInvocationId === undefined && attrs) rawParentInvocationId = nonEmptyString(attrs["agent.invocation.parent.invocation.id"])
+      if (rawTraceParentId === undefined) rawTraceParentId = nonEmptyString(event.trace?.parentId)
+      if (rawTraceId === undefined) rawTraceId = nonEmptyString(event.trace?.id)
+      if (parentToolId === undefined && attrs) parentToolId = nonEmptyString(attrs["agent.invocation.parent.tool.id"])
+      if (rawRunSpanId === undefined && attrs) rawRunSpanId = nonEmptyString(attrs["agent.invocation.id"])
+      if (attrs) {
+        const message = nonEmptyString(attrs["error.message"])
+        if (message !== undefined) errorMessage = message
+      }
+      if (!stepId(event)) {
+        if (attrs) {
+          for (const key in attrs) {
+            if (!Object.hasOwn(attrs, key) || isExcludedAggregateAttributeKey(key)) continue
+            runAttrs ??= {}
+            runAttrs[key] = attrs[key]
+          }
+        }
+        runSpanEvents.push({
+          ...(attrs ? { attributes: attrs } : {}),
+          name: event.name,
+          time: event.timestamp,
+        })
+      }
+    }
+
+    const rawParentSpanId = rawParentInvocationId ?? rawTraceParentId
+    const resolvedTraceId = rawTraceId ?? run.id
     const parentRunSpanId = rawParentSpanId ? openTelemetryId(rawParentSpanId, 16) : undefined
     const parentSpanId = parentRunSpanId && parentToolId ? stepSpanId(parentRunSpanId, parentToolId) : parentRunSpanId
-    const spanId = openTelemetryId(traceRunSpanId(run), 16)
-    const traceId = openTelemetryId(rawTraceId, 32)
-    const attributes = aggregateTraceAttributes(Object.assign({}, ...run.events.filter(event => !stepId(event)).map(event => event.attributes || {})))
-    const spanEvents = (events: TraceEventLogEntry[]): OpenTelemetrySpanEventView[] => events.map(event => ({
+    const spanId = openTelemetryId(rawRunSpanId ?? run.id, 16)
+    const traceId = openTelemetryId(resolvedTraceId, 32)
+    const spanEvents = (stepEvents: TraceEventLogEntry[]): OpenTelemetrySpanEventView[] => stepEvents.map(event => ({
       ...(event.attributes ? { attributes: event.attributes } : {}),
       name: event.name,
       time: event.timestamp,
     }))
-    const errorMessage = firstString(...run.events.slice().reverse().map(event => event.attributes?.["error.message"]))
     return [
       {
         attributes: {
-          ...attributes,
+          ...runAttrs,
           "vitehub.run.id": run.id,
           ...(rawParentSpanId ? { "vitehub.trace.parentId": rawParentSpanId } : {}),
-          "vitehub.trace.id": rawTraceId,
+          "vitehub.trace.id": resolvedTraceId,
         },
         endTime: run.endTime,
-        events: spanEvents(run.events.filter(event => !stepId(event))),
+        events: runSpanEvents,
         name: "vitehub.run",
         ...(parentSpanId ? { parentSpanId } : {}),
         spanId,

@@ -29,7 +29,7 @@ export default definePayments({
 })
 ```
 
-`server/payments.ts` turns on the default Database and adds the `vitehub_payments` table. Generate the migration:
+`server/payments.ts` turns on the default Database and adds the `vitehub_payments` and `vitehub_payment_sessions` tables. Generate the migration:
 
 ```bash [commands/migrate]
 pnpm vitehub database generate
@@ -100,7 +100,7 @@ curl -X POST http://localhost:3000/api/buy
 Without `STRIPE_SECRET_KEY`, the dev server answers with a local pay page:
 
 ```json [output/checkout.json]
-{ "url": "http://localhost:3000/_vitehub/payments/local/cs_local_…?success=http%3A%2F%2Flocalhost%3A3000%2Fthanks&cancel=http%3A%2F%2Flocalhost%3A3000%2Fcart", "session": "cs_local_…" }
+{ "url": "http://localhost:3000/_vitehub/payments/local/cs_local_…?success=http%3A%2F%2Flocalhost%3A3000%2Fthanks&cancel=http%3A%2F%2Flocalhost%3A3000%2Fcart", "qr": null, "session": "cs_local_…", "expiresAt": 1800086400000 }
 ```
 
 Open `url` in your browser and press **Pay** (ViteHub builds the local URL from the origin of `successUrl`). ViteHub runs `onPaid`, logs `paid order-… 1990 eur` in the server terminal, and redirects to `http://localhost:3000/thanks` (`Thank you for your order.`).

@@ -1,7 +1,8 @@
-import { readFile } from "node:fs/promises"
+import { readdir, readFile } from "node:fs/promises"
 
 import { describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { bundleWithoutPeers } from "../../internal/test-utils/bundle-without-peers.js"
 import { filesSdkDriverPeers, findMissingFilesSdkPeers, getFilesSdkPeerInstall } from "../src/internal/files-sdk-peers.ts"
 import { importOptionalPeer } from "../src/internal/optional-peer.ts"
 import isBuffer from "../src/internal/vercel-is-buffer.ts"
@@ -227,6 +228,16 @@ describe("optional peer imports", () => {
 
     expect(built).not.toContain("files-sdk")
     expect(built).not.toContain("@aws-sdk/")
+  })
+
+  it("loads each provider SDK with a dynamic import, so an app without the SDK can bundle the built files", async () => {
+    const dist = new URL("../dist/", import.meta.url)
+    const providerPeers = [...new Set(Object.values(filesSdkDriverPeers).flat())]
+    const files = (await readdir(dist, { recursive: true })).filter(file => file.endsWith(".js"))
+    const sources = await Promise.all(files.map(async file => ({ file, source: await readFile(new URL(file, dist), "utf8") })))
+    const adapters = sources.filter(({ source }) => providerPeers.some(peer => source.includes(`import("${peer}")`) || source.includes(`from "${peer}"`)))
+    const bundled = await Promise.all(adapters.map(({ source }) => bundleWithoutPeers(source, providerPeers)))
+    for (const peer of providerPeers) expect(bundled.join("\n")).toContain(`import("${peer}")`)
   })
 })
 

@@ -2,6 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMessageScrollerCore, startsAtEnd, type MessageScrollerHost, type MessageScrollerView } from "../src/internal/message-scroller-core.ts";
+import { stubAnimationFrames } from "./support/dom.ts";
 
 interface Observer {
   callback: () => void;
@@ -10,6 +11,7 @@ interface Observer {
 
 const resizeObservers: Observer[] = [];
 const mutationObservers: Observer[] = [];
+let raf: ReturnType<typeof stubAnimationFrames>;
 
 function observerStub(list: Observer[]) {
   return class {
@@ -32,6 +34,7 @@ function observerStub(list: Observer[]) {
 
 function grow(observer = resizeObservers.at(-1)!) {
   if (observer.targets.size > 0) observer.callback();
+  raf.tick();
 }
 
 function metricsOf(node: HTMLElement, start: { clientHeight?: number; scrollHeight?: number; scrollTop?: number } = {}) {
@@ -86,6 +89,7 @@ function scrollBy(scroller: ReturnType<typeof setup>, top: number, input: "wheel
 beforeEach(() => {
   resizeObservers.length = 0;
   mutationObservers.length = 0;
+  raf = stubAnimationFrames();
   document.body.replaceChildren();
   vi.stubGlobal("ResizeObserver", observerStub(resizeObservers));
   vi.stubGlobal("MutationObserver", observerStub(mutationObservers));
@@ -122,6 +126,25 @@ describe("message scroller core", () => {
     scroller.metrics.scrollHeight = 800;
     grow(mutationObservers[0]);
     expect(scroller.metrics.scrollTop).toBe(700);
+    disconnect();
+  });
+
+  it("coalesces rapid mutation and resize bursts into one layout follow per frame", () => {
+    const scroller = setup();
+    const content = scroller.core.content({ items: () => [], jumpOnPrepend: () => false });
+    content.setElement(scroller.contentNode);
+    const disconnect = scroller.viewport.connect();
+    scroller.metrics.scrollTo.mockClear();
+
+    for (let step = 1; step <= 10; step++) {
+      scroller.metrics.scrollHeight = 500 + step * 50;
+      mutationObservers[0]!.callback();
+      resizeObservers[0]!.callback();
+    }
+    expect(scroller.metrics.scrollTo).not.toHaveBeenCalled();
+    raf.tick();
+    expect(scroller.metrics.scrollTo).toHaveBeenCalledTimes(1);
+    expect(scroller.metrics.scrollTo).toHaveBeenLastCalledWith({ behavior: "auto", top: 1000 });
     disconnect();
   });
 
@@ -292,6 +315,28 @@ describe("message scroller core", () => {
     jump = true;
     render(["older", "new"], 1100);
     expect(scroller.metrics.scrollTop).toBe(400);
+  });
+
+  it("counts only growth above the reader when history and a streamed answer arrive together", () => {
+    const scroller = setup({ manualScroll: () => true, metrics: { scrollTop: 200 } });
+    scroller.viewport.connect();
+    let ids = ["first", "answer"];
+    const content = scroller.core.content({ items: () => ids, jumpOnPrepend: () => false });
+    const first = document.createElement("div");
+    let above = 0;
+    first.getBoundingClientRect = () => new DOMRect(0, above - scroller.metrics.scrollTop, 100, 50);
+    scroller.core.item({ messageId: () => "first", scrollAnchor: () => false }).setElement(first);
+    content.connect();
+    content.measure();
+    ids = ["older", ...ids];
+    above = 100;
+    scroller.metrics.scrollHeight += 170;
+    content.rendered();
+    expect(scroller.metrics.scrollTop).toBe(300);
+    above += 80;
+    scroller.metrics.scrollHeight += 120;
+    grow();
+    expect(scroller.metrics.scrollTop).toBe(380);
   });
 
   it("anchors a message below the peek of the one before it, and scrolls to a message by id", () => {

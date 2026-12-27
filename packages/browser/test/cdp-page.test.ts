@@ -4,11 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { browserProviderError } from "../src/errors.ts"
 import { attachCDPPage } from "../src/internal/cdp-page.ts"
+import { markdownExpression } from "../src/internal/page-actions.injected.ts"
 
 import type { CDPClient } from "../src/controllers/cdp.ts"
 import type { BrowserPage } from "../src/types.ts"
 
-type SendParams = { expression?: string, source?: string, type?: string, width?: number, height?: number }
+type SendParams = { expression?: string, source?: string, targetId?: string, type?: string, width?: number, height?: number }
 
 type PageHandler = (method: string, params?: SendParams) => unknown
 
@@ -176,19 +177,33 @@ describe("CDP page", () => {
     )
   })
 
-  it("attaches to the page target that the connection names", async () => {
+  it("attaches directly to the page target that the connection names without Target.getTargets", async () => {
     const fake = fakeClient()
-    fake.send.mockImplementation(async (method: string) => {
-      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "other", type: "page" }, { targetId: "mine", type: "page" }] }
-      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+    fake.send.mockImplementation(async (method: string, params?: SendParams) => {
+      if (method === "Target.attachToTarget") {
+        if (params?.targetId !== "mine") throw browserProviderError("cdp", "No target with given id found")
+        return { sessionId: "page-session" }
+      }
       if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main-frame" } } }
       return {}
     })
 
     await attachCDPPage({ ...fake.client, preferredTargetId: "mine" })
 
+    expect(fake.send).not.toHaveBeenCalledWith("Target.getTargets")
     expect(fake.send).toHaveBeenCalledWith("Target.attachToTarget", { flatten: true, targetId: "mine" })
-    await expect(attachCDPPage({ ...fake.client, preferredTargetId: "gone" })).rejects.toThrow("find the browser page target")
+    await expect(attachCDPPage({ ...fake.client, preferredTargetId: "gone" })).rejects.toMatchObject({
+      code: "BROWSER_PROVIDER_ERROR",
+    })
+  })
+
+  it("returns raw base64 screenshots directly through screenshotBase64", async () => {
+    const fake = fakeClient()
+    const payload = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    answerPageTarget(fake, async (method) => method === "Page.captureScreenshot" ? { data: payload } : {})
+
+    const { screenshotBase64 } = await attachCDPPage(fake.client)
+    await expect(screenshotBase64()).resolves.toBe(payload)
   })
 
   it("reads the page title and HTML", async () => {
@@ -919,5 +934,107 @@ describe("CDP page", () => {
 
     const evaluation = fake.send.mock.calls.find(([method]) => method === "Runtime.evaluate")
     expect(await runInNewContext(evaluation?.[1]?.expression ?? "")).toBe(11)
+  })
+
+  it("pipelines post-attach setup commands in one concurrent wave", async () => {
+    const deferred = new Map<string, { resolve: (value: unknown) => void }>()
+    const inFlight: string[] = []
+    const fake = fakeClient()
+    fake.send.mockImplementation((method: string, _params?: SendParams, sessionId?: string) => {
+      if (method === "Target.getTargets") return Promise.resolve({ targetInfos: [{ targetId: "page", type: "page" }] })
+      if (method === "Target.attachToTarget") return Promise.resolve({ sessionId: "page-session" })
+      const key = `${method}:${sessionId ?? "browser"}`
+      inFlight.push(key)
+      return new Promise((resolve) => {
+        deferred.set(key, { resolve })
+      })
+    })
+
+    const attaching = attachCDPPage(fake.client, {
+      network: "public",
+      userAgent: "Pipelined/1.0",
+      viewport: { height: 800, width: 1280 },
+    })
+
+    await vi.waitFor(() => expect(inFlight).toHaveLength(8))
+    expect(inFlight).toEqual([
+      "Page.enable:page-session",
+      "Page.setLifecycleEventsEnabled:page-session",
+      "Page.getFrameTree:page-session",
+      "Emulation.setDeviceMetricsOverride:page-session",
+      "Emulation.setUserAgentOverride:page-session",
+      "Fetch.enable:page-session",
+      "Target.setAutoAttach:page-session",
+      "Target.setAutoAttach:browser",
+    ])
+
+    for (const [key, entry] of deferred) {
+      entry.resolve(key === "Page.getFrameTree:page-session" ? { frameTree: { frame: { id: "main-frame" } } } : {})
+    }
+    await attaching
+  })
+
+  it("clears the setup timeout cleanly if a pipelined setup command fails", async () => {
+    vi.useFakeTimers()
+    const fake = fakeClient()
+    fake.send.mockImplementation(async (method: string) => {
+      if (method === "Target.getTargets") return { targetInfos: [{ targetId: "page", type: "page" }] }
+      if (method === "Target.attachToTarget") return { sessionId: "page-session" }
+      if (method === "Page.enable") throw browserProviderError("cdp", "Page.enable failed")
+      return await new Promise(() => {})
+    })
+
+    await expect(attachCDPPage(fake.client, { viewport: { height: 800, width: 1280 } })).rejects.toMatchObject({
+      code: "BROWSER_PROVIDER_ERROR",
+      details: { operation: "Page.enable failed" },
+    })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("waits for Page.lifecycleEvent load after one document.readyState check without polling", async () => {
+    const { fake, page } = await openAnswering(async (method, params) => {
+      if (method === "Runtime.evaluate" && params?.expression === "document.readyState") {
+        return { result: { value: "loading" } }
+      }
+      return {}
+    })
+    fake.send.mockClear()
+
+    let done = false
+    const waiting = page.waitForLoad({ timeout: "5s" }).then(() => { done = true })
+    await vi.waitFor(() => expect(fake.listenerCount("Page.lifecycleEvent")).toBe(1))
+    expect(evaluateCalls(fake)).toHaveLength(1)
+
+    fake.emit("Page.lifecycleEvent", { frameId: "subframe", name: "load" })
+    await Promise.resolve()
+    expect(done).toBe(false)
+
+    fake.emit("Page.lifecycleEvent", { frameId: "main-frame", name: "load" })
+    await waiting
+    expect(done).toBe(true)
+    expect(evaluateCalls(fake)).toHaveLength(1)
+    expect(fake.listenerCount("Page.lifecycleEvent")).toBe(0)
+  })
+
+  it("renders deeply nested inline markdown in linear time", () => {
+    const Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 }
+    const textNode = (textContent: string) => ({ nodeType: 3, textContent, childNodes: [] })
+    const el = (tagName: string, children: Array<{ nodeType: number, textContent: string }>) => ({
+      nodeType: 1,
+      tagName,
+      childNodes: children,
+      children: children.filter(child => child.nodeType === 1),
+      textContent: children.map(child => child.textContent).join(""),
+      querySelectorAll: () => [],
+    })
+    let node: { nodeType: number, textContent: string } = textNode("deep")
+    for (let depth = 0; depth < 24; depth++) node = el(depth % 2 === 0 ? "B" : "EM", [node])
+    const document = { body: el("BODY", [el("P", [node])]) }
+
+    const started = performance.now()
+    const output = runInNewContext(markdownExpression, { Node, document }) as string
+    expect(performance.now() - started).toBeLessThan(200)
+    expect(output).toContain("deep")
+    expect(output.startsWith("_**_**")).toBe(true)
   })
 })

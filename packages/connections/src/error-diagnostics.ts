@@ -54,6 +54,10 @@ const codes = {
       : "Connection fetch accepts only a string body.",
     fix: "Pass the required parameters, and send a `fetch()` body as a string, for example `JSON.stringify(body)`.",
   },
+  CONNECTIONS_INVALID_URL_CREDENTIALS: {
+    why: "Connection URLs cannot contain credentials.",
+    fix: "Remove the username and password from the URL. Configure authentication on the Connection provider.",
+  },
   CONNECTIONS_NEEDS_RECONNECT: {
     why: ({ apiKey, connection, message, problem }: { apiKey?: boolean, connection: string, message?: string, problem?: "approval" | "mutation" | "refresh-token" | "rejected" | "unauthorized" }): string => {
       if (apiKey) return `The key of Connection "${connection}" must be set again.`
@@ -81,7 +85,7 @@ const codes = {
   },
   CONNECTIONS_OIDC_EXCHANGE_FAILED: {
     why: ({ message }: { message: string }): string => message,
-    fix: "Check that the AWS role or the Google Workload Identity provider trusts the OIDC issuer of the Vercel team, and that it allows this project and environment. The message names the host and the HTTP status.",
+    fix: "Check that the AWS role, the Google Workload Identity provider, or the Microsoft Entra app registration trusts the OIDC issuer of the host, and that it allows this project and environment. The message names the host and the HTTP status.",
   },
   CONNECTIONS_ORIGIN_NOT_ALLOWED: {
     why: ({ connection, origin }: { connection: string, origin: string }): string => `Connection "${connection}" does not send its token to ${origin}.`,
@@ -128,7 +132,7 @@ const codes = {
   // Config errors.
   CONNECTIONS_FEDERATED_BINDING_MISSING: {
     why: ({ binding }: { binding: string }): string => `The Worker env has no \`${binding}\` binding.`,
-    fix: "Add a `federated_credentials` binding with the name that the provider's `binding` option gives to the Wrangler config, then deploy. A Preview needs its own entry under `previews`. The binding has no local signer: test the Connection in a Preview or a deployed Worker.",
+    fix: "Add a `federated_credentials` binding, or an `oidc_tokens` binding for `azure()`, with the name that the provider's `binding` option gives to the Wrangler config, then deploy. A Preview needs its own entry under `previews`. The binding has no local signer: test the Connection in a Preview or a deployed Worker.",
   },
   CONNECTIONS_INVALID_ACTOR: {
     why: ({ problem }: { problem: "access" | "agent" | "id" | "missing" }): string => {
@@ -187,8 +191,9 @@ const codes = {
       : "Use the file name of the Connection Definition, for example `useConnection('github')`.",
   },
   CONNECTIONS_INVALID_PROVIDER: {
-    why: ({ connection, origin, problem }: { connection?: string, origin?: string, problem?: "aws" | "bluesky" | "chatgpt" | "fallback-key" | "google-cloud" }): string => {
+    why: ({ connection, origin, problem }: { connection?: string, origin?: string, problem?: "aws" | "azure" | "bluesky" | "chatgpt" | "fallback-key" | "google-cloud" }): string => {
       if (problem === "aws") return "aws() requires exact HTTPS or loopback `origins` without a path, and either `binding` for Cloudflare, or `region` and `roleArn` for Vercel."
+      if (problem === "azure") return "azure() requires exact HTTPS or loopback `origins` without a path, and `tenantId`, `clientId`, and `scope`."
       if (problem === "google-cloud") return "googleCloud() requires exact HTTPS or loopback `origins` without a path, and either `binding` for Cloudflare, or `workloadIdentityProvider` for Vercel. `serviceAccount` and `scopes` do not apply to a binding."
       if (problem === "bluesky") return "bluesky() requires a `handle` and a `service` origin that uses HTTPS, or HTTP for a loopback host, without a path."
       if (problem === "chatgpt") return "chatgpt() requires a non-empty appName and appVersion without control characters."

@@ -2,7 +2,7 @@ import { getViteHubErrorShape } from "@vite-hub/runtime"
 
 import { browserProviderError } from "../errors.ts"
 import { isRecord } from "@vite-hub/internal/object"
-import { attachManagedCDP } from "../internal/connections.ts"
+import { attachManagedCDP, cloudflareBrowserTerminated, registerCloudflareTerminator } from "../internal/connections.ts"
 
 import type { BrowserController } from "../types.ts"
 import type { PlaywrightBrowserConnection } from "../internal/connections.ts"
@@ -220,7 +220,7 @@ export function cdp(options: CDPControllerOptions = {}): BrowserController<CDPCl
         rejectPending(browserProviderError("cdp", "complete a command before disconnect"))
       })
 
-      return {
+      const lease = {
         client: {
           ...(connection.kind === "cloudflare-binding" && connection.engine === "kitesurf" ? { engine: connection.engine } : {}),
           ...(connection.preferredTargetId ? { preferredTargetId: connection.preferredTargetId } : {}),
@@ -253,7 +253,7 @@ export function cdp(options: CDPControllerOptions = {}): BrowserController<CDPCl
               }
             })
           },
-        },
+        } satisfies CDPClient,
         preservesSessionOnRelease: true,
         release() {
           releasing = true
@@ -278,6 +278,14 @@ export function cdp(options: CDPControllerOptions = {}): BrowserController<CDPCl
           return releasePromise
         },
       }
+      if (connection.kind === "cloudflare-binding" && connection.engine !== "kitesurf") {
+        registerCloudflareTerminator(lease.client, async () => {
+          if (connection[cloudflareBrowserTerminated] || releasing || socket.readyState !== 1) return
+          await lease.client.send("Browser.close")
+          connection[cloudflareBrowserTerminated] = true
+        })
+      }
+      return lease
     },
   }
 }

@@ -8,7 +8,7 @@ import { readQueueTimes } from "../duration.ts"
 import { createQueueMessageId, normalizeQueueEnqueueInput } from "../enqueue.ts"
 import { queueCapabilities, queueUnsupportedEnqueueOptions } from "../internal/capabilities.ts"
 import { queueBatchOptionsError, queueDedupeError, queueIdempotencyPrerequisiteError, queueProviderResult, queueUnsupportedOptionsError } from "../errors.ts"
-import { createQueueDeliveryErrorReport, isNonRetryableQueueError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
+import { createQueueDeliveryErrorReport, emitQueueFailed, isNonRetryableQueueError, lastAttemptStoppedError, reportQueueDeliveryError } from "../internal/delivery-error.ts"
 import { decodeQueueJobsCursor, encodeQueueJobsCursor, queueJobsLimit } from "../internal/jobs-cursor.ts"
 import { normalizeQueueConcurrency, queueEnqueueReceipts, resolveQueueRetryPolicy } from "../internal/retries.ts"
 import { runQueueJob } from "../internal/run-handler.ts"
@@ -189,6 +189,28 @@ function idempotencyIndexKey(queue: string, idempotencyKey: string): string {
 class JobMap extends Map<string, StoredJob> {
   readonly byId = new Map<string, Set<StoredJob>>()
   readonly byIdempotency = new Map<string, Set<StoredJob>>()
+  readonly pendingByQueue = new Map<string, Set<StoredJob>>()
+  readonly expiringJobs = new Set<StoredJob>()
+
+  markPending(job: StoredJob) {
+    if (job.state !== "pending") return
+    let set = this.pendingByQueue.get(job.queue)
+    if (!set) {
+      set = new Set()
+      this.pendingByQueue.set(job.queue, set)
+    }
+    set.add(job)
+    if (job.expiresAt !== undefined) this.expiringJobs.add(job)
+  }
+
+  unmarkPending(job: StoredJob) {
+    const set = this.pendingByQueue.get(job.queue)
+    if (set) {
+      set.delete(job)
+      if (set.size === 0) this.pendingByQueue.delete(job.queue)
+    }
+    this.expiringJobs.delete(job)
+  }
 
   private touch(job: StoredJob, add: boolean) {
     const update = (index: Map<string, Set<StoredJob>>, key: string) => {
@@ -204,6 +226,8 @@ class JobMap extends Map<string, StoredJob> {
     }
     update(this.byId, job.id)
     if (job.idempotencyKey !== undefined) update(this.byIdempotency, idempotencyIndexKey(job.queue, job.idempotencyKey))
+    if (add) this.markPending(job)
+    else this.unmarkPending(job)
   }
 
   override set(key: string, job: StoredJob) {
@@ -222,6 +246,8 @@ class JobMap extends Map<string, StoredJob> {
   override clear() {
     this.byId.clear()
     this.byIdempotency.clear()
+    this.pendingByQueue.clear()
+    this.expiringJobs.clear()
     super.clear()
   }
 }
@@ -334,7 +360,30 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     if (closed) return
     const now = Date.now()
     let next = Number.POSITIVE_INFINITY
-    for (const job of jobs.values()) next = Math.min(next, consider(job, now))
+    if (jobs.expiringJobs.size > 0) {
+      for (const job of jobs.expiringJobs) {
+        if (job.state !== "pending" || writingKeys.has(job.key) || attemptInFlight(job) || job.expiresAt === undefined) continue
+        if (job.expiresAt <= now) void expire(job)
+        else next = Math.min(next, job.expiresAt)
+      }
+    }
+    for (const [queue, queuePending] of jobs.pendingByQueue) {
+      const limit = concurrency.get(queue) ?? 1
+      if ((running.get(queue) ?? 0) >= limit) continue
+      for (const job of queuePending) {
+        if (job.state !== "pending" || writingKeys.has(job.key) || attemptInFlight(job)) continue
+        if (job.expiresAt !== undefined && job.expiresAt <= now) {
+          void expire(job)
+          continue
+        }
+        if (job.availableAt > now) {
+          next = Math.min(next, job.availableAt)
+          continue
+        }
+        void deliver(job)
+        if ((running.get(queue) ?? 0) >= limit) break
+      }
+    }
     arm(next)
   }
 
@@ -361,6 +410,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   async function markDead(job: StoredJob, payload: JobPayload, error: DeliveryError, reason = `after ${job.attempts} attempts`) {
     storeFailures.delete(job)
     job.state = "dead"
+    jobs.unmarkPending(job)
     job.error = error
     job.failedAt = Date.now()
     console.error(`[vitehub:queue] The local provider stopped delivery of a "${job.queue}" job ${reason}. The job stays in ${file(job)}.`)
@@ -368,21 +418,29 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     await pruneDead(job.queue)
   }
 
+  async function failed(job: StoredJob) {
+    if (job.error) await emitQueueFailed(job.queue, job.id, job.error, job.failedAt)
+  }
+
   async function expire(job: StoredJob) {
     expiringKeys.add(job.key)
+    jobs.unmarkPending(job)
     try {
       await mutate(async () => markDead(job, await readPayload(job), { message: "[vitehub] The job expired at the end of its retention period.", name: "Error" }, "because its retention period ended"))
+      await failed(job)
     }
     catch (error) {
       console.error(`[vitehub:queue] The local provider cannot update the job file in ${base}.`, error)
     }
     finally {
       expiringKeys.delete(job.key)
+      if (job.state === "pending" && jobs.get(job.key) === job) jobs.markPending(job)
     }
   }
 
   async function complete(job: StoredJob, payload: JobPayload) {
     job.state = "done"
+    jobs.unmarkPending(job)
     try {
       await unlink(job)
       jobs.delete(job.key)
@@ -398,12 +456,24 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
   async function deliver(job: StoredJob) {
     runningClaims.set(job.key, Date.now())
     running.set(job.queue, (running.get(job.queue) ?? 0) + 1)
+    jobs.unmarkPending(job)
     let retries = retryPolicy(undefined)
     try {
       const payload = await readPayload(job)
-      retries = await options.load(job.queue).then(retryPolicy).catch(() => retries)
+      let definition: QueueDefinition | undefined
+      let loadError: unknown
+      let hasLoadError = false
+      try {
+        definition = await options.load(job.queue)
+        retries = retryPolicy(definition)
+      }
+      catch (error) {
+        loadError = error
+        hasLoadError = true
+      }
       if (job.attempts > retries.limit) {
-        await markDead(job, payload, { message: "[vitehub] The process stopped during the last attempt of this job.", name: "Error" })
+        await markDead(job, payload, lastAttemptStoppedError)
+        await failed(job)
         return
       }
       const attempts = job.attempts + 1
@@ -413,10 +483,12 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
       let handled = false
       let retryLater: QueueRetryLater | undefined
       try {
-        const definition = await options.load(job.queue)
+        if (hasLoadError) throw loadError
         if (!definition) throw options.missing(job.queue)
-        concurrency.set(job.queue, normalizeQueueConcurrency(definition.concurrency))
-        schedule()
+        const previousConcurrency = concurrency.get(job.queue) ?? 1
+        const nextConcurrency = normalizeQueueConcurrency(definition.concurrency)
+        concurrency.set(job.queue, nextConcurrency)
+        if (nextConcurrency > previousConcurrency) schedule()
         retryLater = await runQueueJob(definition, { attempts: job.attempts, enqueuedAt: instant(job.enqueuedAt), id: job.id, payload: payload.payload }, job.queue)
         handled = !retryLater
       }
@@ -425,6 +497,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
         reportQueueDeliveryError(error, context)
         if (isNonRetryableQueueError(error) || job.attempts > retries.limit) {
           await markDead(job, payload, createQueueDeliveryErrorReport(error, context).error)
+          await failed(job)
         }
         else {
           job.availableAt = Date.now() + retries.delayMs(job.attempts)
@@ -449,6 +522,7 @@ export function createLocalQueueEngine(options: LocalQueueEngineOptions): LocalQ
     finally {
       runningClaims.delete(job.key)
       running.set(job.queue, (running.get(job.queue) ?? 1) - 1)
+      if (job.state === "pending" && jobs.get(job.key) === job) jobs.markPending(job)
       schedule()
     }
   }

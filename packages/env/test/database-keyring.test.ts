@@ -114,4 +114,57 @@ describe("database Env store keyring", () => {
       expect.objectContaining({ code: "ENV_BRIDGE_INVALID" }),
     );
   });
+
+  it("batches optimistic UPDATE statements during rotate() and skips concurrently modified rows", async () => {
+    const db = database();
+    const withA = createDatabaseEnvStore({ db, encryptionKeys: [keyA] });
+    const revisions = new Map<string, string>();
+    for (let i = 0; i < 65; i++) {
+      const key = `K_${String(i).padStart(3, "0")}`;
+      const res = await withA.secrets.replace({ key, value: `secret-${i}`, expectedRevision: null });
+      revisions.set(key, res.revision);
+    }
+
+    let batchCalls = 0;
+    let racePending = false;
+    const rawTargets = new WeakMap<object, unknown>();
+    const rawBatch = (db as unknown as { batch: (items: unknown[]) => Promise<unknown[]> }).batch.bind(db);
+    const wrapLazy = <T extends PromiseLike<unknown>>(stmt: T): T => {
+      const proxy = new Proxy(stmt as object, {
+        get(target, prop, receiver) {
+          const value: unknown = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }) as T;
+      rawTargets.set(proxy as object, stmt);
+      return proxy;
+    };
+    const metered = {
+      all: (q: SQL) => wrapLazy(db.all(q)),
+      run: (q: SQL) => wrapLazy(db.run(q)),
+      async batch(items: unknown[]) {
+        batchCalls++;
+        if (racePending) {
+          racePending = false;
+          await createDatabaseEnvStore({ db, encryptionKeys: [keyB, keyA] }).secrets.replace({
+            key: "K_010",
+            value: "concurrently-updated",
+            expectedRevision: revisions.get("K_010")!,
+          });
+        }
+        return await rawBatch(items.map((item) => (item && typeof item === "object" ? (rawTargets.get(item) ?? item) : item)));
+      },
+    };
+
+    const withBA = createDatabaseEnvStore({ db: metered, encryptionKeys: [keyB, keyA] });
+    await withBA.secrets.inspect("K_000");
+    racePending = true;
+    batchCalls = 0;
+    expect(await withBA.rotate()).toEqual({ rotated: 64, skipped: 1 });
+    expect(batchCalls).toBe(2);
+
+    const withB = createDatabaseEnvStore({ db, encryptionKeys: [keyB] });
+    expect((await withB.secrets.read("K_010"))?.value).toBe("concurrently-updated");
+    expect((await withB.secrets.read("K_064"))?.value).toBe("secret-64");
+  });
 });

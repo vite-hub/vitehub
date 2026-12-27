@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/agent",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "Agent DX layer and Vite integration for ViteHub.",
   "keywords": [
     "agent",
@@ -75,6 +75,11 @@
       "import": "./dist/cloudflare/state.js",
       "default": "./dist/cloudflare/state.js"
     },
+    "./cloudflare/tracing": {
+      "types": "./dist/cloudflare/tracing.d.ts",
+      "import": "./dist/cloudflare/tracing.js",
+      "default": "./dist/cloudflare/tracing.js"
+    },
     "./durability": {
       "types": "./dist/durability.d.ts",
       "import": "./dist/durability.js",
@@ -134,6 +139,11 @@
       "types": "./dist/invocations/drizzle.d.ts",
       "import": "./dist/invocations/drizzle.js",
       "default": "./dist/invocations/drizzle.js"
+    },
+    "./invocations/install": {
+      "types": "./dist/invocations/install.d.ts",
+      "import": "./dist/invocations/install.js",
+      "default": "./dist/invocations/install.js"
     },
     "./invocations/postgres": {
       "types": "./dist/invocations/postgres.d.ts",
@@ -309,6 +319,7 @@
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/internal": "workspace:*",
     "@vite-hub/kv": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
     "@vite-hub/source": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
@@ -355,6 +366,7 @@
     "@vite-hub/email": "workspace:*",
     "drizzle-orm": "1.0.0-rc.5 || 1.0.0-rc.6 || ^1.0.0",
     "@vite-hub/kv": "workspace:*",
+    "@vite-hub/quotas": "workspace:*",
     "@vite-hub/schedule": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
     "@types/json-schema": "catalog:ai",
@@ -413,6 +425,9 @@
       "optional": true
     },
     "@vite-hub/kv": {
+      "optional": true
+    },
+    "@vite-hub/quotas": {
       "optional": true
     },
     "@vite-hub/schedule": {

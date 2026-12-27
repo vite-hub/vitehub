@@ -366,6 +366,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         ? `[vitehub] Content document ${JSON.stringify(document)} has no page URL, so it has no share link.`
         : `[vitehub] Content document ${JSON.stringify(document)} has the page path ${JSON.stringify(path)}, and there is no site origin to make it a full URL.`,
     },
+    CONTENT_PARSER_CYCLE: {
+      fix: "Remove the circular document read from the Markdown hook.",
+      why: ({ path }: { path: string }) => `[vitehub] A Markdown hook tried to read ${JSON.stringify(path)} while parsing it.`,
+    },
+    CONTENT_PARSER_DISPOSED: {
+      fix: "Finish document reads before calling `content.dispose()`, or create a new runtime with `defineContent()`.",
+      why: () => "[vitehub] The Content Markdown parser has been disposed.",
+    },
     CONTENT_PIN_SHA_INVALID: {
       fix: "Pass a full 40-character commit SHA to `content.sources.pin()`. `content.history()` and GitHub show the SHA of each commit.",
       why: ({ sha }: { sha: unknown }) => `[vitehub] content.sources.pin() needs a full 40-character commit SHA, received ${JSON.stringify(sha)}.`,

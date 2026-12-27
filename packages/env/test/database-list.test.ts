@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { listDatabaseEnvNamespaces } from "../src/database.ts";
+import type { SQL } from "drizzle-orm";
+import { SQLiteDialect } from "drizzle-orm/sqlite-core";
+import { listDatabaseEnvNamespaces, type EnvDatabase } from "../src/database.ts";
 import { createTestEnvStore, openTestDb } from "./support/database.ts";
 
 function setup() {
-  const { db } = openTestDb();
+  const { client, db } = openTestDb();
   const store = (namespace: string) => createTestEnvStore({ db, encryptionKey: new Uint8Array(32).fill(4), namespace }).store;
-  return { db, store };
+  return { client, db, store };
 }
 
 describe("database Env store keys", () => {
@@ -35,5 +37,49 @@ describe("database Env store keys", () => {
     const event = { id: "e1", operationId: "e1", timestamp: new Date().toISOString(), actor: { id: "u1", kind: "user" as const }, key: "A_TOKEN", action: "remove" as const, outcome: "succeeded" as const };
     await production.access.append(event);
     expect(await production.access.activity({ key: "A_TOKEN", limit: 10 })).toEqual([event]);
+  });
+
+  it("uses an index range scan and handles boundary Unicode prefixes", async () => {
+    const { client, db, store } = setup();
+    const namespaces = [
+      "a\uffff:one",
+      "a\uffff:two",
+      "a\u{10000}:other",
+      "\uffff:edge",
+      "\u{10000}:after",
+      "\ud7ff:before",
+      "\ue000:after",
+      "\u{10ffff}:max",
+      "z:last",
+    ];
+    for (const namespace of namespaces) {
+      await store(namespace).secrets.replace({ key: "K", value: "v", expectedRevision: null });
+    }
+    expect(await listDatabaseEnvNamespaces(db, "")).toEqual(
+      [...namespaces].sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right))),
+    );
+    expect(await listDatabaseEnvNamespaces(db, "a\uffff")).toEqual(["a\uffff:one", "a\uffff:two"]);
+    expect(await listDatabaseEnvNamespaces(db, "\uffff")).toEqual(["\uffff:edge"]);
+    expect(await listDatabaseEnvNamespaces(db, "\ud7ff")).toEqual(["\ud7ff:before"]);
+    expect(await listDatabaseEnvNamespaces(db, "\u{10ffff}")).toEqual(["\u{10ffff}:max"]);
+
+    const dialect = new SQLiteDialect();
+    const queries: { sql: string; params: unknown[] }[] = [];
+    const spyDb: EnvDatabase = {
+      run: (query: SQL) => db.run(query),
+      all: async (query: SQL) => {
+        const built = dialect.sqlToQuery(query);
+        if (built.sql.includes("SELECT DISTINCT namespace")) queries.push(built);
+        return await db.all(query);
+      },
+    };
+    expect(await listDatabaseEnvNamespaces(spyDb, "a\uffff")).toEqual(["a\uffff:one", "a\uffff:two"]);
+    const plan = await client.execute({
+      sql: `EXPLAIN QUERY PLAN ${queries[0]!.sql}`,
+      args: queries[0]!.params as string[],
+    });
+    const details = plan.rows.map((row) => String(row.detail)).join(" ; ");
+    expect(details).toContain("SEARCH vitehub_env_secrets");
+    expect(details).not.toContain("SCAN vitehub_env_secrets");
   });
 });

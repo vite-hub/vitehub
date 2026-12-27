@@ -18,6 +18,7 @@ export interface TenantCommentsStoreOptions {
  */
 export function tenantCommentsStore(store: CommentsStore, options: TenantCommentsStoreOptions): CommentsStore {
   const { tenant } = options
+  const { getThreadMessage } = store
   const tenantScope = options.scope ?? "site"
   const owned = (thread: CommentThread | null) => thread?.scope === tenant
   const shown = (thread: CommentThread): CommentThread => ({ ...thread, scope: tenantScope })
@@ -34,17 +35,27 @@ export function tenantCommentsStore(store: CommentsStore, options: TenantComment
     async getById(id) {
       return visible(await store.getById(id))
     },
+    async getByIds(ids) {
+      return (await store.getByIds(ids)).filter(owned).map(shown)
+    },
     async getByNumber(scope, n) {
       return scope === tenantScope ? visible(await store.getByNumber(tenant, n)) : null
     },
     async getByRequestId(scope, requestId) {
       return scope === tenantScope ? visible(await store.getByRequestId(tenant, requestId)) : null
     },
+    ...(getThreadMessage ? {
+      async getThreadMessage(threadId, messageId, scope) {
+        if (scope !== undefined && scope !== tenantScope) return null
+        return getThreadMessage(threadId, messageId, tenant)
+      },
+    } : {}),
     async getByMessage(messageId) {
       return visible(await store.getByMessage(messageId))
     },
-    async getByAttachment(key, cursor) {
-      const found = await store.getByAttachment(key, cursor)
+    async getByAttachment(key, cursor, scope) {
+      if (scope !== undefined && scope !== tenantScope) return { threads: [] }
+      const found = await store.getByAttachment(key, cursor, tenant)
       return { ...found, threads: found.threads.filter(owned).map(shown) }
     },
     async createThread(input) {
@@ -52,8 +63,7 @@ export function tenantCommentsStore(store: CommentsStore, options: TenantComment
       return shown(await store.createThread({ ...input, scope: tenant }))
     },
     async addMessage(threadId, input, addOptions) {
-      await own(threadId)
-      return shown(await store.addMessage(threadId, input, addOptions))
+      return shown(await store.addMessage(threadId, input, { ...addOptions, scope: tenant }))
     },
     async editMessage(threadId, messageId, input) {
       await own(threadId)
@@ -79,11 +89,13 @@ export function tenantCommentsStore(store: CommentsStore, options: TenantComment
     async deleteUser() {
       throw commentsErrorDiagnostics.COMMENTS_TENANT_DELETE_USER()
     },
-    async knownUsers(query, limit, canRead) {
-      return store.knownUsers(query, limit, canReadOwned(canRead))
+    async knownUsers(query, limit, canRead, scope) {
+      if (scope !== undefined && scope !== tenantScope) return []
+      return store.knownUsers(query, limit, canReadOwned(canRead), tenant)
     },
-    async knownUsersByIds(ids, canRead) {
-      return store.knownUsersByIds(ids, canReadOwned(canRead))
+    async knownUsersByIds(ids, canRead, scope) {
+      if (scope !== undefined && scope !== tenantScope) return []
+      return store.knownUsersByIds(ids, canReadOwned(canRead), tenant)
     },
   }
 }

@@ -271,11 +271,19 @@ async function handleRelayConnection(
   const forwardInput = pipeRelayInput(socket, input, stdin, mapText, inputForwarding.signal)
   void forwardInput.catch(() => child.kill().catch(() => undefined))
   let stderrBytes = 0
-  let stderrTail = Buffer.alloc(0)
+  let stderrBuffer: Buffer | undefined
+  let stderrLength = 0
   const forward = (stream: ReadableStream<Uint8Array>, type: number) => forwardStream(stream, async (chunk) => {
     if (type === frameStderr) {
       stderrBytes += chunk.byteLength
-      stderrTail = Buffer.concat([stderrTail, chunk]).subarray(-stderrTailBytes)
+      stderrBuffer ??= Buffer.alloc(stderrTailBytes * 2)
+      const tail = chunk.byteLength > stderrTailBytes ? chunk.subarray(-stderrTailBytes) : chunk
+      if (stderrLength + tail.byteLength > stderrBuffer.length) {
+        stderrBuffer.copyWithin(0, stderrLength - stderrTailBytes, stderrLength)
+        stderrLength = stderrTailBytes
+      }
+      stderrBuffer.set(tail, stderrLength)
+      stderrLength += tail.byteLength
     }
     if (socket.destroyed || socket.write(frame(type, chunk))) return
     const draining = new AbortController()
@@ -299,12 +307,13 @@ async function handleRelayConnection(
   exited = true
   processes.delete(child)
   if (exit.code !== 0) {
+    const stderrTail = stderrBuffer?.subarray(Math.max(0, stderrLength - stderrTailBytes), stderrLength)
     const diagnostic: Record<string, unknown> = {
       exitCode: exit.code,
-      stderr: redact(stderrTail.toString("utf8")),
+      stderr: redact(stderrTail?.toString("utf8") ?? ""),
       stderrBytes,
     }
-    if (stderrBytes > stderrTail.byteLength) diagnostic.stderrTruncated = true
+    if (stderrBytes > stderrTailBytes) diagnostic.stderrTruncated = true
     await writeDiagnostic(options.diagnosticPath, diagnostic)
   }
   if (!socket.destroyed) socket.end(exitFrame(exit.code))
@@ -313,6 +322,7 @@ async function handleRelayConnection(
 async function readRelayHeader(socket: Socket, token: string) {
   const [line, input] = await new Promise<[Buffer, Buffer]>((resolve, reject) => {
     let buffered = Buffer.alloc(0)
+    let size = 0
     const cleanup = () => {
       socket.off("data", onData)
       socket.off("end", onEnd)
@@ -320,13 +330,23 @@ async function readRelayHeader(socket: Socket, token: string) {
       socket.off("error", reject)
     }
     const onData = (chunk: Buffer) => {
-      buffered = Buffer.concat([buffered, chunk])
-      const newline = buffered.indexOf(10)
-      if (newline === -1 && buffered.byteLength <= 4 * 1024 * 1024) return
+      const newline = chunk.indexOf(10)
+      if (newline === -1 && size + chunk.byteLength <= 4 * 1024 * 1024) {
+        if (size + chunk.byteLength > buffered.byteLength) {
+          const larger = Buffer.alloc(Math.max(buffered.byteLength * 2, size + chunk.byteLength))
+          buffered.copy(larger, 0, 0, size)
+          buffered = larger
+        }
+        chunk.copy(buffered, size)
+        size += chunk.byteLength
+        return
+      }
       cleanup()
       socket.pause()
-      if (newline === -1) reject(invalidRelayConnection())
-      else resolve([buffered.subarray(0, newline), buffered.subarray(newline + 1)])
+      if (newline === -1) return reject(invalidRelayConnection())
+      const last = chunk.subarray(0, newline)
+      const header = size ? Buffer.concat([buffered.subarray(0, size), last]) : last
+      resolve([header, chunk.subarray(newline + 1)])
     }
     const onEnd = () => {
       cleanup()
@@ -378,11 +398,14 @@ async function pipeRelayInput(
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
   const push = async (chunk: Uint8Array) => {
-    pending += decoder.decode(chunk, { stream: true })
-    const newline = pending.lastIndexOf("\n")
-    if (newline === -1) return
-    const complete = pending.slice(0, newline + 1)
-    pending = pending.slice(newline + 1)
+    const text = decoder.decode(chunk, { stream: true })
+    const newline = text.lastIndexOf("\n")
+    if (newline === -1) {
+      pending += text
+      return
+    }
+    const complete = pending + text.slice(0, newline + 1)
+    pending = text.slice(newline + 1)
     await writer.write(encoder.encode(mapText(complete)))
   }
   let stop: (() => void) | undefined

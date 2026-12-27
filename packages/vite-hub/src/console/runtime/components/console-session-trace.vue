@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import * as v from "valibot";
+import { useVirtualList } from "@vueuse/core";
 import { consoleDuration } from "../client/format";
 import { requestConsoleOperation } from "../client/request";
 import ConsoleEmpty from "./console-empty.vue";
@@ -48,6 +49,7 @@ type TraceSpan = {
   cacheReadTokens?: number | undefined;
   depth: number;
   description?: string;
+  detail?: string;
   durationMs: number;
   endMs: number;
   eventNames: string[];
@@ -75,6 +77,7 @@ const tree = computed(() => traceTree(buildSpans(props.invocation)));
 const spans = computed(() =>
   tree.value.rows.map(({ depth, span }) => {
     span.depth = depth;
+    span.detail = computeSpanDetail(span);
     return span;
   }),
 );
@@ -89,23 +92,37 @@ const traceStartMs = computed(() =>
     spans.value.map((span) => span.startMs),
   ),
 );
-const traceEndMs = computed(() =>
-  Math.max(
-    timestamp(
-      props.invocation.completedAt ||
-        props.invocation.failedAt ||
-        props.invocation.cancelledAt ||
-        props.invocation.updatedAt,
-    ),
-    ...spans.value.map((span) => traceSpanEndMs(span.startMs, span.endMs, span.durationMs)),
-  ),
-);
+const traceEndMs = computed(() => {
+  let max = timestamp(
+    props.invocation.completedAt ||
+      props.invocation.failedAt ||
+      props.invocation.cancelledAt ||
+      props.invocation.updatedAt,
+  );
+  for (let index = 0; index < spans.value.length; index++) {
+    const span = spans.value[index]!;
+    const end = traceSpanEndMs(span.startMs, span.endMs, span.durationMs);
+    if (end > max) max = end;
+  }
+  return max;
+});
 const traceWindowMs = computed(() => Math.max(1, traceEndMs.value - traceStartMs.value));
+const spanSearchCache = new WeakMap<TraceSpan, string>();
 const filteredSpans = computed(() => {
   const query = spanQuery.value.trim().toLowerCase();
   if (!query) return spans.value;
   return spans.value.filter((span) => spanSearchText(span).includes(query));
 });
+const {
+  list: visibleSpans,
+  containerProps: traceContainerProps,
+  wrapperProps: traceWrapperProps,
+} = useVirtualList(filteredSpans, { itemHeight: 44, overscan: 12 });
+const renderedSpans = computed(() =>
+  visibleSpans.value.length > 0
+    ? visibleSpans.value
+    : filteredSpans.value.slice(0, 24).map((data, index) => ({ data, index })),
+);
 const selectedSpan = computed(
   () => spans.value.find((span) => span.id === selectedSpanId.value) ?? spans.value[0],
 );
@@ -306,15 +323,16 @@ function pairedSpan(
 ): TraceSpan {
   const id = eventId(start);
   const attributes = Object.assign({}, ...events.map((event) => event.attributes ?? {}));
-  const startMs = timestamp(start.timestamp);
   const operation = operationName(start, attributes);
   const parentSpanId = stringValue(attributes["otlp.span.parent_id"]);
   const root = isRunRoot({ operation, parentSpanId });
+  const otlpRoot = root && invocation.origin === "otlp";
+  const startMs = timestamp(otlpRoot ? invocation.startedAt || invocation.createdAt : start.timestamp);
   const persistedEnd = root ? invocationOutcomeTimestamp(invocation.status, invocation) : undefined;
   const observedEndMs = timestamp(persistedEnd || finish?.timestamp || invocation.updatedAt);
   const target = operationTarget(operation, attributes, invocation);
   const status = root ? invocationSpanStatus(invocation.status) : spanStatus(finish, attributes, operation);
-  const durationMs = Math.max(0, traceDurationMs(operation, attributes, observedEndMs - startMs));
+  const durationMs = Math.max(0, otlpRoot ? observedEndMs - startMs : traceDurationMs(operation, attributes, observedEndMs - startMs));
   const endMs = traceSpanEndMs(startMs, observedEndMs, durationMs);
   return {
     activityId: activityId(start),
@@ -352,7 +370,7 @@ function terminalNames(start: Observation, invocation: AgentInvocationView): str
 function invocationSpan(invocation: AgentInvocationView, observations: Observation[]): TraceSpan {
   const start = observations.find((observation) => observation.name === "agent.invocation.start");
   const finish = observations.find((observation) => observation.name === "agent.invocation.finish");
-  const startMs = timestamp(start?.timestamp || invocation.startedAt || invocation.createdAt);
+  const startMs = timestamp((invocation.origin !== "otlp" && start?.timestamp) || invocation.startedAt || invocation.createdAt);
   const endMs = timestamp(
     invocationOutcomeTimestamp(invocation.status, invocation) ||
       finish?.timestamp ||
@@ -364,7 +382,7 @@ function invocationSpan(invocation: AgentInvocationView, observations: Observati
     depth: 0,
     durationMs: Math.max(
       0,
-      numeric(finish?.attributes?.["invocation.durationMs"]) ?? endMs - startMs,
+      invocation.origin === "otlp" ? endMs - startMs : numeric(finish?.attributes?.["invocation.durationMs"]) ?? endMs - startMs,
     ),
     endMs,
     eventNames: [start?.name, finish?.name].filter((value): value is string => Boolean(value)),
@@ -469,7 +487,7 @@ function spanIcon(operation: string) {
   return "i-lucide-layers-3";
 }
 
-function spanDetail(span: TraceSpan) {
+function computeSpanDetail(span: TraceSpan) {
   if (span.operation === "chat") return tokenDetail(span);
   if (span.operation !== "invoke_agent" || !span.parentSpanId) return span.description;
   const own = traceTotals(tree.value.subtree(span));
@@ -501,7 +519,12 @@ function barStyle(span: TraceSpan) {
 }
 
 function spanSearchText(span: TraceSpan) {
-  return `${span.name} ${span.description || ""} ${span.eventNames.join(" ")} ${searchable(span.attributes)}`.toLowerCase();
+  let cached = spanSearchCache.get(span);
+  if (cached === undefined) {
+    cached = `${span.name} ${span.description || ""} ${span.eventNames.join(" ")} ${searchable(span.attributes)}`.toLowerCase();
+    spanSearchCache.set(span, cached);
+  }
+  return cached;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -619,7 +642,7 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
           <span>{{ filteredSpans.length }} spans</span>
         </div>
 
-        <div class="session-trace__table-scroll">
+        <div v-bind="traceContainerProps" class="session-trace__table-scroll">
           <div class="session-trace__table">
             <div class="session-trace__table-head">
               <strong>Name</strong>
@@ -632,9 +655,9 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
                 >
               </div>
             </div>
-            <div class="session-trace__rows">
+            <div v-if="filteredSpans.length > 0" v-bind="traceWrapperProps" class="session-trace__rows">
               <button
-                v-for="span in filteredSpans"
+                v-for="{ data: span } in renderedSpans"
                 :key="span.id"
                 type="button"
                 class="session-trace__row"
@@ -654,7 +677,7 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
                     ><span class="session-trace__title"
                       ><strong>{{ span.name }}</strong
                       ><em v-if="slowestSpan === span">Slowest</em></span
-                    ><small v-if="spanDetail(span)">{{ spanDetail(span) }}</small></span
+                    ><small v-if="span.detail">{{ span.detail }}</small></span
                   >
                 </span>
                 <span class="session-trace__timeline">
@@ -671,7 +694,9 @@ const selectedAttributesText = () => JSON.stringify(selectedAttributes.value, nu
                   >
                 </span>
               </button>
-              <ConsoleEmpty v-if="filteredSpans.length === 0" variant="naked" icon="i-lucide-search" title="No spans match this search" />
+            </div>
+            <div v-else class="session-trace__rows">
+              <ConsoleEmpty variant="naked" icon="i-lucide-search" title="No spans match this search" />
             </div>
           </div>
         </div>

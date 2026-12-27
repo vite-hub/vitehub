@@ -2,9 +2,24 @@ import vitehub from "vite-hub/doctor";
 
 import changedLines from "./doctor.config.json" with { type: "json" };
 
-const portsCopyTheInlineStylesOfTheirVueItemForTheParityCheck = {
+const portsCopyTheStylesAndImportsOfTheirVueItemForTheParityCheck = {
   files: ["packages/ui/registry/*/{react,svelte}/**"],
-  rules: { "design-system/no-inline-styles": "off" },
+  rules: {
+    "design-system/no-inline-styles": "off",
+    "design-system/no-dynamic-inline-styles": "off",
+    "design-system/no-unknown-classes": "off",
+    "vite/imports/no-barrel-files": "off",
+  },
+};
+
+const facadesAreTheReExportsThatTheRuleTellsAppsToImport = {
+  files: ["packages/vite-hub/src/connections/azure.ts"],
+  rules: { "vitehub/prefer-vite-hub-imports": "off" },
+};
+
+const theUiPackageCannotImportViteHubBecauseViteHubDependsOnIt = {
+  files: ["packages/ui/src/**", "packages/ui/registry/**"],
+  rules: { "vitehub/prefer-vite-hub-imports": "off" },
 };
 
 export default {
@@ -26,7 +41,17 @@ export default {
   ],
   overrides: [
     ...changedLines.overrides,
-    portsCopyTheInlineStylesOfTheirVueItemForTheParityCheck,
+    portsCopyTheStylesAndImportsOfTheirVueItemForTheParityCheck,
+    facadesAreTheReExportsThatTheRuleTellsAppsToImport,
+    theUiPackageCannotImportViteHubBecauseViteHubDependsOnIt,
+    {
+      files: ["packages/vite-hub/src/agent/cloudflare/tracing.ts"],
+      rules: { "vitehub/prefer-vite-hub-imports": "off" },
+    },
+    {
+      files: ["packages/*/src/**", "packages/*/test/**"],
+      rules: { "vitehub/no-internal-imports": "off" },
+    },
     {
       files: ["packages/*/src/**", "packages/*/test/**"],
       rules: { "vitehub/no-internal-imports": "off" },

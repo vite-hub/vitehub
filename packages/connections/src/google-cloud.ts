@@ -1,7 +1,7 @@
 import { googleWorkloadIdentityToken } from "@vite-hub/internal/runtime/oidc-exchange"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
-import { exchangeOptions, federatedProvider, workerBinding } from "./federated.ts"
+import { exchangeOptions, federatedProvider, sendWithBearer, workerBinding } from "./federated.ts"
 
 import type { CredentialSource, GoogleAccessToken } from "@vite-hub/internal/runtime/oidc-exchange"
 import type { FederatedProviderOptions } from "./federated.ts"
@@ -40,12 +40,7 @@ export function googleCloud<const TApis extends object = object>(options: Google
     revokeAt: `Remove this project from \`${workloadIdentityProvider}\` in Google Cloud.`,
     connect: async (request) => {
       token ??= googleWorkloadIdentityToken({ ...exchangeOptions(request), scopes, serviceAccount, workloadIdentityProvider })
-      const { accessToken } = await token()
-      return async (url, init) => {
-        const headers = new Headers(init.headers)
-        headers.set("authorization", `Bearer ${accessToken}`)
-        return await request(url, { ...init, headers })
-      }
+      return sendWithBearer(request, (await token()).accessToken)
     },
   })
 }

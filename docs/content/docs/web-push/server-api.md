@@ -37,6 +37,8 @@ console.log(report) // { sent: 2, gone: 0, failed: 0 }
 
 Pass `{ event }` as the second argument when your [`defineAuth()`](/docs/auth) reads the request.
 
+To notify users when someone mentions them in Comments, see [Notify mentioned people](/docs/comments/configure#notify-mentioned-people).
+
 ### Read the report
 
 - `sent`: the push service took the message.

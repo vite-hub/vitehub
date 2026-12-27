@@ -38,11 +38,12 @@ function recordInvocations(record: AgentInvocationRecord) {
   };
 }
 
-function usageSummary(invocations: object) {
+function usageSummary(invocations: object, extra: Parameters<typeof createUsageSummary>[1] = {}) {
   // doctor-disable-next-line typescript/evidence/no-chained-type-assertions
   return createUsageSummary(invocations as unknown as Parameters<typeof createUsageSummary>[0], {
     now: "2026-08-27T12:00:00.000Z",
     window: "24h",
+    ...extra,
   });
 }
 
@@ -385,7 +386,10 @@ describe("Console session usage history with a custom store", () => {
           attributes: { "vitehub.session.title": "New title" },
         },
       });
-      return page;
+      return {
+        ...page,
+        invocations: page.invocations.map(({ usage: _usage, usageIncomplete: _incomplete, ...legacy }) => legacy),
+      };
     });
     expect(
       await createUsageSummary(invocations, { now: "2026-08-27T12:00:00.000Z", search: "old" }),
@@ -419,6 +423,16 @@ describe("Console session usage history with a custom store", () => {
     ).toMatchObject({
       expensive: [{ id: "higher" }, { id: "lower" }],
       totals: { costUsd: "2.000000000000000003" },
+    });
+  });
+
+  it("forwards status to list() and observationNames to legacy get() fallback", async () => {
+    const record = invocationRecord({ totalTokens: 12 });
+    const invocations = recordInvocations(record);
+    await usageSummary(invocations, { status: "completed" });
+    expect(invocations.list).toHaveBeenCalledWith({ limit: 100, status: "completed" });
+    expect(invocations.get).toHaveBeenCalledWith(record.id, {
+      observationNames: ["agent.invocation.finish", "agent.usage.recorded", "otlp.usage"],
     });
   });
 });

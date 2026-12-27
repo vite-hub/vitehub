@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/connections",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "Provider OAuth and API key connections with typed, governed, and audited calls for ViteHub.",
   "keywords": [
     "api-key",
@@ -49,6 +49,11 @@
       "types": "./dist/aws.d.ts",
       "import": "./dist/aws.js",
       "default": "./dist/aws.js"
+    },
+    "./azure": {
+      "types": "./dist/azure.d.ts",
+      "import": "./dist/azure.js",
+      "default": "./dist/azure.js"
     },
     "./bluesky": {
       "types": "./dist/bluesky.d.ts",

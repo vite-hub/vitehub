@@ -812,7 +812,7 @@ describe("the Comments segment, as in Drop", () => {
   it("hides and shows comments with Shift+C, and keeps plain c for comment mode", async () => {
     const { bar, shadow } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
     const eye = () => actionButton(bar, "visibility")
-    await vi.waitFor(() => expect(menuItem(bar, "Hide comments")?.textContent).toBe("Hide comments⇧C"))
+    await vi.waitFor(() => expect(menuItem(bar, "Hide comments")?.textContent).toBe("Hide commentsShift+C"))
     expect(eye()).toBeNull()
 
     press(document.body, "C", { shiftKey: true })
@@ -838,7 +838,7 @@ describe("the Comments segment, as in Drop", () => {
 
   it("starts with Comments on the bar and Copy prompt in the menu", async () => {
     const { bar } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
-    const menu = ["Copy prompt", "HighlightB", "Hide comments⇧C", "All comments", "Customize pill…"]
+    const menu = ["Copy prompt", "HighlightB", "Hide commentsShift+C", "All comments", "Customize pill…"]
     await vi.waitFor(() => expect(barActions(bar)).toEqual(["Comments, 1 open"]))
     await vi.waitFor(() => expect(menuItems(bar)).toEqual(menu))
 

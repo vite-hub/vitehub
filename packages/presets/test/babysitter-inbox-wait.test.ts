@@ -164,6 +164,7 @@ for (const event of ['feedback', 'failure', 'progress'] as const) {
     if (event !== 'progress') {
       assert.ok(current.generation > current.handled)
       assert.equal((await inbox.waitsToEvaluate()).length, 1)
+      assert.equal((await inbox.dueWaits(Date.now())).length, 1)
       assert.ok(wakeReasons(current, 'pending', policy).includes(event === 'feedback' ? 'feedback-changed' : 'new-failure'))
       assert.equal(await inbox.wake(current, `evaluated:${current.generation}`), true)
       assert.equal((await inbox.claim(1)).length, 1)

@@ -1,4 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "include": [".generated/svelte", "fixtures"]
+  "include": [".generated/svelte", "fixtures", "shims.d.ts"]
 }

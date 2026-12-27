@@ -1,6 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
+import { createMarkdownParser } from "comark"
+import type { ComarkPlugin, MarkdownDocument } from "comark"
 import { parseFrontmatter } from "comark/plugins/frontmatter"
+import security from "comark/plugins/security"
 import { comarkContent, memory } from "comark-content"
 import type { CacheDriver, ContentGetOptions, ContentOptions, ContentPlugin, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
 import { useSource } from "@vite-hub/source"
@@ -76,6 +79,22 @@ export interface ContentSourceRoute {
 }
 
 type ContentSourceItem = SourceItem<string, unknown, object>
+const sourceFileIndexes = new WeakMap<readonly ContentSourceItem[], Map<string, ContentSourceItem>>()
+
+/** O(1) lookup index over a commit's files array, preserving first-match `.find(f => f.key === k || f.path === k)` order. */
+export function sourceFileIndex(files: readonly ContentSourceItem[]): ReadonlyMap<string, ContentSourceItem> {
+  let index = sourceFileIndexes.get(files)
+  if (!index) {
+    index = new Map<string, ContentSourceItem>()
+    for (const file of files) {
+      if (!index.has(file.key)) index.set(file.key, file)
+      if (file.path !== undefined && !index.has(file.path)) index.set(file.path, file)
+    }
+    sourceFileIndexes.set(files, index)
+  }
+  return index
+}
+
 type RuntimeObject = Record<string, unknown>
 /** How each load of a Source definition reads one commit, such as the head commit of a `github()` Source. */
 export interface ContentSourceCommits {
@@ -443,6 +462,25 @@ export function contentSource(input: ContentSourceInput, options: ContentSourceO
 }
 
 const markdownExtensions = new Set([".md", ".markdown"])
+const unsafeMarkdownTags = ["script", "style", "iframe", "frame", "frameset", "object", "embed", "base", "meta"]
+
+function withMarkdownSecurity(options: ContentOptions["markdown"] = {}): NonNullable<ContentOptions["markdown"]> {
+  const plugins = options.plugins ?? []
+  if (options.registerDefaultPlugins === false || plugins.some(plugin => plugin.name === "security")) return options
+  return { ...options, plugins: [...plugins, security({ blockedTags: unsafeMarkdownTags })] }
+}
+
+function validateMarkdownFrontmatter(filepath: string, text: string): string {
+  try {
+    parseFrontmatter(text)
+  }
+  catch (error) {
+    const reason = String(error instanceof Error ? error.message : error).split("\n")[0]!.trim().replace(/\.$/, "")
+    throw contentErrorDiagnostics.CONTENT_R0060({ message: `[vitehub] ${filepath} does not parse: ${reason}.`, cause: error })
+  }
+  return withComarkFrontmatter(text)
+}
+
 const markdownFrontmatter: ContentPlugin = {
   name: "vitehub:markdown-frontmatter",
   setup(context) {
@@ -450,18 +488,73 @@ const markdownFrontmatter: ContentPlugin = {
     context.addParser = (extensions, parse) => addParser(extensions, extensions.some(extension => markdownExtensions.has(extension))
       ? ctx => parse({ ...ctx, async read() {
           const text = await ctx.read()
-          if (typeof text !== "string") return text
-          try {
-            parseFrontmatter(text)
-          }
-          catch (error) {
-            const reason = String(error instanceof Error ? error.message : error).split("\n")[0]!.trim().replace(/\.$/, "")
-            throw contentErrorDiagnostics.CONTENT_R0060({ message: `[vitehub] ${ctx.filepath} does not parse: ${reason}.`, cause: error })
-          }
-          return withComarkFrontmatter(text)
+          return typeof text === "string" ? validateMarkdownFrontmatter(ctx.filepath, text) : text
         } })
       : parse)
   },
+}
+
+export interface ContentMarkdownDocumentParser {
+  parse(name: string, path: string, text: string, schema: JsonSchema, marked: boolean): Promise<MarkdownDocument["nodes"]>
+  dispose(): Promise<void>
+}
+
+/**
+ * Reuse the direct Markdown parser by marked mode. Content plugins and hooks can retain private document
+ * data in setup closures, so each uncached document gets a separate Comark Content instance.
+ */
+export function createContentMarkdownParser(sharedOptions: ContentOptions, markedPlugin: ComarkPlugin): ContentMarkdownDocumentParser {
+  const hasPlugins = Boolean(sharedOptions.plugins?.some(Boolean))
+  const hasHooks = Boolean(sharedOptions.hooks && Object.values(sharedOptions.hooks).some(Boolean))
+  let disposed = false
+
+  if (!hasPlugins && !hasHooks) {
+    const parsers = new Map<boolean, { parse: ReturnType<typeof createMarkdownParser>, parsesFrontmatter: boolean }>()
+    return {
+      async parse(_name, path, text, _schema, marked) {
+        if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
+        const dot = path.lastIndexOf(".")
+        const extension = dot === -1 ? "" : path.slice(dot).toLowerCase()
+        if (!markdownExtensions.has(extension) || !text) return []
+        let entry = parsers.get(marked)
+        if (!entry) {
+          const markdown = marked
+            ? { ...sharedOptions.markdown, plugins: [markedPlugin, ...sharedOptions.markdown?.plugins ?? []] }
+            : sharedOptions.markdown
+          const parsesFrontmatter = markdown?.registerDefaultPlugins !== false || Boolean(markdown.plugins?.some(plugin => plugin.name === "frontmatter"))
+          entry = {
+            parse: createMarkdownParser({ autoClose: false, ...withMarkdownSecurity(markdown) }),
+            parsesFrontmatter,
+          }
+          parsers.set(marked, entry)
+        }
+        const body = entry.parsesFrontmatter ? validateMarkdownFrontmatter(path, text) : text
+        return (await entry.parse(body)).nodes ?? []
+      },
+      async dispose() {
+        disposed = true
+        parsers.clear()
+      },
+    }
+  }
+
+  return {
+    async parse(name, path, text, schema, marked) {
+      if (disposed) throw contentErrorDiagnostics.CONTENT_PARSER_DISPOSED()
+      const source: ComarkContentSource = { schema, keys: () => [path], getItem: () => text, getItemRaw: () => text }
+      const markdown = marked ? { ...sharedOptions.markdown, plugins: [markedPlugin, ...sharedOptions.markdown?.plugins ?? []] } : sharedOptions.markdown
+      const instance = createContentInstance(name, source, { ...sharedOptions, markdown, cache: false, basePath: "/api/content" })
+      try {
+        return (await instance.get(`${name}/${path}`))?.nodes ?? []
+      }
+      finally {
+        await instance.dispose()
+      }
+    },
+    async dispose() {
+      disposed = true
+    },
+  }
 }
 
 /**

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm"
+import { and, desc, eq, isNotNull, lt, sql } from "drizzle-orm"
 
 import { workspaceErrorDiagnostics } from "../error-diagnostics.ts"
 import { workspaceHistorySchema } from "./history-schema.ts"
@@ -204,7 +204,7 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
     async objectKeys(workspace, digests) {
       return await db.values<[digest: string, key: string]>(sql`
         select needed.value, ${objects.digest}
-        from json_each(${JSON.stringify(digests)}) as needed join ${objects} on ${activeObject(workspace, sql`needed.value`)}
+        from json_each(${JSON.stringify(digests)}) as needed cross join ${objects} on ${activeObject(workspace, sql`needed.value`)}
       `)
     },
 
@@ -277,7 +277,8 @@ export function sqliteHistoryIndex(db: SqliteHistoryDatabase): HistoryIndex {
     },
 
     async dropMarkedObjects(workspace, keys) {
-      await db.delete(objects).where(and(eq(objects.workspace, workspace), inArray(objects.digest, keys), sql`${objects.size} < 0`))
+      if (!keys.length) return
+      await db.delete(objects).where(and(eq(objects.workspace, workspace), sql`${objects.digest} in (select value from json_each(${JSON.stringify(keys)}))`, sql`${objects.size} < 0`))
     },
 
     async tombstone(workspace) {

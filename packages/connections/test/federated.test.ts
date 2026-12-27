@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { fakeIdentityProviders, LEAKED_BODY, routeFetch } from "../../blob/test/fixtures/keyless-providers.ts"
 import { aws } from "../src/aws.ts"
+import { azure } from "../src/azure.ts"
 import { defineConnection } from "../src/definition.ts"
 import { connectionsErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { connectionResult } from "../src/errors.ts"
@@ -357,6 +358,70 @@ describe("googleCloud()", () => {
     { origins: [BIGQUERY] },
   ])("rejects invalid options %j", (options) => {
     expect(() => Reflect.apply(googleCloud, undefined, [options])).toThrow(expect.objectContaining({ code: "CONNECTIONS_INVALID_PROVIDER" }))
+  })
+})
+
+describe("azure()", () => {
+  const ARM = "https://management.azure.com"
+  const ENTRA = "login.microsoftonline.com"
+  const APP = { clientId: "app-id", scope: `${ARM}/.default`, tenantId: "tenant-id" }
+
+  it("exchanges the Vercel token and sends the access token only to its origin", async () => {
+    vi.stubEnv("VERCEL_OIDC_TOKEN", "oidc-token")
+    const identity = fakeIdentityProviders()
+    const api = recorder(() => Response.redirect("https://other.example.com/c", 307))
+    const other = recorder()
+    const runtime = runtimeFor(azure({ ...APP, origins: [ARM] }), { fetch: routeFetch({ [ENTRA]: identity.entra, "management.azure.com": api.handle, "other.example.com": other.handle }) })
+    await Promise.all([1, 2].map(() => runtime.client("orders", {}).fetch(`${ARM}/subscriptions`, { headers: { authorization: "Bearer caller" } })))
+    expect(identity.exchanges).toEqual([`entra:app-id:${ARM}/.default`])
+    expect(api.requests.map(request => request.headers.get("authorization"))).toEqual(["Bearer entra-1", "Bearer entra-1"])
+    expect(other.requests[0]!.headers.has("authorization")).toBe(false)
+    expect(await runtime.inspect("orders")).toMatchObject({ account: { id: "app-id" }, credential: "federated", provider: "azure", status: "connected" })
+    await expect(runtime.revoke({ actor: "user:owner", name: "orders" })).rejects.toMatchObject({ why: expect.stringContaining("app registration `app-id` in Microsoft Entra") })
+  })
+
+  it.each([{ tenantId: "another-tenant" }, { scope: "https://storage.azure.com/.default" }])("refuses an approved write after changing %j", async (change) => {
+    const store = createStore()
+    const access = { server: { approve: true, write: ["fetch"] } } as const
+    const runtime = runtimeFor(azure({ ...APP, origins: [ARM] }), { access, store })
+    const id = await runtime.client("orders", {}).fetch(ARM, { method: "POST" }).catch((error: unknown) => approvalIdOf(error))
+    const changed = runtimeFor(azure({ ...APP, ...change, origins: [ARM] }), { access, store })
+    await expect(changed.approve({ actor: "user:owner", id: String(id) })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_APPROVAL" })
+  })
+
+  it("exchanges the token of the Cloudflare binding and never waits for another request", async () => {
+    const identity = fakeIdentityProviders()
+    const api = recorder()
+    const runtime = runtimeFor(azure({ ...APP, binding: "ORDERS_AWS", origins: [ARM] }), { fetch: routeFetch({ [ENTRA]: identity.entra, "management.azure.com": api.handle }) })
+    const run = () => withBinding({ getToken: async () => "oidc-token" }, () => runtime.client("orders", {}).fetch(`${ARM}/subscriptions`))
+    await Promise.all([run(), run()])
+    expect(identity.exchanges).toHaveLength(2)
+    await run()
+    expect(identity.exchanges).toHaveLength(2)
+    expect(api.requests[2]!.headers.get("authorization")).toMatch(/^Bearer entra-\d$/)
+    await expect(withBinding("wrong", () => runtime.client("orders", {}).fetch(ARM))).rejects.toMatchObject({ code: "CONNECTIONS_FEDERATED_BINDING_MISSING" })
+    await expect(withBinding(undefined, () => runtime.client("orders", {}).fetch(ARM))).rejects.toMatchObject({ code: "CONNECTIONS_FEDERATED_BINDING_MISSING" })
+    expect(api.requests).toHaveLength(3)
+  })
+
+  it("returns a refused exchange or a failed signer without its details, and throws for a missing binding", async () => {
+    const identity = fakeIdentityProviders()
+    const runtime = runtimeFor(azure({ ...APP, binding: "ORDERS_AWS", origins: [ARM] }), { fetch: routeFetch({ [ENTRA]: identity.entra }) })
+    const run = (binding: unknown) => withBinding(binding, () => connectionResult(() => runtime.client("orders", {}).fetch(`${ARM}/subscriptions`)))
+    const [refused] = await run({ getToken: async () => "untrusted-token" })
+    expect(refused).toMatchObject({ code: "CONNECTIONS_OIDC_EXCHANGE_FAILED", why: `Microsoft Entra refused the OIDC token (${ENTRA}, HTTP 401).` })
+    const [unsigned] = await run({ getToken: () => Promise.reject(new Error("Internal error")) })
+    expect(unsigned).toMatchObject({ code: "CONNECTIONS_OIDC_EXCHANGE_FAILED", why: "Cloudflare issued no OIDC token for `ORDERS_AWS`." })
+    await expect(run(undefined)).rejects.toMatchObject({ code: "CONNECTIONS_FEDERATED_BINDING_MISSING" })
+  })
+
+  it.each([
+    { ...APP, origins: [] },
+    { ...APP, clientId: "", origins: [ARM] },
+    { ...APP, origins: [ARM], scope: undefined },
+    { ...APP, binding: "", origins: [ARM] },
+  ])("rejects invalid options %j", (options) => {
+    expect(() => Reflect.apply(azure, undefined, [options])).toThrow(expect.objectContaining({ code: "CONNECTIONS_INVALID_PROVIDER" }))
   })
 })
 

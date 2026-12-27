@@ -2,8 +2,9 @@ import { existsSync, statSync } from "node:fs"
 import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { basename, join, relative, resolve } from "node:path"
 
-import { codemods } from "./registry.ts"
+import { codemods, resolveCodemod } from "./registry.ts"
 import { applyEdit, checkEditPath, editLabel } from "./runner.ts"
+import { withDetectCache } from "./shared/detect.ts"
 import { findNuxtConfigName, readNuxtConfig } from "./shared/nuxt-config.ts"
 import { nodeVersionNote } from "./shared/node-version.ts"
 import { planNitro3 } from "./shared/nuxt-version.ts"
@@ -45,19 +46,16 @@ export interface Migration {
   supported: string[]
 }
 
-const skippedFolders = new Set([".git", ".nuxt", ".output", ".data", ".vercel", ".netlify", ".wrangler", "node_modules"])
+const skippedFolders = new Set([".cache", ".data", ".git", ".netlify", ".nuxt", ".output", ".turbo", ".vercel", ".wrangler", "node_modules"])
+const skippedRootFolders = new Set(["coverage", "dist", "public", "static"])
 
 /** Scratch directory prefix inside the project, so packages and the lockfile resolve as they do from the project. */
 export const scratchFolder = ".vitehub-migrate"
 
 /** Lists every codemod of `candidates` that applies to the project, in their order. */
 export async function detectCodemods(cwd: string, candidates: readonly Codemod[] = codemods): Promise<Array<{ codemod: Codemod, detection: Detection }>> {
-  const found: Array<{ codemod: Codemod, detection: Detection }> = []
-  for (const codemod of candidates) {
-    const detection = await codemod.detect({ cwd })
-    if (detection) found.push({ codemod, detection })
-  }
-  return found
+  const results = await withDetectCache(() => Promise.all(candidates.map(async codemod => ({ codemod, detection: await codemod.detect({ cwd }) }))))
+  return results.flatMap(entry => entry.detection ? [{ codemod: entry.codemod, detection: entry.detection }] : [])
 }
 
 async function readOptional(path: string): Promise<string | undefined> {
@@ -89,11 +87,49 @@ export async function runMigration(options: RunMigrationOptions = {}): Promise<M
     else if (!existsSync(join(cwd, "package.json"))) throw codemodError(`Cannot find package.json or nuxt.config in ${cwd}. Pass the app directory as the first argument.`)
     return { cwd, dryRun, steps, edits: [], notes, supported }
   }
+  const singleMatch = found.length === 1 ? found[0] : undefined
+  const singleIndex = singleMatch ? candidates.indexOf(singleMatch.codemod) : -1
+  const canSkipScratch = singleMatch !== undefined && !candidates.slice(singleIndex + 1).some(codemod => codemod.detectAfterEdits)
+  if (canSkipScratch) {
+    const { codemod: entry, detection } = singleMatch
+    const codemod = await resolveCodemod(entry)
+    let result: CodemodResult
+    try {
+      result = await codemod.run({ cwd })
+      for (const edit of result.edits) await checkEditPath(cwd, edit.path)
+      steps.push({ codemod, detection, result })
+    }
+    catch (error) {
+      if (!isCodemodError(error)) throw error
+      const step: MigrationStep = { codemod, detection, error: error.message }
+      if (error.fix) step.fix = error.fix
+      steps.push(step)
+      return { cwd, dryRun, steps, edits: [], notes, supported }
+    }
+    let edits = result.edits
+    const nitro3 = result.requiresNitro3 ? await planNitro3(cwd, [codemod.name], options.nuxtNightly ?? false) : undefined
+    if (nitro3) {
+      const path = "package.json"
+      await checkEditPath(cwd, path)
+      const existing = edits.find(edit => edit.path === path && edit.after !== null)
+      if (existing && existing.after !== null) {
+        edits = edits.map(edit => edit === existing ? { ...edit, after: nitro3.update(existing.after!) } : edit)
+      }
+      else {
+        const manifest = await readFile(join(cwd, path), "utf8")
+        edits = [...edits, { path, before: manifest, after: nitro3.update(manifest) }]
+      }
+      notes.push(nitro3.note)
+    }
+    const changed = edits.filter(edit => edit.after !== (edit.before ?? null)).sort((left, right) => left.path.localeCompare(right.path))
+    if (!dryRun) for (const edit of changed) await applyEdit(cwd, edit)
+    return { cwd, dryRun, steps, edits: changed, notes, supported }
+  }
   const touched = new Set<string>()
   const scratch = await mkdtemp(join(cwd, `${scratchFolder}-`))
   try {
     for (const entry of await readdir(cwd)) {
-      if (skippedFolders.has(entry) || entry === scratchFolder || entry.startsWith(`${scratchFolder}-`)) continue
+      if (skippedRootFolders.has(entry) || skippedFolders.has(entry) || entry === scratchFolder || entry.startsWith(`${scratchFolder}-`)) continue
       await cp(join(cwd, entry), join(scratch, entry), { recursive: true, filter: source => !skippedFolders.has(basename(source)) })
     }
     const unscratch = (text: string) => text.replaceAll(scratch, cwd)
@@ -102,8 +138,9 @@ export async function runMigration(options: RunMigrationOptions = {}): Promise<M
         ? await codemod.detect({ cwd: scratch, dependencyRoot: cwd })
         : initialDetections.get(codemod)
       if (!detection) continue
+      const resolved = await resolveCodemod(codemod)
       try {
-        const planned = await codemod.run({ cwd: scratch, dependencyRoot: cwd })
+        const planned = await resolved.run({ cwd: scratch, dependencyRoot: cwd })
         const result: CodemodResult = {
           ...planned,
           summary: unscratch(planned.summary),
@@ -116,11 +153,11 @@ export async function runMigration(options: RunMigrationOptions = {}): Promise<M
           await applyEdit(scratch, edit)
           touched.add(edit.path)
         }
-        steps.push({ codemod, detection: { reason: unscratch(detection.reason) }, result })
+        steps.push({ codemod: resolved, detection: { reason: unscratch(detection.reason) }, result })
       }
       catch (error) {
         if (!isCodemodError(error)) throw error
-        const step: MigrationStep = { codemod, detection, error: unscratch(error.message) }
+        const step: MigrationStep = { codemod: resolved, detection, error: unscratch(error.message) }
         if (error.fix) step.fix = unscratch(error.fix)
         steps.push(step)
       }

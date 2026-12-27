@@ -1,5 +1,3 @@
-import type { VNodeChild } from "vue";
-
 export type LineChartTone = "neutral" | "success" | "warning" | "error" | "info";
 
 export interface LineChartPoint {
@@ -56,5 +54,5 @@ export interface LineChartProps {
 }
 
 export interface LineChartSlots {
-  tooltip?: (props: { x: number; values: LineChartValue[] }) => VNodeChild;
+  tooltip?: (props: { x: number; values: LineChartValue[] }) => unknown;
 }

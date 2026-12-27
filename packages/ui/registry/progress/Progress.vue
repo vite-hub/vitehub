@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./progress.css";
-import { createProgress, type Progress as ProgressController } from "@vite-hub/ui/motion";
+import { createProgress, type Progress as ProgressController } from "@vite-hub/ui/motion/core";
 import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from "vue";
 import type { ProgressProps } from "./types.ts";
 

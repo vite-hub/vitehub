@@ -4,7 +4,7 @@ import "../../core/vitehub.css";
 import "../prompt-input.css";
 import type { ChatStatus, FileUIPart } from "ai";
 import { ArrowUp, File as FileIcon, LoaderCircle, Plus, RefreshCw, Square } from "lucide-react";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ButtonHTMLAttributes, FormHTMLAttributes, HTMLAttributes } from "react";
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from "../../attachment/react/index.ts";
 import type { NoEmits } from "../../core/contract.ts";
@@ -19,7 +19,7 @@ export type PromptInputProps = ReactProps<PromptInputContract, PromptInputEmits,
 export type PromptInputAttachProps = ReactProps<PromptInputAttachContract, NoEmits, PromptInputAttachSlots> & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "disabled">;
 export type PromptInputAttachmentsProps = ReactProps<PromptInputAttachmentsContract>;
 export type PromptInputSubmitProps = ReactProps<PromptInputSubmitContract, NoEmits, PromptInputSubmitSlots> & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "disabled">;
-export type PromptInputTextareaProps = ReactProps<NoEmits>;
+export type PromptInputTextareaProps = ReactProps<{ maxlength?: number }>;
 export type PromptInputToolbarProps = ReactProps<NoEmits, NoEmits, PromptInputToolbarSlots> & Omit<HTMLAttributes<HTMLDivElement>, "children">;
 
 interface PromptInputContext {
@@ -229,13 +229,28 @@ export function PromptInputSubmit({ disabled = false, onClick, children, ...rest
   );
 }
 
-export function PromptInputTextarea(_props: PromptInputTextareaProps) {
+export function PromptInputTextarea({ maxlength }: PromptInputTextareaProps) {
   const context = useContext(Context);
   const [touch, setTouch] = useState(false);
   useEffect(() => setTouch(touchOnly()), []);
+  const element = useRef<HTMLTextAreaElement>(null);
+  const [initialText, setInitialText] = useState(context?.text);
+  const [, restoreText] = useReducer((count: number) => count + 1, 0);
+  useLayoutEffect(() => {
+    setInitialText("");
+    const form = element.current?.form;
+    if (!form) return;
+    const reset = () => queueMicrotask(restoreText);
+    form.addEventListener("reset", reset);
+    return () => form.removeEventListener("reset", reset);
+  }, []);
+  useLayoutEffect(() => {
+    if (element.current && context && element.current.value !== context.text) element.current.value = context.text;
+  });
   if (!context) return null;
   return (
     <textarea
+      ref={element}
       data-slot="prompt-input-textarea"
       aria-label={context.label}
       enterKeyHint={touch ? "enter" : "send"}
@@ -243,9 +258,13 @@ export function PromptInputTextarea(_props: PromptInputTextareaProps) {
       aria-busy={context.readonly ? "true" : undefined}
       disabled={context.disabled}
       readOnly={context.readonly}
+      maxLength={maxlength}
       rows={1}
-      value={context.text}
-      onChange={(event) => context.setText(event.target.value)}
+      defaultValue={initialText}
+      onChange={(event) => {
+        context.setText(event.target.value);
+        restoreText();
+      }}
       onKeyDown={(event) => {
         if (!sendsOnEnter(event.nativeEvent)) return;
         event.preventDefault();

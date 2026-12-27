@@ -12,10 +12,11 @@ function runtime() {
 }
 
 /**
- * The payments of the app. Each call returns `[error, value]`. `checkout()` opens or reuses the Checkout Session of
+ * The payments of the app. Each call returns `[error, value]`. `checkout()` opens or reuses the payment session of
  * an order, and a paid order returns `PAYMENTS_ALREADY_PAID`. `get()` reads the stored state of an order.
  */
 export const payments = {
   checkout: (input: CheckoutInput): Promise<Result<Checkout>> => runtime().checkout(input),
+  sync: (order: string): Promise<Result<Payment>> => runtime().sync(order),
   get: (order: string): Promise<Result<Payment>> => runtime().get(order),
 }

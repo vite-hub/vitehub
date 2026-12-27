@@ -151,17 +151,23 @@ function packageNameOf(specifier: string): string {
   return scope!.startsWith("@") && name ? `${scope}/${name}` : scope!
 }
 
-function createOptionalPeerReader(): (file: string) => ReadonlySet<string> {
-  const peersByDirectory = new Map<string, ReadonlySet<string>>()
-  const read = (directory: string): ReadonlySet<string> => {
+interface OptionalPeers {
+  owner: string
+  names: ReadonlySet<string>
+}
+
+function createOptionalPeerReader(): (file: string) => OptionalPeers {
+  const peersByDirectory = new Map<string, OptionalPeers>()
+  const read = (directory: string): OptionalPeers => {
     const cached = peersByDirectory.get(directory)
     if (cached) return cached
-    let peers: ReadonlySet<string> = new Set()
+    let peers: OptionalPeers = { owner: "", names: new Set() }
     const manifest = join(directory, "package.json")
     const metadata: unknown = existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8").replace(/^\uFEFF/, "")) : undefined
     if (isRuntimeRecord(metadata) && typeof metadata.name === "string") {
       const meta = isRuntimeRecord(metadata.peerDependenciesMeta) ? metadata.peerDependenciesMeta : {}
-      peers = new Set(Object.entries(meta).filter(([, value]) => isRuntimeRecord(value) && value.optional === true).map(([name]) => name))
+      const names = new Set(Object.entries(meta).filter(([, value]) => isRuntimeRecord(value) && value.optional === true).map(([name]) => name))
+      peers = { owner: metadata.name, names }
     }
     else if (dirname(directory) !== directory) {
       peers = read(dirname(directory))
@@ -192,7 +198,7 @@ export function createOptionalPackagesPlugin(rootDir: string): Rolldown.Plugin {
     name: "vitehub-optional-package",
     async resolveId(source, importer, extra) {
       const resolved = await missing(source, extra.kind, importer, async () => Boolean(await this.resolve(source, importer, { kind: extra.kind })))
-      return resolved ? `${prefix}${source}` : undefined
+      return resolved ? `${prefix}${resolved}` : undefined
     },
     load(id) {
       if (id.startsWith(prefix)) return missingOptionalPackageModule(id.slice(prefix.length))
@@ -209,7 +215,8 @@ function createOptionalPackagesEsbuildPlugin(rootDir: string): EsbuildPlugin {
       build.onResolve({ filter: /^[^./#]/ }, async (args) => {
         if (args.pluginData === namespace) return
         const resolves = async () => !(await build.resolve(args.path, { importer: args.importer, kind: args.kind, pluginData: namespace, resolveDir: args.resolveDir })).errors.length
-        return await missing(args.path, args.kind, args.importer, resolves) ? { namespace, path: args.path } : undefined
+        const path = await missing(args.path, args.kind, args.importer, resolves)
+        return path ? { namespace, path } : undefined
       })
       build.onLoad({ filter: /.*/, namespace }, args => ({ contents: missingOptionalPackageModule(args.path), loader: "js" }))
     },
@@ -219,28 +226,33 @@ function createOptionalPackagesEsbuildPlugin(rootDir: string): EsbuildPlugin {
 function createMissingOptionalPackageResolver(rootDir: string) {
   const require = createRequire(join(rootDir, "package.json"))
   const optionalPeersOf = createOptionalPeerReader()
-  return async (specifier: string, kind: string | undefined, importer: string | undefined, resolves: () => Promise<boolean>): Promise<boolean> => {
+  return async (specifier: string, kind: string | undefined, importer: string | undefined, resolves: () => Promise<boolean>): Promise<string | undefined> => {
     if (optionalViteDevtoolsPattern.test(specifier)) {
       try {
         require.resolve(specifier)
-        return false
+        return undefined
       }
       catch (error) {
         // SAFETY: Generated Workflow module validation establishes the asserted build record contract.
         if ((error as NodeJS.ErrnoException).code !== "MODULE_NOT_FOUND") throw error
-        return true
+        return specifier
       }
     }
-    if (specifier === "@vite-hub/kv") return !await resolves()
-    if (kind !== "dynamic-import" || !importer || !isAbsolute(importer) || !/^[^./#]/.test(specifier)) return false
+    if (specifier === "@vite-hub/kv") return await resolves() ? undefined : specifier
+    const namespacePeer = kind === "import-statement" && (specifier === "drizzle-orm" || specifier === "vite")
+    if ((!namespacePeer && kind !== "dynamic-import") || !importer || !isAbsolute(importer) || !/^[^./#]/.test(specifier)) return
     const name = packageNameOf(specifier)
-    if (!optionalPeersOf(importer).has(name)) return false
-    return !packageInstalledFrom(dirname(importer), name)
+    const { owner, names } = optionalPeersOf(importer)
+    if (!names.has(name) || packageInstalledFrom(dirname(importer), name)) return
+    if (!namespacePeer) return specifier
+
+    if (owner !== "@vite-hub/env" && !(owner === "@vite-hub/connections" && name === "drizzle-orm")) return
+    if (!await resolves()) return "empty:" + specifier
   }
 }
 
 function missingOptionalPackageModule(specifier: string): string {
-  return optionalViteDevtoolsPattern.test(specifier)
+  return specifier.startsWith("empty:") || optionalViteDevtoolsPattern.test(specifier)
     ? "export {}"
     : `const error = new globalThis.Error(${JSON.stringify(`Cannot find package "${specifier}". Install it to use it in a Workflow.`)}); error.code = "ERR_MODULE_NOT_FOUND"; throw error`
 }

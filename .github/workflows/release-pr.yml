@@ -93,8 +93,9 @@ jobs:
           packages: |
             packages/*
       # uppt's version commit is the only commit on the release branch, so uppt can rebuild it on every push to main.
-      # GitHub starts no workflows for branches and PRs that GITHUB_TOKEN
-      # writes, so dispatch each required check once per release PR commit.
+      # GitHub holds the workflows of a PR that GITHUB_TOKEN opens until a
+      # maintainer approves them, so dispatch the full suite once per release
+      # PR commit. The approved PR run is the one that unblocks the merge.
       - name: Check the release PR and run required checks
         if: steps.current.outputs.current == 'true' && steps.pending-release.outputs.pending != 'true'
         env:

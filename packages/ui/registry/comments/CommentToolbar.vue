@@ -6,7 +6,8 @@ import { useCommentsContext } from "@vite-hub/ui/headless";
 import { computed } from "vue";
 import { AvatarStack } from "../avatar-stack/index.ts";
 import CommentTrigger from "./CommentTrigger.vue";
-import type { CommentToolbarProps, CommentToolbarSlots } from "./types.ts";
+import type { CommentToolbarProps } from "./props.ts";
+import type { CommentToolbarSlots } from "./types.ts";
 
 defineOptions({ name: "CommentToolbar" });
 const props = withDefaults(defineProps<CommentToolbarProps>(), { people: () => [] });

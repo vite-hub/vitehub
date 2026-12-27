@@ -14,15 +14,18 @@ import { parseDuration, toResultError } from "@vite-hub/runtime"
 
 import { webPushErrors } from "./errors.ts"
 import { createWebPushStore, isMissingWebPushTable } from "./store.ts"
-import { generateVapidKeys, isPushSubscription, maxPayloadBytes, sendWebPush } from "./web-push.ts"
+import { createVapidSigner, generateVapidKeys, isPushSubscription, maxPayloadBytes, sendWebPush } from "./web-push.ts"
 
 import type { Result } from "@vite-hub/runtime"
 import type { WebPushDatabase, StoredKeys, StoredSubscription } from "./store.ts"
 import type { WebPush, WebPushErrorCode, WebPushMessage, WebPushOwner, WebPushSendOptions, WebPushSubscriptionInput } from "./types.ts"
+import type { VapidSigner } from "./web-push.ts"
 
+const encoder = new TextEncoder()
 const sealPurpose = "web-push:vapid"
 const plainPrivateKey = /^[\w-]{43}$/
 const settlingMs = 60_000
+const maxParallelSends = 50
 
 export interface CreateWebPushOptions {
   database: () => WebPushDatabase
@@ -46,7 +49,13 @@ const isGone = (response?: Response) => response?.status === 404 || response?.st
 function encodeMessage({ to: _to, ttl = "1d", data, ...notification }: WebPushMessage) {
   const invalid = (issue: string, cause?: unknown) => webPushErrors.WEB_PUSH_MESSAGE_INVALID({ issue, cause })
   if (!notification.title && !data) throw invalid("it has no `title` and no `data`.")
-  const payload = new TextEncoder().encode(JSON.stringify({ ...data, ...notification }))
+  let payload: Uint8Array<ArrayBuffer>
+  try {
+    payload = encoder.encode(JSON.stringify({ ...data, ...notification }))
+  }
+  catch (cause) {
+    throw invalid("its `data` is not JSON.", cause)
+  }
   if (payload.length > maxPayloadBytes) throw invalid(`it has ${payload.length} bytes, and a push service takes ${maxPayloadBytes}.`)
   try {
     return { payload, ttlSeconds: Math.round(parseDuration(ttl, "ttl") / 1000) }
@@ -59,6 +68,7 @@ function encodeMessage({ to: _to, ttl = "1d", data, ...notification }: WebPushMe
 /** Creates Web Push over a Drizzle Database, for a script or a test. In an app, import `webPush`. */
 export function createWebPush({ database, seal, sessions, subject, unseal }: CreateWebPushOptions): WebPushInstance {
   const store = createWebPushStore(database)
+  let cachedSigner: { key: string, signer: Promise<VapidSigner> } | undefined
 
   const run = async <T>(action: string, task: () => Promise<T>): Promise<Result<T, WebPushErrorCode>> => {
     try {
@@ -78,23 +88,39 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
     return (await store.readKeys())!
   }
 
-  const vapidKeys = async () => {
-    const { privateKey, publicKey } = await storedKeys()
-    if (plainPrivateKey.test(privateKey)) {
-      await store.sealKeys(privateKey, await seal(sealPurpose, privateKey))
-      return { publicKey, privateKey }
+  const vapidSigner = async (): Promise<VapidSigner> => {
+    const stored = await storedKeys()
+    const contact = subject()
+    let sealedPrivateKey = stored.privateKey
+    let plainKey: string | undefined
+    if (plainPrivateKey.test(sealedPrivateKey)) {
+      plainKey = sealedPrivateKey
+      sealedPrivateKey = await seal(sealPurpose, plainKey)
+      await store.sealKeys(plainKey, sealedPrivateKey)
     }
-    const [error, opened] = await unseal(sealPurpose, privateKey)
-    if (error || typeof opened !== "string") throw webPushErrors.WEB_PUSH_KEYS_UNREADABLE({ cause: error })
-    return { publicKey, privateKey: opened }
+    const cacheKey = `${stored.publicKey}\0${sealedPrivateKey}\0${contact}`
+    if (cachedSigner?.key === cacheKey) return await cachedSigner.signer
+    const create = async () => {
+      const privateKey = plainKey ?? await (async () => {
+        const [error, opened] = await unseal(sealPurpose, sealedPrivateKey)
+        if (error || typeof opened !== "string") throw webPushErrors.WEB_PUSH_KEYS_UNREADABLE({ cause: error })
+        return opened
+      })()
+      return await createVapidSigner({ publicKey: stored.publicKey, privateKey, subject: contact })
+    }
+    const entry = { key: cacheKey, signer: create() }
+    cachedSigner = entry
+    entry.signer.catch(() => {
+      if (cachedSigner === entry) cachedSigner = undefined
+    })
+    return await entry.signer
   }
 
-  const live = async (rows: StoredSubscription[], event: unknown): Promise<StoredSubscription[]> => {
-    if (!sessions) return rows
-    const users = [...new Set(rows.filter(row => row.session).map(row => row.user))]
-    const open = new Set((await Promise.all(users.map(user => sessions(user, event)))).flat())
-    const ended = rows.filter(row => row.session && !open.has(row.session))
-    await Promise.all(ended.map(row => store.removeEndpoint(row.endpoint, row.user)))
+  const live = async (rows: StoredSubscription[], user: string, event: unknown): Promise<StoredSubscription[]> => {
+    if (!sessions || !rows.some(row => row.session)) return rows
+    const open = await sessions(user, event)
+    const ended = rows.filter(row => row.session && !open.includes(row.session))
+    await Promise.all(ended.map(row => store.removeUnchanged(row).catch(() => console.error("[vitehub] Web Push could not remove the subscription of an ended session"))))
     return rows.filter(row => !ended.includes(row))
   }
 
@@ -102,7 +128,7 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
     publicKey: () => run("read its public key", async () => (await storedKeys()).publicKey),
     save: ({ endpoint, keys }: WebPushSubscriptionInput, { device, session, user }: WebPushOwner) => run("save the subscription", async () => {
       const subscription = { endpoint, p256dh: keys.p256dh, auth: keys.auth }
-      if (!isPushSubscription(subscription)) throw webPushErrors.WEB_PUSH_SUBSCRIPTION_INVALID()
+      if (!await isPushSubscription(subscription)) throw webPushErrors.WEB_PUSH_SUBSCRIPTION_INVALID()
       await store.save({ ...subscription, user, session: session ?? null, device: device ?? null, createdAt: Date.now() })
     }),
     remove: target => run("remove the subscriptions", () => store.remove(target)),
@@ -111,33 +137,65 @@ export function createWebPush({ database, seal, sessions, subject, unseal }: Cre
     send: (message, { event }: WebPushSendOptions = {}) => run("send the message", async () => {
       const { payload, ttlSeconds } = encodeMessage(message)
       const report = { sent: 0, gone: 0, failed: 0 }
-      const rows = await live(await store.find(message.to), event)
+      const rows = await live(await store.find(message.to), message.to.user, event)
       if (!rows.length) return report
-      const vapid = { ...await vapidKeys(), subject: subject() }
-      await Promise.all(rows.map(async (row) => {
-        const post = () => sendWebPush(row, payload, vapid, ttlSeconds)
+      const authorize = await vapidSigner()
+      for (let start = 0; start < rows.length; start += maxParallelSends) {
+        const wave = rows.slice(start, start + maxParallelSends)
+        let liveWave = wave
+        if (start > 0) {
+          try {
+            liveWave = await live(wave, message.to.user, event)
+          }
+          catch {
+            liveWave = wave.filter(row => !row.session)
+            report.failed += wave.length - liveWave.length
+            console.error("[vitehub] Web Push could not verify the sessions")
+          }
+        }
+        if (!liveWave.length) continue
+        let ready: StoredSubscription[]
         try {
-          let response = await post()
-          if (isGone(response) && Date.now() - row.createdAt < settlingMs) {
-            await new Promise(resolve => setTimeout(resolve, 1000))
-            response = await post()
+          const stillUnchanged = await store.unchangedBatch(liveWave)
+          ready = liveWave.filter(row => stillUnchanged.has(row.endpoint))
+        }
+        catch {
+          report.failed += liveWave.length
+          console.error("[vitehub] Web Push could not verify the subscriptions")
+          continue
+        }
+        await Promise.all(ready.map(async (row) => {
+          const post = () => sendWebPush(row, payload, authorize, ttlSeconds)
+          try {
+            let response = await post()
+            if (isGone(response) && Date.now() - row.createdAt < settlingMs) {
+              await new Promise(resolve => setTimeout(resolve, 1000))
+              if (row.session && !(await live([row], row.user, event)).length) {
+                report.gone++
+                return
+              }
+              if (!await store.unchanged(row)) {
+                report.gone++
+                return
+              }
+              response = await post()
+            }
+            if (response.ok) report.sent++
+            else if (isGone(response)) {
+              await store.removeUnchanged(row)
+              report.gone++
+            }
+            else {
+              report.failed++
+              console.error(`[vitehub] Web Push could not reach a device: ${new URL(row.endpoint).host} answered ${response.status}`)
+            }
           }
-          if (response.ok) report.sent++
-          else if (isGone(response)) {
-            await store.removeEndpoint(row.endpoint, row.user)
-            report.gone++
-          }
-          else {
-            const answer = (await response.text()).slice(0, 200)
+          catch {
             report.failed++
-            console.error(`[vitehub] Web Push could not reach a device: ${new URL(row.endpoint).host} answered ${response.status}: ${answer}`)
+            console.error("[vitehub] Web Push could not reach a device")
           }
-        }
-        catch (error) {
-          report.failed++
-          console.error("[vitehub] Web Push could not reach a device", error)
-        }
-      }))
+        }))
+      }
       return report
     }),
   }

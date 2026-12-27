@@ -21,6 +21,7 @@ import {
   validateHttpFetch,
   validateIdempotencyKey,
 } from "./http.ts";
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object";
 import { parseDelay } from "@vite-hub/runtime/duration";
 
@@ -42,6 +43,7 @@ export interface ResendEmailDriverOptions {
 }
 
 const BATCH_SIZE = 100;
+const INDIVIDUAL_CONCURRENCY = 5;
 const provider = { driver: "resend", label: "Resend" };
 
 function invalidPayloadError(cause: unknown): EmailProviderError {
@@ -217,18 +219,28 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
       context.onSettled?.(index, outcome);
     };
     const eligible: { index: number; payload: Record<string, unknown> }[] = [];
+    const individual: { index: number; message: EmailMessage }[] = [];
     for (const [index, original] of messages.entries()) {
       try {
-        const message = applyUnsubscribe(original, "resend");
-        if (message.attachments?.length || message.delay !== undefined || message.idempotencyKey !== undefined) {
-          settle(index, await send(message, context));
+        if (original.attachments?.length || original.delay !== undefined || original.idempotencyKey !== undefined) {
+          individual.push({ index, message: original });
           continue;
         }
+        const message = applyUnsubscribe(original, "resend");
         validateAttachments("resend", message);
         eligible.push({ index, payload: payload(message) });
       } catch (cause) {
         settle(index, [invalidPayloadError(cause), undefined]);
       }
+    }
+    if (individual.length > 0) {
+      await mapWithLimit(individual, INDIVIDUAL_CONCURRENCY, async ({ index, message }) => {
+        if (context.signal?.aborted) {
+          settle(index, [emailProviderError("resend", "CANCELLED", "Resend request was cancelled.", { cause: context.signal.reason, retryable: false }), undefined]);
+          return;
+        }
+        settle(index, await send(message, context));
+      });
     }
     for (let start = 0; start < eligible.length; start += BATCH_SIZE) {
       const chunk = eligible.slice(start, start + BATCH_SIZE);
@@ -249,6 +261,8 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
         else settle(item.index, [emailProviderError("resend", "PROVIDER", "Resend returned no message id."), undefined]);
       }
     }
+    result.created.sort((a, b) => a.index - b.index);
+    result.errors.sort((a, b) => a.index - b.index);
     return result;
   }
 

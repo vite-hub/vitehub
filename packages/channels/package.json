@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/channels",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "Provider-neutral channel primitives and Vite integration for ViteHub.",
   "keywords": [
     "channels",
@@ -58,10 +58,30 @@
       "import": "./dist/server.js",
       "default": "./dist/server.js"
     },
+    "./server/install": {
+      "types": "./dist/server/install.d.ts",
+      "import": "./dist/server/install.js",
+      "default": "./dist/server/install.js"
+    },
     "./server/internal": {
       "types": "./dist/server/internal.d.ts",
       "import": "./dist/server/internal.js",
       "default": "./dist/server/internal.js"
+    },
+    "./server/internal/gmail": {
+      "types": "./dist/server/internal/gmail.d.ts",
+      "import": "./dist/server/internal/gmail.js",
+      "default": "./dist/server/internal/gmail.js"
+    },
+    "./server/internal/inbound": {
+      "types": "./dist/server/internal/inbound.d.ts",
+      "import": "./dist/server/internal/inbound.js",
+      "default": "./dist/server/internal/inbound.js"
+    },
+    "./server/internal/sync": {
+      "types": "./dist/server/internal/sync.d.ts",
+      "import": "./dist/server/internal/sync.js",
+      "default": "./dist/server/internal/sync.js"
     },
     "./simulator": {
       "types": "./dist/simulator.d.ts",

@@ -245,6 +245,19 @@ describe("GitHub workspace store", () => {
     expect(requests.filter(request => request.path.startsWith("/repos/onmax/repo/git/blobs/"))).toHaveLength(0);
   });
 
+  it("counts overlapping revision paths once and preserves the selection order", async () => {
+    for (const path of ["src/a", "src/lib/b", "src-old/c", "readme", ".vitehub/private"]) {
+      seedRemote(`.vitehub/workspaces/docs/${path}`, path);
+    }
+    const materializer = await loadRevisionMaterializer(await openStore());
+    const paths = ["readme", "src/lib", "missing", "src", "src", ".vitehub"];
+    await expect(materializer.materializeRevision({ paths })).resolves.toMatchObject({
+      files: 3,
+      paths: ["readme", "src/lib", "missing", "src", "src", ".vitehub"],
+    });
+    await expect(materializer.materializeRevision({ paths: [] })).resolves.toMatchObject({ files: 0 });
+  });
+
   it("coalesces concurrent first materializations of one revision archive", async () => {
     const store = await openStore()
     const materializer = await loadRevisionMaterializer(store);
@@ -1256,6 +1269,19 @@ describe("GitHub workspace store", () => {
     await expect(store.snapshot({ name: "create race" })).rejects.toMatchObject({
       code: "WORKSPACE_FAILED",
     });
+  });
+
+  it("rolls back overlapping subtrees without replacing similarly named drafts", async () => {
+    seedRemote(".vitehub/workspaces/docs/src/lib/page.md", "remote");
+    const store = await openRootedStore()
+    await store.rm("src", { recursive: true });
+    await store.writeFile("src/new.md", { path: "src/new.md", content: "new" });
+    await store.writeFile("src-old/page.md", { path: "src-old/page.md", content: "keep" });
+    const takeRemote = ["src/lib", "missing", "src", "src"];
+    await store.rebase?.({ takeRemote });
+    expect((await store.readFile("src/lib/page.md"))?.content).toEqual(textBytes("remote"));
+    expect(await store.readFile("src/new.md")).toBeUndefined();
+    expect((await store.readFile("src-old/page.md"))?.content).toEqual(textBytes("keep"));
   });
 
   it("rebases a conflicted snapshot without dropping unrelated staged writes", async () => {

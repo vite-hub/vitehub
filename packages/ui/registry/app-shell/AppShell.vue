@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "../core/vitehub.css";
 import "./app-shell.css";
 import { ChevronRight } from "@lucide/vue";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/vue/collapsible";

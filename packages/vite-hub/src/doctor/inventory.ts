@@ -56,10 +56,16 @@ export type DiscoveredFile = {
 }
 
 const emptyInventory: ViteHubInventory = { definitions: {} }
+const validatedInventories = new WeakMap<object, ViteHubInventory>()
 
 export function viteHubInventory(ctx: RuleContext): ViteHubInventory {
   const value = ctx.project.inventory?.[inventoryName]
-  return v.is(inventorySchema, value) ? value : emptyInventory
+  if (typeof value !== "object" || value === null) return emptyInventory
+  const cached = validatedInventories.get(value)
+  if (cached) return cached
+  const resolved = v.is(inventorySchema, value) ? value : emptyInventory
+  validatedInventories.set(value, resolved)
+  return resolved
 }
 
 /** The Definition kind and name for the current file, when an owner package discovers it. */

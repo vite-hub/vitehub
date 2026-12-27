@@ -39,7 +39,20 @@ describe("D1 Agent Invocation store", () => {
       modules: true,
       script: "export default { fetch() { return new Response('test') } }",
     })
-    database = await miniflare.getD1Database("DB")
+    const d1: AgentInvocationD1Database = await miniflare.getD1Database("DB")
+    const inFlightStatementProxies = new Set<AgentInvocationD1Statement[]>()
+    database = {
+      prepare: query => d1.prepare(query),
+      async batch<T>(statements: AgentInvocationD1Statement[]) {
+        inFlightStatementProxies.add(statements)
+        try {
+          return await d1.batch<T>(statements)
+        }
+        finally {
+          inFlightStatementProxies.delete(statements)
+        }
+      },
+    }
   })
   beforeEach(async () => {
     tablePrefix = `test_${++sequence}_`
@@ -308,8 +321,18 @@ describe("D1 Agent Invocation store", () => {
     const journal = store()
     await journal.create(invocation("one"))
     let attempts = 0
+    const wrapStatement = (query: string, statement: ReturnType<AgentInvocationD1Database["prepare"]>): ReturnType<AgentInvocationD1Database["prepare"]> => ({
+      bind: (...values) => wrapStatement(query, statement.bind(...values)),
+      async all<T>() {
+        if (/^UPDATE .*status = \?/i.test(query.trim())) {
+          attempts++
+          await journal.claim("one", "owner", 30_000)
+        }
+        return statement.all<T>()
+      },
+    })
     const contended: AgentInvocationD1Database = {
-      prepare: query => database.prepare(query),
+      prepare: query => wrapStatement(query, database.prepare(query)),
       async batch(statements) {
         attempts++
         await journal.claim("one", "owner", 30_000)
@@ -495,6 +518,25 @@ describe("D1 Agent Invocation store", () => {
     expect(await defineAgentInvocations({ store: store({ maxAge: 30 * day, maxRecords: false }) }).prune()).toEqual({ dryRun: false, ids: ["old-failed"] })
     await expect(invocations.delete("recent")).resolves.toBe("deleted")
     expect((await invocations.list()).invocations.map(record => record.id)).toEqual(["old-running"])
+  })
+
+  it("deletes the records of one user with their steps and superseded claims", async () => {
+    const journal = store({ maxAge: false, maxRecords: false })
+    for (const [id, authUserId] of [["mine", "user-1"], ["other", "user-2"]] as const) {
+      await journal.create(invocation(id, { authUserId, status: "running" }))
+      await journal.claim(id, "first", 30_000)
+      await journal.claim(id, "second", 30_000, { expectedClaimIds: ["first"] })
+      expect(await journal.putStep(id, "second", { key: "step", value: "1" })).toBe(true)
+    }
+    const count = async (suffix: string, id: string) => (await database.prepare(`SELECT COUNT(*) AS count FROM ${tablePrefix}invocations_${suffix} WHERE id = ?`).bind(id).all<{ count: number }>()).results[0]?.count
+    expect(await count("superseded_claims", "mine")).toBe(1)
+
+    expect(await journal.deleteUser("user-1")).toEqual(["mine"])
+    expect(await journal.deleteUser("user-1")).toEqual([])
+    expect(await journal.get("mine")).toBeUndefined()
+    expect([await count("steps", "mine"), await count("superseded_claims", "mine")]).toEqual([0, 0])
+    expect([await count("steps", "other"), await count("superseded_claims", "other")]).toEqual([1, 1])
+    expect(await journal.getSteps("other")).toEqual([{ key: "step", value: "1" }])
   })
 
   it("bounds the rows that retention reads in a full journal", async () => {

@@ -8,6 +8,7 @@ import { H3 } from 'h3'
 import { createServer, mergeConfig, normalizePath } from 'vite'
 import { expect, it, vi } from 'vitest'
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from '@vite-hub/internal/build/vite'
+import { decodeColocatedAgentSkills } from '../src/internal/colocated-agent-skills.ts'
 import { hubAgent } from '../src/vite.ts'
 import { createViteWorkspaceAgentLoader } from '../src/vite/runtime-adapter.ts'
 import { tempDir } from "./support/temp-dir-g.ts"
@@ -342,7 +343,7 @@ it('updates the generated helper local Skills without wrapping its inherited get
   const start = catalog.indexOf('function withWorkspaceSourceRoot(')
   const end = catalog.indexOf('\n}', start) + 2
   expect(start).toBeGreaterThan(-1)
-  const decorate = new Function(`${catalog.slice(start, end)}; return withWorkspaceSourceRoot`)() as (agent: object, root: string, instructions: undefined, skills: Record<string, { content: string, workspacePath: string }> | undefined) => object
+  const decorate = new Function('decodeColocatedAgentSkills', `${catalog.slice(start, end)}; return withWorkspaceSourceRoot`)(decodeColocatedAgentSkills) as (agent: object, root: string, instructions: undefined, skills: Record<string, { content: string, workspacePath: string }> | undefined) => object
   const symbol = Symbol.for('vitehub.agent.colocatedSkills')
   const inherited = { base: { content: 'Base', workspacePath: '.agents/skills/base/SKILL.md' } }
   const agent = Object.defineProperty({}, symbol, { configurable: true, get: () => inherited })

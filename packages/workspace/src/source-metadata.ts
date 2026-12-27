@@ -1,11 +1,15 @@
-import { readCurrentSourceSnapshot } from "./sources/materialization.ts"
-import { resolveWorkspaceMetadataTarget } from "./storage/metadata-target.ts"
+/*
+ * Lightweight entrypoint for `@vite-hub/workspace/source-metadata`.
+ * Re-exports pure rule and source metadata normalizers synchronously and loads
+ * materialization and metadata-target inspection modules on demand.
+ */
 import type { WorkspaceEntry, WorkspaceSourceMaterializationStatus } from "./core/types.ts"
-import type { WorkspaceSourceMetadata } from "./sources/config.ts"
+import type { WorkspaceSourceMetadata } from "./sources/metadata.ts"
 
 export { assertWorkspaceRules } from "./core/rule-keys.ts"
 
 export async function listMaterializedWorkspaceEntries(workspace: unknown): Promise<WorkspaceEntry[] | undefined> {
+  const { resolveWorkspaceMetadataTarget } = await import("./storage/metadata-target.ts")
   const metadata = await resolveWorkspaceMetadataTarget(workspace)
   return await metadata?.list?.("", { recursive: true })
 }
@@ -14,6 +18,10 @@ export async function listMaterializedWorkspaceSourceEntries(
   workspace: unknown,
   source: WorkspaceSourceMetadata,
 ): Promise<WorkspaceEntry[] | undefined> {
+  const [{ resolveWorkspaceMetadataTarget }, { readCurrentSourceSnapshot }] = await Promise.all([
+    import("./storage/metadata-target.ts"),
+    import("./sources/materialization.ts"),
+  ])
   const metadata = await resolveWorkspaceMetadataTarget(workspace)
   if (!metadata?.list || metadata.workspaceName === undefined) return
   const snapshot = await readCurrentSourceSnapshot(metadata, metadata.workspaceName, source)
@@ -36,13 +44,17 @@ export {
   normalizeWorkspaceSourceMetadata,
   normalizeWorkspaceSourcesMetadata,
   workspaceSourceGrantPaths,
-} from "./sources/config.ts"
-export type { WorkspaceSourceMetadata } from "./sources/config.ts"
+} from "./sources/metadata.ts"
+export type { WorkspaceSourceMetadata } from "./sources/metadata.ts"
 
 export async function readWorkspaceSourceMaterializationStatus(
   workspace: unknown,
   source: WorkspaceSourceMetadata,
 ): Promise<WorkspaceSourceMaterializationStatus | undefined> {
+  const [{ resolveWorkspaceMetadataTarget }, { readCurrentSourceSnapshot }] = await Promise.all([
+    import("./storage/metadata-target.ts"),
+    import("./sources/materialization.ts"),
+  ])
   const metadata = await resolveWorkspaceMetadataTarget(workspace)
   if (metadata?.workspaceName === undefined) return
   const snapshot = await readCurrentSourceSnapshot(metadata, metadata.workspaceName, source)

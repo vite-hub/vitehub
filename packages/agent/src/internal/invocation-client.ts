@@ -360,9 +360,11 @@ export function createAgentInvocationsClient(inputs: () => AgentInvocationsInput
       const statuses = new Set(requestedStatuses.filter(isInvocationStatus));
       const search = query?.search?.trim().toLowerCase();
       const triggeredBy = typeof query?.triggeredBy === "string" ? query.triggeredBy.trim() : undefined;
-      const matchesTriggeredBy = (invocation: AgentInvocationSummary) => !triggeredBy
-        || (typeof invocation.annotations?.triggeredBy === "string"
-          && invocation.annotations.triggeredBy.trim() === triggeredBy);
+      const agent = typeof query?.agent === "string" ? query.agent.trim() : undefined;
+      const matchesScope = (invocation: AgentInvocationSummary) => (!agent || invocation.agentName === agent)
+        && (!triggeredBy
+          || (typeof invocation.annotations?.triggeredBy === "string"
+            && invocation.annotations.triggeredBy.trim() === triggeredBy));
       const retainedIds = resetFirstPage
         ? []
         : state.get().invocations
@@ -383,12 +385,12 @@ export function createAgentInvocationsClient(inputs: () => AgentInvocationsInput
         const reconciledInvocations = new Map<string, AgentInvocationSummary>();
         for (const id of selectedRetainedIds) {
           const summary = refreshed.get(id);
-          if (summary && matchesTriggeredBy(summary)) reconciledInvocations.set(id, summary);
+          if (summary && matchesScope(summary)) reconciledInvocations.set(id, summary);
           else departedIds.add(id);
         }
         return { ...result, departedIds, reconciledInvocations };
       }
-      if (resetFirstPage || (statuses.size === 0 && !search && !triggeredBy)) return result;
+      if (resetFirstPage || (statuses.size === 0 && !search && !triggeredBy && !agent)) return result;
       const nextPendingDepartureIds = new Set(pendingDepartureIds);
       for (const id of returnedIds) nextPendingDepartureIds.delete(id);
       const reconciliationCount = Math.min(retainedIds.length, retainedReconciliationLimit);
@@ -418,7 +420,7 @@ export function createAgentInvocationsClient(inputs: () => AgentInvocationsInput
         // SAFETY: The detail parser has validated the invocation summary fields; observations are the only detail-only field removed here.
         const { observations: _observations, ...searchableInvocation } = outcome.value.invocation as AgentInvocationSummary & { observations?: unknown };
         if (
-          !matchesTriggeredBy(searchableInvocation)
+          !matchesScope(searchableInvocation)
           || (statuses.size > 0 && !statuses.has(outcome.value.invocation.status))
           || (search && !JSON.stringify(searchableInvocation).toLowerCase().includes(search))
         ) departedIds.add(id);

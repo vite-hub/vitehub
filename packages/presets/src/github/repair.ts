@@ -136,8 +136,18 @@ function repairGit(target: string, options: { signal?: AbortSignal; identity?: R
     GIT_COMMITTER_NAME: options.identity?.GIT_COMMITTER_NAME ?? "ViteHub Agent",
     GIT_COMMITTER_EMAIL: options.identity?.GIT_COMMITTER_EMAIL ?? "agent@vitehub.dev",
   };
-  const raw = async (...args: string[]) => (await exec("git", ["--literal-pathspecs", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false", ...args], { cwd: target, env, signal: options.signal, maxBuffer: 64 * 1024 * 1024 })).stdout;
-  return Object.assign(async (...args: string[]) => (await raw(...args)).trim(), { raw });
+  const flags = ["--literal-pathspecs", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgSign=false"];
+  const settings = { cwd: target, env, signal: options.signal, maxBuffer: 64 * 1024 * 1024 };
+  const raw = async (...args: string[]) => (await exec("git", [...flags, ...args], settings)).stdout;
+  const batch = async (specs: string[]) => {
+    const result = exec("git", [...flags, "cat-file", "--batch"], { ...settings, encoding: "buffer" });
+    result.child.stdin?.on("error", () => result.child.kill()).end(specs.join("\n") + "\n");
+    return result.then(({ stdout }) => stdout, () => {
+      options.signal?.throwIfAborted();
+      return undefined;
+    });
+  };
+  return Object.assign(async (...args: string[]) => (await raw(...args)).trim(), { raw: Object.assign(raw, { batch }) });
 }
 
 /**

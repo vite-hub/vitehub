@@ -13,6 +13,13 @@ icon: i-lucide-app-window
 
 ## Installation
 
+[Set up the registry](/docs/ui/installation#install-from-the-registry) to copy the example and its components into your app.
+
+::ui-registry{name="browser-frame"}
+::
+
+### Vue package
+
 ```ts
 import { BrowserFrame } from "vite-hub/ui";
 ```

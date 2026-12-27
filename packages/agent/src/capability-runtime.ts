@@ -35,8 +35,7 @@ import { AgentCapabilityScope } from "./internal/capability-scope.ts"
 import { capabilityDataEqual, snapshotCapabilityData } from "./internal/capability-data-snapshot.ts"
 import { agentInvocationTraceIdContextKey } from "./trace.ts"
 import { setAgentCapabilityInspection } from "./internal/agent-telemetry.ts"
-import { inspectMcpToolProvenance } from "./tool-inspection.ts"
-import { copyToolMetadataWithOverrides, copyToolWithOverrides } from "./tool-runtime.ts"
+export { applyCapabilityToolTransforms } from "./internal/capability-tool-transforms.ts"
 import type {
   AgentCapabilitiesInput,
   AgentCapabilitiesResolverContext,
@@ -72,9 +71,9 @@ import type {
   AgentOutputRenderer,
   AgentProviderToolContribution,
   AgentRunInput,
+  AgentUsageRecord,
   AgentRuntimeConfig,
   AgentStaticCapabilitiesList,
-  AgentToolInspection,
   AgentToolSet,
   AgentToolTransform,
   MaybePromise,
@@ -90,6 +89,8 @@ type ResolvedAgentOutputRenderer = ((result: unknown, extensions?: AgentOutputEx
 }
 export const workspacePersistencePathsSymbol: unique symbol = Symbol("vitehub.agent.workspacePersistencePaths")
 export const workspaceMaterializationPathsSymbol: unique symbol = Symbol("vitehub.agent.workspaceMaterializationPaths")
+export type SettleAgentQuota = (status: "completed" | "failed" | "cancelled", usage?: AgentUsageRecord) => Promise<void>
+export const capabilityQuotaSymbol: unique symbol = Symbol.for("vitehub.agent.quota")
 export const capabilityInvocationStartSymbol: unique symbol = Symbol("vitehub.agent.capabilityInvocationStart")
 const trustedGitHubPullRequestWorkspaceCapabilities = new WeakSet<object>()
 export function trustGitHubPullRequestWorkspaceCapability<T extends object>(capability: T): T {
@@ -109,6 +110,7 @@ type InternalAgentCapabilityDefinition<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   Name extends WorkspaceName = WorkspaceName,
 > = AgentCapabilityDefinition<TRuntimeConfig, Name> & {
+  [capabilityQuotaSymbol]?: (context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>) => Promise<SettleAgentQuota>
   [capabilityInvocationStartSymbol]?: (context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>) => MaybePromise<void>
   [capabilityFinishDeliveryEffectSymbol]?: AgentChannelDeliveryFinishEffect
   [capabilityFinishDeliveryReminderSymbol]?: AgentFinishDeliveryReminder
@@ -157,6 +159,7 @@ export interface ResolvedAgentOutputExtensionProvider {
 }
 
 export interface AgentCapabilityRegistries {
+  reserveQuota?: () => Promise<SettleAgentQuota>
   deliveryEffectIntents: AgentChannelDeliveryEffectIntent[]
   finishDeliveryEffectProviders: AgentChannelDeliveryFinishEffect[]
   finishDeliveryReminderProviders: AgentFinishDeliveryReminder[]
@@ -304,27 +307,34 @@ export function normalizeMode(value: unknown, label: string): AgentCapabilityMod
   throw agentDiagnostics.AGENT_C0007({ label })
 }
 
+const normalizedCapabilitiesCache = new WeakMap<readonly unknown[], { ids: string[], result: AgentCapabilityDefinition[] }>()
+
 export function normalizeCapabilities(
   capabilities: AgentStaticCapabilitiesList | undefined = [],
 ): AgentCapabilityDefinition[] {
-  if (!Array.isArray(capabilities)) {
-    throw agentDiagnostics.AGENT_C0008()
-  }
+  if (!Array.isArray(capabilities)) throw agentDiagnostics.AGENT_C0008()
   const observability = hostObservability()?.capability
-  const explicit = capabilities.filter(capability => !isHostObservabilityCapability(capability as AgentCapabilityDefinition)).map(capability => defineCapability(capability as AgentCapabilityDefinition))
-  const explicitById = new Map<string, AgentCapabilityDefinition>()
-  for (const capability of explicit) {
-    if (explicitById.has(capability.id)) {
-      throw agentDiagnostics.AGENT_C0009({ id: capability.id })
-    }
-    if (observability && capability.id === observability.id) throw agentDiagnostics.AGENT_C0009({ id: capability.id })
-    explicitById.set(capability.id, capability)
+  if (capabilities.length === 0 && !observability) return []
+  const cached = normalizedCapabilitiesCache.get(capabilities)
+  if (!observability && cached && cached.result.length === capabilities.length && cached.result.every((item, index) =>
+    item === capabilities[index] && item.id === cached.ids[index] && item.capabilities === undefined && item.cli === undefined && !isHostObservabilityCapability(item),
+  )) {
+    return cached.result.slice()
   }
-
+  const explicit: AgentCapabilityDefinition[] = []
+  const explicitById = new Map<string, AgentCapabilityDefinition>()
+  for (const raw of capabilities) {
+    // SAFETY: Static capability list entries are capability definitions validated immediately by defineCapability().
+    const candidate = raw as AgentCapabilityDefinition
+    if (isHostObservabilityCapability(candidate)) continue
+    const capability = defineCapability(candidate)
+    if (explicitById.has(capability.id) || (observability && capability.id === observability.id)) throw agentDiagnostics.AGENT_C0009({ id: capability.id })
+    explicitById.set(capability.id, capability)
+    explicit.push(capability)
+  }
   const normalized: AgentCapabilityDefinition[] = []
   const seen = new Set<string>()
-  const add = (capability: AgentCapabilityDefinition) => {
-    const resolved = defineCapability(capability)
+  const add = (resolved: AgentCapabilityDefinition) => {
     if (seen.has(resolved.id)) return
     seen.add(resolved.id)
     for (const nested of resolved.capabilities || []) {
@@ -333,13 +343,14 @@ export function normalizeCapabilities(
     }
     normalized.push(resolved)
   }
-
   for (const capability of explicit) add(capability)
   if (observability) {
     if (seen.has(observability.id)) throw agentDiagnostics.AGENT_C0009({ id: observability.id })
-    add(observability)
+    add(defineCapability(observability))
   }
-  return normalized
+  if (observability || explicit.length !== capabilities.length || explicit.some(item => item.capabilities !== undefined || item.cli !== undefined)) return normalized
+  normalizedCapabilitiesCache.set(capabilities, { ids: normalized.map(item => item.id), result: normalized })
+  return normalized.slice()
 }
 
 export async function resolveAgentCapabilityDefinitions<
@@ -476,22 +487,27 @@ function withMessages(input: AgentRunInput, messages: Message[]): AgentRunInput 
   return copyAgentInvocationCallerAbortSignal(input, { ...input, messages })
 }
 
-async function callHooks<
+function callHooks<
   TRuntimeConfig extends AgentRuntimeConfig,
   Name extends WorkspaceName,
 >(
   name: AgentCapabilityHookName,
   context: AgentCapabilityRuntimeContext<TRuntimeConfig, Name>,
   agentHooks?: AgentCapabilityHooks<TRuntimeConfig, Name> & AgentHookObserverHooks,
-) {
-  await runObservedAgentHook(agentHooks, {
+): Promise<void> | undefined {
+  const capabilityHooks = context.capability.hooks
+  const capabilityHook = capabilityHooks?.[name]
+  const agentHook = agentHooks?.[name]
+  const observers = agentHooks?.["hook:observe"]
+  if (!capabilityHook && !agentHook && (!observers || (typeof observers !== "function" && observers.length === 0))) return
+  return runObservedAgentHook(agentHooks, {
     ids: { capabilityId: context.capability.id },
     name,
     owner: "capability",
     phase: name.replace(/^capability:/, "").replace(/:after$/, ""),
   }, async () => {
-    await context.capability.hooks?.[name]?.(context)
-    await agentHooks?.[name]?.(context)
+    await capabilityHook?.call(capabilityHooks, context)
+    await agentHook?.call(agentHooks, context)
   })
 }
 
@@ -1454,17 +1470,14 @@ export async function resolveAgentCapabilities<
         if (inspection) {
           markCapabilityInspection(capabilityContext)
         }
+        const internal: InternalAgentCapabilityDefinition<TRuntimeConfig, Name> = capability
+        const reserve = internal[capabilityQuotaSymbol]
+        if (reserve) registries.reserveQuota = () => reserve(capabilityContext)
         capabilityContexts.push({ capability, context: capabilityContext })
         if (capability.telemetry) {
           registries.telemetry.push({ capabilityId: capability.id, registration: capability.telemetry })
         }
-        if (capability.finish) {
-          addFinishExtensionProvider(
-            capability.id,
-            capability.finish,
-            (capability as InternalAgentCapabilityDefinition<TRuntimeConfig, Name>)[eagerFinishExtensionSymbol],
-          )
-        }
+        if (capability.finish) addFinishExtensionProvider(capability.id, capability.finish, internal[eagerFinishExtensionSymbol])
 
         for (const [name, trigger] of Object.entries(capability.triggers || {})) {
           assertTriggerName(name, capability.id)
@@ -1491,12 +1504,13 @@ export async function resolveAgentCapabilities<
           })
         }
 
+        const hasHooks = Boolean(capability.hooks || options?.hooks)
         if (capability.close || options?.hooks?.["capability:close"] || options?.hooks?.["capability:close:after"]) {
           capabilityScope ??= new AgentCapabilityScope()
           await capabilityScope.add(async () => {
-            await callHooks("capability:close", capabilityContext, options?.hooks)
+            if (hasHooks) await callHooks("capability:close", capabilityContext, options?.hooks)
             if (capability.close) await runCapabilityCallback(capability.id, "close", () => capability.close!(capabilityContext))
-            await callHooks("capability:close:after", capabilityContext, options?.hooks)
+            if (hasHooks) await callHooks("capability:close:after", capabilityContext, options?.hooks)
           })
         }
 
@@ -1506,15 +1520,17 @@ export async function resolveAgentCapabilities<
             preparationDeferred = true
             yield resolved()
           }
-          await callHooks(`capability:${phase}`, capabilityContext, options?.hooks)
-          const callback = capability[phase]
-          const result = callback
-            ? await runCapabilityCallback(capability.id, phase, () => callback.call(capability, capabilityContext))
-            : undefined
-          await callHooks(`capability:${phase}:after`, capabilityContext, options?.hooks)
-          if (result instanceof Response) {
-            return resolved(result)
+          if (hasHooks) {
+            const beforeHook = callHooks(`capability:${phase}`, capabilityContext, options?.hooks)
+            if (beforeHook) await beforeHook
           }
+          const callback = capability[phase]
+          const result = callback ? await runCapabilityCallback(capability.id, phase, () => callback.call(capability, capabilityContext)) : undefined
+          if (hasHooks) {
+            const afterHook = callHooks(`capability:${phase}:after`, capabilityContext, options?.hooks)
+            if (afterHook) await afterHook
+          }
+          if (result instanceof Response) return resolved(result)
         }
       }
       if (invocationOptions.deferPreparation && !preparationDeferred) yield resolved()
@@ -1657,66 +1673,6 @@ async function validateCapabilityRuntimeRequirement<Name extends WorkspaceName>(
   }
 }
 
-function withMcpMetadata(metadata: unknown, source: NonNullable<AgentToolInspection["mcp"]>): Record<string, unknown> {
-  const value = isRuntimeRecord(metadata) ? metadata : {}
-  return copyToolMetadataWithOverrides(value, { mcpServer: source.server, originalName: source.name })
-}
-
-function withMcpToolProvenance(tool: AgentToolSet[string], source: NonNullable<AgentToolInspection["mcp"]>): AgentToolSet[string] {
-  const definition = copyToolWithOverrides(tool, {})
-  let metadataDescriptor: PropertyDescriptor | undefined
-  for (let owner: object | null = definition; owner && !metadataDescriptor; owner = Object.getPrototypeOf(owner)) {
-    metadataDescriptor = Object.getOwnPropertyDescriptor(owner, "metadata")
-  }
-  const descriptor = metadataDescriptor ?? { configurable: true, enumerable: true, writable: true }
-  const attributedMetadata: PropertyDescriptor = "get" in descriptor || "set" in descriptor
-    ? { ...descriptor, get(this: AgentToolSet[string]) { return withMcpMetadata(descriptor.get?.call(this), source) } }
-    : { ...descriptor, value: withMcpMetadata(descriptor.value, source) }
-  return Object.create(Object.getPrototypeOf(definition), {
-    ...Object.getOwnPropertyDescriptors(definition),
-    metadata: attributedMetadata,
-  })
-}
-
-export async function applyCapabilityToolTransforms(
-  tools: AgentToolSet | undefined,
-  transforms: AgentToolTransform[] = [],
-): Promise<{ tools: AgentToolSet | undefined, originalNames: Map<string, string> }> {
-  let current = tools
-  let originalNames = new Map(Object.keys(tools ?? {}).map(name => [name, name]))
-  for (const transform of transforms) {
-    if (current) current = Object.fromEntries(Object.entries(current).map(([name, tool]) => [name, copyToolWithOverrides(tool, {})]))
-    const previous = new Map(Object.entries(current ?? {}).map(([name, tool]) => [name, inspectMcpToolProvenance(tool)]))
-    const localTools = new Set(Object.entries(current ?? {}).filter(([name]) => !previous.get(name)).map(([, tool]) => tool))
-    const objectNames = new Map(Object.entries(current ?? {}).map(([name, tool]) => [tool, originalNames.get(name) ?? name]))
-    const transformed = await transform(current)
-    if (!transformed) {
-      current = transformed
-      originalNames = new Map()
-      continue
-    }
-    const removesMcpTools = [...previous].some(([name, origin]) => origin && !Object.hasOwn(transformed, name))
-    const unattributedNames = Object.entries(transformed)
-      .filter(([name, tool]) => !previous.has(name) && !localTools.has(tool) && !inspectMcpToolProvenance(tool))
-      .map(([name]) => name)
-    if (removesMcpTools && unattributedNames.length) {
-      throw agentDiagnostics.AGENT_R0923({ names: unattributedNames })
-    }
-    const transformedNames = new Map(Object.entries(transformed).map(([name, tool]) => {
-      const mcp = inspectMcpToolProvenance(tool)
-      const previousMcpName = mcp && [...previous].find(([, origin]) => origin?.server === mcp.server && origin.name === mcp.name)?.[0]
-      return [name, objectNames.get(tool) ?? originalNames.get(previousMcpName ?? name) ?? name]
-    }))
-    current = Object.fromEntries(Object.entries(transformed).map(([name, tool]) => {
-      const source = previous.get(name)
-      if (!source || inspectMcpToolProvenance(tool)) return [name, tool]
-      return [name, withMcpToolProvenance(tool, source)]
-    }))
-    originalNames = transformedNames
-  }
-  return { tools: current, originalNames }
-}
-
 const useCurrentRendererResult = Symbol("useCurrentRendererResult")
 
 export async function applyOutputRenderers(
@@ -1810,7 +1766,7 @@ export async function createAgentInvocationExtensions(
 }
 
 export type CapabilityCleanupOutcome =
-  | { completed?: boolean, failed: false }
+  | { completed?: boolean, failed: false, reason?: unknown }
   | { error: unknown, failed: true }
 
 async function closeCapabilityStreamIterator(
@@ -1911,11 +1867,10 @@ export function withResponseCleanup(
   close: (outcome: CapabilityCleanupOutcome) => Promise<void>,
   options: { abortSignal?: AbortSignal, onChunk?: (chunk: Uint8Array) => void } = {},
 ): Response | Promise<Response> {
-  if (!response.body) {
-    return close({ completed: true, failed: false }).then(() => response)
-  }
+  if (!response.body) return close({ completed: true, failed: false }).then(() => response)
   const reader = response.body.getReader()
   let closed = false
+  let cancelling = false
   let wrappedController: ReadableStreamDefaultController<Uint8Array> | undefined
   async function closeOnce(outcome: CapabilityCleanupOutcome = { completed: true, failed: false }) {
     if (closed) return
@@ -1945,7 +1900,8 @@ export function withResponseCleanup(
       wrappedController = controller
     },
     async cancel(reason) {
-      let cancelOutcome: CapabilityCleanupOutcome = reason === undefined ? { completed: false, failed: false } : { error: reason, failed: true }
+      cancelling = true
+      let cancelOutcome: CapabilityCleanupOutcome = { completed: false, failed: false, reason }
       try {
         await reader.cancel(reason)
       }
@@ -1960,6 +1916,7 @@ export function withResponseCleanup(
     async pull(controller) {
       try {
         const result = await reader.read()
+        if (cancelling) return
         if (result.done) {
           await closeOnce()
           controller.close()

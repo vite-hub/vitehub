@@ -356,6 +356,12 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     expect((await a.sitemap()).map(entry => entry.loc)).toContain("https://site.test/blog/only-a")
     expect(await a.rss()).toContain("Only in a")
     expect(await a.llms()).toContain("Only in a")
+    const full = (tenant: string | null) => fetched(defineContentLlmsHandler(content), at(tenant, "/llms-full.txt"))
+    for (let read = 0; read < 2; read++) {
+      expect(await full("a")).toContain("# Only in a")
+      expect(await full("b")).not.toContain("Only in a")
+      expect(await full(null)).not.toContain("Only in a")
+    }
     expect((await a.pages()).map(page => page.title)).toContain("Only in a")
     expect((await a.page("/blog/only-a"))?.content).toContain("Only in a")
     expect(await a.markdown("/blog/hello.md")).toContain("In a again")

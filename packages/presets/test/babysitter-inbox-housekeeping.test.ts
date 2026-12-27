@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { detectChangedPullRequests, probeChangedSnapshots } from "../src/babysitter/inbox/snapshot-sync.ts";
-import { openInbox, sampleGraphqlPullRequest, samplePullRequest } from "./support/inbox.ts";
+import { openInbox, openPullRequestsReply, sampleGraphqlPullRequest, samplePullRequest } from "./support/inbox.ts";
 
 const repository = "acme/app";
 const head = "a".repeat(40);
@@ -53,19 +53,39 @@ describe("Babysitter snapshot housekeeping", () => {
     expect((await inbox.get(repository, 1))?.status).toBe("terminal");
   });
 
+  it("keeps a leased change until release and discards a missing PR", async () => {
+    const inbox = openInbox({ repositories: [repository] });
+    await inbox.seed(repository, samplePr(repository, 1));
+    const [claim] = await inbox.claim(1);
+    const key = `snapshot-changed:${repository}:1`;
+    const missing = `snapshot-changed:${repository}:2`;
+    const change = { fingerprint: "changed", retryAt: 0 };
+    await inbox.setMeta(key, change);
+    await inbox.setMeta(missing, change);
+    const read = vi.fn(async (path: string) => path === `repos/${repository}/pulls/1` ? [samplePr(repository, 1)] : []);
+
+    expect(await probeChangedSnapshots(inbox, read)).toBe(0);
+    expect(read).not.toHaveBeenCalled();
+    expect(await inbox.meta(key)).toEqual(change);
+    expect(await inbox.meta(missing)).toBeUndefined();
+
+    expect(await inbox.release(claim!)).toBe(true);
+    expect(await probeChangedSnapshots(inbox, read)).toBe(1);
+    expect(await inbox.meta(key)).toBeUndefined();
+  });
+
   it("caps repository concurrency in detectChangedPullRequests", async () => {
-    const repos = Array.from({ length: 8 }, (_, index) => `acme/r-${index + 1}`);
+    const repos = Array.from({ length: 8 }, (_, index) => `owner-${index + 1}/app`);
     const inbox = openInbox({ repositories: repos, clock: () => 200_000 });
     let active = 0;
     let peak = 0;
     const seen = new Set<string>();
-    const graphql = (repo: string) => async () => {
+    const graphql = () => async (_query: string, variables: Record<string, string | number | null>) => {
       active++;
       peak = Math.max(peak, active);
-      seen.add(repo);
       await new Promise(resolve => setTimeout(resolve, 15));
       active--;
-      return { data: { repository: { pullRequests: { nodes: [sampleGraphqlPullRequest(repo, 1)], pageInfo: { hasNextPage: false, endCursor: null } } } } };
+      return openPullRequestsReply(variables as Record<string, string | null>, repo => { seen.add(repo); return { nodes: [sampleGraphqlPullRequest(repo, 1)] }; });
     };
     await detectChangedPullRequests(inbox, graphql, repos, 200_000);
     expect(seen.size).toBe(8);

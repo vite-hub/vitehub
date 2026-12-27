@@ -13,6 +13,14 @@ export function normalizeWorkspacePath(path = ""): string {
   return path.replace(/\\/g, "/").replace(/^\/+/, "").replace(/\/+$/, "")
 }
 
+export function pathInWorkspaceRoots(path: string, roots: ReadonlySet<string>): boolean {
+  if (roots.has(path)) return true
+  for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
+    if (roots.has(path.slice(0, end))) return true
+  }
+  return false
+}
+
 export function isExcludedWorkspacePath(path: string, excluded: readonly string[] = []): boolean {
   const normalized = normalizeWorkspacePath(path)
   return excluded.some((item) => {

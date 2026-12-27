@@ -399,6 +399,70 @@ describe("forgeCommitFiles", () => {
     })).rejects.toBeInstanceOf(BranchMovedError)
   })
 
+  it("inlines unique UTF-8 files under 1 MB and uploads binary, large, NUL, and shared blobs with bounded concurrency", async () => {
+    let activeBlobs = 0
+    let maxActiveBlobs = 0
+    let blobCount = 0
+    const fake = githubRoutes({
+      [`GET /repos/acme/app/git/commits/${parentSha}`]: () => Response.json({ sha: parentSha, tree: { sha: "base-tree" } }),
+      "POST /repos/acme/app/git/blobs": () => Response.json({ sha: `blob-${++blobCount}` }, { status: 201 }),
+      "POST /repos/acme/app/git/trees": () => Response.json({ sha: "new-tree" }, { status: 201 }),
+      "POST /repos/acme/app/git/commits": () => Response.json({ sha: "new-commit" }, { status: 201 }),
+      "PATCH /repos/acme/app/git/refs/heads/main": () => Response.json({ object: { sha: "new-commit" } }),
+    })
+    const delayedFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url.endsWith("/git/blobs")) {
+        activeBlobs++
+        maxActiveBlobs = Math.max(maxActiveBlobs, activeBlobs)
+        await new Promise(resolve => setTimeout(resolve, 10))
+        activeBlobs--
+      }
+      return fake.fetch(input, init)
+    }
+    const provider = await forgeProvider({ forge: "github", token: "secret", fetch: delayedFetch })
+    const largeText = "a".repeat(1024 * 1024)
+    const binaries = Array.from({ length: 12 }, (_, index) => ({
+      content: Uint8Array.of(index + 1, 255 - index),
+      path: `bin/file-${index}.bin`,
+    }))
+
+    const sha = await forgeCommitFiles(provider, repo(provider, "acme", "app"), {
+      branch: "main",
+      changes: [
+        { content: "export const ok = true\n", path: "src/ok.ts" },
+        { content: "#!/bin/sh\necho hi\n", mode: "100755", path: "bin/run.sh" },
+        { content: "../target.md", mode: "120000", path: "docs/link.md" },
+        { content: "", path: "empty.txt" },
+        { content: null, path: "removed.txt" },
+        { content: "shared text", path: "shared-a.txt" },
+        { content: "shared text", path: "shared-b.txt" },
+        { content: "has\0nul", path: "nul.txt" },
+        { content: largeText, path: "large.txt" },
+        ...binaries,
+      ],
+      expectedHead: parentSha,
+      message: "mixed commit",
+    })
+
+    expect(sha).toBe("new-commit")
+    expect(maxActiveBlobs).toBeGreaterThan(1)
+    expect(maxActiveBlobs).toBeLessThanOrEqual(8)
+    expect(fake.calls.filter(call => call.path.endsWith("/git/blobs"))).toHaveLength(15)
+    const treeBody = fake.calls.find(call => call.method === "POST" && call.path.endsWith("/git/trees"))?.body as { tree: Array<Record<string, unknown>> }
+    expect(treeBody.tree.slice(0, 9)).toEqual([
+      { content: "export const ok = true\n", mode: "100644", path: "src/ok.ts", type: "blob" },
+      { content: "#!/bin/sh\necho hi\n", mode: "100755", path: "bin/run.sh", type: "blob" },
+      { content: "../target.md", mode: "120000", path: "docs/link.md", type: "blob" },
+      { content: "", mode: "100644", path: "empty.txt", type: "blob" },
+      { mode: "100644", path: "removed.txt", sha: null, type: "blob" },
+      { mode: "100644", path: "shared-a.txt", sha: "blob-1", type: "blob" },
+      { mode: "100644", path: "shared-b.txt", sha: "blob-1", type: "blob" },
+      { mode: "100644", path: "nul.txt", sha: "blob-2", type: "blob" },
+      { mode: "100644", path: "large.txt", sha: "blob-3", type: "blob" },
+    ])
+  })
+
   it("rejects file modes on other Forges with FORGE_R0005", async () => {
     const fake = githubRoutes({})
     const provider = await forgeProvider({ forge: "gitlab", token: "secret", fetch: fake.fetch })

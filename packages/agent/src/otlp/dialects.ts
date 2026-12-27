@@ -88,14 +88,26 @@ export function otlpSpanKind(span: OtlpSpan): OtlpSpanKind {
   return kindBySpanName.get(span.name) ?? (typeof operation === "string" ? kindByOperation.get(operation) : undefined) ?? "other"
 }
 
+export type OtlpHarness = "ai-sdk" | "claude-code" | "otlp" | "pi"
+
+/** Names the tool that sent a trace from its span names. Any other sender is plain `otlp`. */
+export function otlpHarness(spans: readonly OtlpSpan[], agentName: string | undefined): OtlpHarness {
+  if (spans.some(span => span.name.startsWith("claude_code."))) return "claude-code"
+  if (spans.some(span => span.name.startsWith("ai."))) return "ai-sdk"
+  return agentName === "pi" ? "pi" : "otlp"
+}
+
 export function otlpConversationId(span: OtlpSpan): string | undefined {
   const value = firstOf(span.attributes, aliases.conversationId)
   return typeof value === "string" && value ? value : undefined
 }
 
 export function otlpAgentName(span: OtlpSpan): string | undefined {
-  const value = firstOf(span.attributes, aliases.agentName) ?? span.resource["service.name"]
-  return typeof value === "string" && value ? value : undefined
+  return normalizedAgentName(firstOf(span.attributes, aliases.agentName)) ?? normalizedAgentName(span.resource["service.name"])
+}
+
+export function normalizedAgentName(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim().slice(0, 512).trimEnd() || undefined : undefined
 }
 
 export function normalizeOtlpSpan(span: OtlpSpan, policy: AgentTelemetryContentPolicy): NormalizedOtlpSpan {
@@ -134,5 +146,21 @@ export function normalizeOtlpSpan(span: OtlpSpan, policy: AgentTelemetryContentP
   return {
     attributes: Object.fromEntries(Object.entries(attributes).filter(([, value]) => value !== undefined)),
     kind,
+  }
+}
+
+export function otlpModelUsage(attributes: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const inputTokens = attributes["gen_ai.usage.input_tokens"]
+  const outputTokens = attributes["gen_ai.usage.output_tokens"]
+  return {
+    model: attributes["gen_ai.request.model"] ?? attributes["gen_ai.response.model"],
+    usage: {
+      inputTokenDetails: {
+        cacheReadTokens: attributes["gen_ai.usage.cache_read.input_tokens"],
+        cacheWriteTokens: attributes["gen_ai.usage.cache_creation.input_tokens"],
+      },
+      inputTokens: typeof inputTokens === "number" ? inputTokens : undefined,
+      outputTokens: typeof outputTokens === "number" ? outputTokens : undefined,
+    },
   }
 }

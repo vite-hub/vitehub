@@ -87,7 +87,7 @@ export function babysitterActivity(pending: StatusDelivery, snapshot: Snapshot):
     return notice("Waiting to merge", wait.reason);
   }
   if (wait.reasonCode === "review-threads") return notice("Needs review", activity.summary, true);
-  if (wait.reasonCode === "automatic" || wait.retryAt && (wait.reasonCode?.startsWith("install-") || wait.reasonCode === "placement-capacity")) return notice("Waiting", activity.summary);
+  if (wait.reasonCode === "automatic" || wait.reasonCode === "ci-queue" || wait.retryAt && (wait.reasonCode?.startsWith("install-") || wait.reasonCode === "placement-capacity")) return notice("Waiting", activity.summary);
   if (wait.kind === "external" || wait.reasonCode === "action") {
     const summary = ["stack-parent", "native-stack-trunk", "unverified-counterpart", "draft", "non-default-base"].includes(wait.reason) ? activity.summary : wait.reason;
     if (wait.wake?.kind === "pull-request") {

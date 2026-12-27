@@ -1,6 +1,9 @@
+import { sql } from "drizzle-orm"
 import { bigint, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core"
 
+import { postgresSummaryIndex } from "./postgres-summary.ts"
 import { defaultAgentJournalPostgresPrefix, postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
+import { sqlTrimWhitespaceLiteral } from "./sql-whitespace.ts"
 
 import type { PgTable } from "drizzle-orm/pg-core"
 
@@ -48,6 +51,21 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
     index(`${names.invocations}_status_sequence`).on(table.status, table.sequence.desc()),
     index(`${names.invocations}_status_updated_at`).on(table.status, table.updatedAt),
     index(`${names.invocations}_agent_name_sequence`).on(table.agentName, table.sequence.desc()),
+    index(`${names.invocations}_agent_name_status_sequence`).on(table.agentName, table.status, table.sequence.desc()),
+    index(`${names.invocations}_conversation_agent`)
+      .on(sql.raw(postgresSummaryIndex("origin")), sql.raw(postgresSummaryIndex("threadId")), table.agentName, table.sequence.desc().nullsFirst())
+      .where(sql`${sql.raw(postgresSummaryIndex("origin"))} IS NOT NULL AND ${sql.raw(postgresSummaryIndex("threadId"))} IS NOT NULL`),
+    index(`${names.invocations}_capability_ids`).using("gin", table.capabilityIds),
+    index(`${names.invocations}_triggered_by`).on(table.triggeredBy, table.agentName).where(sql`${table.triggeredBy} IS NOT NULL`),
+    index(`${names.invocations}_triggered_by_trimmed`)
+      .on(sql.raw(`btrim(triggered_by, ${sqlTrimWhitespaceLiteral})`), table.sequence.desc())
+      .where(sql`${table.triggeredBy} IS NOT NULL`),
+    index(`${names.invocations}_conversation_sequence`)
+      .on(sql.raw(postgresSummaryIndex("origin")), sql.raw(postgresSummaryIndex("threadId")), table.sequence.desc().nullsFirst())
+      .where(sql`${sql.raw(postgresSummaryIndex("origin"))} IS NOT NULL AND ${sql.raw(postgresSummaryIndex("threadId"))} IS NOT NULL`),
+    index(`${names.invocations}_auth_user_id`)
+      .on(sql.raw(postgresSummaryIndex("authUserId")))
+      .where(sql`${sql.raw(postgresSummaryIndex("authUserId"))} IS NOT NULL`),
   ])
   const observations = pgTable(names.observations, {
     position: bigint("position", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
@@ -56,6 +74,7 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
     observation: text("observation").notNull(),
   }, table => [
     index(`${names.observations}_invocation`).on(table.invocationSequence, table.position),
+    index(`${names.observations}_name`).on(table.invocationSequence, sql.raw("md5(name)"), table.position),
     foreignKey({ name: `${names.observations}_invocation_fk`, columns: [table.invocationSequence], foreignColumns: [invocations.sequence] }).onDelete("cascade"),
   ])
   const steps = pgTable(names.steps, {

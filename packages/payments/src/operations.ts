@@ -24,15 +24,15 @@ function definePaymentsOperation<Input, Output>(definition: Omit<OperationInit<I
   return defineOperation({ ...definition, section: "payments", user: false })
 }
 
-function money(amount: number | null, currency: string): string {
-  return amount === null ? "-" : formatAmount(amount, currency)
+function money(amount: number | null, row: Payment): string {
+  return amount === null ? "-" : formatAmount(amount, row.currency, row.provider)
 }
 
 function formatList(rows: Payment[]): string {
   if (!rows.length) return "No payments.\n"
   return `${table([
     ["ORDER", "STATUS", "AMOUNT", "PAID", "UPDATED AT"],
-    ...rows.map(row => [row.order, row.status, money(row.amount, row.currency), money(row.paidAmount, row.currency), new Date(row.updatedAt).toISOString()]),
+    ...rows.map(row => [row.order, row.status, money(row.amount, row), money(row.paidAmount, row), new Date(row.updatedAt).toISOString()]),
   ])}\n`
 }
 
@@ -40,9 +40,9 @@ function formatOne(row: Payment): string {
   return [
     `Order: ${row.order}`,
     `Status: ${row.status}`,
-    `Amount: ${money(row.amount, row.currency)}`,
-    `Paid: ${money(row.paidAmount, row.currency)}`,
-    ...(row.refundedAmount ? [`Refunded: ${money(row.refundedAmount, row.currency)}`] : []),
+    `Amount: ${money(row.amount, row)}`,
+    `Paid: ${money(row.paidAmount, row)}`,
+    ...(row.refundedAmount ? [`Refunded: ${money(row.refundedAmount, row)}`] : []),
     `onPaid runs: ${row.attempts}`,
     ...(row.lastError ? [`Last error: ${row.lastError}`] : []),
     "",

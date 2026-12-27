@@ -146,17 +146,17 @@ function defineHeldFunction<T, ArgsT extends unknown[]>(
   const { tags, validate, ...options } = opts
   if (!tags) return defineNitroCachedFunction(fn, opts)
   const startedAt = new WeakMap<object, number>()
-  const create = (times: readonly unknown[] = []) => defineNitroCachedFunction(fn, {
+  const create = (state: TagGenerationState = emptyTagState) => defineNitroCachedFunction(fn, {
     ...options,
     validate: async (entry, context) => {
       let start = startedAt.get(context)
       const first = start === undefined
       if (first) startedAt.set(context, start = Date.now())
-      const useSnapshot = first || entry.status === "hit"
+      const useSnapshot = first || entry.status === "hit" || (state.checkedSeq === invalidationSeq && Date.now() === state.checkedAt)
       const valid = validate ? await validate(entry, context) !== false : entry.value !== undefined
       if (!valid) return false
       const since = Math.min(entry.mtime ?? start!, start!)
-      return useSnapshot ? isNewer(times, since) : isNewerThanTags(await resolveTags(tags, context.args), since)
+      return useSnapshot ? isNewer(state.times, since) : isNewerThanTags(await resolveTags(tags, context.args), since)
     },
   })
   const select = tagGeneration(create)
@@ -173,26 +173,57 @@ export function defineCachedHandler(handler: EventHandler, opts: CachedHandlerOp
   const { tags, shouldBypassCache, shouldCache, ...options } = opts
   if (!tags) return defineNitroCachedHandler(handler, opts)
   const startedAt = new WeakMap<object, number>()
-  const tagged: NitroCachedHandlerOptions & { toResponse: (value: unknown, event: H3Event) => Promise<Response> } = {
-    ...options,
-    shouldBypassCache: (event) => {
-      startedAt.set(event, Date.now())
-      return shouldBypassCache?.(event) ?? false
-    },
-    shouldCache: async (entry) => {
-      if (shouldCache && await shouldCache(entry) === false) return false
-      const stamp = readTagHeader(entry.headers[tagHeader])
-      return !stamp || await isNewerThanTags(stamp.tags, stamp.start)
-    },
-    toResponse: async (value, event) => {
-      const start = startedAt.get(event) ?? Date.now()
-      const response = await toResponse(value, event)
-      const headers = new Headers(response.headers)
-      headers.set(tagHeader, `${start} ${(await resolveTags(tags, [event])).map(encodeURIComponent).join(",")}`)
-      return new Response(response.body, { headers, status: response.status, statusText: response.statusText })
-    },
+  const pendingWrites = new Map<string, { count: number, instant: boolean }>()
+  const markPendingWrite = (header: string, instant: boolean) => {
+    const existing = pendingWrites.get(header)
+    if (existing) {
+      existing.count++
+      existing.instant = existing.instant && instant
+    }
+    else {
+      pendingWrites.set(header, { count: 1, instant })
+      if (pendingWrites.size > maxTagLists) pendingWrites.delete(pendingWrites.keys().next().value!)
+    }
   }
-  const select = tagGeneration(() => defineNitroCachedHandler(handler, tagged))
+  const takePendingWrite = (header: string | undefined): { instant: boolean } | undefined => {
+    if (!header) return undefined
+    const entry = pendingWrites.get(header)
+    if (!entry) return undefined
+    if (entry.count === 1) pendingWrites.delete(header)
+    else entry.count--
+    return entry
+  }
+  const select = tagGeneration((state) => {
+    const tagged: NitroCachedHandlerOptions & { toResponse: (value: unknown, event: H3Event) => Promise<Response> } = {
+      ...options,
+      shouldBypassCache: (event) => {
+        startedAt.set(event, Date.now())
+        return shouldBypassCache?.(event) ?? false
+      },
+      shouldCache: async (entry) => {
+        if (shouldCache && await shouldCache(entry) === false) return false
+        const rawHeader = entry.headers[tagHeader]
+        const pendingWrite = takePendingWrite(rawHeader)
+        const stamp = readTagHeader(rawHeader)
+        if (!stamp) return true
+        if (sameTags(stamp.tags, state.tags) && state.checkedSeq === invalidationSeq && (!pendingWrite || (pendingWrite.instant && Date.now() === state.checkedAt))) {
+          return isNewer(state.times, stamp.start)
+        }
+        return await isNewerThanTags(stamp.tags, stamp.start)
+      },
+      toResponse: async (value, event) => {
+        const now = Date.now()
+        const start = startedAt.get(event) ?? now
+        const response = await toResponse(value, event)
+        const headers = new Headers(response.headers)
+        const headerValue = `${start} ${(await resolveTags(tags, [event])).map(encodeURIComponent).join(",")}`
+        markPendingWrite(headerValue, now === start)
+        headers.set(tagHeader, headerValue)
+        return new Response(response.body, { headers, status: response.status, statusText: response.statusText })
+      },
+    }
+    return defineNitroCachedHandler(handler, tagged)
+  })
   return defineHandler(async (event) => {
     const cached = await select(await resolveTags(tags, [event]))
     const response = await cached(event)
@@ -201,12 +232,16 @@ export function defineCachedHandler(handler: EventHandler, opts: CachedHandlerOp
   })
 }
 
+let invalidationSeq = 0
+
 /** Makes the next call of every cached function or handler with one of these tags run again. */
 export async function invalidateTag(tags: string | readonly string[]): Promise<void> {
   const list = checkTags(typeof tags === "string" ? [tags] : tags)
+  invalidationSeq++
   const time = Date.now()
   const storage = await tagStorage()
   await Promise.all(list.map(tag => storage.setItem(tagKey(tag), time)))
+  invalidationSeq++
 }
 
 async function resolveTags<ArgsT extends unknown[]>(tags: CacheTags<ArgsT>, args: ArgsT): Promise<readonly string[]> {
@@ -230,10 +265,40 @@ function tagKey(tag: string): string {
   return `tags:${encodeURIComponent(tag)}`
 }
 
+async function readTagTimes(tags: readonly string[]): Promise<unknown[]> {
+  if (tags.length === 0) return []
+  const storage = await tagStorage()
+  if (tags.length === 1 || typeof storage.getItems !== "function") {
+    return Promise.all(tags.map(tag => storage.getItem(tagKey(tag))))
+  }
+  const keys = tags.map(tagKey)
+  const items = await storage.getItems(keys)
+  if (items.length === keys.length) {
+    let aligned = true
+    for (let index = 0; index < keys.length; index++) {
+      if (items[index]!.key !== keys[index]) {
+        aligned = false
+        break
+      }
+    }
+    if (aligned) return items.map(item => item.value)
+  }
+  const byKey = new Map<string, unknown>()
+  for (const item of items) byKey.set(item.key, item.value)
+  return keys.map(key => byKey.get(key) ?? null)
+}
+
 async function isNewerThanTags(tags: readonly string[], since: number): Promise<boolean> {
   if (tags.length === 0) return true
-  const storage = await tagStorage()
-  return isNewer(await Promise.all(tags.map(tag => storage.getItem(tagKey(tag)))), since)
+  return isNewer(await readTagTimes(tags), since)
+}
+
+function sameTags(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index++) {
+    if (a[index] !== b[index]) return false
+  }
+  return true
 }
 
 function isNewer(times: readonly unknown[], since: number): boolean {
@@ -275,16 +340,33 @@ function readTagHeader(value: string | undefined): { start: number, tags: string
 
 const maxTagLists = 1000
 
-function tagGeneration<T>(create: (times: readonly unknown[]) => T): (tags: readonly string[]) => Promise<T> {
-  const generations = new Map<string, { times: string, instance: T }>()
+interface TagGenerationState {
+  readonly tags: readonly string[]
+  readonly times: readonly unknown[]
+  checkedAt: number
+  checkedSeq: number
+}
+
+const emptyTagState: TagGenerationState = { tags: [], times: [], checkedAt: 0, checkedSeq: -1 }
+
+function tagGeneration<T>(create: (state: TagGenerationState) => T): (tags: readonly string[]) => Promise<T> {
+  const generations = new Map<string, { times: string, state: TagGenerationState, instance: T }>()
   return async (tags) => {
-    const storage = await tagStorage()
-    const times = await Promise.all(tags.map(tag => storage.getItem(tagKey(tag))))
+    const checkedSeq = invalidationSeq
+    const times = await readTagTimes(tags)
+    const checkedAt = Date.now()
     const key = JSON.stringify(tags)
     const stamp = JSON.stringify(times)
     let generation = generations.get(key)
     generations.delete(key)
-    if (generation?.times !== stamp) generation = { times: stamp, instance: create(times) }
+    if (generation?.times === stamp) {
+      generation.state.checkedAt = checkedAt
+      generation.state.checkedSeq = checkedSeq
+    }
+    else {
+      const state: TagGenerationState = { tags, times, checkedAt, checkedSeq }
+      generation = { times: stamp, state, instance: create(state) }
+    }
     generations.set(key, generation)
     if (generations.size > maxTagLists) generations.delete(generations.keys().next().value!)
     return generation.instance

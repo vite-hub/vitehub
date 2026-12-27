@@ -43,7 +43,6 @@ export async function collectSandboxRequirementOutput(
   let truncated = false;
 
   const append = (value: string) => {
-    if (!value || truncated) return;
     if (output.length + value.length <= maximumDiagnosticLength) {
       output += value;
       return;
@@ -52,7 +51,7 @@ export async function collectSandboxRequirementOutput(
     truncated = true;
   };
   const flush = (final: boolean) => {
-    while (pending && (final || pending.length >= maximumSecretLength)) {
+    while (!truncated && pending && (final || pending.length >= maximumSecretLength)) {
       const secret = patterns.find(value => pending.startsWith(value));
       if (secret) {
         append("[redacted]");
@@ -68,8 +67,11 @@ export async function collectSandboxRequirementOutput(
   try {
     while (true) {
       const { done, value } = await reader.read();
-      pending += decoder.decode(value, { stream: !done });
-      flush(done);
+      if (!truncated) {
+        pending += decoder.decode(value, { stream: !done });
+        flush(done);
+        if (truncated) pending = "";
+      }
       if (done) return output;
     }
   }

@@ -52,4 +52,21 @@ describe("sealWithKey", () => {
     expect(await sealKeyId(raw)).toBe(id);
     expect(await sealKeyId(new Uint8Array(32).fill(4))).not.toBe(id);
   });
+
+  it.each([
+    "",
+    `${"A".repeat(24)}:${"a".repeat(32)}`,
+    `${"a".repeat(24)}:${"A".repeat(32)}`,
+    `${"a".repeat(24)}:${"a".repeat(33)}`,
+    `${"a".repeat(24)}:${"a".repeat(30)}`,
+    `${"a".repeat(22)}:${"a".repeat(32)}`,
+    `${"a".repeat(26)}:${"a".repeat(32)}`,
+    `${"a".repeat(24)}:${"a".repeat(16)}:${"a".repeat(16)}`,
+    `${"a".repeat(24)}:${"g".repeat(32)}`,
+    `${"a".repeat(24)}:${"a".repeat(30)} \n`,
+    `${"a".repeat(24)}:${"é".repeat(32)}`,
+  ])("rejects malformed hex payload %j with SEAL_INVALID", async (malformed) => {
+    const key = await importSealKey(raw);
+    await expect(unsealWithKey(key, aad("a"), malformed)).rejects.toMatchObject({ code: "SEAL_INVALID" });
+  });
 });

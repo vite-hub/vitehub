@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { computed, ref } from "vue";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
@@ -99,6 +100,35 @@ describe("Console database inspection", () => {
     installConsoleDatabase("/project", { default: { db: drizzle({ client }), schema: { tickets } } }, ["default"]);
     const page = await browseConsoleDatabase({ limit: 2, sort: "status", table: "tickets" });
     expect(page.rows.map(row => row.id?.value)).toEqual(["1", "2"]);
+  });
+
+  it("skips PRAGMA tie-breaker queries on a SQLite table with an integer primary key", async () => {
+    const rawClient = memoryClient();
+    await rawClient.execute("create table users (id integer primary key autoincrement, email text not null unique, full_name text)");
+    let queries = 0;
+    const countedClient = new Proxy(rawClient, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target);
+        if ((prop === "execute" || prop === "batch") && typeof value === "function") {
+          return (...args: unknown[]) => {
+            queries++;
+            return Reflect.apply(value, target, args);
+          };
+        }
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const db = drizzle({ client: countedClient });
+    await db.insert(users).values([
+      { email: "ada@example.com", name: "Ada" },
+      { email: "grace@example.com", name: "Grace" },
+    ]);
+    installConsoleDatabase("/project", { default: { db, schema: { users } } }, ["default"]);
+
+    queries = 0;
+    const page = await browseConsoleDatabase({ table: "users" });
+    expect(page.total).toBe(2);
+    expect(queries).toBe(2);
   });
 
   it("serves local table and row operations with Setup-only navigation", async () => {
@@ -349,6 +379,21 @@ describe("Console database inspection", () => {
         }
       }
     }
+  });
+
+  it("routes to the first matching table as the schema changes", () => {
+    const columns = [{ key: "id", name: "id", type: "text", nullable: false, primary: true, unique: true }];
+    const first = { name: "users", columns, position: { x: 80, y: 80 } };
+    const second = { ...first, position: { x: 80, y: 300 } };
+    const posts = { ...first, name: "posts", position: { x: 400, y: 80 } };
+    const tables = ref([first, second, posts]);
+    const relationships = [{ from: { table: "posts", column: "id" }, to: { table: "users", column: "id" } }];
+    const lines = computed(() => consoleSchemaLines(tables.value, relationships));
+    expect(lines.value).toEqual(consoleSchemaLines([first, posts], relationships));
+    tables.value[0]!.name = "authors";
+    expect(lines.value).toEqual(consoleSchemaLines([second, posts], relationships));
+    tables.value.splice(1, 1);
+    expect(lines.value).toEqual([]);
   });
 
   it("keeps distinct gutter and top lanes when many relationships leave one card", () => {

@@ -1,9 +1,8 @@
 import { isPlainObject } from "@vite-hub/internal/object"
 import * as decoding from "lib0/decoding"
-import * as encoding from "lib0/encoding"
+import { equalityDeep } from "lib0/function"
 import { Diagnostic } from "nostics"
 import * as awarenessProtocol from "y-protocols/awareness"
-import * as Y from "yjs"
 
 import type { RealtimeIdentity } from "./presence.ts"
 import { maxAwarenessClients } from "./protocol.ts"
@@ -11,17 +10,190 @@ import { realtimeErrorDiagnostics } from "./error-diagnostics.ts"
 
 const maxRoomAwarenessBytes = 8 * 1024 * 1024
 
-export function readAwarenessClientIds(update: Uint8Array): number[] {
+interface DecodedAwarenessEntry {
+  client: number
+  clock: number
+  rawState: string
+}
+
+interface PendingAwarenessChange {
+  bytes: number
+  client: number
+  clock: number
+  state: Record<string, unknown> | null
+}
+
+interface AwarenessByteTracker {
+  sizes: Map<number, number>
+  totalBytes: number
+  internalAdded: number[] | undefined
+}
+
+const awarenessTrackers = new WeakMap<awarenessProtocol.Awareness, AwarenessByteTracker>()
+
+function varUintBytes(value: number): number {
+  let bytes = 1
+  for (let rest = value; rest >= 128; rest = Math.floor(rest / 128)) bytes++
+  return bytes
+}
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      bytes += 4
+      index++
+    }
+    else bytes += 3
+  }
+  return bytes
+}
+
+function entryEncodedBytes(client: number, clock: number, json: string): number {
+  const len = utf8ByteLength(json)
+  return varUintBytes(client) + varUintBytes(clock) + varUintBytes(len) + len
+}
+
+function measureEntry(awareness: awarenessProtocol.Awareness, client: number, state: unknown): number {
+  const clock = awareness.meta.get(client)?.clock ?? 0
+  return entryEncodedBytes(client, clock, JSON.stringify(state))
+}
+
+function syncTracker(awareness: awarenessProtocol.Awareness, tracker: AwarenessByteTracker): void {
+  const states = awareness.getStates()
+  if (tracker.sizes.size !== states.size) {
+    tracker.sizes.clear()
+    tracker.totalBytes = 0
+    for (const [client, state] of states) {
+      const size = measureEntry(awareness, client, state)
+      tracker.sizes.set(client, size)
+      tracker.totalBytes += size
+    }
+  }
+}
+
+function getAwarenessTracker(awareness: awarenessProtocol.Awareness): AwarenessByteTracker {
+  let tracker = awarenessTrackers.get(awareness)
+  if (tracker) {
+    syncTracker(awareness, tracker)
+    return tracker
+  }
+  const sizes = new Map<number, number>()
+  let totalBytes = 0
+  for (const [client, state] of awareness.getStates()) {
+    const size = measureEntry(awareness, client, state)
+    sizes.set(client, size)
+    totalBytes += size
+  }
+  tracker = { sizes, totalBytes, internalAdded: undefined }
+  awarenessTrackers.set(awareness, tracker)
+  const updateClients = ({ added, updated, removed }: { added: number[], updated: number[], removed: number[] }) => {
+    if (tracker!.internalAdded === added) return
+    const states = awareness.getStates()
+    for (const client of removed) {
+      const previous = tracker!.sizes.get(client)
+      if (previous !== undefined) {
+        tracker!.totalBytes -= previous
+        tracker!.sizes.delete(client)
+      }
+    }
+    for (const client of added) {
+      const state = states.get(client)
+      if (state === undefined) continue
+      const previous = tracker!.sizes.get(client) ?? 0
+      const next = measureEntry(awareness, client, state)
+      tracker!.totalBytes += next - previous
+      tracker!.sizes.set(client, next)
+    }
+    for (const client of updated) {
+      const state = states.get(client)
+      if (state === undefined) continue
+      const previous = tracker!.sizes.get(client) ?? 0
+      const next = measureEntry(awareness, client, state)
+      tracker!.totalBytes += next - previous
+      tracker!.sizes.set(client, next)
+    }
+  }
+  awareness.on("change", updateClients)
+  awareness.on("update", ({ added, updated }: { added: number[], updated: number[] }) => {
+    if (tracker!.internalAdded === added || !updated.length) return
+    const states = awareness.getStates()
+    for (const client of updated) {
+      const state = states.get(client)
+      if (state === undefined) continue
+      const previous = tracker!.sizes.get(client) ?? 0
+      const next = measureEntry(awareness, client, state)
+      if (next !== previous) {
+        tracker!.totalBytes += next - previous
+        tracker!.sizes.set(client, next)
+      }
+    }
+  })
+  return tracker
+}
+
+function decodeAwarenessEntries(update: Uint8Array): DecodedAwarenessEntry[] {
   const decoder = decoding.createDecoder(update)
   const length = decoding.readVarUint(decoder)
   if (length > maxAwarenessClients) throw realtimeErrorDiagnostics.REALTIME_TOO_MANY_AWARENESS_CLIENTS({})
-  const clients: number[] = []
+  const entries: DecodedAwarenessEntry[] = []
   for (let index = 0; index < length; index++) {
-    clients.push(decoding.readVarUint(decoder))
-    decoding.readVarUint(decoder)
-    decoding.readVarString(decoder)
+    entries.push({
+      client: decoding.readVarUint(decoder),
+      clock: decoding.readVarUint(decoder),
+      rawState: decoding.readVarString(decoder),
+    })
   }
-  return clients
+  return entries
+}
+
+export function readAwarenessClientIds(update: Uint8Array): number[] {
+  return decodeAwarenessEntries(update).map(entry => entry.client)
+}
+
+function claimClientIds<Peer extends object>(
+  owners: Map<number, Peer>,
+  peer: Peer,
+  clients: readonly number[],
+  transferable: (owner: Peer) => boolean,
+  peerOwned?: ReadonlySet<number>,
+): number[] {
+  for (const client of clients) {
+    const owner = owners.get(client)
+    if (owner && owner !== peer && !transferable(owner)) throw new AwarenessOwnershipConflict()
+  }
+  if (peerOwned) {
+    let added = 0
+    const seen = new Set<number>()
+    for (const client of clients) {
+      if (!peerOwned.has(client) && !seen.has(client)) {
+        seen.add(client)
+        added++
+      }
+    }
+    if (peerOwned.size + added > maxAwarenessClients) {
+      throw realtimeErrorDiagnostics.REALTIME_TOO_MANY_AWARENESS_CLIENTS()
+    }
+  }
+  else {
+    const ownedClients = new Set<number>()
+    for (const [client, owner] of owners) {
+      if (owner === peer) ownedClients.add(client)
+    }
+    for (const client of clients) ownedClients.add(client)
+    if (ownedClients.size > maxAwarenessClients) {
+      throw realtimeErrorDiagnostics.REALTIME_TOO_MANY_AWARENESS_CLIENTS()
+    }
+  }
+  const claimed: number[] = []
+  for (const client of clients) {
+    if (!owners.has(client)) claimed.push(client)
+  }
+  for (const client of clients) owners.set(client, peer)
+  return claimed
 }
 
 /**
@@ -34,20 +206,7 @@ export function claimAwarenessClientIds<Peer extends object>(
   clients: number[],
   transferable: (owner: Peer) => boolean = () => false,
 ): number[] {
-  for (const client of clients) {
-    const owner = owners.get(client)
-    if (owner && owner !== peer && !transferable(owner)) throw new AwarenessOwnershipConflict()
-  }
-  const ownedClients = new Set(
-    [...owners].filter(([, owner]) => owner === peer).map(([client]) => client),
-  )
-  for (const client of clients) ownedClients.add(client)
-  if (ownedClients.size > maxAwarenessClients) {
-    throw realtimeErrorDiagnostics.REALTIME_TOO_MANY_AWARENESS_CLIENTS()
-  }
-  const claimed = clients.filter(client => !owners.has(client))
-  for (const client of clients) owners.set(client, peer)
-  return claimed
+  return claimClientIds(owners, peer, clients, transferable)
 }
 
 export class AwarenessOwnershipConflict extends Diagnostic {
@@ -66,68 +225,131 @@ export function bindAwarenessIdentity(update: Uint8Array, identity: RealtimeIden
   })
 }
 
+function applyDecodedAwarenessEntries(
+  awareness: awarenessProtocol.Awareness,
+  entries: readonly DecodedAwarenessEntry[],
+  origin: unknown,
+  maxStateBytes: number,
+  identity?: RealtimeIdentity,
+): void {
+  const tracker = getAwarenessTracker(awareness)
+  const states = awareness.getStates()
+  const finalByClient = new Map<number, PendingAwarenessChange>()
+  const decodedSteps: Array<{ client: number, clock: number, state: Record<string, unknown> | null }> = []
+
+  for (const entry of entries) {
+    const parsed: unknown = JSON.parse(entry.rawState)
+    let boundState: Record<string, unknown> | null
+    if (identity) {
+      if (parsed === null) boundState = null
+      else if (isPlainObject(parsed)) boundState = { ...parsed, user: identity }
+      else throw realtimeErrorDiagnostics.REALTIME_INVALID_AWARENESS()
+    }
+    else {
+      // SAFETY: y-protocols/awareness stores arbitrary parsed JSON values in `states` when no identity is bound.
+      boundState = parsed as Record<string, unknown> | null
+    }
+    decodedSteps.push({ client: entry.client, clock: entry.clock, state: boundState })
+    const previous = finalByClient.get(entry.client)
+    const currentlyPresent = previous ? previous.state !== null : states.has(entry.client)
+    const currClock = previous
+      ? previous.clock
+      : currentlyPresent ? (awareness.meta.get(entry.client)?.clock ?? 0) : 0
+    if (currClock < entry.clock || (currClock === entry.clock && boundState === null && currentlyPresent)) {
+      let appliedClock = entry.clock
+      let appliedState = boundState
+      if (appliedState === null && entry.client === awareness.clientID && awareness.getLocalState() != null) {
+        appliedClock++
+        appliedState = awareness.getLocalState()
+      }
+      const bytes = appliedState === null ? 0 : entryEncodedBytes(entry.client, appliedClock, JSON.stringify(appliedState))
+      finalByClient.set(entry.client, { bytes, client: entry.client, clock: appliedClock, state: appliedState })
+    }
+  }
+
+  let nextTotal = tracker.totalBytes
+  let nextCount = tracker.sizes.size
+  for (const [client, change] of finalByClient) {
+    const oldBytes = tracker.sizes.get(client)
+    if (oldBytes !== undefined) {
+      nextTotal -= oldBytes
+      nextCount--
+    }
+    if (change.state !== null) {
+      nextTotal += change.bytes
+      nextCount++
+    }
+  }
+  const stateBytes = nextCount > 0 ? varUintBytes(nextCount) + nextTotal : 0
+  if (stateBytes > maxStateBytes) throw realtimeErrorDiagnostics.REALTIME_AWARENESS_TOO_LARGE()
+  if (!decodedSteps.length) return
+
+  const timestamp = Date.now()
+  const added: number[] = []
+  const updated: number[] = []
+  const filteredUpdated: number[] = []
+  const removed: number[] = []
+  const previousAdded = tracker.internalAdded
+  try {
+    for (const step of decodedSteps) {
+      const clientMeta = awareness.meta.get(step.client)
+      const prevState = states.get(step.client)
+      const currClock = clientMeta === undefined ? 0 : clientMeta.clock
+      if (!(currClock < step.clock || (currClock === step.clock && step.state === null && states.has(step.client)))) {
+        continue
+      }
+      let clock = step.clock
+      let state = step.state
+      const oldBytes = tracker.sizes.get(step.client)
+      if (oldBytes !== undefined) tracker.totalBytes -= oldBytes
+      if (state === null) {
+        if (step.client === awareness.clientID && awareness.getLocalState() != null) {
+          clock++
+          state = awareness.getLocalState()
+          const bytes = entryEncodedBytes(step.client, clock, JSON.stringify(state))
+          tracker.sizes.set(step.client, bytes)
+          tracker.totalBytes += bytes
+        }
+        else {
+          states.delete(step.client)
+          tracker.sizes.delete(step.client)
+        }
+      }
+      else {
+        const bytes = entryEncodedBytes(step.client, clock, JSON.stringify(state))
+        states.set(step.client, state)
+        tracker.sizes.set(step.client, bytes)
+        tracker.totalBytes += bytes
+      }
+      awareness.meta.set(step.client, { clock, lastUpdated: timestamp })
+      if (clientMeta === undefined && state !== null) added.push(step.client)
+      else if (clientMeta !== undefined && state === null) removed.push(step.client)
+      else if (state !== null) {
+        if (!equalityDeep(state, prevState)) filteredUpdated.push(step.client)
+        updated.push(step.client)
+      }
+    }
+    tracker.internalAdded = added
+    if (added.length > 0 || filteredUpdated.length > 0 || removed.length > 0) {
+      awareness.emit("change", [{ added, updated: filteredUpdated, removed }, origin])
+    }
+    if (added.length > 0 || updated.length > 0 || removed.length > 0) {
+      awareness.emit("update", [{ added, updated, removed }, origin])
+    }
+  }
+  finally {
+    tracker.internalAdded = previousAdded
+  }
+}
+
 export function applyRealtimeAwarenessUpdate(
   awareness: awarenessProtocol.Awareness,
   update: Uint8Array,
   origin: unknown,
   maxStateBytes = maxRoomAwarenessBytes,
 ): void {
-  const named = new Set(readAwarenessClientIds(update))
-  const current = [...named].filter(client => awareness.getStates().has(client))
-  const candidateDocument = new Y.Doc()
-  const candidate = new awarenessProtocol.Awareness(candidateDocument)
-  candidate.setLocalState(null)
-  let stateBytes: number
-  try {
-    if (current.length) awarenessProtocol.applyAwarenessUpdate(candidate, awarenessProtocol.encodeAwarenessUpdate(awareness, current), origin)
-    awarenessProtocol.applyAwarenessUpdate(candidate, update, origin)
-    const kept = [...candidate.getStates().keys()]
-    const keptBytes = kept.length ? awarenessProtocol.encodeAwarenessUpdate(candidate, kept).byteLength - varUintBytes(kept.length) : 0
-    const others = otherAwarenessBytes(awareness, named)
-    const count = others.count + kept.length
-    stateBytes = count ? varUintBytes(count) + others.bytes + keptBytes : 0
-  }
-  finally {
-    candidate.destroy()
-    candidateDocument.destroy()
-  }
-  if (stateBytes > maxStateBytes) throw realtimeErrorDiagnostics.REALTIME_AWARENESS_TOO_LARGE()
-  awarenessProtocol.applyAwarenessUpdate(awareness, update, origin)
-}
-
-interface AwarenessEntrySize {
-  bytes: number
-  client: number
-  clock: number | undefined
-}
-
-const awarenessEntrySizes = new WeakMap<awarenessProtocol.Awareness, WeakMap<object, AwarenessEntrySize>>()
-
-function varUintBytes(value: number): number {
-  let bytes = 1
-  for (let rest = value; rest >= 128; rest = Math.floor(rest / 128)) bytes++
-  return bytes
-}
-
-function otherAwarenessBytes(awareness: awarenessProtocol.Awareness, named: ReadonlySet<number>): { bytes: number, count: number } {
-  const states = awareness.getStates()
-  const sizes = awarenessEntrySizes.get(awareness) ?? new WeakMap<object, AwarenessEntrySize>()
-  awarenessEntrySizes.set(awareness, sizes)
-  let bytes = 0
-  let count = 0
-  for (const [client, state] of states) {
-    if (named.has(client)) continue
-    const clock = awareness.meta.get(client)?.clock
-    const key = typeof state === "object" && state !== null ? state : undefined
-    let size = key ? sizes.get(key) : undefined
-    if (!size || size.client !== client || size.clock !== clock) {
-      size = { bytes: awarenessProtocol.encodeAwarenessUpdate(awareness, [client]).byteLength - 1, client, clock }
-      if (key) sizes.set(key, size)
-    }
-    bytes += size.bytes
-    count++
-  }
-  return { bytes, count }
+  const entries = decodeAwarenessEntries(update)
+  applyDecodedAwarenessEntries(awareness, entries, origin, maxStateBytes)
 }
 
 export function compactRealtimeAwareness(awareness: awarenessProtocol.Awareness): awarenessProtocol.Awareness {
@@ -140,35 +362,23 @@ export function compactRealtimeAwareness(awareness: awarenessProtocol.Awareness)
   return compacted
 }
 
-function dropForeignAwareness<Peer extends object>(
-  update: Uint8Array,
+function filterForeignAwareness<Peer extends object>(
+  entries: readonly DecodedAwarenessEntry[],
   owners: ReadonlyMap<number, Peer>,
   peer: Peer,
   awareness: awarenessProtocol.Awareness,
   movable: (owner: Peer) => boolean,
   reclaimable?: number,
-): Uint8Array {
-  const decoder = decoding.createDecoder(update)
-  const length = decoding.readVarUint(decoder)
-  if (length > maxAwarenessClients) throw realtimeErrorDiagnostics.REALTIME_TOO_MANY_AWARENESS_CLIENTS({})
-  const kept: Array<[number, number, string]> = []
-  for (let index = 0; index < length; index++) {
-    const client = decoding.readVarUint(decoder)
-    const clock = decoding.readVarUint(decoder)
-    const state = decoding.readVarString(decoder)
-    const owner = owners.get(client)
-    if (owner === peer || (state.trim() !== "null" && (client === reclaimable
-      || ((!owner || movable(owner)) && clock > (awareness.meta.get(client)?.clock ?? -1))))) kept.push([client, clock, state])
+): DecodedAwarenessEntry[] {
+  const kept: DecodedAwarenessEntry[] = []
+  for (const entry of entries) {
+    const owner = owners.get(entry.client)
+    if (owner === peer || (entry.rawState.trim() !== "null" && (entry.client === reclaimable
+      || ((!owner || movable(owner)) && entry.clock > (awareness.meta.get(entry.client)?.clock ?? -1))))) {
+      kept.push(entry)
+    }
   }
-  if (kept.length === length) return update
-  const encoder = encoding.createEncoder()
-  encoding.writeVarUint(encoder, kept.length)
-  for (const [client, clock, state] of kept) {
-    encoding.writeVarUint(encoder, client)
-    encoding.writeVarUint(encoder, clock)
-    encoding.writeVarString(encoder, state)
-  }
-  return encoding.toUint8Array(encoder)
+  return kept
 }
 
 /**
@@ -200,10 +410,13 @@ export function createRealtimeAwarenessOwners<Peer extends object>(options: { ma
     else connectionClients.set(peer, client)
     const owner = owners.get(client)
     if (owner && owner !== peer) disown(client, owner)
-    claimAwarenessClientIds(owners, peer, [client])
-    const clients = peerClients.get(peer) || new Set<number>()
-    clients.add(client)
-    peerClients.set(peer, clients)
+    let owned = peerClients.get(peer)
+    if (!owned) {
+      owned = new Set<number>()
+      peerClients.set(peer, owned)
+    }
+    claimClientIds(owners, peer, [client], () => false, owned)
+    owned.add(client)
     return true
   }
   function apply(awareness: awarenessProtocol.Awareness, peer: Peer, input: Uint8Array, identity?: RealtimeIdentity, remote = false): { clients: number[], reclaimed?: number } {
@@ -211,28 +424,29 @@ export function createRealtimeAwarenessOwners<Peer extends object>(options: { ma
     const client = remote ? undefined : connectionClients.get(peer)
     const owner = client === undefined ? undefined : owners.get(client)
     const reclaimable = client !== undefined && owner && transferable(owner) && matchesIdentity(awareness, client, identity) ? client : undefined
-    const update = dropForeignAwareness(input, owners, peer, awareness, owner => remote && transferable(owner), reclaimable)
-    const clients = readAwarenessClientIds(update)
-    if (!clients.length) return { clients }
-    const previous = new Map(clients.flatMap(client => {
-      const owner = owners.get(client)
-      return owner && owner !== peer ? [[client, owner] as const] : []
-    }))
-    const claimed = claimAwarenessClientIds(owners, peer, clients, transferable)
+    const decoded = decodeAwarenessEntries(input)
+    const kept = filterForeignAwareness(decoded, owners, peer, awareness, owner => remote && transferable(owner), reclaimable)
+    if (!kept.length) return { clients: [] }
+    const clients = kept.map(entry => entry.client)
+    const previous = new Map<number, Peer>()
+    for (const id of clients) {
+      const currentOwner = owners.get(id)
+      if (currentOwner && currentOwner !== peer) previous.set(id, currentOwner)
+    }
+    const owned = peerClients.get(peer) ?? new Set<number>()
+    const claimed = claimClientIds(owners, peer, clients, transferable, owned)
     try {
-      const secured = identity ? bindAwarenessIdentity(update, identity) : update
-      applyRealtimeAwarenessUpdate(awareness, secured, peer, options.maxStateBytes)
-      for (const [client, owner] of previous) peerClients.get(owner)?.delete(client)
-      const ownedClients = peerClients.get(peer) || new Set<number>()
-      for (const client of clients) ownedClients.add(client)
-      peerClients.set(peer, ownedClients)
+      applyDecodedAwarenessEntries(awareness, kept, peer, options.maxStateBytes ?? maxRoomAwarenessBytes, identity)
+      for (const [id, previousOwner] of previous) peerClients.get(previousOwner)?.delete(id)
+      for (const id of clients) owned.add(id)
+      peerClients.set(peer, owned)
       return { clients, reclaimed: reclaimable !== undefined && previous.has(reclaimable) ? reclaimable : undefined }
     }
     catch (error) {
-      for (const client of claimed) {
-        if (owners.get(client) === peer) owners.delete(client)
+      for (const id of claimed) {
+        if (owners.get(id) === peer) owners.delete(id)
       }
-      for (const [client, owner] of previous) owners.set(client, owner)
+      for (const [id, previousOwner] of previous) owners.set(id, previousOwner)
       throw error
     }
   }

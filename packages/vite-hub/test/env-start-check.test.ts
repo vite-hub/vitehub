@@ -53,10 +53,15 @@ async function startBuiltServer(serverEnv: Record<string, string>): Promise<{ ou
 describe("renderEnvStartCheck", () => {
   const required = createRuntimeEnvRegistry({ token: env({ secret: true, source: env.source("START_CHECK_TOKEN") }) });
 
-  it("checks at start on Node and on the first request on Cloudflare", () => {
-    expect(renderEnvStartCheck(required, "node")).toContain("  warnMissingServerEnv(registry)\n");
+  it("checks at start on Node and on the first request on Cloudflare without statically importing the Env runtime", () => {
+    const node = renderEnvStartCheck(required, "node");
+    expect(node).not.toMatch(/^import\b/m);
+    expect(node).toContain("import(");
+    expect(node).toContain("warnMissingServerEnv(registry)");
     const cloudflare = renderEnvStartCheck(required, "cloudflare");
+    expect(cloudflare).not.toMatch(/^import\b/m);
     expect(cloudflare).toContain(`nitroApp.hooks.hook("request"`);
+    expect(cloudflare).toContain("import(");
     expect(cloudflare).toContain("warnMissingServerEnv(registry, event)");
   });
 
@@ -68,6 +73,18 @@ describe("renderEnvStartCheck", () => {
     for (const registry of [undefined, optional]) {
       expect(renderEnvStartCheck(registry, "node")).toBe("export default function viteHubEnvStartCheckPlugin() {}\n");
     }
+  });
+
+  it("collects required groups inside a namespace that has a child named source", () => {
+    const nested = createRuntimeEnvRegistry({
+      storage: {
+        source: env({ source: env.source("START_CHECK_STORAGE_SOURCE") }),
+        token: env({ secret: true, source: env.source("START_CHECK_STORAGE_TOKEN") }),
+      },
+    });
+    const rendered = renderEnvStartCheck(nested, "cloudflare");
+    expect(rendered).toContain("START_CHECK_STORAGE_SOURCE");
+    expect(rendered).toContain("START_CHECK_STORAGE_TOKEN");
   });
 });
 

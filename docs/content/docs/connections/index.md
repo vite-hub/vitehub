@@ -18,6 +18,7 @@ icon: i-lucide-plug
 | --- | --- |
 | Connected OAuth grants or runtime API keys | Connections |
 | AWS or Google Cloud APIs without a stored key | [`aws()` and `googleCloud()`](/docs/connections/aws-google-cloud) |
+| Azure APIs without a stored key | [`azure()`](/docs/connections/azure) |
 | User sign-in and app sessions | [Auth](/docs/auth) |
 | Static deploy settings and server secrets | [Env](/docs/env) |
 

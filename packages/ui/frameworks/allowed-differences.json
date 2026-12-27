@@ -37,21 +37,45 @@
     "framework": "vue",
     "field": "logs",
     "match": "The trigger has no accessible name",
-    "example": "relative-time",
+    "example": [
+      "relative-time",
+      "activity-timeline",
+      "comments",
+      "comments-layer",
+      "comments-thread",
+      "comments-panel",
+      "comments-list"
+    ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
   {
     "framework": "react",
     "field": "logs",
     "match": "The trigger has no accessible name",
-    "example": "relative-time",
+    "example": [
+      "relative-time",
+      "activity-timeline",
+      "comments",
+      "comments-layer",
+      "comments-thread",
+      "comments-panel",
+      "comments-list"
+    ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
   {
     "framework": "svelte",
     "field": "logs",
     "match": "The trigger has no accessible name",
-    "example": "relative-time",
+    "example": [
+      "relative-time",
+      "activity-timeline",
+      "comments",
+      "comments-layer",
+      "comments-thread",
+      "comments-panel",
+      "comments-list"
+    ],
     "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
   },
   {
@@ -59,48 +83,95 @@
     "field": "unmount",
     "match": "media query listeners: 1",
     "example": [
+      "agent-session",
+      "agent-session-states",
+      "chat",
+      "chat-app",
+      "chat-message",
+      "chat-session",
+      "chat-session-states",
       "code-block",
+      "comments",
+      "comments-layer",
+      "comments-panel",
       "copy-button",
       "drop-field",
+      "editor-preview-states",
       "hold-to-delete",
       "inline-edit",
+      "markdown",
+      "markdown-fast",
+      "markdown-states",
+      "markdown-stream",
+      "message-parts",
       "motion",
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, editor-preview, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
   },
   {
     "framework": "react",
     "field": "unmount",
     "match": "media query listeners: 1",
     "example": [
+      "agent-session",
+      "agent-session-states",
+      "chat",
+      "chat-app",
+      "chat-message",
+      "chat-session",
+      "chat-session-states",
       "code-block",
+      "comments",
+      "comments-layer",
+      "comments-panel",
       "copy-button",
       "drop-field",
+      "editor-preview-states",
       "hold-to-delete",
       "inline-edit",
+      "markdown",
+      "markdown-fast",
+      "markdown-states",
+      "markdown-stream",
+      "message-parts",
       "motion",
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, editor-preview, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
   },
   {
     "framework": "svelte",
     "field": "unmount",
     "match": "media query listeners: 1",
     "example": [
+      "agent-session",
+      "agent-session-states",
+      "chat",
+      "chat-app",
+      "chat-message",
+      "chat-session",
+      "chat-session-states",
       "code-block",
+      "comments",
+      "comments-layer",
       "copy-button",
       "drop-field",
+      "editor-preview-states",
       "hold-to-delete",
       "inline-edit",
+      "markdown",
+      "markdown-fast",
+      "markdown-states",
+      "markdown-stream",
+      "message-parts",
       "motion",
       "progress",
       "sync-status"
     ],
-    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block). It is not a listener of the component."
+    "reason": "The motion engine of @vite-hub/ui/motion keeps one prefers-reduced-motion listener for the life of the page, for every item that uses it (progress, motion, copy-button, hold-to-delete, inline-edit, drop-field, sync-status, code-block, editor-preview, markdown, message-parts, chat-message, chat, chat-session, chat-app, agent-session). It is not a listener of the component."
   },
   {
     "framework": "react",
@@ -146,10 +217,194 @@
     "reason": "When the parent refuses a pick, @ui-sdk/vue and @ui-sdk/react leave the refused item's label in the input while the value stays the parent's. @ui-sdk/svelte keeps the parent's label. The submitted value is the same in all three."
   },
   {
+    "framework": "vue",
+    "field": "logs",
+    "match": "The trigger has no accessible name",
+    "example": "pull-request-view",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "framework": "react",
+    "field": "logs",
+    "match": "The trigger has no accessible name",
+    "example": "pull-request-view",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "framework": "svelte",
+    "field": "logs",
+    "match": "The trigger has no accessible name",
+    "example": "pull-request-view",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a tooltip trigger has no role that takes its name from its text. RelativeTime renders the trigger as a time element, and a screen reader reads its words. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
     "framework": "svelte",
     "field": "resources",
     "match": "resize observers: 1",
     "example": "motion",
     "reason": "The Svelte MotionList watches its children with a ResizeObserver to find their size changes, because Svelte has no child list to compare. The Vue MotionList does not use one. The observer is removed when the list unmounts."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "media query listeners: 2",
+    "example": "comments-layer",
+    "reason": "When the page thread loads before Escape, comark-motion and ViteHub each keep one reduced-motion listener for the life of the page."
+  },
+  {
+    "framework": "svelte",
+    "field": "unmount",
+    "match": "media query listeners: 2",
+    "example": "comments-layer",
+    "reason": "When the page thread loads before Escape, comark-motion and ViteHub each keep one reduced-motion listener for the life of the page."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 1",
+    "example": "comments",
+    "reason": "The Svelte MotionList observes the comment list until it unmounts."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 8",
+    "example": "comments-list",
+    "reason": "The Svelte MotionList watches its children with a ResizeObserver. This example has three comment lists (the plain one and the ones with a custom preview and a custom row) and two picture stacks (the box and the reply), and the lists and stacks that use it keep one each. Vue's MotionList has none. Each is removed when its list or stack unmounts."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 6",
+    "example": "comments-thread",
+    "reason": "The Svelte MotionList watches the thread messages with a ResizeObserver, one for each open thread. Vue's MotionList has none. The comment boxes and their picture stacks hold the same observers in both frameworks. The observer is removed when the thread unmounts."
+  },
+  {
+    "framework": "svelte",
+    "field": "resources",
+    "match": "resize observers: 3",
+    "example": "comments-thread",
+    "reason": "The Svelte MotionList watches the thread messages with a ResizeObserver, one for each open thread. Vue's MotionList has none. The comment boxes and their picture stacks hold the same observers in both frameworks. The observer is removed when the thread unmounts."
+  },
+  {
+    "framework": "vue",
+    "field": "unmount",
+    "match": "media query listeners: 2",
+    "example": [
+      "markdown-states",
+      "markdown-editor-states",
+      "comments-thread",
+      "comments-list",
+      "comments-panel"
+    ],
+    "reason": "markdown-states, markdown-editor-states, comments-thread, comments-list and comments-panel can hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+  },
+  {
+    "framework": "react",
+    "field": "unmount",
+    "match": "media query listeners: 2",
+    "example": [
+      "markdown-states",
+      "markdown-editor-states",
+      "comments-thread",
+      "comments-list",
+      "comments-panel"
+    ],
+    "reason": "markdown-states, markdown-editor-states, comments-thread, comments-list and comments-panel can hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+  },
+  {
+    "framework": "svelte",
+    "field": "unmount",
+    "match": "media query listeners: 2",
+    "example": [
+      "markdown-states",
+      "markdown-editor-states",
+      "comments-thread",
+      "comments-list",
+      "comments-panel"
+    ],
+    "reason": "markdown-states, markdown-editor-states, comments-thread, comments-list and comments-panel can hold two page-lifetime media query listeners in all three frameworks: the motion engine's and one that a shared @ui-sdk/core preference reader keeps for the life of the page. Neither belongs to the component."
+  },
+  {
+    "framework": "react",
+    "field": "tree",
+    "example": "workbench-states",
+    "reference": "data-activation-direction=\"left\"",
+    "port": "data-activation-direction=\"none\"",
+    "reason": "After a tab closes or moves, @ui-sdk/vue marks the tab list and panel data-activation-direction=\"left\" and @ui-sdk/react keeps \"none\", because React removes the old tab before the SDK measures where the selection came from. Only the tabs indicator styles read the attribute (registry/tabs/tabs.css), and Workbench renders no indicator, so nothing on screen changes."
+  },
+  {
+    "framework": "react",
+    "field": "tree",
+    "example": "workbench-states",
+    "reference": "data-activation-direction=\"right\"",
+    "port": "data-activation-direction=\"none\"",
+    "reason": "After a tab closes or moves, @ui-sdk/vue marks the tab list and panel data-activation-direction=\"right\" and @ui-sdk/react keeps \"none\", because React removes the old tab before the SDK measures where the selection came from. Only the tabs indicator styles read the attribute (registry/tabs/tabs.css), and Workbench renders no indicator, so nothing on screen changes."
+  },
+  {
+    "framework": "vue",
+    "field": "logs",
+    "match": "The comment box could not load people to mention",
+    "example": "comments-thread",
+    "reason": "The fixture breaks its people lookup on purpose to show Couldn’t load people. The comment box reports the failed lookup to the console as a warning."
+  },
+  {
+    "framework": "react",
+    "field": "logs",
+    "match": "The comment box could not load people to mention",
+    "example": "comments-thread",
+    "reason": "The fixture breaks its people lookup on purpose to show Couldn’t load people. The comment box reports the failed lookup to the console as a warning."
+  },
+  {
+    "framework": "svelte",
+    "field": "logs",
+    "match": "The comment box could not load people to mention",
+    "example": "comments-thread",
+    "reason": "The fixture breaks its people lookup on purpose to show Couldn’t load people. The comment box reports the failed lookup to the console as a warning."
+  },
+  {
+    "framework": "vue",
+    "field": "logs",
+    "match": "The content renders inside a form",
+    "example": "comments-list",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a dialog's content renders inside a form. The picture stack of a comment box sits in the form of the box and opens its pictures in a dialog from there, so the dialog content belongs to that form. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "framework": "react",
+    "field": "logs",
+    "match": "The content renders inside a form",
+    "example": "comments-list",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a dialog's content renders inside a form. The picture stack of a comment box sits in the form of the box and opens its pictures in a dialog from there, so the dialog content belongs to that form. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "framework": "svelte",
+    "field": "logs",
+    "match": "The content renders inside a form",
+    "example": "comments-list",
+    "reason": "In development, @ui-sdk/core 0.1.0-beta.25 warns when a dialog's content renders inside a form. The picture stack of a comment box sits in the form of the box and opens its pictures in a dialog from there, so the dialog content belongs to that form. The Vue item logs the same warning, and a production build has no warning."
+  },
+  {
+    "example": "document-editor",
+    "framework": "react",
+    "field": "tree",
+    "reference": " spellcheck=\"false\" value=\"Typed\">",
+    "port": " spellcheck=\"false\" value=\"Fixed\">",
+    "reason": "When the parent refuses an edit in the Markdown text area, Vue leaves the typed text in the field because the component does not render again, and the parent's value stays as it was. React writes the parent's value back into its controlled textarea. The parent's value is the same in both."
+  },
+  {
+    "example": "document-editor",
+    "framework": "react",
+    "field": "accessibility",
+    "reference": "textbox \"Markdown\": Typed",
+    "port": "textbox \"Markdown\": Fixed",
+    "reason": "When the parent refuses an edit in the Markdown text area, Vue leaves the typed text in the field because the component does not render again, and the parent's value stays as it was. React writes the parent's value back into its controlled textarea. The parent's value is the same in both."
+  },
+  {
+    "example": "document-editor",
+    "framework": "react",
+    "field": "focus",
+    "reference": " spellcheck=\"false\" value=\"Typed\">",
+    "port": " spellcheck=\"false\" value=\"Fixed\">",
+    "reason": "When the parent refuses an edit in the Markdown text area, Vue leaves the typed text in the field because the component does not render again, and the parent's value stays as it was. React writes the parent's value back into its controlled textarea. The parent's value is the same in both."
   }
 ]

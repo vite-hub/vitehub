@@ -63,10 +63,27 @@ export function cloudflareOwners(target: Record<PropertyKey, unknown> | undefine
   ]
 }
 
-export function getCloudflareEnv(event: unknown, options: { fallback?: boolean } = {}): CloudflareWorkerEnv | undefined {
+function envRecord(value: unknown): CloudflareWorkerEnv | undefined {
+  // SAFETY: Host runtimes expose Cloudflare Worker bindings as a plain record or host Proxy.
+  return value ? value as CloudflareWorkerEnv : undefined
+}
+
+export function getCloudflareEnv(event: unknown, options?: { fallback?: boolean }): CloudflareWorkerEnv | undefined {
   const target = ownObject(event)
-  for (const candidate of [ownValue(target, "env"), ...cloudflareOwners(target).map(owner => ownValue(owner, "env"))]) {
-    if (candidate) return candidate as CloudflareWorkerEnv
+  if (target) {
+    const direct = envRecord(ownValue(target, "env"))
+    if (direct) return direct
+    const context = ownObject(ownValue(target, "context"))
+    if (context) {
+      const cf = envRecord(ownValue(ownObject(ownValue(context, "cloudflare")), "env"))
+      if (cf) return cf
+      const platformCf = envRecord(ownValue(ownObject(ownValue(ownObject(ownValue(context, "_platform")), "cloudflare")), "env"))
+      if (platformCf) return platformCf
+    }
+    const reqCf = envRecord(ownValue(ownObject(ownValue(ownObject(ownValue(ownObject(ownValue(target, "req")), "runtime")), "cloudflare")), "env"))
+    if (reqCf) return reqCf
+    const runtimeCf = envRecord(ownValue(ownObject(ownValue(ownObject(ownValue(target, "runtime")), "cloudflare")), "env"))
+    if (runtimeCf) return runtimeCf
   }
-  return options.fallback === false ? undefined : getActiveCloudflareEnv()
+  return options?.fallback === false ? undefined : getActiveCloudflareEnv()
 }

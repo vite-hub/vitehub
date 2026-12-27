@@ -11,7 +11,7 @@ import { minVersion, satisfies, subset, validRange } from "semver"
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { interactiveTerminal } from "../interactive.ts"
 import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, readFeatureId, setupDiff } from "./add.ts"
-import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
+import { isDiagnostic, isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { defaultFromDir, type FromProject, readFromProject, writeFromProject } from "./init-from.ts"
 import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, isRepositoryTemplate, templateDeclinedBuilds, templateManifest, templateSource, templateVersion } from "./init-template.ts"
 import { askOption, pickableFeatures, terminalPrompts } from "./init-wizard.ts"
@@ -20,6 +20,7 @@ import { gitignoreWith, ignoredFolders } from "./link.ts"
 import { declaresNuxt5, detectPackageManager, nuxtReleases, readSetupProject, setupServerDirs } from "./project.ts"
 import { deriveSetupStack, setupStackLabels } from "./stack.ts"
 import { installCommand, setupStatus } from "./status.ts"
+import { newerRelease } from "./update.ts"
 
 import type { ViteHubCliCommand, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { JsonValue } from "@vite-hub/internal/config-edit"
@@ -891,11 +892,23 @@ async function runFrom(args: FromInputs, prompts: InitPrompts | undefined, conte
   return setupExitCodes.done
 }
 
+async function readArgs(rawArgs: readonly string[], context: ViteHubCliContext): Promise<SetupInitArgs> {
+  try {
+    return readInitArgs(rawArgs)
+  }
+  catch (error: unknown) {
+    const current = templateVersion()
+    const newer = await newerRelease(current, context)
+    if (newer === undefined || !isDiagnostic(error)) throw error
+    throw cliErrorDiagnostics.CLI_R0003({ current, message: error.why, newer })
+  }
+}
+
 /** Runs `vitehub init`. `wizard` gives the prompts for a person at a terminal; tests pass fake prompts. */
 export async function runInit(rawArgs: string[], context: ViteHubCliContext, wizard: () => Promise<InitPrompts | undefined> = () => terminalWizard(context.env)): Promise<number> {
   let json = rawArgs.includes("--json")
   try {
-    const parsed = readInitArgs(rawArgs)
+    const parsed = await readArgs(rawArgs, context)
     json = parsed.json
     if (parsed.help) {
       context.stdout.write(`Usage: ${usage}\n\n${initCommandDefinition.description}\n`)

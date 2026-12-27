@@ -31,6 +31,7 @@ async function createState(tablePrefix = "test_agent_state_"): Promise<{ state: 
 
 describeAgentStateBehavior({
   name: "libSQL",
+  explain: "EXPLAIN QUERY PLAN",
   async create(tablePrefix = "test_agent_state_") {
     const { state, url } = await createState(tablePrefix)
     const sql = async (statement: string, args: unknown[] = []) => {
@@ -434,6 +435,25 @@ describe("SQLite Agent State Provider", () => {
     await state.disconnect()
   })
 
+  it("lets a waiting read retry a failed expiry sweep", async () => {
+    let sweeps = 0
+    const state = createSqliteAgentState({
+      driver: {
+        execute(statement) {
+          if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 7 }] }
+          if (statement.startsWith("DELETE FROM vitehub_agent_state_locks") && ++sweeps === 2) throw new Error("connection dropped")
+          return { rows: [] }
+        },
+      },
+    })
+    await state.connect()
+    Reflect.set(state, "nextCleanupAt", 0)
+    const reads = await Promise.allSettled([state.get("first"), state.get("second"), state.get("third")])
+    expect(reads.map(read => read.status)).toEqual(["rejected", "fulfilled", "fulfilled"])
+    expect(sweeps).toBe(3)
+    await state.disconnect()
+  })
+
   it("shares concurrent connect attempts", async () => {
     let inTransaction = false
     let migrations = 0
@@ -465,7 +485,7 @@ describe("SQLite Agent State Provider", () => {
     let transactions = 0
     const driver: SqliteAgentStateDriver = {
       async execute(statement: string) {
-        if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 5 }] }
+        if (statement.includes("COALESCE(MAX(version)")) return { rows: [{ version: 7 }] }
         return { rows: [] }
       },
       async transaction(run) {
@@ -553,5 +573,104 @@ describe("SQLite Agent State Provider", () => {
 
     await adapter.connect()
     expect(executed.some((statement) => statement.includes("CREATE TABLE IF NOT EXISTS"))).toBe(true)
+  })
+
+  it("executes getList, getListPage, and chunked getLists as read-only queries without write transactions", async () => {
+    const { DatabaseSync } = await import("node:sqlite")
+    const database = new DatabaseSync(":memory:")
+    let beforeCommit: (() => void) | undefined
+    let recording = false
+    const clock = vi.spyOn(Date, "now")
+    const recordedSql: Array<{ args: unknown[], sql: string }> = []
+    let txCalls = 0
+    let batchReadCalls = 0
+    const runStatement = (statement: string, args: unknown[] = []) => {
+      if (recording) recordedSql.push({ args, sql: statement })
+      const trimmed = statement.trim()
+      if (/^(BEGIN|COMMIT|ROLLBACK|CREATE|DROP)\b/i.test(trimmed) && args.length === 0) {
+        database.exec(statement)
+        return { rows: [] }
+      }
+      const prepared = database.prepare(statement)
+      if (/^(SELECT|WITH)\b/i.test(trimmed) || /\bRETURNING\b/i.test(trimmed)) {
+        return { rows: prepared.all(...(args as Array<string | number | null>)) as Array<Record<string, unknown>> }
+      }
+      prepared.run(...(args as Array<string | number | null>))
+      return { rows: [] }
+    }
+    const state = createSqliteAgentState({
+      driver: {
+        execute: (statement, args) => runStatement(statement, args),
+        batch: (statements, mode) => {
+          if (recording && mode === "read") batchReadCalls += 1
+          return statements.map(statement => runStatement(statement.sql, statement.args))
+        },
+        transaction: async (run) => {
+          if (recording) txCalls += 1
+          database.exec("BEGIN IMMEDIATE")
+          try {
+            const result = await run({ execute: (statement, args) => runStatement(statement, args) })
+            beforeCommit?.()
+            database.exec("COMMIT")
+            return result
+          }
+          catch (error) {
+            database.exec("ROLLBACK")
+            throw error
+          }
+        },
+      },
+    })
+    try {
+      await state.connect()
+      await state.appendToList("live", "one")
+      await state.appendToList("live", "two")
+      for (let index = 0; index < 120; index++) {
+        await state.set(`c:${index}`, index)
+        await state.appendToList(`l:${index}`, index)
+      }
+      database.prepare("INSERT INTO vitehub_agent_state_lists (key, value, expires_at) VALUES ('expired', '\"stale\"', 1)").run()
+
+      const reads: Promise<unknown>[] = []
+      beforeCommit = () => {
+        reads.push(state.getList("live"), state.getListPage("live", 0, 10), state.getLists(["live"]))
+        throw new Error("rollback append")
+      }
+      await expect(state.appendToList("live", "uncommitted")).rejects.toThrow("rollback append")
+      beforeCommit = undefined
+      await expect(Promise.all(reads)).resolves.toEqual([
+        ["one", "two"],
+        [expect.objectContaining({ value: "one" }), expect.objectContaining({ value: "two" })],
+        [["one", "two"]],
+      ])
+
+      recording = true
+      clock.mockReturnValue(Date.now() + 6 * 60_000)
+      await expect(state.getList("live")).resolves.toEqual(["one", "two"])
+      await expect(state.getList("expired")).resolves.toEqual([])
+      await expect(state.getListPage("live", 0, 1)).resolves.toEqual([expect.objectContaining({ value: "one" })])
+      await expect(state.getListPage("expired", 0, 10)).resolves.toEqual([])
+      const keys = Array.from({ length: 120 }, (_, index) => `l:${index}`)
+      const lists = await state.getLists([...keys, "expired", "missing"])
+      expect(lists).toHaveLength(122)
+      expect(lists[0]).toEqual([0])
+      expect(lists[119]).toEqual([119])
+      expect(lists[120]).toEqual([])
+      expect(lists[121]).toEqual([])
+      clock.mockRestore()
+      const cacheValues = await state.getMany(Array.from({ length: 120 }, (_, index) => `c:${index}`))
+      expect(cacheValues[0]).toBe(0)
+      expect(cacheValues[119]).toBe(119)
+
+      expect(txCalls).toBe(0)
+      expect(batchReadCalls).toBe(2)
+      expect(recordedSql.every(({ sql }) => /^(SELECT|WITH)\b/i.test(sql.trim()))).toBe(true)
+      expect(recordedSql.every(({ args }) => args.length <= 90)).toBe(true)
+    }
+    finally {
+      clock.mockRestore()
+      await state.disconnect()
+      database.close()
+    }
   })
 })

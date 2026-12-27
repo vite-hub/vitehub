@@ -47,6 +47,26 @@ describe("Console RPC", () => {
     await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ ok: true, value: { invocation: { id } } })
   })
 
+  it("keeps a queued run that starts between filtered pages and skips other Agents", async () => {
+    const store = createMemoryAgentInvocationStore()
+    const timestamp = "2026-08-23T12:00:00.000Z"
+    for (const [id, status, agentName] of [
+      ["older", "pending", "support"], ["newer", "running", "support"],
+      ["other", "running", "triage"], ["done", "completed", "support"],
+    ] as const) {
+      await store.create({ id, agentName, createdAt: timestamp, updatedAt: timestamp, status, observations: [], traceId: id })
+    }
+    installConsoleInvocations(process.cwd(), defineAgentInvocations({ store }))
+    const query = { agent: "support", limit: 1, status: ["pending", "running"] }
+    const first = await call("invocations.list", JSON.stringify(query))
+    const { value: output } = await operationRpcResponseResult(first)
+    expect(output).toMatchObject({ cursor: expect.any(String), invocations: [{ id: "newer" }] })
+    await store.update("older", { status: "running", timestamp: "2026-08-23T12:01:00.000Z" })
+    const second = await call("invocations.list", JSON.stringify({ ...query, cursor: output.cursor }))
+    await expect(second.json()).resolves.toMatchObject({ output: { invocations: [{ id: "older", status: "running" }] } })
+    expect((await call("invocations.list", JSON.stringify({ status: ["unknown"] }))).status).toBe(400)
+  })
+
   it("returns operation results and errors with no-store headers", async () => {
     installConsoleSections("/console-rpc-test", ["agents"])
     const success = await call("sections.list", JSON.stringify({}))

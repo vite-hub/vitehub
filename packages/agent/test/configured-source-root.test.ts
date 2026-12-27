@@ -8,7 +8,7 @@ import { getAgentLayerOptions, inheritAgentLayerOptions } from "../src/agent-lay
 import { skills } from "../src/capabilities.ts"
 import { agentWithSkills, codexDriver, defineAgent } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
-import { colocatedAgentSkillsSymbol, withColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
+import { colocatedAgentSkillsSymbol, decodeColocatedAgentSkills, withColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
 import { hubAgent } from "../src/vite.ts"
 import { workspaceAgentWithSourceRoot, workspaceDefinitionFromOptions } from "../src/workspace-agent.ts"
 import { materializeWorkspaceSources } from "../../workspace/src/sources/materialization.ts"
@@ -69,7 +69,8 @@ it("restores the discovered source root through the generated deployment helper"
   const helper = generated.match(/function withWorkspaceSourceRoot[\s\S]*?\n}/)?.[0]
   if (!helper) throw new Error("Expected generated Workspace source-root helper")
   const { code } = await transform(helper, { loader: "ts", format: "esm" })
-  const decorate = new Function("inheritAgentLayerOptions", "workspaceDefinitionFromOptions", `${code}\nreturn withWorkspaceSourceRoot`)(
+  const decorate = new Function("decodeColocatedAgentSkills", "inheritAgentLayerOptions", "workspaceDefinitionFromOptions", `${code}\nreturn withWorkspaceSourceRoot`)(
+    decodeColocatedAgentSkills,
     inheritAgentLayerOptions,
     workspaceDefinitionFromOptions,
   ) as typeof workspaceAgentWithSourceRoot
@@ -104,7 +105,8 @@ it("keeps generated colocated skills available to derived definitions", async ()
   const helper = generated.match(/function withWorkspaceSourceRoot[\s\S]*?\n}/)?.[0]
   if (!helper) throw new Error("Expected generated Workspace source-root helper")
   const { code } = await transform(helper, { loader: "ts", format: "esm" })
-  const decorate = new Function("inheritAgentLayerOptions", "workspaceDefinitionFromOptions", `${code}\nreturn withWorkspaceSourceRoot`) (
+  const decorate = new Function("decodeColocatedAgentSkills", "inheritAgentLayerOptions", "workspaceDefinitionFromOptions", `${code}\nreturn withWorkspaceSourceRoot`) (
+    decodeColocatedAgentSkills,
     inheritAgentLayerOptions,
     workspaceDefinitionFromOptions,
   ) as (agent: object, sourceRootDir: string, colocatedInstructions?: string, colocatedSkills?: Record<string, {

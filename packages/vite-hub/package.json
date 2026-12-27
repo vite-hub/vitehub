@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -77,6 +77,11 @@
       "types": "./dist/agent/cloudflare.d.ts",
       "import": "./dist/agent/cloudflare.js",
       "default": "./dist/agent/cloudflare.js"
+    },
+    "./agent/cloudflare/tracing": {
+      "types": "./dist/agent/cloudflare/tracing.d.ts",
+      "import": "./dist/agent/cloudflare/tracing.js",
+      "default": "./dist/agent/cloudflare/tracing.js"
     },
     "./agent/eval": {
       "types": "./dist/agent/eval.d.ts",
@@ -461,6 +466,11 @@
       "types": "./dist/connections/aws.d.ts",
       "import": "./dist/connections/aws.js",
       "default": "./dist/connections/aws.js"
+    },
+    "./connections/azure": {
+      "types": "./dist/connections/azure.d.ts",
+      "import": "./dist/connections/azure.js",
+      "default": "./dist/connections/azure.js"
     },
     "./connections/bluesky": {
       "types": "./dist/connections/bluesky.d.ts",
