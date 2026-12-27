@@ -455,17 +455,17 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
   }
 
   /** Returns the record for an object, reading the object again when the stored record is missing or stale. */
-  async function load(pathname: string, options?: BlobDriverReadOptions): Promise<MediaRecord | null> {
+  async function load(pathname: string, options?: BlobDriverReadOptions, retried = false): Promise<MediaRecord | null> {
     const source = await readSource(pathname, false, options)
-    return source ? (await currentRecord(pathname, source.object, source.stored, options))?.record ?? null : null
+    return source ? (await currentRecord(pathname, source.object, source.stored, options, { retried }))?.record ?? null : null
   }
 
   async function currentRecord(
     pathname: string,
     object: BlobObject,
     stored: MediaRecord | undefined,
-    options?: BlobDriverReadOptions,
-    { color: includeColor = true }: { color?: boolean } = {},
+    options: BlobDriverReadOptions | undefined,
+    { color: includeColor = true, retried = false }: { color?: boolean, retried?: boolean },
   ): Promise<{ bytes?: ArrayBuffer, record: MediaRecord } | null> {
     if (stored && isFresh(stored, object)) {
       if (!includeColor || stored.color !== undefined) return { record: stored }
@@ -478,8 +478,8 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         const saved = await saveAnalysis({ ...stored, color }, "color")
         if (saved) return { record: saved }
       }
-      if (options?.fresh) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Blob ${pathname} changed during color analysis.` })
-      const latest = await load(pathname, { ...options, fresh: true })
+      if (retried) throw blobError("BLOB_CONFLICT", "media", store, { detail: `Blob ${pathname} changed during color analysis.` })
+      const latest = await load(pathname, { ...options, fresh: true }, true)
       return latest ? { record: latest } : null
     }
     const bytes = await driver.getArrayBuffer(pathname, options)
