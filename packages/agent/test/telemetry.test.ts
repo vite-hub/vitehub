@@ -337,6 +337,24 @@ describe("Agent telemetry", () => {
     expect(valueOf).not.toHaveBeenCalled()
   })
 
+  it("distinguishes validation errors from foreign aggregate errors in OTLP", async () => {
+    const fetch = stubFetch()
+    const aggregate: Error = runInNewContext('new AggregateError(["missing"], "invalid")')
+    const validation = Object.assign(new Error("invalid"), { errors: ["missing"] })
+    await exportLogs([logRecord({ aggregate, validation })])
+    const attributes = postedBody(fetch).resourceLogs[0].scopeLogs[0].logRecords[0].attributes
+    expect(attributes).toContainEqual({
+      key: "validation",
+      value: otlpTyped("Error", { name: otlpText("Error"), message: otlpText("invalid") }),
+    })
+    expect(attributes).toContainEqual({
+      key: "aggregate",
+      value: otlpTyped("AggregateError", {
+        name: otlpText("AggregateError"), message: otlpText("invalid"), errors: { arrayValue: { values: [otlpText("missing")] } },
+      }),
+    })
+  })
+
   it("fingerprints semantic Agent configuration independently of object key order", async () => {
     const left = {
       capabilities: [{ id: "search", metadata: { mode: "read", provider: "docs" } }],

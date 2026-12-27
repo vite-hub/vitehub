@@ -2,7 +2,7 @@ import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { isBuiltinObject } from "./internal/capability-data-snapshot.ts"
-import { isAggregateErrorValue } from "./internal/intrinsic-values.ts"
+import { isAggregateErrorValue, isInstance } from "./internal/intrinsic-values.ts"
 import { isUnbrandedValue } from "./internal/runtime-type.ts"
 import type { OpenTelemetryLogRecordView, OpenTelemetrySpanView } from "@vite-hub/runtime"
 
@@ -242,14 +242,15 @@ async function otlpAnyValue(value: unknown, budget: OtlpEncodingBudget, ancestor
       }
     }
     if (isNativeError(value)) {
+      const aggregate = isInstance(value, AggregateError) || (value.name === "AggregateError" && isAggregateErrorValue(value)) ? value : undefined
       const values: Array<{ key: string, value: OtlpAnyValue }> = [
-        { key: "type", value: { stringValue: isAggregateErrorValue(value) ? "AggregateError" : "Error" } },
+        { key: "type", value: { stringValue: aggregate ? "AggregateError" : "Error" } },
         { key: "name", value: { stringValue: value.name } },
         { key: "message", value: { stringValue: value.message } },
       ]
       return await withAncestor(ancestors, value, async () => {
-        if (isAggregateErrorValue(value)) {
-          values.push({ key: "errors", value: await otlpAnyValue(value.errors, budget, ancestors) })
+        if (aggregate) {
+          values.push({ key: "errors", value: await otlpAnyValue(aggregate.errors, budget, ancestors) })
         }
         if (Object.hasOwn(value, "cause")) {
           values.push({ key: "cause", value: await otlpAnyValue(value.cause, budget, ancestors) })
