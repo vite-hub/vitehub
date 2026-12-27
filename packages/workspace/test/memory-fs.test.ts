@@ -1,10 +1,29 @@
 import { runInNewContext } from "node:vm"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { MemoryFS } from "../src/storage/memory-fs.ts"
 
 describe("Workspace MemoryFS", () => {
+  it("removes individual files without enumerating the checkout", async () => {
+    const fs = new MemoryFS()
+    await fs.writeFile("/src/a", "old")
+    await fs.writeFile("/src/ab", "keep")
+    await expect(fs.writeFile("/src/a/child", "invalid")).rejects.toMatchObject({ code: "ENOTDIR" })
+
+    const keys = vi.spyOn(fs.entries, "keys")
+    expect(fs.deleteTree("src/./a")).toBe(1)
+    expect(fs.deleteTree("src/a")).toBe(0)
+    expect(keys).not.toHaveBeenCalled()
+    expect(await fs.readdir("/src")).toEqual(["ab"])
+
+    await fs.writeFile("/src/a/child", "new")
+    expect(fs.deleteTree("/src/a")).toBe(2)
+    await fs.writeFile("/src/a", "replacement")
+    expect(await fs.readFile("/src/a", "utf8")).toBe("replacement")
+    expect(await fs.readFile("/src/ab", "utf8")).toBe("keep")
+  })
+
   it("exposes Node-style clone errors and symlink methods", async () => {
     const fs = new MemoryFS()
 
