@@ -41,8 +41,10 @@ function limited(data: Required<DatabaseRateLimitCounts>): ResultError<"RATE_LIM
 
 const table = sql.raw("vitehub_rate_limit")
 const sweepInterval = 60_000
+const sweepBatchSize = 1000
 const ready = new WeakMap<object, true | Promise<void>>()
 const swept = new WeakMap<object, number>()
+const sweeping = new WeakSet<object>()
 
 async function createTable(db: IdempotencyDatabase): Promise<void> {
   const initialization = ready.get(db)
@@ -69,10 +71,24 @@ async function createTable(db: IdempotencyDatabase): Promise<void> {
   await created
 }
 
+function sqliteSweep(now: number) {
+  return sql`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at <= ${now} LIMIT ${sweepBatchSize}) RETURNING 1`
+}
+
 async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
-  if (now - (swept.get(db) ?? 0) < sweepInterval) return
+  if (sweeping.has(db) || now - (swept.get(db) ?? 0) < sweepInterval) return
+  sweeping.add(db)
   swept.set(db, now)
-  await queryRows(db, sql`DELETE FROM ${table} WHERE expires_at <= ${now}`)
+  try {
+    const statement = db.execute
+      ? sql`DELETE FROM ${table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${table} WHERE expires_at <= ${now} LIMIT ${sweepBatchSize} FOR UPDATE SKIP LOCKED)) RETURNING 1`
+      : sqliteSweep(now)
+    const rows = await queryRows(db, statement)
+    if (rows.length === sweepBatchSize) swept.set(db, 0)
+  }
+  finally {
+    sweeping.delete(db)
+  }
 }
 
 /** Fixed windows in the table `vitehub_rate_limit` of a Drizzle database. The first call creates the table. */
@@ -92,12 +108,18 @@ export function createDatabaseRateLimit(db: IdempotencyDatabase): DatabaseRateLi
       let row: Record<string, unknown> | undefined
       if (sweepDue && !db.execute) {
         const batch: unknown = Reflect.get(db, "batch")
-        const run: unknown = Reflect.get(db, "run")
-        if (typeof batch === "function" && typeof run === "function") {
+        if (typeof batch === "function" && !sweeping.has(db)) {
+          sweeping.add(db)
           swept.set(db, now)
-          const batched: unknown = await Reflect.apply(batch, db, [[db.all(upsert), Reflect.apply(run, db, [sql`DELETE FROM ${table} WHERE expires_at <= ${now}`])]])
-          // SAFETY: `db.batch([db.all(upsert), db.run(delete)])` resolves its first entry to the upsert's returning rows.
-          row = Array.isArray(batched) && Array.isArray(batched[0]) ? batched[0][0] as Record<string, unknown> | undefined : undefined
+          try {
+            const batched: unknown = await Reflect.apply(batch, db, [[db.all(upsert), db.all(sqliteSweep(now))]])
+            if (!Array.isArray(batched) || !Array.isArray(batched[0]) || !batched[0][0]) throw new Error("Missing rate limit count")
+            if (Array.isArray(batched[1]) && batched[1].length === sweepBatchSize) swept.set(db, 0)
+            row = batched[0][0]
+          }
+          finally {
+            sweeping.delete(db)
+          }
         }
       }
       if (!row) {

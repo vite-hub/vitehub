@@ -230,6 +230,8 @@ describe("Deno KV", () => {
       await storage.setMany(entries.slice(0, 10).map(entry => ({ key: entry.key, value: undefined })))
       expect(calls).toEqual({ atomicCommit: 2, delete: 0, get: 0, getMany: 3, set: 0 })
       await expect(storage.getMany(["k0", "k10"])).resolves.toEqual([null, 10])
+      await storage.setMany(entries.slice(0, 20).map(entry => ({ key: entry.key, value: "x".repeat(50 * 1024) })))
+      expect(calls.atomicCommit).toBeGreaterThan(3)
     }
     finally {
       delete (globalThis as typeof globalThis & { Deno?: unknown }).Deno

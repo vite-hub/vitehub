@@ -532,5 +532,7 @@ it("batches claims and settles in sweep() with ordering and partial-failure isol
   expect(roundTrips).toBe(5)
   expect(await events.sweep({ now: now + 8 * 86_400_000 })).toMatchObject({ pruned: 11 })
   expect(pruneGroupsCalls).toBe(1)
+  expect(await events.sweep({ now: now + 9 * 86_400_000 })).toMatchObject({ pruned: 0 })
+  expect(pruneGroupsCalls).toBe(2)
   baseClient.close()
 })

@@ -170,8 +170,8 @@ function createStatements(db: IdempotencyDatabase): SQL[] {
     sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, payload TEXT NOT NULL, options TEXT, state TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt_at ${time} NOT NULL, claimed_until ${time}, last_error TEXT, created_at ${time} NOT NULL, sent_at ${time})`,
     sql`CREATE UNIQUE INDEX IF NOT EXISTS vitehub_outbox_topic_key ON ${table} (topic, idempotency_key)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_due ON ${table} (state, next_attempt_at)`,
-    sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_sent_at ON ${table} (state, sent_at)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_created_at ON ${table} (state, created_at)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_state_sent_at ON ${table} (state, sent_at)`,
   ]
 }
 
@@ -446,7 +446,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
         expiredIds.push(String(row.id))
       }
       let pruned = plain.length
-      for (const chunk of chunkParameters(expiredIds)) {
+      for (const chunk of chunkParameters(expiredIds, { limit: isPostgres(db) ? 1000 : 100 })) {
         const placeholders = sql.join(chunk.map(id => sql`${id}`), sql`, `)
         pruned += (await query(sql`DELETE FROM ${table} WHERE id IN (${placeholders}) AND state = 'sent' RETURNING id`)).length
       }
@@ -484,7 +484,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
         expiredIds.push(String(row.id))
       }
       let pruned = plain.length + failed.length
-      for (const chunk of chunkParameters(expiredIds)) {
+      for (const chunk of chunkParameters(expiredIds, { limit: isPostgres(db) ? 1000 : 100 })) {
         const placeholders = sql.join(chunk.map(id => sql`${id}`), sql`, `)
         pruned += (await query(sql`DELETE FROM ${table} WHERE id IN (${placeholders}) AND state = 'sent' RETURNING id`)).length
       }

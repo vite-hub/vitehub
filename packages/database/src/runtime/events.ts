@@ -308,7 +308,7 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
         ? await outbox.pruneSweep({ namespace: eventsNamespace, sentBefore: now - sentRetentionMs, failedBefore: now - failedRetentionMs })
         : (await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace }))
           + (await outbox.prune(now - failedRetentionMs, { namespace: eventsNamespace, state: "failed" }))
-      if (result.pruned > 0) await outbox.pruneGroups(markerTopic, eventsNamespace)
+      await outbox.pruneGroups(markerTopic, eventsNamespace)
     }
     return result
   }

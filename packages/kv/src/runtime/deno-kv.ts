@@ -265,7 +265,21 @@ export default function createDenoKVDriver(options: ResolvedDenoKVStoreConfig = 
         })
         return
       }
-      for (const batch of chunks(items, denoAtomicBatchSize)) {
+      const batches: (typeof items[number])[][] = []
+      let bytes = 0
+      for (const item of items) {
+        const size = MAX_DENO_KEY_BYTES + 128 + 2 * String(item.value).length
+        const batch = batches.at(-1)
+        if (!batch || batch.length >= denoAtomicBatchSize || bytes + size > 800 * 1024) {
+          batches.push([item])
+          bytes = size
+        }
+        else {
+          batch.push(item)
+          bytes += size
+        }
+      }
+      for (const batch of batches) {
         const op = kv.atomic()
         for (const item of batch) {
           const itemTtl = item.options && "ttl" in item.options ? item.options.ttl : undefined

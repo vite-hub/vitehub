@@ -53,7 +53,7 @@ const usageHandler = async (event: ConsoleRequestEvent): Promise<Record<string, 
   return { ...result, costSupported: costConfigured || result.costSupported };
 };
 
-export const readConsoleUsage: ConsoleAccessRoute<typeof usageHandler> = withConsoleAccess(usageHandler, { section: "usage" });
+export const readConsoleUsage: ConsoleAccessRoute<typeof usageHandler> = withConsoleAccess(usageHandler, { runtime: ["agents"], section: "usage" });
 
 const consoleUsageRoute: ConsoleRoute = consoleRoute(readConsoleUsage);
 export default consoleUsageRoute;

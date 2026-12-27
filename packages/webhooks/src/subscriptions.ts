@@ -145,7 +145,7 @@ export async function gateMemberClaim(installed: InstalledWebhooks, claim: Webho
     await store.cancelClaimed(claim, reason, Date.now())
     return { go: false, status: "cancelled" }
   }
-  const endpoint = preloaded?.endpoint ?? await installed.endpoints?.find(claim.webhook.slice(memberWebhookPrefix.length))
+  const endpoint = preloaded?.endpoint?.agent === subscriptionAgent ? preloaded.endpoint : await installed.endpoints?.find(claim.webhook.slice(memberWebhookPrefix.length))
   if (endpoint?.agent === subscriptionAgent && (!policy?.authorize || !userSubscriptionHosts())) return await cancel("user subscriptions are off")
   if (!endpoint || endpoint.disabledAt !== null) return await cancel("the endpoint is removed or disabled")
   if (!policy?.authorize) {

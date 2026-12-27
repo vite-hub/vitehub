@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from "vitest";
+import { renderToString } from "@vue/server-renderer";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
-import { h, nextTick, ref } from "vue";
+import { createSSRApp, h, nextTick, ref } from "vue";
 import { MorphText, type MotionRenderProps, RollNumber } from "../src/components/motion.ts";
 import { morphText, rollNumber, ring } from "../src/motion.ts";
 import { diffDigits } from "../src/motion/helpers/number.ts";
@@ -10,6 +11,7 @@ import { cubicBezier } from "../src/motion/helpers/tween.ts";
 
 afterEach(() => {
   document.body.innerHTML = "";
+  vi.restoreAllMocks();
 });
 
 describe("diffText", () => {
@@ -111,5 +113,142 @@ describe("the helpers with no motion", () => {
     const button = document.querySelector("button")!;
     ring(button);
     expect(button.style.boxShadow).toBe("");
+  });
+});
+
+describe("RollNumber lazy motion loading", () => {
+  it("does not load @vite-hub/ui/motion on SSR, initial mount, or updates under data-motion=\"none\"", async () => {
+    vi.resetModules();
+    const loaded = vi.fn();
+    vi.doMock("../src/motion.ts", () => {
+      loaded();
+      throw new Error("RollNumber must not load @vite-hub/ui/motion before an animated value change");
+    });
+    try {
+      const { default: FreshRollNumber } = await import("../registry/motion/RollNumber.vue");
+      const html = await renderToString(createSSRApp({ render: () => h(FreshRollNumber, { value: 41 }) }));
+      expect(html).toContain(">41</span>");
+      expect(loaded).not.toHaveBeenCalled();
+
+      const value = ref(41);
+      const wrapper = mount(() => h("div", { "data-motion": "none" }, [
+        h(FreshRollNumber, { value: value.value }),
+      ]), { attachTo: document.body });
+      await nextTick();
+      expect(wrapper.text()).toBe("41");
+      expect(loaded).not.toHaveBeenCalled();
+
+      value.value = 42;
+      await nextTick();
+      expect(wrapper.text()).toBe("42");
+      expect(loaded).not.toHaveBeenCalled();
+      wrapper.unmount();
+    }
+    finally {
+      vi.doUnmock("../src/motion.ts");
+      vi.resetModules();
+    }
+  });
+
+  it("loads @vite-hub/ui/motion on value change, coalesces rapid updates, and ignores resolution after unmount", async () => {
+    vi.resetModules();
+    const deferred = Promise.withResolvers<{ rollNumber: typeof rollNumber }>();
+    const motionCalls: Array<{ text: string; value: number }> = [];
+    const mockRollNumber = vi.fn((element: HTMLElement, value: number, format: (value: number) => string = String) => {
+      const next = format(value);
+      motionCalls.push({ text: next, value });
+      element.textContent = next;
+    });
+    vi.doMock("../src/motion.ts", () => deferred.promise);
+    try {
+      const { default: FreshRollNumber } = await import("../registry/motion/RollNumber.vue");
+      const value = ref(10);
+      const wrapper = mount(() => h(FreshRollNumber, { value: value.value }), { attachTo: document.body });
+      const unmountingValue = ref(1);
+      const unmounting = mount(() => h(FreshRollNumber, { value: unmountingValue.value }), { attachTo: document.body });
+      await nextTick();
+      expect(wrapper.text()).toBe("10");
+
+      value.value = 11;
+      await nextTick();
+      value.value = 12;
+      await nextTick();
+      expect(wrapper.text()).toBe("10");
+
+      unmountingValue.value = 2;
+      await nextTick();
+      unmounting.unmount();
+
+      deferred.resolve({ rollNumber: mockRollNumber });
+      await vi.waitFor(() => expect(wrapper.text()).toBe("12"));
+      expect(motionCalls).toEqual([
+        { text: "10", value: 10 },
+        { text: "12", value: 12 },
+      ]);
+
+      value.value = 13;
+      await nextTick();
+      expect(wrapper.text()).toBe("13");
+      expect(motionCalls.at(-1)).toEqual({ text: "13", value: 13 });
+      wrapper.unmount();
+    }
+    finally {
+      vi.doUnmock("../src/motion.ts");
+      vi.resetModules();
+    }
+  });
+
+  it("falls back to plain text without an unhandled rejection if the motion chunk fails to load", async () => {
+    vi.resetModules();
+    let attempt = 0;
+    const motionCalls: Array<{ text: string; value: number }> = [];
+    const mockRollNumber = vi.fn((element: HTMLElement, value: number, format: (value: number) => string = String) => {
+      const next = format(value);
+      motionCalls.push({ text: next, value });
+      element.textContent = next;
+    });
+    vi.doMock("../src/motion.ts", () => {
+      attempt++;
+      if (attempt === 1) return Promise.reject(new Error("chunk failed"));
+      return { rollNumber: mockRollNumber };
+    });
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { default: FreshRollNumber } = await import("../registry/motion/RollNumber.vue");
+      const value = ref(10);
+      const wrapper = mount(() => h(FreshRollNumber, { value: value.value }), { attachTo: document.body });
+      const unmountingValue = ref(1);
+      const unmounting = mount(() => h(FreshRollNumber, { value: unmountingValue.value }), { attachTo: document.body });
+      await nextTick();
+      expect(wrapper.text()).toBe("10");
+
+      value.value = 11;
+      unmountingValue.value = 2;
+      await nextTick();
+      unmounting.unmount();
+
+      await vi.waitFor(() => expect(wrapper.text()).toBe("11"));
+      expect(unhandled).toEqual([]);
+      expect(motionCalls).toEqual([]);
+
+      value.value = 12;
+      await nextTick();
+      await vi.waitFor(() => expect(wrapper.text()).toBe("12"));
+      expect(motionCalls).toEqual([
+        { text: "11", value: 11 },
+        { text: "12", value: 12 },
+      ]);
+      expect(unhandled).toEqual([]);
+      wrapper.unmount();
+    }
+    finally {
+      process.off("unhandledRejection", onUnhandled);
+      vi.doUnmock("../src/motion.ts");
+      vi.resetModules();
+    }
   });
 });
