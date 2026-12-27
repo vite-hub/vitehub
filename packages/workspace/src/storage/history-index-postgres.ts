@@ -198,22 +198,19 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
 
     async objectKey(workspace, digest) {
       const [object] = await db.select({ key: objects.digest }).from(objects)
-        .where(and(eq(objects.workspace, workspace), gte(objects.size, 0), eq(digestOf, digest))).limit(1)
+        .where(and(eq(objects.workspace, workspace), sql`${objects.size} >= 0`, eq(digestOf, digest))).limit(1)
       return object?.key
     },
 
     async register(workspace, registry) {
       if (!registry.length) return
-      const digests = [...new Set(registry.map(entry => entry.digest))]
       await db.transaction(async (tx) => {
         if (!await lock(tx, workspace)) return
         await tx.insert(objects).select(sql`
           select ${workspace}, entry.key, entry.size
           from jsonb_to_recordset(${JSON.stringify(registry)}::text::jsonb) as entry(digest text, key text, size bigint)
-          where entry.digest not in (
-            select ${digestOf} from ${objects}
-            where ${objects.workspace} = ${workspace} and ${objects.size} >= 0
-              and ${digestOf} = any(array${textValues(digests)})
+          where not exists (
+            select 1 from ${objects} where ${objects.workspace} = ${workspace} and ${objects.size} >= 0 and ${digestOf} = entry.digest
           )
         `).onConflictDoNothing()
       })
@@ -221,8 +218,11 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
 
     async objectKeys(workspace, digests) {
       if (!digests.length) return []
-      const rows = await db.select({ key: objects.digest }).from(objects)
-        .where(and(eq(objects.workspace, workspace), gte(objects.size, 0), sql`${digestOf} = any(array${textValues(digests)})`))
+      const rows: Array<{ key: string }> = []
+      for (let offset = 0; offset < digests.length; offset += 500) {
+        rows.push(...await db.select({ key: objects.digest }).from(objects)
+          .where(and(eq(objects.workspace, workspace), sql`${objects.size} >= 0`, inArray(digestOf, digests.slice(offset, offset + 500)))))
+      }
       return rows.map(row => [row.key.slice(0, 64), row.key])
     },
 
@@ -271,7 +271,7 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
         if (!removed) return false
         await tx.update(objects).set({ size: -1 }).where(and(
           eq(objects.workspace, workspace),
-          gte(objects.size, 0),
+          sql`${objects.size} >= 0`,
           sql`${digestOf} = any(array${manifestDigests(and(eq(revisions.workspace, workspace), eq(revisions.ref, ref)))})`,
           sql`${digestOf} not in ${manifestDigests(and(eq(revisions.workspace, workspace), ne(revisions.ref, ref), eq(revisions.committed, true)))}`,
         ))

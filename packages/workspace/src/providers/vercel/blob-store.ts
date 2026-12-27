@@ -28,6 +28,8 @@ import { workspaceErrorDiagnostics } from "../../error-diagnostics.ts"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isRecord } from "@vite-hub/internal/object"
 
+const vercelBlobConcurrency = 16
+
 type BlobListItem = {
   key: string
   size?: number
@@ -376,33 +378,55 @@ class VercelBlobWorkspaceStore implements WorkspaceStore {
     if (!removeTree) return await this.writeFile(path, files[0]!)
     const client = await this.#client()
     const targets = await this.#removalTargets(normalizeSafeWorkspacePath(path), true)
-    const incoming = new Set(files.map(file => this.#fileKey(file.path)))
-    for (const file of files) targets.set(this.#fileKey(file.path), this.#fileAttributesKey(file.path))
+    const incoming = new Set(files.map(file => this.#fileKey(normalizeSafeWorkspacePath(file.path))))
     const previous = new Map<string, Blob | undefined>()
-    const backupKeys = [...targets].flatMap(([fileKey, attributesKey]) => [fileKey, attributesKey])
-    await mapWithLimit(backupKeys, 8, async (key) => {
+    const existingKeys = [...targets].flatMap(([fileKey, attributesKey]) => [fileKey, attributesKey])
+    await mapWithLimit(existingKeys, vercelBlobConcurrency, async (key) => {
       previous.set(key, await client.download(key))
     })
     const touched = new Set<string>()
     try {
-      await mapWithLimit(files, 8, async (file) => {
-        touched.add(this.#fileKey(file.path))
-        touched.add(this.#fileAttributesKey(file.path))
-        await this.writeFile(file.path, file)
+      await mapWithLimit(files, vercelBlobConcurrency, async (file) => {
+        const normalized = normalizeSafeWorkspacePath(file.path)
+        const fileKey = this.#fileKey(normalized)
+        const attributesKey = this.#fileAttributesKey(normalized)
+        await serializeFileMutation(fileKey, async () => {
+          const attributes = {
+            ...(file.mediaType ? { mediaType: file.mediaType } : {}),
+            ...(file.metadata ? { metadata: file.metadata } : {}),
+          }
+          const serializedAttributes = Object.keys(attributes).length > 0 ? JSON.stringify(attributes) : undefined
+          touched.add(fileKey)
+          await client.upload(fileKey, new Blob([new Uint8Array(contentToBytes(file.content))]), {
+            contentType: contentType(normalized, file.mediaType),
+          })
+          if (serializedAttributes !== undefined) {
+            touched.add(attributesKey)
+            await client.upload(attributesKey, serializedAttributes, { contentType: "application/json; charset=utf-8" })
+          }
+          else if (previous.get(attributesKey) !== undefined) {
+            touched.add(attributesKey)
+            await client.delete(attributesKey).catch((error: unknown) => {
+              if (!client.isMissing(error)) throw error
+            })
+          }
+        })
       })
-      const staleTargets = [...targets].filter(([fileKey]) => !incoming.has(fileKey))
-      await mapWithLimit(staleTargets, 8, async ([fileKey, attributesKey]) => {
+      const obsolete = [...targets].filter(([fileKey]) => !incoming.has(fileKey))
+      await mapWithLimit(obsolete, vercelBlobConcurrency, async ([fileKey, attributesKey]) => {
         await serializeFileMutation(fileKey, async () => {
           touched.add(fileKey)
           await client.delete(fileKey)
-          touched.add(attributesKey)
-          await client.delete(attributesKey)
+          if (previous.get(attributesKey) !== undefined) {
+            touched.add(attributesKey)
+            await client.delete(attributesKey)
+          }
         })
       })
     }
     catch (error) {
       const failures: unknown[] = []
-      await mapWithLimit([...touched], 8, async (key) => {
+      await mapWithLimit([...touched], vercelBlobConcurrency, async (key) => {
         const blob = previous.get(key)
         try {
           if (blob) await client.upload(key, blob, { contentType: blob.type })

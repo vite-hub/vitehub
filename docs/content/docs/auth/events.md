@@ -168,7 +168,7 @@ createDatabaseAuthEventStore({
 })
 ```
 
-Each append runs one DELETE for expired records and records over the count limit. Reads skip events past the age limit even before the next append deletes them. There is no timer or background service. Use the same retention options for every store instance on one database.
+Reads skip events past either the age limit or the global count limit even before physical cleanup deletes them. Appends physically delete expired and excess rows in separate bounded 500-row batches: age cleanup runs at most once per `min(60s, maxAgeMs)`, and count cleanup runs on every append when `maxRecords` is 100 or fewer and is sampled (`1` in `min(ceil(maxRecords / 100), 250)`) above that. There is no timer or background service. Use the same retention options for every store instance on one database.
 
 Auth waits for each event write, but the write is separate from the auth change. If storage fails, Auth continues and logs the fixed warning `AUTH_EVENT_WRITE_FAILED` without provider details, and the event can be lost. Except for `impersonation.started`: if it cannot be written, Auth deletes the new session and the request fails with `IMPERSONATION_NOT_RECORDED`. Failed cleanup retries on the next append, and failed setup retries too.
 

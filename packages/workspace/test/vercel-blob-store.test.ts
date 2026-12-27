@@ -647,7 +647,7 @@ describe("Vercel Blob workspace store", () => {
       }))
       await store[replaceStorePath]!({ directories: [], files: incoming, path: "tree", removeTree: true })
       expect(maxActiveDeletes).toBeGreaterThan(1)
-      expect(maxActiveDeletes).toBeLessThanOrEqual(8)
+      expect(maxActiveDeletes).toBeLessThanOrEqual(16)
       await expect(store.readFile("tree/old-0.md")).resolves.toBeUndefined()
       await expect(store.readFile("tree/new-11.md")).resolves.toMatchObject({ content: new TextEncoder().encode("new-11") })
     }

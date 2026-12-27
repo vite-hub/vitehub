@@ -291,3 +291,41 @@ it('rolls back a cancelled bootstrap group without retrying it', async () => {
   expect(probe.transactions()).toBe(1)
   expect((await inbox.all()).map(row => row.number)).toEqual([1])
 })
+
+it('reads each shared head in bounded groups and preserves delivery order across missing and malformed rows', async () => {
+  const probe = tracked()
+  const invalid: number[] = []
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository], activityAuthors: ['bot[bot]'], invalidRow: row => invalid.push(row.number) })
+  const numbers = Array.from({ length: 66 }, (_, i) => 66 - i)
+  await inbox.seedMany(repository, numbers.slice(1).map(number => pr(number, { head: { sha: 'shared' } })))
+  await probe.base.execute(`UPDATE ${probe.base.tablePrefix}pull_requests SET value='{' WHERE number=42`)
+  probe.reset()
+  const results = await Promise.all([1, 2].map(id => inbox.ingest(`shared-${id}`, 'check_run', checkRunEvent(repository, {
+    id, head_sha: 'shared', conclusion: 'success', pull_requests: numbers.map(number => ({ number })),
+  }))))
+  for (const result of results) expect(result.updated).toEqual(numbers.filter(n => n !== 42))
+  expect(invalid).toEqual([42])
+  const reads = probe.statements.filter(entry => /^SELECT .* FROM \w*pull_requests /.test(entry.sql))
+  expect(reads).toHaveLength(5)
+  expect(reads.slice(2).map(entry => entry.args.length - 2)).toEqual([32, 32, 2])
+  expect(Object.keys((await inbox.get(repository, 66))!.checks)).toHaveLength(2)
+})
+
+it('reads oversized results individually and rolls back a disconnected base push', async () => {
+  const probe = tracked()
+  const inbox = openInbox({ storage: probe.storage, repositories: [repository] })
+  await inbox.seedMany(repository, [pr(1), pr(2)])
+  const transaction = probe.storage.transaction
+  let failure = 'connection lost'
+  probe.storage.transaction = run => transaction(tx => run({
+    async execute(sql, args) {
+      if (sql.startsWith('SELECT number, value, summary')) throw new Error(failure)
+      return await tx.execute(sql, args)
+    },
+  }))
+  const push = () => inbox.ingest('base', 'push', { repository: { full_name: repository }, ref: 'refs/heads/main', after: 'new' })
+  await expect(push()).rejects.toThrow('connection lost')
+  failure = 'response too large'
+  expect((await push()).updated).toEqual([1, 2])
+  expect((await push()).duplicate).toBe(true)
+})

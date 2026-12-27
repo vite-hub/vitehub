@@ -10,6 +10,13 @@ export type PullRequestInboxRow = SqliteAgentStateRow
 export type PullRequestInboxExecutor = SqliteAgentStateExtensionExecutor
 export interface PullRequestInboxTables { pullRequests: string; deliveries: string; meta: string; schemaVersion: string }
 
+export const snapshotBatchSize = 32
+
+export async function readSnapshotRows(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, numbers: number[]): Promise<Map<number, PullRequestInboxRow>> {
+  const rows = await tx.execute(`SELECT number, value, summary, status, generation FROM ${table} WHERE scope=? AND repository=? AND number IN (${numbers.map(() => '?').join(',')})`, [scope, repository, ...numbers])
+  return new Map(rows.map(row => [Number(row.number), row]))
+}
+
 /**
  * Creates inbox tables on a fresh database. Upgrades schema v2 databases to v3 with derived claim columns, and
  * v3 databases to v4 with the lease index, which holds only the PRs that a pass has claimed.

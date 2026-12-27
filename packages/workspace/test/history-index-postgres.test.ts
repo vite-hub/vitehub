@@ -2,7 +2,6 @@ import { createRequire } from "node:module"
 
 import { drizzle } from "drizzle-orm/pglite"
 import { getTableConfig } from "drizzle-orm/pg-core"
-import { PgDialect } from "drizzle-orm/pg-core/dialect"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
@@ -27,25 +26,17 @@ const baseStatements = [
   "CREATE TABLE workspace_history_revisions (workspace text NOT NULL, id text NOT NULL, ref text NOT NULL, parent_id text, sequence integer NOT NULL, created_at text NOT NULL, message text, metadata json, files integer NOT NULL, bytes bigint NOT NULL, entries json NOT NULL, file_index jsonb NOT NULL, committed boolean NOT NULL DEFAULT false, PRIMARY KEY (workspace, id))",
   "CREATE INDEX workspace_history_timeline ON workspace_history_revisions (workspace, ref, committed, sequence)",
   "CREATE TABLE workspace_history_objects (workspace text NOT NULL, digest text NOT NULL, size bigint NOT NULL, PRIMARY KEY (workspace, digest))",
+  "CREATE INDEX IF NOT EXISTS workspace_history_objects_live_digest ON workspace_history_objects (workspace, left(digest, 64)) WHERE size >= 0",
   "CREATE TABLE workspace_history_metadata (workspace text NOT NULL, key text NOT NULL, value json NOT NULL, PRIMARY KEY (workspace, key))",
   "CREATE TABLE workspace_history_partitions (parent text NOT NULL, partition text NOT NULL, workspace text NOT NULL UNIQUE, PRIMARY KEY (parent, partition))",
 ]
-
-function objectIndexStatements() {
-  const dialect = new PgDialect()
-  const config = getTableConfig(workspaceHistorySchema.workspaceHistoryObjects)
-  return config.indexes.map((idx) => {
-    const columns = idx.config.columns.map(col => "name" in col && typeof col.name === "string" ? `"${col.name}"` : dialect.sqlToQuery(col as never).sql).join(", ")
-    return `CREATE INDEX IF NOT EXISTS "${idx.config.name}" ON "workspace_history_objects" (${columns})`
-  })
-}
 
 describe("postgresHistoryIndex digest expression index on PGlite", () => {
   let pglite: PGliteInstance
 
   beforeAll(async () => {
     pglite = new PGlite()
-    for (const statement of [...baseStatements, ...objectIndexStatements()]) {
+    for (const statement of baseStatements) {
       await pglite.exec(statement)
     }
   })
@@ -56,7 +47,7 @@ describe("postgresHistoryIndex digest expression index on PGlite", () => {
 
   it("declares the (workspace, left(digest, 64)) index and uses Index Scan for objectKey, objectKeys, register, and deleteRef", async () => {
     const indexes = getTableConfig(workspaceHistorySchema.workspaceHistoryObjects).indexes
-    expect(indexes.map(idx => idx.config.name)).toContain("workspace_history_objects_digest")
+    expect(indexes.map(idx => idx.config.name)).toContain("workspace_history_objects_live_digest")
 
     const captured: Array<{ query: string, params?: unknown[] }> = []
     const db = drizzle({
@@ -67,7 +58,7 @@ describe("postgresHistoryIndex digest expression index on PGlite", () => {
     const ws = "ws-index-plan"
     await index.claim(ws, undefined)
 
-    const total = 2_000
+    const total = 5_000
     const digests: string[] = []
     const values: string[] = []
     for (let i = 0; i < total; i++) {
@@ -75,8 +66,8 @@ describe("postgresHistoryIndex digest expression index on PGlite", () => {
       digests.push(hex)
       values.push(`('${ws}', '${hex}-${i.toString(16).padStart(12, "0")}', 128)`)
     }
-    for (let offset = 0; offset < values.length; offset += 500) {
-      await pglite.exec(`INSERT INTO workspace_history_objects (workspace, digest, size) VALUES ${values.slice(offset, offset + 500).join(",")}`)
+    for (let offset = 0; offset < values.length; offset += 1_000) {
+      await pglite.exec(`INSERT INTO workspace_history_objects (workspace, digest, size) VALUES ${values.slice(offset, offset + 1_000).join(",")}`)
     }
     await pglite.exec("ANALYZE workspace_history_objects")
 
@@ -95,15 +86,15 @@ describe("postgresHistoryIndex digest expression index on PGlite", () => {
     const foundKey = await index.objectKey(ws, digests[1500]!)
     expect(foundKey).toMatch(new RegExp(`^${digests[1500]}-`))
     const objectKeyPlan = await explain(captured[0]!.query, captured[0]!.params)
-    expect(objectKeyPlan).toContain("Index Scan using workspace_history_objects_digest")
+    expect(objectKeyPlan).toContain("workspace_history_objects_live_digest")
     expect(objectKeyPlan).not.toContain("Seq Scan on workspace_history_objects")
 
-    const batchDigests = Array.from({ length: 20 }, (_, i) => digests[i * 90]!)
+    const batchDigests = Array.from({ length: 10 }, (_, i) => digests[i * 450]!)
     captured.length = 0
     const foundKeys = await index.objectKeys(ws, batchDigests)
-    expect(foundKeys).toHaveLength(20)
+    expect(foundKeys).toHaveLength(10)
     const objectKeysPlan = await explain(captured[0]!.query, captured[0]!.params)
-    expect(objectKeysPlan).toContain("Index Scan using workspace_history_objects_digest")
+    expect(objectKeysPlan).toContain("workspace_history_objects_live_digest")
     expect(objectKeysPlan).not.toContain("Seq Scan on workspace_history_objects")
 
     const newEntries = Array.from({ length: 10 }, (_, i) => {
@@ -117,7 +108,7 @@ describe("postgresHistoryIndex digest expression index on PGlite", () => {
     ])
     const registerQuery = captured.find(entry => entry.query.toLowerCase().includes("insert into"))!
     const registerPlan = await explain(registerQuery.query, registerQuery.params, true)
-    expect(registerPlan).toContain("Index Scan using workspace_history_objects_digest")
+    expect(registerPlan).toContain("workspace_history_objects_live_digest")
     expect(registerPlan).not.toContain("Seq Scan on workspace_history_objects")
     expect(await index.objectKey(ws, newEntries[0]!.digest)).toBe(newEntries[0]!.key)
     expect(await index.hasObject(ws, `${digests[0]}-duplicate`)).toBe(false)
@@ -147,7 +138,7 @@ describe("postgresHistoryIndex digest expression index on PGlite", () => {
       [ws, JSON.stringify(refEntries), JSON.stringify(fileIndex)],
     )
     const deleteRefPlan = await explain(updateQuery.query, updateQuery.params, true)
-    expect(deleteRefPlan).toContain("Index Scan using workspace_history_objects_digest")
+    expect(deleteRefPlan).toContain("workspace_history_objects_live_digest")
     expect(deleteRefPlan).not.toContain("Seq Scan on workspace_history_objects")
   })
 

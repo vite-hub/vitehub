@@ -59,6 +59,23 @@ describe("stitchChannelConversation", () => {
     expect(show(messages)).toEqual(["transcript:7:ok", "transcript:transcript:c:ok"])
   })
 
+  it("absorbs duplicates in source order within an inclusive minute, once per message", () => {
+    const messages = stitch({
+      provider: [provider("late", " yes   please ", 3), provider("early", "yes please", 1)],
+      transcripts: [
+        transcript("first", "user", "yes please", at(2)),
+        transcript("late-copy", "user", "yes please", at(3)),
+        transcript("outside", "user", "yes please", at(2) + 1),
+        transcript("other-role", "assistant", "yes please", at(1)),
+        transcript("early-copy", "user", "yes please", at(0)),
+        transcript("extra", "user", "yes please", at(0)),
+      ],
+    })
+    expect(messages.map(message => message.id)).toEqual([
+      "transcript:extra", "early", "transcript:other-role", "transcript:outside", "late", "transcript:late-copy",
+    ])
+  })
+
   it("lets a later entry with the same id replace an earlier one, since an edit appends again", () => {
     const messages = stitch({ transcripts: [transcript("a", "assistant", "...", at(1), "9"), transcript("b", "assistant", "the answer", at(1, 5), "9")] })
     expect(show(messages)).toEqual(["transcript:9:the answer"])

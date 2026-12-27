@@ -802,4 +802,54 @@ describe("mcpResources", () => {
     const source = mcpResources({ server: new ClassClient() })
     await expect(source.getItem("example/item", { rootDir: "/tmp" })).resolves.toMatchObject({ content: "class client" })
   })
+
+  it("reads untyped resources with bounded concurrency while keeping original order and duplicate parity", async () => {
+    const resources = Array.from({ length: 24 }, (_, index) => ({
+      name: `doc-${String(index).padStart(2, "0")}`,
+      uri: `resource://example/doc-${String(index).padStart(2, "0")}`,
+    }))
+    let inFlight = 0
+    let maxInFlight = 0
+    const source = mcpResources({
+      server: {
+        async listResources() {
+          return { resources }
+        },
+        async readResource({ uri }) {
+          inFlight++
+          if (inFlight > maxInFlight) maxInFlight = inFlight
+          const index = Number(uri.split("-").at(-1))
+          await new Promise(resolve => setTimeout(resolve, (24 - index) % 5 + 2))
+          inFlight--
+          return { contents: [{ mimeType: "application/json", text: `{"index":${index}}`, uri }] }
+        },
+      },
+    })
+
+    const keys = await source.getKeys({ rootDir: "/tmp" })
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(8)
+    expect(keys).toEqual(resources.map(resource => `example/${resource.name}.json`))
+
+    const duplicateSource = mcpResources({
+      server: {
+        async listResources() {
+          return {
+            resources: [
+              { name: "first", uri: "resource://example/same?v=1" },
+              { name: "second", uri: "resource://example/same?v=2" },
+              { name: "third", uri: "resource://example/same?v=3" },
+            ],
+          }
+        },
+        async readResource({ uri }) {
+          await new Promise(resolve => setTimeout(resolve, uri.endsWith("3") ? 1 : uri.endsWith("2") ? 10 : 20))
+          return { contents: [{ mimeType: "application/json", text: "{}", uri }] }
+        },
+      },
+    })
+    await expect(duplicateSource.getKeys({ rootDir: "/tmp" })).rejects.toThrow(
+      'mcpResources produced duplicate path "example/same.json" for "resource://example/same?v=1" and "resource://example/same?v=2".',
+    )
+  })
 })
