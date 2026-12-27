@@ -55,7 +55,7 @@ import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type Prog
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderInfrastructureError, isProviderRateLimit } from "./provider-quota.ts";
 import { baseFixedSinceFailure, staleBaseOverlap, type BaseFreshnessReader } from "./base-freshness.ts";
 import { createCiQueueLimit, queuedRunLimit, queueParkLimitMs } from "./ci-queue.ts";
-import { currentActionRuns, failedOwnActions, inheritedBypassSafety, inheritedCheckEvaluation, jobFailureFacts, parseFailedActionOutput, sameActionFailure, unrelatedFailureWait, type FailedActionOutput, type FailureCause, type InheritedCheckEvaluation, type JobFailureFacts } from "./ci-attribution.ts";
+import { currentActionRuns, failedOwnActions, inheritedBypassSafety, inheritedCheckEvaluation, parseJobFailure, sameActionFailure, unrelatedFailureWait, type FailureCause, type InheritedCheckEvaluation } from "./ci-attribution.ts";
 import { nonDefaultBase, stackRetargetBase, resolveStackRetargetBase, directMergeBranchSafety, sameRepositoryBranches, stackChildBaseDeletion, foldParent, foldMethod, headInBaseRepository, inGitHubStack, isForkHead, nativeStackCleanupBlocker, nativeStackTrunkBlocker, openStackParent, runsOnPush } from "./stack.ts";
 import { babysitterModelAdmission, type BabysitterAdmissionResult } from "./admission.ts";
 import { boundedMergeReady } from "./merge-ready.ts";
@@ -64,7 +64,7 @@ import { diagnosedWait, recheckDiagnosis } from "./ci-diagnosis.ts";
 import { hasFailedActions, rerunFailedActions } from "./ci-recovery.ts";
 import { createBabysitterStatusRecovery, isWorkerBlocker } from "./status-recovery.ts";
 import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaces } from "./pr-workspaces.ts";
-import type { BabysitterRepositories } from "./repositories.ts";
+import { bootstrapRepositoriesWithLimit, type BabysitterRepositories } from "./repositories.ts";
 import { createBabysitterCheckRuns } from "./check-run.ts";
 import { errorCauses, isAbortError, isTransientNetworkError, retryTransient } from "./transient.ts";
 import { babysitterQueueHealth, type BabysitterSchedulerHealth } from "./queue-health.ts";
@@ -757,7 +757,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   /** What one failed Actions job's log shows, cached by job and completion. Undefined when the log is unavailable. */
-  const jobFailures = new Map<string, { facts: JobFailureFacts; output: FailedActionOutput | undefined }>();
+  const jobFailures = new Map<string, ReturnType<typeof parseJobFailure>>();
   async function jobFailure(repository: string, check: GitHubEvidence, signal: AbortSignal) {
     const jobId = actionLocation(repository, check)?.jobId;
     if (!jobId) return undefined;
@@ -772,7 +772,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       await noteForgeQuota(error, "job-log");
       return undefined;
     }
-    const value = { facts: jobFailureFacts(log), output: parseFailedActionOutput(log) };
+    const value = parseJobFailure(log);
     if (jobFailures.size >= 128) jobFailures.delete(jobFailures.keys().next().value!);
     jobFailures.set(key, value);
     return value;
@@ -1886,14 +1886,14 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const bootstrapRepositories = new Set(eventScopedBootstrap ? [] : repositories);
     step("bootstrap");
     const bootstrap = new Map(bootstrapRepositories.size ? await pullRequestInbox.metaEntries(bootstrapPrefix) : []);
-    for (const repository of bootstrapRepositories) {
-      step("bootstrap", repository);
+    await bootstrapRepositoriesWithLimit([...bootstrapRepositories], step, async (repository) => {
+      signal.throwIfAborted();
       const key = bootstrapPrefix + repository;
       const previous = bootstrap.get(key);
-      if (isRuntimeRecord(previous) && hasRuntimeType(previous.at, "string") && Date.now() - Date.parse(previous.at) < 30 * 60_000) continue;
+      if (isRuntimeRecord(previous) && hasRuntimeType(previous.at, "string") && Date.now() - Date.parse(previous.at) < 30 * 60_000) return;
       const nextKey = `${key}:next`;
       const next = bootstrap.get(nextKey);
-      if (typeof next === "number" && next > Date.now()) continue;
+      if (typeof next === "number" && next > Date.now()) return;
       await pullRequestInbox.setMeta(nextKey, Date.now() + 2 * 60_000, signal);
       try {
         const prs = await readPulls(repository, { state: "open", limit: 10_000 }, signal);
@@ -1905,7 +1905,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         await noteForgeQuota(error, "bootstrap");
         schedulerError("babysitter.bootstrap.failed", error, { repository });
       }
-    }
+    });
     step("main-repair");
     await checkMainRepairs(repositories, track, signal);
     step("fork-head-sweep");

@@ -7,11 +7,11 @@ import { docsAppPath } from "../../navigation.ts"
 import type { ContentMiddleware } from "@vite-hub/content/markdown"
 
 const markdown = defineContentMarkdownHandler(
-  () => import("../content.ts").then(module => module.docsMarkdownContent()),
+  () => import("../markdown-content.ts").then(module => module.docsMarkdownContent()),
   { render: request => serverFetch(request) },
 )
 const rawMarkdown = defineContentMarkdownHandler(
-  () => import("../content.ts").then(module => module.docsMarkdownContent(true)),
+  () => import("../markdown-content.ts").then(module => module.docsMarkdownContent(true)),
 )
 
 const handler: ContentMiddleware = async (event, next) => {

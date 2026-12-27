@@ -2,7 +2,7 @@ import { generateText, streamText } from "ai"
 import { describe, expect, it, vi } from "vitest"
 
 import { languageModel } from "../src/ai-sdk.ts"
-import { anthropic, cliproxy } from "../src/index.ts"
+import { anthropic, cliproxy, vercel } from "../src/index.ts"
 import { coolDownAiGatewayKey, resolveAiGatewayRoute, resolveAiGatewaySecret } from "../src/internal.ts"
 
 const keys = (...values: (string | undefined)[]) => values.map(value => () => value)
@@ -141,6 +141,30 @@ describe("AI gateway key pool", () => {
       await expect(generateText({ maxRetries: 0, model: languageModel(anthropic({ apiKey: keys("key-a", undefined) }), "claude", { fetch: limited }), prompt: "Hello" })).rejects.toMatchObject({ statusCode: 429 })
       await expect(generateText({ maxRetries: 0, model: languageModel(anthropic({ apiKey: "key-a" }), "claude", { fetch: limited }), prompt: "Hello" })).rejects.toMatchObject({ statusCode: 429 })
       expect(limited).toHaveBeenCalledTimes(2)
+    })
+
+    it("rotates away from a rate-limited vercel() pool key using avoidApiKey and cools it down", async () => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+        const headers = new Headers(init?.headers)
+        if (headers.get("authorization") === "Bearer key-a") return rejected(429, { "retry-after": "120" })
+        return Response.json({
+          choices: [{ finish_reason: "stop", index: 0, message: { content: "Hi", role: "assistant" } }],
+          created: 1,
+          id: "chatcmpl_1",
+          model: "openai/gpt-5-mini",
+          object: "chat.completion",
+          usage: { completion_tokens: 1, prompt_tokens: 2, total_tokens: 3 },
+        })
+      })
+      const gateway = vercel({ apiKey: keys("key-a", "key-b", "key-c") })
+      const model = languageModel(gateway, "openai/gpt-5-mini", { api: "chat", fetch })
+      await expect(generateText({ maxRetries: 0, model, prompt: "Hello" })).resolves.toMatchObject({ text: "Hi" })
+      await expect(generateText({ maxRetries: 0, model, prompt: "Hello" })).resolves.toMatchObject({ text: "Hi" })
+      await expect(generateText({ maxRetries: 0, model, prompt: "Hello" })).resolves.toMatchObject({ text: "Hi" })
+      const authHeaders = fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("authorization"))
+      const authMethods = fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("ai-gateway-auth-method"))
+      expect(authHeaders).toEqual(["Bearer key-a", "Bearer key-b", "Bearer key-c", "Bearer key-b"])
+      expect(authMethods).toEqual(["api-key", "api-key", "api-key", "api-key"])
     })
   })
 })

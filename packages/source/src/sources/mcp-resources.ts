@@ -682,7 +682,7 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
       const cached = isObject(ctx) ? entryMaps.get(ctx) : undefined
       if (!cached) {
         return await withFreshEntries(ctx, (entries, client, request) =>
-          Promise.all([...entries.values()].map(entry => readEntryItem(client, request, entry))),
+          mapWithLimit([...entries.values()], mcpResourceReadConcurrency, entry => readEntryItem(client, request, entry)),
         )
       }
       const entries = [...(await awaitCachedEntryMap(ctx, cached)).values()]
@@ -691,7 +691,7 @@ export function mcpResources<const TKey extends string = string>(options: McpRes
       }
       return await withMcpClient(options.server, ctx, options.request, (client, firstRequest) => {
         const request = stripResumptionOptions(firstRequest)
-        return Promise.all(entries.map(entry => readEntryItem(client, request, entry)))
+        return mapWithLimit(entries, mcpResourceReadConcurrency, entry => readEntryItem(client, request, entry))
       })
     },
     getMeta: async (key, ctx) => {

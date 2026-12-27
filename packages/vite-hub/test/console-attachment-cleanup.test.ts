@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
-import { consoleAttachmentCleanupPrefix, consoleAttachmentPrefix, consoleAttachmentQuarantinePrefix, isConsoleAttachmentPendingCleanup, retryConsoleAttachmentCleanup, rollbackConsoleAttachments } from "../src/agent/console/attachment-cleanup.ts"
+import { consoleAttachmentCleanupPrefix, consoleAttachmentPrefix, consoleAttachmentQuarantinePrefix, findPendingConsoleAttachmentCleanup, isConsoleAttachmentPendingCleanup, loadConsoleAttachmentCleanupSnapshot, retryConsoleAttachmentCleanup, rollbackConsoleAttachments } from "../src/agent/console/attachment-cleanup.ts"
 import type { BlobObject, BlobStorage } from "@vite-hub/blob"
 
 const dirs: string[] = []
@@ -185,4 +185,47 @@ it("rejects reuse when another request quarantines a record during the ownership
 it("keeps every attachment record under the ViteHub-owned Blob prefix", () => {
   expect([consoleAttachmentPrefix, consoleAttachmentCleanupPrefix, consoleAttachmentQuarantinePrefix])
     .toEqual(["_vitehub/console/attachments/", "_vitehub/console/cleanup/", "_vitehub/console/quarantine/"])
+})
+
+it("snapshots batch cleanup markers once across multiple attachment IDs and preserves single-marker precedence", async () => {
+  const { storage } = await fixture()
+  const batchMember = crypto.randomUUID()
+  const singleMember = crypto.randomUUID()
+  const cleanIds = Array.from({ length: 5 }, () => crypto.randomUUID())
+  await storage.put(`${cleanupPrefix}batch/${crypto.randomUUID()}`, JSON.stringify([batchMember]))
+  await storage.put(`${cleanupPrefix}batch/${crypto.randomUUID()}`, JSON.stringify([crypto.randomUUID()]))
+
+  let listBatchCalls = 0
+  let listQuarantineCalls = 0
+  let getBatchCalls = 0
+  const tracked: Pick<BlobStorage, "get" | "list"> = {
+    async list(options) {
+      if (options?.prefix === `${cleanupPrefix}batch/`) listBatchCalls++
+      if (options?.prefix === consoleAttachmentQuarantinePrefix) listQuarantineCalls++
+      return storage.list(options)
+    },
+    async get(pathname) {
+      if (pathname.startsWith(`${cleanupPrefix}batch/`)) getBatchCalls++
+      return storage.get(pathname)
+    },
+  }
+
+  await expect(findPendingConsoleAttachmentCleanup(tracked, cleanIds)).resolves.toBeUndefined()
+  expect(listBatchCalls).toBe(1)
+  expect(listQuarantineCalls).toBe(1)
+  expect(getBatchCalls).toBe(2)
+
+  await expect(findPendingConsoleAttachmentCleanup(tracked, [cleanIds[0]!, batchMember, cleanIds[1]!])).resolves.toBe(batchMember)
+  expect(listBatchCalls).toBe(2)
+
+  await storage.put(`${cleanupPrefix}${singleMember}`, JSON.stringify([singleMember]))
+  await storage.put(`${consoleAttachmentQuarantinePrefix}${crypto.randomUUID()}`, "{")
+  await expect(findPendingConsoleAttachmentCleanup(storage, [singleMember, cleanIds[0]!])).resolves.toBe(singleMember)
+  await expect(findPendingConsoleAttachmentCleanup(storage, [cleanIds[0]!, singleMember])).rejects.toThrow("quarantined")
+
+  const snapshot = await loadConsoleAttachmentCleanupSnapshot(storage)
+  expect(snapshot.pendingBatchIds.has(batchMember)).toBe(true)
+  expect(snapshot.quarantined).toBe(true)
+  await expect(isConsoleAttachmentPendingCleanup(storage, batchMember, snapshot)).resolves.toBe(true)
+  await expect(isConsoleAttachmentPendingCleanup(storage, cleanIds[0]!, snapshot)).rejects.toThrow("quarantined")
 })

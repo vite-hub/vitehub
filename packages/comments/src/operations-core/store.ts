@@ -1,5 +1,5 @@
 import { canStageHubEvent, emitCommittedHubEvent, emitHubEvent, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
-import { and, asc, count, desc, eq, gt, inArray, is, isNotNull, lt, lte, or, sql } from "drizzle-orm"
+import { and, asc, count, desc, eq, gt, inArray, is, isNotNull, lt, lte, ne, or, sql } from "drizzle-orm"
 import { PgTable } from "drizzle-orm/pg-core"
 import * as v from "valibot"
 import type { SQL, SQLWrapper } from "drizzle-orm"
@@ -598,6 +598,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
         : db.select(selection).from(messages).innerJoin(threads, eq(threads.id, messages.threadId))
       const rows = await base
         .where(and(
+          ne(messages.attachments, "[]"),
           containsQuotedString(messages.attachments, key),
           cursor === undefined ? undefined : gt(messages.id, cursor),
           scope === undefined ? undefined : eq(threads.scope, scope),

@@ -416,4 +416,97 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     expect(await driver.head(sharedReplacement.pathname)).toBeNull()
     expect(await driver.head(refPath)).toBeNull()
   })
+
+  it("deduplicates when a peer completes backfill after the initial hash miss", async () => {
+    const { driver, storage } = createTestStore()
+    const owner = ok(await storage.media.put("owner.txt", "same"))
+    const index = `${mediaHashesPrefix}${owner.hash}.json`
+    await driver.delete([index, `${mediaHashesPrefix}initialized.json`])
+    const peer = createBlobStorage(driver, "default", { images: false })
+    const reader = createBlobStorage({
+      ...driver,
+      async get(pathname, options) {
+        const result = await driver.get(pathname, options)
+        if (pathname === index && !result) {
+          ok(await peer.media.put("peer.txt", "same", { dedupe: true }))
+        }
+        return result
+      },
+    }, "default", { images: false })
+
+    expect(ok(await reader.media.put("probe.txt", "same", { dedupe: true })).pathname).toBe(owner.pathname)
+    expect(await driver.head("probe.txt")).toBeFalsy()
+  })
+
+  it("skips the second hash-index GET after local initialization", async () => {
+    const { driver, storage } = createTestStore()
+    ok(await storage.media.put("seed.txt", "seed"))
+
+    const initializedGetSpy = vi.spyOn(driver, "get")
+    const fresh = ok(await storage.media.put("fresh.txt", "unique-1"))
+    expect(initializedGetSpy.mock.calls.filter(([pathname]) => pathname === `${mediaHashesPrefix}${fresh.hash}.json`)).toHaveLength(1)
+  })
+
+  it("finds an owner published after listing the last backfill page", async () => {
+    const { driver, storage } = createTestStore()
+    const reader = createBlobStorage({
+      ...driver,
+      async list(options) {
+        const page = await driver.list(options)
+        if (options?.prefix?.startsWith(mediaRecordsPrefix)) {
+          ok(await storage.media.put("owner.txt", "same"))
+        }
+        return page
+      },
+    }, "default", { images: false })
+
+    expect(ok(await reader.media.put("probe.txt", "same", { dedupe: true })).pathname).toBe("owner.txt")
+    expect(await driver.head("probe.txt")).toBeFalsy()
+  })
+
+  it.each([false, true])("avoids record scans for a cold variant with legacy overwrite=%s", async (overwrite) => {
+    const base = createTestStore().driver
+    const driver: BlobDriverAdapter<unknown> = {
+      ...base,
+      async putIf(pathname, body, options, condition) {
+        const existing = await base.head(pathname)
+        if (condition.type === "create" && existing) return null
+        if (condition.type === "replace" && (!existing || existing.etag !== condition.etag)) return null
+        return base.put(pathname, body, options)
+      },
+    }
+    const setup = createBlobStorage(driver, "default", { images: false })
+    for (let i = 0; i < 4; i++) {
+      const record = ok(await setup.media.put(`legacy-${i}.txt`, `value-${i}`))
+      await driver.delete([`${mediaHashesPrefix}${record.hash}.json`])
+    }
+    await driver.delete([`${mediaHashesPrefix}initialized.json`])
+    if (overwrite) {
+      const owner = ok(await setup.media.put("cold.jpg", "old"))
+      ok(await setup.media.put("remaining.txt", "old"))
+      await driver.put(`${mediaHashesPrefix}${owner.hash}.json`, JSON.stringify({ pathname: owner.pathname }), {})
+      await driver.delete([`${mediaHashesPrefix}initialized.json`])
+    }
+    const imageBytes = await photo(200, 100)
+    ok(await setup.put("cold.jpg", imageBytes, { contentType: "image/jpeg" }))
+
+    const cold = createBlobStorage(driver, "default", {
+      images: {
+        name: "mock",
+        async transform(_input, operation) {
+          return new Blob([`${operation.width}x${operation.height}`], { type: `image/${operation.format}` })
+        },
+      },
+    })
+    const scans = spyRecordScans(driver)
+    const response = await cold.serve(new Request("https://example.test/cold.jpg"), "cold.jpg", { variant: { width: 64 } })
+    expect(response.status).toBe(200)
+    await response.arrayBuffer()
+    expect(scans.recordLists()).toHaveLength(0)
+    expect(await driver.head(`${mediaHashesPrefix}initialized.json`)).toBeNull()
+
+    if (overwrite) expect(ok(await cold.media.put("old.txt", "old", { dedupe: true })).pathname).toBe("remaining.txt")
+    expect(ok(await cold.media.put("dup.jpg", imageBytes, { dedupe: true })).pathname).toBe("cold.jpg")
+    expect(ok(await cold.media.put("legacy-probe.txt", "value-0", { dedupe: true })).pathname).toBe("legacy-0.txt")
+  })
 })

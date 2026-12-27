@@ -87,6 +87,48 @@ it("publishes dependencies into the active Sandbox and removes obsolete root out
   await expect(lstat(join(f.remote, ".pnp.cjs"))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it.each([1, 2])("limits sandbox inspections to %i and removes stale dependencies in traversal order", async (inspectionConcurrency) => {
+  const f = await fixture();
+  for (const path of ["a/deep", "b", "c", ".yarn", ".git"]) {
+    await mkdir(join(f.remote, path, "node_modules"), { recursive: true });
+  }
+  await symlink(".yarn", join(f.remote, "link"));
+  const list = f.session.fs.list.bind(f.session.fs);
+  let active = 0;
+  let peak = 0;
+  const listings = vi.spyOn(f.session.fs, "list").mockImplementation(async (path, options) => {
+    peak = Math.max(peak, ++active);
+    try { return await list(path, options); }
+    finally { active--; }
+  });
+  const remove = vi.spyOn(f.session.fs, "rm");
+  await publishSandboxDependencies({ ...f.session, inspectionConcurrency }, f.checkout, f.signal);
+  expect(peak).toBe(inspectionConcurrency);
+  expect(listings.mock.calls.map(([path]) => path)).not.toContain(join(f.session.cwd, "link"));
+  expect(remove.mock.calls.map(([path]) => path).slice(-3)).toEqual(
+    ["a/deep", "b", "c"].map(path => join(f.session.cwd, path, "node_modules")),
+  );
+  for (const path of [".yarn", ".git"]) expect((await lstat(join(f.remote, path, "node_modules"))).isDirectory()).toBe(true);
+});
+
+it("drains sibling listings and leaves dependencies alone when a sandbox disconnects", async () => {
+  const f = await fixture();
+  await mkdir(join(f.remote, "a"));
+  await mkdir(join(f.remote, "b"));
+  const list = f.session.fs.list.bind(f.session.fs);
+  let finished = false;
+  vi.spyOn(f.session.fs, "list").mockImplementation(async (path, options) => {
+    if (path === join(f.session.cwd, "a")) throw new Error("disconnected");
+    const result = await list(path, options);
+    if (path === join(f.session.cwd, "b")) finished = true;
+    return result;
+  });
+  const remove = vi.spyOn(f.session.fs, "rm");
+  await expect(publishSandboxDependencies(f.session, f.checkout, f.signal)).rejects.toThrow("disconnected");
+  expect(finished).toBe(true);
+  expect(remove).not.toHaveBeenCalled();
+});
+
 it("lets a Sandbox session import the workspace and install dependencies itself", async () => {
   const f = await fixture();
   const importWorkspace = vi.fn(async () => {});

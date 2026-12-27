@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { parseDuration } from "@vite-hub/runtime"
 
 import { aggregate, aggregateFunnel } from "../aggregate.ts"
@@ -101,9 +102,8 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "ge
         if (batch) batch.events.push(event)
         else batches.set(key, { day, kind: event.user === null ? "event" : "user", events: [event] })
       }
-      for (const { day, kind, events: batch } of batches.values()) {
-        await unwrap(kv.set(`${prefix}${kind}:${day}:${crypto.randomUUID()}`, batch, expiry(day)))
-      }
+      await mapWithLimit([...batches.values()], 10, ({ day, kind, events: batch }) =>
+        unwrap(kv.set(`${prefix}${kind}:${day}:${crypto.randomUUID()}`, batch, expiry(day))))
     },
     async salt(day) {
       const key = `${prefix}salt:${day}`
@@ -124,12 +124,13 @@ export function createKVAnalyticsDriver(kv: Pick<KVStorage, "capabilities" | "ge
       const days = daysOf({ since: now - retention, until: now + 1 })
       const forget = (events: AnalyticsEvent[]) => events.map(event => event.user === user ? { ...event, user: null } : event)
       for (let index = 0; index < days.length; index += 16) {
-        await Promise.all(days.slice(index, index + 16).map(async (day) => {
+        const rewrites = (await Promise.all(days.slice(index, index + 16).map(async (day) => {
           const parts = await listParts("user", day, { left: Number.POSITIVE_INFINITY })
-          for (const part of parts) {
-            if (part.events.some(event => event.user === user)) await unwrap(kv.set(part.key, forget(part.events), expiry(day)))
-          }
-        }))
+          return parts
+            .filter(part => part.events.some(event => event.user === user))
+            .map(part => ({ day, part }))
+        }))).flat()
+        await mapWithLimit(rewrites, 10, ({ day, part }) => unwrap(kv.set(part.key, forget(part.events), expiry(day))))
       }
     },
   }

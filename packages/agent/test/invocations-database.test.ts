@@ -234,8 +234,29 @@ describe("createDatabaseAgentInvocationStore", () => {
 
     await runWithDatabaseRequestStats({ req: { context: { log: { set, warn: vi.fn(), error: vi.fn() } } } }, () => store.get(input.id))
 
-    expect(batch).toHaveBeenCalled()
+    expect(batch).toHaveBeenCalledTimes(1)
     expect(set).toHaveBeenCalledWith({ database: expect.objectContaining({ calls: batch.mock.calls.length }) })
+  })
+
+  it("skips SELECT 1 AS vitehub_probe on native D1 bindings during cold start", async () => {
+    const preparedSql: string[] = []
+    const batch = vi.fn(async (statements: Array<{ sql: string }>) => statements.map(() => ({ results: [] })))
+    const d1 = {
+      batch,
+      prepare: (sqlText: string) => {
+        preparedSql.push(sqlText)
+        return { bind: () => ({ sql: sqlText }) }
+      },
+    }
+    const all = vi.fn(async () => [])
+    useDatabase.mockReturnValue({ db: { $client: d1, all, batch: vi.fn() } })
+    const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
+    const store = createDatabaseAgentInvocationStore({ maxAge: false, maxRecords: false })
+
+    await expect(store.get(input.id)).resolves.toBeUndefined()
+    expect(preparedSql.some(sqlText => sqlText.includes("vitehub_probe"))).toBe(false)
+    expect(batch).toHaveBeenCalledTimes(1)
+    expect(all).toHaveBeenCalledTimes(1)
   })
 
   it("detects Postgres databases via Drizzle entity kinds without importing drizzle-orm/pg-core", async () => {
@@ -341,7 +362,7 @@ describe("schema identity across per-request sessions", () => {
     return { binding, close: () => sqlite.close(), createSession, sqlite }
   }
 
-  it("shares probe, DDL, retention throttle, and optimistic cache across D1 readReplication sessions while executing on each request's own session", async () => {
+  it("skips probes and shares DDL, retention throttle, and optimistic cache across D1 readReplication sessions while executing on each request's own session", async () => {
     const harness = createD1BindingHarness()
     try {
       let activeDb: unknown
@@ -365,7 +386,7 @@ describe("schema identity across per-request sessions", () => {
       const stream1 = await sharedStreams.session("chat-1")
       await stream1.claim("msg-1")
 
-      expect(probes(req1.queries)).toBe(1)
+      expect(probes(req1.queries)).toBe(0)
       expect(req1.queries.filter(q => /^CREATE /i.test(q) && !q.includes("vitehub_agent_chat_stream"))).toHaveLength(schemaLength)
       expect(req1.queries.filter(q => /^CREATE /i.test(q) && q.includes("vitehub_agent_chat_stream"))).toHaveLength(5)
       expect(req1.queries.filter(q => /^DELETE FROM vitehub_agent_invocations WHERE status IN/i.test(q))).toHaveLength(1)
@@ -445,7 +466,7 @@ describe("schema identity across per-request sessions", () => {
       await sharedStreams.session("chat-b")
 
       for (const session of [a1, b1]) {
-        expect(probes(session.queries)).toBe(1)
+        expect(probes(session.queries)).toBe(0)
         expect(session.queries.filter(q => /^CREATE /i.test(q) && !q.includes("vitehub_agent_chat_stream"))).toHaveLength(schemaLength)
         expect(session.queries.filter(q => /^CREATE /i.test(q) && q.includes("vitehub_agent_chat_stream"))).toHaveLength(5)
         expect(session.queries.filter(q => /^DELETE FROM vitehub_agent_invocations WHERE status IN/i.test(q))).toHaveLength(1)

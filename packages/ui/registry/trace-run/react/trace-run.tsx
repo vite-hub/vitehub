@@ -3,6 +3,7 @@
 import "../../core/vitehub.css";
 import "../trace-run.css";
 import { Circle, CircleCheck, CircleDashed, CircleMinus, CircleX } from "lucide-react";
+import { useState } from "react";
 import type { ComponentType, HTMLAttributes, ReactNode } from "react";
 import { payloadText } from "../../../../internal/src/payload-text.ts";
 import { CodeBlock, CodeBlockContent } from "../../code-block/react/index.ts";
@@ -29,14 +30,15 @@ function StatusLine({ item, title }: { item: { status: string; durationMs?: numb
 }
 
 function Step({ step }: { step: TraceRunStep }) {
+  const [opened, setOpened] = useState(false);
   const attributes = attributesOf(step);
   const line = <StatusLine item={step} title={step.name} />;
   if (!attributes) return <div aria-label={step.name} data-trace-step={step.status} role="group">{line}</div>;
   return (
-    <TraceCollapsible aria-label={step.name} data-trace-step={step.status} role="group">
+    <TraceCollapsible aria-label={step.name} data-trace-step={step.status} onOpenChange={(open) => { if (open) setOpened(true); }} role="group">
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
-        <CodeBlock size="sm"><CodeBlockContent wrap>{payloadText(attributes)}</CodeBlockContent></CodeBlock>
+        {opened ? <CodeBlock size="sm"><CodeBlockContent wrap>{payloadText(attributes)}</CodeBlockContent></CodeBlock> : null}
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );

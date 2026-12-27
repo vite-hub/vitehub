@@ -4,6 +4,20 @@ import { createTraceEventLog } from "../src/index.ts"
 import { normalizeTraceEvent, traceEventsToOpenTelemetryLogRecords, traceEventsToOpenTelemetrySpans } from "../src/internal/trace.ts"
 
 describe("trace attribute projection", () => {
+  it.each(["error.message", "tool.error"])("bounds %s without splitting a stack frame across the limit", (key) => {
+    const prefix = "x".repeat(499)
+    for (const [tail, expected] of [
+      ["\r\n\tat file.js:1", prefix],
+      ["\n" + " ".repeat(600) + "at\tfile.js:1", prefix],
+      ["\n  attempt failed", prefix + "\n"],
+      ["🐈", prefix + "\ud83d"],
+    ] as const) {
+      const event = { attributes: { [key]: prefix + tail }, name: "agent.stream.error", type: "error" as const }
+      expect(normalizeTraceEvent(event).attributes?.[key]).toBe(expected)
+      expect(normalizeTraceEvent(event, 1, "content").attributes?.[key]).toBe(prefix + tail)
+    }
+  })
+
   it.each([512, 513, 1024])("keeps all %i event attributes in order without marking the run as truncated", (count) => {
     const events = Array.from({ length: count }, (_, index) => ({
       attributes: { index },

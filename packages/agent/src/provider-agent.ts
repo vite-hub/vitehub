@@ -37,6 +37,7 @@ import { chmod, mkdir, mkdtemp, lstat, open, readFile, readlink, readdir, rename
 import { createServer } from "node:http"
 import { homedir, hostname, tmpdir } from "node:os"
 import { basename, delimiter, dirname, extname, join, posix, relative, resolve } from "node:path"
+import { toUSVString } from "node:util"
 
 import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
 import { shellQuote } from "@vite-hub/internal/shell-quote"
@@ -424,7 +425,8 @@ let termination
 let childClosed = false
 let childExit
 let processGroupTerminated = false
-let stderr = Buffer.alloc(0)
+let stderrBuffer = Buffer.alloc(0)
+let stderrLength = 0
 let stderrBytes = 0
 const requirementCapture = ${JSON.stringify(requirementCapture ?? null)}
 let requirementOutput = Buffer.alloc(0)
@@ -479,15 +481,14 @@ function secretSafeStderrTail(value) {
 
 function recordDiagnostic(diagnostic) {
   try {
+    const stderr = stderrBuffer.subarray(Math.max(0, stderrLength - stderrBuffer.length / 2), stderrLength)
     const redactedStderr = Buffer.from(redactDiagnostic(secretSafeStderrTail(stderr).toString("utf8")))
-      .subarray(-${providerLaunchStderrMaxBytes})
-      .toString("utf8")
     writeFileSync(${JSON.stringify(diagnosticPath)}, JSON.stringify({
       ...diagnostic,
       ...(diagnostic.spawnError ? { spawnError: redactDiagnostic(diagnostic.spawnError) } : {}),
-      stderr: redactedStderr,
+      stderr: redactedStderr.subarray(-${providerLaunchStderrMaxBytes}).toString("utf8"),
       stderrBytes,
-      stderrTruncated: stderrBytes > ${providerLaunchStderrMaxBytes},
+      stderrTruncated: stderrBytes > ${providerLaunchStderrMaxBytes} || redactedStderr.length > ${providerLaunchStderrMaxBytes},
     }), { mode: 0o600 })
   }
   catch {}
@@ -495,7 +496,16 @@ function recordDiagnostic(diagnostic) {
 
 function forwardStderr(chunk) {
   stderrBytes += chunk.length
-  stderr = Buffer.concat([stderr, chunk]).subarray(-stderrRetentionBytes)
+  const tail = chunk.length > stderrRetentionBytes ? chunk.subarray(-stderrRetentionBytes) : chunk
+  if (stderrBuffer.length < stderrRetentionBytes * 2 || stderrLength + tail.length > stderrBuffer.length) {
+    const retained = Math.min(stderrLength, stderrBuffer.length / 2)
+    const buffer = stderrBuffer.length < stderrRetentionBytes * 2 ? Buffer.alloc(stderrRetentionBytes * 2) : stderrBuffer
+    stderrBuffer.copy(buffer, 0, stderrLength - retained, stderrLength)
+    stderrBuffer = buffer
+    stderrLength = retained
+  }
+  stderrBuffer.set(tail, stderrLength)
+  stderrLength += tail.length
   if (!process.stderr.write(chunk)) {
     child.stderr.pause()
     process.stderr.once("drain", () => child.stderr.resume())
@@ -664,9 +674,10 @@ async function providerLaunchFailure(
   catch {
     return
   }
-  const stderr = typeof diagnostic.stderr === "string"
+  const redactedStderr = typeof diagnostic.stderr === "string"
     ? redactProviderDiagnostic(diagnostic.stderr, environment, secretEnvironmentKeys, additionalSecrets).trim()
     : undefined
+  const stderr = redactedStderr && toUSVString(redactedStderr.slice(-16_384))
   const requestId = `provider-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`
   return new ViteHubError("PROVIDER_LAUNCH_FAILED", "[vitehub] Provider launch command failed.", {
     cause,
@@ -677,7 +688,7 @@ async function providerLaunchFailure(
       ...(typeof diagnostic.spawnError === "string" ? { spawnError: redactProviderDiagnostic(diagnostic.spawnError, environment, secretEnvironmentKeys, additionalSecrets) } : {}),
       ...(stderr ? { stderr } : {}),
       ...(typeof diagnostic.stderrBytes === "number" ? { stderrBytes: diagnostic.stderrBytes } : {}),
-      ...(diagnostic.stderrTruncated === true ? { stderrTruncated: true } : {}),
+      ...(diagnostic.stderrTruncated === true || stderr?.length !== redactedStderr?.length ? { stderrTruncated: true } : {}),
     },
     requestId,
   })

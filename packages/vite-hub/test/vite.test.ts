@@ -682,10 +682,16 @@ describe("vitehub", () => {
   })
 
   it("keeps coherent defaults and opt-in integrations", () => {
-    expect(pluginNames(vitehub({ host: "node" }))).toEqual(expect.arrayContaining(["@vite-hub/database/vite", "@vite-hub/blob/vite", "@vite-hub/workspace/vite"]))
+    expect(pluginNames(vitehub({ host: "node" }))).toEqual(expect.arrayContaining([
+      "vite-hub/cms-store-features/pre",
+      "vite-hub/cms-store-features/normal",
+      "vite-hub/cms-store-features/post",
+    ]))
+    expect(pluginNames(vitehub({ host: "node" }))).not.toEqual(expect.arrayContaining(["@vite-hub/database/vite", "@vite-hub/blob/vite", "@vite-hub/workspace/vite"]))
     expect(appliedPluginNames(vitehub({ host: "node" }))).toEqual([
       "vite-hub/shared-runtime",
       "vite-hub/framework-entry",
+      "vite-hub/database-owner",
       "vite-hub/nuxt-layers",
       "vite-hub/doctor",
       "vite-hub/hints",
@@ -736,7 +742,6 @@ describe("vitehub", () => {
       "@vite-hub/env/vite",
       "vite-hub/nitro-order",
       "vite-hub/nitro-order/run",
-      "vite-hub/database-owner",
       "vite-hub/definition-features-root",
       "vite-hub/config-file",
     ])
@@ -830,6 +835,7 @@ describe("vitehub", () => {
       "vite-hub/database-owner",
       "vite-hub/definition-features-root",
       "vite-hub/config-file",
+      "vite-hub/config-file-loader/isolate",
       "vite-hub/config-file-loader",
     ])
     expect((vitehub({ host: "node" }).flat() as Plugin[]).filter(isIncludedNitroPlugin).map(plugin => plugin.name)).toContain("nitro:main")
@@ -892,8 +898,7 @@ describe("vitehub", () => {
       runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]server\.js$/),
     })
     expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined, { databaseImport: "vite-hub/database", operationsImport: "vite-hub/channels/operations", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" })
-    expect(integrationMocks.hubKV).toHaveBeenCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "cloudflare-module" })
-    expect(integrationMocks.hubKV).toHaveBeenLastCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "node-server" })
+    expect(integrationMocks.hubKV).toHaveBeenLastCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "cloudflare-module" })
     expect(integrationMocks.hubSandboxTask).toHaveBeenLastCalledWith({
       driver: "cloudflare",
       providerImportAliases: expect.any(Object),

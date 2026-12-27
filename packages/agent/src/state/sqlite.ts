@@ -56,6 +56,7 @@ export {
 }
 
 const SQLITE_STATE_CLEANUP_INTERVAL_MS = 5 * 60 * 1000
+const SQLITE_STATE_READ_CHUNK_SIZE = 90
 
 function untilHostTime(hostTime: number): number {
   return hostTime - Date.now()
@@ -734,6 +735,14 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     return await this.readManyCacheKeys(this.driver, keys)
   }
 
+  private async listRead<T>(run: () => Promise<T>): Promise<T> {
+    return this.dialect.name === "sqlite" ? await this.serialize(run) : await run()
+  }
+
+  private async readListRows(statement: string, args: unknown[]) {
+    return await this.listRead(() => this.sql(this.driver, statement, args))
+  }
+
   async getList<T = unknown>(
     key: string,
     parse: (value: unknown) => T = (value) => {
@@ -741,24 +750,93 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       return value as T
     },
   ): Promise<T[]> {
-    await this.cleanupExpiredStateIfDue()
-    const valueRows = await this.transaction(async (tx) => {
-      await this.sql(tx, `DELETE FROM ${this.tables.lists} WHERE ${this.expiredList()}`, [key, key])
-      return await this.sql(tx, `SELECT value FROM ${this.tables.lists} WHERE key = ? ORDER BY id ASC`, [key])
-    }, `key:${key}`)
+    this.ensureConnected()
+    const valueRows = await this.readListRows(
+      `SELECT value FROM ${this.tables.lists}
+        WHERE key = ?
+          AND NOT EXISTS (
+            SELECT 1 FROM ${this.tables.lists} AS latest
+            WHERE latest.key = ?
+              AND latest.id = (SELECT MAX(id) FROM ${this.tables.lists} WHERE key = ?)
+              AND latest.expires_at <= ${this.dialect.now}
+          )
+        ORDER BY id ASC`,
+      [key, key, key],
+    )
     return valueRows.map((row) => {
       const value: unknown = JSON.parse(String(row.value))
       return parse(value)
     })
   }
 
+  async getLists(keys: readonly string[]): Promise<unknown[][]> {
+    this.ensureConnected()
+    if (keys.length === 0) return []
+    return await this.listRead(() => this.readLists(keys))
+  }
+
+  private async readLists(keys: readonly string[]): Promise<unknown[][]> {
+    const unique = [...new Set(keys)]
+    const statements: SqliteAgentStateBatchStatement[] = []
+    for (let offset = 0; offset < unique.length; offset += SQLITE_STATE_READ_CHUNK_SIZE) {
+      const chunk = unique.slice(offset, offset + SQLITE_STATE_READ_CHUNK_SIZE)
+      const placeholders = chunk.map(() => "?").join(", ")
+      statements.push({
+        args: chunk,
+        sql: `WITH matched AS (
+          SELECT id, key, value, expires_at
+          FROM ${this.tables.lists}
+          WHERE key IN (${placeholders})
+        )
+        SELECT m.key, m.value
+        FROM matched AS m
+        JOIN (
+          SELECT key, MAX(id) AS max_id
+          FROM matched
+          GROUP BY key
+        ) AS latest ON latest.key = m.key
+        JOIN matched AS tail ON tail.id = latest.max_id
+        WHERE tail.expires_at IS NULL OR tail.expires_at > ${this.dialect.now}
+        ORDER BY m.id ASC`,
+      })
+    }
+    const resultSets = this.dialect.name === "sqlite" && this.driver.batch && statements.length > 1
+      ? await this.batch(statements, "read")
+      : await (async () => {
+          const rowsByChunk: SqliteAgentStateRow[][] = []
+          for (const statement of statements) {
+            rowsByChunk.push(await this.sql(this.driver, statement.sql, statement.args))
+          }
+          return rowsByChunk
+        })()
+    const lists = new Map<string, unknown[]>()
+    for (const resultRows of resultSets) {
+      for (const row of resultRows) {
+        if (typeof row.key !== "string") continue
+        const value: unknown = JSON.parse(String(row.value))
+        const list = lists.get(row.key)
+        if (list) list.push(value)
+        else lists.set(row.key, [value])
+      }
+    }
+    return keys.map(key => [...(lists.get(key) ?? [])])
+  }
+
   /** Reads up to `limit` values of a list after row `after`, oldest first. Each `cursor` is the row's position. */
   async getListPage(key: string, after: number, limit: number): Promise<Array<{ cursor: number; value: unknown }>> {
-    await this.cleanupExpiredStateIfDue()
-    const valueRows = await this.transaction(async (tx) => {
-      await this.sql(tx, `DELETE FROM ${this.tables.lists} WHERE ${this.expiredList()}`, [key, key])
-      return await this.sql(tx, `SELECT id, value FROM ${this.tables.lists} WHERE key = ? AND id > ? ORDER BY id ASC LIMIT ?`, [key, after, limit])
-    }, `key:${key}`)
+    this.ensureConnected()
+    const valueRows = await this.readListRows(
+      `SELECT id, value FROM ${this.tables.lists}
+        WHERE key = ? AND id > ?
+          AND NOT EXISTS (
+            SELECT 1 FROM ${this.tables.lists} AS latest
+            WHERE latest.key = ?
+              AND latest.id = (SELECT MAX(id) FROM ${this.tables.lists} WHERE key = ?)
+              AND latest.expires_at <= ${this.dialect.now}
+          )
+        ORDER BY id ASC LIMIT ?`,
+      [key, after, key, key, limit],
+    )
     return valueRows.map(row => ({ cursor: Number(row.id), value: JSON.parse(String(row.value)) as unknown }))
   }
 
@@ -972,8 +1050,8 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
     if (keys.length === 0) return []
     const unique = [...new Set(keys)]
     const statements: SqliteAgentStateBatchStatement[] = []
-    for (let offset = 0; offset < unique.length; offset += 500) {
-      const chunk = unique.slice(offset, offset + 500)
+    for (let offset = 0; offset < unique.length; offset += SQLITE_STATE_READ_CHUNK_SIZE) {
+      const chunk = unique.slice(offset, offset + SQLITE_STATE_READ_CHUNK_SIZE)
       const placeholders = chunk.map(() => "?").join(", ")
       statements.push({
         args: [...chunk, ...guardArgs],
@@ -1000,6 +1078,9 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
   private async readManyCacheKeys(executor: SqliteAgentStateExecutor, keys: readonly string[]): Promise<unknown[]> {
     const statements = this.cacheReadStatements(keys)
     if (statements.length === 0) return []
+    if (executor === this.driver && this.dialect.name === "sqlite" && this.driver.batch && statements.length > 1) {
+      return this.mapCacheReadResults(keys, await this.batch(statements, "read"))
+    }
     const resultSets: SqliteAgentStateRow[][] = []
     for (const statement of statements) {
       resultSets.push(await this.sql(executor, statement.sql, statement.args))

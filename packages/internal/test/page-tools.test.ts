@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { viteHubPageToolsIndexHtml } from "../src/build/page-tools.ts"
 import { pageToolsHtmlTransform } from "../src/runtime/page-tools-html.ts"
-import { hasViteHubPageToolsHint, injectPageToolsLoader, installViteHubPageTools, registerViteHubPageAccount, registerViteHubPageTool, respondViteHubPageSession, scriptNonce, viteHubPageSessionHandler, viteHubPageToolAllows } from "../src/runtime/page-tools.ts"
+import { hasViteHubPageToolsHint, injectPageToolsLoader, injectViteHubPageScript, installViteHubPageTools, registerViteHubPageAccount, registerViteHubPageTool, respondViteHubPageSession, scriptNonce, stripViteHubPageConditions, viteHubPageSessionHandler, viteHubPageToolAllows } from "../src/runtime/page-tools.ts"
 import { readViteHubPageSession, viteHubPageSessionHandoffKey, viteHubPageSessionHandoffScript, viteHubPageToolsInlineScript, viteHubPageToolsLoader } from "../src/runtime/page-tools-shared.ts"
 
 import type { IncomingMessage } from "node:http"
@@ -1089,5 +1089,202 @@ describe("pageToolsHtmlTransform streaming batching and chunk-boundary parity", 
 
     expect(new Set([etagA, etagB, etagC]).size).toBe(3)
     expect(etagA2).toBe(etagA)
+  })
+})
+
+describe("injectViteHubPageScript ETag derivation and 304 revalidation", () => {
+  const scriptTag = (origin: string, nonce?: string) =>
+    `<script data-vitehub-hosted-comments${nonce ? ` nonce="${nonce}"` : ""} data-vitehub-page-tools data-src="${origin}"></script>`
+
+  it("keeps the synchronous signature when called without revalidation options", async () => {
+    const response = injectViteHubPageScript(
+      new Response("<html><body>Hi</body></html>", {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "etag": '"page-v1"',
+          "last-modified": "Mon, 02 Nov 2026 12:00:00 GMT",
+          "content-length": "28",
+          "cache-control": "public, max-age=60",
+        },
+      }),
+      nonce => scriptTag("https://console.example", nonce),
+      new Headers({ "content-security-policy": "script-src 'nonce-sync1'" }),
+    )
+    expect(response).toBeInstanceOf(Response)
+    expect(response.headers.get("etag")).toBeNull()
+    expect(response.headers.get("last-modified")).toBeNull()
+    expect(response.headers.get("content-length")).toBeNull()
+    expect(response.headers.get("cache-control")).toBe("public, max-age=60")
+    expect(await response.text()).toBe(`<html><body>Hi${scriptTag("https://console.example", "sync1")}</body></html>`)
+  })
+
+  it("derives a cached weak ETag and short-circuits 304 without streaming on matching If-None-Match", async () => {
+    const cancel = vi.fn()
+    const makeResponse = (etag = '"page-v1"', extra: Record<string, string> = {}) =>
+      new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("<html><body>Hi</body></html>"))
+          controller.close()
+        },
+        cancel,
+      }), {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "etag": etag,
+          "last-modified": "Mon, 02 Nov 2026 12:00:00 GMT",
+          "content-length": "28",
+          "cache-control": "public, max-age=60",
+          "vary": "Accept-Encoding",
+          ...extra,
+        },
+      })
+
+    const first = await injectViteHubPageScript(
+      makeResponse(),
+      nonce => scriptTag("https://console.example", nonce),
+      { request: new Request("https://site.test/") },
+    )
+    const etag = first.headers.get("etag")
+    expect(etag).toMatch(/^W\/"vh-[0-9a-f]{64}"$/)
+    expect(first.headers.has("content-length")).toBe(false)
+    expect(first.headers.has("last-modified")).toBe(false)
+    expect(first.headers.get("vary")).toBe("Accept-Encoding")
+    expect(await first.text()).toBe(`<html><body>Hi${scriptTag("https://console.example")}</body></html>`)
+
+    const pipeSpy = vi.spyOn(ReadableStream.prototype, "pipeThrough")
+    for (const ifNoneMatch of [etag!, etag!.slice(2), `"other,tag", ${etag!}`, `"other", ${etag!.slice(2)}`, "*"]) {
+      const hit = await injectViteHubPageScript(
+        makeResponse('W/"page-v1"'),
+        nonce => scriptTag("https://console.example", nonce),
+        { request: new Request("https://site.test/"), ifNoneMatch },
+      )
+      expect(hit.status).toBe(304)
+      expect(hit.body).toBeNull()
+      expect(hit.headers.get("etag")).toBe(etag)
+      expect(hit.headers.get("cache-control")).toBe("public, max-age=60")
+      expect(hit.headers.get("vary")).toBe("Accept-Encoding")
+    }
+    expect(pipeSpy).not.toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledTimes(5)
+
+    const changedOrigin = await injectViteHubPageScript(
+      makeResponse(),
+      nonce => scriptTag("https://other-console.example", nonce),
+      { request: new Request("https://site.test/"), ifNoneMatch: etag },
+    )
+    expect(changedOrigin.status).toBe(200)
+    expect(changedOrigin.headers.get("etag")).not.toBe(etag)
+
+    const changedUpstream = await injectViteHubPageScript(
+      makeResponse('"page-v2"'),
+      nonce => scriptTag("https://console.example", nonce),
+      { request: new Request("https://site.test/"), ifNoneMatch: etag },
+    )
+    expect(changedUpstream.status).toBe(200)
+    expect(changedUpstream.headers.get("etag")).not.toBe(etag)
+
+    const changedNonce = await injectViteHubPageScript(
+      makeResponse(),
+      nonce => scriptTag("https://console.example", nonce),
+      { request: new Request("https://site.test/"), ifNoneMatch: etag, policyHeaders: new Headers({ "content-security-policy": "script-src 'nonce-n2'" }) },
+    )
+    expect(changedNonce.status).toBe(200)
+    expect(changedNonce.headers.get("etag")).not.toBe(etag)
+  })
+
+  it("handles HEAD requests with or without an upstream body stream", async () => {
+    const cancel = vi.fn()
+    const pipeSpy = vi.spyOn(ReadableStream.prototype, "pipeThrough")
+    const headNull = await injectViteHubPageScript(
+      new Response(null, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "etag": '"page-v1"',
+          "content-length": "102400",
+          "cache-control": "public, max-age=60",
+          "vary": "Accept-Encoding",
+        },
+      }),
+      nonce => scriptTag("https://console.example", nonce),
+      { request: new Request("https://site.test/", { method: "HEAD" }) },
+    )
+    const etag = headNull.headers.get("etag")
+    expect(headNull.status).toBe(200)
+    expect(headNull.body).toBeNull()
+    expect(etag).toMatch(/^W\/"vh-/)
+    expect(headNull.headers.has("content-length")).toBe(false)
+    expect(headNull.headers.get("vary")).toBe("Accept-Encoding")
+
+    const head304 = await injectViteHubPageScript(
+      new Response(new ReadableStream({ cancel }), {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "etag": '"page-v1"',
+          "cache-control": "public, max-age=60",
+        },
+      }),
+      nonce => scriptTag("https://console.example", nonce),
+      { request: new Request("https://site.test/", { method: "HEAD" }), ifNoneMatch: etag },
+    )
+    expect(head304.status).toBe(304)
+    expect(head304.body).toBeNull()
+    expect(head304.headers.get("etag")).toBe(etag)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(pipeSpy).not.toHaveBeenCalled()
+  })
+
+  it("skips ETag derivation and 304 for uncacheable, credentialed, missing-ETag, or unsafe requests", async () => {
+    const cases: Array<{ request: Request, headers: Record<string, string> }> = [
+      { request: new Request("https://site.test/"), headers: { "etag": '"v1"', "set-cookie": "sid=1" } },
+      { request: new Request("https://site.test/"), headers: { "etag": '"v1"', "cache-control": "private, max-age=60" } },
+      { request: new Request("https://site.test/"), headers: { "etag": '"v1"', "cache-control": "no-store" } },
+      { request: new Request("https://site.test/", { headers: { cookie: "a=1" } }), headers: { etag: '"v1"' } },
+      { request: new Request("https://site.test/", { headers: { authorization: "Bearer x" } }), headers: { etag: '"v1"' } },
+      { request: new Request("https://site.test/"), headers: {} },
+      { request: new Request("https://site.test/"), headers: { etag: "malformed-etag" } },
+      { request: new Request("https://site.test/", { method: "POST" }), headers: { etag: '"v1"' } },
+    ]
+    for (const { request, headers } of cases) {
+      const result = await injectViteHubPageScript(
+        new Response("<body>Hi</body>", { headers: { "content-type": "text/html; charset=utf-8", ...headers } }),
+        nonce => scriptTag("https://console.example", nonce),
+        { request, ifNoneMatch: "*" },
+      )
+      expect(result.status).toBe(200)
+      expect(result.headers.has("etag")).toBe(false)
+      expect(await result.text()).toContain("data-vitehub-hosted-comments")
+    }
+  })
+
+  it("restores Fetch and Node conditions for outer middleware", () => {
+    const headers = { host: "site.test", "if-none-match": '"page"', "if-modified-since": "Mon, 02 Nov 2026 12:00:00 GMT" }
+    const original = { ...headers }
+    const request = new NodeRequest({ req: { method: "GET", url: "/", headers, rawHeaders: Object.entries(headers).flat() } as unknown as IncomingMessage })
+    const prepared = stripViteHubPageConditions(request)
+    expect(prepared.request).toBe(request)
+    expect(headers).toEqual({ host: "site.test" })
+    prepared.restore()
+    expect(headers).toEqual(original)
+    expect(request.headers.get("if-none-match")).toBe(original["if-none-match"])
+    expect(request.headers.get("if-modified-since")).toBe(original["if-modified-since"])
+  })
+
+  it("strips conditional headers via stripViteHubPageConditions on mutable and immutable requests", () => {
+    const mutable = new Request("https://site.test/", { headers: { "if-none-match": '"v1"', "if-modified-since": "Mon, 02 Nov 2026 12:00:00 GMT" } })
+    const strippedMutable = stripViteHubPageConditions(mutable)
+    expect(strippedMutable.ifNoneMatch).toBe('"v1"')
+    expect(strippedMutable.request).toBe(mutable)
+    expect(mutable.headers.has("if-none-match")).toBe(false)
+    expect(mutable.headers.has("if-modified-since")).toBe(false)
+
+    const immutable = new Request("https://site.test/", { headers: { "if-none-match": 'W/"v2"', "if-modified-since": "Mon, 02 Nov 2026 12:00:00 GMT" } })
+    vi.spyOn(immutable.headers, "delete").mockImplementation(() => {
+      throw new TypeError("immutable")
+    })
+    const strippedImmutable = stripViteHubPageConditions(immutable)
+    expect(strippedImmutable.ifNoneMatch).toBe('W/"v2"')
+    expect(strippedImmutable.request).not.toBe(immutable)
+    expect(strippedImmutable.request.headers.has("if-none-match")).toBe(false)
+    expect(strippedImmutable.request.headers.has("if-modified-since")).toBe(false)
   })
 })

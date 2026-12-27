@@ -115,10 +115,16 @@ describe("history.deleteRef() on the Blob + Database Store", () => {
     const onMain = ref === "main"
     const ifHead = onMain ? main.id : run.id
     const head = blob.head.bind(blob)
-    const advance = vi.spyOn(blob, "head").mockImplementationOnce(async (key) => {
-      await store().history.commit({ ref, ifHead, files: files("winner") })
-      return await head(key)
-    })
+    const put = blob.put.bind(blob)
+    const advance = onMain
+      ? vi.spyOn(blob, "head").mockImplementationOnce(async (key) => {
+          await store().history.commit({ ref, ifHead, files: files("winner") })
+          return await head(key)
+        })
+      : vi.spyOn(blob, "put").mockImplementationOnce(async (key, body, options) => {
+          await store().history.commit({ ref, ifHead, files: files("winner") })
+          return await put(key, body, options)
+        })
 
     await expect(writer.history.commit({ ref, ifHead, files: files(onMain ? "run" : "loser") })).rejects.toMatchObject({ code: "WORKSPACE_CONFLICT" })
     advance.mockRestore()

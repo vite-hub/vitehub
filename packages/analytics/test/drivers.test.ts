@@ -12,6 +12,8 @@ import { analyticsPostgresTables, analyticsTables } from "../src/database.ts"
 import { createDatabaseAnalyticsDriver } from "../src/drivers/database.ts"
 import { createKVAnalyticsDriver } from "../src/drivers/kv.ts"
 import { createMemoryAnalyticsDriver } from "../src/drivers/memory.ts"
+import { createPlausibleAnalyticsDriver } from "../src/drivers/plausible.ts"
+import { createUmamiAnalyticsDriver } from "../src/drivers/umami.ts"
 import { memoryKV } from "./memory-kv.ts"
 
 import type { AnalyticsDriver, AnalyticsEvent, AnalyticsField, AnalyticsInterval, AnalyticsMetric, ResolvedAnalyticsQuery } from "../src/types.ts"
@@ -598,4 +600,66 @@ it("orders grouped rows in one pass while preserving null groups and skipping un
     { group: "b", time: "t1", value: 1 },
     { group: "b", time: "t2", value: 4 },
   ])
+})
+
+it("parallelizes event flushes and KV deleteUser rewrites with bounded concurrency of 10", async () => {
+  const batch = Array.from({ length: 25 }, (_, index) => event({ time: now - day, user: `u-${index}` }))
+  const measure = async (run: (tick: () => Promise<void>) => Promise<void>) => {
+    let active = 0
+    let peak = 0
+    await run(async () => {
+      active++
+      peak = Math.max(peak, active)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      active--
+    })
+    return peak
+  }
+
+  const kvPeak = await measure(async (tick) => {
+    const base = memoryKV()
+    const driver = createKVAnalyticsDriver({
+      ...base,
+      set: async (key, value, options) => {
+        await tick()
+        return await base.set(key, value, options)
+      },
+    })
+    await driver.write(batch)
+  })
+  expect(kvPeak).toBeGreaterThan(1)
+  expect(kvPeak).toBeLessThanOrEqual(10)
+
+  const deletePeak = await measure(async (tick) => {
+    const base = memoryKV()
+    const seedDriver = createKVAnalyticsDriver(base)
+    for (let index = 0; index < 15; index++) {
+      await seedDriver.write([event({ time: now - day, user: "victim" })])
+    }
+    const driver = createKVAnalyticsDriver({
+      ...base,
+      set: async (key, value, options) => {
+        await tick()
+        return await base.set(key, value, options)
+      },
+    })
+    await driver.deleteUser!("victim")
+  })
+  expect(deletePeak).toBeGreaterThan(1)
+  expect(deletePeak).toBeLessThanOrEqual(10)
+
+  for (const make of [
+    (fetchImpl: typeof fetch) => createPlausibleAnalyticsDriver({ domain: "example.com", fetch: fetchImpl }),
+    (fetchImpl: typeof fetch) => createUmamiAnalyticsDriver({ websiteId: "site-1", fetch: fetchImpl }),
+  ]) {
+    const peak = await measure(async (tick) => {
+      const driver = make(async () => {
+        await tick()
+        return new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
+      })
+      await driver.write(batch)
+    })
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(10)
+  }
 })

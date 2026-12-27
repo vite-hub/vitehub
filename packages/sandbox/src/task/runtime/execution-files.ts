@@ -1,6 +1,9 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import { dirname } from 'pathe'
 
 import type { SandboxTaskDefinitionBundle } from '../module-types'
+import { sandboxTaskError } from '../sandbox-task/errors'
 import type { TaskSandbox } from './task-sandbox'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -50,10 +53,17 @@ function normalizeSandboxTaskBundlePath(path: string) {
   return parts.join('/')
 }
 
+const fileStagingConcurrency = 16
+const chmodBatchSize = 256
+const maxQuotedChmodPathBytes = 64 * 1024
+
 export async function writeSandboxTaskDefinitionBundle(sandbox: TaskSandbox, baseDir: string, bundle: SandboxTaskDefinitionBundle, signal?: AbortSignal) {
   const files = Object.entries({
     ...(bundle.project
-      ? Object.fromEntries(Object.entries(bundle.project.files).map(([path, file]) => [path, Uint8Array.from(Buffer.from(file.contents, file.encoding))]))
+      ? Object.fromEntries(Object.entries(bundle.project.files).map(([path, file]) => {
+          const decoded = Buffer.from(file.contents, file.encoding)
+          return [path, new Uint8Array(decoded.buffer, decoded.byteOffset, decoded.byteLength)]
+        }))
       : {}),
     ...bundle.modules,
   }).map(([path, source]) => ({ path: normalizeSandboxTaskBundlePath(path), source }))
@@ -62,15 +72,55 @@ export async function writeSandboxTaskDefinitionBundle(sandbox: TaskSandbox, bas
     .map(([path, file]) => ({ mode: file.mode!, path: normalizeSandboxTaskBundlePath(path) }))
   await sandbox.fs.rm(baseDir, { recursive: true, signal })
   await sandbox.fs.mkdir(baseDir, { recursive: true, signal })
-  await Promise.all(files.map(async ({ path, source }) => {
-    const parent = dirname(path)
-    if (parent !== '.') await sandbox.fs.mkdir(`${baseDir}/${parent}`, { recursive: true, signal })
-    await sandbox.fs.writeFile(`${baseDir}/${path}`, typeof source === 'string' ? new TextEncoder().encode(source) : source, { signal })
-  }))
-  await Promise.all(modes.map(async ({ mode, path }) => {
-    if (signal)
-      await sandbox.exec('chmod', [mode.toString(8), `${baseDir}/${path}`], { signal })
-    else
-      await sandbox.exec('chmod', [mode.toString(8), `${baseDir}/${path}`])
-  }))
+  const parents = [...new Set(files.map(({ path }) => dirname(path)).filter(parent => parent !== '.'))]
+  await mapWithLimit(parents, fileStagingConcurrency, async (parent) => {
+    signal?.throwIfAborted()
+    await sandbox.fs.mkdir(`${baseDir}/${parent}`, { recursive: true, signal })
+  })
+  const encoder = new TextEncoder()
+  await mapWithLimit(files, fileStagingConcurrency, async ({ path, source }) => {
+    signal?.throwIfAborted()
+    await sandbox.fs.writeFile(`${baseDir}/${path}`, typeof source === 'string' ? encoder.encode(source) : source, { signal })
+  })
+  const modeGroups = new Map<string, string[]>()
+  for (const { mode, path } of modes) {
+    const octal = mode.toString(8)
+    let group = modeGroups.get(octal)
+    if (!group) {
+      group = []
+      modeGroups.set(octal, group)
+    }
+    group.push(`${baseDir}/${path}`)
+  }
+  const chmodBatches: Array<{ args: string[] }> = []
+  for (const [octal, paths] of modeGroups) {
+    let offset = 0
+    while (offset < paths.length) {
+      const batch: string[] = []
+      let bytes = 0
+      while (offset < paths.length && batch.length < chmodBatchSize) {
+        const path = paths[offset]!
+        const size = Buffer.byteLength(shellQuote(path)) + 1
+        if (batch.length && bytes + size > maxQuotedChmodPathBytes) break
+        batch.push(path)
+        bytes += size
+        offset++
+      }
+      chmodBatches.push({
+        args: batch.length === 1 && !batch[0]!.startsWith('-') ? [octal, batch[0]!] : [octal, '--', ...batch],
+      })
+    }
+  }
+  await mapWithLimit(chmodBatches, fileStagingConcurrency, async ({ args }) => {
+    signal?.throwIfAborted()
+    const result = signal
+      ? await sandbox.exec('chmod', args, { signal })
+      : await sandbox.exec('chmod', args)
+    if (!result.ok) {
+      throw sandboxTaskError('Sandbox file permission change failed.', {
+        code: 'SANDBOX_TASK_EXECUTION_ERROR',
+        details: { command: 'chmod', exitCode: result.code, stderr: result.stderr },
+      })
+    }
+  })
 }

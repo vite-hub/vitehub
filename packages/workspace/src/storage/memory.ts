@@ -222,6 +222,25 @@ class MemoryWorkspaceStore implements WorkspaceStore {
     }
   }
 
+  seedFile(path: string, file: WorkspaceFile, verified: { digest: string, size: number }): void {
+    const metadata = copyJsonFileMetadata(path, file.metadata)
+    const normalized = normalizeWorkspacePath(path)
+    if (this.#nodes.get(normalized)?.type === "directory") {
+      throw workspaceError(`[vitehub] Cannot write a file over directory: ${normalized}.`)
+    }
+    this.#ensureParents(normalized)
+    this.#nodes.set(normalized, {
+      type: "file",
+      content: isWorkspaceBytes(file.content) ? new Uint8Array(file.content) : file.content,
+      digest: verified.digest,
+      size: verified.size,
+      revision: crypto.randomUUID(),
+      mediaType: file.mediaType,
+      metadata: structuredClone(metadata),
+      mtime: now(),
+    })
+  }
+
   #writeFile(path: string, file: WorkspaceFile): void {
     file = { ...file, metadata: copyJsonFileMetadata(path, file.metadata) }
     const normalized = normalizeWorkspacePath(path)
@@ -301,4 +320,14 @@ export function createMemoryWorkspaceStore(): WorkspaceStore {
 export function forkMemoryWorkspaceStore(store: WorkspaceStore): WorkspaceStore {
   if (!(store instanceof MemoryWorkspaceStore)) throw workspaceError("[vitehub] Only memory Workspace Stores can be forked.")
   return store.fork()
+}
+
+export function seedMemoryWorkspaceFile(
+  store: WorkspaceStore,
+  path: string,
+  file: WorkspaceFile,
+  verified: { digest: string, size: number },
+): void {
+  if (!(store instanceof MemoryWorkspaceStore)) throw workspaceError("[vitehub] Only memory Workspace Stores can be seeded.")
+  store.seedFile(path, file, verified)
 }
