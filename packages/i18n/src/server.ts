@@ -197,7 +197,10 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
       })
     : undefined
   Reflect.set(globalThis, stateKey, { options, live, catalogs: new Map(), missingCache: new Map() } satisfies ServerState)
-  const messagesOf = (locale: string): Messages => ({ ...(live ? live.messages(locale) : options.messages[locale]) })
+  const messagesOf = (locale: string): Messages => {
+    if (live) return { ...live.messages(locale) }
+    return Object.hasOwn(options.messages, locale) ? { ...options.messages[locale] } : {}
+  }
 
   const catalogs = Object.fromEntries(options.config.locales.map(locale => [locale, async () => ({ messages: messagesOf(locale) })]))
   configureI18n({ ...options.config, catalogs })
