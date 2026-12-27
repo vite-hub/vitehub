@@ -359,4 +359,88 @@ describe("internal Forge client", () => {
     controller.abort(new Error("cancelled"))
     await expect(pending).rejects.toThrow("cancelled")
   })
+
+  it("caches repo installation lookups with TTL, evicts on refresh and 401/403/404, and keeps 200 installation tokens in LRU", async () => {
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now)
+    try {
+      let lookups = 0
+      let mints = 0
+      let lookupStatus = 200
+      let resolvedId = 42
+      const fetcher: typeof fetch = async (input) => {
+        const path = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).pathname
+        if (path === "/repos/acme/cached/installation") {
+          lookups++
+          if (lookupStatus !== 200) return Response.json({ message: "fail" }, { status: lookupStatus })
+          return Response.json({ id: resolvedId })
+        }
+        if (path.endsWith("/access_tokens")) {
+          mints++
+          return Response.json({ token: `tok-${mints}`, expires_at: new Date(Date.now() + 3_600_000).toISOString() })
+        }
+        return Response.json({})
+      }
+      const credentials = githubAppCredentials({ appId: 505, privateKey: privateKeys("pkcs8"), fetch: fetcher })
+      await expect(credentials.installation("acme/cached")).resolves.toBe(42)
+      await expect(credentials.installation("ACME/CACHED")).resolves.toBe(42)
+      expect(lookups).toBe(1)
+
+      resolvedId = 43
+      await expect(credentials.installation("acme/cached", { refresh: true })).resolves.toBe(43)
+      expect(lookups).toBe(2)
+
+      clock.mockReturnValue(now + 6 * 60_000)
+      lookupStatus = 404
+      await expect(credentials.installation("acme/cached")).rejects.toMatchObject({ code: "FORGE_R0001" })
+      expect(lookups).toBe(3)
+      lookupStatus = 200
+      resolvedId = 44
+      await expect(credentials.installation("acme/cached")).resolves.toBe(44)
+      expect(lookups).toBe(4)
+
+      for (let id = 1; id <= 200; id++) await credentials.installationToken(id)
+      const signal = AbortSignal.abort(new Error("cancelled"))
+      await expect(credentials.installation("acme/cached", signal)).rejects.toThrow("cancelled")
+      await expect(credentials.installationToken(1, { signal })).rejects.toThrow("cancelled")
+      const afterWarm = mints
+      for (let id = 1; id <= 200; id++) await credentials.installationToken(id)
+      expect(mints).toBe(afterWarm)
+    }
+    finally {
+      clock.mockRestore()
+    }
+  })
+
+  it("fetches repositories across installations concurrently while preserving installation order", async () => {
+    let active = 0
+    let peak = 0
+    const fetcher: typeof fetch = async (input) => {
+      const path = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).pathname
+      if (path === "/app/installations") {
+        return Response.json(Array.from({ length: 12 }, (_, i) => ({ id: i + 1, account: { login: `org-${i + 1}` } })))
+      }
+      if (path.endsWith("/access_tokens")) {
+        const id = path.split("/")[3]
+        return Response.json({ token: `tok-${id}`, expires_at: new Date(Date.now() + 3_600_000).toISOString() })
+      }
+      if (path === "/installation/repositories") {
+        active++
+        peak = Math.max(peak, active)
+        await new Promise(resolve => setTimeout(resolve, 10))
+        active--
+        const auth = input instanceof Request ? input.headers.get("authorization") : ""
+        const id = auth?.replace("Bearer tok-", "") ?? "0"
+        return Response.json({
+          total_count: 1,
+          repositories: [{ id: Number(id), name: `r-${id}`, full_name: `org-${id}/r-${id}`, owner: { login: `org-${id}` }, archived: false, private: false, fork: false }],
+        })
+      }
+      return Response.json({})
+    }
+    const repos = await githubAppCredentials({ appId: 506, privateKey: privateKeys("pkcs8"), fetch: fetcher }).repositories()
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(8)
+    expect(repos.map(r => r.installationId)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1))
+  })
 })
