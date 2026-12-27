@@ -26,6 +26,7 @@ export const syncChanges = sqliteTable("vitehub_sync_changes", {
 }, table => [
   uniqueIndex("vitehub_sync_changes_put").on(table.tableName, table.key).where(sql`op = 'put'`),
   index("vitehub_sync_changes_seq").on(table.tableName, table.seq),
+  index("vitehub_sync_changes_exit").on(table.tableName, table.createdAt, table.seq).where(sql`op <> 'put'`),
 ])
 
 /**
@@ -68,6 +69,7 @@ export const syncTables: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS `vitehub_sync_changes` (`seq` integer PRIMARY KEY AUTOINCREMENT, `table_name` text NOT NULL, `key` text NOT NULL, `op` text NOT NULL, `row` text, `created_at` integer NOT NULL)",
   "CREATE UNIQUE INDEX IF NOT EXISTS `vitehub_sync_changes_put` ON `vitehub_sync_changes` (`table_name`,`key`) WHERE op = 'put'",
   "CREATE INDEX IF NOT EXISTS `vitehub_sync_changes_seq` ON `vitehub_sync_changes` (`table_name`,`seq`)",
+  "CREATE INDEX IF NOT EXISTS `vitehub_sync_changes_exit` ON `vitehub_sync_changes` (`table_name`,`created_at`,`seq`) WHERE op <> 'put'",
   "CREATE TABLE IF NOT EXISTS `vitehub_sync_columns` (`table_name` text NOT NULL, `column` text NOT NULL, CONSTRAINT `vitehub_sync_columns_pk` PRIMARY KEY(`table_name`, `column`))",
   "CREATE TABLE IF NOT EXISTS `vitehub_sync_mutations` (`id` text PRIMARY KEY NOT NULL, `name` text NOT NULL, `result` text, `created_at` integer NOT NULL)",
   "CREATE INDEX IF NOT EXISTS `vitehub_sync_mutations_created` ON `vitehub_sync_mutations` (`created_at`)",
