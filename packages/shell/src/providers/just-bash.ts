@@ -3,6 +3,9 @@ import type { IFileSystem } from "just-bash"
 
 import { analyzeShellCommand } from "../command/analyze.ts"
 import { justBashCapabilitiesFor } from "../internal/capabilities.ts"
+import { normalizeLimit, raceTimeout, truncateText } from "../runtime/session.ts"
+import { loadJustBashBrowser } from "../internal/just-bash.ts"
+import type { JustBashBrowserModule, JustBashInstance } from "../internal/just-bash.ts"
 
 import type {
   ShellBoundary,
@@ -48,11 +51,52 @@ export interface ShellNetworkRequestResult {
   content: string | Uint8Array
 }
 
+interface BashExecState {
+  policyDenied: boolean
+  signal: AbortSignal | undefined
+}
+
+interface ReusableBashSlot {
+  bash: JustBashInstance
+  state: BashExecState
+}
+
+const maxIdleBashSlots = 4
+
 export function createJustBashDriver(options: JustBashDriverOptions): ShellDriver {
   const commands = options.commands?.slice()
+  const defaultCwd = options.cwd ?? "/workspace"
   const networkGrants = options.networkGrants
   const executionLimits = options.executionLimits && { ...options.executionLimits }
   const executionLimitProfile = options.executionLimitProfile
+  const idleSlots: ReusableBashSlot[] = []
+
+  function createBashSlot(justBash: JustBashBrowserModule): ReusableBashSlot {
+    const state: BashExecState = {
+      policyDenied: false,
+      signal: undefined,
+    }
+    const curl = justBash.defineCommand("curl", async (args, ctx) => {
+      const curlResult = await runControlledCurl(args, {
+        commands,
+        networkGrants,
+        signal: ctx.signal ?? state.signal,
+      })
+      state.policyDenied ||= curlResult.policyDenied
+      return curlResult
+    })
+    const bash = new justBash.Bash({
+      // SAFETY: Just Bash filters its built-in registry by these names; unknown names do not register commands.
+      commands: commands as CommandName[] | undefined,
+      customCommands: [curl],
+      cwd: defaultCwd,
+      executionLimitProfile,
+      executionLimits,
+      fs: options.fs,
+    })
+    return { bash, state }
+  }
+
   const boundary: ShellBoundary = {
     cwd: true,
     env: true,
@@ -87,44 +131,40 @@ export function createJustBashDriver(options: JustBashDriverOptions): ShellDrive
     boundary,
     capabilities: justBashCapabilitiesFor(options.fs.writeFs),
     async exec(command: string, execOptions: ShellDriverExecOptions = {}) {
-      const cwd = execOptions.cwd ?? options.cwd ?? "/workspace"
+      const cwd = execOptions.cwd ?? defaultCwd
       const result = await withDriverTimeout(command, { ...execOptions, cwd }, async (runOptions) => {
-        const { Bash, defineCommand } = await import("just-bash/browser")
-        let policyDenied = false
-        const curl = defineCommand("curl", async (args, ctx) => {
-          const curlResult = await runControlledCurl(args, { commands, networkGrants, signal: ctx.signal ?? runOptions.signal })
-          policyDenied ||= curlResult.policyDenied
-          return curlResult
-        })
-        const bash = new Bash({
-          // SAFETY: Just Bash filters its built-in registry by these names; unknown names do not register commands.
-          commands: commands as CommandName[] | undefined,
-          customCommands: [curl],
-          cwd,
-          executionLimitProfile,
-          executionLimits,
-          fs: options.fs,
-        })
-        return await bash.exec(command, {
-          cwd,
-          env: execOptions.env,
-          signal: runOptions.signal,
-          stdin: execOptions.stdin,
-        })
-          .then(result => {
-            const stdout = boundOutput(result.stdout, runOptions.maxOutputLength)
-            const stderr = boundOutput(result.stderr, runOptions.maxOutputLength)
-            return {
-              command,
-              cwd,
-              event: policyDenied ? "policy_denied" : "command_finished",
-              exitCode: result.exitCode,
-              maxOutputLength: runOptions.maxOutputLength,
-              outputTruncated: stdout.truncated || stderr.truncated,
-              stderr: stderr.content,
-              stdout: stdout.content,
-            } satisfies ShellObservation
+        const justBash = await loadJustBashBrowser()
+        const slot = idleSlots.pop() ?? createBashSlot(justBash)
+        slot.state.policyDenied = false
+        slot.state.signal = runOptions.signal
+        const env = cwd !== defaultCwd && !(execOptions.env && "OLDPWD" in execOptions.env)
+          ? { OLDPWD: cwd, ...execOptions.env }
+          : execOptions.env
+        try {
+          const execResult = await slot.bash.exec(command, {
+            cwd,
+            env,
+            signal: runOptions.signal,
+            stdin: execOptions.stdin,
           })
+          const stdout = truncateText(execResult.stdout, runOptions.maxOutputLength)
+          const stderr = truncateText(execResult.stderr, runOptions.maxOutputLength)
+          return {
+            command,
+            cwd,
+            event: slot.state.policyDenied ? "policy_denied" : "command_finished",
+            exitCode: execResult.exitCode,
+            maxOutputLength: runOptions.maxOutputLength,
+            outputTruncated: stdout.truncated || stderr.truncated,
+            stderr: stderr.content,
+            stdout: stdout.content,
+          } satisfies ShellObservation
+        }
+        finally {
+          slot.state.policyDenied = false
+          slot.state.signal = undefined
+          if (idleSlots.length < maxIdleBashSlots) idleSlots.push(slot)
+        }
       })
       execOptions.onStdout?.(result.stdout)
       execOptions.onStderr?.(result.stderr)
@@ -207,6 +247,9 @@ function parseFailure<T>(message: string): ParsedValue<T> {
   return [shellErrorDiagnostics.SHELL_R0004({ message: message }), undefined]
 }
 
+const ignoredCurlFlags = new Set(["-s", "-S", "-sS", "--silent", "--show-error", "-L", "--location"])
+const dataCurlFlags = new Set(["-d", "--data", "--data-raw", "--data-binary"])
+
 function parseControlledCurlArgs(words: string[]): ParsedControlledCurl {
   let body: unknown
   let method: "GET" | "HEAD" | "POST" | undefined
@@ -214,67 +257,43 @@ function parseControlledCurlArgs(words: string[]): ParsedControlledCurl {
 
   for (let index = 0; index < words.length; index += 1) {
     const word = words[index]!
-    if (word === "-s" || word === "-S" || word === "-sS" || word === "--silent" || word === "--show-error" || word === "-L" || word === "--location") {
+    if (ignoredCurlFlags.has(word)) continue
+
+    const eq = word.startsWith("--") ? word.indexOf("=") : -1
+    const flag = eq >= 0 ? word.slice(0, eq) : word
+    const inlineValue = eq >= 0 ? word.slice(eq + 1) : undefined
+
+    if (flag === "-X" || flag === "--request") {
+      const value = inlineValue ?? words[++index]
+      if (inlineValue === undefined && !value) return parseFailure(`${word} requires a method.`)
+      method = parseCurlMethod(value ?? "")
+      if (!method) return parseFailure(`Unsupported curl request method: ${value ?? ""}.`)
       continue
     }
-    if (word === "-X" || word === "--request") {
-      const value = words[++index]
-      if (!value) return parseFailure(`${word} requires a method.`)
-      method = parseCurlMethod(value)
-      if (!method) return parseFailure(`Unsupported curl request method: ${value}.`)
-      continue
-    }
-    if (word.startsWith("--request=")) {
-      method = parseCurlMethod(word.slice("--request=".length))
-      if (!method) return parseFailure(`Unsupported curl request method: ${word.slice("--request=".length)}.`)
-      continue
-    }
-    if (word === "--url") {
-      const value = words[++index]
-      if (!value) return parseFailure("--url requires a URL.")
+    if (flag === "--url") {
+      const value = inlineValue ?? words[++index]
+      if (inlineValue === undefined && !value) return parseFailure("--url requires a URL.")
       if (url) return multipleCurlUrls()
       url = value
       continue
     }
-    if (word.startsWith("--url=")) {
-      if (url) return multipleCurlUrls()
-      url = word.slice("--url=".length)
-      continue
-    }
-    if (word === "--json") {
-      const value = words[++index]
-      if (!value) return parseFailure("--json requires a JSON body.")
-      const [error, parsedBody] = parseJsonCurlBody(value)
+    if (flag === "--json") {
+      const value = inlineValue ?? words[++index]
+      if (inlineValue === undefined && !value) return parseFailure("--json requires a JSON body.")
+      const [error, parsedBody] = parseJsonCurlBody(value ?? "")
       if (error) return [error, undefined]
       body = parsedBody
       method ??= "POST"
       continue
     }
-    if (word.startsWith("--json=")) {
-      const [error, parsedBody] = parseJsonCurlBody(word.slice("--json=".length))
-      if (error) return [error, undefined]
-      body = parsedBody
-      method ??= "POST"
-      continue
-    }
-    if (word === "-d" || word === "--data" || word === "--data-raw" || word === "--data-binary") {
-      const value = words[++index]
+    if (dataCurlFlags.has(flag) || (word.startsWith("-d") && word !== "-d")) {
+      const value = word.startsWith("-d") && word !== "-d" ? word.slice(2) : (inlineValue ?? words[++index])
       if (value === undefined) return parseFailure(`${word} requires a body.`)
       body = parseCurlDataBody(value)
       method ??= "POST"
       continue
     }
-    if (word.startsWith("-d") && word !== "-d") {
-      body = parseCurlDataBody(word.slice(2))
-      method ??= "POST"
-      continue
-    }
-    if (word.startsWith("--data=") || word.startsWith("--data-raw=") || word.startsWith("--data-binary=")) {
-      body = parseCurlDataBody(word.slice(word.indexOf("=") + 1))
-      method ??= "POST"
-      continue
-    }
-    if (word === "-H" || word === "--header" || word === "-b" || word === "--cookie" || word.startsWith("--header=") || word.startsWith("--cookie=")) {
+    if (flag === "-H" || flag === "--header" || flag === "-b" || flag === "--cookie") {
       return parseFailure("Controlled curl injects Source credentials itself; do not pass headers or cookies in the command.")
     }
     if (word.startsWith("-")) return parseFailure(`Unsupported curl flag: ${word}.`)
@@ -337,61 +356,22 @@ async function withDriverTimeout(
   options: ShellDriverExecOptions,
   run: (options: ShellDriverExecOptions) => Promise<ShellObservation>,
 ): Promise<ShellObservation> {
-  options.signal?.throwIfAborted()
-  const controller = new AbortController()
-  const abortListener = options.signal ? () => controller.abort(options.signal?.reason) : undefined
-  if (abortListener) options.signal?.addEventListener("abort", abortListener, { once: true })
-  const runOptions = { ...options, signal: controller.signal }
-  let timeout: ReturnType<typeof setTimeout> | undefined
-  let onAbort: (() => void) | undefined
-  const aborted = options.signal
-    ? new Promise<never>((_resolve, reject) => {
-        const handleAbort = () => reject(options.signal?.reason)
-        onAbort = handleAbort
-        options.signal?.addEventListener("abort", handleAbort, { once: true })
-        if (options.signal?.aborted) handleAbort()
-      })
-    : undefined
-  try {
-    const running = run(runOptions)
-    if (typeof options.timeout !== "number" && !aborted) return await running
-    const races: Array<Promise<ShellObservation> | Promise<never>> = [running]
-    if (aborted) races.push(aborted)
-    if (typeof options.timeout === "number") {
-      races.push(new Promise<ShellObservation>((resolve) => {
-        timeout = setTimeout(() => {
-          resolve({
-            command,
-            cwd: options.cwd,
-            event: "command_timed_out",
-            exitCode: null,
-            maxOutputLength: options.maxOutputLength,
-            outputTruncated: false,
-            stderr: `[vitehub] Workspace shell command timed out after ${options.timeout}ms.`,
-            stdout: "",
-            timedOut: true,
-          })
-          controller.abort(new Error("Shell command timed out."))
-        }, options.timeout)
-      }))
-    }
-    return await Promise.race(races)
-  }
-  finally {
-    if (timeout) clearTimeout(timeout)
-    if (onAbort) options.signal?.removeEventListener("abort", onAbort)
-    if (abortListener) options.signal?.removeEventListener("abort", abortListener)
-  }
-}
-
-function boundOutput(content: string, maxLength?: number): { content: string, truncated: boolean } {
-  const limit = maxLength === undefined
-    ? undefined
-    : maxLength === Number.POSITIVE_INFINITY ? undefined
-    : Number.isFinite(maxLength) ? Math.max(0, Math.floor(maxLength)) : 0
-  if (limit === undefined || content.length <= limit) return { content, truncated: false }
-  return {
-    content: `${content.slice(0, limit)}\n[output truncated to ${limit} characters]\n`,
-    truncated: true,
-  }
+  return await raceTimeout({
+    timeout: normalizeLimit(options.timeout),
+    signal: options.signal,
+    rejectOnCallerAbort: true,
+    timeoutReason: new Error("Shell command timed out."),
+    run: signal => run({ ...options, signal }),
+    onTimeout: () => ({
+      command,
+      cwd: options.cwd,
+      event: "command_timed_out",
+      exitCode: null,
+      maxOutputLength: options.maxOutputLength,
+      outputTruncated: false,
+      stderr: `[vitehub] Workspace shell command timed out after ${options.timeout}ms.`,
+      stdout: "",
+      timedOut: true,
+    }),
+  })
 }

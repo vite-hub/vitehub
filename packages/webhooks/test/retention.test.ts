@@ -260,3 +260,40 @@ it("redacts old keyed payloads after member endpoints are disabled", async () =>
   const result = await client.execute({ sql: "SELECT body, key, state FROM vitehub_webhook_deliveries WHERE id = ?", args: [sent!.id] })
   expect(result.rows[0]).toMatchObject({ body: "", key: "inbox", state: "sent" })
 })
+
+it("skips claimExpired on stale debounced wakes and reports accurate memberResults failure streaks", async () => {
+  const db = drizzle({ client })
+  const store = createDrizzleWebhookStore(db)
+  installWebhooks({
+    webhooks: { orders: defineWebhook({ url: "WEBHOOK_ORDERS_URL", secret: "WEBHOOK_ORDERS_SECRET", debounce: "5s" }) },
+    store,
+    wake: async () => [undefined, undefined] as const,
+  })
+  const first = await store.record({ id: "whd_deb", webhook: "orders", key: "k", event: "order.paid", body: "{}", dueAt: now + 5_000, now })
+  await store.record({ id: "whd_deb_2", webhook: "orders", key: "k", event: "order.paid", body: "{}", dueAt: now + 10_000, now: now + 100 })
+  await deliverWebhookWake({ id: first.id, revision: 1 })
+
+  const claimExpired = vi.spyOn(store, "claimExpired")
+  const get = vi.spyOn(store, "get")
+  await deliverWebhookWake({ id: first.id, revision: 1 })
+  expect(claimExpired).not.toHaveBeenCalled()
+  expect(get).toHaveBeenCalledTimes(1)
+
+  const insertMember = async (id: string, webhook: string, state: WebhookDeliveryState, at: number) => {
+    await client.execute({
+      sql: "INSERT INTO vitehub_webhook_deliveries (id, webhook, event, body, revision, count, state, attempts, last_status, last_error, due_at, created_at, updated_at) VALUES (?, ?, 'comments.comment', '{}', 1, 1, ?, 1, ?, ?, ?, ?, ?)",
+      args: [id, webhook, state, state === "dead" ? 500 : 200, state === "dead" ? "HTTP 500" : null, at, at, at],
+    })
+  }
+  await insertMember("m1", "@ep_ok", "dead", now - 3000)
+  await insertMember("m2", "@ep_ok", "sent", now - 1000)
+  await insertMember("m3", "@ep_dead", "sent", now - 4000)
+  await insertMember("m4", "@ep_dead", "dead", now - 3000)
+  await insertMember("m5", "@ep_dead", "dead", now - 2000)
+  await insertMember("m6", "@ep_dead", "dead", now - 1000)
+
+  const results = await store.memberResults(["@ep_ok", "@ep_dead", "@ep_none"])
+  expect(results.get("@ep_ok")).toMatchObject({ state: "sent", failures: 0 })
+  expect(results.get("@ep_dead")).toMatchObject({ state: "dead", failures: 3 })
+  expect(results.has("@ep_none")).toBe(false)
+})

@@ -134,3 +134,15 @@ it.skipIf(process.platform === "win32")("keeps private values private on replace
   await driver.setItem!("ticket", "new", {})
   expect((await promises.stat(path)).mode & 0o777).toBe(0o600)
 })
+
+it("omits a value swept before the listing reads its expiry", async () => {
+  const driver = await openFsLiteDriver(base)
+  await driver.setItem!("ticket", "old", { ttl: 1 })
+  vi.mocked(readFile).mockImplementationOnce(async (path) => {
+    await promises.unlink(join(base, "key-ticket"))
+    if (typeof path !== "string") throw new Error("Expected an expiry path")
+    await promises.unlink(path)
+    return promises.readFile(path)
+  })
+  expect((await driver.listKeys({ limit: 10 })).keys).toEqual([])
+})

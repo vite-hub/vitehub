@@ -80,6 +80,7 @@ interface AttachedTarget {
   targetInfo?: { openerId?: string, targetId?: string, type?: string }
 }
 
+const handledAttachments = new WeakSet<AttachedTarget>()
 const autoAttach = { autoAttach: true, flatten: true, waitForDebuggerOnStart: true }
 const interceptAll = { patterns: [{ urlPattern: "*" }] }
 const serviceWorkerBlocked = "service workers cannot run under `network: \"public\"` with request checks"
@@ -138,7 +139,8 @@ export async function guardPublicNetwork(
   })
   client.on("Target.attachedToTarget", (params, eventSessionId) => {
     // SAFETY: CDP sends the child session ID and target info with this event. Absent fields are handled below.
-    const { sessionId: child, targetInfo } = params as AttachedTarget
+    const attachment = params as AttachedTarget
+    const { sessionId: child, targetInfo } = attachment
     if (!child || child === sessionId) return
     const type = targetInfo?.type ?? "unknown"
     if (eventSessionId) {
@@ -147,9 +149,14 @@ export async function guardPublicNetwork(
     }
     const targetId = targetInfo?.targetId
     if (type === "page" && targetId && !targets.has(targetId) && targetInfo?.openerId && targets.has(targetInfo.openerId)) {
+      handledAttachments.add(attachment)
       return start(child, type, targetId)
     }
-    void client.send("Target.detachFromTarget", { sessionId: child }).catch(() => {})
+    queueMicrotask(() => {
+      if (handledAttachments.has(attachment)) return
+      handledAttachments.add(attachment)
+      void client.send("Target.detachFromTarget", { sessionId: child }).catch(() => {})
+    })
   })
   client.on("Target.detachedFromTarget", (params, eventSessionId) => {
     // SAFETY: CDP sends `Target.detachedFromTarget` with the `sessionId` of the child. It is checked before use.

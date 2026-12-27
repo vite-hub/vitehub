@@ -188,7 +188,7 @@ describe("memberResults", () => {
       const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${statement.sql}`, args: statement.args })
       const details = plan.rows.map(row => String(row.detail))
       expect(details).toContain("SEARCH d USING INDEX sqlite_autoindex_vitehub_webhook_deliveries_1 (id=?)")
-      expect(details).toContain("SEARCH n USING INDEX vitehub_webhook_deliveries_webhook (webhook=?)")
+      expect(details).toContain("SEARCH n USING COVERING INDEX vitehub_webhook_deliveries_webhook_created (webhook=?)")
       expect(details.some(detail => detail.includes("SCAN vitehub_webhook_deliveries"))).toBe(false)
     }
     finally {

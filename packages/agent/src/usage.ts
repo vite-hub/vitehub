@@ -331,12 +331,10 @@ export function usageDecimalString(value: AgentUsageDecimal): string {
   return fraction ? `${whole}.${fraction}` : whole.toString()
 }
 
-function compareUsageCost(left?: AgentUsageCost, right?: AgentUsageCost): number {
-  const a = usageDecimal(left?.usd) ?? { scale: 0, units: 0n }
-  const b = usageDecimal(right?.usd) ?? { scale: 0, units: 0n }
+function costsMore(a: AgentUsageDecimal, b: AgentUsageDecimal): boolean {
+  if (a.scale === b.scale) return a.units > b.units
   const scale = Math.max(a.scale, b.scale)
-  const difference = a.units * 10n ** BigInt(scale - a.scale) - b.units * 10n ** BigInt(scale - b.scale)
-  return difference > 0n ? 1 : difference < 0n ? -1 : 0
+  return a.units * 10n ** BigInt(scale - a.scale) > b.units * 10n ** BigInt(scale - b.scale)
 }
 
 function allPresent<T>(values: Array<T | undefined>): values is T[] {
@@ -721,6 +719,20 @@ function usageRun(row: AgentUsageRow): AgentUsageRun {
   return { id: row.id, agent: row.agentName, status: row.status, at: row.at, ...(row.usage ? { usage: row.usage } : {}) }
 }
 
+function expensiveRuns(selected: AgentUsageRow[]): AgentUsageRun[] {
+  const top: { row: AgentUsageRow, cost: AgentUsageDecimal }[] = []
+  for (const row of selected) {
+    if (row.missing || !row.usage?.cost) continue
+    const cost = usageDecimal(row.usage.cost.usd) ?? { scale: 0, units: 0n }
+    if (top.length === 10 && !costsMore(cost, top[9]!.cost)) continue
+    const index = top.findIndex(entry => costsMore(cost, entry.cost))
+    if (index < 0) top.push({ row, cost })
+    else top.splice(index, 0, { row, cost })
+    if (top.length > 10) top.pop()
+  }
+  return top.map(entry => usageRun(entry.row))
+}
+
 function agentEvidence() {
   const values = new Map<string, { errors: number, models: Set<string> }>()
   return (agent: string) => {
@@ -842,11 +854,7 @@ export function summarizeAgentUsage(rows: Iterable<AgentUsageRow>, options: Agen
     evidence,
     bucketModels,
     buckets,
-    expensive: selected
-      .filter(row => !row.missing && row.usage?.cost)
-      .sort((a, b) => compareUsageCost(b.usage?.cost, a.usage?.cost))
-      .slice(0, 10)
-      .map(usageRun),
+    expensive: expensiveRuns(selected),
     models,
     page: selected.filter(row => !after || compareSessions(row, after) > 0).slice(0, 51),
     partial,

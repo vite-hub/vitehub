@@ -75,6 +75,8 @@ describe("createDatabaseAgentInvocationStore", () => {
     expect(queries).toHaveLength(schema.length + 3)
     expect(queries[0]).toBe(probe)
     expect(queries.slice(1, 1 + schema.length)).toEqual(schema)
+    expect(queries).toContainEqual(expect.stringContaining("CREATE INDEX IF NOT EXISTS vitehub_agent_invocations_conversation_sequence"))
+    expect(queries).toContainEqual(expect.stringContaining("CREATE INDEX IF NOT EXISTS vitehub_agent_invocations_auth_user_id"))
   })
 
   it("rejects a proxy driver that returns row matrices for named rows on every operation, before schema creation or writes", async () => {

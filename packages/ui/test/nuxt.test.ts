@@ -94,5 +94,32 @@ describe("ViteHub UI Nuxt module", () => {
     const callIconHook = nuxt.callHook as (name: "icon:clientBundleIcons", icons: Set<string>) => Promise<void>;
     await callIconHook("icon:clientBundleIcons", icons);
     expect([...icons]).toEqual(expect.arrayContaining(["app:existing", ...viteHubUIIcons]));
+
+    expect(nuxt.options.vite.build?.rolldownOptions?.experimental?.lazyBarrel).toBe(true);
+    const vitePlugins = (nuxt.options.vite.plugins as unknown[] | undefined)?.flat(Infinity) ?? [];
+    expect(
+      vitePlugins.filter(
+        (plugin) => plugin && typeof plugin === "object" && "name" in plugin && plugin.name === "vite-hub:ui:katex-woff2",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("respects an explicit user override disabling lazyBarrel", { timeout: 30_000 }, async () => {
+    const root = await tempDir("vitehub-ui-nuxt-lazy-barrel-");
+    await writeFile(join(root, "nuxt.config.ts"), "export default defineNuxtConfig({})\n");
+    const viteHubUI = join(import.meta.dirname, "../dist/nuxt.js");
+    const nuxt = await loadNuxt({
+      cwd: root,
+      overrides: {
+        dev: false,
+        devtools: { enabled: false },
+        telemetry: false,
+        modules: [viteHubUI],
+        vite: { build: { rolldownOptions: { experimental: { lazyBarrel: false } } } },
+      },
+      ready: true,
+    });
+    onTestFinished(() => nuxt.close());
+    expect(nuxt.options.vite.build?.rolldownOptions?.experimental?.lazyBarrel).toBe(false);
   });
 });

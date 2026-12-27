@@ -440,6 +440,17 @@ describe("outbox batch statement", () => {
     expect(await outbox.prune(now)).toBe(105)
     expect(roundTrips).toBe(3)
     expect(await outbox.list()).toMatchObject([{ idempotencyKey: "still-held", state: "sent" }])
+
+    const sentPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'sent' AND sent_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(sentPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_state_sent_at")
+    const failedPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'failed' AND created_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(failedPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_created_at")
     baseClient.close()
   })
 })
@@ -493,7 +504,7 @@ describe("Cloudflare Postgres outbox", () => {
         await db.transaction(tx => outbox.stage(tx, { payload: { index }, topic: "jobs" }, () => {}))
       })
     }
-    expect(counts).toEqual({ advisory: 1, ddl: 4 })
+    expect(counts).toEqual({ advisory: 1, ddl: 5 })
     await runWithActiveCloudflareEnv(primaryEnv, async () => {
       expect(await outbox.list()).toHaveLength(10)
     })
@@ -501,6 +512,6 @@ describe("Cloudflare Postgres outbox", () => {
     await runWithActiveCloudflareEnv(secondaryEnv, async () => {
       await db.transaction(tx => outbox.stage(tx, { payload: { secondary: true }, topic: "jobs" }, () => {}))
     })
-    expect(counts).toEqual({ advisory: 2, ddl: 8 })
+    expect(counts).toEqual({ advisory: 2, ddl: 10 })
   })
 })

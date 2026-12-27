@@ -89,3 +89,56 @@ it("keeps the lock through garbage collection and process suspension until the o
   const release = await lock(file)
   release()
 }, 15_000)
+
+it("handles abort and timeout while queued and hands off to the next in-process waiter in FIFO order", async () => {
+  const file = await fixture()
+  const release = await lock(file)
+  const controller = new AbortController()
+  const abortReason = new Error("queued-abort")
+
+  const aborted = lock(file, { timeout: 5000, signal: controller.signal })
+  const timedOut = lock(file, { timeout: 25 })
+  const order: string[] = []
+  const third = lock(file, { timeout: 5000 }).then((rel) => {
+    order.push("third")
+    return rel
+  })
+  const fourth = lock(file, { timeout: 5000 }).then((rel) => {
+    order.push("fourth")
+    return rel
+  })
+
+  controller.abort(abortReason)
+  await expect(aborted).rejects.toBe(abortReason)
+  await expect(timedOut).rejects.toMatchObject({ code: "ELOCKED" })
+
+  release()
+  const releaseThird = await third
+  await expect(lock(file)).rejects.toMatchObject({ code: "ELOCKED" })
+  releaseThird()
+  const releaseFourth = await fourth
+  releaseFourth()
+  expect(order).toEqual(["third", "fourth"])
+})
+
+it("promotes the next queued waiter when the active acquirer times out against another process", async () => {
+  const file = await fixture()
+  const child = fork(worker, [file], { execArgv: ["--expose-gc"] })
+  const exited = once(child, "exit")
+  try {
+    expect(await Promise.race([once(child, "message"), exited])).toEqual(["locked", undefined])
+    const shortWait = lock(file, { timeout: 30 })
+    const longWait = lock(file, { timeout: 5000 })
+    await expect(shortWait).rejects.toMatchObject({ code: "ELOCKED" })
+    child.kill("SIGKILL")
+    await exited
+    const release = await longWait
+    release()
+  }
+  finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL")
+      await exited
+    }
+  }
+}, 15_000)

@@ -104,6 +104,22 @@ function withoutTime<T extends { generatedAt: string }>(value: T): Omit<T, "gene
   return rest
 }
 
+it("keeps the ten highest exact costs in session order for ties", () => {
+  const period = agentUsagePeriod({ now })
+  if ("problem" in period) throw new Error(period.problem)
+  const rows = Array.from({ length: 12 }, (_, index) => {
+    const time = at(index)
+    const usd = index === 11 ? "1.00000000000000000001" : index % 2 ? "1.0" : "1"
+    return {
+      id: String(index), agentName: "bot", status: "completed", incomplete: false,
+      at: time, createdAt: time, updatedAt: time,
+      usage: { totalTokens: 1, cost: { display: "", estimated: false, source: "provider", usd } },
+    }
+  })
+  const summary = summarizeAgentUsage(rows.reverse(), {}, period)
+  expect(summary.expensive.map(run => run.id)).toEqual(["11", "0", "1", "2", "3", "4", "5", "6", "7", "8"])
+})
+
 describe("readAgentUsage()", { timeout: 60_000 }, () => {
   it("filters unnamed sessions separately from all Agents in memory and SQL", async () => {
     const { client, store } = await journal()

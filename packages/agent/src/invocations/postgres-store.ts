@@ -8,6 +8,7 @@ import { fetchByIds } from "./batch-ids.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
+import { postgresSummaryMatch } from "./postgres-summary.ts"
 import { postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
 import { countRetentionDue, createAgeRetentionCadence } from "./retention.ts"
 import { searchableAgentInvocationText } from "./search.ts"
@@ -167,21 +168,29 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
   const observationTable = names.observations
   const stepTable = names.steps
   const { maxAgeMs, maxRecords } = d1AgentInvocationRetention(options)
-  const checked = new WeakSet<AgentInvocationPostgresClient>()
+  const checked = new WeakMap<AgentInvocationPostgresClient, Promise<void>>()
   const withSteps = new WeakSet<AgentInvocationPostgresClient>()
   const client = async () => {
     const sql = await options.client()
-    if (checked.has(sql)) return sql
-    const [row] = await sql.unsafe(`SELECT to_regclass($1) IS NOT NULL AS invocations, to_regclass($2) IS NOT NULL AS observations, to_regclass($3) IS NOT NULL AS steps,
-      EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'superseded_claim_ids' AND NOT attisdropped) AS fenced`, [table, observationTable, stepTable])
-    const missing = [
-      row?.invocations === true ? undefined : table,
-      row?.invocations === true && row.fenced !== true ? `${table}.superseded_claim_ids` : undefined,
-      row?.observations === true ? undefined : observationTable,
-    ].filter(name => name !== undefined)
-    if (missing.length) throw agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: options.database ?? "default", tables: missing })
-    checked.add(sql)
-    if (row?.steps === true) withSteps.add(sql)
+    let ready = checked.get(sql)
+    if (!ready) {
+      ready = (async () => {
+        const [row] = await sql.unsafe(`SELECT to_regclass($1) IS NOT NULL AS invocations, to_regclass($2) IS NOT NULL AS observations, to_regclass($3) IS NOT NULL AS steps,
+          EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'superseded_claim_ids' AND NOT attisdropped) AS fenced`, [table, observationTable, stepTable])
+        const missing = [
+          row?.invocations === true ? undefined : table,
+          row?.invocations === true && row.fenced !== true ? `${table}.superseded_claim_ids` : undefined,
+          row?.observations === true ? undefined : observationTable,
+        ].filter(name => name !== undefined)
+        if (missing.length) throw agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: options.database ?? "default", tables: missing })
+        if (row?.steps === true) withSteps.add(sql)
+      })()
+      checked.set(sql, ready)
+      ready.catch(() => {
+        if (checked.get(sql) === ready) checked.delete(sql)
+      })
+    }
+    await ready
     return sql
   }
 
@@ -325,7 +334,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     },
     async deleteUser(userId) {
       const sql = await client()
-      const deleted = await sql.unsafe(`DELETE FROM ${table} WHERE summary::jsonb ->> 'authUserId' = $1 RETURNING id`, [userId])
+      const deleted = await sql.unsafe(`DELETE FROM ${table} WHERE ${postgresSummaryMatch("authUserId", "$1::text")} RETURNING id`, [JSON.stringify(userId)])
       return deleted.map(row => String(row.id))
     },
     async prune(pruneOptions) {
@@ -333,15 +342,15 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const selections = pruneSelections(true, pruneOptions.updatedBefore)
       if (!selections.length) return { dryRun, ids: [] }
       const sql = await client()
-      const ids: string[] = []
+      const ids = new Set<string>()
       for (const selection of selections) {
         const rows = dryRun
           ? await sql.unsafe(`SELECT id FROM ${table} WHERE ${selection.where} ORDER BY sequence`, selection.values)
           : await sql.unsafe(deleteSelection(selection), selection.values)
-        for (const row of rows) if (typeof row.id === "string" && !ids.includes(row.id)) ids.push(row.id)
+        for (const row of rows) if (typeof row.id === "string") ids.add(row.id)
       }
       if (!dryRun && pruneOptions.updatedBefore === undefined && maxAgeMs !== false) ageRetention.checked(Date.now())
-      return { dryRun, ids }
+      return { dryRun, ids: [...ids] }
     },
     async get(id, getOptions) {
       return await read(await client(), id, getOptions?.observationNames)
@@ -568,8 +577,8 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       if (typeof listOptions.updatedSince === "string") filters.push(`updated_at >= ${parameter(listOptions.updatedSince)}`)
       if (listOptions.agentName) filters.push(`agent_name = ${parameter(plainText(listOptions.agentName))}`)
       if (listOptions.conversation) {
-        filters.push(`(summary::json -> 'threadId')::text = ${parameter(JSON.stringify(listOptions.conversation.threadId))}`)
-        filters.push(`(summary::json -> 'origin')::text = ${parameter(JSON.stringify(listOptions.conversation.origin))}`)
+        filters.push(postgresSummaryMatch("origin", parameter(JSON.stringify(listOptions.conversation.origin))))
+        filters.push(postgresSummaryMatch("threadId", parameter(JSON.stringify(listOptions.conversation.threadId))))
       }
       if (listOptions.capabilityId) filters.push(`capability_ids @> ${parameter(JSON.stringify([plainText(listOptions.capabilityId)]))}::text::jsonb`)
       if (listOptions.triggeredBy) filters.push(`triggered_by IS NOT NULL AND btrim(triggered_by, ${parameter(sqlTrimWhitespace)}) = ${parameter(plainText(listOptions.triggeredBy))}`)

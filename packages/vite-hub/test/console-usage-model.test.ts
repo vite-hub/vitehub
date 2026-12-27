@@ -15,6 +15,7 @@ import {
   formatConsoleUsagePeriod,
   formatConsoleUsageShare,
   formatConsoleUsageTimestamp,
+  formatConsoleUsageTokens,
   formatConsoleUsageValue,
   sortConsoleUsageModels,
   type ConsoleUsageEvidence,
@@ -45,6 +46,14 @@ function evidence(overrides: Partial<ConsoleUsageEvidence> = {}): ConsoleUsageEv
 const model = (name: string, costUsd: string, totalTokens: number, overrides: Partial<ConsoleUsageEvidence> = {}) => ({
   ...evidence({ costUsd, totalTokens, ...overrides }),
   model: name,
+});
+
+it("keeps compact token counts and sub-cent costs distinct across rows", () => {
+  expect(formatConsoleUsageTokens(9_999)).toBe("9,999");
+  expect(formatConsoleUsageTokens(10_000)).toBe("10K");
+  expect(formatConsoleUsageCostEvidence("0.0012", true, true)).toBe("~$0.0012");
+  expect(formatConsoleUsageTokens(1_234)).toBe("1,234");
+  expect(formatConsoleUsageCostEvidence("1", false, true)).toBe("$1.00");
 });
 
 describe("Console usage model ranking", () => {
