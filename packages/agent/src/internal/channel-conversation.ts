@@ -221,8 +221,14 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
       order: order++,
       time: at,
     }
-    list.push(entry)
-    list.sort(compareEntries)
+    let low = 0
+    let high = list.length
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if (compareEntries(list[middle]!, entry) <= 0) low = middle + 1
+      else high = middle
+    }
+    list.splice(low, 0, entry)
     return entry
   }
   const pending = [...input.invocations].sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()).map((invocation) => {

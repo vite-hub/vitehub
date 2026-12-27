@@ -35,6 +35,17 @@ const stitch = (input: Partial<Parameters<typeof stitchChannelConversation>[0]>)
 const show = (messages: ReturnType<typeof stitch>) => messages.map(message => `${message.source}:${message.id}:${message.text}`)
 
 describe("stitchChannelConversation", () => {
+  it("orders synthesized messages with tied times before undated messages", () => {
+    const time = new Date(at(1)).toISOString()
+    const messages = stitch({
+      invocations: ["b", "a"].map(id => ({
+        createdAt: time, id, prompt: id, replies: [id + "1", id + "2"], sourceMessageId: id, status: "completed", updatedAt: time,
+      })),
+      provider: [provider("missing", "undated", 2, false, { metadata: {} }), provider("earlier", "first", 1)],
+    })
+    expect(messages.map(message => message.text)).toEqual(["first", "a", "b", "a1", "a2", "b1", "b2", "undated"])
+  })
+
   it("keeps a message once when two sources have it, by id or by role, text, and time", () => {
     const messages = stitch({
       provider: [provider("2", "second", 2), provider("3", "reply", 3, true)],
