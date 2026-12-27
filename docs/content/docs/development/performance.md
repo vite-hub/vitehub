@@ -24,7 +24,9 @@ Each value is the median of 5 runs after 1 warmup run. The spread between runs w
 
 ## Target
 
-The CI check divides each child's first-response time by that same child's listen time, then compares the median of those ratios with the budget. This reduces sensitivity to runner speed. In a historical replay of 65 CI jobs, median listen times ranged from about 1.0 s to 1.9 s.
+The CI check divides each child's first-response time by that same child's listen time, then compares the median of those ratios with the budget. This reduces sensitivity to runner speed. For a listen time below 1,000 ms, the check adds the difference to both times before division. This keeps the first request allowance at 1,800 ms when startup gets faster. The separate time limits use the raw measurements.
+
+In a historical replay of 65 CI jobs, median listen times ranged from about 1.0 s to 1.9 s.
 
 | Definitions | Ratio limit | Listen ceiling | First response ceiling | Rediscovery ceiling |
 | --- | --- | --- | --- | --- |

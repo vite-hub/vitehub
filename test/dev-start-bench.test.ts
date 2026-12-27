@@ -185,3 +185,12 @@ it("catches a pre-listen regression even if the response ratio improves", async 
   expect(regressed[0].value).toBeLessThan(baseline[0].value)
   expect(regressed.filter(row => !row.ok).map(row => row.metric)).toEqual(["listen"])
 })
+
+it.each([10, 100])("preserves the first request budget when %i Definitions load faster", async (definitions) => {
+  const budget = JSON.parse(await readFile(new URL("../scripts/bench/dev-start.budget.json", import.meta.url), "utf8"))
+  const ratio = (listen: number, response: number) => checkBudget([stats(definitions, 13.3, [[listen, response]])], budget)[0]
+  expect(ratio(756.8, 2389.3).ok).toBe(true)
+  expect(ratio(750, 2550)).toMatchObject({ value: 2.8, ok: true })
+  expect(ratio(750, 2551).ok).toBe(false)
+  expect(ratio(1500, 4201).ok).toBe(false)
+})
