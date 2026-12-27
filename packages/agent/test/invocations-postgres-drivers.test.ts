@@ -12,6 +12,7 @@ import { withDevPglite } from "../../database/src/runtime/pglite.ts"
 import { createPostgresDatabase } from "../../database/src/runtime/postgres.ts"
 import { agentInvocationPostgresClient } from "../src/invocations/postgres-clients.ts"
 import { createPostgresAgentInvocationStore } from "../src/invocations/postgres-store.ts"
+import { postgresSummary } from "../src/invocations/postgres-summary.ts"
 import { postgresAgentInvocationTables } from "../src/invocations/postgres.ts"
 
 import type { AgentInvocationStoreCreateInput } from "../src/invocations.ts"
@@ -236,7 +237,7 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
       let deletePlan = ""
       await base.begin(async (tx) => {
         await tx.unsafe("SAVEPOINT plan_check")
-        deletePlan = (await tx.unsafe(`EXPLAIN (ANALYZE, BUFFERS) DELETE FROM ${idxPrefix}invocations WHERE summary::jsonb ->> 'authUserId' = $1 RETURNING id`, ["user-7"]))
+        deletePlan = (await tx.unsafe(`EXPLAIN (ANALYZE, BUFFERS) DELETE FROM ${idxPrefix}invocations WHERE ${postgresSummary} ->> 'authUserId' = $1 RETURNING id`, ["user-7"]))
           .map(row => String(row["QUERY PLAN"])).join("\n")
         await tx.unsafe("ROLLBACK TO SAVEPOINT plan_check")
       })
@@ -245,10 +246,16 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
       expect(await store.deleteUser("user-7")).toHaveLength(4)
 
       await pglite.exec(`DROP INDEX ${idxPrefix}invocations_conversation_sequence, ${idxPrefix}invocations_auth_user_id`)
+      const annotations = { note: "before\u0000after\ud800" }
+      await store.create({ ...invocation("legacy"), annotations })
       const upgraded = createPostgresAgentInvocationStore({ client: () => ({ ...base }), maxAge: false, maxRecords: false, tablePrefix: idxPrefix })
       await expect(upgraded.list({ conversation: { origin: "web", threadId: "thread-8" } })).resolves.toMatchObject({ invocations: expect.any(Array) })
       const [restored] = await base.unsafe(`SELECT to_regclass($1) IS NOT NULL AS conv, to_regclass($2) IS NOT NULL AS auth`, [`${idxPrefix}invocations_conversation_sequence`, `${idxPrefix}invocations_auth_user_id`])
       expect(restored).toEqual({ auth: true, conv: true })
+      await upgraded.create({ ...invocation("indexed"), annotations })
+      for (const id of ["legacy", "indexed"]) {
+        expect((await upgraded.getSummary(id))?.annotations).toEqual(annotations)
+      }
 
       await pglite.exec(`DROP INDEX ${idxPrefix}invocations_conversation_sequence, ${idxPrefix}invocations_auth_user_id`)
       await pglite.exec("CREATE ROLE inv_dml_only; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO inv_dml_only; SET ROLE inv_dml_only")

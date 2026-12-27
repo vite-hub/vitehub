@@ -113,6 +113,17 @@ describe.skipIf(!url)("Postgres Agent Invocation store", () => {
     await admin?.end()
   })
 
+  it("reads a journal without indexes on a read-only postgres.js connection", async () => {
+    await first.unsafe(`DROP INDEX ${tablePrefix}invocations_conversation_sequence, ${tablePrefix}invocations_auth_user_id`)
+    const reader = postgres(url!, { connection: { default_transaction_read_only: "on", search_path: schema }, max: 1 })
+    try {
+      await expect(store(reader).list({})).resolves.toMatchObject({ invocations: [] })
+    }
+    finally {
+      await reader.end()
+    }
+  })
+
   it("stores Invocations through createDatabaseAgentInvocationStore() on a postgres.js Drizzle Database", async () => {
     for (const statement of await journalMigration()) await first.unsafe(statement)
     useDatabase.mockReturnValue({ db: drizzle({ client: first }) })

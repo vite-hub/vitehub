@@ -8,6 +8,7 @@ import { fetchByIds } from "./batch-ids.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
+import { postgresJournalJson, postgresSummary } from "./postgres-summary.ts"
 import { postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
 import { countRetentionDue, createAgeRetentionCadence } from "./retention.ts"
 import { searchableAgentInvocationText } from "./search.ts"
@@ -153,25 +154,18 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
   const withSteps = new WeakSet<AgentInvocationPostgresClient>()
   const ensureIndexes = async (sql: AgentInvocationPostgresClient, missing: { authUser: boolean, conversation: boolean }) => {
     const statements = [
-      ...(missing.conversation ? [`CREATE INDEX IF NOT EXISTS ${conversationIndex} ON ${table} ((summary::jsonb ->> 'origin'), (summary::jsonb ->> 'threadId'), sequence DESC) WHERE (summary::jsonb ->> 'origin') IS NOT NULL AND (summary::jsonb ->> 'threadId') IS NOT NULL`] : []),
-      ...(missing.authUser ? [`CREATE INDEX IF NOT EXISTS ${authUserIndex} ON ${table} ((summary::jsonb ->> 'authUserId')) WHERE (summary::jsonb ->> 'authUserId') IS NOT NULL`] : []),
+      ...(missing.conversation ? [`CREATE INDEX IF NOT EXISTS ${conversationIndex} ON ${table} ((${postgresSummary} ->> 'origin'), (${postgresSummary} ->> 'threadId'), sequence DESC) WHERE (${postgresSummary} ->> 'origin') IS NOT NULL AND (${postgresSummary} ->> 'threadId') IS NOT NULL`] : []),
+      ...(missing.authUser ? [`CREATE INDEX IF NOT EXISTS ${authUserIndex} ON ${table} ((${postgresSummary} ->> 'authUserId')) WHERE (${postgresSummary} ->> 'authUserId') IS NOT NULL`] : []),
     ]
-    if (!statements.length) return
-    await sql.begin(async (tx) => {
-      for (const statement of statements) {
-        await tx.unsafe("SAVEPOINT vitehub_invocation_index")
-        try {
-          await tx.unsafe(statement)
-          await tx.unsafe("RELEASE SAVEPOINT vitehub_invocation_index")
-        }
-        catch (error) {
-          await tx.unsafe("ROLLBACK TO SAVEPOINT vitehub_invocation_index")
-          await tx.unsafe("RELEASE SAVEPOINT vitehub_invocation_index")
-          const code = postgresErrorCode(error)
-          if (code !== "42501" && code !== "25006" && code !== "23505") throw error
-        }
+    for (const statement of statements) {
+      try {
+        await sql.unsafe(statement)
       }
-    })
+      catch (error) {
+        const code = postgresErrorCode(error)
+        if (code !== "42501" && code !== "25006" && code !== "23505") throw error
+      }
+    }
   }
   const client = async () => {
     const sql = await options.client()
@@ -338,7 +332,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     },
     async deleteUser(userId) {
       const sql = await client()
-      const deleted = await sql.unsafe(`DELETE FROM ${table} WHERE summary::jsonb ->> 'authUserId' = $1 RETURNING id`, [userId])
+      const deleted = await sql.unsafe(`DELETE FROM ${table} WHERE ${postgresSummary} ->> 'authUserId' = (${postgresJournalJson("$1::text")} #>> '{}') RETURNING id`, [JSON.stringify(userId)])
       return deleted.map(row => String(row.id))
     },
     async prune(pruneOptions) {
@@ -566,8 +560,8 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       if (typeof listOptions.updatedSince === "string") filters.push(`updated_at >= ${parameter(listOptions.updatedSince)}`)
       if (listOptions.agentName) filters.push(`agent_name = ${parameter(plainText(listOptions.agentName))}`)
       if (listOptions.conversation) {
-        filters.push(`(summary::jsonb ->> 'origin') = ${parameter(listOptions.conversation.origin)}`)
-        filters.push(`(summary::jsonb ->> 'threadId') = ${parameter(listOptions.conversation.threadId)}`)
+        filters.push(`(${postgresSummary} ->> 'origin') = (${postgresJournalJson(parameter(JSON.stringify(listOptions.conversation.origin)))} #>> '{}')`)
+        filters.push(`(${postgresSummary} ->> 'threadId') = (${postgresJournalJson(parameter(JSON.stringify(listOptions.conversation.threadId)))} #>> '{}')`)
       }
       if (listOptions.capabilityId) filters.push(`capability_ids @> ${parameter(JSON.stringify([plainText(listOptions.capabilityId)]))}::text::jsonb`)
       if (listOptions.triggeredBy) filters.push(`triggered_by IS NOT NULL AND btrim(triggered_by, ${parameter(sqlTrimWhitespace)}) = ${parameter(plainText(listOptions.triggeredBy))}`)
