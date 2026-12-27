@@ -165,7 +165,6 @@ export async function listConsoleInvocations(query: ConsoleInvocationListQuery):
   }
   const pageLimit = Math.min(limit ?? defaultListLimit, maximumListLimit)
   if (query.status) {
-    // Read pending and running together so a transition between pages cannot skip an active run.
     if (query.cursor && !("history" in cursor)) throw invalidCursor()
     const page = await listLifecyclePage(query.status, pageLimit, cursor.history, agentName, capabilityId, triggeredBy)
     return {

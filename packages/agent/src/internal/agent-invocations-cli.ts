@@ -548,7 +548,6 @@ async function consoleCall<T>(target: ConsoleTarget, operation: string, input: R
     throw error
   }
   const code = isRuntimeRecord(failure) && typeof failure.code === "string" ? failure.code : undefined
-  // Older Consoles reject the unknown status key before the operation runs.
   if (operation === invocationOperationNames.list && input.status && input.cursor === undefined
     && status === 400 && code === "WHOCALLS_INVALID_INPUT" && Array.isArray(result?.issues)
     && result.issues.length === 1 && result.issues[0]?.path === "status") {
