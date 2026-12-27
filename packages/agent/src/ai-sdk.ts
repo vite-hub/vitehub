@@ -3,7 +3,8 @@ import { resolveAgentInstructions } from "./agent-instructions.ts"
 import { formatRuntimeDiagnosticError, type ExecutionBudget, type ExecutionBudgetExceededError } from "@vite-hub/runtime"
 import { isExecutionBudgetExceededError } from "@vite-hub/runtime/internal/execution-budget"
 import { readAgentErrorProperty } from "./agent-error.ts"
-import { getMessageText, isArrayBufferValue, isAttachmentBlob, isAttachmentData, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "./messages.ts"
+import { getMessageText, isAttachmentBlob, isAttachmentPart } from "./messages.ts"
+import { channelCurrentMessageId, resolveModelAttachments } from "./internal/ai-sdk-attachments.ts"
 import {
   cloneWithPropertyDescriptors,
   isAsyncIterable,
@@ -344,135 +345,6 @@ export function toAiSdkModelMessages(messages: Message[]): ModelMessage[] {
 function hasModelMessageContent(content: unknown): boolean {
   if (typeof content === "string") return content.trim().length > 0
   return Array.isArray(content) ? content.length > 0 : content != null
-}
-
-const defaultAiSdkAttachmentMaxBytes = 25 * 1024 * 1024
-
-function aiSdkAttachmentMaxBytes(options: AiSdkAttachmentOptions | undefined): number {
-  const maxBytes = options?.maxBytes ?? defaultAiSdkAttachmentMaxBytes
-  if (!Number.isFinite(maxBytes) || maxBytes <= 0) {
-    throw agentDiagnostics.AGENT_R0006({ message: "[vitehub] aiSdk({ execution: { attachments: { maxBytes } } }) must be a positive finite number." })
-  }
-  return maxBytes
-}
-
-function attachmentDataByteLength(data: AttachmentData | undefined): number | undefined {
-  if (isAttachmentBlob(data)) return data.size
-  if (isArrayBufferValue(data)) return data.byteLength
-  if (isUint8ArrayValue(data)) return data.byteLength
-  if (typeof data === "string") return new TextEncoder().encode(data).byteLength
-}
-
-function resolvedImageMediaType(data: AttachmentData): string | undefined {
-  if (isAttachmentBlob(data) && data.type.startsWith("image/")) return data.type
-  if (typeof data === "string") {
-    const dataUrlMediaType = /^data:(image\/[^;,]+)[;,]/i.exec(data)?.[1]?.toLowerCase()
-    if (dataUrlMediaType) return dataUrlMediaType
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 !== 0) return
-    try {
-      const decoded = atob(data.slice(0, Math.min(data.length, 24)))
-      return resolvedImageMediaType(Uint8Array.from(decoded, character => character.charCodeAt(0)))
-    }
-    catch {
-      return
-    }
-  }
-  const bytes = isArrayBufferValue(data)
-    ? new Uint8Array(data)
-    : isUint8ArrayValue(data) ? new Uint8Array(data) : undefined
-  if (!bytes) return
-  const startsWith = (signature: number[], offset = 0) =>
-    signature.every((byte, index) => bytes[offset + index] === byte)
-  if (startsWith([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) return "image/png"
-  if (startsWith([0xFF, 0xD8, 0xFF])) return "image/jpeg"
-  if (startsWith([0x47, 0x49, 0x46, 0x38, 0x37, 0x61]) || startsWith([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])) return "image/gif"
-  if (startsWith([0x42, 0x4D])) return "image/bmp"
-  if (startsWith([0x52, 0x49, 0x46, 0x46]) && startsWith([0x57, 0x45, 0x42, 0x50], 8)) return "image/webp"
-  if (startsWith([0x49, 0x49, 0x2A, 0x00]) || startsWith([0x4D, 0x4D, 0x00, 0x2A])) return "image/tiff"
-  if (startsWith([0x00, 0x00, 0x01, 0x00])) return "image/x-icon"
-}
-
-function assertAttachmentWithinLimit(part: AttachmentPart, byteLength: number | undefined, maxBytes: number): void {
-  if (typeof byteLength === "number" && byteLength > maxBytes) {
-    throw agentDiagnostics.AGENT_R0007({ message: `[vitehub] ${part.type} attachment is ${byteLength} bytes, which exceeds maxBytes (${maxBytes}).` })
-  }
-}
-
-async function resolveModelAttachmentPart(part: AttachmentPart, maxBytes: number): Promise<{ byteLength: number, part?: AttachmentPart }> {
-  const hasFetchData = typeof part.fetchData === "function"
-  if (!hasFetchData && !isAttachmentData(part.data)) return { byteLength: 0 }
-  assertAttachmentWithinLimit(part, part.size, maxBytes)
-  const resolved = await resolveAttachmentData(part)
-  if (hasFetchData && !isAttachmentData(resolved)) {
-    throw agentDiagnostics.AGENT_R0008({ message: `[vitehub] ${part.type} attachment fetchData() did not return supported attachment data.` })
-  }
-  if (!resolved) return { byteLength: 0 }
-  assertAttachmentWithinLimit(part, attachmentDataByteLength(resolved), maxBytes)
-  const data = isAttachmentBlob(resolved)
-    ? new Uint8Array(await resolved.arrayBuffer()).buffer
-    : resolved
-  const byteLength = attachmentDataByteLength(data) ?? 0
-  assertAttachmentWithinLimit(part, byteLength, maxBytes)
-  const { fetchData: _fetchData, fetchMetadata: _fetchMetadata, url: _url, ...rest } = part
-  const mediaType = part.type === "image"
-    ? resolvedImageMediaType(resolved) ?? resolvedImageMediaType(data)
-    : undefined
-  return { byteLength, part: { ...rest, data, ...(mediaType ? { mediaType } : {}) } }
-}
-
-function channelCurrentMessageId(context: AgentAdapterRunContext): string | null | undefined {
-  const inputContext = context.input.context
-  if (!inputContext || typeof inputContext !== "object") return
-  const channel = "channel" in inputContext && inputContext.channel && typeof inputContext.channel === "object"
-    ? inputContext.channel as Record<string, unknown>
-    : undefined
-  const message = channel?.message && typeof channel.message === "object"
-    ? channel.message as Record<string, unknown>
-    : undefined
-  return typeof message?.id === "string" && message.id ? message.id : null
-}
-
-async function resolveModelAttachments(messages: Message[], options: AiSdkAttachmentOptions | undefined, currentMessageId?: string | null): Promise<Message[]> {
-  const maxBytes = aiSdkAttachmentMaxBytes(options)
-  let remainingBytes = maxBytes
-  const currentMessageIndex = currentMessageId === null
-    ? messages.findLastIndex(message => message.role === "user")
-    : undefined
-  const isHistorical = (message: Message, messageIndex: number) => currentMessageId !== undefined
-    && (currentMessageId === null ? messageIndex !== currentMessageIndex : message.id !== currentMessageId)
-  const resolvedParts = new Map<AttachmentPart, AttachmentPart | undefined>()
-  for (const historical of [false, true]) {
-    for (const [messageIndex, message] of messages.entries()) {
-      if (message.role !== "user" || isHistorical(message, messageIndex) !== historical) continue
-      for (const part of message.parts) {
-        if (!isAttachmentPart(part)) continue
-        if (!historical) {
-          const resolved = await resolveModelAttachmentPart(part, remainingBytes)
-          remainingBytes -= resolved.byteLength
-          resolvedParts.set(part, resolved.part)
-          continue
-        }
-        if ((!part.data && !part.fetchData) || remainingBytes <= 0) continue
-        try {
-          const resolved = await resolveModelAttachmentPart(part, remainingBytes)
-          remainingBytes -= resolved.byteLength
-          resolvedParts.set(part, resolved.part)
-        } catch {
-          continue
-        }
-      }
-    }
-  }
-  return messages.map(message => message.role === "user"
-    ? {
-        ...message,
-        parts: message.parts.flatMap((part): MessagePart[] => {
-          if (!isAttachmentPart(part)) return [part]
-          const resolved = resolvedParts.get(part)
-          return resolved ? [resolved] : []
-        }),
-      }
-    : message)
 }
 
 async function getCallInput(context: AgentAdapterRunContext, attachments?: AiSdkAttachmentOptions) {
@@ -1423,33 +1295,31 @@ async function createAgent(
     ...metadataContext,
     runtimeConfig: context.runtime.runtimeConfig,
   } as AgentModelResolverContext
-  const model = await materializeAgentModel(options.gateway
-    ? chatgptLanguageModel(options.gateway, String(options.model), { ...modelContext, abortSignal: context.input.abortSignal })
-    : await resolveValue(options.model as never, modelContext), modelContext)
-  const emulated = resolveModelEmulation(modelContext)
-  const instrumentations = modelExecutionInstrumentation(options, context)
-  const instrumentedDriverModel = instrumentations.length
-    ? await instrumentModel(model, instrumentations, { ...runtime, context: context.context, invoker: context.invoker, model, run: context.runtime.run })
-    : model
-  const observedModel = emulated && instrumentedDriverModel !== model
-    ? await emulatedModelOverride(instrumentedDriverModel, modelContext)
-    : instrumentedDriverModel
   const wrapLanguageModel = context.executionBudgetActive ? aiSdk.wrapLanguageModel : undefined
   if (context.executionBudgetActive && typeof wrapLanguageModel !== "function") {
     throw agentDiagnostics.AGENT_EXECUTION_BUDGET_AI_SDK_UNSUPPORTED()
   }
-  const instructions = await composeInstructions(
-    joinInstructions(
-      await resolveInstructions(options, metadataContext),
-      context.instructionParts?.template ?? context.instructions,
-      resolveMessageChannelInstructions(context.context, context),
-      agentOutputInstructions(context.output),
-    ),
-    metadataContext,
-    context.workspaceInstructionBindings,
-    context.instructionParts?.literal,
-  ) || undefined
-  const adapterTools = await resolveTools(options, metadataContext, context.toolStepReporter)
+  const emulated = resolveModelEmulation(modelContext)
+  const instrumentations = modelExecutionInstrumentation(options, context)
+  const [{ model, observedModel }, instructions, adapterTools] = await Promise.all([
+    (async () => {
+      const resolvedModel = await materializeAgentModel(options.gateway
+        ? chatgptLanguageModel(options.gateway, String(options.model), { ...modelContext, abortSignal: context.input.abortSignal })
+        : typeof options.model === "function" ? await options.model(modelContext) : options.model, modelContext)
+      const instrumented = instrumentations.length
+        ? await instrumentModel(resolvedModel, instrumentations, { ...runtime, context: context.context, invoker: context.invoker, model: resolvedModel, run: context.runtime.run })
+        : resolvedModel
+      return {
+        model: resolvedModel,
+        observedModel: emulated && instrumented !== resolvedModel ? await emulatedModelOverride(instrumented, modelContext) : instrumented,
+      }
+    })(),
+    (async () => await composeInstructions(
+      joinInstructions(await resolveInstructions(options, metadataContext), context.instructionParts?.template ?? context.instructions, resolveMessageChannelInstructions(context.context, context), agentOutputInstructions(context.output)),
+      metadataContext, context.workspaceInstructionBindings, context.instructionParts?.literal,
+    ) || undefined)(),
+    resolveTools(options, metadataContext, context.toolStepReporter),
+  ])
   const combinedTools = adapterTools ? { ...context.tools, ...adapterTools } : (context.tools ?? {})
   const resolvedTools = prepareAiSdkTools(withPluginToolHooks(combinedTools, plugins, context.input.abortSignal), fallbackCapture, jsonSchema)
   const emulatorTools = languageModelRoute(model)?.gateway === emulatedGateway
@@ -1848,9 +1718,10 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       return result
     },
     async metadata(context) {
-      const instructions = await resolveInstructions(options, context)
-      const tools = options.tools ? await resolveValue(options.tools as never, context) : undefined
-      const metadataTools = tools as AgentToolSet | undefined
+      const [instructions, metadataTools] = await Promise.all([
+        resolveInstructions(options, context),
+        typeof options.tools === "function" ? options.tools(context) : options.tools,
+      ])
       return {
         instructions: instructions ? [instructions] : [],
         tools: Object.entries(metadataTools || {}).map(([name, tool]) => ({

@@ -193,6 +193,7 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
     const abort = new AbortController()
     let position = 0
     let pending: Uint8Array[] = []
+    let pendingIndex = 0
     let flushing: Promise<void> | undefined
     let upstream: ReadableStreamDefaultReader<Uint8Array> | undefined
     let local: ReadableStreamDefaultController<Uint8Array> | undefined
@@ -242,21 +243,27 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
     }
 
     async function flushOnce(): Promise<void> {
-      let count = 0
+      const batch: Uint8Array[] = []
       let size = 0
-      for (const part of pending) {
-        if (size + part.length > chunkRowBytes) break
+      while (pendingIndex < pending.length && size + pending[pendingIndex]!.length <= chunkRowBytes) {
+        const part = pending[pendingIndex++]!
+        batch.push(part)
         size += part.length
-        count++
       }
-      const batch = pending.splice(0, count)
+      if (pendingIndex >= pending.length) {
+        pending = []
+        pendingIndex = 0
+      } else if (pendingIndex > 64 && pendingIndex * 2 >= pending.length) {
+        pending = pending.slice(pendingIndex)
+        pendingIndex = 0
+      }
       position++
       const rows = await query(`INSERT INTO ${chunks} (stream, position, data) SELECT sequence, ?, ? FROM ${streams} WHERE sequence = ? AND state = 'open'${dialect === "postgres" ? " FOR UPDATE" : ""} RETURNING position`, [position, bytesToBase64(concat(batch)), sequence])
       if (!rows.length) await checkOwnership()
     }
 
     function schedule(): void {
-      if (flushing || !pending.length || stopped || persistenceFailure) return
+      if (flushing || pendingIndex >= pending.length || stopped || persistenceFailure) return
       flushing = flushOnce().then(() => {
         flushing = undefined
         schedule()
@@ -264,6 +271,7 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
         flushing = undefined
         persistenceFailure = new Error("[vitehub] The web chat stream could not be stored.", { cause: error })
         pending = []
+        pendingIndex = 0
       })
     }
 

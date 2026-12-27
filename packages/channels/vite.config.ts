@@ -17,6 +17,7 @@ export default defineConfig({
       "src/operations.ts",
       "src/runtime/empty-registry.ts",
       "src/server.ts",
+      "src/server/install.ts",
       "src/server/internal.ts",
       "src/simulator.ts",
       "src/vite.ts",
