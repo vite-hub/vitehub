@@ -395,10 +395,25 @@ function withChatStateScope(state: StateAdapter, channelPrefix: string, agentPre
       ...(typeof leaseState.getMany === "function" ? {
         getMany: (keys: readonly string[]) => leaseState.getMany!.call(state, keys.map(key)),
       } : {}),
+      ...(typeof leaseState.getLists === "function" ? {
+        getLists: (keys: readonly string[]) => leaseState.getLists!.call(state, keys.map(key)),
+      } : {}),
       ...(typeof leaseState.forCacheLocks === "function" ? {
         forCacheLocks: () => requireAtomicAgentStateLock(withChatStateScope(leaseState.forCacheLocks!.call(state), channelPrefix, agentPrefix)),
       } : {}),
     })
+  }
+  else {
+    if (typeof leaseState.getMany === "function") {
+      Object.assign(scoped, {
+        getMany: (keys: readonly string[]) => leaseState.getMany!.call(state, keys.map(key)),
+      })
+    }
+    if (typeof leaseState.getLists === "function") {
+      Object.assign(scoped, {
+        getLists: (keys: readonly string[]) => leaseState.getLists!.call(state, keys.map(key)),
+      })
+    }
   }
   return scoped
 }

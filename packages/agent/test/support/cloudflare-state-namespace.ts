@@ -94,6 +94,9 @@ export function createFakeCloudflareStateNamespace(): ViteHubAgentStateDurableOb
     listGet(key) {
       return lists.get(key) || []
     },
+    listGetMany(keys) {
+      return keys.map(key => [...(lists.get(key) || [])])
+    },
     queueDepth(threadId) {
       return queues.get(threadId)?.length || 0
     },

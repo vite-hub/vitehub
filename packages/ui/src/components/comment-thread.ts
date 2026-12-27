@@ -32,7 +32,7 @@ import { Marker, MarkerContent } from "./marker.ts";
 import { MotionList } from "./motion-list.ts";
 import type { MotionRenderProps } from "./motion.ts";
 import { RelativeTime } from "./relative-time.ts";
-import { useViteHubUIIcons } from "../config.ts";
+import { useViteHubUIIcons } from "../internal/config-base.ts";
 import { ViteHubButton, ViteHubDropdownMenu, ViteHubIcon, ViteHubModal } from "../ui-sdk/components.ts";
 
 type Done = Promise<unknown> | void;

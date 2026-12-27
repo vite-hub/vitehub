@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import type { StateAdapter } from "chat"
 
 import type {
@@ -19,7 +20,7 @@ const maximumDeliveries = 10_000
 const indexTrimIntervalMs = 60_000
 const journalLockRenewMs = 10_000
 const deleteTrimConcurrency = 8
-const readDeliveriesConcurrency = 10
+const readDeliveriesConcurrency = 8
 const indexKey = "deliveries:index"
 const indexTrimLeaseKey = "deliveries:index:trim"
 const activeDeliveries = new Map<string, AgentChannelDeliveryTracker>()
@@ -715,12 +716,20 @@ export function withAgentChannelDelivery<T extends AgentRuntimeContext>(context:
   }
 }
 
+type DeliveryReadState = Pick<StateAdapter, "get" | "getList"> & {
+  getMany?(keys: readonly string[]): Promise<unknown[]>
+  getLists?(keys: readonly string[]): Promise<unknown[][]>
+}
+
+const deliveryReadChunkSize = 100
+const deliveryReadScopeChunkMin = 32
+
 export async function readAgentChannelDeliveries(
-  state: Pick<StateAdapter, "get" | "getList">,
+  state: DeliveryReadState,
   limit = 100,
   scopePrefix?: string,
 ): Promise<AgentChannelDeliveryInspection[]> {
-  const maximum = Math.max(0, limit)
+  const maximum = Math.max(0, Math.ceil(limit))
   if (maximum === 0) return []
   const ids = await state.getList<string>(indexKey)
   const uniqueIds: string[] = []
@@ -739,49 +748,39 @@ export async function readAgentChannelDeliveries(
     }
   > = []
   let offset = 0
-  while (offset < uniqueIds.length && stored.length < maximum) {
+  while (stored.length < maximum && offset < uniqueIds.length) {
     const remaining = maximum - stored.length
-    const batchSize = Math.min(readDeliveriesConcurrency, remaining)
-    const batch = uniqueIds.slice(offset, offset + batchSize)
-    offset += batch.length
-    if (!scopePrefix) {
-      const results = await Promise.all(
-        batch.map(async (id) => {
-          const [delivery, events] = await Promise.all([
-            state.get<StoredAgentChannelDelivery>(deliveryRecordKey(id)),
-            state.getList<AgentChannelDeliveryEvent>(deliveryEventsKey(id)),
-          ])
-          return delivery ? { delivery, events } : undefined
-        }),
-      )
-      for (const entry of results) {
-        if (!entry) continue
-        stored.push({
-          ...publicDelivery(entry.delivery),
-          events: entry.events,
-          persistedRetrySignaled: entry.delivery.journalRetrySignaled,
-          persistedStatus: entry.delivery.journalStatus,
-        })
-      }
-    } else {
-      const deliveries = await Promise.all(batch.map((id) => state.get<StoredAgentChannelDelivery>(deliveryRecordKey(id))))
-      const matched: StoredAgentChannelDelivery[] = []
-      for (const delivery of deliveries) {
-        if (!delivery || !delivery.scope.startsWith(scopePrefix)) continue
-        matched.push(delivery)
-        if (matched.length >= remaining) break
-      }
-      if (!matched.length) continue
-      const eventLists = await Promise.all(matched.map((delivery) => state.getList<AgentChannelDeliveryEvent>(deliveryEventsKey(delivery.id))))
-      for (let index = 0; index < matched.length; index++) {
-        const delivery = matched[index]!
-        stored.push({
-          ...publicDelivery(delivery),
-          events: eventLists[index]!,
-          persistedRetrySignaled: delivery.journalRetrySignaled,
-          persistedStatus: delivery.journalStatus,
-        })
-      }
+    const chunkSize = scopePrefix
+      ? Math.min(Math.max(remaining, deliveryReadScopeChunkMin), deliveryReadChunkSize)
+      : Math.min(remaining, deliveryReadChunkSize)
+    const chunk = uniqueIds.slice(offset, offset + chunkSize)
+    offset += chunk.length
+    const recordKeys = chunk.map(deliveryRecordKey)
+    const rawDeliveries = typeof state.getMany === "function"
+      ? await state.getMany(recordKeys)
+      : await mapWithLimit(recordKeys, readDeliveriesConcurrency, async key => await state.get<StoredAgentChannelDelivery>(key))
+    const matched: Array<{ delivery: StoredAgentChannelDelivery, id: string }> = []
+    for (let index = 0; index < chunk.length && stored.length + matched.length < maximum; index++) {
+      // SAFETY: Delivery records written under `deliveries:<id>` conform to StoredAgentChannelDelivery.
+      const delivery = rawDeliveries[index] as StoredAgentChannelDelivery | null | undefined
+      if (!delivery || (scopePrefix && !delivery.scope.startsWith(scopePrefix))) continue
+      matched.push({ delivery, id: chunk[index]! })
+    }
+    if (!matched.length) continue
+    const eventKeys = matched.map(({ id }) => deliveryEventsKey(id))
+    const rawEvents = typeof state.getLists === "function"
+      ? await state.getLists(eventKeys)
+      : await mapWithLimit(eventKeys, readDeliveriesConcurrency, async key => await state.getList<AgentChannelDeliveryEvent>(key))
+    for (let index = 0; index < matched.length; index++) {
+      const { delivery } = matched[index]!
+      // SAFETY: Event lists written under `deliveries:<id>:events` contain AgentChannelDeliveryEvent entries.
+      const events = (rawEvents[index] ?? []) as AgentChannelDeliveryEvent[]
+      stored.push({
+        ...publicDelivery(delivery),
+        events,
+        persistedRetrySignaled: delivery.journalRetrySignaled,
+        persistedStatus: delivery.journalStatus,
+      })
     }
   }
   return stored.map((delivery) => {

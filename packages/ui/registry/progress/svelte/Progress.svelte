@@ -1,8 +1,8 @@
 <script lang="ts">
   import "../../core/vitehub.css";
   import "../progress.css";
-  import { createProgress } from "@vite-hub/ui/motion";
-  import type { Progress as ProgressController } from "@vite-hub/ui/motion";
+  import { createProgress } from "@vite-hub/ui/motion/core";
+  import type { Progress as ProgressController } from "@vite-hub/ui/motion/core";
   import type { HTMLAttributes } from "svelte/elements";
   import type { SvelteProps } from "../../core/svelte/props.ts";
   import type { ProgressProps } from "../types.ts";

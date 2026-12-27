@@ -1,3 +1,5 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
+
 import { compareGroups, orderGroupedRows, stepStart } from "../aggregate.ts"
 import { analyticsErrors } from "../errors.ts"
 import { optionalEnv, postJson, refused, requiredEnv, rowsOf, serverUserAgent, unsupported } from "./http.ts"
@@ -154,7 +156,7 @@ export function createPlausibleAnalyticsDriver(options: PlausibleAnalyticsOption
   return {
     name: "plausible",
     async write(events, client) {
-      for (const event of events) await send(event, client)
+      await mapWithLimit(events, 10, event => send(event, client))
     },
     salt: async day => `${domain}:${day}`,
     ...apiKey ? reads : {},

@@ -43,14 +43,56 @@ function textValues(values: string[]) {
   return sql`(select jsonb_array_elements_text(${JSON.stringify(values)}::text::jsonb))`
 }
 
+const maxEntryFingerprintCache = 8_192
+const entryFingerprintCache = new Map<string, string>()
+
+function cacheFingerprint(key: string, fingerprint: string): string {
+  if (entryFingerprintCache.size >= maxEntryFingerprintCache) {
+    const oldest = entryFingerprintCache.keys().next().value
+    if (oldest !== undefined) entryFingerprintCache.delete(oldest)
+  }
+  entryFingerprintCache.set(key, fingerprint)
+  return fingerprint
+}
+
+function canonicalManifestEntry(file: HistoryRevisionRow["entries"][string]): string {
+  return JSON.stringify(file, (_key, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, Reflect.get(value, key)]))
+      : value)
+}
+
+function isPlainManifestEntry(file: HistoryRevisionRow["entries"][string]): boolean {
+  if (file.metadata !== undefined) return false
+  for (const key of Object.keys(file)) {
+    if (key !== "digest" && key !== "size" && key !== "mediaType" && key !== "metadata") return false
+  }
+  return true
+}
+
 async function indexFiles(entries: HistoryRevisionRow["entries"]): Promise<HistoryFileIndex> {
-  return Object.fromEntries(await Promise.all(Object.entries(entries).map(async ([path, file]) => {
-    const canonical = JSON.stringify(file, (_key, value: unknown) =>
-      value && typeof value === "object" && !Array.isArray(value)
-        ? Object.fromEntries(Object.keys(value).sort().map(key => [key, Reflect.get(value, key)]))
-        : value)
-    return [JSON.stringify(path), { digest: file.digest, size: file.size, fingerprint: await sha256(canonical) }] as const
-  })))
+  const result: HistoryFileIndex = Object.create(null)
+  const missing: Array<{ cacheKey: string, canonical: string, digest: string, encodedPath: string, size: number }> = []
+  for (const [path, file] of Object.entries(entries)) {
+    const encodedPath = JSON.stringify(path)
+    const plain = isPlainManifestEntry(file)
+    const cacheKey = plain ? `p:${file.digest}\0${file.size}\0${file.mediaType}` : `c:${canonicalManifestEntry(file)}`
+    const cached = entryFingerprintCache.get(cacheKey)
+    if (cached !== undefined) {
+      result[encodedPath] = { digest: file.digest, size: file.size, fingerprint: cached }
+    }
+    else {
+      const canonical = plain ? canonicalManifestEntry(file) : cacheKey.slice(2)
+      missing.push({ cacheKey, canonical, digest: file.digest, encodedPath, size: file.size })
+    }
+  }
+  if (missing.length) {
+    await Promise.all(missing.map(async (entry) => {
+      const fingerprint = cacheFingerprint(entry.cacheKey, await sha256(entry.canonical))
+      result[entry.encodedPath] = { digest: entry.digest, size: entry.size, fingerprint }
+    }))
+  }
+  return result
 }
 
 function schemaError(error: unknown): unknown {
@@ -156,33 +198,47 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
     },
 
     async list(workspace, { ref, before, path, limit }) {
+      const baseWhere = [
+        eq(revisions.workspace, workspace),
+        eq(revisions.ref, ref),
+        eq(revisions.committed, true),
+        before === undefined ? undefined : lt(revisions.sequence, before),
+        active(workspace),
+      ]
+      if (path === undefined) {
+        return await db.select(revisionSummaryColumns).from(revisions)
+          .where(and(...baseWhere))
+          .orderBy(desc(revisions.sequence)).limit(limit)
+      }
       const previousIndex = sql`coalesce((
         select previous.file_index from ${revisions} as previous
         where previous.workspace = ${revisions.workspace} and previous.id = ${revisions.parentId} and previous.committed
       ), '{}'::jsonb)`
       const encodedPath = JSON.stringify(path)
       const encodedPrefix = JSON.stringify(`${path}/`).slice(0, -1)
-      const inPath = (key: SQL) => sql`(${key} = ${encodedPath} or starts_with(${key}, ${encodedPrefix}))`
-      const pathFilter = path === undefined ? undefined : sql`(
-        exists (
-          select 1
-          from jsonb_each(${revisions.fileIndex}) as current_file
-          left join jsonb_each(${previousIndex}) as previous_file on previous_file.key = current_file.key
-          where ${inPath(sql`current_file.key`)}
-            and current_file.value is distinct from previous_file.value
-        )
-        or exists (
-          select 1
-          from jsonb_each(${previousIndex}) as previous_file
-          where ${inPath(sql`previous_file.key`)} and not (${revisions.fileIndex} ? previous_file.key)
+      const pathFilter = sql`(
+        (${revisions.fileIndex} -> ${encodedPath}) is distinct from (${previousIndex} -> ${encodedPath})
+        or (
+          not (${revisions.fileIndex} ? ${encodedPath})
+          and (
+            exists (
+              select 1
+              from jsonb_each(${revisions.fileIndex}) as current_file
+              where starts_with(current_file.key, ${encodedPrefix})
+                and current_file.value is distinct from (${previousIndex} -> current_file.key)
+            )
+            or exists (
+              select 1
+              from jsonb_each(${previousIndex}) as previous_file
+              where starts_with(previous_file.key, ${encodedPrefix})
+                and not (${revisions.fileIndex} ? previous_file.key)
+            )
+          )
         )
       )`
-      return await db.select(revisionSummaryColumns).from(revisions).where(and(
-        eq(revisions.workspace, workspace), eq(revisions.ref, ref), eq(revisions.committed, true),
-        before === undefined ? undefined : lt(revisions.sequence, before),
-        pathFilter,
-        active(workspace),
-      )).orderBy(desc(revisions.sequence)).limit(limit)
+      return await db.select(revisionSummaryColumns).from(revisions)
+        .where(and(...baseWhere, pathFilter))
+        .orderBy(desc(revisions.sequence)).limit(limit)
     },
 
     async usage(workspace) {

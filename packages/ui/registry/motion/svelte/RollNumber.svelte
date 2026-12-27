@@ -1,6 +1,32 @@
+<script module lang="ts">
+  type RollNumberFn = typeof import("@vite-hub/ui/motion/core").rollNumber;
+
+  let loadedRollNumber: RollNumberFn | undefined;
+  let pendingRollNumber: Promise<RollNumberFn> | undefined;
+
+  function loadRollNumber(): Promise<RollNumberFn> {
+    return (pendingRollNumber ??= import("@vite-hub/ui/motion/core").then(
+      (motion) => (loadedRollNumber = motion.rollNumber),
+      (error) => {
+        pendingRollNumber = undefined;
+        throw error;
+      },
+    ));
+  }
+
+  function isMotionOff(element: Element): boolean {
+    let node: Element | null = element;
+    while (node) {
+      if (node.closest('[data-motion="none"]')) return true;
+      const root = node.getRootNode();
+      node = root instanceof ShadowRoot ? root.host : null;
+    }
+    return false;
+  }
+</script>
+
 <script lang="ts">
   import "../motion.css";
-  import { rollNumber } from "@vite-hub/ui/motion";
   import { untrack } from "svelte";
   import type { Snippet } from "svelte";
   import { createAttachmentKey } from "svelte/attachments";
@@ -15,9 +41,62 @@
   const show = (next: number) => text ?? (format ?? String)(next);
   const seed = untrack(() => show(value));
   const roll: Attachment<HTMLElement> = (element) => {
-    const now = untrack(() => show(value));
-    if (element.textContent !== now) element.textContent = now;
-    $effect(() => rollNumber(element, value, show));
+    const initial = untrack(() => ({ value, text: show(value) }));
+    if (element.textContent !== initial.text) element.textContent = initial.text;
+    let shownValue = initial.value;
+    let shownText = initial.text;
+    let seeded = false;
+    let runId = 0;
+    let active = true;
+
+    const setPlainText = (nextValue: number, nextText: string) => {
+      if (element.textContent !== nextText) element.textContent = nextText;
+      shownValue = nextValue;
+      shownText = nextText;
+    };
+    const applyRoll = (fn: RollNumberFn, nextValue: number, prevValue: number, prevText: string, formatValue: (n: number) => string) => {
+      if (!seeded) {
+        fn(element, prevValue, () => prevText);
+        seeded = true;
+      }
+      fn(element, nextValue, formatValue);
+      shownValue = nextValue;
+      shownText = formatValue(nextValue);
+    };
+
+    $effect(() => {
+      const currentValue = value;
+      const currentText = text;
+      const currentFormat = format;
+      const formatValue = (next: number) => currentText ?? (currentFormat ?? String)(next);
+      const nextText = formatValue(currentValue);
+      const generation = ++runId;
+      if (nextText === shownText && currentValue === shownValue) return;
+      const prevValue = shownValue;
+      const prevText = shownText;
+      if (loadedRollNumber) {
+        applyRoll(loadedRollNumber, currentValue, prevValue, prevText, formatValue);
+        return;
+      }
+      if (!element.isConnected || typeof requestAnimationFrame !== "function" || isMotionOff(element)) {
+        setPlainText(currentValue, nextText);
+        return;
+      }
+      void loadRollNumber().then(
+        (fn) => {
+          if (!active || generation !== runId) return;
+          applyRoll(fn, currentValue, prevValue, prevText, formatValue);
+        },
+        () => {
+          if (!active || generation !== runId) return;
+          setPlainText(currentValue, nextText);
+        },
+      );
+    });
+
+    return () => {
+      active = false;
+    };
   };
 </script>
 

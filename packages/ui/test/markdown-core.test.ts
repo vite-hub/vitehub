@@ -191,6 +191,18 @@ describe("markdown feed", () => {
     expect(document.nodes[0]).toEqual(["h1", { id: "title" }, "Title"]);
     expect(document).toMatchObject({ meta: { marked: true } });
   });
+
+  it("reuses the default plugin list and parser per preset when options and own plugins are empty", () => {
+    const preset = [plugin("badge")];
+    const pluginsA = markdownPlugins(preset, undefined);
+    const pluginsB = markdownPlugins(preset, []);
+    expect(pluginsB).toBe(pluginsA);
+    const parserA = markdownParser(preset, undefined, undefined);
+    const parserB = markdownParser(preset, undefined, []);
+    expect(parserB).toBe(parserA);
+    expect(markdownParser(preset, { autoClose: false }, undefined)).not.toBe(parserA);
+    expect(markdownParser(preset, undefined, [plugin("mention")])).not.toBe(parserA);
+  });
 });
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");

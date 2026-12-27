@@ -1,6 +1,6 @@
 import { computed, defineComponent, h, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, type PropType, reactive, ref } from "vue";
 import { type MotionRenderProps, RollNumber } from "../components/motion.ts";
-import { useViteHubUIIcons } from "../config.ts";
+import { useViteHubUIIcons } from "./config-base.ts";
 import { type CommentStackImage, createImageStack, type ImageStackView, pictureLabel, stackBounds, stackVariables } from "./comment-image-stack-core.ts";
 import { useImageZoom } from "./image-gallery.ts";
 import { ViteHubButton } from "../ui-sdk/components.ts";

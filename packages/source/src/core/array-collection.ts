@@ -203,7 +203,7 @@ function normalizeQuery(query: Readonly<Record<string, unknown>>): NormalizedQue
 }
 
 interface CompiledFilterEntry {
-  expected: readonly string[]
+  expected: ReadonlySet<string>
   segments: readonly string[]
 }
 
@@ -273,7 +273,7 @@ function compileQuery(query: NormalizedQuery, compiledFilterPaths: ReadonlyMap<s
   const resolvePath = (field: string) => compiledFilterPaths.get(field) ?? compileFieldPath(field)
   return {
     empty: query.empty.map(resolvePath),
-    filters: Object.entries(query.filters).map(([field, expected]) => ({ expected, segments: resolvePath(field) })),
+    filters: Object.entries(query.filters).map(([field, expected]) => ({ expected: new Set(expected), segments: resolvePath(field) })),
     search: query.search,
   }
 }
@@ -285,7 +285,7 @@ function matches(item: unknown, query: CompiledQuery, searchFields: readonly (re
     let matched = false
     for (let j = 0; j < values.length; j++) {
       const lowered = values[j]!.toLowerCase()
-      if (expected.includes(lowered)) {
+      if (expected.has(lowered)) {
         matched = true
         break
       }

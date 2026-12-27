@@ -225,6 +225,18 @@ describe("fetch sources", () => {
     await expect(view.readFile("status")).resolves.toBe('"original:ok"')
   })
 
+  it("executes a shorthand URL Source before the first file read", async () => {
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ status: "ok" }))
+    const url = "https://status.example.com/health"
+    const execution = createWorkspaceSourceRequestExecution({
+      name: "fetch-shorthand-request",
+      sources: { status: { url } },
+    })!
+
+    await expect(execution.executeSourceRequest({ method: "GET", url })).resolves.toMatchObject({ status: 200 })
+    expect(request).toHaveBeenCalledOnce()
+  })
+
   it("preserves plain-object fetch source paths", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ status: "ok" }))
 

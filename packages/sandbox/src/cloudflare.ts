@@ -465,26 +465,66 @@ function processLogStreams(logs: Promise<ReadableStream<Uint8Array>>) {
       reader = (await logs).getReader();
       if (stopped) return;
       const decoder = new TextDecoder();
-      let buffered = "";
+      const sseDelimiter = /\r?\n\r?\n/g;
+      let eventChunks: string[] = [];
+      let tail = "";
+      const processEvent = (event: string) => {
+        const data = event.split(/\r?\n/)
+          .filter(line => line.startsWith("data:"))
+          .map(line => line.slice(5).replace(/^ /, ""))
+          .join("\n");
+        if (!data) return false;
+        const raw: unknown = JSON.parse(data);
+        const log = v.parse(cloudflareLogEventSchema, raw);
+        if (log.type === "stdout" || log.type === "stderr") forward(log.type, log.data ?? "");
+        else if (log.type === "exit") return true;
+        else if (log.type === "error")
+          throw sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_LOG_STREAM_FAILED({ detail: log.data ?? "unknown error" });
+        return false;
+      };
       while (open.size > 0) {
         const { done, value } = await reader.read();
-        buffered += done ? decoder.decode() : decoder.decode(value, { stream: true });
-        const events = buffered.split(/\r?\n\r?\n/);
-        buffered = done ? "" : events.pop()!;
-        for (const event of events) {
-          const data = event.split(/\r?\n/)
-            .filter(line => line.startsWith("data:"))
-            .map(line => line.slice(5).replace(/^ /, ""))
-            .join("\n");
-          if (!data) continue;
-          const raw: unknown = JSON.parse(data);
-          const log = v.parse(cloudflareLogEventSchema, raw);
-          if (log.type === "stdout" || log.type === "stderr") forward(log.type, log.data ?? "");
-          else if (log.type === "exit") return;
-          else if (log.type === "error")
-            throw sandboxErrorDiagnostics.SANDBOX_CLOUDFLARE_LOG_STREAM_FAILED({ detail: log.data ?? "unknown error" });
+        const decoded = done ? decoder.decode() : decoder.decode(value, { stream: true });
+        if (decoded.length > 0) {
+          const overlap = tail.length;
+          const window = overlap > 0 ? tail + decoded : decoded;
+          sseDelimiter.lastIndex = 0;
+          let match = sseDelimiter.exec(window);
+          if (!match) {
+            eventChunks.push(decoded);
+            tail = window.length > 3 ? window.slice(-3) : window;
+          } else {
+            let pos = 0;
+            let first = true;
+            while (match) {
+              let event: string;
+              if (first) {
+                first = false;
+                const prefix = eventChunks.length === 1 ? eventChunks[0]! : eventChunks.join("");
+                event = match.index < overlap
+                  ? prefix.slice(0, prefix.length - (overlap - match.index))
+                  : prefix + window.slice(overlap, match.index);
+                eventChunks = [];
+              } else {
+                event = window.slice(pos, match.index);
+              }
+              if (processEvent(event)) return;
+              pos = match.index + match[0].length;
+              match = sseDelimiter.exec(window);
+            }
+            const rest = window.slice(pos);
+            if (rest.length > 0) {
+              eventChunks.push(rest);
+              tail = rest.length > 3 ? rest.slice(-3) : rest;
+            } else {
+              tail = "";
+            }
+          }
         }
-        if (done) return;
+        if (done) {
+          if (eventChunks.length > 0) processEvent(eventChunks.length === 1 ? eventChunks[0]! : eventChunks.join(""));
+          return;
+        }
       }
     } catch (error) {
       for (const controller of open.values()) controller.error(error);

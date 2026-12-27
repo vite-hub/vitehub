@@ -1,6 +1,6 @@
 import { computed, defineComponent, h, inject, nextTick, onBeforeUnmount, type PropType, reactive, ref, toRef, type VNode, watch } from "vue";
 import { RollNumber } from "../components/motion.ts";
-import { useViteHubUIIcons } from "../config.ts";
+import { useViteHubUIIcons } from "./config-base.ts";
 import { commentThreadPortals } from "./comment-outside.ts";
 import { createImageZoom, type GalleryImage, galleryTileCount as tileCount, type ImageZoomView } from "./image-zoom-core.ts";
 import { ViteHubButton, ViteHubModal } from "../ui-sdk/components.ts";

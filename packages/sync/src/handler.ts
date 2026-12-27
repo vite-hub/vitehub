@@ -4,6 +4,7 @@ import { standardIssuePath } from "@vite-hub/internal/standard-schema"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import * as v from "valibot"
 
+import { applyMutations, rowColumns, rowObjectSql } from "./batch-push.ts"
 import { accountOf, canonical, fingerprint, jsonReplacer, toJson } from "./canonical.ts"
 import { captureChanges } from "./capture.ts"
 import { compressedJsonResponse } from "./compress.ts"
@@ -18,7 +19,8 @@ import { allows, column, decode, mergeSubset, readSubset, readWhere, rowInScope,
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { SQL } from "drizzle-orm"
 import type { BatchItem, BatchResponse } from "drizzle-orm/batch"
-import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core"
+import type { SQLiteTable } from "drizzle-orm/sqlite-core"
+import type { PrefetchedRow } from "./batch-push.ts"
 import type { SyncDatabase } from "./database.ts"
 import type { SyncTable } from "./define.ts"
 import type { SyncKey, SyncLiveEvent, SyncMutation, SyncMutationResult, SyncPullDelta, SyncPullResponse, SyncRow, SyncScope, SyncValues, SyncWireError } from "./protocol.ts"
@@ -395,16 +397,6 @@ function wireIssue(issue: StandardSchemaV1.Issue): NonNullable<SyncWireError["is
   return { message: issue.message, ...(path ? { path } : {}) }
 }
 
-function storedSql(target: SQLiteColumn): SQL {
-  if (target.getSQLType() === "blob" || target.columnType.startsWith("SQLiteNumeric")) return sql`cast(${target} as text)`
-  return sql`${target}`
-}
-
-function rowColumns(table: SyncTable): Record<string, SQLiteColumn | SQL> {
-  return Object.fromEntries(Object.entries(table.columns).map(([name, target]) =>
-    [name, target.columnType.startsWith("SQLiteNumeric") ? sql`cast(${target} as text)`.mapWith(target) : target]))
-}
-
 function storedValue(table: SyncTable, name: string, value: unknown): unknown {
   if (value === null || value === undefined) return null
   const target = column(table, name)
@@ -419,29 +411,21 @@ function exitValues(table: SyncTable, values: SyncValues): SyncValues {
   return Object.fromEntries(Object.entries(values).map(([name, value]) => [column(table, name).name, Array.isArray(value) ? value.map(item => storedValue(table, name, item)) : storedValue(table, name, value)]))
 }
 
-function literal(text: string): SQL {
-  return sql.raw(`'${text.replaceAll("'", "''")}'`)
-}
-
-function rowObjectSql(table: SyncTable): SQL {
-  const pairs = Object.entries(table.columns).map(([name, target]) => sql`${literal(name)}, ${storedSql(target)}`)
-  let object: SQL | undefined
-  for (let start = 0; start < pairs.length; start += 60) {
-    const part = sql`json_object(${sql.join(pairs.slice(start, start + 60), sql`, `)})`
-    object = object ? sql`json_patch(${object}, ${part})` : part
-  }
-  return object ?? sql`json_object()`
-}
-
 type Reads = Map<string, { scoped: Scoped, key: SyncKey, scopedOnly: boolean, json: string | null }>
 
-async function readRow(scoped: Scoped, key: SyncKey, scopedOnly: boolean, reads?: Reads): Promise<Record<string, unknown> | undefined> {
+async function readRow(scoped: Scoped, key: SyncKey, scopedOnly: boolean, reads?: Reads, prefetched?: ReadonlyMap<SyncKey, PrefetchedRow>): Promise<Record<string, unknown> | undefined> {
+  const read = `${scoped.name}:${scoped.scope.id}:${scopedOnly ? "scoped" : "any"}:${key}`
+  if (prefetched) {
+    const cached = prefetched.get(key)
+    const visible = cached && (!scopedOnly || cached.inScope) ? cached : undefined
+    if (reads && !reads.has(read)) reads.set(read, { scoped, key, scopedOnly, json: visible?.json ?? null })
+    return visible?.row
+  }
   const { db, table } = scoped
   spend(scoped)
   const [found] = await db.select({ row: rowColumns(table), json: sql<string>`${rowObjectSql(table)}` }).from(table.table)
     .where(and(eq(column(table, table.key), key), scopedOnly ? scopeSql(table, scoped.scope.values) : undefined))
     .limit(1)
-  const read = `${scoped.name}:${scoped.scope.id}:${scopedOnly ? "scoped" : "any"}:${key}`
   if (reads && !reads.has(read)) reads.set(read, { scoped, key, scopedOnly, json: found?.json ?? null })
   return found?.row
 }
@@ -498,8 +482,8 @@ function rowErrorMessage(error: unknown): string | undefined {
 
 type Overlay = Map<SyncKey, Record<string, unknown> | null>
 
-async function currentRow(scoped: Scoped, overlay: Overlay, key: SyncKey, scopedOnly: boolean, reads: Reads): Promise<Record<string, unknown> | undefined> {
-  if (!overlay.has(key)) return await readRow(scoped, key, scopedOnly, reads)
+async function currentRow(scoped: Scoped, overlay: Overlay, key: SyncKey, scopedOnly: boolean, reads: Reads, prefetched?: ReadonlyMap<SyncKey, PrefetchedRow>): Promise<Record<string, unknown> | undefined> {
+  if (!overlay.has(key)) return await readRow(scoped, key, scopedOnly, reads, prefetched)
   const row = overlay.get(key)
   if (!row || (scopedOnly && !rowInScope(rowJson(row), scoped.scope.values))) return undefined
   return row
@@ -542,7 +526,7 @@ type Write =
   | { op: "update", key: SyncKey, patch: SyncRow }
   | { op: "delete", key: SyncKey }
 
-async function plan(scoped: Scoped, write: Write, overlay: Overlay, reads: Reads): Promise<[Refusal, undefined] | [undefined, Statement[]]> {
+async function plan(scoped: Scoped, write: Write, overlay: Overlay, reads: Reads, prefetched?: ReadonlyMap<SyncKey, PrefetchedRow>): Promise<[Refusal, undefined] | [undefined, Statement[]]> {
   const { db, table, scope } = scoped
   const keyColumn = column(table, table.key)
   const target: SQLiteTable = table.table
@@ -556,7 +540,7 @@ async function plan(scoped: Scoped, write: Write, overlay: Overlay, reads: Reads
       if (!Array.isArray(value)) row[name] = decode(table, name, value)
       else if (!(name in row)) return [{ error: syncErrors.SYNC_OUT_OF_SCOPE({ column: name }) }, undefined]
     }
-    if (await currentRow(scoped, overlay, key, false, reads)) return [{ error: syncErrors.SYNC_KEY_EXISTS({ key }) }, undefined]
+    if (await currentRow(scoped, overlay, key, false, reads, prefetched)) return [{ error: syncErrors.SYNC_KEY_EXISTS({ key }) }, undefined]
     const stopped = await check(scoped, "insert", row)
     if (stopped) return [stopped, undefined]
     overlay.set(key, row)
@@ -564,7 +548,7 @@ async function plan(scoped: Scoped, write: Write, overlay: Overlay, reads: Reads
   }
   const { key } = write
   if (typeof key !== "string" || !key) return [invalid("An update or a delete needs `key`."), undefined]
-  const current = await currentRow(scoped, overlay, key, true, reads)
+  const current = await currentRow(scoped, overlay, key, true, reads, prefetched)
   const inScope = and(eq(keyColumn, key), scopeSql(table, scope.values))
   if (write.op === "delete") {
     if (!current) return [undefined, []]
@@ -1071,18 +1055,31 @@ export async function handleSyncRequest<TTable, TRow, TArgs, TInputs>(name: stri
   const committed: SyncMutation[] = []
   const touched = new Set<string>()
   const applied = await duplicates(scoped, mutations.map(mutation => mutation.id))
+  const columnCount = Object.keys(table.columns).length
   try {
-    for (const mutation of mutations) {
-      try {
-        const result = await apply(scoped, mutation, touched, applied)
-        results.push(result)
-        if (result.status === "applied") committed.push(mutation)
-      }
-      catch (error) {
-        if (error === deferred) break
-        throw error
-      }
-      scoped.calls.limit = (services.push?.calls ?? 40) - 3
+    try {
+      await applyMutations<Reads, Refusal>(mutations, {
+        db: scoped.db, table, scope: scoped.scope, readOnly: scoped.definition.options.write === false, applied,
+        pushLimit: (services.push?.calls ?? 40) - 3, calls: scoped.calls, spend: calls => spend(scoped, calls),
+        createReads: () => new Map(),
+        mergeReads: (target, source) => { for (const [k, v] of source) if (!target.has(k)) target.set(k, v) },
+        async planOne(mutation, overlay, reads, prefetched) {
+          const [refusal, statements] = await plan(scoped, mutation, overlay, reads, prefetched)
+          if (refusal) return { refusal }
+          const rawKey = mutation.op === "insert" ? mutation.value[table.key] : undefined
+          const insertedKey = typeof rawKey === "string" ? rawKey : undefined
+          const insertedRow = insertedKey ? overlay.get(insertedKey) : undefined
+          return { statements, insertedKey, insertedIncomplete: Boolean(insertedRow && Object.keys(insertedRow).length < columnCount) }
+        },
+        guardSql, ledgerStatement: (id, guard) => ledgerStatement(scoped, id, guard, undefined),
+        duplicates: ids => duplicates(scoped, ids), rejected,
+        readOnlyRefusal: () => ({ error: syncErrors.SYNC_READ_ONLY() }),
+        applyOne: mutation => apply(scoped, mutation, touched, applied),
+        applyAction: mutation => apply(scoped, mutation, touched, applied),
+      }, results, committed)
+    }
+    catch (error) {
+      if (error !== deferred) throw error
     }
     scoped.calls.limit = Number.POSITIVE_INFINITY
     if (committed.length) {

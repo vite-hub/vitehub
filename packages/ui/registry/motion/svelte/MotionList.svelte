@@ -13,20 +13,39 @@
   const ghost = (node: Node) => node instanceof Element && node.hasAttribute("data-motion-ghost");
   const move: Attachment<HTMLElement> = (root) => {
     const list = createMotionList(root);
-    const measure = () => list.measure();
+    let scrollFrame = 0;
+    const cancelScroll = () => {
+      if (!scrollFrame) return;
+      cancelAnimationFrame(scrollFrame);
+      scrollFrame = 0;
+    };
+    const measure = () => {
+      cancelScroll();
+      list.measure();
+    };
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Node) || (event.target !== document && !event.target.contains(root))) return;
+      if (scrollFrame) return;
+      scrollFrame = requestAnimationFrame(() => {
+        scrollFrame = 0;
+        list.measure();
+      });
+    };
     const changes = new MutationObserver((records) => {
       if (records.every((record) => [...record.addedNodes, ...record.removedNodes].every(ghost))) return;
+      cancelScroll();
       list.play({ origin, target: target?.() });
       list.measure();
     });
     const sizes = new ResizeObserver(measure);
     changes.observe(root, { childList: true });
     sizes.observe(root);
-    addEventListener("scroll", measure, { capture: true, passive: true });
+    addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
+      cancelScroll();
       changes.disconnect();
       sizes.disconnect();
-      removeEventListener("scroll", measure, { capture: true });
+      removeEventListener("scroll", onScroll, { capture: true });
       list.destroy();
     };
   };

@@ -1,5 +1,5 @@
 import type { CommentsClient, CommentStatus, CommentSubject, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { type Component, computed, defineComponent, h, nextTick, type PropType, ref, type SlotsType, type VNode, watch } from "vue";
+import { type Component, computed, defineComponent, h, nextTick, type PropType, type Ref, ref, type SlotsType, type VNode, watch } from "vue";
 import { RollNumber } from "./motion.ts";
 import { type CommentCan, type CommentsState, provideComments, useComments, useCommentsContext } from "../headless/comments.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
@@ -35,6 +35,50 @@ export type CommentPanelSlots = CommentThreadSlots & CommentRowSlots & {
 };
 
 const listSlots = new Set(["row", "preview", "group-header", "list-actions"]);
+
+interface PanelDraftState {
+  body: Ref<string>;
+  busy: Ref<boolean>;
+  failure: Ref<string | undefined>;
+  files: Ref<File[]>;
+  mentions: Ref<string[]>;
+  send: (submit: CommentComposerSubmit) => Promise<void>;
+}
+
+const PanelComposer = defineComponent({
+  name: "CommentPanelComposer",
+  props: {
+    accept: { type: String },
+    allowEmpty: { default: false, type: Boolean },
+    attachments: { default: true, type: Boolean },
+    draft: { required: true, type: Object as PropType<PanelDraftState> },
+    people: { required: true, type: Array as PropType<CommentUser[]> },
+    state: { required: true, type: Object as PropType<CommentsState> },
+  },
+  setup(props, { slots }) {
+    return () =>
+      h(CommentComposer, {
+        accept: props.accept,
+        allowEmpty: props.allowEmpty,
+        attachments: props.attachments,
+        autofocus: false,
+        busy: props.draft.busy.value,
+        error: props.draft.failure.value,
+        files: props.draft.files.value,
+        guard: false,
+        layout: "row",
+        mentions: props.draft.mentions.value,
+        modelValue: props.draft.body.value,
+        onSubmit: props.draft.send,
+        "onUpdate:files": (value: File[]) => (props.draft.files.value = value),
+        "onUpdate:mentions": (value: string[]) => (props.draft.mentions.value = value),
+        "onUpdate:modelValue": (value: string) => (props.draft.body.value = value),
+        people: props.people,
+        placeholder: "Comment on this page",
+        user: props.state.user.value,
+      }, slots);
+  },
+});
 
 export const CommentPanel = defineComponent({
   name: "CommentPanel",
@@ -111,12 +155,6 @@ export const CommentPanel = defineComponent({
       }
     });
 
-    const body = ref("");
-    const mentions = ref<string[]>([]);
-    const files = ref<File[]>([]);
-    const busy = ref(false);
-    const failure = ref<string | undefined>();
-
     function setThread(id: string | null) {
       localThread.value = id;
       emit("update:thread", id);
@@ -152,7 +190,11 @@ export const CommentPanel = defineComponent({
       void nextTick(() => commentPanelFocusTarget(root.value, id, at)?.focus());
     }
     const { enabled: attachmentsOn, prepare, queued } = useCommentAttachments(state, props);
-
+    const body = ref("");
+    const mentions = ref<string[]>([]);
+    const files = ref<File[]>([]);
+    const busy = ref(false);
+    const failure = ref<string | undefined>();
     const subjectKey = () => `${state.subject.value.kind}\u0000${state.subject.value.id}`;
     const sender = createCommentPanelSend({
       attachments: { prepare, queued },
@@ -168,7 +210,14 @@ export const CommentPanel = defineComponent({
       setFailure: (value) => (failure.value = value),
     });
     watch(subjectKey, sender.reset);
-    const send = (submit: CommentComposerSubmit) => sender.send(submit);
+    const draftState: PanelDraftState = {
+      body,
+      busy,
+      failure,
+      files,
+      mentions,
+      send: (submit: CommentComposerSubmit) => sender.send(submit),
+    };
 
     const threadSlots = () => Object.fromEntries(Object.entries(slots).filter(([name, slot]) => slot !== undefined && !listSlots.has(name)));
     const groups = computed(() => commentPanelGroups(rows.value, props.group));
@@ -261,25 +310,13 @@ export const CommentPanel = defineComponent({
         props.readOnly || !props.composer
           ? null
           : h("div", { "data-slot": "comment-panel-composer" }, [
-              h(CommentComposer, {
+              h(PanelComposer, {
                 accept: props.accept,
                 allowEmpty: props.allowEmpty,
                 attachments: attachmentsOn.value,
-                autofocus: false,
-                busy: busy.value,
-                error: failure.value,
-                files: files.value,
-                guard: false,
-                layout: "row",
-                mentions: mentions.value,
-                modelValue: body.value,
-                onSubmit: send,
-                "onUpdate:files": (value: File[]) => (files.value = value),
-                "onUpdate:mentions": (value: string[]) => (mentions.value = value),
-                "onUpdate:modelValue": (value: string) => (body.value = value),
+                draft: draftState,
                 people: props.people,
-                placeholder: "Comment on this page",
-                user: state.user.value,
+                state,
               }, {
                 ...(slots.extra ? { extra: slots.extra } : {}),
                 ...(slots["mention-item"] ? { "mention-item": slots["mention-item"] } : {}),
