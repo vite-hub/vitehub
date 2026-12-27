@@ -257,6 +257,42 @@ describe("connect", () => {
     expect(view.positions.get("thread-1")).not.toEqual(before.get("thread-1"));
   });
 
+  it("ignores Text node mutations inside data-comments-ui and skips empty measure work", async () => {
+    const { core, page } = await connected([pinned(1)]);
+    core.sync.root();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+
+    const ui = document.createElement("div");
+    ui.setAttribute("data-comments-ui", "");
+    const text = document.createTextNode("draft");
+    ui.append(text);
+    document.body.append(ui);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const afterMount = page.marked;
+
+    text.data = "draft updated";
+    text.data = "draft updated again";
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    expect(page.marked).toBe(afterMount);
+
+    const outside = document.createTextNode("page");
+    document.body.append(outside);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    expect(page.marked).toBeGreaterThan(afterMount);
+
+    const empty = await connected([]);
+    empty.core.sync.root();
+    const emptyReads = empty.page.marked;
+    empty.core.actions.measure();
+    window.dispatchEvent(new Event("scroll"));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    expect(empty.page.marked).toBe(emptyReads);
+  });
+
   it("does nothing in a reaction while it is not connected", async () => {
     const location = { href: "http://app.test/pricing?comment=1", origin: "http://app.test", search: "?comment=1" };
     const { client, core, view } = setup([pinned(1)], { options: { location: () => location } });

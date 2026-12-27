@@ -89,6 +89,7 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
     expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_capability_ids`) && /USING gin/i.test(statement))).toBe(true)
     expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_triggered_by`))).toBe(true)
     expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_agent_name_status_sequence`))).toBe(true)
+    expect(ddl.some(statement => statement.includes(`${perfPrefix}invocations_conversation`))).toBe(true)
 
     const base = agentInvocationPostgresClient(pglite, "DB")
     const recorded: string[] = []
@@ -140,12 +141,15 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
 
       recorded.length = 0
       for (let index = 1; index <= 4; index++) {
-        await store.update("fast", { appendObservation: appended(index), timestamp: recent })
+        const updated = await store.update("fast", { appendObservation: appended(index), timestamp: recent })
+        if (updated?.observations[0]?.attributes) updated.observations[0].attributes["capability.id"] = "mutated"
       }
       await store.update("fast", { status: "completed", timestamp: recent })
       expect(recorded.filter(sql => /count\(\*\)::text AS observation_count/i.test(sql) && !/FOR UPDATE/i.test(sql))).toEqual([])
       expect(recorded.filter(sql => /o\.position::text AS position/i.test(sql))).toEqual([])
-      expect((await store.get("fast"))?.observations).toHaveLength(4)
+      const completedFast = await store.get("fast")
+      expect(completedFast?.observations).toHaveLength(4)
+      expect(completedFast?.observations[0]?.attributes?.["capability.id"]).toBe("cap-1")
 
       await store.create({ ...invocation("stale-cache"), createdAt: recent, updatedAt: recent })
       await store.update("stale-cache", { appendObservation: appended(1), timestamp: recent })
@@ -177,6 +181,12 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
       await expect(store.list({ triggeredBy: "webhook" })).resolves.toMatchObject({ invocations: [{ id: "fast" }] })
       await expect(store.listTriggeredBy()).resolves.toEqual(["webhook"])
       await expect(store.listTriggeredBy("reviewer")).resolves.toEqual(["webhook"])
+
+      await store.create({ ...invocation("conv-tg"), agentName: "reviewer", createdAt: recent, origin: "telegram", status: "completed", threadId: "thread-1", updatedAt: recent })
+      await store.create({ ...invocation("conv-slack"), agentName: "reviewer", createdAt: recent, origin: "slack", status: "completed", threadId: "thread-1", updatedAt: recent })
+      await store.create({ ...invocation("conv-other-agent"), agentName: "triage", createdAt: recent, origin: "telegram", status: "completed", threadId: "thread-1", updatedAt: recent })
+      await expect(store.list({ agentName: "reviewer", conversation: { origin: "telegram", threadId: "thread-1" } })).resolves.toMatchObject({ invocations: [{ id: "conv-tg" }] })
+      await expect(store.list({ conversation: { origin: "telegram", threadId: "thread-1" } })).resolves.toMatchObject({ invocations: [{ id: "conv-other-agent" }, { id: "conv-tg" }] })
     }
     finally {
       await pglite.close()

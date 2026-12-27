@@ -286,4 +286,34 @@ describe("Cloudflare SQL carrier discovery", () => {
     expect(deletePlan.some(detail => detail.includes("vitehub_realtime_document_updates_room_seq"))).toBe(true)
     expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'sqlite_sequence'").get()).toBeUndefined()
   })
+
+  it("initializes document tables once per RealtimeRoomSql instance across multiple rooms", async () => {
+    const db = new DatabaseSync(":memory:")
+    let ddlCalls = 0
+    const exec = (query: string, ...bindings: unknown[]) => {
+      const upper = query.trim().toUpperCase()
+      if (upper.startsWith("CREATE TABLE") || upper.startsWith("CREATE INDEX")) ddlCalls++
+      const params = bindings.map(value => value instanceof ArrayBuffer ? new Uint8Array(value) : value) as (string | number | Uint8Array | null)[]
+      if (upper.startsWith("SELECT")) {
+        return { toArray: () => db.prepare(query).all(...params) as Record<string, unknown>[] }
+      }
+      if (params.length === 0) db.exec(query)
+      else db.prepare(query).run(...params)
+      return { toArray: () => [] }
+    }
+    const { adapter } = createMemoryAdapter({
+      "a.md": { body: "one" },
+      "b.md": { body: "two" },
+      "c.md": { body: "three" },
+    })
+    const server = createTestServer(
+      { access: "public", document: adapter, editor: createStubEditor().editor },
+      { durable: { carrier: nativeSqlCarrier(exec) } },
+    )
+    for (const file of ["a.md", "b.md", "c.md"]) {
+      const client = await server.connect(file)
+      client.close()
+    }
+    expect(ddlCalls).toBe(3)
+  })
 })

@@ -1,7 +1,8 @@
 import { invariant, invariantError } from '@vite-hub/internal/invariant'
 import { parseProviderBudget, parseProgressBudget, parseReviewPushBudget, nextReviewPushBudget, parseDailyPassBudget, nextDailyPassBudget, validateBudgets, requireEvidence, progressCooldownMs, type InboxBudgets, type ProgressBudget, type ProgressGrant, type ProgressOutcome, type ProviderBudget, type ProviderAttempt, type ProviderAttemptOutcome, type ReviewPushBudget, type DailyPassBudget, nextMinorReviewRound, type AutomatedReviewClass } from './budgets.ts'
 
-import { parseSummary } from './summary.ts'
+import { failed } from './ci-evidence.ts'
+import { ciRecoveryFilter, dueWaitFilter, parseSummary, workerBlockerFilter } from './summary.ts'
 import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
@@ -446,7 +447,8 @@ export class PullRequestInbox {
     this.compactTerminal(s)
     const head = s.pr?.head?.sha
     const waitUntil = s.wait && !s.wait.wake && !(s.pr && nonDefaultBase(s.pr)) ? s.wait.retryAt ?? Number.MAX_SAFE_INTEGER : undefined
-    const value = JSON.stringify(s), summary = JSON.stringify({ ...summaryOf(s), waitUntil })
+    const failedChecks = s.wait && !s.wait.wake && s.generation === s.handled ? Object.values(s.checks).some(failed) : undefined
+    const value = JSON.stringify(s), summary = JSON.stringify({ ...summaryOf(s), waitUntil, failedChecks })
     const stored = this.stored.get(s)
     if (stored?.value !== value || stored.summary !== summary) {
       const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
@@ -1523,18 +1525,17 @@ export class PullRequestInbox {
     const waits = await this.waitingSnapshots(includeExternal || includeIdle ? '' : 'AND generation>handled')
     return waits.filter(snapshot => snapshot.generation > snapshot.handled || includeExternal && (snapshot.wait?.wake || snapshot.wait?.retryAt !== undefined) || includeIdle && !snapshot.wait?.wake)
   }
+  /** Older summaries lack the hint. Only an explicit false rules out a failed Actions run. */
+  async ciRecoveryCandidates(): Promise<Snapshot[]> {
+    const waits = await this.waitingSnapshots(ciRecoveryFilter)
+    return waits.filter(snapshot => !snapshot.wait?.wake)
+  }
   /** Skip unchanged waits until their retry time. Stacks, external probes and older summaries have no waitUntil. */
   async dueWaits(now: number): Promise<Snapshot[]> {
-    return await this.waitingSnapshots(`AND (generation>handled OR COALESCE(
-      CASE WHEN json_valid(summary) THEN json_extract(summary, '$.waitUntil') END <= ?, 1))`, [now])
+    return await this.waitingSnapshots(dueWaitFilter, [now])
   }
   async workerBlockerCandidates(): Promise<Snapshot[]> {
-    return await this.waitingSnapshots(`AND CASE
-      WHEN NOT json_valid(summary) THEN 1
-      WHEN json_type(summary, '$.wait') IS NOT 'object' THEN 1
-      ELSE json_extract(summary, '$.wait.kind')='external'
-        AND json_extract(summary, '$.wait.wake') IS NULL
-        AND json_extract(summary, '$.wait.retryAt') IS NULL END`)
+    return await this.waitingSnapshots(workerBlockerFilter)
   }
   private async waitingSnapshots(condition: string, args: number[] = []): Promise<Snapshot[]> {
     if (!this.repositories.length) return []

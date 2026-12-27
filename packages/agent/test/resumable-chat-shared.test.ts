@@ -279,9 +279,16 @@ it("keeps the original response open until the final shared chunk is committed",
     const session = await createSharedChatStreams({ journal: () => journal, ttlMs: 60_000 }).session("chat")
     const claim = await session.claim("message")
     if (claim.kind !== "claimed") throw new Error("Expected a new claim")
-    const response = await claim.complete(new Response("hello"), { waitUntil() {} })
+    const stream = controlledStream()
+    const response = await claim.complete(new Response(stream.body), { waitUntil() {} })
     const reader = response.body!.getReader()
-    await expect(reader.read()).resolves.toEqual({ done: false, value: encoder.encode("hello") })
+    const parts = ["hello", "a".repeat(128 * 1024), "b".repeat(128 * 1024), "tail"]
+    for (const part of parts) {
+      stream.controller.enqueue(encoder.encode(part))
+      const chunk = await reader.read()
+      expect(new TextDecoder().decode(chunk.value)).toBe(part)
+    }
+    stream.controller.close()
     const eof = reader.read()
     await writing
     try {
@@ -290,7 +297,7 @@ it("keeps the original response open until the final shared chunk is committed",
       openGate()
       await eof
     }
-    await expect((await session.latest())!.text()).resolves.toBe("hello")
+    await expect((await session.latest())!.text()).resolves.toBe(parts.join(""))
   } finally {
     client.close()
   }

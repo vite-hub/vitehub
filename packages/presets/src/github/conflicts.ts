@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { parseAllDocuments } from "yaml";
 import { isRuntimeRecord } from "../internal/runtime-type.ts";
 import { blobBatchSize, readBlobBatch } from "./blob-batch.ts";
+import { rewriteMatcher } from "./rewrite-matcher.ts";
 import { regenerateGitHubPnpmLockfile } from "./install.ts";
 import type { GitHubInstallSlots } from "./install.ts";
 import { isRecord } from "@vite-hub/internal/object";
@@ -203,18 +204,12 @@ function nextBlock(block: Block, line: string, first: boolean): Block {
 function competing(ours: string[], theirs: string[]): boolean {
   const headings = new Set(ours.filter(line => /^#{1,6}\s/.test(line)));
   if (theirs.some(line => headings.has(line))) return true;
-  const words = (line: string) => new Set(line.toLowerCase().match(/[\p{L}\p{N}`'-]+/gu));
-  for (const left of ours) {
-    const a = words(left);
-    if (a.size < 5) continue;
-    for (const right of theirs) {
-      const b = words(right);
-      if (right === left || b.size < 5) continue;
-      const shared = [...a].filter(word => b.has(word)).length;
-      if (shared / (a.size + b.size - shared) >= 0.8) return true;
-    }
-  }
-  return false;
+  const [indexed, probes] = ours.length < theirs.length ? [ours, theirs] : [theirs, ours];
+  const matches = rewriteMatcher(indexed, line => {
+    const words = new Set(line.toLowerCase().match(/[\p{L}\p{N}`'-]+/gu));
+    return words.size >= 5 ? words : undefined;
+  }, 0.8);
+  return probes.some(matches);
 }
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
