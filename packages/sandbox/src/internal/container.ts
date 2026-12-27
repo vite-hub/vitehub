@@ -420,27 +420,25 @@ interface CommandResult {
 }
 
 const daemonCheckTtlMs = 30_000;
-const daemonChecks = new Map<string, number>();
+const directDaemonChecks = new Map<string, number>();
 
-function daemonCheckKey(docker: string, isolated: boolean) {
+function daemonCheckKey(docker: string) {
   const path = docker.includes("/") || docker.includes("\\") ? "" : process.env.PATH ?? "";
-  return `${docker}\0${isolated ? "isolated" : "direct"}\0${path}\0${process.env.DOCKER_HOST ?? ""}\0${process.env.DOCKER_CONTEXT ?? ""}\0${process.env.DOCKER_CONFIG ?? ""}`;
+  return `${docker}\0${path}\0${process.env.DOCKER_HOST ?? ""}\0${process.env.DOCKER_CONTEXT ?? ""}\0${process.env.DOCKER_CONFIG ?? ""}`;
 }
 
 function invalidateDaemonCheck(docker: string) {
   const prefix = `${docker}\0`;
-  for (const key of daemonChecks.keys()) {
-    if (key.startsWith(prefix)) daemonChecks.delete(key);
+  for (const key of directDaemonChecks.keys()) {
+    if (key.startsWith(prefix)) directDaemonChecks.delete(key);
   }
 }
 
 async function assertContainerDaemon(options: NormalizedContainerOptions, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const isolated = options.egress.policy !== "direct";
-  const key = daemonCheckKey(options.docker, isolated);
-  const now = Date.now();
-  const cachedUntil = daemonChecks.get(key) ?? (!isolated ? daemonChecks.get(daemonCheckKey(options.docker, true)) : undefined);
-  if (cachedUntil !== undefined && now < cachedUntil) return;
+  const key = daemonCheckKey(options.docker);
+  if (!isolated && Date.now() < (directDaemonChecks.get(key) ?? 0)) return;
   try {
     const docker = (args: readonly string[]) => dockerCommand({ docker: options.docker, signal }, args);
     const version = await dockerReachable(docker(["version", "--format", "{{.Server.Version}}"]));
@@ -448,7 +446,7 @@ async function assertContainerDaemon(options: NormalizedContainerOptions, signal
     if (!major || Number(major[1]) < 28)
       throw invalid("Container Sandbox requires Docker Engine 28 or newer for isolated bridge gateway mode.");
     if (!isolated) {
-      daemonChecks.set(key, Date.now() + daemonCheckTtlMs);
+      directDaemonChecks.set(key, Date.now() + daemonCheckTtlMs);
       return;
     }
 
@@ -468,7 +466,6 @@ async function assertContainerDaemon(options: NormalizedContainerOptions, signal
       || !Array.isArray(platform.SecurityOptions)
       || platform.SecurityOptions.some(option => typeof option !== "string" || /rootless/i.test(option)))
       throw unsupportedPlatform();
-    daemonChecks.set(key, Date.now() + daemonCheckTtlMs);
   } catch (error) {
     invalidateDaemonCheck(options.docker);
     throw error;

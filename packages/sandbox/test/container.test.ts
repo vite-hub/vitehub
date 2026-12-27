@@ -210,12 +210,26 @@ describe("container Sandbox runtime", () => {
     }
     const calls = (await fake.calls()).map(call => call.argv);
     expect(calls.filter(argv => argv[0] === "ps")).toHaveLength(1);
-    expect(calls.filter(argv => argv[0] === "version")).toHaveLength(1);
-    expect(calls.filter(argv => argv[0] === "info")).toHaveLength(1);
+    expect(calls.filter(argv => argv[0] === "version")).toHaveLength(2);
+    expect(calls.filter(argv => argv[0] === "info")).toHaveLength(2);
     expect(calls).toContainEqual(["rm", "-f", "vitehub-sandbox-a", "vitehub-sandbox-a-broker"]);
     expect(calls).toContainEqual(["network", "rm", "vitehub-sandbox-a-net"]);
     const run = calls.find(argv => argv[0] === "run" && argv.includes("node:24"))!;
     expect(run).toEqual(expect.arrayContaining(["--label", `dev.vitehub.sandbox.owner=${host}:${process.pid}:${Math.round(performance.timeOrigin)}`]));
+  });
+
+  it("rejects a switch to Docker Desktop between isolated sessions", async () => {
+    const root = await tempRoot("vitehub-container-context-");
+    const selectDaemon = (os: string) => writeExecutable(root, "docker", `case "$1" in
+  version) echo 29.1.3 ;;
+  info) echo '{"KernelVersion":"6.8","OSType":"linux","OperatingSystem":"${os}","SecurityOptions":[]}' ;;
+esac`);
+    const docker = await selectDaemon("Ubuntu");
+    const sandbox = await resolveSandbox({ runtime: { docker, image: "node:24", kind: "container", networkPolicy: "deny-all" } }, {});
+    const first = await sandbox.open();
+    await first.close();
+    await selectDaemon("Docker Desktop");
+    await expect(sandbox.open()).rejects.toThrow(/requires rootful Docker Engine on native Linux/);
   });
 
   it("evicts the cached daemon check after a daemon error", async () => {
@@ -227,7 +241,6 @@ const { appendFileSync, existsSync, unlinkSync, writeSync } = require("node:fs")
 const argv = process.argv.slice(2)
 appendFileSync(${JSON.stringify(log)}, JSON.stringify(argv) + "\\n")
 if (argv[0] === "version") { writeSync(1, "29.1.3"); process.exit(0) }
-if (argv[0] === "info") { writeSync(1, JSON.stringify({ KernelVersion: "6.8.0-51-generic", OSType: "linux", OperatingSystem: "Ubuntu 24.04.1 LTS", SecurityOptions: ["name=apparmor"] })); process.exit(0) }
 if (argv[0] === "network" && argv[1] === "create" && existsSync(${JSON.stringify(state)})) {
   unlinkSync(${JSON.stringify(state)})
   writeSync(2, "daemon restarted")
@@ -235,7 +248,7 @@ if (argv[0] === "network" && argv[1] === "create" && existsSync(${JSON.stringify
 }
 process.exit(0)
 `);
-    const sandbox = await resolveSandbox({ runtime: { docker, image: "node:24", kind: "container" } }, {});
+    const sandbox = await resolveSandbox({ runtime: { docker, networkPolicy: "allow-all", image: "node:24", kind: "container" } }, {});
     const first = await sandbox.open();
     await first.close();
     const second = await sandbox.open();
@@ -250,7 +263,7 @@ process.exit(0)
 
     const calls = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[]);
     expect(calls.filter(argv => argv[0] === "version")).toHaveLength(2);
-    expect(calls.filter(argv => argv[0] === "info")).toHaveLength(2);
+    expect(calls.filter(argv => argv[0] === "info")).toHaveLength(0);
   });
 
   it("keeps credential values off the Docker command line and out of the Sandbox", async () => {
