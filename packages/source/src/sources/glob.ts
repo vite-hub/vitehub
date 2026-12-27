@@ -89,11 +89,11 @@ interface GlobKeyListing {
   keySet: Set<string>
 }
 
-type VerifiedDirMap = Map<string, true | Promise<boolean>>
+type PendingDirChecks = Map<string, Promise<boolean>>
 
 interface GlobKeyCache {
   paths?: { rootDir: string, promise: Promise<ResolvedGlobPaths> }
-  verifiedDirs?: { cwd: string, dirs: VerifiedDirMap }
+  pendingDirs?: { cwd: string, dirs: PendingDirChecks }
   snapshot?: { key: string, listing: Promise<GlobKeyListing> }
   latest?: { key: string, listing: GlobKeyListing }
 }
@@ -119,23 +119,23 @@ export function glob(input: GlobInput): FileSource<string> {
   async function getResolvedPaths(ctx: SourceContext): Promise<ResolvedGlobPaths> {
     const rootDir = resolveSourceRoot(ctx)
     const cache = cacheFor(ctx)
-    if (!cache.paths || cache.paths.rootDir !== rootDir) {
-      const promise = resolveGlobPaths(rootDir, options.cwd)
-      const entry = { rootDir, promise }
-      cache.paths = entry
-      promise.catch(() => {
-        if (cache.paths === entry) cache.paths = undefined
-      })
+    if (cache.paths?.rootDir === rootDir) return await cache.paths.promise
+    const entry = { rootDir, promise: resolveGlobPaths(rootDir, options.cwd) }
+    cache.paths = entry
+    try {
+      return await entry.promise
     }
-    return await cache.paths.promise
+    finally {
+      if (cache.paths === entry) cache.paths = undefined
+    }
   }
 
-  function getVerifiedDirs(ctx: SourceContext, cwd: string): VerifiedDirMap {
+  function getPendingDirs(ctx: SourceContext, cwd: string): PendingDirChecks {
     const cache = cacheFor(ctx)
-    if (!cache.verifiedDirs || cache.verifiedDirs.cwd !== cwd) {
-      cache.verifiedDirs = { cwd, dirs: new Map() }
+    if (!cache.pendingDirs || cache.pendingDirs.cwd !== cwd) {
+      cache.pendingDirs = { cwd, dirs: new Map() }
     }
-    return cache.verifiedDirs.dirs
+    return cache.pendingDirs.dirs
   }
 
   async function getContextKey(ctx: SourceContext) {
@@ -145,7 +145,6 @@ export function glob(input: GlobInput): FileSource<string> {
 
   async function refreshListing(ctx: SourceContext) {
     const cache = cacheFor(ctx)
-    if (options.keyCache === false) cache.verifiedDirs = undefined
     const paths = await getResolvedPaths(ctx)
     const key = `${paths.root}\0${paths.cwd}`
     const keys = (await collectGlobFilesWithPaths(paths, options)).keys
@@ -189,8 +188,8 @@ export function glob(input: GlobInput): FileSource<string> {
   async function resolveGlobFile(key: string, ctx: SourceContext): Promise<ResolvedGlobFile> {
     const paths = await getResolvedPaths(ctx)
     const followSymlinks = options.followSymlinks === true
-    const verifiedDirs = followSymlinks ? undefined : getVerifiedDirs(ctx, paths.cwd)
-    const file = await resolveRootedGlobFile(key, paths, followSymlinks, verifiedDirs)
+    const pendingDirs = followSymlinks ? undefined : getPendingDirs(ctx, paths.cwd)
+    const file = await resolveRootedGlobFile(key, paths, followSymlinks, pendingDirs)
     if (!file) throw missingKeyError(key)
     return file
   }
@@ -202,7 +201,7 @@ export function glob(input: GlobInput): FileSource<string> {
       const cache = cacheFor(ctx)
       cache.snapshot = undefined
       cache.paths = undefined
-      cache.verifiedDirs = undefined
+      cache.pendingDirs = undefined
       await getCachedListing(ctx)
     },
     async getKeys(ctx: SourceContext) {
@@ -265,9 +264,10 @@ async function resolveGlobPaths(rootDir: string, cwd = "."): Promise<ResolvedGlo
     loadNodePath(),
   ])
   const resolvedRoot = await realpath(resolve(rootDir))
+  if (cwd === ".") return { root: resolvedRoot, cwd: resolvedRoot }
   const normalizedCwd = isAbsolute(cwd)
     ? cwd
-    : normalizeSafeSourcePath(cwd === "." ? "" : cwd, { allowEmpty: true })
+    : normalizeSafeSourcePath(cwd, { allowEmpty: true })
   const resolvedCwdPath = isAbsolute(normalizedCwd) ? resolve(normalizedCwd) : resolve(resolvedRoot, normalizedCwd)
   const resolvedCwd = await realpath(resolvedCwdPath).catch((error: unknown) => {
     if (Reflect.get(Object(error), "code") === "ENOENT") throw sourceErrorDiagnostics.SOURCE_GLOB_CWD_MISSING({ cwd, path: resolvedCwdPath, cause: error })
@@ -288,33 +288,26 @@ interface ResolvedGlobFile {
 async function isSafeAncestorDir(
   dir: string,
   lstat: typeof import("node:fs/promises").lstat,
-  verifiedDirs?: VerifiedDirMap,
+  pendingDirs?: PendingDirChecks,
 ): Promise<boolean> {
-  if (!verifiedDirs) return !(await lstat(dir)).isSymbolicLink()
-  const cached = verifiedDirs.get(dir)
-  if (cached === true) return true
+  if (!pendingDirs) return !(await lstat(dir)).isSymbolicLink()
+  const cached = pendingDirs.get(dir)
   if (cached) return await cached
-  const check = lstat(dir).then(
-    (stats) => {
-      const safe = !stats.isSymbolicLink()
-      if (safe) verifiedDirs.set(dir, true)
-      else verifiedDirs.delete(dir)
-      return safe
-    },
-    (error) => {
-      verifiedDirs.delete(dir)
-      throw error
-    },
-  )
-  verifiedDirs.set(dir, check)
-  return await check
+  const check = lstat(dir).then(stats => !stats.isSymbolicLink())
+  pendingDirs.set(dir, check)
+  try {
+    return await check
+  }
+  finally {
+    pendingDirs.delete(dir)
+  }
 }
 
 async function resolveRootedGlobFile(
   key: string,
   paths: ResolvedGlobPaths,
   followSymlinks: boolean,
-  verifiedDirs?: VerifiedDirMap,
+  pendingDirs?: PendingDirChecks,
 ): Promise<ResolvedGlobFile | undefined> {
   const [{ lstat, realpath }, { isAbsolute, relative, resolve, sep }] = await Promise.all([
     loadNodeFs(),
@@ -343,7 +336,7 @@ async function resolveRootedGlobFile(
     const part = parts[index]
     if (part === undefined) continue
     current = resolve(current, part)
-    if (!(await isSafeAncestorDir(current, lstat, verifiedDirs))) return
+    if (!(await isSafeAncestorDir(current, lstat, pendingDirs))) return
   }
   const stats = await lstat(path)
   if (stats.isSymbolicLink()) return

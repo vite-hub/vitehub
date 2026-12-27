@@ -34,6 +34,27 @@ describe("@vite-hub/source glob symbolic links", () => {
     await expect(docs.getMeta?.("doc.md", ctx)).rejects.toThrow("glob could not find")
   })
 
+  it.each([
+    { cwd: ".", key: "docs/guide.md", error: "glob could not find" },
+    { cwd: "docs", key: "guide.md", error: "glob cwd escapes the source root" },
+  ])("rechecks directory links after reading metadata for $key", async ({ cwd, key, error }) => {
+    const root = await createRoot()
+    const outside = await createRoot()
+    const dir = join(root, "docs")
+    await mkdir(dir)
+    await writeFile(join(dir, "guide.md"), "public")
+    await writeFile(join(outside, "guide.md"), "secret")
+
+    const docs = glob({ cwd, include: "**/*.md" })
+    const ctx = { rootDir: root }
+    await expect(docs.getMeta?.(key, ctx)).resolves.toBeDefined()
+
+    await rm(dir, { recursive: true })
+    await symlink(outside, dir, "dir")
+    await expect(docs.getItem(key, ctx)).rejects.toThrow(error)
+    await expect(docs.getMeta?.(key, ctx)).rejects.toThrow(error)
+  })
+
   it("rejects a file whose parent directory becomes a symbolic link", async () => {
     const root = await createRoot()
     const outside = await createRoot()
@@ -146,7 +167,7 @@ describe("@vite-hub/source glob symbolic links", () => {
     await expect(docs.getKeys({ rootDir: workspace })).resolves.toEqual([])
   })
 
-  it("still rejects leaf symlink swaps after sibling reads populate the ancestor directory cache", async () => {
+  it("rejects leaf symlink swaps after sibling reads", async () => {
     const root = await createRoot()
     const outside = await createRoot()
     await mkdir(join(root, "a", "b", "c"), { recursive: true })
@@ -168,7 +189,7 @@ describe("@vite-hub/source glob symbolic links", () => {
     await expect(docs.getMeta?.("a/b/c/second.md", ctx)).rejects.toThrow("glob could not find")
   })
 
-  it("clears cached ancestor directory verification on prepare and evicts rejected cwd path resolution", async () => {
+  it("refreshes keys on prepare and retries rejected cwd path resolution", async () => {
     const root = await createRoot()
     const outside = await createRoot()
     await writeFile(join(outside, "guide.md"), "secret")
