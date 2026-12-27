@@ -30,7 +30,8 @@ import { assertEmailBuildDriver, assertHostService, browserProviderWarning, defa
 import type { HostSelectedService } from "./internal/feature-support.ts"
 import { assertFeaturePackages, hostFeaturePackages, isPackageInstalled, isPackageInstalledInApp, requireOptionalOwner } from "./internal/optional-owners.ts"
 import { commentsOffPlugin, flagsImports, optionalOwnerEntriesPlugin, optionalOwnerImportsPlugin, ownerModules } from "./internal/owner-modules.ts"
-import { featureOptionsResolved, withAuthDefinitionPlugins, withCmsStorePlugins } from "./internal/cms-store-features.ts"
+import { featureOptionsResolved, withCmsStorePlugins } from "./internal/cms-store-features.ts"
+import { guardFrameworkPlugins } from "./internal/framework-entry.ts"
 import { definitionFeaturesRootPlugin, resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { assertQueueDriverHost, assertViteHubOptions, queueConfigObject } from "./option-checks.ts"
 import { withPrintedDiagnostics } from "./hook-errors.ts"
@@ -1882,13 +1883,18 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  */
 export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   assertViteHubOptions(options, "`vitehub()`")
-  const create = (resolved: ViteHubOptions) => withCmsStorePlugins(withWebPush(withAnalytics(withComments(resolved))), variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)))
+  const plain = (variant: ViteHubOptions) => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases))
+  const create = (resolved: ViteHubOptions, discoverAuth = false) => {
+    const configured = withWebPush(withAnalytics(withComments(resolved)))
+    if (featureOptionsResolved(resolved)) return plain(configured)
+    return withCmsStorePlugins(configured, plain, { auth: discoverAuth, onPlugins: guardFrameworkPlugins })
+  }
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }
   const rootPlugin = (rootOptions = earlyOptions, validate?: () => void) => withPrintedDiagnostics(definitionFeaturesRootPlugin(rootOptions, project, validate))
   const build = (configured: ViteHubOptions) => configured.auth === undefined
-    ? [...withAuthDefinitionPlugins(configured, create), rootPlugin({ ...earlyOptions, auth: false })]
+    ? [...create(configured, true), rootPlugin({ ...earlyOptions, auth: false })]
     : [...create(configured), rootPlugin()]
   try {
     const resolved = resolveDefinitionFeatures(earlyOptions, project)

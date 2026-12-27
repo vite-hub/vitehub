@@ -3733,6 +3733,7 @@ async function executeAgentInvocation<
     && reservedJournal.journal.claimStatus === "owned"
     ? reservedJournal.journal
     : undefined
+  const hasCapacity = Boolean(definition && inspectAgentCapacity(definition))
   try {
     if (reusableReservation) {
       invocationJournal = reusableReservation
@@ -3747,6 +3748,7 @@ async function executeAgentInvocation<
           ...(boundRunId ? { run: { ...context.run, runId: boundRunId } } : {}),
         }, {
           agentName: agentInvocationName(typedDefinition, context),
+          hasCapacity,
           cancellationDriver: invocationCancellationDriver(typedDefinition),
           executionMode: workflowAttempt ? "workflow" : "inline",
           ...(workflowAttempt || sharedChat ? { driverAtMostOnce: true } : {}),
@@ -3825,9 +3827,9 @@ async function executeAgentInvocation<
   let preparedInvocation: AgentInvocationContext<TRuntimeConfig, CALL_OPTIONS> | undefined
   let release: (() => void) | undefined
   try {
-    await invocationJournal?.watchCancellation(invocationCancellationDriver(definition))
+    await invocationJournal?.watchCancellation(invocationCancellationDriver(definition), { deferPoll: invocationJournal.createdNew && !hasCapacity })
     input.abortSignal?.throwIfAborted()
-    if (definition && inspectAgentCapacity(definition)) {
+    if (hasCapacity) {
       preparedInvocation = await createAgentInvocationContextWithWorkflowFailureDelivery(
         asAgentDefinitionBoundary<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent),
         context,

@@ -13,6 +13,8 @@ export interface KVBatchStorage {
   getMany(keys: readonly string[], options?: TransactionOptions): Promise<unknown[]>
   /** Reads a driver's own list results, including keys written before the key limit. */
   getListedValues(keys: readonly string[]): Promise<unknown[]>
+  /** Removes keys in batches when the underlying driver supports batch deletion. */
+  removeItems?(keys: readonly string[], options?: TransactionOptions): Promise<void>
   setMany(entries: readonly { key: string, value: StorageValue | undefined }[], options?: TransactionOptions): Promise<void>
 }
 
@@ -90,6 +92,7 @@ export function createKVStorage(driver: Driver & {
     if (setItemRaw) driver.setItemRaw = guardKey(setItemRaw)
     if (setItems) driver.setItems = guardItems(setItems)
   }
+  const guardedRemoveItems = driver.removeItems
   if (setItem) {
     driver.setItem = (key, text, options) => {
       if (!keyLengthChecked) assertKVKeyLength(key)
@@ -126,6 +129,13 @@ export function createKVStorage(driver: Driver & {
       return readMany(storage, keys, options)
     },
     getListedValues: keys => readMany(getListedStorage(), keys),
+    ...(guardedRemoveItems ? {
+      async removeItems(keys: readonly string[], options: TransactionOptions = {}) {
+        if (keys.length === 0) return
+        const normalized = keys.map(key => normalizeKey(key))
+        await guardedRemoveItems.call(driver, normalized, options)
+      },
+    } : {}),
     async setMany(entries, options) {
       if (!Array.isArray(entries)) throw kvErrorDiagnostics.KV_INVALID_BATCH({ operation: "setMany" })
       const latest = new Map<string, StorageValue | undefined>()

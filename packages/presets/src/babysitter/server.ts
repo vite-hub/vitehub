@@ -64,7 +64,7 @@ import { diagnosedWait, recheckDiagnosis } from "./ci-diagnosis.ts";
 import { hasFailedActions, rerunFailedActions } from "./ci-recovery.ts";
 import { createBabysitterStatusRecovery, isWorkerBlocker } from "./status-recovery.ts";
 import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaces } from "./pr-workspaces.ts";
-import type { BabysitterRepositories } from "./repositories.ts";
+import { bootstrapRepositoriesWithLimit, type BabysitterRepositories } from "./repositories.ts";
 import { createBabysitterCheckRuns } from "./check-run.ts";
 import { errorCauses, isAbortError, isTransientNetworkError, retryTransient } from "./transient.ts";
 import { babysitterQueueHealth, type BabysitterSchedulerHealth } from "./queue-health.ts";
@@ -1886,14 +1886,14 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const bootstrapRepositories = new Set(eventScopedBootstrap ? [] : repositories);
     step("bootstrap");
     const bootstrap = new Map(bootstrapRepositories.size ? await pullRequestInbox.metaEntries(bootstrapPrefix) : []);
-    for (const repository of bootstrapRepositories) {
-      step("bootstrap", repository);
+    await bootstrapRepositoriesWithLimit([...bootstrapRepositories], step, async (repository) => {
+      signal.throwIfAborted();
       const key = bootstrapPrefix + repository;
       const previous = bootstrap.get(key);
-      if (isRuntimeRecord(previous) && hasRuntimeType(previous.at, "string") && Date.now() - Date.parse(previous.at) < 30 * 60_000) continue;
+      if (isRuntimeRecord(previous) && hasRuntimeType(previous.at, "string") && Date.now() - Date.parse(previous.at) < 30 * 60_000) return;
       const nextKey = `${key}:next`;
       const next = bootstrap.get(nextKey);
-      if (typeof next === "number" && next > Date.now()) continue;
+      if (typeof next === "number" && next > Date.now()) return;
       await pullRequestInbox.setMeta(nextKey, Date.now() + 2 * 60_000, signal);
       try {
         const prs = await readPulls(repository, { state: "open", limit: 10_000 }, signal);
@@ -1905,7 +1905,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         await noteForgeQuota(error, "bootstrap");
         schedulerError("babysitter.bootstrap.failed", error, { repository });
       }
-    }
+    });
     step("main-repair");
     await checkMainRepairs(repositories, track, signal);
     step("fork-head-sweep");

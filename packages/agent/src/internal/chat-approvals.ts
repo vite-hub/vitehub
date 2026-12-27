@@ -409,6 +409,7 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
       const reader = stream.getReader()
       const decoder = framed ? new TextDecoder() : undefined
       let pending = ""
+      let tail = ""
       return new ReadableStream({
         async pull(controller) {
           try {
@@ -420,9 +421,10 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
             }
             if (decoder) {
               // SAFETY: UI message stream Responses carry encoded SSE bytes.
-              pending += decoder.decode(chunk.value as Uint8Array, { stream: true })
-              const hasCr = pending.includes("\r")
-              if (pending.includes("\n\n") || (hasCr && sseFrameDelimiterPattern.test(pending))) {
+              const text = decoder.decode(chunk.value as Uint8Array, { stream: true })
+              pending += text
+              if (sseFrameDelimiterPattern.test(text) || (tail && sseFrameDelimiterPattern.test(tail + text.slice(0, 3)))) {
+                const hasCr = pending.includes("\r")
                 if (!pending.includes('"tool-')) {
                   if (!hasCr && pending.endsWith("\n\n")) pending = ""
                   else if (!hasCr) pending = pending.slice(pending.lastIndexOf("\n\n") + 2)
@@ -448,6 +450,9 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
                     }
                   }
                 }
+                tail = pending.slice(-3)
+              } else {
+                tail = text.length >= 3 ? text.slice(-3) : (tail + text).slice(-3)
               }
             } else await observeChunk(chunk.value)
             controller.enqueue(chunk.value)

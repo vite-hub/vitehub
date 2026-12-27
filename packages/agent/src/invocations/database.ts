@@ -209,7 +209,7 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
         const existing = adapters.get(identity)
         if (existing) return existing
         const schemaId = readSchemaIdentity(runtimeDatabase) ?? identity
-        if (!probed.has(schemaId)) {
+        if (!d1Client(client) && !probed.has(schemaId)) {
           for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
           probed.add(schemaId)
         }
