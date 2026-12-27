@@ -1128,6 +1128,27 @@ describe("workspace host sessions", () => {
     await session.close()
   })
 
+  it("tracks added, changed, removed and untouched files across host commits", async () => {
+    const { docs, host } = memoryWorkspace()
+    const session = await docs.startSession({ host })
+    await session.writeFile("changed.txt", "before")
+    await session.writeFile("removed.txt", "before")
+    await session.writeFile("untouched.txt", "before")
+    await session.commit()
+
+    await session.rm("removed.txt")
+    await session.writeFile("changed.txt", "after")
+    await session.writeFile("added.txt", "after")
+    await session.commit()
+
+    await expect(session.diff()).resolves.toMatchObject({ entries: [] })
+    await expect(docs.readFile("changed.txt")).resolves.toBe("after")
+    await expect(docs.readFile("added.txt")).resolves.toBe("after")
+    await expect(docs.readFile("untouched.txt")).resolves.toBe("before")
+    await expect(docs.exists("removed.txt")).resolves.toBe(false)
+    await session.close()
+  })
+
   it("keeps the provider revision after a no-op publication", async () => {
     const docs = workspace()
     const targetParent = await mkdtemp(join(tmpdir(), "vitehub-revision-target-"))
