@@ -143,11 +143,22 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
   const hit = await getCachedViewer(cacheKey)
   if (hit) return hit
 
+  try {
+    return await compileConsoleViewer(root, section, entry, page, primaryFile, cacheKey)
+  }
+  catch (error) {
+    failedViewerRoots.add(resolve(root))
+    viewerCache.delete(cacheKey)
+    throw error
+  }
+}
+
+async function compileConsoleViewer(root: string, section: string, entry: string, page: string | undefined, primaryFile: string | undefined, cacheKey: string): Promise<ConsoleViewerBundle> {
   const started = Date.now()
   const primaryStamp = primaryFile ? await createStamp(primaryFile) : undefined
   const input = normalizePath(resolve(root, ".vitehub-console-viewer.js"))
   const globs = new Set<string>()
-  const styleDependencies = new Set<string>()
+  const assetDependencies = new Set<string>()
   let viewerConfig: ResolvedConfig
   const result = await build({
     root,
@@ -169,14 +180,21 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
           else if (pattern?.startsWith("/")) globs.add(resolve(root, pattern.slice(1)))
           else globs.add(resolve(root, "**/*"))
         }
+        for (const match of source.matchAll(/\bnew\s+URL\s*\(\s*(["'`])([^"'`]+)\1\s*,\s*import\.meta\.url/g)) {
+          const path = match[2]!.split(/[?#]/, 1)[0]
+          if (!path || /^(?:[a-z]+:|\/\/)/i.test(path)) continue
+          const base = path.startsWith("/") ? root : dirname(id.split("?", 1)[0]!)
+          if (path.includes("${")) globs.add(resolve(base, path.replace(/^\//, "").replace(/\${[^}]*\}/g, "**")))
+          else assetDependencies.add(resolve(base, path.replace(/^\//, "")))
+        }
         if (!isCSSRequest(id)) return
         const css = /@(?:import|use|forward)\b/i.test(source) ? await preprocessCSS(source, id, viewerConfig) : { code: source, deps: undefined }
-        for (const file of css.deps ?? []) styleDependencies.add(file)
+        for (const file of css.deps ?? []) assetDependencies.add(file)
         for (const match of css.code.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)]+))\s*\)/gi)) {
           const url = (match[1] ?? match[2] ?? match[3]!).split(/[?#]/, 1)[0]
           if (!url || /^(?:[a-z]+:|\/\/)/i.test(url)) continue
           const base = url.startsWith("/") ? root : dirname(id.split("?", 1)[0]!)
-          styleDependencies.add(resolve(base, decodeURI(url.replace(/^\//, ""))))
+          assetDependencies.add(resolve(base, decodeURI(url.replace(/^\//, ""))))
         }
       },
     }, {
@@ -197,10 +215,6 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
         output: { exports: "default", globals: { vue: "Vue" }, codeSplitting: false },
       },
     },
-  }).catch((error: unknown) => {
-    failedViewerRoots.add(resolve(root))
-    viewerCache.delete(cacheKey)
-    throw error
   })
   const buildResult = Array.isArray(result) ? result[0] : result
   const files = buildResult && "output" in buildResult ? buildResult.output : []
@@ -215,7 +229,7 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
     throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_COMPONENTS_INVALID({ entry })
   }
   const bundle: ConsoleViewerBundle = { section, entry, code, css }
-  const depPaths = collectLocalModulePaths([...(script.moduleIds ?? []), ...styleDependencies], input, primaryFile)
+  const depPaths = collectLocalModulePaths([...(script.moduleIds ?? []), ...assetDependencies], input, primaryFile)
   const deps = (await Promise.all(depPaths.map(createStamp))).filter((stamp): stamp is FileStamp => stamp !== undefined)
   if (primaryStamp || depPaths.length || globs.size) {
     const depFiles = new Set(depPaths)
