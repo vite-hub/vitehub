@@ -2,7 +2,7 @@ import * as v from "valibot"
 import { createMessage, isAttachmentData, isAttachmentPart } from "./messages.ts"
 import { normalizeAgentInvoker } from "./invoker.ts"
 import { chatMessageHeaderPartType } from "./internal/chat-message-header.ts"
-import { chatOmittedAttachments } from "./internal/input-attachments.ts"
+import { chatOmittedAttachments, type ChatOmittedAttachment } from "./internal/input-attachments.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 
 import type {
@@ -452,13 +452,19 @@ function selectChatHistory(messages: UIMessageLike[], triggerHistory: AgentChatT
   return { ageDropped: sessionMessages.slice(0, sessionMessages.length - recent.length), selected: recent.slice(-limit) }
 }
 
-function carryAgeOmissions(messages: Message[], ageDropped: UIMessageLike[]): Message[] {
-  const expired = ageDropped.flatMap(message => (message.parts ?? []).flatMap(part => {
-    if (part?.type !== chatMessageHeaderPartType || !("data" in part)) return []
-    return chatOmittedAttachments(part.data)
-      .filter(item => item.reason === "max-age")
-      .map(item => ({ ...item, messageId: message.id }))
-  }))
+function carryAgeOmissions(messages: Message[], ageDropped: UIMessageLike[], selected: UIMessageLike[]): Message[] {
+  const expired: ChatOmittedAttachment[] = []
+  let selectedSet: Set<UIMessageLike> | undefined
+  for (const message of ageDropped) {
+    for (const part of message.parts ?? []) {
+      if (part?.type !== chatMessageHeaderPartType || !("data" in part)) continue
+      for (const item of chatOmittedAttachments(part.data)) {
+        if (item.reason !== "max-age") continue
+        selectedSet ??= new Set(selected)
+        if (!selectedSet.has(message)) expired.push({ ...item, messageId: message.id })
+      }
+    }
+  }
   if (!expired.length) return messages
   const current = messages.at(-1)
   if (!current || current.role !== "user") return messages
@@ -546,7 +552,7 @@ export function createChatMessageTriggerInput<TRuntimeConfig extends AgentRuntim
           user: triggerInput?.user,
         },
       },
-      messages: carryAgeOmissions(uiMessagesToAgentMessages(selectedMessages), ageDropped.filter(message => !selectedMessages.includes(message))),
+      messages: carryAgeOmissions(uiMessagesToAgentMessages(selectedMessages), ageDropped, selectedMessages),
       timeout: triggerInput?.timeout,
     },
     selectedMessages,
