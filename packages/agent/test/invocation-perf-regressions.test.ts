@@ -401,9 +401,15 @@ describe("Postgres incremental search/capabilityIds and SQL-side observation pro
       )).rows.map(r => String(r["QUERY PLAN"])).join("\n")
       expect(plan).toContain("proj_invocations_observations_name")
 
-      const name = randomBytes(4000).toString("base64")
-      await store.update("live", { observation: { name, sequence: 501, timestamp: ts, type: "run" }, timestamp: ts })
-      expect((await store.get("live", { observationNames: [name] }))?.observations.map(o => o.sequence)).toEqual([501])
+      const longName = randomBytes(4000).toString("base64")
+      await store.create(makeInvocation("long-name"))
+      const longSequence = (await pglite.query("SELECT sequence::text AS sequence FROM proj_invocations WHERE id = 'long-name'")).rows[0]!.sequence
+      await pglite.query(
+        "INSERT INTO proj_invocations_observations (invocation_sequence, name, observation) VALUES ($1::bigint, $2, $3)",
+        [longSequence, longName, JSON.stringify({ name: longName, sequence: 1, timestamp: ts, type: "run" })],
+      )
+      expect((await store.get("long-name", { observationNames: [longName] }))?.observations.map(o => o.sequence)).toEqual([1])
+      expect((await store.getMany(["long-name"], { observationNames: [longName, "agent.invocation.finish"] }))[0]?.observations.map(o => o.sequence)).toEqual([1])
     }
     finally {
       await pglite.close()
