@@ -1,5 +1,5 @@
 import { defineErrors } from "@vite-hub/runtime"
-import { verifyJwsAccessToken } from "better-auth/oauth2"
+import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose"
 
 import { findAccessPolicyPlugin } from "./access-policy.ts"
 import { authForRequest } from "./auth-instance.ts"
@@ -99,14 +99,26 @@ export interface McpOAuthAuth {
   }
 }
 
+interface ParsedResource {
+  identifier: string
+  origin: string
+  path: string
+  search: string
+}
+
 interface McpOAuthState {
   issuer: string
   resources: string[]
+  parsedResources: readonly ParsedResource[]
   scopes: string[]
   trustProxyHeaders: boolean
 }
 
+const stateCache = new WeakMap<McpOAuthAuth, McpOAuthState>()
+
 export async function stateOf(auth: McpOAuthAuth): Promise<McpOAuthState> {
+  const cached = stateCache.get(auth)
+  if (cached) return cached
   const context = await auth.$context
   const plugins = context.options.plugins ?? []
   const provider = plugins.find(plugin => plugin.id === "oauth-provider")?.options
@@ -115,7 +127,13 @@ export async function stateOf(auth: McpOAuthAuth): Promise<McpOAuthState> {
   const jwtOptions = plugins.find(plugin => plugin.id === "jwt")?.options
   const issuer = isRecord(jwtOptions) && isRecord(jwtOptions.jwt) && typeof jwtOptions.jwt.issuer === "string" ? jwtOptions.jwt.issuer : context.baseURL
   const scopes = isRecord(provider) && Array.isArray(provider.scopes) ? provider.scopes.filter((scope): scope is string => typeof scope === "string") : baseScopes
-  return { issuer: issuer.replace(/\/+$/, ""), resources, scopes, trustProxyHeaders: trustsProxyHeaders(context.options) }
+  const parsedResources = resources.map((identifier) => {
+    const parsed = new URL(identifier)
+    return { identifier, origin: parsed.origin, path: parsed.pathname.replace(/\/+$/, ""), search: parsed.search }
+  })
+  const state: McpOAuthState = { issuer: issuer.replace(/\/+$/, ""), parsedResources, resources, scopes, trustProxyHeaders: trustsProxyHeaders(context.options) }
+  stateCache.set(auth, state)
+  return state
 }
 
 export const pathOf = (url: string): string => new URL(url).pathname.replace(/\/+$/, "")
@@ -158,7 +176,7 @@ const d1InChunkSize = 90
 const usageBatchLimit = 1000
 
 interface CachedJwks {
-  jwks: { keys: Array<Record<string, string>> }
+  resolveKey: ReturnType<typeof createLocalJWKSet>
   algorithms: string[]
   kids: Set<string>
   fetchedAt: number
@@ -169,14 +187,8 @@ const jwksCache = new WeakMap<McpOAuthAuth, CachedJwks>()
 const jwksInFlight = new WeakMap<McpOAuthAuth, Promise<CachedJwks | undefined>>()
 
 function jwtHeaderKid(token: string): string | undefined {
-  const dot = token.indexOf(".")
-  if (dot <= 0) return undefined
-  const segment = token.slice(0, dot)
-  const padded = segment.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(segment.length / 4) * 4, "=")
   try {
-    const bytes = Uint8Array.from(atob(padded), char => char.charCodeAt(0))
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes))
-    return isRecord(parsed) && typeof parsed.kid === "string" ? parsed.kid : undefined
+    return decodeProtectedHeader(token).kid
   }
   catch {
     return undefined
@@ -189,8 +201,7 @@ function parseJwks(jwks: unknown, now: number): CachedJwks | undefined {
   if (!algorithms.length) return undefined
   const kids = new Set(keys.flatMap(key => typeof key.kid === "string" ? [key.kid] : []))
   return {
-    // SAFETY: The value has a `keys` array of JSON Web Keys, which is a JSON Web Key Set.
-    jwks: jwks as { keys: Array<Record<string, string>> },
+    resolveKey: createLocalJWKSet({ keys }),
     algorithms,
     kids,
     fetchedAt: now,
@@ -259,7 +270,8 @@ export async function verifyMcpRequest(request: Pick<Request, "headers" | "url">
   const state = await stateOf(auth)
   const url = new URL(request.url)
   const origin = clientRequestOrigin(request, state.trustProxyHeaders)
-  const resource = options.resource ?? state.resources.find(entry => new URL(entry).origin === origin && pathOf(entry) === url.pathname.replace(/\/+$/, ""))
+  const normalizedPath = url.pathname.replace(/\/+$/, "")
+  const resource = options.resource ?? state.parsedResources.find(entry => entry.origin === origin && entry.path === normalizedPath)?.identifier
   return await verifyToken(token, auth, state, resource, url.pathname)
 }
 
@@ -273,20 +285,20 @@ const bearerToken = (headers: Pick<Headers, "get">): string | undefined => /^Bea
 export async function verifyAppAccessToken(token: string, origin: string, url: URL, instance: object): Promise<McpTokenResult> {
   const auth = mcpOAuthAuth(instance)
   const state = await stateOf(auth)
-  return await verifyToken(token, auth, state, appResourceAt(state.resources, origin, url), url.pathname)
+  return await verifyToken(token, auth, state, appResourceAt(state.parsedResources, origin, url), url.pathname)
 }
 
-function appResourceAt(resources: readonly string[], origin: string, url: URL): string | undefined {
-  const atOrigin = resources.map(identifier => ({ identifier, url: new URL(identifier) })).filter(entry => entry.url.origin === origin)
+function appResourceAt(resources: readonly ParsedResource[], origin: string, url: URL): string | undefined {
+  const atOrigin = resources.filter(entry => entry.origin === origin)
   if (atOrigin.length <= 1) return atOrigin[0]?.identifier
   const path = url.pathname.replace(/\/+$/, "")
-  const matching = atOrigin.map(entry => ({ ...entry, path: entry.url.pathname.replace(/\/+$/, "") }))
+  const matching = atOrigin
     .filter(entry => path === entry.path || path.startsWith(`${entry.path}/`))
     .sort((first, second) => second.path.length - first.path.length)
   const longest = matching[0]?.path
   if (longest === undefined) return atOrigin[0]?.identifier
   const atPath = matching.filter(entry => entry.path === longest)
-  return (atPath.find(entry => entry.url.search === url.search) ?? atPath.find(entry => !entry.url.search))?.identifier
+  return (atPath.find(entry => entry.search === url.search) ?? atPath.find(entry => !entry.search))?.identifier
 }
 
 async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthState, resource: string | readonly string[] | undefined, path: string): Promise<McpTokenResult> {
@@ -294,10 +306,9 @@ async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthSta
     [mcpErrors.AUTH_MCP_TOKEN_INVALID({ cause, clientId, detail, reason }), undefined]
   if (!resource?.length) return refuse("wrong_resource", `${path} is not a resource of \`mcpOAuth()\`.`)
   const audience = typeof resource === "string" ? resource : [...resource]
-  const verifyWith = (entry: CachedJwks) => verifyJwsAccessToken(token, {
-    jwksFetch: async () => entry.jwks,
-    verifyOptions: { algorithms: entry.algorithms, audience, clockTolerance: clockToleranceSeconds, issuer: state.issuer, requiredClaims: ["exp", "sub"] },
-  })
+  const verifyWith = async (entry: CachedJwks) => (await jwtVerify(token, entry.resolveKey, {
+    algorithms: entry.algorithms, audience, clockTolerance: clockToleranceSeconds, issuer: state.issuer, requiredClaims: ["exp", "sub"],
+  })).payload
   const { entry, fromCache } = await resolveJwks(auth, jwtHeaderKid(token))
   if (!entry) return refuse("no_keys", "the Auth has no signing keys.")
   let payload: Record<string, unknown>

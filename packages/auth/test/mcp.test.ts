@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite"
 import { oauthProvider } from "@better-auth/oauth-provider"
 import { admin, bearer, jwt } from "better-auth/plugins"
 import { createRequestLogger, initLogger } from "evlog"
+import { CompactSign, decodeJwt } from "jose"
 import { HTTPError } from "nitro/h3"
 import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -724,6 +725,47 @@ describe("MCP verification caching and parallel DB checks", () => {
     const [thirdError] = await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth })
     expect(thirdError).toBeUndefined()
     expect(getJwks).toHaveBeenCalledTimes(2)
+  })
+
+  it("rejects a signed access token with a nonnumeric issued-at claim", async () => {
+    const auth = await setup()
+    const { accessToken } = await signInAgent(auth)
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519")
+    const key = { ...publicKey.export({ format: "jwk" }), alg: "EdDSA", kid: "test", use: "sig" }
+    const verifier: McpOAuthAuth = { ...auth.auth, api: { ...auth.auth.api, getJwks: async () => ({ keys: [key] }) } }
+    const claims = decodeJwt(accessToken)
+    const issue = (iat: unknown) => new CompactSign(Buffer.from(JSON.stringify({ ...claims, iat })))
+      .setProtectedHeader({ alg: key.alg, kid: key.kid }).sign(privateKey)
+    expect((await verifyMcpRequest(mcpRequest(await issue(claims.iat)), { auth: verifier }))[0]).toBeUndefined()
+    expect((await verifyMcpRequest(mcpRequest(await issue("invalid")), { auth: verifier }))[0]).toMatchObject({ data: { reason: "malformed" } })
+  })
+
+  it("caches imported CryptoKeys across verifications and re-imports after kid rotation", async () => {
+    const auth = await setup()
+    const { accessToken } = await signInAgent(auth)
+    const realJwks = await auth.auth.api.getJwks() as { keys: Array<Record<string, unknown>> }
+    const importSpy = vi.spyOn(crypto.subtle, "importKey")
+    try {
+      for (let i = 0; i < 10; i++) {
+        const [error] = await verifyMcpRequest(mcpRequest(accessToken), { auth: auth.auth })
+        expect(error).toBeUndefined()
+      }
+      expect(importSpy).toHaveBeenCalledTimes(1)
+
+      importSpy.mockClear()
+      const { publicKey } = generateKeyPairSync("ed25519")
+      const staleKey = { ...publicKey.export({ format: "jwk" }), alg: "EdDSA", kid: "rotated-old-kid", use: "sig" }
+      let rotated = false
+      const rotatingAuth: McpOAuthAuth = { ...auth.auth, api: { ...auth.auth.api, getJwks: async () => rotated ? realJwks : { keys: [staleKey] } } }
+      expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth }))[0]).toMatchObject({ code: "AUTH_MCP_TOKEN_INVALID" })
+      rotated = true
+      expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth }))[0]).toBeUndefined()
+      expect((await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth }))[0]).toBeUndefined()
+      expect(importSpy).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      importSpy.mockRestore()
+    }
   })
 
   it("runs post-JWT DB checks in parallel while preserving exact error precedence", async () => {
