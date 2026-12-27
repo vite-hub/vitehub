@@ -211,26 +211,6 @@ function elementChildren(node: Extract<ComarkNode, unknown[]>): ComarkNode[] {
   return node.slice(2) as ComarkNode[]
 }
 
-function searchExamples(sources: Record<string, string>, options: DocsExamplesOptions): ComarkPlugin {
-  const exampleTags = new Set(options.tags ?? defaultExampleTags)
-  const visit = (nodes: ComarkNode[]): void => {
-    for (const node of nodes) {
-      if (typeof node === "string" || node[0] === null) continue
-      const children = elementChildren(node)
-      if (!exampleTags.has(node[0])) {
-        visit(children)
-        continue
-      }
-      const name = typeof node[1].name === "string" ? node[1].name : undefined
-      if (!name) continue
-      const source = Object.hasOwn(sources, name) ? sources[name] : undefined
-      if (source === undefined) throw docsErrorDiagnostics.DOCS_EXAMPLE_MISSING({ name })
-      node.splice(2, node.length, ["pre", { language: "vue" }, ["code", {}, source.trim()]])
-    }
-  }
-  return { name: "docs-examples", post: state => visit(state.tree.nodes) }
-}
-
 /**
  * Parse Markdown with the plugins of `docsMarkdown()`. The client renders the nodes with comark-ui's components.
  */
@@ -278,10 +258,11 @@ const searchVisualOff: PresetOptions = {
 export function createDocsSearchParser(options: DocsParserOptions = {}): (markdown: string) => Promise<DocsDocument> {
   const extra = options.plugins ?? []
   const { settings, sources } = resolveExamplesConfig(options)
-  const examplePlugin = searchExamples(sources, settings)
+  const examplePlugin = examples(markdown => parseExample(markdown), sources, settings, false)
   const comarkUiOptions: PresetOptions = { ...options.comarkUi, ...searchVisualOff }
   const ordered = [alert(), taskList(), components(), attributes(), ...docsBlocks(comarkUiOptions), toc({ depth: 3, searchDepth: 2 }), examplePlugin, ...extra]
   const plugins = deduplicatePlugins(ordered, examplePlugin)
+  const parseExample = createMarkdownParser({ autoClose: true, plugins })
   const parse = createMarkdownParser({ autoClose: true, plugins: [...plugins, docsSearchPageStep] })
   return async (markdown) => {
     const document = await parse(markdown)
@@ -297,7 +278,7 @@ export function docsDocumentOf(document: { nodes: ComarkNode[], meta: object }):
 const markdownLanguages = new Set(["md", "markdown", "mdc", "comark"])
 const defaultExampleTags = ["example", "correct", "incorrect"]
 
-function examples(parse: (markdown: string) => Promise<MarkdownDocument>, sources: Record<string, string>, options: DocsExamplesOptions): ComarkPlugin {
+function examples(parse: (markdown: string) => Promise<MarkdownDocument>, sources: Record<string, string>, options: DocsExamplesOptions, includePreviews = true): ComarkPlugin {
   const exampleTags = new Set(options.tags ?? defaultExampleTags)
   const visit = async (nodes: ComarkNode[]): Promise<void> => {
     for (const node of nodes) {
@@ -309,14 +290,14 @@ function examples(parse: (markdown: string) => Promise<MarkdownDocument>, source
       }
       const name = typeof node[1].name === "string" ? node[1].name : undefined
       if (name) {
-        const source = sources[name]
+        const source = Object.hasOwn(sources, name) ? sources[name] : undefined
         if (source === undefined) throw docsErrorDiagnostics.DOCS_EXAMPLE_MISSING({ name })
         const fence = "`".repeat(Math.max(3, ...[...source.matchAll(/`+/g)].map(run => run[0].length + 1)))
         const { nodes: code } = await parse(`${fence}vue\n${source.trim()}\n${fence}\n`)
         node.splice(2, node.length, ...code)
         continue
       }
-      if (children.some(child => typeof child !== "string" && child[0] === "example-preview")) continue
+      if (!includePreviews || children.some(child => typeof child !== "string" && child[0] === "example-preview")) continue
       const pre = children.find((child): child is Extract<ComarkNode, unknown[]> => typeof child !== "string" && child[0] === "pre")
       const language = pre && typeof pre[1].language === "string" ? pre[1].language : ""
       if (!pre || !markdownLanguages.has(language)) continue

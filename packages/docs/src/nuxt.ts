@@ -350,7 +350,7 @@ function docsContentOf(options: DocsModuleOptions, rootDir: string) {
 
 const initialDocsContent = new WeakMap<object, { options: DocsManifestOptions, snapshot: DocsContentSnapshot }>()
 const sameSourceInput = (left: DocsSourceInput, right: DocsSourceInput): boolean => left === right || (typeof left === "object" && typeof right === "object" && !("getKeys" in left) && !("getKeys" in right) && left.source === right.source && left.mount === right.mount && left.frontmatter === right.frontmatter && JSON.stringify(left.exclude ?? null) === JSON.stringify(right.exclude ?? null))
-const sameManifestOptions = (left: DocsManifestOptions, right: DocsManifestOptions): boolean => left.dir === right.dir && left.base === right.base && left.rootDir === right.rootDir && (left.sources?.length ?? 0) === (right.sources?.length ?? 0) && (!left.sources || left.sources.every((source, index) => sameSourceInput(source, right.sources![index]!))) && JSON.stringify(left.sections ?? null) === JSON.stringify(right.sections ?? null)
+const sameManifestOptions = (left: DocsManifestOptions, right: DocsManifestOptions): boolean => left.dir === right.dir && left.base === right.base && left.rootDir === right.rootDir && left.sources?.length === right.sources?.length && (!left.sources || left.sources.every((source, index) => sameSourceInput(source, right.sources![index]!))) && JSON.stringify(left.sections ?? null) === JSON.stringify(right.sections ?? null)
 
 const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
   meta: { configKey: "docs", name: "@vite-hub/docs" },
