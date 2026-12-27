@@ -464,7 +464,7 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     expect(await driver.head("probe.txt")).toBeFalsy()
   })
 
-  it("does not trigger hash-index backfill when serving a cold image variant", async () => {
+  it.each([false, true])("avoids record scans for a cold variant with legacy overwrite=%s", async (overwrite) => {
     const base = createTestStore().driver
     const driver: BlobDriverAdapter<unknown> = {
       ...base,
@@ -481,6 +481,12 @@ describe("media O(1) hash and crop-replacement indexes", () => {
       await driver.delete([`${mediaHashesPrefix}${record.hash}.json`])
     }
     await driver.delete([`${mediaHashesPrefix}initialized.json`])
+    if (overwrite) {
+      const owner = ok(await setup.media.put("cold.jpg", "old"))
+      ok(await setup.media.put("remaining.txt", "old"))
+      await driver.put(`${mediaHashesPrefix}${owner.hash}.json`, JSON.stringify({ pathname: owner.pathname }), {})
+      await driver.delete([`${mediaHashesPrefix}initialized.json`])
+    }
     const imageBytes = await photo(200, 100)
     ok(await setup.put("cold.jpg", imageBytes, { contentType: "image/jpeg" }))
 
@@ -499,6 +505,7 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     expect(scans.recordLists()).toHaveLength(0)
     expect(await driver.head(`${mediaHashesPrefix}initialized.json`)).toBeNull()
 
+    if (overwrite) expect(ok(await cold.media.put("old.txt", "old", { dedupe: true })).pathname).toBe("remaining.txt")
     expect(ok(await cold.media.put("dup.jpg", imageBytes, { dedupe: true })).pathname).toBe("cold.jpg")
     expect(ok(await cold.media.put("legacy-probe.txt", "value-0", { dedupe: true })).pathname).toBe("legacy-0.txt")
   })

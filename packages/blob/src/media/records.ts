@@ -180,7 +180,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     async function indexAnalysis() {
       if (mode === "color" || !record.hash) return
       await addHashReference(record.hash, record.pathname, backfill)
-      if (mode !== "create" && mode.hash && mode.hash !== record.hash) await removeHashReference(mode.hash, record.pathname)
+      if (mode !== "create" && mode.hash && mode.hash !== record.hash) await removeHashReference(mode.hash, record.pathname, backfill)
     }
     try {
       let condition: BlobDriverPutCondition

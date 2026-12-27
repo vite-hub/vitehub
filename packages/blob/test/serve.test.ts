@@ -674,10 +674,13 @@ describe("Blob response transforms", () => {
 
     await gate.ready
     expect(await derivedCacheCount()).toBe(0)
+    const concurrent = await storage.serve(request(), "private/original", options)
+    expect(await concurrent.text()).toBe("public")
+    expect(run).toHaveBeenCalledTimes(1)
     gate.release()
     await Promise.all(pending)
     expect(await derivedCacheCount()).toBe(1)
-    expect(head.mock.calls.filter(([pathname]) => pathname === "private/original")).toHaveLength(3)
+    expect(head.mock.calls.filter(([pathname]) => pathname === "private/original")).toHaveLength(4)
 
     const warm = await storage.serve(request(), "private/original", options)
     expect(await warm.text()).toBe("public")

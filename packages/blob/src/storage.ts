@@ -782,6 +782,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           let pending = pendingTransforms.get(pendingKey)
           if (!pending) {
             const waitUntil = getStandardContext(request).waitUntil
+            let persistence: Promise<void> | undefined
+            const release = () => { pendingTransforms.delete(pendingKey) }
             pending = (async () => {
               let original: Blob | null | undefined = originalBody
               if (original) {
@@ -819,21 +821,28 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
               }
               const checkCurrentVersion = () => sourceMatches(normalizedPath, meta, sourceVersion)
               if (waitUntil && !planned?.sourceBody) {
-                waitUntil((async () => {
+                persistence = (async () => {
                   if (await checkCurrentVersion()) await writeDerived()
                 })().catch((error) => {
                   logCacheFailure("transform-cache-write", "Blob transform cache write failed", error, () => console.error("[vitehub/blob] Transform cache write failed", error), request)
-                }))
+                })
+                waitUntil(persistence)
                 return derived
               }
               const matches = await checkCurrentVersion()
               if (planned?.sourceBody && !matches) return false as const
               if (matches) {
-                if (waitUntil) waitUntil(writeDerived())
+                if (waitUntil) {
+                  persistence = writeDerived()
+                  waitUntil(persistence)
+                }
                 else await writeDerived()
               }
               return derived
-            })().finally(() => pendingTransforms.delete(pendingKey))
+            })().finally(() => {
+              if (persistence) void persistence.then(release, release)
+              else release()
+            })
             pendingTransforms.set(pendingKey, pending)
           }
           const transformed = await pending
