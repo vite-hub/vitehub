@@ -23,6 +23,7 @@ import { isConnectionError, isEnvBridgeError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { isConnectionDefinition, isConnectionInstances } from "./definition.ts"
 import { codeChallenge, randomToken } from "./internal/oauth-crypto.ts"
+import { lookupConnectedUse } from "./internal/store-fast-path.ts"
 import { clientRegistrations, discoverAuthorizationServer } from "./internal/oauth-discovery.ts"
 import type { AuthorizationServer } from "./internal/oauth-discovery.ts"
 import {
@@ -30,6 +31,7 @@ import {
   approvalInputSchema,
   isConnectionModule,
   isDiscovered,
+  leaseBackoffMs,
   normalizeFetchMethod,
   parseToken,
   providerMessage,
@@ -545,6 +547,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const owner = randomToken()
     const deadline = Date.now() + REFRESH_WAIT_MS
     let seeded = initial
+    let busyAttempts = 0
     while (true) {
       let latest: StoredToken
       let revision: string
@@ -575,10 +578,12 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         throw unresolvedMutation(name)
       }
       if (lease === "busy") {
-        if (Date.now() >= deadline) throw connectionsErrorDiagnostics.CONNECTIONS_UNAVAILABLE({ connection: name })
-        await new Promise(resolve => setTimeout(resolve, 25))
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) throw connectionsErrorDiagnostics.CONNECTIONS_UNAVAILABLE({ connection: name })
+        await new Promise(resolve => setTimeout(resolve, leaseBackoffMs(busyAttempts++, remaining)))
         continue
       }
+      busyAttempts = 0
       let dispatched = false
       let rejected = false
       let releaseLease = true
@@ -800,6 +805,30 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return await recordUse(context, providerRequest, connections, grant, () => dispatch(context, providerRequest, init, undefined, start => start()))
   }
 
+  async function useConnectedToken<T>(
+    connections: ConnectionStore,
+    input: { actor: string, apiKey?: boolean, name: string, operation: string, options?: UseConnectionOptions },
+    run: (secretValue: string, revision: string | undefined) => Promise<T>,
+  ): Promise<T> {
+    const fastUse = lookupConnectedUse(connections)
+    if (fastUse) {
+      const fast = await fastUse({
+        actor: envActor(input.actor), apiKey: input.apiKey, invocationId: input.options?.invocationId,
+        name: input.name, operation: input.operation, run: secret => run(secret.value, secret.revision), traceId: input.options?.traceId,
+      })
+      if (fast.handled) return fast.value
+    }
+    await requireConnected(input.name, input.apiKey)
+    let failure: unknown
+    try {
+      return await connections.bridge.use(envContext(connections, input.name, "use", input.actor, input.options), tokenKey(input.name), input.operation, async (secret, metadata) => {
+        try { return await run(secret.unseal(), metadata?.revision) }
+        catch (error) { failure = error; throw error }
+      })
+    }
+    catch (error) { throw failure !== undefined ? failure : error }
+  }
+
   async function send(context: CallContext, providerRequest: ProviderRequest, init: SendInit = {}): Promise<Response> {
     const provider = context.definition.provider
     if (isFederatedProvider(provider)) return await sendFederated(context, provider, providerRequest, init)
@@ -807,48 +836,39 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     if (fallback) return await sendWithFallback(context, providerRequest, init, fallback)
     const connections = await getStore()
     const apiKey = usesKey(context.definition)
-    await requireConnected(context.name, apiKey)
-    let failure: unknown
     try {
-      return await connections.bridge.use(envContext(connections, context.name, "use", context.actor, context.options), tokenKey(context.name), providerRequest.action, async (secret, metadata) => {
-        try {
-          const assertApprovedGrant = (current: StoredToken) => {
-            if (context.approved && (!context.approvedGrantId || current.grantId !== context.approvedGrantId)) {
-              throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "previous-grant" })
+      return await useConnectedToken(connections, { actor: context.actor, apiKey, name: context.name, operation: providerRequest.action, options: context.options }, async (secretValue, revision) => {
+        const assertApprovedGrant = (current: StoredToken) => {
+          if (context.approved && (!context.approvedGrantId || current.grantId !== context.approvedGrantId)) {
+            throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "previous-grant" })
+          }
+        }
+        let token = parseToken(secretValue, context.name)
+        assertApprovedGrant(token)
+        if (expiresSoon(token)) token = await refresh(context.name, context.definition, token.accessToken, false, revision ? { revision, token } : undefined)
+        const call = async (current: StoredToken) => {
+          await requireBlueskyBinding(context.name, context.definition.provider, current.bluesky)
+          assertApprovedGrant(current)
+          return await dispatch(context, providerRequest, init, current)
+        }
+        let response = await call(token)
+        if (await credentialExpired(context.definition, response)) {
+          void response.body?.cancel().catch(() => undefined)
+          const rejected = token.accessToken
+          token = await refresh(context.name, context.definition, rejected, true)
+          response = await call(token)
+          if (token.accessToken !== rejected && !scheduler.wasRedirected(response) && rejectsCredential(context.definition, providerRequest.url, response)) {
+            const message = await providerMessage(response)
+            if (await requireReconnect(context.name, token)) {
+              void response.body?.cancel().catch(() => undefined)
+              throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: context.name, message, problem: "unauthorized" })
             }
           }
-          let token = parseToken(secret.unseal(), context.name)
-          assertApprovedGrant(token)
-          if (expiresSoon(token)) token = await refresh(context.name, context.definition, token.accessToken, false, metadata?.revision ? { revision: metadata.revision, token } : undefined)
-          const call = async (current: StoredToken) => {
-            await requireBlueskyBinding(context.name, context.definition.provider, current.bluesky)
-            assertApprovedGrant(current)
-            return await dispatch(context, providerRequest, init, current)
-          }
-          let response = await call(token)
-          if (await credentialExpired(context.definition, response)) {
-            void response.body?.cancel().catch(() => undefined)
-            const rejected = token.accessToken
-            token = await refresh(context.name, context.definition, rejected, true)
-            response = await call(token)
-            if (token.accessToken !== rejected && !scheduler.wasRedirected(response) && rejectsCredential(context.definition, providerRequest.url, response)) {
-              const message = await providerMessage(response)
-              if (await requireReconnect(context.name, token)) {
-                void response.body?.cancel().catch(() => undefined)
-                throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: context.name, message, problem: "unauthorized" })
-              }
-            }
-          }
-          return await checkResponse(providerRequest, response)
         }
-        catch (error) {
-          failure = error
-          throw error
-        }
+        return await checkResponse(providerRequest, response)
       })
     }
     catch (error) {
-      if (failure) throw failure
       if (isEnvBridgeError(error, "ENV_BRIDGE_MISSING")) {
         throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ apiKey, connection: context.name })
       }
@@ -1203,6 +1223,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     if (!connections.refreshLeases) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONFIGURED({ missing: "leases" })
     const owner = randomToken()
     const deadline = Date.now() + REFRESH_WAIT_MS
+    let busyAttempts = 0
     while (true) {
       const revision = (await connections.secrets.inspect(tokenKey(name)))?.revision ?? "unconnected"
       const lease = await connections.refreshLeases.claim({ expiresAt: now() + REFRESH_LEASE_MS, name, now: now(), owner, revision })
@@ -1211,8 +1232,9 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         await setStatus(name, { status: "reauth_required" }, revision === "unconnected" ? null : revision)
         throw unresolvedMutation(name)
       }
-      if (Date.now() >= deadline) throw connectionsErrorDiagnostics.CONNECTIONS_UNAVAILABLE({ connection: name })
-      await new Promise(resolve => setTimeout(resolve, 25))
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) throw connectionsErrorDiagnostics.CONNECTIONS_UNAVAILABLE({ connection: name })
+      await new Promise(resolve => setTimeout(resolve, leaseBackoffMs(busyAttempts++, remaining)))
     }
   }
 
@@ -1599,11 +1621,10 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function chatgptModels(input: { actor: string, name: string }): Promise<Array<{ id: string, name: string }>> {
     const { loaded, provider } = await requireChatGPT(input.name)
     const api = provider.api
-    await requireConnected(input.name)
     const connections = await getStore()
-    return await connections.bridge.use(envContext(connections, input.name, "use", input.actor), tokenKey(input.name), "models", async (secret, metadata) => {
-      let token = parseToken(secret.unseal(), input.name)
-      if (expiresSoon(token)) token = await refresh(input.name, loaded, token.accessToken, false, metadata?.revision ? { revision: metadata.revision, token } : undefined)
+    return await useConnectedToken(connections, { actor: input.actor, name: input.name, operation: "models" }, async (secretValue, revision) => {
+      let token = parseToken(secretValue, input.name)
+      if (expiresSoon(token)) token = await refresh(input.name, loaded, token.accessToken, false, revision ? { revision, token } : undefined)
       if (!chatgptScopes.every(scope => token.scopes.includes(scope))) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_PERMISSION()
       const response = await request(`${api}/models`, { headers: { authorization: `Bearer ${token.accessToken}` }, redirect: "error", signal: AbortSignal.timeout(30_000) })
       const catalog = v.safeParse(v.object({ models: v.array(v.object({ slug: v.string(), display_name: v.string(), visibility: v.string() })) }), await response.json().catch(() => undefined))
@@ -1622,24 +1643,16 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       throw connectionsErrorDiagnostics.CONNECTIONS_DENIED({ connection: name, actor, action: "inference" })
     }
     const connections = await getStore()
-    await requireConnected(name)
-    let failure: unknown
-    try {
-      return await connections.bridge.use(envContext(connections, name, "use", actor, input), tokenKey(name), "inference", async (secret, metadata) => {
-        try {
-          let token = parseToken(secret.unseal(), name)
-          if (!token.chatgpt) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name })
-          if (expiresSoon(token)) token = await refresh(name, loaded, token.accessToken, false, metadata?.revision ? { revision: metadata.revision, token } : undefined)
-          if (!chatgptScopes.every(scope => token.scopes.includes(scope))) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_PERMISSION()
-          if (!token.expiresAt || token.expiresAt <= now()) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name })
-          input.signal?.throwIfAborted()
-          return await use({ accessToken: token.accessToken, expiresAt: token.expiresAt, api: provider.api,
-            clientInfo: { name: provider.appName, title: provider.appName, version: provider.appVersion } })
-        }
-        catch (error) { failure = error; throw error }
-      })
-    }
-    catch (error) { throw failure ?? error }
+    return await useConnectedToken(connections, { actor, name, operation: "inference", options: input }, async (secretValue, revision) => {
+      let token = parseToken(secretValue, name)
+      if (!token.chatgpt) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name })
+      if (expiresSoon(token)) token = await refresh(name, loaded, token.accessToken, false, revision ? { revision, token } : undefined)
+      if (!chatgptScopes.every(scope => token.scopes.includes(scope))) throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_PERMISSION()
+      if (!token.expiresAt || token.expiresAt <= now()) throw connectionsErrorDiagnostics.CONNECTIONS_NEEDS_RECONNECT({ connection: name })
+      input.signal?.throwIfAborted()
+      return await use({ accessToken: token.accessToken, expiresAt: token.expiresAt, api: provider.api,
+        clientInfo: { name: provider.appName, title: provider.appName, version: provider.appVersion } })
+    })
   }
 
   const runtime: ConnectionsRuntime = {

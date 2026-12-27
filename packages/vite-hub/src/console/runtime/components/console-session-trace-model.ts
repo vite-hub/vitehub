@@ -454,12 +454,9 @@ export function traceTree<Span extends TraceTreeSpan>(spans: readonly Span[]): T
     if (span === root) continue;
     const parent = span.parentSpanId ? bySpanId.get(span.parentSpanId) : undefined;
     const key = parent && parent !== span ? parent : root;
-    let group = children.get(key);
-    if (!group) {
-      group = [];
-      children.set(key, group);
-    }
-    group.push(span);
+    const siblings = children.get(key);
+    if (siblings) siblings.push(span);
+    else children.set(key, [span]);
   }
   for (const group of children.values())
     group.sort((left, right) => left.startMs - right.startMs || left.sequence - right.sequence);

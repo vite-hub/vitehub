@@ -72,8 +72,8 @@ function postgresPlaceholders(text: string): string {
 }
 
 export function postgresChatStreamSql(client: AgentInvocationPostgresQuery): ChatStreamSql {
-  return {
+  return cachedChatStreamSql(client, () => ({
     dialect: "postgres",
     query: async (text, params = []) => namedRows(await client.unsafe(postgresPlaceholders(text), [...params])),
-  }
+  }))
 }

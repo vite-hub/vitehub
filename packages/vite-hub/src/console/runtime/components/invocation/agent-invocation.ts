@@ -700,7 +700,7 @@ function renderEvent(activity: InvocationActivity, inspect: InspectHandler, open
       class: "vh-invocation-event",
       open: hasDetails ? isOpen : undefined,
       onToggle: hasDetails
-        ? (event: Event) => setActivityOpen(activity.id, (event.currentTarget as HTMLDetailsElement).open)
+        ? (event: Event) => setActivityOpen(activity.id, detailsToggleOpen(event))
         : undefined,
     }, [
       summary,

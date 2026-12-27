@@ -179,6 +179,26 @@ describe("ingestOtlpTraces", () => {
     expect(replay.observations).toHaveLength(record.observations.length)
   })
 
+  it("matches individual appends when a large retry mixes old, new and repeated observations", async () => {
+    const store = createMemoryAgentInvocationStore()
+    await ingestOtlpTraces(store, payload([span({ name: "ai.generateText", spanId: "00000000000000b1" })]))
+    const record = await readRun(store, `otlp_${traceId}`)
+    const root = record.observations[0]!
+    const retry = { ...root, attributes: { ...root.attributes, "gen_ai.agent.name": "writer" } }
+    const fresh = Array.from({ length: 32 }, (_, index) => ({
+      ...root,
+      attributes: { ...root.attributes, "vitehub.observation.id": `extra-${index}` },
+    }))
+    const appendObservations = [retry, ...fresh, ...fresh, retry]
+    const timestamp = root.timestamp
+    const expected = appendObservations.reduce((current, appendObservation) =>
+      applyAgentInvocationStoreUpdate(current, { appendObservation, otlpHarness: "ai-sdk", timestamp }), record)
+    const result = applyAgentInvocationStoreUpdate(record, { appendObservations, otlpHarness: "ai-sdk", timestamp })
+    expect(result).toEqual(expected)
+    expect(result.agentName).toBe("writer")
+    expect(result.observations).toHaveLength(record.observations.length + fresh.length)
+  })
+
   it("normalizes GenAI semantic convention spans", async () => {
     const store = createMemoryAgentInvocationStore()
     const result = await ingestOtlpTraces(store, JSON.stringify(payload([
