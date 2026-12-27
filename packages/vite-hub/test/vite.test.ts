@@ -835,6 +835,7 @@ describe("vitehub", () => {
       "vite-hub/database-owner",
       "vite-hub/definition-features-root",
       "vite-hub/config-file",
+      "vite-hub/config-file-loader/isolate",
       "vite-hub/config-file-loader",
     ])
     expect((vitehub({ host: "node" }).flat() as Plugin[]).filter(isIncludedNitroPlugin).map(plugin => plugin.name)).toContain("nitro:main")

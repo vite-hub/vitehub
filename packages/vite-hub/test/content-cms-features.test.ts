@@ -6,6 +6,8 @@ import { expect, it } from "vitest"
 import { consoleContributedSections } from "../src/console/contributions.ts"
 import { vitehub } from "../src/index.ts"
 import { resolveCmsStoreFeatures, withCmsStorePlugins } from "../src/internal/cms-store-features.ts"
+import { viteConfigFilePlugins } from "../src/internal/vite-config-file.ts"
+import { withNitroHostPlugins } from "../src/nitro-host-plugins.ts"
 import { tempDir } from "./support/temp-dir.ts"
 
 const cmsContent = (store: string) => `import { defineContent } from '@vite-hub/content'\nexport default defineContent({ collections: {}, store: { type: '${store}' } })`
@@ -149,6 +151,22 @@ it("installs discovered plugins once per build environment", async () => {
   expect(input.plugins).toBe(plugins)
   for (const environment of [builder.environments.client!, builder.environments.ssr!]) {
     expect(environment.plugins.filter(plugin => plugin.name === "blob-service")).toHaveLength(1)
+  }
+})
+
+it.each(["vitehub", "nitro"])("isolates plugins selected by the %s config loader", async (loader) => {
+  const root = await tempDir("vitehub-loader-builder-", {
+    "package.json": JSON.stringify({ private: true, type: "module" }),
+    [`${loader}.config.mjs`]: loader === "vitehub" ? "export default { host: 'node' }" : "export default { preset: 'node-server' }",
+    "server/databases/default.ts": "export default defineDatabase({ schema: {} })",
+  })
+  const options = { env: false, console: false } as const
+  const plugins = viteConfigFilePlugins(options, () => withNitroHostPlugins(options))
+  const input = { root, configFile: false as const, plugins, environments: { client: {}, ssr: {} } }
+  const builder = await createBuilder(input)
+  expect(input.plugins).toBe(plugins)
+  for (const environment of [builder.environments.client!, builder.environments.ssr!]) {
+    expect(environment.getTopLevelConfig().plugins.filter(plugin => plugin.name === "@vite-hub/database/vite")).toHaveLength(1)
   }
 })
 

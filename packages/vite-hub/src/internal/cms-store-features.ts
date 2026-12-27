@@ -342,6 +342,16 @@ function integratedPlugins(plugins: unknown[]): PluginOption[] {
   return plugins as PluginOption[]
 }
 
+/** Make Vite merge into a fresh config before a loader appends plugins to the inline build input. */
+export function isolatePluginConfig(name: string, apply: SelectVariant): Plugin {
+  return {
+    name: `${name}/isolate`,
+    enforce: "pre",
+    apply,
+    config: { order: "pre", handler: () => ({}) },
+  }
+}
+
 function databaseOwnerGuard(select?: SelectVariant): Plugin {
   return {
     name: "vite-hub/database-owner",
