@@ -329,11 +329,11 @@ describe("pullPart single-query LEFT JOIN optimization", () => {
 })
 
 describe("compact partial index optimization", () => {
-  it("declares vitehub_sync_changes_exit in both syncSchema and syncTables and uses it in compact() and inspect()", async () => {
+  it("declares vitehub_sync_changes_exits in both syncSchema and syncTables and uses it in compact() and inspect()", async () => {
     const config = getTableConfig(syncChanges)
-    const exitIndex = config.indexes.find(item => item.config.name === "vitehub_sync_changes_exit")
+    const exitIndex = config.indexes.find(item => item.config.name === "vitehub_sync_changes_exits")
     expect(exitIndex).toBeDefined()
-    expect(syncTables.some(statement => statement.includes("vitehub_sync_changes_exit") && statement.includes("WHERE op <> 'put'"))).toBe(true)
+    expect(syncTables.some(statement => statement.includes("vitehub_sync_changes_exits") && statement.includes("WHERE op <> 'put'"))).toBe(true)
 
     const todos = sqliteTable("todos", {
       id: text("id").primaryKey(),
@@ -402,9 +402,9 @@ describe("compact partial index optimization", () => {
     const floorPlan = await queryPlan(app.client, floorSql!, ["todos", "todos", app.clock.now - 30 * day])
     const deletePlan = await queryPlan(app.client, deleteSql!, ["todos", app.clock.now - 30 * day])
     const inspectPlan = await queryPlan(app.client, exitCountSql!, ["todos"])
-    expect(floorPlan.some(line => line.includes("USING INDEX vitehub_sync_changes_exit (table_name=? AND created_at<?)"))).toBe(true)
-    expect(deletePlan.some(line => line.includes("USING INDEX vitehub_sync_changes_exit (table_name=? AND created_at<?)"))).toBe(true)
-    expect(inspectPlan.some(line => line.includes("USING INDEX vitehub_sync_changes_exit (table_name=?)"))).toBe(true)
+    expect(floorPlan.some(line => line.includes("USING INDEX vitehub_sync_changes_exits (table_name=? AND created_at<?)"))).toBe(true)
+    expect(deletePlan.some(line => line.includes("USING INDEX vitehub_sync_changes_exits (table_name=? AND created_at<?)"))).toBe(true)
+    expect(inspectPlan.some(line => line.includes("USING INDEX vitehub_sync_changes_exits (table_name=?)"))).toBe(true)
   })
 
   it("handles duplicate put rows cleanly without unique put index in the single-query pullPart", async () => {

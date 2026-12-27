@@ -415,6 +415,8 @@ export interface LabellerCleanupRuleResult {
   /** Gmail search query of the rule. */
   query: string
   rule: string
+  /** IDs of messages confirmed moved to Trash when `applied` is true; empty when not applied. */
+  trashedIds: string[]
 }
 
 export interface CleanupLabellerResult {
@@ -427,24 +429,33 @@ const trashConcurrency = 5
 const trashBatchMinimum = 3
 const messageList = v.object({ messages: v.optional(v.array(v.object({ id: v.string() }))) })
 
-async function trashMessages(client: GmailClient, ids: string[]) {
+async function trashMessages(client: GmailClient, ids: string[]): Promise<string[]> {
   if (ids.length >= trashBatchMinimum) {
     try {
       await client({ method: "POST", path: "messages/batchModify", body: { ids, addLabelIds: ["TRASH"], removeLabelIds: ["INBOX"] } })
-      return
+      return [...ids]
     }
     catch (error) {
       if (!isRuntimeRecord(error) || (error.status !== 400 && error.status !== 404)) throw error
     }
   }
+  const trashed: string[] = []
   for (let start = 0; start < ids.length; start += trashConcurrency) {
-    await Promise.all(ids.slice(start, start + trashConcurrency).map(async (id) => {
-      try { await client({ method: "POST", path: `messages/${encodeURIComponent(id)}/trash` }) }
+    const batch = await Promise.all(ids.slice(start, start + trashConcurrency).map(async (id) => {
+      try {
+        await client({ method: "POST", path: `messages/${encodeURIComponent(id)}/trash` })
+        return id
+      }
       catch (error) {
         if (!isRuntimeRecord(error) || error.status !== 404) throw error
+        return undefined
       }
     }))
+    for (const id of batch) {
+      if (id !== undefined) trashed.push(id)
+    }
   }
+  return trashed
 }
 
 /**
@@ -458,14 +469,14 @@ export async function cleanupLabeller(agent: LabellerAgent, options: CleanupLabe
   const rules = Object.entries(agent.options.cleanup)
   if (!rules.length) return { applied: apply, rules: [] }
   const client = await gmailClient(channel, options.runtime ? { runtime: options.runtime } : {})
-  const pages = await Promise.all(rules.map(async ([rule, { label, olderThan }]) => {
+  const pages: LabellerCleanupRuleResult[] = await Promise.all(rules.map(async ([rule, { label, olderThan }]) => {
     const query = `label:"${label}" older_than:${olderThan}d -is:starred -in:trash`
     const page = v.parse(messageList, await client({ method: "GET", path: "messages", query: { fields: "messages(id)", includeSpamTrash: true, maxResults: cleanupLimit, q: query } }))
-    return { messageIds: (page.messages ?? []).map(message => message.id), query, rule }
+    return { messageIds: (page.messages ?? []).map(message => message.id), query, rule, trashedIds: [] }
   }))
   if (apply) {
-    for (const { messageIds } of pages) {
-      if (messageIds.length) await trashMessages(client, messageIds)
+    for (const page of pages) {
+      if (page.messageIds.length) page.trashedIds = await trashMessages(client, page.messageIds)
     }
   }
   return { applied: apply, rules: pages }

@@ -1554,7 +1554,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   async function recoverFailedCiWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
-    for (const snapshot of await pullRequestInbox.waitsToEvaluate(false, true)) {
+    for (const snapshot of await pullRequestInbox.ciRecoveryCandidates()) {
       step("ci-recovery", `${snapshot.repository}#${snapshot.number}`);
       if (snapshot.generation > snapshot.handled || snapshot.wait?.diagnosis || isWorkerBlocker(snapshot) || !hasFailedActions(snapshot)) continue;
       if (snapshot.wait?.reasonCode === "ci-queue" && !hasNewFailure(snapshot, waitPolicy)) continue;

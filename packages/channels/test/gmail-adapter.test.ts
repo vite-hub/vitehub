@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createGmailOAuthClient, gmail, gmailLabelPalette } from "../src/adapters.ts"
-import { createGmailChannelSyncProvider, createGmailConnectionClient, getGmailChannelConfig, getGmailMessage, getGmailMessages, installChannelServerEnv, listGmailHistory, modifyGmailMessage, readGmailSettings, verifyGoogleOidcToken } from "../src/server/internal.ts"
+import { createGmailChannelSyncProvider, createGmailConnectionClient, getGmailChannelConfig, getGmailMessage, getGmailMessageLabelsSettled, getGmailMessages, getGmailMessagesSettled, installChannelServerEnv, listGmailHistory, modifyGmailMessage, readGmailSettings, verifyGoogleOidcToken } from "../src/server/internal.ts"
 
 afterEach(() => {
   installChannelServerEnv(undefined)
@@ -294,6 +294,30 @@ describe("Gmail OIDC key caching and label lookups", () => {
       { addLabelIds: ["STARRED"], removeLabelIds: ["INBOX", "UNREAD"] },
       { addLabelIds: ["Label_1"], removeLabelIds: ["Label_2"] },
     ])
+  })
+
+  it("refreshes the label list at most once per gmailLabelIds call when multiple labels are missing", async () => {
+    let labelFetches = 0
+    const client = async (request: { method: string, path: string }) => {
+      if (request.path === "labels") {
+        labelFetches += 1
+        return { labels: [{ id: "Label_1", name: "Keep" }] }
+      }
+      return {}
+    }
+    await modifyGmailMessage(client, "m1", {
+      addLabels: ["Keep"],
+      currentLabelIds: [],
+      removeLabels: ["Missing1", "Missing2", "Missing3", "Missing4", "Missing5"],
+    }, {})
+    expect(labelFetches).toBe(2)
+
+    await modifyGmailMessage(client, "m2", {
+      addLabels: ["Keep"],
+      currentLabelIds: [],
+      removeLabels: ["Missing1", "Missing2", "Missing3"],
+    }, {})
+    expect(labelFetches).toBe(3)
   })
 })
 
@@ -589,5 +613,58 @@ describe("Gmail HTTP Batch API", () => {
     expect(tokenCount).toBe(2)
     expect(batchAttempts).toBe(2)
     expect(messages.map(message => message.id)).toEqual(["m1", "m2"])
+  })
+
+  it("batches getGmailMessageLabelsSettled in chunks of 50 and isolates per-part 404, 429, and 500 responses", async () => {
+    let batchCalls = 0
+    const fetchImpl: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.href === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "tok", expires_in: 3600 })
+      if (url.pathname === "/batch/gmail/v1") {
+        batchCalls += 1
+        const reqParts = parseRequestParts(String(init?.body ?? ""), new Headers(init?.headers).get("content-type") ?? "")
+        return buildBatchResponse(reqParts.map((part) => {
+          const id = decodeURIComponent(new URL(part.path, "https://gmail.googleapis.com").pathname.replace("/gmail/v1/users/me/messages/", ""))
+          if (id === "m2") return { body: { error: { code: 404, message: "Not Found" } }, contentId: `<response-${part.contentId}>`, status: 404 }
+          if (id === "m3") return { body: { error: { code: 429, message: "Too Many Requests" } }, contentId: `<response-${part.contentId}>`, status: 429 }
+          if (id === "m4") return { body: { error: { code: 500, message: "Backend Error" } }, contentId: `<response-${part.contentId}>`, status: 500 }
+          if (id === "m5") return { body: {}, contentId: `<response-${part.contentId}>`, status: 200 }
+          return { body: { labelIds: ["INBOX"] }, contentId: `<response-${part.contentId}>`, status: 200 }
+        }))
+      }
+      throw new Error(`Unexpected ${url}`)
+    }
+    const client = createGmailOAuthClient({ clientId: "c-min-batch", clientSecret: "s", refreshToken: "r" }, fetchImpl)
+    const ids = Array.from({ length: 60 }, (_, i) => `m${i + 1}`)
+    const results = await getGmailMessageLabelsSettled(client, ids)
+    expect(batchCalls).toBe(2)
+    expect(results).toHaveLength(60)
+    expect(results[0]).toEqual({ status: "fulfilled", value: ["INBOX"] })
+    expect(results[1]).toEqual({ status: "fulfilled", value: undefined })
+    expect(results[2]).toMatchObject({ reason: { code: "CHANNEL_GMAIL_REQUEST_FAILED", status: 429 }, status: "rejected" })
+    expect(results[3]).toMatchObject({ reason: { code: "CHANNEL_GMAIL_REQUEST_FAILED", status: 500 }, status: "rejected" })
+    expect(results[4]).toEqual({ status: "fulfilled", value: [] })
+    expect(results[59]).toEqual({ status: "fulfilled", value: ["INBOX"] })
+  })
+
+  it("isolates per-part 404, 500, and malformed payloads in getGmailMessagesSettled without failing healthy parts", async () => {
+    const fetchImpl: typeof globalThis.fetch = async (input) => {
+      const url = new URL(String(input))
+      if (url.href === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "tok", expires_in: 3600 })
+      return buildBatchResponse([
+        { body: rawApiMessage("m1", "One", "Body 1"), contentId: "<response-item-0>", status: 200 },
+        { body: { error: { code: 404, message: "Gone" } }, contentId: "<response-item-1>", status: 404 },
+        { body: { error: { code: 500, message: "Fail" } }, contentId: "<response-item-2>", status: 500 },
+        { body: { id: "m4" }, contentId: "<response-item-3>", status: 200 },
+        { body: rawApiMessage("m5", "Five", "Body 5"), contentId: "<response-item-4>", status: 200 },
+      ])
+    }
+    const client = createGmailOAuthClient({ clientId: "c-full-settled", clientSecret: "s", refreshToken: "r" }, fetchImpl)
+    const results = await getGmailMessagesSettled(client, ["m1", "m2", "m3", "m4", "m5"], 1000)
+    expect(results[0]).toMatchObject({ status: "fulfilled", value: { id: "m1" } })
+    expect(results[1]).toEqual({ status: "fulfilled", value: undefined })
+    expect(results[2]).toMatchObject({ reason: { code: "CHANNEL_GMAIL_REQUEST_FAILED", status: 500 }, status: "rejected" })
+    expect(results[3]).toMatchObject({ reason: { code: "CHANNEL_GMAIL_RESPONSE_INVALID" }, status: "rejected" })
+    expect(results[4]).toMatchObject({ status: "fulfilled", value: { id: "m5" } })
   })
 })

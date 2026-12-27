@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { stripe, webhook } from "../src/adapters.ts"
 import { defineChannel } from "../src/index.ts"
 import { handleChannelWebhook, setChannelRuntimeRegistry } from "../src/server.ts"
+import { openWebhookInbox, replayWebhookInbox, type WebhookStateAdapter } from "../src/server/internal.ts"
 
 import type { ChannelHandler } from "../src/index.ts"
 
@@ -148,5 +149,82 @@ describe("handleChannelWebhook()", () => {
     const response = await handleChannelWebhook("alerts", new Request("https://app.test/", { method: "POST", body: "{}" }))
 
     expect(response.status).toBe(404)
+  })
+})
+
+describe("replayWebhookInbox()", () => {
+  it("reads hourly buckets in parallel, batches state lookups via getMany, and falls back to get", async () => {
+    const createMemoryState = (withGetMany: boolean) => {
+      const lists = new Map<string, unknown[]>()
+      const cache = new Map<string, unknown>()
+      let inFlightLists = 0
+      let maxInFlightLists = 0
+      let getCalls = 0
+      let getManyCalls = 0
+      const state: WebhookStateAdapter = {
+        async acquireLock(threadId, ttlMs) { return { expiresAt: Date.now() + ttlMs, threadId, token: "t" } },
+        async appendToList(key, value) { const list = lists.get(key) ?? []; list.push(value); lists.set(key, list) },
+        async delete(key) { cache.delete(key) },
+        async get(key) { getCalls += 1; return cache.get(key) ?? null },
+        async getList(key) {
+          inFlightLists += 1
+          if (inFlightLists > maxInFlightLists) maxInFlightLists = inFlightLists
+          await new Promise(resolve => setTimeout(resolve, 2))
+          inFlightLists -= 1
+          return [...(lists.get(key) ?? [])]
+        },
+        ...(withGetMany ? { async getMany(keys: readonly string[]) { getManyCalls += 1; return keys.map(key => cache.get(key) ?? null) } } : {}),
+        async releaseLock() {},
+        async set(key, value) { cache.set(key, value) },
+      }
+      return { getCalls: () => getCalls, getManyCalls: () => getManyCalls, maxInFlightLists: () => maxInFlightLists, reset: () => { getCalls = 0; getManyCalls = 0 }, state }
+    }
+
+    const batched = createMemoryState(true)
+    const oldTime = new Date(Date.now() - 60_000).toISOString()
+    for (let i = 0; i < 20; i++) {
+      const entry = await openWebhookInbox({ keyPrefix: "wh:", state: batched.state }, {
+        id: `settled-${i}`,
+        receivedAt: oldTime,
+        request: { body: "{}", headers: {}, method: "POST", url: "https://example.com/wh" },
+        webhookId: "github",
+      })
+      await entry.settle()
+    }
+    const pending = await openWebhookInbox({ keyPrefix: "wh:", state: batched.state }, {
+      id: "pending-1",
+      receivedAt: oldTime,
+      request: { body: "{\"ok\":true}", headers: { "content-type": "application/json" }, method: "POST", url: "https://example.com/wh" },
+      webhookId: "github",
+    })
+    await pending.release()
+    batched.reset()
+
+    const replayed: string[] = []
+    await replayWebhookInbox([{ keyPrefix: "wh:", state: batched.state }], Date.now(), async (request, webhookId) => {
+      replayed.push(`${webhookId}:${await request.text()}`)
+      return new Response("ok")
+    })
+    expect(batched.maxInFlightLists()).toBeGreaterThan(1)
+    expect(batched.getManyCalls()).toBe(2)
+    expect(replayed).toEqual(["github:{\"ok\":true}"])
+
+    const fallback = createMemoryState(false)
+    const fallbackEntry = await openWebhookInbox({ keyPrefix: "wh:", state: fallback.state }, {
+      id: "pending-2",
+      receivedAt: oldTime,
+      request: { body: "{\"fallback\":true}", headers: {}, method: "POST", url: "https://example.com/wh" },
+      webhookId: "stripe",
+    })
+    await fallbackEntry.release()
+    fallback.reset()
+    const fallbackReplayed: string[] = []
+    await replayWebhookInbox([{ keyPrefix: "wh:", state: fallback.state }], Date.now(), async (request, webhookId) => {
+      fallbackReplayed.push(`${webhookId}:${await request.text()}`)
+      return new Response("ok")
+    })
+    expect(fallback.getManyCalls()).toBe(0)
+    expect(fallback.getCalls()).toBeGreaterThan(0)
+    expect(fallbackReplayed).toEqual(["stripe:{\"fallback\":true}"])
   })
 })

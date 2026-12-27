@@ -5,7 +5,6 @@ import {
   getActiveCloudflareEnv,
   getCloudflareEnv,
   getInstalledCloudflareEnv,
-  getScopedCloudflareEnv,
   ownObject,
   ownValue,
   setInstalledCloudflareEnv,
@@ -19,8 +18,14 @@ export interface CloudflareWorkerExecutionContext {
   waitUntil?: (promise: Promise<unknown>) => void
 }
 
+interface ActiveEnvScope {
+  env: CloudflareWorkerEnv | undefined
+  request?: object
+}
+
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
-const activeEnvStorage = (runtimeGlobal[activeEnvStorageKey] ||= new AsyncLocalStorage<{ env: CloudflareWorkerEnv | undefined }>()) as AsyncLocalStorage<{ env: CloudflareWorkerEnv | undefined }>
+// SAFETY: Only this module writes `activeEnvStorageKey` on `globalThis`, always storing this AsyncLocalStorage instance.
+const activeEnvStorage = (runtimeGlobal[activeEnvStorageKey] ||= new AsyncLocalStorage<ActiveEnvScope>()) as AsyncLocalStorage<ActiveEnvScope>
 let enterWithUnsupported = typeof activeEnvStorage.enterWith !== "function"
 
 const globalEnvProbe = Symbol("vitehub.cloudflare.global-env-probe")
@@ -46,6 +51,8 @@ export function setActiveCloudflareEnv(env: CloudflareWorkerEnv | undefined): vo
   setInstalledCloudflareEnv(env)
   if (!env || (Reflect.get(globalThis, "__env__") !== env && !readsGlobalEnv(env))) Reflect.set(globalThis, "__env__", env)
   if (enterWithUnsupported) return
+  const current = activeEnvStorage.getStore()
+  if (current && current.env === env) return
   try {
     activeEnvStorage.enterWith({ env })
   }
@@ -60,18 +67,20 @@ export function clearActiveCloudflareEnv(): void {
 }
 
 export function runWithActiveCloudflareEnv<T>(env: CloudflareWorkerEnv | undefined, callback: () => T): T {
-  return activeEnvStorage.run({ env }, callback)
+  const current = activeEnvStorage.getStore()
+  const request = current && current.env === env ? current.request ?? {} : {}
+  return activeEnvStorage.run({ env, request }, callback)
 }
 
 /**
- * Identifies the active Cloudflare request. `runWithActiveCloudflareEnv()` creates one scope per call.
+ * Identifies the active Cloudflare request. `runWithActiveCloudflareEnv()` shares the request across nested calls with the same env.
  * Without that wrapper, the scope is the env object last installed with `setActiveCloudflareEnv()`.
  * Workers reuse the host env object across requests, so the host's `globalThis.__env__` is never a scope.
  * Returns undefined outside a Cloudflare request.
  */
 export function getActiveCloudflareRequestScope(): object | undefined {
-  const scoped = getScopedCloudflareEnv()
-  if (scoped) return scoped.env ? scoped : undefined
+  const scoped = activeEnvStorage.getStore()
+  if (scoped) return scoped.env ? scoped.request ?? scoped : undefined
   return getInstalledCloudflareEnv()
 }
 

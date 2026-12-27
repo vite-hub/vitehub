@@ -12,6 +12,11 @@ const wordCharacter = /[\p{L}\p{N}\p{Co}\p{M}]/u
 const markCharacter = /\p{M}/u
 const fts5RemovedMarks = new Set([0x300, 0x301, 0x302, 0x303, 0x304, 0x306, 0x307, 0x308, 0x309, 0x30A, 0x30B, 0x30C, 0x30F, 0x311, 0x31B, 0x323, 0x324, 0x325, 0x326, 0x327, 0x328, 0x32D, 0x32E, 0x330, 0x331])
 
+const asciiClass = new Uint8Array(128)
+for (let code = 0x30; code <= 0x39; code++) asciiClass[code] = 1
+for (let code = 0x61; code <= 0x7A; code++) asciiClass[code] = 1
+for (let code = 0x41; code <= 0x5A; code++) asciiClass[code] = 2
+
 function isLatinLetter(code: number): boolean {
   return (code >= 0xC0 && code <= 0x24F) || (code >= 0x1E00 && code <= 0x1EFF)
 }
@@ -19,11 +24,102 @@ function isLatinLetter(code: number): boolean {
 function foldLikeFts5(character: string): string {
   if (fts5RemovedMarks.has(character.codePointAt(0)!)) return ""
   const lower = character.toLowerCase()
-  const folded = [...lower].length === 1 ? lower : character
+  const first = lower.codePointAt(0)!
+  const folded = (first > 0xFFFF ? lower.length === 2 : lower.length === 1) ? lower : character
   if (folded === "ς") return "σ"
   if (!isLatinLetter(folded.codePointAt(0)!)) return folded
   const [base = folded, ...marks] = folded.normalize("NFD")
   return marks.length && marks.every(mark => markCharacter.test(mark)) ? base.toLowerCase() : folded
+}
+
+function textWordsUnicode(text: string): TextWord[] {
+  const cleaned = text.includes(MATCH_START) || text.includes(MATCH_END) ? text.replace(markers, " ") : text
+  const normalized = cleaned.normalize("NFC")
+  const length = normalized.length
+  const words: TextWord[] = []
+  let asciiStart = -1
+  let hasUpper = false
+  let raw = ""
+  let folded = ""
+  let index = 0
+  while (index < length) {
+    const code = normalized.charCodeAt(index)
+    if (code < 0x80) {
+      const kind = asciiClass[code]!
+      if (kind !== 0) {
+        if (!raw) {
+          if (asciiStart === -1) {
+            asciiStart = index
+            hasUpper = kind === 2
+          }
+          else if (kind === 2) {
+            hasUpper = true
+          }
+        }
+        else {
+          const ch = normalized[index]!
+          raw += ch
+          folded += kind === 2 ? String.fromCharCode(code + 32) : ch
+        }
+        index++
+        continue
+      }
+      if (asciiStart !== -1) {
+        if (index - asciiStart <= maxWordLength) {
+          const word = normalized.slice(asciiStart, index)
+          words.push({ text: word, folded: hasUpper ? word.toLowerCase() : word })
+        }
+        asciiStart = -1
+        hasUpper = false
+      }
+      else if (folded && folded.length <= maxWordLength) {
+        words.push({ text: raw, folded })
+      }
+      raw = ""
+      folded = ""
+      index++
+      continue
+    }
+    const point = normalized.codePointAt(index)!
+    const step = point > 0xFFFF ? 2 : 1
+    const character = normalized.slice(index, index + step)
+    if (wordCharacter.test(character)) {
+      if (asciiStart !== -1) {
+        raw = normalized.slice(asciiStart, index)
+        folded = hasUpper ? raw.toLowerCase() : raw
+        asciiStart = -1
+        hasUpper = false
+      }
+      raw += character
+      folded += foldLikeFts5(character)
+    }
+    else {
+      if (asciiStart !== -1) {
+        if (index - asciiStart <= maxWordLength) {
+          const word = normalized.slice(asciiStart, index)
+          words.push({ text: word, folded: hasUpper ? word.toLowerCase() : word })
+        }
+        asciiStart = -1
+        hasUpper = false
+      }
+      else if (folded && folded.length <= maxWordLength) {
+        words.push({ text: raw, folded })
+      }
+      raw = ""
+      folded = ""
+    }
+    index += step
+  }
+  if (asciiStart !== -1) {
+    if (length - asciiStart <= maxWordLength) {
+      const word = normalized.slice(asciiStart)
+      words.push({ text: word, folded: hasUpper ? word.toLowerCase() : word })
+    }
+  }
+  else if (folded && folded.length <= maxWordLength) {
+    words.push({ text: raw, folded })
+  }
+  return words
 }
 
 /** One word: as it is in the NFC text, and folded. */
@@ -40,24 +136,45 @@ export interface TextWord {
  */
 export function textWords(text: string): TextWord[] {
   const words: TextWord[] = []
-  let raw = ""
-  let folded = ""
-  for (const character of `${text.replace(markers, " ").normalize("NFC")} `) {
-    if (wordCharacter.test(character)) {
-      raw += character
-      folded += foldLikeFts5(character)
+  const length = text.length
+  let start = -1
+  let hasUpper = false
+  for (let index = 0; index < length; index++) {
+    const code = text.charCodeAt(index)
+    if (code > 0x7F) return textWordsUnicode(text)
+    const kind = asciiClass[code]!
+    if (kind !== 0) {
+      if (start === -1) {
+        start = index
+        hasUpper = kind === 2
+      }
+      else if (kind === 2) {
+        hasUpper = true
+      }
       continue
     }
-    if (folded && folded.length <= maxWordLength) words.push({ text: raw, folded })
-    raw = ""
-    folded = ""
+    if (start !== -1) {
+      if (index - start <= maxWordLength) {
+        const raw = text.slice(start, index)
+        words.push({ text: raw, folded: hasUpper ? raw.toLowerCase() : raw })
+      }
+      start = -1
+      hasUpper = false
+    }
+  }
+  if (start !== -1 && length - start <= maxWordLength) {
+    const raw = text.slice(start)
+    words.push({ text: raw, folded: hasUpper ? raw.toLowerCase() : raw })
   }
   return words
 }
 
 /** The text that the index keeps for a field: in Unicode NFC form, without the snippet markers. */
 export function storedText(value: string): string {
-  return value.normalize("NFC").replace(markers, "")
+  for (let index = 0; index < value.length; index++) {
+    if (value.charCodeAt(index) > 0x7F) return value.normalize("NFC").replace(markers, "")
+  }
+  return value
 }
 
 /** The words that a query searches for. Symbols do not count, so `"++"` has no words. */

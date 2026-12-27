@@ -494,6 +494,30 @@ describe("Postgres runtime", () => {
     expect(driver.clients[0]!.end).not.toHaveBeenCalled()
   })
 
+  it("reuses one Cloudflare client across nested runWithActiveCloudflareEnv middlewares with the same env", () => {
+    const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE" })
+    const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
+
+    const clients = runWithActiveCloudflareEnv(env, () => {
+      const databaseClient = clientOf(db)
+      return runWithActiveCloudflareEnv(env, () => {
+        const queueClient = clientOf(db)
+        setActiveCloudflareEnv(env)
+        return runWithActiveCloudflareEnv(env, () => {
+          const blobClient = clientOf(db)
+          return runWithActiveCloudflareEnv(env, () => [databaseClient, queueClient, blobClient, clientOf(db)])
+        })
+      })
+    })
+
+    expect(new Set(clients).size).toBe(1)
+    expect(driver.clients).toHaveLength(1)
+
+    const nextRequestClient = runWithActiveCloudflareEnv(env, () => clientOf(db))
+    expect(nextRequestClient).not.toBe(clients[0])
+    expect(driver.clients).toHaveLength(2)
+  })
+
   it("drops server notices and keeps warnings, on every client", async () => {
     clearActiveCloudflareEnv()
     const db = createPostgresDatabase(definition, { binding: "HYPERDRIVE", url: "postgres://app" })
