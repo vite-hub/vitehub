@@ -696,10 +696,11 @@ describe("Agent Sandbox provider execution", () => {
     const root = await temporaryRoot()
     const { first, repository } = await gitRepository(root)
     const threadId = "sandbox-failure"
+    const prefix = " ".repeat(160 * 1024)
     let launched: LauncherResult | undefined
     providerRuntime(threadId, async ({ cwd }) => {
       const options = openSession.mock.lastCall?.[0]
-      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", "process.stderr.write(process.env.SANDBOX_TOKEN + '\\n'); process.exit(7)"], {
+      launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", "process.stderr.write(' '.repeat(160 * 1024) + process.env.SANDBOX_TOKEN + '\\n', () => process.exit(7))"], {
         cwd,
         env: { ...options?.environment },
         stdin: "",
@@ -713,9 +714,9 @@ describe("Agent Sandbox provider execution", () => {
       providerSettings: { binaryPath: process.execPath },
     }).generate(invocationContext(threadId, { prompt: "review", options: { ref: "refs/heads/first", sha: first, token: "token" } }) as never)).rejects.toMatchObject({
       code: "PROVIDER_LAUNCH_FAILED",
-      details: { exitCode: 7, stderr: "[REDACTED]" },
+      details: { exitCode: 7, stderr: "[REDACTED]", stderrBytes: prefix.length + 6, stderrTruncated: true },
     })
-    expect(launched).toMatchObject({ code: 7, stderr: "token\n" })
+    expect(launched).toMatchObject({ code: 7, stderr: prefix + "token\n" })
   })
 
   it.each(["contents", "from", "seed"] as const)("omits launch diagnostics containing Sandbox Home %s credentials", async (source) => {

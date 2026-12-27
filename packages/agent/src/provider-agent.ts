@@ -424,7 +424,8 @@ let termination
 let childClosed = false
 let childExit
 let processGroupTerminated = false
-let stderr = Buffer.alloc(0)
+let stderrBuffer = Buffer.alloc(0)
+let stderrLength = 0
 let stderrBytes = 0
 const requirementCapture = ${JSON.stringify(requirementCapture ?? null)}
 let requirementOutput = Buffer.alloc(0)
@@ -479,6 +480,7 @@ function secretSafeStderrTail(value) {
 
 function recordDiagnostic(diagnostic) {
   try {
+    const stderr = stderrBuffer.subarray(Math.max(0, stderrLength - stderrBuffer.length / 2), stderrLength)
     const redactedStderr = Buffer.from(redactDiagnostic(secretSafeStderrTail(stderr).toString("utf8")))
       .subarray(-${providerLaunchStderrMaxBytes})
       .toString("utf8")
@@ -495,7 +497,16 @@ function recordDiagnostic(diagnostic) {
 
 function forwardStderr(chunk) {
   stderrBytes += chunk.length
-  stderr = Buffer.concat([stderr, chunk]).subarray(-stderrRetentionBytes)
+  const tail = chunk.length > stderrRetentionBytes ? chunk.subarray(-stderrRetentionBytes) : chunk
+  if (stderrBuffer.length < stderrRetentionBytes * 2 || stderrLength + tail.length > stderrBuffer.length) {
+    const retained = Math.min(stderrLength, stderrBuffer.length / 2)
+    const buffer = stderrBuffer.length < stderrRetentionBytes * 2 ? Buffer.alloc(stderrRetentionBytes * 2) : stderrBuffer
+    stderrBuffer.copy(buffer, 0, stderrLength - retained, stderrLength)
+    stderrBuffer = buffer
+    stderrLength = retained
+  }
+  stderrBuffer.set(tail, stderrLength)
+  stderrLength += tail.length
   if (!process.stderr.write(chunk)) {
     child.stderr.pause()
     process.stderr.once("drain", () => child.stderr.resume())
