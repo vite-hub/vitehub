@@ -4,6 +4,7 @@ import { existsSync } from "node:fs"
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { relative, resolve } from "node:path"
 
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { invariantError } from "@vite-hub/internal/invariant"
 
 import { docsErrorDiagnostics } from "../error-diagnostics.ts"
@@ -13,6 +14,7 @@ import type { RunnableTutorialSource, WorkspaceVersions } from "./build.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
 const SNAPSHOT_CONCURRENCY = 3
+const SNAPSHOT_IO_CONCURRENCY = 16
 
 function runSnapshotWorker(args: string[]): Promise<string> {
   return new Promise((resolvePromise, reject) => {
@@ -158,16 +160,32 @@ export async function tutorialSnapshotInputs(input: {
   const add = (label: string, contents: string) => hash.update(`${label}\0${contents}\0`)
   const read = (path: string) => readFile(path, "utf8").catch(() => "")
   add("versions", JSON.stringify(input.versions))
-  for (const tutorial of input.tutorials) {
-    add(`${tutorial.slug} fixture`, await read(resolve(input.fixturesDir, tutorial.fixture, "package.json")))
-    add(`${tutorial.slug} lockfile`, await read(tutorialLockfile(input.fixturesDir, tutorial.fixture)))
+  const [tutorialFiles, workspaceData] = await Promise.all([
+    mapWithLimit(input.tutorials, SNAPSHOT_IO_CONCURRENCY, async tutorial => ({
+      tutorial,
+      fixture: await read(resolve(input.fixturesDir, tutorial.fixture, "package.json")),
+      lockfile: await read(tutorialLockfile(input.fixturesDir, tutorial.fixture)),
+    })),
+    input.workspaceRoot
+      ? (async () => {
+        const root = input.workspaceRoot!
+        const [lockfile, dirs] = await Promise.all([read(resolve(root, "pnpm-lock.yaml")), workspacePackageDirs(root)])
+        const manifests = await mapWithLimit(dirs, SNAPSHOT_IO_CONCURRENCY, async dir => ({
+          label: relative(root, dir).replaceAll("\\", "/"),
+          contents: await read(resolve(dir, "package.json")),
+        }))
+        return { lockfile, manifests }
+      })()
+      : Promise.resolve(undefined),
+  ])
+  for (const { tutorial, fixture, lockfile } of tutorialFiles) {
+    add(`${tutorial.slug} fixture`, fixture)
+    add(`${tutorial.slug} lockfile`, lockfile)
     if (tutorial.include?.length) add(`${tutorial.slug} include`, JSON.stringify(tutorial.include))
   }
-  if (input.workspaceRoot) {
-    add("pnpm-lock.yaml", await read(resolve(input.workspaceRoot, "pnpm-lock.yaml")))
-    for (const dir of await workspacePackageDirs(input.workspaceRoot)) {
-      add(relative(input.workspaceRoot, dir).replaceAll("\\", "/"), await read(resolve(dir, "package.json")))
-    }
+  if (workspaceData) {
+    add("pnpm-lock.yaml", workspaceData.lockfile)
+    for (const { label, contents } of workspaceData.manifests) add(label, contents)
   }
   return hash.digest("hex")
 }
@@ -208,9 +226,15 @@ export async function buildTutorialSnapshots(input: {
 }): Promise<TutorialSnapshots> {
   const { workspaceRoot, outDir, workDir } = input
   const workspace = new Map<string, { dir: string, manifest: Manifest }>()
-  for (const dir of workspaceRoot ? await workspacePackageDirs(workspaceRoot) : []) {
-    const manifest = readManifest(await readFile(resolve(dir, "package.json"), "utf8").catch(() => undefined))
-    if (manifest.name) workspace.set(manifest.name, { dir, manifest })
+  if (workspaceRoot) {
+    const dirs = await workspacePackageDirs(workspaceRoot)
+    const loaded = await mapWithLimit(dirs, SNAPSHOT_IO_CONCURRENCY, async dir => ({
+      dir,
+      manifest: readManifest(await readFile(resolve(dir, "package.json"), "utf8").catch(() => undefined)),
+    }))
+    for (const entry of loaded) {
+      if (entry.manifest.name) workspace.set(entry.manifest.name, entry)
+    }
   }
   const isPublicWorkspacePackage = (name: string) => workspace.get(name)?.manifest.private === false
   const closure = (names: string[]): string[] => {

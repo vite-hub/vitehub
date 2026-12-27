@@ -76,6 +76,7 @@ export interface CommentMentionedName {
  * `username`, as that is what its text holds.
  */
 export function commentMentionedNames(message: CommentMessage, known: readonly CommentUser[]): CommentMentionedName[] {
+  if (message.mentions.length === 0) return [];
   const byId = new Map<string, CommentUser>();
   for (const person of known) byId.set(person.id, person);
   return message.mentions.flatMap((id) => {

@@ -379,8 +379,9 @@ export function vercel(options?: VercelGatewayOptions): AiGateway<{ ask: true, r
     apiKey: async context => await resolveAiGatewaySecret(apiKey, context) ?? await resolveAiGatewaySecret(oidcToken, context),
   }, options)
   const modelCredentials: AiGatewayModelCredentialsResolver = async (context) => {
-    const resolvedKey = await resolveAiGatewaySecret(explicitKey ? definition.apiKey : apiKey, context)
-    const token = resolvedKey || explicitKey ? undefined : await resolveAiGatewaySecret(oidcToken, context)
+    if (explicitKey) return { headers: [["ai-gateway-auth-method", "api-key"]] }
+    const resolvedKey = await resolveAiGatewaySecret(apiKey, context)
+    const token = resolvedKey ? undefined : await resolveAiGatewaySecret(oidcToken, context)
     return { apiKey: resolvedKey ?? token, headers: [["ai-gateway-auth-method", token ? "oidc" : "api-key"]] }
   }
   const route = jevRoute("vercel", {

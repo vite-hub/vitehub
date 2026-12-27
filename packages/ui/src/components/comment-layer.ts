@@ -1,10 +1,11 @@
 import type { AnchorPoint, CommentsClient, ResolvedAnchor, CommentSubject, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, onUpdated, type PropType, reactive, ref, shallowRef, watch } from "vue";
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onBeforeUpdate, onMounted, onUpdated, type PropType, reactive, ref, shallowRef, watch } from "vue";
 import { type CommentCan, draftPositionKey, provideComments, useComments, type CommentDraft, type CommentsState } from "../headless/comments.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
 import { consumedPointerEvents } from "../internal/comment-outside.ts";
 import { CommentPageIsland, type CommentPageIslandComposerScope, isPageIslandThread } from "../internal/comment-page-island.ts";
+import { resolveCommentPinSpots } from "../internal/comment-pin-layout.ts";
 import { excerpt } from "../../registry/comments/person.ts";
 import CommentRow from "../../registry/comments/CommentRow.vue";
 import { commentThreadKey } from "../internal/comment-selection.ts";
@@ -21,7 +22,6 @@ import { type CommentAttachmentUrl, CommentThread } from "./comment-thread.ts";
 const pinShape = (kind: CommentThreadModel["anchor"]["kind"]) => (kind === "area" || kind === "image" ? "round" : "point");
 
 const clickSlop = 6;
-const pinSpacing = 32;
 const minimumArea = 8;
 const marginMinWidth = 900;
 const marginGap = 8;
@@ -96,9 +96,12 @@ export const CommentLayer = defineComponent({
     const { enabled: attachmentsOn, prepare, queued } = useCommentAttachments(state, props);
 
     const user = computed(() => state.user.value);
-    const pinned = computed(() => state.threads.value.filter(thread =>
-      state.pageThreads.value.includes(thread) || state.shown.value.has(thread.id) || state.leaving.value.has(thread.id),
-    ));
+    const pinned = computed(() => {
+      const onPage = new Set(state.pageThreads.value);
+      return state.threads.value.filter(thread =>
+        onPage.has(thread) || state.shown.value.has(thread.id) || state.leaving.value.has(thread.id),
+      );
+    });
     const drawn = computed(() => pinned.value.filter((thread) => state.shown.value.has(thread.id) || state.leaving.value.has(thread.id)));
 
     let down: { x: number; y: number; draw: boolean } | null = null;
@@ -210,17 +213,6 @@ export const CommentLayer = defineComponent({
           ?? { left: x, top: y, right: x, bottom: y };
       },
     });
-    let marginList: MotionList | undefined;
-    const moveMargin = () => {
-      const element = layer.value;
-      if (!element) return;
-      if (marginList) marginList.play();
-      else marginList = createMotionList(element, { items: (root) => [...root.querySelectorAll<HTMLElement>("[data-margin-key]")], movesOnly: true });
-      marginList.measure();
-    };
-    onMounted(moveMargin);
-    onUpdated(moveMargin);
-    onBeforeUnmount(() => marginList?.destroy());
 
     const pageDraft = (files?: File[]): CommentDraft | null => {
       const current = state.draft.value;
@@ -304,6 +296,32 @@ export const CommentLayer = defineComponent({
     });
     onBeforeUnmount(() => window.removeEventListener("resize", onResize));
     const inMargin = computed(() => props.placement === "margin" && screenWidth.value >= marginMinWidth);
+    let marginList: MotionList | undefined;
+    const measureMargin = () => {
+      const element = layer.value;
+      if (!inMargin.value || !element) return;
+      marginList ??= createMotionList(element, { items: (root) => [...root.querySelectorAll<HTMLElement>("[data-margin-key]")], movesOnly: true });
+      marginList.measure();
+    };
+    const playMargin = () => {
+      const element = layer.value;
+      if (!inMargin.value || !element) {
+        if (marginList) {
+          marginList.destroy();
+          marginList = undefined;
+        }
+        return;
+      }
+      if (marginList) marginList.play();
+      else {
+        marginList = createMotionList(element, { items: (root) => [...root.querySelectorAll<HTMLElement>("[data-margin-key]")], movesOnly: true });
+        marginList.measure();
+      }
+    };
+    onMounted(measureMargin);
+    onBeforeUpdate(measureMargin);
+    onUpdated(playMargin);
+    onBeforeUnmount(() => marginList?.destroy());
     const cardHeights = reactive(new Map<string, number>());
     const cards = new Map<string, Element>();
     const measure = typeof ResizeObserver === "function"
@@ -408,19 +426,7 @@ export const CommentLayer = defineComponent({
     };
 
     return () => {
-      const spots = new Map<string, ResolvedAnchor>();
-      for (const thread of drawn.value) {
-        const position = state.positions.value.get(thread.id);
-        if (!position || position.detached || position.clipped || thread.anchor.kind === "page") continue;
-        const taken = (y: number) => [...spots.values()].some((spot) => Math.abs(spot.x - position.x) < pinSpacing && Math.abs(spot.y - y) < pinSpacing);
-        let y = position.y;
-        while (taken(y)) y += pinSpacing;
-        if (y !== position.y && y > window.innerHeight - pinSpacing) {
-          y = position.y - pinSpacing;
-          while (taken(y)) y -= pinSpacing;
-        }
-        spots.set(thread.id, { ...position, y });
-      }
+      const spots = resolveCommentPinSpots(drawn.value, state.positions.value, typeof window === "undefined" ? 0 : window.innerHeight);
       const items = drawn.value.flatMap((thread) => {
         const position = spots.get(thread.id);
         if (!position) return [];

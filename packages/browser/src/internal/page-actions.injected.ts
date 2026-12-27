@@ -31,12 +31,12 @@ export const markdownExpression = `(() => {
     if (node.nodeType !== Node.ELEMENT_NODE || isSkipped(node)) return "";
     const text = () => [...node.childNodes].map(inline).join("").replace(/\\s+/g, " ").trim();
     switch (node.tagName) {
-      case "B": case "STRONG": return text() ? "**" + text() + "**" : "";
-      case "EM": case "I": return text() ? "_" + text() + "_" : "";
+      case "B": case "STRONG": { const t = text(); return t ? "**" + t + "**" : ""; }
+      case "EM": case "I": { const t = text(); return t ? "_" + t + "_" : ""; }
       case "CODE": return "\`" + node.textContent + "\`";
       case "BR": return "\\n";
       case "IMG": return "![" + (node.alt || "") + "](" + node.src + ")";
-      case "A": return node.href ? "[" + text() + "](" + node.href + ")" : text();
+      case "A": { const t = text(); return node.href ? "[" + t + "](" + node.href + ")" : t; }
       default: return [...node.childNodes].map(inline).join("");
     }
   };

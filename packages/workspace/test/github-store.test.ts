@@ -245,6 +245,19 @@ describe("GitHub workspace store", () => {
     expect(requests.filter(request => request.path.startsWith("/repos/onmax/repo/git/blobs/"))).toHaveLength(0);
   });
 
+  it("counts overlapping revision paths once and preserves the selection order", async () => {
+    for (const path of ["src/a", "src/lib/b", "src-old/c", "readme", ".vitehub/private"]) {
+      seedRemote(`.vitehub/workspaces/docs/${path}`, path);
+    }
+    const materializer = await loadRevisionMaterializer(await openStore());
+    const paths = ["readme", "src/lib", "missing", "src", "src", ".vitehub"];
+    await expect(materializer.materializeRevision({ paths })).resolves.toMatchObject({
+      files: 3,
+      paths: ["readme", "src/lib", "missing", "src", "src", ".vitehub"],
+    });
+    await expect(materializer.materializeRevision({ paths: [] })).resolves.toMatchObject({ files: 0 });
+  });
+
   it("coalesces concurrent first materializations of one revision archive", async () => {
     const store = await openStore()
     const materializer = await loadRevisionMaterializer(store);

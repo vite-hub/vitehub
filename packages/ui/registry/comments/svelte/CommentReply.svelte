@@ -43,9 +43,8 @@
   const { run, view: task } = createTask();
 
   const self = $derived(user?.id ?? comments?.user?.id);
-  const names = stable(() => commentMentionedNames(message, [...(comments?.people ?? none), ...people, ...(user ? [user] : [])]));
-  const namesKey = $derived(JSON.stringify(names()));
-  const plugins = $derived([mentionPlugin(names())]);
+  const names = stable(() => message.mentions.length === 0 ? none : commentMentionedNames(message, [...(comments?.people ?? none), ...people, ...(user ? [user] : [])]));
+  const plugins = $derived(names().length > 0 ? [mentionPlugin(names())] : undefined);
   const canEdit = $derived(editable && onEdit !== undefined);
   const canDelete = $derived((deletable ?? editable) && onDelete !== undefined);
   provideMentionChips({
@@ -115,7 +114,7 @@
     {:else if body}
       {@render body({ message })}
     {:else}
-      {#key namesKey}
+      {#key names()}
         <Markdown components={bodyComponents} {plugins} value={message.body} />
       {/key}
     {/if}

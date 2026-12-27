@@ -8,7 +8,7 @@ import { workspaceConflict, workspaceError } from "../core/errors.ts"
 import { copyJsonFileMetadata, copyJsonWorkspaceMetadata } from "../core/file-metadata.ts"
 import { defaultWorkspaceHistoryRef, historyConflict, normalizeHistoryPath, normalizeHistoryRef, readHistoryDeleteRef, rejectHistoryHead, validateHistoryMessage } from "../core/history.ts"
 import { contentToBytes, decodeFile, isExcludedWorkspacePath, isWorkspaceBytes, normalizeSafeWorkspacePath, sha256 } from "../core/path.ts"
-import { createMemoryWorkspaceStore, forkMemoryWorkspaceStore } from "./memory.ts"
+import { createMemoryWorkspaceStore, forkMemoryWorkspaceStore, seedMemoryWorkspaceFile } from "./memory.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { createSnapshotFromEntries, diffSnapshots } from "./utils.ts"
 import { blobDatabaseSources } from "./blob-database-sources.ts"
@@ -94,6 +94,25 @@ function cloneWorkspaceStat(entry: WorkspaceStat): WorkspaceStat {
   return entry.metadata === undefined ? { ...entry } : { ...entry, metadata: structuredClone(entry.metadata) }
 }
 
+function metadataEquals(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) return false
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    for (let i = 0; i < left.length; i++) {
+      if (!metadataEquals(left[i], right[i])) return false
+    }
+    return true
+  }
+  const leftKeys = Object.keys(left)
+  const rightKeys = Object.keys(right)
+  if (leftKeys.length !== rightKeys.length) return false
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key) || !metadataEquals(Reflect.get(left, key), Reflect.get(right, key))) return false
+  }
+  return true
+}
+
 const maxPreloadedRevisionBytes = 32 * 1024 * 1024
 const preloadBatchSize = 500
 const preloadConcurrency = 16
@@ -111,6 +130,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   #baseline?: WorkspaceSnapshot
   #queue: Promise<void> = Promise.resolve()
   #backend?: Promise<Backend>
+  #revisionReaders = new WeakMap<WorkspaceRevisionView, (path: string) => Promise<Uint8Array>>()
 
   constructor(private options: BlobDatabaseWorkspaceStoreOptions) {
     if (typeof options.workspace !== "string" || !options.workspace) throw workspaceError("[vitehub] Blob + Database Store requires a workspace identity.")
@@ -336,7 +356,43 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     const resolvedKeys = new Map<string, string>()
     const preloadedBytes = new Map<string, { bytes: Uint8Array, remaining: number }>()
     let preloadedTotalBytes = 0
-    return Object.freeze({
+    const readVerifiedBytes = async (path: string, copyOnReuse: boolean): Promise<Uint8Array> => {
+      const normalized = normalizeHistoryPath(path)
+      const file = Object.hasOwn(row.entries, normalized) ? row.entries[normalized] : undefined
+      if (!file) throw workspaceError(`[vitehub] Workspace file does not exist: ${path}.`)
+      const cached = preloadedBytes.get(file.digest)
+      if (cached) {
+        cached.remaining--
+        let bytes = cached.bytes
+        if (cached.remaining <= 0) {
+          preloadedBytes.delete(file.digest)
+          preloadedTotalBytes = Math.max(0, preloadedTotalBytes - cached.bytes.byteLength)
+        }
+        else if (copyOnReuse) {
+          bytes = cached.bytes.slice()
+        }
+        return bytes
+      }
+      let key = resolvedKeys.get(file.digest)
+      if (!key) {
+        key = await (await this.#index()).objectKey(workspace, file.digest)
+        if (key) resolvedKeys.set(file.digest, key)
+      }
+      if (!key) {
+        await this.#assertActive()
+        throw workspaceError(`[vitehub] Retained history object is missing: ${file.digest}.`)
+      }
+      const [error, body] = await (await this.#blob()).get(`${workspace}/sha256/${key}`)
+      if (error) throw error
+      if (!body) {
+        await this.#assertActive()
+        throw workspaceError(`[vitehub] Retained history object is missing: ${file.digest}.`)
+      }
+      const bytes = new Uint8Array(await body.arrayBuffer())
+      if (bytes.byteLength !== file.size || await sha256(bytes) !== file.digest) throw workspaceError(`[vitehub] Retained history object failed its content hash check: ${file.digest}.`)
+      return bytes
+    }
+    const view: WorkspaceRevisionView = Object.freeze({
       revision: publicRevision(row),
       list: async (path = "", options?: ListOptions) => {
         await this.#assertActive()
@@ -419,36 +475,12 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
       },
       readFile: async <TOptions extends import("../core/types.ts").ReadFileOptions | undefined = undefined>(path: string, options?: TOptions) => {
         await this.#assertActive()
-        const normalized = normalizeHistoryPath(path)
-        const file = Object.hasOwn(row.entries, normalized) ? row.entries[normalized] : undefined
-        if (!file) throw workspaceError(`[vitehub] Workspace file does not exist: ${path}.`)
-        const cached = preloadedBytes.get(file.digest)
-        if (cached) {
-          cached.remaining--
-          let bytes = cached.bytes
-          if (cached.remaining <= 0) {
-            preloadedBytes.delete(file.digest)
-            preloadedTotalBytes = Math.max(0, preloadedTotalBytes - cached.bytes.byteLength)
-          }
-          else if (options?.encoding === "binary") {
-            bytes = cached.bytes.slice()
-          }
-          return decodeFile(bytes, options)
-        }
-        let key = resolvedKeys.get(file.digest)
-        if (!key) {
-          key = await (await this.#index()).objectKey(workspace, file.digest)
-          if (key) resolvedKeys.set(file.digest, key)
-        }
-        if (!key) throw workspaceError(`[vitehub] Retained history object is missing: ${file.digest}.`)
-        const [error, body] = await (await this.#blob()).get(`${workspace}/sha256/${key}`)
-        if (error) throw error
-        if (!body) throw workspaceError(`[vitehub] Retained history object is missing: ${file.digest}.`)
-        const bytes = new Uint8Array(await body.arrayBuffer())
-        if (bytes.byteLength !== file.size || await sha256(bytes) !== file.digest) throw workspaceError(`[vitehub] Retained history object failed its content hash check: ${file.digest}.`)
+        const bytes = await readVerifiedBytes(path, options?.encoding === "binary")
         return decodeFile(bytes, options)
       },
     })
+    this.#revisionReaders.set(view, path => readVerifiedBytes(path, false))
+    return view
   }
 
   async #commit(options: WorkspaceStoreHistoryCommitOptions): Promise<WorkspaceRevision> {
@@ -506,14 +538,29 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     }
     const id = await sha256(manifest)
     const register = async () => {
-      await index.register(workspace, [...contents].map(([digest, bytes]) => ({ digest, key: `${digest}-${crypto.randomUUID()}`, size: bytes.byteLength })))
+      const minted = new Set<string>()
+      if (!contents.size) {
+        await this.#assertActive()
+        const uploads: [string, string][] = []
+        return { minted, uploads }
+      }
+      const proposed = [...contents].map(([digest, bytes]) => {
+        const key = `${digest}-${crypto.randomUUID()}`
+        minted.add(key)
+        return { digest, key, size: bytes.byteLength }
+      })
+      await index.register(workspace, proposed)
       await this.#assertActive()
-      return await index.objectKeys(workspace, [...contents.keys()])
+      return { minted, uploads: await index.objectKeys(workspace, [...contents.keys()]) }
     }
-    const upload = async ([digest, generation]: [string, string]) => {
+    const upload = async ([digest, generation]: [string, string], minted: ReadonlySet<string>) => {
       const key = `${workspace}/sha256/${generation}`
-      const [headError, object] = await blob.head(key)
-      if (headError && headError.code !== "BLOB_NOT_FOUND") throw headError
+      let object: unknown
+      if (!minted.has(generation)) {
+        const [headError, existing] = await blob.head(key)
+        if (headError && headError.code !== "BLOB_NOT_FOUND") throw headError
+        object = existing
+      }
       if (!object) {
         const [uploadError] = await blob.put(key, contents.get(digest)!, { addRandomSuffix: false, contentType: "application/octet-stream", events: false })
         if (!await index.hasObject(workspace, generation) || await this.#isDeleted()) {
@@ -527,16 +574,16 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
         }
       }
     }
-    const uploadAll = async (uploads: [string, string][]) => {
+    const uploadAll = async (uploads: [string, string][], minted: ReadonlySet<string>) => {
       for (let offset = 0; offset < uploads.length; offset += 8) {
-        const results = await Promise.allSettled(uploads.slice(offset, offset + 8).map(upload))
+        const results = await Promise.allSettled(uploads.slice(offset, offset + 8).map(entry => upload(entry, minted)))
         for (const result of results) if (result.status === "rejected") throw result.reason
       }
     }
     const row = { ...manifest, entries: { ...sorted }, workspace, id, sequence: (current?.sequence ?? 0) + 1, files: Object.keys(sorted).length, bytes: Object.values(sorted).reduce((total, entry) => total + entry.size, 0) }
     for (let attempt = 0; ; attempt++) {
-      const uploads = await register()
-      await uploadAll(uploads)
+      const { minted, uploads } = await register()
+      await uploadAll(uploads, minted)
       const published = await index.publish(workspace, {
         revision: { ...row, committed: false },
         ifHead: options.ifHead,
@@ -577,9 +624,13 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   async #removeUnusedObjects(workspace: string) {
     const index = await this.#index()
     const marked = await index.markedObjects(workspace)
-    for (let offset = 0; offset < marked.length; offset += 8) {
-      const batch = marked.slice(offset, offset + 8)
-      await Promise.all(batch.map(key => this.#removeObject(`${workspace}/sha256/${key}`)))
+    if (!marked.length) return
+    const blob = await this.#blob()
+    const batchSize = 100
+    for (let offset = 0; offset < marked.length; offset += batchSize) {
+      const batch = marked.slice(offset, offset + batchSize)
+      const [error] = await blob.delete(batch.map(key => `${workspace}/sha256/${key}`))
+      if (error && error.code !== "BLOB_NOT_FOUND") throw error
       await index.dropMarkedObjects(workspace, batch)
     }
   }
@@ -648,6 +699,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
       const previous = this.#loaded
       if (head) {
         const view = await this.history.open(head.id)
+        const readBatchBytes = this.#revisionReaders.get(view)
         const files = (await view.list("", { recursive: true })).filter(entry => entry.type === "file")
         const batchSize = 64
         for (let offset = 0; offset < files.length; offset += batchSize) {
@@ -658,11 +710,20 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
             const file = await previous.readFile(path)
             if (file) held.set(path, file)
           }
-          await view.preload?.(batch.filter(file => !held.has(file.path)).map(file => file.path))
-          for (const { path, mediaType, metadata } of batch) {
+          const missing = batch.filter(file => !held.has(file.path)).map(file => file.path)
+          if (missing.length && view.preload) await view.preload(missing)
+          await this.#assertActive()
+          for (const { path, digest, size, mediaType, metadata } of batch) {
             const file = held.get(path)
-            const content = file ? contentToBytes(file.content) : await view.readFile(path, { encoding: "binary" })
-            await store.writeFile(path, { path, content, mediaType, metadata })
+            const content = file
+              ? contentToBytes(file.content)
+              : readBatchBytes ? await readBatchBytes(path) : await view.readFile(path, { encoding: "binary" })
+            if (digest !== undefined && size !== undefined && content.byteLength === size) {
+              seedMemoryWorkspaceFile(store, path, { path, content, mediaType, metadata }, { digest, size })
+            }
+            else {
+              await store.writeFile(path, { path, content, mediaType, metadata })
+            }
           }
         }
       }
@@ -710,11 +771,38 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   async snapshot(options: SnapshotOptions = {}): Promise<WorkspaceSnapshot> {
     return await this.#mutate(async () => {
       const draft = await this.#loadDraft()
-      const files: Record<string, WorkspaceFile> = Object.create(null)
-      for (const entry of await draft.store.list("", { recursive: true })) {
-        if (entry.type === "file") files[entry.path] = (await draft.store.readFile(entry.path))!
+      const commitMeta = { message: options.name, ...(options.author ? { metadata: { author: options.author } } : {}) }
+      let revision: WorkspaceRevision
+      if (draft.head) {
+        const headRow = await (await this.#index()).revision(await this.#readKey(), draft.head.id)
+        if (headRow) {
+          const put: Record<string, WorkspaceFile> = Object.create(null)
+          const draftPaths = new Set<string>()
+          for (const entry of await draft.store.list("", { recursive: true })) {
+            if (entry.type !== "file") continue
+            draftPaths.add(entry.path)
+            const headEntry = Object.hasOwn(headRow.entries, entry.path) ? headRow.entries[entry.path] : undefined
+            const unchanged = headEntry !== undefined
+              && entry.digest === headEntry.digest
+              && entry.size === headEntry.size
+              && (entry.mediaType || "application/octet-stream") === headEntry.mediaType
+              && metadataEquals(entry.metadata, headEntry.metadata)
+            if (!unchanged) put[entry.path] = (await draft.store.readFile(entry.path))!
+          }
+          const deletes = Object.keys(headRow.entries).filter(path => !draftPaths.has(path))
+          revision = await this.#commit({ ifHead: draft.head.id, changes: { put, delete: deletes }, ...commitMeta })
+        }
+        else {
+          revision = await this.#commit({ ifHead: draft.head.id, changes: { put: {}, delete: [] }, ...commitMeta })
+        }
       }
-      const revision = await this.#commit({ ifHead: draft.head?.id ?? null, files, message: options.name, ...(options.author ? { metadata: { author: options.author } } : {}) })
+      else {
+        const files: Record<string, WorkspaceFile> = Object.create(null)
+        for (const entry of await draft.store.list("", { recursive: true })) {
+          if (entry.type === "file") files[entry.path] = (await draft.store.readFile(entry.path))!
+        }
+        revision = await this.#commit({ ifHead: null, files, ...commitMeta })
+      }
       this.#dirty = false
       this.#draft = undefined
       this.#loaded = draft.store

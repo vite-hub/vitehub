@@ -1,6 +1,6 @@
 import { draftModel } from "../internal/comment-draft.ts";
 import type { CommentDelivery, CommentMessage, CommentThread as CommentThreadModel, CommentUser } from "@vite-hub/comments/client";
-import { type Component, computed, defineComponent, h, inject, nextTick, onBeforeUnmount, onMounted, type PropType, provide, proxyRefs, ref, type Ref, type SlotsType, type VNode } from "vue";
+import { type Component, computed, defineComponent, type FunctionalComponent, h, inject, nextTick, onBeforeUnmount, onMounted, type PropType, provide, proxyRefs, ref, type Ref, type SlotsType, type VNode } from "vue";
 import { RollNumber } from "./motion.ts";
 import { commentThreadPortals, shakeDirtyComposers } from "../internal/comment-outside.ts";
 import {
@@ -32,7 +32,7 @@ import { Marker, MarkerContent } from "./marker.ts";
 import { MotionList } from "./motion-list.ts";
 import type { MotionRenderProps } from "./motion.ts";
 import { RelativeTime } from "./relative-time.ts";
-import { useViteHubUIIcons } from "../config.ts";
+import { useViteHubUIIcons } from "../internal/config-base.ts";
 import { ViteHubButton, ViteHubDropdownMenu, ViteHubIcon, ViteHubModal } from "../ui-sdk/components.ts";
 
 type Done = Promise<unknown> | void;
@@ -126,8 +126,12 @@ export const CommentReply = defineComponent({
       },
     });
     const bodyComponents = { [mentionTag]: MentionChip };
-    const mentionedNames = computed(() => commentMentionedNames(props.message, [...(comments?.people.value ?? []), ...props.people, ...(props.user ? [props.user] : [])]));
-    const bodyPlugins = computed(() => [mentionPlugin(mentionedNames.value)]);
+    const mentionedNames = computed(() =>
+      props.message.mentions.length === 0
+        ? []
+        : commentMentionedNames(props.message, [...(comments?.people.value ?? []), ...props.people, ...(props.user ? [props.user] : [])]),
+    );
+    const bodyPlugins = computed(() => (mentionedNames.value.length > 0 ? [mentionPlugin(mentionedNames.value)] : undefined));
 
     const run = createCommentTask(proxyRefs({ busy, error }));
     function startEdit() {
@@ -210,7 +214,7 @@ export const CommentReply = defineComponent({
                 })
               : (slots.body?.({ message }) ?? h(Markdown, {
                   components: bodyComponents,
-                  key: JSON.stringify(mentionedNames.value),
+                  key: mentionedNames.value.length > 0 ? JSON.stringify(mentionedNames.value) : "[]",
                   "data-slot": "comment-reply-body",
                   plugins: bodyPlugins.value,
                   value: message.body,
@@ -417,6 +421,31 @@ export const CommentThread = defineComponent({
     const replySlots = () => pickSlots(["body", "attachments", "footer", "status", "mention-item", "mention-empty"]);
     const composerSlots = () => pickSlots(["extra", "mention-item", "mention-empty"]);
 
+    const ReplyComposer: FunctionalComponent = (_, { slots }) => h(CommentComposer, {
+      accept: props.accept,
+      attachments: props.attachments,
+      autofocus: false,
+      busy: props.busy || sending.value,
+      error: failure.value ?? props.error,
+      files: files.value,
+      guard: false,
+      layout: "row",
+      mentions: mentions.value,
+      modelValue: reply.value,
+      onCancel: close,
+      onSubmit: send,
+      participants: participants.value,
+      "onUpdate:files": (value: File[]) => (files.value = value),
+      "onUpdate:mentions": (value: string[]) => (mentions.value = value),
+      "onUpdate:modelValue": (value: string) => (reply.value = value),
+      people: people.value,
+      ref: composer,
+      size: props.size,
+      user: user.value,
+      users: users.value,
+      variant: "reply",
+    }, slots);
+
     return () => {
       const { thread } = props;
       const resolved = thread.status === "resolved";
@@ -500,30 +529,7 @@ export const CommentThread = defineComponent({
           !allowed("reply") && (failure.value ?? props.error)
             ? h("p", { role: "alert" }, failure.value ?? props.error)
             : null,
-          !allowed("reply") ? null : h(CommentComposer, {
-            accept: props.accept,
-            attachments: props.attachments,
-            autofocus: false,
-            busy: props.busy || sending.value,
-            error: failure.value ?? props.error,
-            files: files.value,
-            guard: false,
-            layout: "row",
-            mentions: mentions.value,
-            modelValue: reply.value,
-            onCancel: close,
-            onSubmit: send,
-            participants: participants.value,
-            "onUpdate:files": (value: File[]) => (files.value = value),
-            "onUpdate:mentions": (value: string[]) => (mentions.value = value),
-            "onUpdate:modelValue": (value: string) => (reply.value = value),
-            people: people.value,
-            ref: composer,
-            size: props.size,
-            user: user.value,
-            users: users.value,
-            variant: "reply",
-          }, composerSlots()),
+          !allowed("reply") ? null : h(ReplyComposer, null, composerSlots()),
         ],
       );
     };

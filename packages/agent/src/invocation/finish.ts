@@ -32,7 +32,7 @@ import {
 import { validateAgentOutput } from "../internal/agent-structured-output.ts"
 import type { StreamEvent } from "../messages.ts"
 import type { WritableWorkspaceFacade } from "@vite-hub/workspace"
-import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "../workspace-agent.ts"
+import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "../workspace-agent-options.ts"
 import { applyOutputRenderers, createAgentInvocationExtensions, withResponseCleanup, withCapabilityCleanup } from "../capability-runtime.ts"
 import type { TraceActivityContext } from "@vite-hub/runtime"
 import { traceAgentInvocationError, traceAgentChannelDeliveryEffect, traceAgentInvocationCancelled, traceAgentInvocationFinish } from "../trace.ts"
@@ -369,7 +369,7 @@ export async function finishAgentInvocation<
         ...(result !== undefined ? { result } : {}),
         runtime: context.runtimeContext,
         ...(text !== undefined ? { text: hasChatMessageHeaders(context.input.messages) ? stripEchoedChatMessageMetadata(text) : text } : {}),
-        toolResults: [...context.toolResults],
+        toolResults: context.toolResults.snapshot(),
       } satisfies Omit<AgentFinishEvent<TRuntimeConfig, CALL_OPTIONS>, "extensions">
       const provisionalEvent = provisionalFinishEvent(context, eventBase)
       const provisionallyActiveDeliveryProviders = await runFinishActivity(

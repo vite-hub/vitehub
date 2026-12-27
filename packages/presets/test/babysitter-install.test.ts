@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createBabysitterInstaller, pnpmInstallKey } from "../src/babysitter/install.ts";
 import { sweepBabysitterWorkspaces } from "../src/babysitter/host.ts";
@@ -160,6 +161,81 @@ describe.runIf(process.platform === "linux")("Babysitter dependency install cach
     const install = createBabysitterInstaller(true, { ...pnpm.env, BABYSITTER_INSTALL_CACHE: cache }, "test/repo");
     expect((await install(await workspace(), signal()))?.cache).toBe("miss");
     expect(await readdir(cache)).toHaveLength(1);
+  });
+
+  it("produces a bit-for-bit identical pnpmInstallKey digest to sequential DFS localeCompare order", async () => {
+    const cwd = await workspace("lockfileVersion: '9.0'\n");
+    await writeFile(join(cwd, "pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n");
+    await writeFile(join(cwd, ".npmrc"), "hoist=true\n");
+    for (const rel of [
+      "a/package.json",
+      "a/.npmrc",
+      "a/nested/package.json",
+      "é/package.json",
+      "e\u0301/package.json",
+      "e\u0301/z/package.json",
+      "é/a/package.json",
+      "packages/b/package.json",
+      "packages/a-1/package.json",
+      "z/package.json",
+      "patches/foo@1.0.0.patch",
+      "patches/nested/bar@2.0.0.patch",
+      ".git/package.json",
+      "node_modules/ignored/package.json",
+    ]) {
+      const full = join(cwd, rel);
+      await mkdir(join(full, ".."), { recursive: true });
+      await writeFile(full, `content:${rel}\n`);
+    }
+
+    const referenceKey = async (dir: string, repo: string) => {
+      const hash = createHash("sha256").update("isolated-v2\0").update(repo).update("\0").update(process.version);
+      for (const file of ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", ".npmrc"]) {
+        hash.update(`\0${file}\0`).update(await readFile(join(dir, file)).catch(() => ""));
+      }
+      const walk = async (current: string): Promise<void> => {
+        for (const entry of (await readdir(current, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+          if ([".git", "node_modules"].includes(entry.name)) continue;
+          const full = join(current, entry.name);
+          if (entry.isDirectory()) await walk(full);
+          else if (entry.name === "package.json" || entry.name === ".npmrc") {
+            hash.update(`\0${relative(dir, full)}\0`).update(await readFile(full));
+          }
+        }
+      };
+      await walk(dir);
+      const patches = await readdir(join(dir, "patches"), { recursive: true, withFileTypes: true }).catch(() => []);
+      for (const file of patches.filter(e => e.isFile()).map(e => join(e.parentPath, e.name)).sort()) {
+        hash.update(`\0${relative(dir, file)}\0`).update(await readFile(file));
+      }
+      return hash.digest("hex").slice(0, 32);
+    };
+
+    expect(await pnpmInstallKey(cwd, "vite-hub/vitehub")).toBe(await referenceKey(cwd, "vite-hub/vitehub"));
+  });
+
+  it("saves and restores many workspace node_modules trees concurrently with independent inodes", async () => {
+    const bin = await directory("multi-tree-bin");
+    await writeFile(join(bin, "pnpm"), `#!/bin/sh
+case "$*" in *--offline*) exit 0;; esac
+mkdir -p node_modules/root
+echo root > node_modules/root/index.js
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  mkdir -p "packages/p$i/node_modules/dep"
+  echo "pkg-$i" > "packages/p$i/node_modules/dep/index.js"
+done
+`, { mode: 0o755 });
+    const cache = await directory("multi-tree-cache");
+    const install = createBabysitterInstaller({ cache: { directory: cache } }, { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME }, "test/multi");
+    const first = await workspace();
+    const second = await workspace();
+    expect(await install(first, signal())).toMatchObject({ ok: true, cache: "miss" });
+    expect(await install(second, signal())).toMatchObject({ ok: true, cache: "hit" });
+    for (let i = 1; i <= 10; i++) {
+      const target = join(second, `packages/p${i}/node_modules/dep/index.js`);
+      expect(await readFile(target, "utf8")).toBe(`pkg-${i}\n`);
+      expect((await stat(target)).ino).not.toBe((await stat(join(first, `packages/p${i}/node_modules/dep/index.js`))).ino);
+    }
   });
 });
 

@@ -69,25 +69,35 @@ export function transformChannelTextStream(
       const iterator = stream[Symbol.asyncIterator]();
       const format = createFormat();
       let closed = false;
-      let pendingRead: Promise<IteratorResult<string>> | undefined;
-      let cancelRead: (() => void) | undefined;
-      const cancelled = new Promise<undefined>((resolve) => {
-        cancelRead = () => resolve(undefined);
-      });
+      let readFailed = false;
+      const pendingReads = new Set<(result: IteratorResult<string> | undefined) => void>();
       const close = async (error?: unknown, throwing = false) => {
         if (closed) return;
         closed = true;
-        cancelRead?.();
+        for (const cancel of pendingReads) cancel(undefined);
         const closing = throwing && iterator.throw ? iterator.throw(error) : iterator.return?.();
-        if (pendingRead) void closing?.catch(() => undefined);
+        if (pendingReads.size || readFailed) void closing?.catch(() => undefined);
         else await closing;
       };
       return {
         async next(): Promise<IteratorResult<string>> {
           while (!closed) {
-            pendingRead = iterator.next();
-            const result = await Promise.race([pendingRead, cancelled]);
-            pendingRead = undefined;
+            let cancel!: (result: IteratorResult<string> | undefined) => void;
+            const read = new Promise<IteratorResult<string> | undefined>((resolve, reject) => {
+              cancel = resolve;
+              pendingReads.add(cancel);
+              iterator.next().then(resolve, reject);
+            });
+            let result: IteratorResult<string> | undefined;
+            try {
+              result = await read;
+              readFailed = false;
+            } catch (error) {
+              readFailed = true;
+              throw error;
+            } finally {
+              pendingReads.delete(cancel);
+            }
             if (closed || result === undefined) break;
             const text = format(result.done ? "" : result.value, Boolean(result.done));
             if (result.done) closed = true;

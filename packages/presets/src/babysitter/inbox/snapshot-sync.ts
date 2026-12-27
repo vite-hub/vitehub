@@ -403,44 +403,74 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
     try {
     if (failure) throw failure.error
     const statuses = tracked.get(repository)
+    const metaWrites: Array<[string, unknown]> = []
     if (inbox.issuePriorityOwner) {
       const ranks: Record<number, number> = {}
       for (const pr of open.values()) {
         if (pr.closingIssuesReferences?.totalCount)
           ranks[pr.number] = pr.author && pr.author.login.toLowerCase() !== inbox.issuePriorityOwner ? 2 : 1
       }
-      await inbox.setMeta(`issue-priority:${repository}`, ranks, signal)
+      metaWrites.push([`issue-priority:${repository}`, ranks])
     }
     signal?.throwIfAborted()
     const closed: number[] = []
-    for (const [number, status] of statuses ?? []) if (status !== 'terminal' && !open.has(number)) closed.push(number)
+    for (const number of statuses?.keys() ?? []) if (!open.has(number)) closed.push(number)
     const fingerprintKey = (number: number) => `change-fingerprint:${repository}:${number}`
+    const changedKey = (number: number) => `snapshot-changed:${repository}:${number}`
     const fingerprints = await inbox.metaByKeys([...open.keys(), ...closed].map(fingerprintKey))
     signal?.throwIfAborted()
-    const mark = async (number: number, fingerprint: string, settled: boolean) => {
-      signal?.throwIfAborted()
+    const toMark: Array<{ number: number; fingerprint: string; settled: boolean }> = []
+    const queueMark = (number: number, fingerprint: string, settled: boolean) => {
       if (fingerprints.get(fingerprintKey(number)) === fingerprint) return
-      const key = `snapshot-changed:${repository}:${number}`
-      const pending = v.safeParse(pendingChangeSchema, await inbox.meta(key))
-      signal?.throwIfAborted()
-      if (pending.success && pending.output.fingerprint === fingerprint) return
-      await inbox.setMeta(key, { fingerprint, retryAt: 0, settled, markedAt: pending.success ? pending.output.markedAt ?? now : now } satisfies PendingChange, signal)
+      toMark.push({ number, fingerprint, settled })
     }
+    const untracked: Array<{ number: number; pr: OpenPullRequest; fingerprint: string }> = []
     for (const [number, pr] of open) {
       signal?.throwIfAborted()
       const fingerprint = openPullRequestFingerprint(pr)
-      if (statuses?.has(number) || await inbox.claimState(repository, number)) { await mark(number, fingerprint, openPullRequestChecksSettled(pr)); continue }
-      signal?.throwIfAborted()
-      if (!allowSeed) continue
-      const seeded = await inbox.seed(repository, { number, title: pr.title, state: 'open', draft: pr.isDraft, user: pr.author ? { login: pr.author.login } : null,
-        author_association: pr.authorAssociation, html_url: pr.url, updated_at: pr.updatedAt, labels: pr.labels.nodes.map(label => label.name),
-        head: { sha: pr.headRefOid, ref: pr.headRefName, repo: pr.headRepository ? { full_name: pr.headRepository.nameWithOwner } : null },
-        base: { sha: pr.baseRefOid ?? undefined, ref: pr.baseRefName } }, signal)
-      signal?.throwIfAborted()
-      if (seeded.status === 'terminal' && inbox.admitApproved && pr.latestReviews.nodes.some(review => v.is(approvedReview, review))) await mark(number, fingerprint, openPullRequestChecksSettled(pr))
-      else await inbox.setMeta(fingerprintKey(number), fingerprint, signal)
+      if (statuses?.has(number)) { queueMark(number, fingerprint, openPullRequestChecksSettled(pr)); continue }
+      untracked.push({ number, pr, fingerprint })
     }
-    for (const number of closed) await mark(number, 'closed', true)
+    if (untracked.length) {
+      const trackedNumbers = await inbox.trackedNumbers(repository, untracked.map(item => item.number))
+      signal?.throwIfAborted()
+      const toSeed: Array<{ number: number; pr: OpenPullRequest; fingerprint: string; value: Record<string, unknown> }> = []
+      for (const item of untracked) {
+        if (trackedNumbers.has(item.number)) { queueMark(item.number, item.fingerprint, openPullRequestChecksSettled(item.pr)); continue }
+        if (!allowSeed) continue
+        const { number, pr, fingerprint } = item
+        toSeed.push({
+          number, pr, fingerprint,
+          value: { number, title: pr.title, state: 'open', draft: pr.isDraft, user: pr.author ? { login: pr.author.login } : null,
+            author_association: pr.authorAssociation, html_url: pr.url, updated_at: pr.updatedAt, labels: pr.labels.nodes.map(label => label.name),
+            head: { sha: pr.headRefOid, ref: pr.headRefName, repo: pr.headRepository ? { full_name: pr.headRepository.nameWithOwner } : null },
+            base: { sha: pr.baseRefOid ?? undefined, ref: pr.baseRefName } },
+        })
+      }
+      if (toSeed.length) {
+        const seededList = await inbox.seedMany(repository, toSeed.map(item => item.value), signal)
+        signal?.throwIfAborted()
+        const seededByNumber = new Map(seededList.map(snapshot => [snapshot.number, snapshot]))
+        for (const { number, pr, fingerprint } of toSeed) {
+          const seeded = seededByNumber.get(number)
+          if (seeded?.status === 'terminal' && inbox.admitApproved && pr.latestReviews.nodes.some(review => v.is(approvedReview, review))) queueMark(number, fingerprint, openPullRequestChecksSettled(pr))
+          else metaWrites.push([fingerprintKey(number), fingerprint])
+        }
+      }
+    }
+    for (const number of closed) queueMark(number, 'closed', true)
+    if (toMark.length) {
+      const pendingMeta = await inbox.metaByKeys(toMark.map(item => changedKey(item.number)))
+      signal?.throwIfAborted()
+      for (const { number, fingerprint, settled } of toMark) {
+        const key = changedKey(number)
+        const pending = v.safeParse(pendingChangeSchema, pendingMeta.get(key))
+        if (pending.success && pending.output.fingerprint === fingerprint) continue
+        metaWrites.push([key, { fingerprint, retryAt: 0, settled, markedAt: pending.success ? pending.output.markedAt ?? now : now } satisfies PendingChange])
+      }
+    }
+    signal?.throwIfAborted()
+    await inbox.setMetaMany(metaWrites, signal)
     } catch (error) {
       signal?.throwIfAborted()
       onError?.(repository, error)
@@ -475,10 +505,12 @@ export async function probeChangedSnapshots(inbox: PullRequestInbox, read: ReadG
   for (const item of due) {
     signal?.throwIfAborted()
     if (item.pending.settled ? settled >= settledLimit : selected.length - settled >= limit) continue
-    const snapshot = await inbox.get(item.repository, Number(item.number))
+    const snapshot = item.pending.fingerprint === 'closed'
+      ? await inbox.get(item.repository, Number(item.number))
+      : await inbox.getUnlessLeased(item.repository, Number(item.number))
     signal?.throwIfAborted()
     if (!snapshot) { await inbox.deleteMeta(item.key, signal); continue }
-    if (snapshot.lease && item.pending.fingerprint !== 'closed') continue
+    if (snapshot === 'leased') continue
     selected.push({ ...item, snapshot })
     if (item.pending.settled) settled++
   }

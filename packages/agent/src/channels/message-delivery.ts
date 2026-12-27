@@ -6,7 +6,7 @@
  * `agentChannelFromDefinition()` in `../channels.ts` add Channels to it.
  * Does not: define Channels, verify webhooks, or publish artifacts to a forge.
  */
-import type { Adapter, CardElement, FileUpload } from "chat"
+import type { CardElement, FileUpload } from "chat"
 import { CHAT_FINISH_EXTENSION_CONTEXT_KEY } from "../chat-trigger.ts"
 import {
   deliveryArtifactAttachments,
@@ -16,7 +16,15 @@ import {
   rewriteDeliveryArtifactMarkdown,
 } from "../delivery-artifacts.ts"
 import { formatChannelCitationStream, formatChannelCitationText } from "../internal/channel-citations.ts"
-import { channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
+import {
+  adapterSetAssistantTitle,
+  adapterSetThreadTitle,
+  channelHasCustomTitleEffect,
+  customTitleEffectChannels,
+  defaultMessageChannelTitleEffects,
+  messageChannelSupportsTitleEffect,
+  messageChannelTitleAdapter,
+} from "../internal/channel-delivery-support.ts"
 import {
   chatFinalReplyIntent,
   chatFinalReplyText,
@@ -34,7 +42,6 @@ import {
 import { asUnknownBoundary, isRuntimeRecord } from "../internal/runtime-type.ts"
 import { isAsyncIterable } from "../internal/stream-result.ts"
 import type {
-  AgentChannelDefinition,
   AgentChannelDeliveryEffectContext,
   AgentChannelDeliveryEffects,
   AgentChannelDeliveryReplyStream,
@@ -42,14 +49,11 @@ import type {
   AgentChatMessage,
   AgentRunInput,
   AgentRuntimeConfig,
-  MaybePromise,
-  MaybeResolvable,
   PublishedAgentDeliveryArtifact,
 } from "../types.ts"
-import { resolveEffectOption } from "./values.ts"
 import { maybeString } from "@vite-hub/channels/server/internal"
 
-export const customTitleEffectChannels: WeakSet<object> = new WeakSet<object>()
+export { adapterSetThreadTitle, channelHasCustomTitleEffect, customTitleEffectChannels, messageChannelSupportsTitleEffect }
 
 function chatFinishExtension(input: AgentRunInput): AgentChatFinishExtension | undefined {
   const value = isRuntimeRecord(input.context) ? input.context[CHAT_FINISH_EXTENSION_CONTEXT_KEY] : undefined
@@ -237,51 +241,6 @@ function titleEffectPayloadTitle(value: unknown): string | undefined {
   return typeof title === "string" ? maybeString(title.trim()) : undefined
 }
 
-type ThreadTitleAdapter = Adapter & {
-  setThreadTitle?: (threadId: string, title: string) => MaybePromise<unknown>
-}
-
-type AssistantTitleAdapter = Adapter & {
-  setAssistantTitle?: (channelId: string, threadTs: string, title: string) => MaybePromise<unknown>
-}
-
-export function adapterSetThreadTitle(adapter: Adapter | undefined): NonNullable<ThreadTitleAdapter["setThreadTitle"]> | undefined {
-  // SAFETY: The optional member is probed before it is called.
-  const setThreadTitle = (adapter as ThreadTitleAdapter | undefined)?.setThreadTitle
-  return typeof setThreadTitle === "function" ? setThreadTitle.bind(adapter) : undefined
-}
-
-function adapterSetAssistantTitle(adapter: Adapter | undefined) {
-  // SAFETY: The optional setAssistantTitle member is probed before it is bound.
-  const setAssistantTitle = (adapter as AssistantTitleAdapter | undefined)?.setAssistantTitle
-  return typeof setAssistantTitle === "function" ? setAssistantTitle.bind(adapter) : undefined
-}
-
-async function messageChannelTitleAdapter<TRuntimeConfig extends AgentRuntimeConfig>(
-  context: AgentChannelDeliveryEffectContext<TRuntimeConfig>,
-): Promise<Adapter | undefined> {
-  return context.channel.adapter
-    // SAFETY: Channel adapter options resolve against this delivery-effect context.
-    ? await resolveEffectOption(context.channel.adapter as MaybeResolvable<Adapter, AgentChannelDeliveryEffectContext<TRuntimeConfig>>, context)
-    : undefined
-}
-
-export async function messageChannelSupportsTitleEffect<TRuntimeConfig extends AgentRuntimeConfig>(
-  context: AgentChannelDeliveryEffectContext<TRuntimeConfig>,
-): Promise<boolean> {
-  if (!context.run?.threadId) return false
-  const adapter = await messageChannelTitleAdapter(context)
-  return Boolean(adapterSetThreadTitle(adapter) || adapterSetAssistantTitle(adapter))
-}
-
-export function channelHasCustomTitleEffect<TRuntimeConfig extends AgentRuntimeConfig>(
-  channel: AgentChannelDefinition<TRuntimeConfig>,
-): boolean {
-  const titleEffect = channel[channelDeliveryHandlers]?.title
-  return customTitleEffectChannels.has(channel)
-    || Boolean(titleEffect && titleEffect !== messageChannelTitleEffect)
-}
-
 async function messageChannelTitleEffect<TRuntimeConfig extends AgentRuntimeConfig>(
   context: AgentChannelDeliveryEffectContext<TRuntimeConfig>,
 ): Promise<void> {
@@ -298,6 +257,8 @@ async function messageChannelTitleEffect<TRuntimeConfig extends AgentRuntimeConf
     await setAssistantTitle(adapter.channelIdFromThreadId(context.run.threadId), context.run.threadId, title)
   }
 }
+
+defaultMessageChannelTitleEffects.add(messageChannelTitleEffect)
 
 export function messageChannelDeliveryEffects<TRuntimeConfig extends AgentRuntimeConfig>(
   effects: AgentChannelDeliveryEffects<TRuntimeConfig> | undefined,

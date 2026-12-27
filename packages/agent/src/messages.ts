@@ -1,4 +1,5 @@
-import { isRuntimeRecord } from "./internal/runtime-type.ts"
+import { fromBase64 } from "./internal/base64.ts"
+import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
 import type { AgentUsageRecord } from "./types.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
 
@@ -49,8 +50,9 @@ const typedArrayByteLengthGetter = /* @__PURE__ */ (() => Object.getOwnPropertyD
 
 /** Brand checks that work for values created in another JavaScript realm. */
 export function isBlobValue(value: unknown): value is Blob {
-  if (!blobSizeGetter) return false
+  if (!blobSizeGetter || isUnbrandedValue(value) || ArrayBuffer.isView(value)) return false
   try {
+    if (Array.isArray(value)) return false
     Reflect.apply(blobSizeGetter, value, [])
     return true
   } catch {
@@ -59,8 +61,10 @@ export function isBlobValue(value: unknown): value is Blob {
 }
 
 export function isArrayBufferValue(value: unknown): value is ArrayBuffer {
-  if (!arrayBufferByteLengthGetter) return false
+  if (!arrayBufferByteLengthGetter || isUnbrandedValue(value) || ArrayBuffer.isView(value)) return false
   try {
+    if (Array.isArray(value)) return false
+    if (typeof globalThis.Blob === "function" && value instanceof globalThis.Blob) return false
     Reflect.apply(arrayBufferByteLengthGetter, value, [])
     return true
   } catch {
@@ -74,7 +78,7 @@ export function arrayBufferByteLength(value: ArrayBuffer): number {
 }
 
 export function isUint8ArrayValue(value: unknown): value is Uint8Array {
-  if (!typedArrayTagGetter || !typedArrayByteLengthGetter) return false
+  if (!typedArrayTagGetter || !typedArrayByteLengthGetter || !ArrayBuffer.isView(value)) return false
   try {
     return Reflect.apply(typedArrayTagGetter, value, []) === "Uint8Array"
       && Reflect.apply(typedArrayByteLengthGetter, value, []) >= 0
@@ -188,13 +192,11 @@ export type MessagePart =
 export const isAttachmentBlob: (value: unknown) => value is Blob = isBlobValue
 
 export function isAttachmentData(value: unknown): value is AttachmentData {
-  return typeof value === "string"
-    ? value.length > 0
-    : isArrayBufferValue(value)
-      ? value.byteLength > 0
-      : isAttachmentBlob(value)
-        ? true
-        : isUint8ArrayValue(value) && value.byteLength > 0
+  if (typeof value === "string") return value.length > 0
+  if (isUnbrandedValue(value)) return false
+  if (ArrayBuffer.isView(value)) return isUint8ArrayValue(value) && uint8ArrayByteLength(value) > 0
+  if (isArrayBufferValue(value)) return arrayBufferByteLength(value) > 0
+  return isAttachmentBlob(value)
 }
 
 export function isAttachmentPart(value: unknown): value is AttachmentPart {
@@ -297,17 +299,13 @@ export function attachmentStringBytes(value: string, mediaType: string): Uint8Ar
 
 export function attachmentStringByteLength(value: string, mediaType: string): number {
   const dataUrl = /^data:([^,]*?),(.*)$/is.exec(value)
-  if (!dataUrl) {
-    if (isTextAttachmentMediaType(mediaType)) return utf8ByteLength(value)
-    return base64ByteLength(value)
-  }
-  const encoded = dataUrl[2]!
-  if (dataUrl[1]!.split(";").some(parameter => parameter.toLowerCase() === "base64")) {
-    return base64ByteLength(encoded)
-  }
+  const encoded = dataUrl?.[2] ?? value
+  const base64 = dataUrl ? dataUrl[1]!.split(";").some(parameter => parameter.toLowerCase() === "base64") : !isTextAttachmentMediaType(mediaType)
+  if (base64) return base64ByteLength(encoded)
+  if (!dataUrl && !/[\u0080-\uFFFF]/.test(encoded)) return encoded.length
   let byteLength = 0
   for (let index = 0; index < encoded.length;) {
-    if (encoded.charCodeAt(index) === 37) {
+    if (dataUrl && encoded.charCodeAt(index) === 37) {
       const encodedByte = encoded.slice(index + 1, index + 3)
       if (!/^[\da-f]{2}$/i.test(encodedByte)) throw new URIError("URI malformed")
       byteLength++
@@ -322,6 +320,10 @@ export function attachmentStringByteLength(value: string, mediaType: string): nu
 }
 
 function base64ByteLength(value: string): number {
+  if (!/[\s\uD800-\uDBFF]/.test(value)) {
+    const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0
+    return Math.floor(value.length * 3 / 4) - padding
+  }
   let normalizedLength = 0
   let previous = ""
   let last = ""
@@ -335,19 +337,10 @@ function base64ByteLength(value: string): number {
   return Math.floor(normalizedLength * 3 / 4) - padding
 }
 
-function utf8ByteLength(value: string): number {
-  let byteLength = 0
-  for (const character of value) {
-    const codePoint = character.codePointAt(0)!
-    byteLength += codePoint <= 0x7F ? 1 : codePoint <= 0x7FF ? 2 : codePoint <= 0xFFFF ? 3 : 4
-  }
-  return byteLength
-}
-
 function base64Bytes(value: string): Uint8Array {
   const normalized = value.replaceAll(/\s/g, "").replaceAll("-", "+").replaceAll("_", "/")
   const padded = normalized.padEnd(normalized.length + (4 - normalized.length % 4) % 4, "=")
-  return Uint8Array.from(atob(padded), character => character.charCodeAt(0))
+  return fromBase64(padded)
 }
 
 export function isTextAttachmentMediaType(mediaType: string): boolean {
@@ -403,7 +396,9 @@ function createId(prefix: string): string {
 }
 
 function isDateValue(value: unknown): value is Date {
+  if (isUnbrandedValue(value) || ArrayBuffer.isView(value)) return false
   try {
+    if (Array.isArray(value)) return false
     Date.prototype.getTime.call(value)
     return true
   }
@@ -532,12 +527,12 @@ function assertSerializable(value: unknown, field: string): void {
   if (!value || typeof value !== "object") {
     return
   }
-  if (isDateValue(value)) {
-    throw messageDiagnostics.AGENT_R0651({ message: `[vitehub:messages] ${field} must be serialized before storing.` })
-  }
   if (Array.isArray(value)) {
     value.forEach((item, index) => assertSerializable(item, `${field}[${index}]`))
     return
+  }
+  if (isDateValue(value)) {
+    throw messageDiagnostics.AGENT_R0651({ message: `[vitehub:messages] ${field} must be serialized before storing.` })
   }
   for (const [key, item] of Object.entries(value)) {
     assertSerializable(item, `${field}.${key}`)
@@ -559,6 +554,12 @@ export function validateMessage(message: Message): void {
   }
   if (!Array.isArray(message.parts)) {
     throw messageDiagnostics.AGENT_R0653({ message: "[vitehub:messages] message.parts must be an array." })
+  }
+
+  const first = message.parts[0]
+  if (message.parts.length === 1 && first?.type === "text" && typeof first.text === "string") {
+    assertSerializable(first, "message.parts[0]")
+    return
   }
 
   const openToolCalls = new Map<string, ToolCallPart | ApprovalRequestPart>()
@@ -659,6 +660,7 @@ export function applyStreamEvent(messages: Message[], event: StreamEvent): Messa
   if ("role" in event && event.role) message.role = event.role
 
   if (event.type === "text-delta") {
+    if (typeof event.text !== "string") throw messageDiagnostics.AGENT_R0654({ message: "[vitehub:messages] text part requires text." })
     const last = message.parts.at(-1)
     if (last?.type === "text" && (!event.id || last.id === event.id)) {
       last.text += event.text

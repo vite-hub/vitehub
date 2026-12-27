@@ -1,3 +1,4 @@
+import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { PGlite } from "@electric-sql/pglite"
 import { createClient } from "@libsql/client"
 import { sql } from "drizzle-orm"
@@ -6,12 +7,13 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import pg from "pg"
 import postgres from "postgres"
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js"
-import { afterAll, describe, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { afterCommit, joinTransaction } from "../src/runtime/after-commit.ts"
 import { createDrizzleSqliteAdapter } from "../src/runtime/drizzle-adapter.ts"
 import { createLibsqlDrizzle } from "../src/runtime/libsql-drizzle.ts"
 import { createOutbox, defaultOutboxMaxAttempts } from "../src/runtime/outbox.ts"
+import { createDriverPostgresDatabase } from "../src/runtime/postgres-database.ts"
 import { trackPostgresTransactionScopes } from "../src/runtime/postgres-transaction.ts"
 
 import type { RuntimeDrizzleDatabaseConfig } from "../src/types.ts"
@@ -281,6 +283,43 @@ describe.each(databases)("outbox on %s", (_, open) => {
     expect(await outbox.list()).toMatchObject([{ options: options.at(-1), state: "sent" }])
   })
 
+  it("prunes expired held rows in batched DELETE statements instead of one query per row", async () => {
+    const { db, stage } = await openOutbox(open)
+    const now = Date.now()
+    const run = (query: ReturnType<typeof sql>) => db.execute ? db.execute(query) : db.all?.(query)
+    await stage({ payload: 1, topic: "init" })
+    const expiredOptions = JSON.stringify({ dedupeUntil: now - 10_000 })
+    const activeOptions = JSON.stringify({ dedupeUntil: now + 60_000 })
+    const values = Array.from({ length: 150 }, (_, index) =>
+      sql`(${`held-${index}`}, 'jobs', ${`k-${index}`}, '{}', ${expiredOptions}, 'sent', 1, ${now - 60_000}, ${now - 60_000}, ${now - 60_000})`)
+    values.push(sql`('kept', 'jobs', 'k-kept', '{}', ${activeOptions}, 'sent', 1, ${now - 60_000}, ${now - 60_000}, ${now - 60_000})`)
+    await run(sql`INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at, sent_at) VALUES ${sql.join(values, sql`, `)}`)
+
+    let calls = 0
+    const execute = db.execute?.bind(db)
+    const all = db.all?.bind(db)
+    const tracked = execute
+      ? {
+          execute: (statement: ReturnType<typeof sql>) => {
+            calls++
+            return execute(statement)
+          },
+        }
+      : {
+          all: (statement: ReturnType<typeof sql>) => {
+            calls++
+            return all ? all(statement) : Promise.resolve([])
+          },
+        }
+    const trackedOutbox = createOutbox(tracked)
+    await trackedOutbox.list({ limit: 1 })
+    calls = 0
+
+    expect(await trackedOutbox.prune(now)).toBe(150)
+    expect(calls).toBeLessThanOrEqual(db.execute ? 4 : 5)
+    expect(await trackedOutbox.list({ topic: "jobs" })).toMatchObject([{ id: "kept", state: "sent" }])
+  })
+
   it("claims a message once, retries with backoff, and stops at the attempt cap", async () => {
     const { outbox, stage } = await openOutbox(open)
     const { id } = await stage({ payload: "x", topic: "jobs" })
@@ -343,5 +382,230 @@ describe("outbox batch statement", () => {
     await db.batch([first.statement, second.statement])
     expect(second.id).not.toBe(first.id)
     expect(await outbox.list()).toEqual([expect.objectContaining({ id: first.id, payload: "first" })])
+  })
+
+  it("prunes more than 100 expired held rows in chunked DELETE statements and batches DDL", async () => {
+    const baseClient = createClient({ url: ":memory:" })
+    let roundTrips = 0
+    const instrumentedClient = new Proxy(baseClient, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target)
+        if ((prop === "execute" || prop === "batch") && typeof value === "function") {
+          return (...args: unknown[]) => {
+            roundTrips++
+            return Reflect.apply(value, target, args)
+          }
+        }
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    const config = { cloudflare: { binding: "DB" }, connection: { url: ":memory:" }, dialect: "sqlite", localLimits: "d1", name: "default" } as RuntimeDrizzleDatabaseConfig
+    const db = createDrizzleSqliteAdapter(config, {}, {
+      libsql: { createClient: () => instrumentedClient, drizzle: createLibsqlDrizzle },
+      missingConnection: "a URL",
+      requireRemoteUrl: false,
+    }) as unknown as TestDatabase
+    const outbox = createOutbox(db as never)
+
+    roundTrips = 0
+    await outbox.statement({ payload: "init", topic: "jobs" }, () => {})
+    expect(roundTrips).toBe(1)
+
+    const now = Date.now()
+    const expiredAt = now - 60_000
+    const stagedStatements: unknown[] = []
+    for (let index = 0; index < 105; index++) {
+      const staged = await outbox.statement({
+        idempotencyKey: `expired-${index}`,
+        options: { dedupeUntil: expiredAt },
+        payload: index,
+        topic: "jobs",
+      }, () => {}, { createdAt: expiredAt })
+      stagedStatements.push(staged.statement)
+    }
+    const kept = await outbox.statement({
+      idempotencyKey: "still-held",
+      options: { dedupeUntil: now + 60_000 },
+      payload: "keep",
+      topic: "jobs",
+    }, () => {}, { createdAt: expiredAt })
+    stagedStatements.push(kept.statement)
+    await db.batch(stagedStatements)
+    for (let batch = 0; batch < 3; batch++) {
+      const claimed = await outbox.claim({ limit: 50, now: expiredAt })
+      if (claimed.length) await outbox.settleMany!(claimed.map(entry => ({ entry, options: { now: expiredAt } })))
+    }
+
+    roundTrips = 0
+    expect(await outbox.prune(now)).toBe(105)
+    expect(roundTrips).toBe(3)
+    expect(await outbox.list()).toMatchObject([{ idempotencyKey: "still-held", state: "sent" }])
+
+    const sentPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'sent' AND sent_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(sentPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_state_sent_at")
+    const failedPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'failed' AND created_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(failedPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_created_at")
+    baseClient.close()
+  })
+})
+
+describe("Cloudflare Postgres outbox", () => {
+  let primaryBackend: PGlite
+  let secondaryBackend: PGlite
+
+  beforeAll(async () => {
+    primaryBackend = new PGlite()
+    secondaryBackend = new PGlite()
+    await Promise.all([primaryBackend.waitReady, secondaryBackend.waitReady])
+  }, 30_000)
+
+  afterAll(async () => {
+    await Promise.all([primaryBackend.close(), secondaryBackend.close()])
+  })
+
+  it("reuses outbox schema readiness across Cloudflare Postgres requests on the same connection", async () => {
+    const counts = { advisory: 0, ddl: 0 }
+    const wrapBackend = (backend: PGlite) => {
+      const origTransaction = backend.transaction.bind(backend)
+      backend.transaction = (async (callback: Parameters<PGlite["transaction"]>[0]) =>
+        await origTransaction(async (tx) => {
+          const origTxQuery = tx.query.bind(tx)
+          tx.query = (async (query: string, params?: unknown[], options?: unknown) => {
+            if (query.includes("pg_advisory_xact_lock")) counts.advisory++
+            if (/^\s*CREATE\s+(?:TABLE|UNIQUE\s+INDEX|INDEX)/i.test(query)) counts.ddl++
+            return await origTxQuery(query, params, options as never)
+          }) as typeof tx.query
+          return await callback(tx)
+        })) as typeof backend.transaction
+    }
+    wrapBackend(primaryBackend)
+    wrapBackend(secondaryBackend)
+
+    const db = createDriverPostgresDatabase(
+      ({ url }) => ({
+        db: drizzlePglite({ client: url === "postgres://hyperdrive/secondary" ? secondaryBackend : primaryBackend }) as never,
+        end: async () => {},
+      }),
+      { dialect: "postgresql", name: "default", relations: {} as never, schema: {} },
+      { binding: "HYPERDRIVE" },
+    )
+    const outbox = createOutbox(db as never)
+    const primaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/primary" } }
+    const secondaryEnv = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/secondary" } }
+
+    for (let index = 0; index < 10; index++) {
+      await runWithActiveCloudflareEnv(primaryEnv, async () => {
+        await db.transaction(tx => outbox.stage(tx, { payload: { index }, topic: "jobs" }, () => {}))
+      })
+    }
+    expect(counts).toEqual({ advisory: 1, ddl: 7 })
+    await runWithActiveCloudflareEnv(primaryEnv, async () => {
+      expect(await outbox.list()).toHaveLength(10)
+    })
+
+    await runWithActiveCloudflareEnv(secondaryEnv, async () => {
+      await db.transaction(tx => outbox.stage(tx, { payload: { secondary: true }, topic: "jobs" }, () => {}))
+    })
+    expect(counts).toEqual({ advisory: 2, ddl: 14 })
+  })
+})
+
+describe("outbox marker state and list query plans", () => {
+  it("isolates marker rows from claim and stays compatible with legacy pending marker rows", async () => {
+    const { db, outbox } = await openOutbox()
+    const now = Date.now()
+    const freshMarker = await db.transaction(tx =>
+      outbox.stage(tx, { idempotencyKey: "hash-new", payload: null, topic: "vitehub-event-keys:key" }, () => {}, { id: "evt_new" }),
+    )
+    await db.all!(sql`INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at)
+      VALUES ('evt_legacy', 'vitehub-event-keys:key', 'hash-legacy', 'null', NULL, 'pending', 0, ${now}, ${now})`)
+    await db.all!(sql`INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at)
+      VALUES ('evt_legacy_used', 'vitehub-event-keys:key', 'hash-legacy-used', 'null', NULL, 'pending', 0, ${now}, ${now})`)
+    await db.transaction(tx =>
+      outbox.stage(tx, { idempotencyKey: "evt_legacy_used", payload: { ok: true }, topic: "vitehub-events:audit" }, () => {}),
+    )
+
+    const states = await db.all!(sql`SELECT id, state FROM vitehub_outbox WHERE topic = 'vitehub-event-keys:key' ORDER BY id`)
+    expect(states).toEqual([
+      { id: "evt_legacy", state: "pending" },
+      { id: "evt_legacy_used", state: "pending" },
+      { id: freshMarker.id, state: "marker" },
+    ])
+
+    const filter = { namespace: "vitehub-event-keys", id: freshMarker.id }
+    expect(await outbox.list(filter)).toMatchObject([{ state: "pending" }])
+    expect(await outbox.list({ ...filter, state: "pending" })).toMatchObject([{ id: freshMarker.id }])
+
+    expect(await outbox.claim({ namespace: "vitehub-event-keys", now: now + 1000 })).toEqual([
+      expect.objectContaining({ id: "evt_legacy" }),
+      expect.objectContaining({ id: "evt_legacy_used" }),
+    ])
+
+    const dupFresh = await db.transaction(tx =>
+      outbox.stage(tx, { idempotencyKey: "hash-new", payload: null, topic: "vitehub-event-keys:key" }, () => {}),
+    )
+    const dupLegacy = await db.transaction(tx =>
+      outbox.stage(tx, { idempotencyKey: "hash-legacy", payload: null, topic: "vitehub-event-keys:key" }, () => {}),
+    )
+    expect(dupFresh).toEqual({ duplicate: true, id: "evt_new" })
+    expect(dupLegacy).toEqual({ duplicate: true, id: "evt_legacy" })
+
+    await outbox.pruneGroups("vitehub-event-keys:key", "vitehub-events")
+    expect((await outbox.list({ namespace: "vitehub-event-keys" })).map(entry => entry.id)).toEqual(["evt_legacy_used"])
+  })
+
+  it("uses topic_created and idempotency_key indexes for topic and keyFamily queries on SQLite", async () => {
+    const client = createClient({ url: ":memory:" })
+    const config = { connection: { url: ":memory:" }, dialect: "sqlite", name: "default" } as RuntimeDrizzleDatabaseConfig
+    const db = createDrizzleSqliteAdapter(config, {}, {
+      libsql: { createClient: () => client, drizzle: createLibsqlDrizzle },
+      missingConnection: "a URL",
+      requireRemoteUrl: false,
+    }) as unknown as TestDatabase
+    const outbox = createOutbox(db as never)
+    const staged = await db.transaction(tx => outbox.stage(tx, { idempotencyKey: "evt_1", payload: 1, topic: "vitehub-events:audit" }, () => {}))
+    await db.transaction(tx => outbox.stage(tx, { idempotencyKey: "evt_1:replay:1", payload: 2, topic: "vitehub-events:audit" }, () => {}))
+    await db.transaction(tx => outbox.stage(tx, { idempotencyKey: "evt_10", payload: 3, topic: "vitehub-events:audit" }, () => {}))
+    expect(staged.duplicate).toBe(false)
+
+    const statements: Array<{ label: string, statement: unknown }> = []
+    let label = ""
+    const origAll = db.all!.bind(db)
+    const traced = createOutbox(new Proxy(db, {
+      get: (target, key) => key === "all"
+        ? (statement: unknown) => {
+            if (label) statements.push({ label, statement })
+            return origAll(statement as never)
+          }
+        : Reflect.get(target, key),
+    }) as never)
+    await traced.list({ limit: 1 })
+    label = "topic"
+    expect(await traced.list({ namespace: "vitehub-events", topic: "vitehub-events:audit", limit: 10 })).toHaveLength(3)
+    label = "keyFamily"
+    expect((await traced.list({ namespace: "vitehub-events", keyFamily: "evt_1", limit: 10 })).map(entry => entry.idempotencyKey).sort()).toEqual(["evt_1", "evt_1:replay:1"])
+    label = ""
+
+    const { dialect } = db as unknown as { dialect: { sqlToQuery: (query: unknown) => { sql: string, params: unknown[] } } }
+    for (const item of statements) {
+      const { sql: text, params } = dialect.sqlToQuery(item.statement)
+      const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${text}`, args: params as never })
+      const details = plan.rows.map(row => String(row.detail)).join(" | ")
+      if (item.label === "topic") {
+        expect(details).toContain("vitehub_outbox_topic_created")
+        expect(details).not.toContain("TEMP B-TREE")
+      }
+      else {
+        expect(details).toContain("vitehub_outbox_idempotency_key")
+        expect(details).not.toContain("vitehub_outbox_topic_key")
+      }
+    }
+    client.close()
   })
 })

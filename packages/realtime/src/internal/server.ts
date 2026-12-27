@@ -91,7 +91,7 @@ import {
   routePrefix,
   toDurableRequestReply,
 } from "../request.ts"
-import { createRoomTargets, liveSocketMs } from "./room-targets.ts"
+import { createRoomTargets, durableDocumentTag, durableTagsForRoom, liveSocketMs, pendingDurableSocketTags } from "./room-targets.ts"
 import type { DurableSockets, LocalNotify, LocalRequestOptions, RealtimeRoomRequestResult } from "../request.ts"
 import { hasNativeCloudflareSql } from "../cloudflare-sql.ts"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -536,7 +536,8 @@ function guardStatus(guard: DocumentGuard): { error: string | null, issues: Real
 
 function documentTables(sql: RealtimeRoomSql): void {
   sql.exec("CREATE TABLE IF NOT EXISTS vitehub_realtime_documents (room_key TEXT PRIMARY KEY, epoch TEXT NOT NULL, digest TEXT, dirty INTEGER NOT NULL, update_blob BLOB NOT NULL, editor_version TEXT)")
-  sql.exec("CREATE TABLE IF NOT EXISTS vitehub_realtime_document_updates (sequence INTEGER PRIMARY KEY AUTOINCREMENT, room_key TEXT NOT NULL, update_blob BLOB NOT NULL, client_update INTEGER NOT NULL DEFAULT 1)")
+  sql.exec("CREATE TABLE IF NOT EXISTS vitehub_realtime_document_updates (sequence INTEGER PRIMARY KEY, room_key TEXT NOT NULL, update_blob BLOB NOT NULL, client_update INTEGER NOT NULL DEFAULT 1)")
+  sql.exec("CREATE INDEX IF NOT EXISTS vitehub_realtime_document_updates_room_seq ON vitehub_realtime_document_updates (room_key, sequence)")
 }
 
 function parseRoomPath(url: string): { definitionName: string, documentId: string, searchParams: URLSearchParams, workspaceEvents: boolean } {
@@ -708,6 +709,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
   let pendingBus: Promise<RealtimeBus | undefined> | undefined
   const openRooms = new Map<string, Room>()
+  const initializedSql = new WeakSet<RealtimeRoomSql>()
   const remoteOwners = new Map<string, object>()
   const repairRequestedAt = new WeakMap<Room, number>()
   const syncing = new WeakSet<Room>()
@@ -725,7 +727,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       bus.onClose(announceDeparture)
       const syncTimer = setInterval(() => {
         for (const room of openRooms.values()) {
-          if (room.peers.size || (room.kind === "document" && room.dirty)) requestSync(room)
+          if (room.kind === "document" && (room.peers.size || room.dirty)) requestSync(room, false)
         }
       }, 10_000)
       syncTimer.unref?.()
@@ -765,23 +767,26 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     })
   }
 
-  function requestSync(room: Room): void {
+  function requestSync(room: Room, includeAwareness = true): void {
     if (!room.bus) return
     if (room.kind !== "document") {
-      publish(room, "sync", new Uint8Array())
+      if (includeAwareness) publish(room, "sync", new Uint8Array())
       return
     }
     if (room.destroyed || syncing.has(room)) return
+    const type: RealtimeBusMessageType = includeAwareness ? "sync" : "sync-doc"
     if (!room.peers.size && !room.dirty) {
-      publish(room, "sync", Y.encodeStateVector(room.document))
+      publish(room, type, Y.encodeStateVector(room.document))
       return
     }
     syncing.add(room)
     enqueue(room, async () => {
-      const record = await room.bus?.readRoom(room.key)
+      const epoch = room.bus?.readRoomEpoch
+        ? await room.bus.readRoomEpoch(room.key)
+        : (await room.bus?.readRoom(room.key))?.epoch
       if (room.destroyed) return
-      if (record && record.epoch !== room.epoch) await reseedRoom(room, "source-changed", undefined, false, true)
-      if (!room.destroyed) publish(room, "sync", Y.encodeStateVector(room.document))
+      if (epoch !== undefined && epoch !== room.epoch) await reseedRoom(room, "source-changed", undefined, false, true)
+      if (!room.destroyed) publish(room, type, Y.encodeStateVector(room.document))
     }).catch((error: unknown) => {
       logRealtime("error", "Realtime could not repair a shared room.", { ...roomFields(room), failed: "bus-repair" }, error)
     }).finally(() => syncing.delete(room))
@@ -839,7 +844,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       return
     }
     if (message.epoch !== roomEpoch(room)) {
-      if (message.type === "sync") requestSync(room)
+      if (message.type === "sync" || message.type === "sync-doc") requestSync(room)
       return
     }
     switch (message.type) {
@@ -849,7 +854,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
           if ((room.document.store.pendingStructs || room.document.store.pendingDs)
             && Date.now() - (repairRequestedAt.get(room) ?? -Infinity) >= 1_000) {
             repairRequestedAt.set(room, Date.now())
-            requestSync(room)
+            requestSync(room, false)
           }
         }
         return
@@ -879,13 +884,16 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         for (const peer of room.peers) peer.send(frame)
         return
       }
-      case "sync": {
+      case "sync":
+      case "sync-doc": {
         if (room.kind === "document") {
           const missing = Y.encodeStateAsUpdate(room.document, message.data)
           if (missing.byteLength > emptyUpdateBytes) publish(room, "update", missing)
         }
-        const clients = localAwarenessClients(room)
-        if (clients.length) publish(room, "awareness", awarenessProtocol.encodeAwarenessUpdate(room.awareness, clients))
+        if (message.type === "sync") {
+          const clients = localAwarenessClients(room)
+          if (clients.length) publish(room, "awareness", awarenessProtocol.encodeAwarenessUpdate(room.awareness, clients))
+        }
         return
       }
     }
@@ -1022,6 +1030,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       }
       watchAwareness(room)
       openRooms.set(key, room)
+      indexOpenRoom(key)
       requestSync(room)
       return room
     })
@@ -1034,9 +1043,10 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   }
 
   function roomPeer(room: RoomBase, origin: unknown): WebSocketPeer | undefined {
-    for (const peer of room.peers) {
-      if (peer === origin) return peer
-    }
+    if (typeof origin !== "object" || origin === null) return undefined
+    // SAFETY: Set<WebSocketPeer>.has checks reference identity, so membership narrows origin to WebSocketPeer.
+    const candidate = origin as WebSocketPeer
+    return room.peers.has(candidate) ? candidate : undefined
   }
 
   function listen(room: DocumentRoom, document: Y.Doc): void {
@@ -1197,8 +1207,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
             const loaded = await resolved.adapter.load(context)
             return { loaded, guard: await verifyDocument(editor, loaded), shared: undefined }
           })()
-      if (sql) {
+      if (sql && !initializedSql.has(sql)) {
         documentTables(sql)
+        initializedSql.add(sql)
       }
       const stored = sql?.exec("SELECT epoch, digest, dirty, update_blob, editor_version FROM vitehub_realtime_documents WHERE room_key = ?", key).toArray()[0]
       const storedDigest = text(stored?.digest) ?? null
@@ -1280,6 +1291,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       if (sql && (!restores || refreshedFields)) persistRoom(room)
       if (dirty) scheduleSave(room)
       openRooms.set(key, room)
+      indexOpenRoom(key)
       if (replacedEpoch) publish(room, "reset", new Uint8Array())
       requestSync(room)
       return room
@@ -1350,7 +1362,10 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     room.awareness.destroy()
     room.document.destroy()
     rooms.delete(room.key)
-    if (openRooms.get(room.key) === room) openRooms.delete(room.key)
+    if (openRooms.get(room.key) === room) {
+      openRooms.delete(room.key)
+      unindexOpenRoom(room.key)
+    }
     inactiveMemoryRoomKeys.delete(room.key)
     memoryRoomKeys.delete(room.key)
   }
@@ -1368,7 +1383,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     }
     if (room.operations > 0 || room.destroyed || room.held) return
     if (room.sql) {
-      persistRoom(room)
+      if (room.persistedUpdates > 0 || room.dirty) persistRoom(room)
       destroyRoom(room)
       return
     }
@@ -1540,9 +1555,11 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       terminalPeers.add(peer)
       clearHeldUpdates(peer)
       peer.unsubscribe(room.channel)
+      invalidatePeer(peer.id)
       peer.send(reset)
       peer.close(realtimeResetCloseCode, "The realtime document was re-seeded.")
     }
+    notifyRoomChanged(room.key)
     return true
   }
 
@@ -1720,8 +1737,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
   const pendingRequests = new Map<string, { peer: string, settle: (result: RealtimeRoomRequestResult) => void }>()
   const peerSeen = new Map<string, number>()
+  const upgradeRooms = new WeakMap<object, string>()
 
-  const { connectedUsers, durableTargets, requestTargets } = createRoomTargets(openRooms, peerSeen)
+  const { connectedUsers, durableTargets, indexOpenRoom, invalidatePeer, invalidateSocketScan, notifyRoomChanged, requestTargets, unindexOpenRoom, waitForRoomChange } = createRoomTargets(openRooms, peerSeen)
 
   async function requestRoom(definitionName: string, documentId: string, body: unknown, ask: LocalRequestOptions, durable?: DurableSockets): Promise<RealtimeRoomRequestResult> {
     let definition: RealtimeDefinition
@@ -1739,7 +1757,8 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const deadline = Date.now() + ask.wait
     let targets = requestTargets(key, durable)
     while (targets.length !== 1 && Date.now() < deadline && !ask.signal?.aborted) {
-      await new Promise(resolve => setTimeout(resolve, 50))
+      const remaining = deadline - Date.now()
+      await waitForRoomChange(key, durable && targets.length > 1 ? Math.min(50, remaining) : remaining, ask.signal)
       targets = requestTargets(key, durable)
     }
     if (ask.signal?.aborted) return roomRequestError("REALTIME_ROOM_ABORTED")
@@ -1797,7 +1816,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   ): Promise<{ count: number, keys: string[] }> {
     const keys = await targetKeys(definitionName, documentId, user)
     if (keys.length === 0) return { count: 0, keys }
-    const targets = durable ? durableTargets(keys, durable) : keys.flatMap(key => requestTargets(key, undefined))
+    const targets = durable ? durableTargets(keys, durable, durableDocumentTag(definitionName, documentId)) : keys.flatMap(key => requestTargets(key, undefined))
     let count = 0
     for (const target of targets) {
       try {
@@ -1820,14 +1839,20 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const frame = encodeRealtimeRequestFrame({ kind: "notice", body })
     const { count, keys } = await forEachTarget(definitionName, documentId, user, durable, target => target.send(frame))
     if (durable || keys.length === 0) return count
-    for (const key of keys) {
-      try {
-        await (await sharedBus())?.publish({ type: "frame", room: key, epoch: eventsEpoch, data: frame })
-      }
-      catch (error) {
-        logRealtime("warn", "Realtime could not send a notice to the other instances.", { ...realtimeRoomFields(key, true), failed: "bus-publish" }, error, { privateRoom: true })
-      }
+    let bus: RealtimeBus | undefined
+    try {
+      bus = await sharedBus()
     }
+    catch (error) {
+      logRealtime("warn", "Realtime could not send a notice to the other instances.", { ...realtimeRoomFields(keys[0]!, true), failed: "bus-publish" }, error, { privateRoom: true })
+      return count
+    }
+    if (!bus) return count
+    await Promise.all(keys.map(key =>
+      bus.publish({ type: "frame", room: key, epoch: eventsEpoch, data: frame }).catch((error: unknown) => {
+        logRealtime("warn", "Realtime could not send a notice to the other instances.", { ...realtimeRoomFields(key, true), failed: "bus-publish" }, error, { privateRoom: true })
+      }),
+    ))
     return count
   }
   localNotifiers().add(new WeakRef(notifyRoom))
@@ -1865,6 +1890,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     },
     close(peer) {
       peerSeen.delete(peer.id)
+      invalidatePeer(peer.id)
     },
   })
 
@@ -2026,10 +2052,14 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       if (clients.length) {
         awarenessProtocol.removeAwarenessStates(room.awareness, clients, peer)
         broadcastAwareness(peer, clients)
-        room.awareness = compactRealtimeAwareness(room.awareness)
-        watchAwareness(room)
+        if (room.awareness.meta.size > Math.max(64, room.awareness.getStates().size * 2) || (room.awareness.getStates().size === 0 && room.awareness.meta.size > 0)) {
+          room.awareness = compactRealtimeAwareness(room.awareness)
+          watchAwareness(room)
+        }
       }
       peer.unsubscribe(room.channel)
+      invalidatePeer(peer.id)
+      notifyRoomChanged(room.key)
       if (room.kind === "document" && room.writers.delete(peer) && room.held) {
         if (room.writers.size === 0) releaseHold(room)
         else holdRoom(room)
@@ -2112,7 +2142,22 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     }
 
     return {
+      upgrade(upgradeRequest) {
+        upgradeRooms.set(upgradeRequest, room.key)
+        pendingDurableSocketTags().set(
+          upgradeRequest,
+          durableTagsForRoom(room.key, request.scope !== undefined ? { definitionName: request.definitionName, documentId: request.documentId } : undefined),
+        )
+      },
       open(peer) {
+        const upgradeRoom = upgradeRooms.get(peer.request)
+        upgradeRooms.delete(peer.request)
+        if (upgradeRoom !== undefined && upgradeRoom !== room.key) {
+          pendingDurableSocketTags().delete(peer.request)
+          peer.close(1013, "The realtime room changed. Connect again.")
+          releaseRoom(room)
+          return
+        }
         if (openRooms.get(room.key) !== room) {
           peer.close(1013, "The realtime room closed. Connect again.")
           return
@@ -2130,6 +2175,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         inactiveMemoryRoomKeys.delete(room.key)
         peerSeen.set(peer.id, Date.now())
         peer.subscribe(room.channel)
+        if (pendingDurableSocketTags().delete(peer.request)) invalidateSocketScan()
+        invalidatePeer(peer.id)
+        notifyRoomChanged(room.key)
         if (awarenessClient !== undefined && room.awarenessOwners.claim(room.awareness, peer, awarenessClient, identity)) {
           publishClaim(awarenessClient)
         }

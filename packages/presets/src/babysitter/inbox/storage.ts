@@ -4,24 +4,53 @@ import { dirname } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
 import { isRuntimeString } from '../../internal/runtime-type.ts'
 
+import type { ClaimState } from './claim-state.ts'
 import type { SqliteAgentStateExtension, SqliteAgentStateExtensionExecutor, SqliteAgentStateRow } from '@vite-hub/agent/state'
 
 export type PullRequestInboxRow = SqliteAgentStateRow
 export type PullRequestInboxExecutor = SqliteAgentStateExtensionExecutor
 export interface PullRequestInboxTables { pullRequests: string; deliveries: string; meta: string; schemaVersion: string }
 
+export const snapshotBatchSize = 32
+
+export async function readSnapshotRow(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, number: number, mode: 'full' | 'unlessLeased' = 'full'): Promise<PullRequestInboxRow | undefined> {
+  const columns = mode === 'full'
+    ? 'value, summary, status, generation'
+    : `CASE WHEN lease IS NULL THEN value END AS value,
+       CASE WHEN lease IS NULL THEN summary END AS summary`
+  const [row] = await tx.execute(`SELECT ${columns} FROM ${table} WHERE scope=? AND repository=? AND number=?`, [scope, repository, number])
+  return row
+}
+
+export async function readClaimState(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, number: number): Promise<ClaimState | undefined> {
+  const [row] = await tx.execute(`SELECT lease, lease_until, status, state, head_sha FROM ${table} WHERE scope=? AND repository=? AND number=?`, [scope, repository, number])
+  if (!row) return undefined
+  const status = String(row.status)
+  if (status !== 'ready' && status !== 'working' && status !== 'waiting' && status !== 'terminal') return undefined
+  return { lease: row.lease === null ? null : String(row.lease), leaseUntil: Number(row.lease_until), status, state: row.state === null ? undefined : String(row.state), headSha: row.head_sha === null ? undefined : String(row.head_sha) }
+}
+
+export async function readSnapshotRows(tx: PullRequestInboxExecutor, table: string, scope: string, repository: string, numbers: number[]): Promise<Map<number, PullRequestInboxRow>> {
+  const rows = await tx.execute(`SELECT number, value, summary, status, generation FROM ${table} WHERE scope=? AND repository=? AND number IN (${numbers.map(() => '?').join(',')})`, [scope, repository, ...numbers])
+  return new Map(rows.map(row => [Number(row.number), row]))
+}
+
 /**
- * Creates inbox tables on a fresh database. Upgrades schema v2 databases to v3 with derived claim columns, and
- * v3 databases to v4 with the lease index, which holds only the PRs that a pass has claimed.
+ * Creates inbox tables on a fresh database. Upgrades schema v2 databases to v3 with derived claim columns,
+ * v3 databases to v4 with the lease index, and v4 databases to v5 with the partial wait-head index.
  */
 export async function initPullRequestInboxSchema(tx: PullRequestInboxExecutor, t: PullRequestInboxTables): Promise<void> {
   await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.schemaVersion} (version INTEGER PRIMARY KEY)`)
   const [row] = await tx.execute(`SELECT COALESCE(MAX(version), 0) AS version FROM ${t.schemaVersion}`)
   const version = Number(row?.version ?? 0)
-  if (version >= 4) return
+  if (version >= 5) return
   const addLeaseIndex = async () => {
     await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_lease ON ${t.pullRequests}(scope, lease_until) WHERE lease IS NOT NULL`)
     await tx.execute(`INSERT OR IGNORE INTO ${t.schemaVersion} (version) VALUES (4)`)
+  }
+  const addWaitHeadIndex = async () => {
+    await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_wait_head ON ${t.pullRequests}(scope, repository, wait_head) WHERE state = 'open' AND wait_head IS NOT NULL`)
+    await tx.execute(`INSERT OR IGNORE INTO ${t.schemaVersion} (version) VALUES (5)`)
   }
   if (version < 2) {
     const columns = `scope TEXT NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL, status TEXT NOT NULL,
@@ -43,10 +72,16 @@ export async function initPullRequestInboxSchema(tx: PullRequestInboxExecutor, t
     await tx.execute(`INSERT OR IGNORE INTO ${t.schemaVersion} (version) VALUES (2)`)
     await tx.execute(`INSERT OR IGNORE INTO ${t.schemaVersion} (version) VALUES (3)`)
     await addLeaseIndex()
+    await addWaitHeadIndex()
     return
   }
   if (version === 3) {
     await addLeaseIndex()
+    await addWaitHeadIndex()
+    return
+  }
+  if (version === 4) {
+    await addWaitHeadIndex()
     return
   }
   const existing = new Set((await tx.execute(`PRAGMA table_info(${t.pullRequests})`)).map(col => isRuntimeString(col.name) ? col.name : String(col.name)))
@@ -68,6 +103,7 @@ export async function initPullRequestInboxSchema(tx: PullRequestInboxExecutor, t
   await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_base ON ${t.pullRequests}(scope, repository, state, base_ref)`)
   await tx.execute(`INSERT OR IGNORE INTO ${t.schemaVersion} (version) VALUES (3)`)
   await addLeaseIndex()
+  await addWaitHeadIndex()
 }
 
 /**

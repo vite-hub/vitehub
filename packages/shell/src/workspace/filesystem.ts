@@ -32,9 +32,9 @@ export interface WorkspaceShellFileSystem extends IFileSystem {
 
 export interface WritableWorkspaceFsOptions {
   /**
-   * Skip recursive listings after writes, appends, and directory creation once the index is warm.
-   * Enable only when listing changes occur through this mount and these operations can only add
-   * the requested path and its ancestors, all of which appear in the recursive listing.
+   * Skip recursive listings after mutations once the index is warm.
+   * Enable only when listing changes occur through this mount and these operations only add,
+   * copy, move, or remove the requested paths and their ancestors or descendants.
    */
   incrementalPathIndex?: boolean
 }
@@ -85,26 +85,18 @@ function toShellContent(content: ShellContent, encoding?: WorkspaceFileEncoding)
     return bytes
   }
   if (encoding === "binary" || encoding === "latin1") {
-    const bytes = new Uint8Array(content.length)
-    for (let index = 0; index < content.length; index++) bytes[index] = content.charCodeAt(index)
-    return bytes
+    return Uint8Array.from(Buffer.from(content, "latin1"))
   }
   if (isUtf16Encoding(encoding)) {
-    const bytes = new Uint8Array(content.length * 2)
-    for (let index = 0; index < content.length; index++) {
-      const codeUnit = content.charCodeAt(index)
-      bytes[index * 2] = codeUnit & 0xFF
-      bytes[index * 2 + 1] = codeUnit >>> 8
-    }
-    return bytes
+    return Uint8Array.from(Buffer.from(content, "utf16le"))
   }
   return new TextEncoder().encode(content)
 }
 
 function decodeContent(content: Uint8Array, encoding?: WorkspaceFileEncoding | null) {
-  if (encoding === "base64") return Buffer.from(content).toString("base64")
-  if (encoding === "hex") return Buffer.from(content).toString("hex")
-  if (encoding === "latin1" || encoding === "binary") return Buffer.from(content).toString(encoding)
+  if (encoding === "base64" || encoding === "hex" || encoding === "latin1" || encoding === "binary") {
+    return Buffer.from(content).toString(encoding)
+  }
   if (isUtf16Encoding(encoding)) return Buffer.from(content).toString("utf16le")
   return new TextDecoder().decode(content)
 }
@@ -134,35 +126,62 @@ function isMissingWorkspacePath(error: unknown) {
 }
 
 const storedFileReadOptions = { encoding: "binary", [Symbol.for("vitehub.workspace.stored-file-read")]: true } as const
+const workspaceCopyConcurrency = 16
 
-async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string, to: string, missingDirectory?: () => Error) {
+async function mapWithLimit<TItem>(items: readonly TItem[], limit: number, run: (item: TItem) => Promise<void>): Promise<void> {
+  let next = 0
+  let firstFailure: { error: unknown } | undefined
+  async function worker(): Promise<void> {
+    try {
+      while (!firstFailure && next < items.length) {
+        const index = next++
+        await run(items[index]!)
+      }
+    }
+    catch (error) {
+      firstFailure ??= { error }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  if (firstFailure) throw firstFailure.error
+}
+
+async function copyWorkspacePath(workspace: WritableShellWorkspace, from: string, to: string, missingDirectory?: () => Error): Promise<string[]> {
   const source = await workspace.stat(from)
   if (source.type === "file") {
     if (missingDirectory) throw missingDirectory()
     await workspace.writeFile(to, await workspace.readFile(from, storedFileReadOptions))
-    return
+    return to ? [to] : []
   }
 
   const entries = await workspace.list(from, { recursive: true })
   const directories = entries.filter(entry => entry.type === "directory").sort((left, right) => left.path.length - right.path.length)
   const files = entries.filter(entry => entry.type === "file").sort((left, right) => left.path.localeCompare(right.path))
 
+  const copied: string[] = []
+  if (to) copied.push(to)
   await workspace.mkdir(to, { recursive: true })
-  for (const entry of directories) {
+  await mapWithLimit(directories, workspaceCopyConcurrency, async (entry) => {
     const relativePath = from ? entry.path.slice(from.length + 1) : entry.path
-    await workspace.mkdir(posix.join(to, relativePath), { recursive: true })
-  }
+    const target = posix.join(to, relativePath)
+    copied.push(target)
+    await workspace.mkdir(target, { recursive: true })
+  })
 
-  for (const entry of files) {
+  await mapWithLimit(files, workspaceCopyConcurrency, async (entry) => {
     const relativePath = from ? entry.path.slice(from.length + 1) : entry.path
-    await workspace.writeFile(posix.join(to, relativePath), await workspace.readFile(entry.path, storedFileReadOptions))
-  }
+    const target = posix.join(to, relativePath)
+    copied.push(target)
+    await workspace.writeFile(target, await workspace.readFile(entry.path, storedFileReadOptions))
+  })
+  return copied
 }
 
 class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   readonly writeFs: boolean
   #pathSet = new Set<string>([workspaceMountPoint])
   #paths: string[] | undefined = [workspaceMountPoint]
+  #mutationVersion = 0
   #indexed = false
   #refreshPromise: Promise<void> | undefined
   #refreshAgain = false
@@ -191,8 +210,9 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     const workspace = this.#requireWritable()
     const relativePath = this.#toRelativePath(path)
     const encoding = typeof options === "string" ? options : options?.encoding
+    const version = this.#mutationVersion
     await workspace.writeFile(relativePath, encoding ? toShellContent(content, encoding) : content)
-    await this.#recordAddedPath(relativePath)
+    await this.#recordPaths(version, [relativePath])
   }
 
   async appendFile(path: string, content: FileContent, options?: WriteFileOptions | WorkspaceFileEncoding): Promise<void> {
@@ -208,8 +228,9 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     const merged = new Uint8Array(current.byteLength + next.byteLength)
     merged.set(current, 0)
     merged.set(next, current.byteLength)
+    const version = this.#mutationVersion
     await workspace.writeFile(relativePath, merged)
-    await this.#recordAddedPath(relativePath)
+    await this.#recordPaths(version, [relativePath])
   }
 
   async exists(path: string): Promise<boolean> {
@@ -245,8 +266,9 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
       if (options?.recursive) return
       throw shellErrorDiagnostics.SHELL_R0023({ message: `[vitehub] Workspace directory already exists: "${path}".` })
     }
+    const version = this.#mutationVersion
     await workspace.mkdir(relativePath, { recursive: options?.recursive })
-    await this.#recordAddedPath(relativePath)
+    await this.#recordPaths(version, [relativePath])
   }
 
   async readdir(path: string): Promise<string[]> {
@@ -270,14 +292,24 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
 
   async rm(path: string, options?: RmOptions): Promise<void> {
     const workspace = this.#requireWritable()
-    await workspace.rm(this.#toRelativePath(path), { force: options?.force, recursive: options?.recursive })
-    await this.#refreshPaths()
+    const relativePath = this.#toRelativePath(path)
+    const version = this.#mutationVersion
+    await workspace.rm(relativePath, { force: options?.force, recursive: options?.recursive })
+    await this.#recordPaths(version, [], relativePath)
   }
 
   async cp(src: string, dest: string, _options?: CpOptions): Promise<void> {
     const workspace = this.#requireWritable()
-    await copyWorkspacePath(workspace, this.#toRelativePath(src), this.#toRelativePath(dest), this.#missingDirectory(dest))
-    await this.#refreshPaths()
+    const version = this.#mutationVersion
+    let copied: string[]
+    try {
+      copied = await copyWorkspacePath(workspace, this.#toRelativePath(src), this.#toRelativePath(dest), this.#missingDirectory(dest))
+    }
+    catch (error) {
+      this.#indexed = false
+      throw error
+    }
+    await this.#recordPaths(version, copied)
   }
 
   async mv(src: string, dest: string): Promise<void> {
@@ -291,9 +323,20 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     if (!from || to.startsWith(`${from}/`)) {
       throw shellErrorDiagnostics.SHELL_R0022({ message: `[vitehub] Cannot move Workspace path "${src}" into itself, "${dest}".` })
     }
-    await copyWorkspacePath(workspace, from, to, this.#missingDirectory(dest))
-    await workspace.rm(from, { recursive: true, force: true })
-    await this.#refreshPaths()
+    if (!to || from.startsWith(`${to}/`)) {
+      throw shellErrorDiagnostics.SHELL_R0022({ message: `[vitehub] Cannot move Workspace path "${src}" onto its ancestor "${dest}".` })
+    }
+    const version = this.#mutationVersion
+    let copied: string[]
+    try {
+      copied = await copyWorkspacePath(workspace, from, to, this.#missingDirectory(dest))
+      await workspace.rm(from, { recursive: true, force: true })
+    }
+    catch (error) {
+      this.#indexed = false
+      throw error
+    }
+    await this.#recordPaths(version, copied, from)
   }
 
   resolvePath(base: string, path: string): string {
@@ -390,12 +433,8 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     return absolutePath.slice(`${workspaceMountPoint}/`.length).replace(/\/$/, "")
   }
 
-  async #recordAddedPath(relativePath: string) {
-    if (this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
-      await this.#refreshPaths()
-      return
-    }
-    if (!relativePath) return
+  #addPath(relativePath: string) {
+    if (!relativePath) return false
     let changed = false
     const parts = relativePath.split("/")
     let current = workspaceMountPoint
@@ -408,6 +447,40 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
         changed = true
       }
     }
+    return changed
+  }
+
+  #removePath(relativePath: string) {
+    if (!relativePath) {
+      const changed = this.#pathSet.size > 1
+      this.#pathSet = new Set<string>([workspaceMountPoint])
+      return changed
+    }
+    const target = `${workspaceMountPoint}/${relativePath}`
+    const prefix = `${target}/`
+    let changed = this.#pathSet.delete(target)
+    for (const entry of this.#pathSet) {
+      if (entry.startsWith(prefix)) {
+        this.#pathSet.delete(entry)
+        changed = true
+      }
+    }
+    return changed
+  }
+
+  async #recordPaths(version: number, added: readonly string[], removed?: string) {
+    if (this.pathIndex === "none") return
+    const overlapping = version !== this.#mutationVersion
+    this.#mutationVersion++
+    if (overlapping || this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
+      await this.#refreshPaths()
+      return
+    }
+    let changed = false
+    for (const path of added) {
+      if (this.#addPath(path)) changed = true
+    }
+    if (removed !== undefined && this.#removePath(removed)) changed = true
     if (changed) this.#paths = undefined
   }
 

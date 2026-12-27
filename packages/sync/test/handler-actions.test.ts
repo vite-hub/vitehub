@@ -300,9 +300,9 @@ describe("actions across definitions", () => {
     const inserts = Array.from({ length: 18 }, (_, index) => ({ id: `m${index}`, op: "insert", value: { id: `c${index}`, teamId: "a", title: "Card" } }))
     const note = action("note", "note", { id: "n1", cardId: "c0" })
     const before = app.calls()
-    const first = await app.push(dave, { ...as(held), mutations: [...inserts, note] })
+    const first = await app.push(dave, { ...as(held), mutations: [...inserts, note] }, {}, { push: { calls: 7 } })
     expect(first.status).toBe(200)
-    expect(app.calls() - before).toBeLessThanOrEqual(40)
+    expect(app.calls() - before).toBeLessThanOrEqual(7)
     expect(first.body.results).toEqual(inserts.map(({ id }) => ({ id, status: "applied" })))
 
     const second = await app.push(dave, { ...as(held), mutations: [note] })
@@ -499,7 +499,7 @@ describe("action schemas and onCommit", () => {
     const originalBatch = app.db.batch.bind(app.db)
     vi.spyOn(app.db, "batch").mockImplementationOnce(originalBatch).mockRejectedValueOnce(failure)
     const first = { id: "m1", op: "update", key: "c1", patch: { title: "Renamed" } }
-    const second = { id: "m2", op: "update", key: "c1", patch: { title: "Not applied" } }
+    const second = action("m2", "rate", { id: "c1", rating: 4 })
     const mutations = phase === "mutation" ? [first, second] : [first]
     await expect(app.push(dave, { ...as(held), mutations })).rejects.toBe(failure)
     expect(await app.db.select().from(cards)).toMatchObject([{ id: "c1", title: "Renamed" }])

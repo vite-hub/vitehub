@@ -256,4 +256,139 @@ describe("sync update checks", () => {
     expect(counts.fast).toBeGreaterThan(50)
     expect(counts.status + counts.readOnly + counts.missing).toBeGreaterThan(10)
   })
+
+  it.each([11, 22, 33])("matches full-copy semantics for TipTap Y.XmlFragment/Y.XmlElement/Y.XmlText with marks, seed %i", (seed) => {
+    let state = seed
+    const next = (bound: number) => Math.floor((state = (state * 1103515245 + 12345) % 2147483648) / 65536) % bound
+    const word = () => "hello world ✨".slice(0, 1 + next(12)).repeat(1 + next(3))
+    const mark = () => {
+      const choice = next(4)
+      if (choice === 0) return { bold: true }
+      if (choice === 1) return { italic: true }
+      if (choice === 2) return { link: { href: `https://example.com/${next(5)}` } }
+      return {}
+    }
+
+    const seedDoc = new Y.Doc()
+    seedDoc.getMap("status").set("phase", "ready")
+    seedDoc.getMap("fields").set("title", "Start")
+    const seedBody = seedDoc.getXmlFragment("body")
+    for (let i = 0; i < 3; i++) {
+      const p = new Y.XmlElement("paragraph")
+      const t = new Y.XmlText()
+      t.insert(0, `paragraph ${i} `, i === 0 ? { bold: true } : undefined)
+      p.insert(0, [t])
+      seedBody.push([p])
+    }
+
+    const fast = new Y.Doc()
+    const full = new Y.Doc()
+    for (const doc of [fast, full]) {
+      doc.getXmlFragment("body")
+      doc.getMap("status")
+      doc.getMap("fields")
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(seedDoc))
+    }
+    const fresh = () => {
+      const client = new Y.Doc()
+      Y.applyUpdate(client, Y.encodeStateAsUpdate(full))
+      return client
+    }
+    const clients = [fresh(), fresh()]
+    const held: Uint8Array[] = []
+    const counts = { fast: 0, accepted: 0, quota: 0, status: 0, readOnly: 0, missing: 0 }
+
+    for (let step = 0; step < 450; step++) {
+      const index = next(clients.length)
+      const client = clients[index]!
+      const updates: Uint8Array[] = []
+      const capture = (update: Uint8Array) => updates.push(update)
+      client.on("update", capture)
+      const body = client.getXmlFragment("body")
+      const kind = next(16)
+      if (kind < 4) {
+        const p = new Y.XmlElement(next(2) ? "paragraph" : "heading")
+        if (p.nodeName === "heading") p.setAttribute("level", String(1 + next(3)))
+        const t = new Y.XmlText()
+        t.insert(0, word(), mark())
+        p.insert(0, [t])
+        body.insert(next(body.length + 1), [p])
+      }
+      else if (kind < 8 && body.length > 0) {
+        const el = body.get(next(body.length))
+        if (el instanceof Y.XmlElement && el.length > 0) {
+          const text = el.get(0)
+          if (text instanceof Y.XmlText) text.insert(next(text.length + 1), word(), mark())
+        }
+      }
+      else if (kind < 11 && body.length > 0) {
+        const el = body.get(next(body.length))
+        if (el instanceof Y.XmlElement && el.length > 0) {
+          const text = el.get(0)
+          if (text instanceof Y.XmlText && text.length > 0) {
+            const at = next(text.length)
+            const len = 1 + next(Math.min(10, text.length - at))
+            if (next(2)) text.delete(at, len)
+            else text.format(at, len, mark())
+          }
+        }
+      }
+      else if (kind === 11 && body.length > 1) {
+        body.delete(next(body.length), 1)
+      }
+      else if (kind === 12 && body.length > 0) {
+        const el = body.get(next(body.length))
+        if (el instanceof Y.XmlElement) el.setAttribute("data-k", word())
+      }
+      else if (kind === 13) {
+        client.getMap("status").set("phase", word())
+      }
+      else if (kind === 14) {
+        client.getMap("fields").set(`k${next(4)}`, next(2) ? word() : new Y.Map())
+      }
+      else {
+        const p = new Y.XmlElement("paragraph")
+        p.insert(0, [new Y.XmlText(word())])
+        body.push([p])
+      }
+      client.off("update", capture)
+      const update = updates.length ? Y.mergeUpdates(updates) : Y.encodeStateAsUpdate(client, Y.encodeStateVector(full))
+      if (next(12) === 0) {
+        held.push(update)
+        continue
+      }
+      const message = next(5) === 0 && held.length ? encodeSyncUpdate(held.shift()!) : encodeSyncUpdate(update)
+      const options = {
+        maxStateBytes: Y.encodeStateAsUpdate(full).byteLength + next(5) * 400 - 150,
+        readOnly: next(12) === 0,
+        protectStatus: next(10) !== 0,
+      }
+      const plan = planRealtimeSyncUpdate(decoding.readVarUint8Array(decoding.createDecoder(message.subarray(2))), fast, options.protectStatus ? "status" : undefined)
+      if (plan && !options.readOnly && realtimeStateBytes(fast).bytes + plan.bound <= options.maxStateBytes) counts.fast++
+      const expected = outcome(() => applyByCopy(message, full, "peer", options))
+      const actual = outcome(() => applyRealtimeSyncMessage(message, fast, "peer", options))
+      expect(actual, `tiptap seed ${seed} step ${step}`).toBe(expected)
+      expect(Y.encodeStateAsUpdate(fast)).toEqual(Y.encodeStateAsUpdate(full))
+      if (!fast.store.pendingStructs && !fast.store.pendingDs) {
+        expect(realtimeStateBytes(fast).bytes).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(fast).byteLength)
+      }
+      if (expected.startsWith("ok")) counts.accepted++
+      else if (expected.includes("room quota") || expected.includes("8 MiB")) counts.quota++
+      else if (expected.includes("read-only")) counts.readOnly++
+      else if (expected.includes("status")) counts.status++
+      else counts.missing++
+      if (!expected.startsWith("ok") || next(6) === 0) {
+        clients[index]!.destroy()
+        clients[index] = fresh()
+      }
+    }
+    expect(counts.fast).toBeGreaterThan(80)
+    expect(counts.accepted).toBeGreaterThan(100)
+    expect(counts.quota).toBeGreaterThan(5)
+    expect(counts.status + counts.readOnly).toBeGreaterThan(10)
+    seedDoc.destroy()
+    fast.destroy()
+    full.destroy()
+    for (const c of clients) c.destroy()
+  })
 })

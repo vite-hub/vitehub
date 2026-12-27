@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, rm, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, readFile, symlink, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGitHubHost } from "../src/github/index.ts";
@@ -103,6 +103,28 @@ describe("Babysitter PR workspaces", () => {
     expect(existsSync(join(second.entry.checkout, ".git", "clone-marker"))).toBe(true);
     const third = await f.pass(pushed, async () => {});
     expect([third.reused, third.reason]).toEqual([true, "warm"]);
+  });
+
+  it("clears a stale clone and failed work without following links outside either checkout", async () => {
+    const f = await fixture();
+    const { entry } = await f.pass(f.head, async () => ({ ok: false }));
+    await rm(join(entry.checkout, ".git"), { recursive: true });
+    const outside = join(f.root, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "keep"), "safe");
+    for (const directory of [entry.checkout, entry.work]) {
+      await symlink(outside, join(directory, "-rf"));
+      await mkdir(join(directory, "old files"));
+      await symlink(outside, join(directory, "old files", "link"));
+    }
+    const next = await f.pass(f.head, async () => {});
+    expect(next.reason).toBe("failed-pass");
+    for (const directory of [entry.checkout, entry.work]) {
+      expect(await readdir(directory)).not.toContain("-rf");
+      expect(existsSync(join(directory, "old files"))).toBe(false);
+      expect(await readFile(join(directory, "file"), "utf8")).toBe("pr");
+    }
+    expect(await readFile(join(outside, "keep"), "utf8")).toBe("safe");
   });
 
   it("includes the new review base in a warm checkout of an unchanged fork head", async () => {

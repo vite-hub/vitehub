@@ -21,7 +21,7 @@ import { withSessionMarker } from "../session-marker.ts"
 import { readSetCookies } from "../set-cookie.ts"
 import { eventClientAddress, setRequestClientAddress, withClientAddress } from "../client-address.ts"
 import { withEndpointRateLimits } from "../rate-limit-endpoints.ts"
-import { createAuthAccessRouteMatcher } from "../runtime/server.ts"
+import { createAuthAccessRouteMatcher, runMatchedAccessHandler, type AuthAccessRouteMatch } from "../runtime/server.ts"
 import { checkAbility } from "../ability-check.ts"
 import { runWithAuthEvent, setAuthOutcome, setAuthRequestIdentity, setAuthResponseOutcome } from "../request-log.ts"
 import { AbilityError } from "../ability-error.ts"
@@ -47,9 +47,7 @@ import type {
   AuthAnonymousAuthorize,
   AuthAnonymousGuardedHandler,
   AuthAuthorization,
-  AuthBetterAuthRuntimeOptions,
   AuthDefinition,
-  AuthFor,
   AuthGuardedHandler,
   AuthRequest,
   AuthRequestInput,
@@ -957,13 +955,15 @@ async function checkAuthAccessRequest(
   requiredAuthorizeRouteIndexes: number[],
   options: { redirectToSignIn?: boolean, requiredRoleRouteIndexes?: number[], reuse?: boolean, remember?: boolean, signIn?: AuthSignInURLs } = {},
 ): Promise<Response | undefined> {
-  const key = JSON.stringify([routeIndexes, requiredAuthorizeRouteIndexes, options.requiredRoleRouteIndexes ?? []])
+  const key = `${routeIndexes.join(",")}|${requiredAuthorizeRouteIndexes.join(",")}|${options.requiredRoleRouteIndexes?.join(",") ?? ""}`
   const request = unwrapAuthRequest(input)
   let definitions = reusableAccessChecks.get(request)
   let accepted = definitions?.get(definition)
   const reusable = accepted?.get(key)
   if (reusable === true || (options.reuse && reusable === false)) return
-  const { response } = await checkAuthRequest(input, definition, routeIndexes, requiredAuthorizeRouteIndexes, options.redirectToSignIn !== false, getAuthRuntimeState().accessIdentityResolvers?.get(new URL(request.url).pathname), options.signIn, options.requiredRoleRouteIndexes)
+  const resolvers = getAuthRuntimeState().accessIdentityResolvers
+  const resolveIdentity = resolvers?.size ? resolvers.get(new URL(request.url).pathname) : undefined
+  const { response } = await checkAuthRequest(input, definition, routeIndexes, requiredAuthorizeRouteIndexes, options.redirectToSignIn !== false, resolveIdentity, options.signIn, options.requiredRoleRouteIndexes)
   if (response) return sendSessionCookies(input, response)
   if (options.reuse || options.remember) {
     if (!definitions) reusableAccessChecks.set(request, definitions = new WeakMap())
@@ -978,20 +978,22 @@ export function createAuthAccessHandler(
   definition?: AuthDefinition,
   publicRoutes: readonly string[] = [],
 ): (input: AuthRequestInput) => Promise<Response | undefined> {
-  const match = createAuthAccessRouteMatcher(routes, publicRoutes)
-
-  return async (input) => {
-    const matched = match(input)
+  let match: ReturnType<typeof createAuthAccessRouteMatcher> | undefined
+  const runMatched = async (input: AuthRequestInput, matched: readonly AuthAccessRouteMatch[]) => {
     if (matched.length === 0) return
-
-    return await checkAuthAccessRequest(
-      input,
-      definition ?? resolveDefaultDefinition(),
-      matched.map(rule => rule.index),
-      matched.filter(rule => rule.authorize).map(rule => rule.index),
-      { remember: true, requiredRoleRouteIndexes: matched.filter(rule => rule.role).map(rule => rule.index) },
-    )
+    const routeIndexes: number[] = []
+    const authorizeIndexes: number[] = []
+    const roleIndexes: number[] = []
+    for (const rule of matched) {
+      routeIndexes.push(rule.index)
+      if (rule.authorize) authorizeIndexes.push(rule.index)
+      if (rule.role) roleIndexes.push(rule.index)
+    }
+    return await checkAuthAccessRequest(input, definition ?? resolveDefaultDefinition(), routeIndexes, authorizeIndexes, { remember: true, requiredRoleRouteIndexes: roleIndexes })
   }
+  const handler = (input: AuthRequestInput) => runMatched(input, (match ??= createAuthAccessRouteMatcher(routes, publicRoutes))(input))
+  Object.defineProperty(handler, runMatchedAccessHandler, { value: runMatched })
+  return handler
 }
 
 export async function requireAuthAccessRoutes(

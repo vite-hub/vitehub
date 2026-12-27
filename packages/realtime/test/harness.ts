@@ -293,7 +293,7 @@ export class FakeSql {
 
   exec = vi.fn((query: string, ...bindings: unknown[]) => {
     const rows = (value: Array<Record<string, unknown>>) => ({ toArray: () => value })
-    if (query.startsWith("CREATE TABLE")) return rows([])
+    if (query.startsWith("CREATE TABLE") || query.startsWith("CREATE INDEX")) return rows([])
     if (query.startsWith("SELECT epoch, digest, dirty, update_blob, editor_version FROM vitehub_realtime_documents")) {
       const row = this.documents.get(String(bindings[0]))
       return rows(row ? [row] : [])

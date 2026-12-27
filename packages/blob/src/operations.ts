@@ -7,9 +7,17 @@ import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub
 import type { BlobDevDeleteResult, BlobDevGetResult, BlobDevHeadResult, BlobDevListResult, BlobDevMediaResult, BlobDevPutResult, BlobDevVariantsResult } from "./runtime/operations.ts"
 
 const runtime = () => import("./runtime/operations.ts")
+const blobDeleteBatchLimit = 100
+
+export interface BlobDevBatchDeleteResult {
+  processed: number
+  pathnames: string[]
+  store: string
+}
 
 const store = v.optional(v.pipe(v.string(), v.check(name => name.trim() !== "", "Name a store.")))
 const pathname = v.pipe(v.string(), v.nonEmpty("Give the pathname of a blob."))
+const pathnames = v.pipe(v.array(pathname), v.minLength(1, "Give at least one pathname."), v.maxLength(blobDeleteBatchLimit, `Delete at most ${blobDeleteBatchLimit} blobs at a time.`))
 
 const storeAccess = { scope: (input: { store?: string }) => input.store ?? "default", section: "blob" }
 
@@ -68,15 +76,27 @@ const put = defineBlobOperation<{ contentType?: string, data: string, overwrite?
   report: (output, input) => output.created ? `Uploaded ${input.pathname}.` : `Replaced ${input.pathname}.`,
 })
 
-const deleteBlob = defineBlobOperation<{ pathname: string, store?: string }, BlobDevDeleteResult>({
+const deleteInput = v.pipe(
+  v.object({ pathname: v.optional(pathname), pathnames: v.optional(pathnames), store }),
+  v.check(
+    input => (input.pathname !== undefined) !== (input.pathnames !== undefined),
+    "Give either `pathname` or `pathnames`.",
+  ),
+)
+
+const deleteBlob = defineBlobOperation<{ pathname?: string, pathnames?: string[], store?: string }, BlobDevDeleteResult | BlobDevBatchDeleteResult>({
   cli: { positional: ["pathname"] },
-  description: "Delete one blob.",
-  input: v.object({ pathname, store }),
+  description: "Delete one blob, or up to 100 blobs with `pathnames`.",
+  http: { maxBytes: 1_024 * 1_024 },
+  input: deleteInput,
   kind: "destructive",
   mcp: { catalog: true },
   name: "blob.delete",
-  run: async input => await (await runtime()).runBlobOperation("delete", input) as BlobDevDeleteResult,
-  report: output => output.deleted ? `Deleted ${output.pathname}.` : `${output.pathname} did not exist.`,
+  // SAFETY: The runtime returns the delete result matching the validated single or batch input.
+  run: async input => await (await runtime()).runBlobOperation("delete", input) as BlobDevDeleteResult | BlobDevBatchDeleteResult,
+  report: (output) => "pathnames" in output
+    ? `Processed ${output.processed} ${output.processed === 1 ? "path" : "paths"} for deletion.`
+    : output.deleted ? `Deleted ${output.pathname}.` : `${output.pathname} did not exist.`,
 })
 
 const media = defineBlobOperation<{ pathname: string, store?: string }, BlobDevMediaResult>({

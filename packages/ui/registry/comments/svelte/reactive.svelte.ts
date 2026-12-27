@@ -13,12 +13,34 @@ export function onChange(read: () => unknown, run: () => void): void {
   });
 }
 
+function sameValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) return false;
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let index = 0; index < left.length; index++) {
+      if (!sameValue(left[index], right[index])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) {
+    if (!Object.hasOwn(right, key) || !sameValue(Reflect.get(left, key), Reflect.get(right, key))) return false;
+  }
+  return true;
+}
+
 export function stable<Value>(read: () => Value): () => Value {
-  const raw = $derived(read());
-  const key = $derived(JSON.stringify(raw));
+  let hasPrevious = false;
+  let previous: Value;
   const value = $derived.by(() => {
-    void key;
-    return untrack(() => raw);
+    const next = read();
+    if (hasPrevious && sameValue(previous, next)) return previous;
+    hasPrevious = true;
+    previous = next;
+    return next;
   });
   return () => value;
 }

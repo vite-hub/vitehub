@@ -2,8 +2,8 @@ import { MarkdownDocument as ComarkDocument, type MarkdownProps, type MarkdownDo
 import { criticCss, typesetCss } from "comark-ui";
 import { shareTypeset } from "comark-ui/framework";
 import { components as lazyComarkComponents } from "comark-ui/vue/lazy";
-import { defineAsyncComponent, defineComponent, h, onMounted, onUnmounted, shallowRef, type PropType } from "vue";
-import { useViteHubUIMotionEnabled } from "../config.ts";
+import { computed, defineAsyncComponent, defineComponent, h, onMounted, onUnmounted, shallowRef, type PropType } from "vue";
+import { useViteHubUIMotionEnabled } from "./config-base.ts";
 import { rejectHtmlPlugin, resolveMarkdownComponents } from "./markdown-core.ts";
 
 export type MarkdownValue = string | NonNullable<MarkdownDocumentProps["value"]>;
@@ -26,6 +26,8 @@ const DocumentStyles = defineComponent({
   },
 });
 
+const baseComponents = { ...lazyComarkComponents, "typeset-styles": DocumentStyles };
+const noopMotionRuntime = () => null;
 const MarkdownStringRenderer = defineAsyncComponent(() => import("./markdown-string-renderer.ts").then(module => module.MarkdownStringRenderer));
 
 /**
@@ -44,11 +46,14 @@ export const MarkdownRenderer = defineComponent({
   },
   setup(props, { attrs }) {
     const motionEnabled = useViteHubUIMotionEnabled();
+    const resolvedComponents = computed<NonNullable<MarkdownProps["components"]>>(() => {
+      const resolved = resolveMarkdownComponents(baseComponents, props.components);
+      if (!motionEnabled) resolved.ProseMotionRuntime = noopMotionRuntime;
+      return resolved;
+    });
     return () => {
       if (typeof props.value === "string") rejectHtmlPlugin(props.plugins);
-      const resolvedComponents: NonNullable<MarkdownProps["components"]> = resolveMarkdownComponents({ ...lazyComarkComponents, "typeset-styles": DocumentStyles }, props.components);
-      if (!motionEnabled) resolvedComponents.ProseMotionRuntime = () => null;
-      const shared = { ...attrs, components: resolvedComponents, streaming: props.streaming };
+      const shared = { ...attrs, components: resolvedComponents.value, streaming: props.streaming };
       return typeof props.value === "string"
         ? h(MarkdownStringRenderer, { ...shared, options: props.options, plugins: props.plugins, value: props.value })
         : h(ComarkDocument, { ...shared, value: props.value });

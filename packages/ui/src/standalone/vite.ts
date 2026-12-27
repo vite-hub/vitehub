@@ -10,7 +10,9 @@ import { filledIcons, iconShapes } from "../internal/icon-shapes.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(here, "..");
+const registry = resolve(source, "..", "registry");
 const sourcePrefix = `${normalizePath(source)}/`;
+const registryPrefix = `${normalizePath(registry)}/`;
 const standalonePrefix = `${normalizePath(here)}/`;
 const uiSdkPrefix = `${normalizePath(resolve(source, "ui-sdk"))}/`;
 const virtualIcons = "virtual:vitehub-ui-icons";
@@ -58,6 +60,8 @@ const icons: Record<string, string> = Object.fromEntries([
  * - the ui-sdk components that the parts render (`ui-sdk/components.ts`) become the stand-ins of `standalone/parts.ts`,
  *   and components that render nothing;
  * - the Markdown part becomes `standalone/markdown.ts`, which has no parser, highlighter, or KaTeX;
+ * - the RelativeTime part becomes `standalone/relative-time.ts`, which uses a native `title` instead of loading
+ *   `@ui-sdk/vue/tooltip` through a lazy chunk;
  * - the icon stand-in gets its icons as shapes;
  * - the stylesheet loses its Chat, KaTeX, and terminal imports, which the comment parts do not use.
  */
@@ -66,12 +70,26 @@ export function standaloneUI(): Plugin {
     name: "vitehub-ui-standalone",
     enforce: "pre",
     resolveId: {
-      filter: { id: [/^virtual:vitehub-ui-icons$/, /(?:^|\/)ui-sdk\/components\.ts$/, /(?:^|\/)markdown\.ts$/] },
+      filter: {
+        id: [
+          /^virtual:vitehub-ui-icons$/,
+          /(?:^|\/)ui-sdk\/components\.ts$/,
+          /(?:^|\/)markdown\.ts$/,
+          /(?:^|\/)RelativeTime\.vue$/,
+        ],
+      },
       handler(id, importer) {
         if (id === virtualIcons) return `\0${virtualIcons}`;
-        if (!importer?.startsWith(sourcePrefix) || importer.startsWith(standalonePrefix)) return undefined;
-        if (!importer.startsWith(uiSdkPrefix) && /(^|\/)ui-sdk\/components\.ts$/.test(id)) return standInSet;
-        if (/(^|\/)markdown\.ts$/.test(id)) return normalizePath(resolve(here, "markdown.ts"));
+        if (!importer) return undefined;
+        const from = normalizePath(importer);
+        if (from.startsWith(standalonePrefix)) return undefined;
+        if (from.startsWith(sourcePrefix)) {
+          if (!from.startsWith(uiSdkPrefix) && /(^|\/)ui-sdk\/components\.ts$/.test(id)) return standInSet;
+          if (/(^|\/)markdown\.ts$/.test(id)) return normalizePath(resolve(here, "markdown.ts"));
+        }
+        if ((from.startsWith(sourcePrefix) || from.startsWith(registryPrefix)) && /(^|\/)RelativeTime\.vue$/.test(id)) {
+          return normalizePath(resolve(here, "relative-time.ts"));
+        }
         return undefined;
       },
     },

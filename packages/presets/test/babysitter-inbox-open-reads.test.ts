@@ -1,9 +1,12 @@
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { createBabysitterStatusRecovery } from '../src/babysitter/status-recovery.ts'
+import { detectChangedPullRequests } from '../src/babysitter/inbox/snapshot-sync.ts'
+import { hasFailedActions } from '../src/babysitter/ci-recovery.ts'
 import { babysitterQueueHealth } from '../src/babysitter/queue-health.ts'
 import { budgetParks, PullRequestInbox, type Snapshot } from '../src/babysitter/inbox/store.ts'
 import { tempDir } from './support/git.ts'
-import { createTestBabysitterRuntime, openLibsqlState, openSqlite, samplePullRequest as pr } from './support/inbox.ts'
+import { createTestBabysitterRuntime, openLibsqlState, openSqlite, sampleGraphqlPullRequest, samplePullRequest as pr } from './support/inbox.ts'
 
 const first = 'acme/app', second = 'acme/web'
 const closed = (number: number) => pr(number, { state: 'closed', updated_at: '2026-09-13T11:00:00Z' })
@@ -121,17 +124,51 @@ it('reads open pull requests through the queue and lease indexes, whatever the c
   expect(await plans()).toEqual(indexed)
 }, 30_000)
 
-it('adds the lease index to a database that an earlier version created', async () => {
+it('checks only unfamiliar open numbers against closed history when seeding is disabled', async () => {
+  const { inbox, storage, statements, execute } = await recorded(() => 1_000_000)
+  await inbox.seed(first, closed(1))
+  await inbox.seed(first, pr(2))
+  await inbox.seed(second, pr(3))
+  const other = new PullRequestInbox({ storage, repositories: [first], scope: 'other' })
+  await other.seed(first, pr(4))
+  const nodes = [1, 2, 3, 4].map(number => sampleGraphqlPullRequest(first, number))
+  const graphql = async () => ({ data: { r0: { pullRequests: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } })
+  statements.length = 0
+  await detectChangedPullRequests(inbox, () => graphql, [first], 1_000_000, false)
+  const [active, lookup] = statements.filter(([sql]) => sql.includes('FROM vitehub_agent_state_babysitter_pull_requests'))
+  expect(active?.[0]).toContain('INDEXED BY vitehub_agent_state_babysitter_pull_requests_queue')
+  expect(lookup?.[1]).toEqual(['', first, '[1,3,4]'])
+  const plan = await execute(`EXPLAIN QUERY PLAN ${lookup![0]}`, lookup![1])
+  expect(plan.some(row => String(row.detail).includes('(scope=? AND repository=? AND number=?)'))).toBe(true)
+  expect([...await inbox.metaEntries('snapshot-changed:')].map(([key]) => key).sort()).toEqual([`snapshot-changed:${first}:1`, `snapshot-changed:${first}:2`])
+  expect(await inbox.get(first, 3)).toBeUndefined()
+  expect(await inbox.get(first, 4)).toBeUndefined()
+})
+
+it('adds the lease and wait-head indexes to a database that an earlier version created', async () => {
   const { path, storage, inbox } = await recorded(() => 1_000_000)
   await mixed(inbox)
   const db = openSqlite(path)
-  db.exec(`DROP INDEX vitehub_agent_state_babysitter_pull_requests_lease; DELETE FROM vitehub_agent_state_babysitter_schema_version WHERE version=4`)
+  db.exec(`DROP INDEX vitehub_agent_state_babysitter_pull_requests_lease; DROP INDEX vitehub_agent_state_babysitter_pull_requests_wait_head; DELETE FROM vitehub_agent_state_babysitter_schema_version WHERE version>=4`)
 
   const upgraded = new PullRequestInbox({ storage, repositories: [first, second], clock: () => 1_000_000 + 3 * 60 * 60_000 })
   await upgraded.recoverLeases()
   expect((await upgraded.all()).filter(s => s.lease)).toEqual([])
   expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_lease'`).get()?.sql).toMatch(/WHERE lease IS NOT NULL/)
-  expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(4)
+  expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_wait_head'`).get()?.sql).toMatch(/WHERE state = 'open' AND wait_head IS NOT NULL/)
+  expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(5)
+}, 30_000)
+
+it('adds the wait-head index when upgrading from schema v4 to v5', async () => {
+  const { path, storage, inbox } = await recorded(() => 1_000_000)
+  await mixed(inbox)
+  const db = openSqlite(path)
+  db.exec(`DROP INDEX vitehub_agent_state_babysitter_pull_requests_wait_head; DELETE FROM vitehub_agent_state_babysitter_schema_version WHERE version=5`)
+
+  const upgraded = new PullRequestInbox({ storage, repositories: [first, second], clock: () => 1_000_000 })
+  await upgraded.get(first, 1)
+  expect(db.prepare(`SELECT sql FROM sqlite_master WHERE name='vitehub_agent_state_babysitter_pull_requests_wait_head'`).get()?.sql).toMatch(/WHERE state = 'open' AND wait_head IS NOT NULL/)
+  expect(db.prepare('SELECT MAX(version) AS version FROM vitehub_agent_state_babysitter_schema_version').get()?.version).toBe(5)
 }, 30_000)
 
 it('loads only changed, due and independently probed waits on a scheduler tick', async () => {
@@ -151,6 +188,7 @@ it('loads only changed, due and independently probed waits on a scheduler tick',
   }
   await execute(`UPDATE vitehub_agent_state_babysitter_pull_requests SET summary=json_remove(summary, '$.waitUntil') WHERE number=5`)
   const due = async (time: number) => (await inbox.dueWaits(time)).map(s => s.number)
+  expect(await inbox.workerBlockerCandidates('current')).toEqual([])
   expect((await inbox.waitsToEvaluate(true, true)).map(s => s.number)).toEqual([1, 2, 3, 4, 5])
   expect(await due(now)).toEqual([3, 4, 5])
   expect(await due(now + 60_000)).toEqual([2, 3, 4, 5])
@@ -159,6 +197,68 @@ it('loads only changed, due and independently probed waits on a scheduler tick',
   expect(await inbox.acknowledgeWait(retry!, undefined, undefined, { retryAt: now + 90_000 })).toBe(true)
   expect(await due(now + 60_000)).toEqual([3, 4, 5])
   expect(await due(now + 90_000)).toEqual([2, 3, 4, 5])
+})
+
+it('skips healthy idle waits during CI recovery and reads uncertain summaries in full', async () => {
+  const now = 1_000_000
+  const { inbox, execute } = await recorded(() => now)
+  const conclusions = ['success', 'failure', 'cancelled', 'stale', 'failure', 'failure', 'failure', 'failure', 'failure']
+  for (let number = 1; number <= conclusions.length; number++) await inbox.seed(first, pr(number))
+  for (const claim of await inbox.claim(conclusions.length)) {
+    const number = claim.snapshot.number
+    expect(await inbox.hydrate(claim, { checks: { build: {
+      id: number, name: 'build', head_sha: `head-${number}`, status: 'completed', conclusion: conclusions[number - 1],
+      html_url: 'https://github.com/acme/app/actions/runs/1/job/11',
+    } } })).toBe(true)
+    expect(await inbox.finish(claim, { text: 'waiting', wait: {
+      ...wait,
+      ...(number === 2 ? { retryAt: now + 60_000 } : {}),
+      ...(number === 9 ? { wake: { kind: 'pull-request' as const, repository: first, number: 42 } } : {}),
+    } })).toBe(true)
+  }
+  await execute(`UPDATE vitehub_agent_state_babysitter_pull_requests SET summary=CASE number
+    WHEN 5 THEN json_remove(summary, '$.failedChecks')
+    WHEN 6 THEN '{'
+    WHEN 7 THEN json_set(summary, '$.failedChecks', 0)
+    WHEN 8 THEN json_set(summary, '$.failedChecks', 'false') END WHERE number BETWEEN 5 AND 8`)
+  const all = await inbox.waitsToEvaluate(false, true)
+  const candidates = await inbox.ciRecoveryCandidates()
+  expect(all.map(s => s.number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+  expect(candidates.map(s => s.number)).toEqual([2, 3, 4, 5, 6, 7, 8])
+  expect(all.filter(hasFailedActions)).toEqual(candidates)
+})
+
+it('loads only possible worker blockers and rechecks the release and head when waking', async () => {
+  const { inbox, execute, statements } = await recorded(() => 1_000_000)
+  for (let number = 1; number <= 8; number++) await inbox.seed(first, pr(number))
+  for (const claim of await inbox.claim(8)) {
+    const number = claim.snapshot.number
+    if (number === 1) await inbox.recordWorkerBlocker(claim.snapshot, 'current')
+    if (number === 2) await inbox.recordWorkerBlocker(claim.snapshot, 'older')
+    if (number === 3) await inbox.setMeta(`worker-blocker:v1:${first}#3`, { revision: 'current', head: 'old-head' })
+    await inbox.finish(claim, { text: number === 4 ? 'Waiting for a maintainer' : 'MCP tool call requires approval',
+      wait: { ...wait, kind: 'external', headSha: `head-${number}` } })
+  }
+  await execute(`UPDATE vitehub_agent_state_babysitter_pull_requests SET summary=CASE number
+    WHEN 5 THEN json_remove(summary, '$.workerBlockedV1', '$.lastResult')
+    WHEN 6 THEN '{'
+    WHEN 7 THEN json_remove(summary, '$.wait.kind') END WHERE number BETWEEN 5 AND 7`)
+  await execute(`INSERT INTO vitehub_agent_state_babysitter_meta (scope, key, value) VALUES ('', ?, '{')`, [`worker-blocker:v1:${first}#8`])
+  statements.length = 0
+  const candidates = await inbox.workerBlockerCandidates('current')
+  expect(candidates.map(s => s.number)).toEqual([2, 3, 5, 6, 7, 8])
+  const [sql, args] = statements.find(([sql]) => sql.includes('NOT EXISTS') && sql.includes('m.scope=p.scope'))!
+  const plan = await execute(`EXPLAIN QUERY PLAN ${sql}`, args)
+  expect(plan.some(row => String(row.detail).includes('(scope=? AND key=?)'))).toBe(true)
+  await inbox.recordWorkerBlocker(candidates[0]!, 'current')
+  expect(await inbox.wakeForWorkerRelease(candidates[0]!, 'current', 'retry')).toBe(false)
+  const recovery = createBabysitterStatusRecovery({ inbox, revision: 'current' })
+  await expect(recovery.recover(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
+  await recovery.recover()
+  expect((await inbox.all()).filter(s => s.status === 'ready').map(s => s.number)).toEqual([3, 5, 6, 7, 8])
+  statements.length = 0
+  await recovery.recover()
+  expect(statements).toHaveLength(1)
 })
 
 it('reads only the due wait across status recovery and wait evaluation on a normal tick', async () => {

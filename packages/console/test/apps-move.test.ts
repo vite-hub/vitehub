@@ -7,7 +7,7 @@ const state = vi.hoisted(() => ({ db: undefined as unknown }))
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({ db: state.db }) }))
 
 const { createConsoleApiKey } = await import("../src/api-keys.ts")
-const { createConsoleProjectStore } = await import("../src/projects.ts")
+const { createConsoleProjectStore, moveConsoleProject } = await import("../src/projects.ts")
 const { runConsoleOperation } = await import("../server/console-operations/index.ts")
 
 beforeEach(() => vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleTestSecret))
@@ -95,5 +95,45 @@ describe("apps.move", () => {
     expect(await listOf()).toBe("[]")
     await run("apps.move", { confirm: true, id: app.id, team: "t-new", to: "t-old" })
     expect(await bobApps()).toEqual([])
+  })
+
+  it("updates and revokes scoped API keys in one batch while preserving order, duplicates, unscoped keys, and other teams", async () => {
+    const { app, client, db, key, other, rows } = await setup()
+    const third = (await createConsoleProjectStore(db, consoleTestSecret, "t-old").create({ createdBy: "u-ada", url: "https://third.example.com" }))!
+    const singleIds = await Promise.all(Array.from({ length: 5 }, () => key("u-ada", [app.id])))
+    const duplicateOnly = await key("u-bob", [app.id])
+    await client.execute({ sql: "update console_api_keys set project_ids = ? where id = ?", args: [JSON.stringify([app.id, app.id]), duplicateOnly] })
+    const orderedMulti = await key("u-ada", [other.id, app.id, third.id])
+    const duplicateMulti = await key("u-ada", [other.id])
+    await client.execute({ sql: "update console_api_keys set project_ids = ? where id = ?", args: [JSON.stringify([app.id, third.id, app.id, other.id]), duplicateMulti] })
+    const unscoped = (await createConsoleApiKey(db, { name: "All", teamId: "t-old", userId: "u-ada" }))!.apiKey.id
+    const unrelated = await key("u-ada", [other.id])
+    const otherTeamKey = (await createConsoleApiKey(db, { name: "Target", projectIds: [app.id], teamId: "t-new", userId: "u-ada" }))!.apiKey.id
+
+    const statementSql = (stmt: string | { sql: string } | [string, ...unknown[]]) => typeof stmt === "string" ? stmt : Array.isArray(stmt) ? stmt[0] : stmt.sql
+    const executed: string[] = []
+    const origExecute = client.execute.bind(client)
+    const origBatch = client.batch.bind(client)
+    vi.spyOn(client, "execute").mockImplementation((stmt) => {
+      executed.push(statementSql(stmt))
+      return origExecute(stmt)
+    })
+    vi.spyOn(client, "batch").mockImplementation((stmts, mode) => {
+      executed.push(`BATCH:${stmts.map(statementSql).join(";")}`)
+      return origBatch(stmts, mode)
+    })
+
+    const moved = await moveConsoleProject(db, app.id, "t-old", "t-new")
+    expect(moved).toMatchObject({ project: { id: app.id, teamId: "t-new" }, revokedKeys: singleIds.length + 1 })
+    expect(executed.filter(sql => sql.includes("console_api_keys"))).toHaveLength(1)
+
+    const left = await rows("select id, project_ids from console_api_keys")
+    const byId = new Map(left.map(row => [String(row.id), row.project_ids]))
+    for (const id of [...singleIds, duplicateOnly]) expect(byId.has(id)).toBe(false)
+    expect(byId.get(orderedMulti)).toBe(JSON.stringify([other.id, third.id]))
+    expect(byId.get(duplicateMulti)).toBe(JSON.stringify([third.id, other.id]))
+    expect(byId.get(unscoped)).toBeNull()
+    expect(byId.get(unrelated)).toBe(JSON.stringify([other.id]))
+    expect(byId.get(otherTeamKey)).toBe(JSON.stringify([app.id]))
   })
 })

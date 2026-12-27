@@ -111,6 +111,8 @@ export interface McpEvalOptions<MODELS extends Record<string, LanguageModel>> {
   argv?: string[]
   /** The model steps of a case, when the case sets no `maxSteps`. Defaults to 8. */
   maxSteps?: number
+  /** Maximum cases to run in parallel. Defaults to 6, or 1 when `--max-tokens` is set. */
+  concurrency?: number
   /** The budgets of the efficiency score. With them, `summary.md` scores cases and compares them with usable baseline samples. */
   budgets?: McpEvalBudgets
   /** Cancels case loading only. It does not cancel later MCP requests or model calls. */
@@ -183,6 +185,7 @@ function readFlags(args: string[]) {
     options: {
       "baseline": { type: "string" },
       "case": { type: "string", multiple: true },
+      "concurrency": { type: "string" },
       "dry-run": { type: "boolean" },
       "max-tokens": { type: "string" },
       "model": { type: "string" },
@@ -201,6 +204,7 @@ function readFlags(args: string[]) {
   return {
     baseline: values.baseline,
     caseIds: values.case,
+    concurrency: count("concurrency", values.concurrency),
     dryRun: values["dry-run"] === true,
     maxTokens: count("max-tokens", values["max-tokens"]),
     model: values.model,
@@ -555,6 +559,9 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
     if (!loaded.cases.some(testCase => testCase.id === id)) report.problems.push(`--case ${id}: no case has this id.`)
   }
   if (!flags.dryRun && !model) report.problems.push(`--model ${modelKey ?? ""}: the models are ${Object.keys(options.models).join(", ") || "empty"}.`)
+  if (options.concurrency !== undefined && (!Number.isInteger(options.concurrency) || options.concurrency < 1)) {
+    report.problems.push("concurrency must be a positive integer.")
+  }
 
   const baseline = flags.baseline === undefined ? undefined : await readBaseline(flags.baseline)
   if (baseline && "problem" in baseline) report.problems.push(baseline.problem)
@@ -648,7 +655,7 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
       stopped = `--max-tokens ${flags.maxTokens} reached after ${tokens} tokens.`
     }
 
-    const runSample = async (testCase: McpEvalCase, sample: number): Promise<McpEvalSample> => {
+    const runSample = async (testCase: McpEvalCase, sample: number): Promise<{ hitBudget: boolean, row: McpEvalSample }> => {
       const results = new Map<string, Omit<McpEvalCall, "tool" | "args">>()
       const intervals: Array<[number, number]> = []
       const tools: ToolSet = Object.create(null)
@@ -687,11 +694,12 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
       const row: McpEvalSample = { id: testCase.id, kind: testCase.kind, model: modelKey, sample, pass: false, checks: [], calls: [], finalText: "", usage: { input: 0, output: 0 }, steps: [], ms: 0, mcpMs: 0 }
       const started = performance.now()
       const stepLimit = testCase.maxSteps ?? options.maxSteps ?? 8
+      let hitBudget = false
       const stopWhen: StopCondition<ToolSet> = ({ steps }) => {
         if (steps.length === stepLimit) return true
-        const tokens = spent + steps.reduce((total, step) => total + (step.usage.inputTokens ?? 0) + (step.usage.outputTokens ?? 0), 0)
-        if (!overBudget(tokens)) return false
-        stopForBudget(tokens)
+        if (!overBudget(spent)) return false
+        hitBudget = true
+        stopForBudget(spent)
         return true
       }
       try {
@@ -707,7 +715,9 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
               args: call.input,
               ...(results.get(call.toolCallId) ?? { executed: false }),
             }))
-            row.steps.push({ calls, usage: toUsage(step.usage) })
+            const usage = toUsage(step.usage)
+            spent += usage.input + usage.output
+            row.steps.push({ calls, usage })
             row.calls.push(...calls)
           },
         })
@@ -721,43 +731,94 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
       row.ms = Math.round(performance.now() - started)
       row.mcpMs = coveredMs(intervals)
       row.usage = sumUsage(row.steps.map(step => step.usage))
-      spent += row.usage.input + row.usage.output
-      return row
+      return { hitBudget, row }
     }
 
-    for (const testCase of cases) {
-      if (stopped) break
-      const samples: McpEvalSample[] = []
-      while (!stopped && needsAnotherSample(samples, flags.samples)) {
-        if (overBudget(spent)) {
-          stopForBudget(spent)
-          break
-        }
-        const row = await runSample(testCase, samples.length + 1)
-        samples.push(row)
-        const line = `${JSON.stringify(row)}\n`
-        await writeFile(join(outDir, "results.jsonl"), line, { flag: "a" })
-        resultsHash.update(line)
-        if (out.profile.verbosity !== "quiet") {
-          const outcome = row.error ? `error: ${row.error}` : row.pass ? "pass" : `fail: ${row.checks.filter(check => !check.pass).map(check => check.reason).join(" ")}`
-          out.log(`${testCase.id} #${row.sample}: ${outcome} (${row.calls.length} calls, ${row.usage.input + row.usage.output} tokens, ${seconds(row.ms)}, MCP ${seconds(row.mcpMs)})`)
-        }
-      }
-      if (!samples.length) break
-      const verdict = caseVerdict(samples)
-      const status = stopped ? "incomplete" : verdict.status
-      const graded = samples.filter(sample => !sample.error)
-      report.cases.push({ id: testCase.id, kind: testCase.kind, samples, ...verdict, status })
-      runCases.push({
-        id: testCase.id,
-        kind: testCase.kind,
-        hash: caseHash(testCase),
-        samples: graded.length,
-        passed: graded.filter(sample => sample.pass).length,
-        ...(verdict.passRate !== undefined ? { passRate: verdict.passRate } : {}),
-        status,
-      })
+    const resultsPath = join(outDir, "results.jsonl")
+    const requestedConcurrency = flags.concurrency ?? options.concurrency
+    const concurrency = requestedConcurrency !== undefined
+      ? Math.max(1, Math.min(requestedConcurrency, Math.max(1, cases.length)))
+      : flags.maxTokens !== undefined ? 1 : Math.min(6, Math.max(1, cases.length))
+    interface CompletedCase {
+      samples: McpEvalSample[]
+      caseResult?: McpEvalCaseResult
+      runCase?: McpEvalRunCase
     }
+    const caseSlots: Array<CompletedCase | undefined> = Array.from({ length: cases.length })
+    let nextFlush = 0
+    let flushChain = Promise.resolve()
+    const flushReady = () => {
+      flushChain = flushChain.then(async () => {
+        while (nextFlush < caseSlots.length && caseSlots[nextFlush] !== undefined) {
+          const completed = caseSlots[nextFlush++]!
+          if (!completed.samples.length || !completed.caseResult || !completed.runCase) continue
+          for (const row of completed.samples) {
+            const line = `${JSON.stringify(row)}\n`
+            await writeFile(resultsPath, line, { flag: "a" })
+            resultsHash.update(line)
+          }
+          report.cases.push(completed.caseResult)
+          runCases.push(completed.runCase)
+        }
+      })
+      return flushChain
+    }
+
+    let nextCase = 0
+    const runCaseWorker = async () => {
+      while (nextCase < cases.length) {
+        if (stopped || overBudget(spent)) {
+          if (!stopped) stopForBudget(spent)
+          return
+        }
+        const caseIndex = nextCase++
+        const testCase = cases[caseIndex]!
+        const samples: McpEvalSample[] = []
+        let caseStopped = false
+        while (needsAnotherSample(samples, flags.samples)) {
+          if (stopped || overBudget(spent)) {
+            if (!stopped) stopForBudget(spent)
+            caseStopped = true
+            break
+          }
+          const { hitBudget, row } = await runSample(testCase, samples.length + 1)
+          samples.push(row)
+          if (hitBudget) caseStopped = true
+          if (out.profile.verbosity !== "quiet") {
+            const outcome = row.error ? `error: ${row.error}` : row.pass ? "pass" : `fail: ${row.checks.filter(check => !check.pass).map(check => check.reason).join(" ")}`
+            out.log(`${testCase.id} #${row.sample}: ${outcome} (${row.calls.length} calls, ${row.usage.input + row.usage.output} tokens, ${seconds(row.ms)}, MCP ${seconds(row.mcpMs)})`)
+          }
+          if (hitBudget) break
+        }
+        if (!samples.length) {
+          caseSlots[caseIndex] = { samples }
+        }
+        else {
+          const verdict = caseVerdict(samples)
+          const status = caseStopped ? "incomplete" : verdict.status
+          const graded = samples.filter(sample => !sample.error)
+          caseSlots[caseIndex] = {
+            samples,
+            caseResult: { id: testCase.id, kind: testCase.kind, samples, ...verdict, status },
+            runCase: {
+              id: testCase.id,
+              kind: testCase.kind,
+              hash: caseHash(testCase),
+              samples: graded.length,
+              passed: graded.filter(sample => sample.pass).length,
+              ...(verdict.passRate !== undefined ? { passRate: verdict.passRate } : {}),
+              status,
+            },
+          }
+        }
+        await flushReady()
+      }
+    }
+    await Promise.all(Array.from({ length: concurrency }, runCaseWorker))
+    for (let index = nextFlush; index < caseSlots.length; index += 1) {
+      caseSlots[index] ??= { samples: [] }
+    }
+    await flushReady()
 
     const commit = gitCommit()
     const previous = new Map(base?.run.cases.map(testCase => [testCase.id, testCase]))

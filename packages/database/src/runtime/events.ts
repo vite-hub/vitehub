@@ -17,6 +17,7 @@ import { hubEventListener, hubEventListenerNames, installHubEventEmitter } from 
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
+import { claimLeaseMs, markerNamespace, markerTopic } from "./outbox.ts"
 import { createEventRelay } from "./event-sources.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 
@@ -24,7 +25,7 @@ import type { HubEventEmitOptions, HubEventStageOptions } from "@vite-hub/runtim
 import type { HubEventName, HubEvents } from "../events.ts"
 import type { EventPublication, EventSources } from "./event-sources.ts"
 import type { IdempotencyDatabase } from "./idempotency.ts"
-import type { Outbox, OutboxEntry, OutboxMessage } from "./outbox.ts"
+import type { Outbox, OutboxEntry, OutboxMessage, OutboxSettleOptions } from "./outbox.ts"
 
 /** What a listener gets. `id` stays the same for every retry and replay of the event. */
 export interface HubEvent<Name extends HubEventName = HubEventName> {
@@ -109,10 +110,9 @@ export interface EventSweepResult {
 type StoredEvent = EventPublication["event"]
 
 export const eventsNamespace = "vitehub-events"
-const markerNamespace = "vitehub-event-keys"
-const markerTopic = `${markerNamespace}:key`
 const sentRetentionMs = 7 * 24 * 60 * 60 * 1000
 const failedRetentionMs = 30 * 24 * 60 * 60 * 1000
+const pruneIntervalMs = 60_000
 const defaultListenerTimeoutMs = 30_000
 const listenerName = /^[a-z0-9][a-z0-9-]*$/
 
@@ -243,26 +243,30 @@ async function listenerTimeout(work: unknown, ms: number, name: string): Promise
 type EventDatabase = IdempotencyDatabase & { batch?: unknown, transaction?: unknown }
 
 export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeoutMs = defaultListenerTimeoutMs, sources }: CreateEventsOptions = {}): Events {
-  async function run(entry: OutboxEntry, clock = Date.now): Promise<OutboxEntry["state"] | undefined> {
+  let lastPrunedAt: number | undefined
+  async function executeListener(entry: OutboxEntry): Promise<string | undefined> {
     const event = readEvent(entry)
     const name = entry.topic.slice(eventsNamespace.length + 1)
     const fileListener = state().listeners.get(name)
     const packageListener = hubEventListener(name)
-    let error: string | undefined
     try {
       const takes = fileListener ? fileListener.event === event.name : packageListener?.matches(event.name) === true
-      if (!takes) return outbox.settle(entry, { error: `The app has no listener "${name}" for "${event.name}".`, now: clock() })
+      if (!takes) return `The app has no listener "${name}" for "${event.name}".`
       // SAFETY: `emit()` saved `event.data` for `event.name`, and the listener takes that name.
       const delivered = { attempt: entry.attempts, data: event.data, emittedAt: event.emittedAt, id: event.id, listener: name, name: event.name } as HubEvent
       const handler = fileListener ? fileListener.handler(delivered) : packageListener?.handler(delivered)
-      error = await listenerTimeout(handler, listenerTimeoutMs, name)
+      return await listenerTimeout(handler, listenerTimeoutMs, name)
     }
     catch (cause) {
-      error = errorText(cause)
       logFailure({ field: "events", fields: { event: event.id, listener: name, name: event.name, op: "listener" }, message: "Event listener failed", error: cause }, () => {
         console.error(`[vitehub] The event listener "${name}" failed on ${event.name}. It runs again later.`, cause)
       })
+      return errorText(cause)
     }
+  }
+
+  async function run(entry: OutboxEntry, clock = Date.now): Promise<OutboxEntry["state"] | undefined> {
+    const error = await executeListener(entry)
     return await outbox.settle(entry, { now: clock(), ...(error === undefined ? {} : { error }) })
   }
 
@@ -271,15 +275,39 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
     const started = Date.now()
     const clock = () => now + (Date.now() - started)
     await relay?.sweep(limit, now, now - sentRetentionMs)
-    for (let count = 0; count < limit; count++) {
-      const [entry] = await outbox.claim({ dueBy: now, limit: 1, namespace: eventsNamespace, now: clock() })
-      if (!entry) break
-      const settled = await run(entry, clock)
-      if (settled) result[settled]++
+    const batchSize = Math.max(1, Math.floor((claimLeaseMs - 30_000) / Math.max(1, listenerTimeoutMs)))
+    let remaining = limit
+    while (remaining > 0) {
+      const size = Math.min(batchSize, remaining)
+      const entries = await outbox.claim({ dueBy: now, limit: size, namespace: eventsNamespace, now: clock() })
+      if (entries.length === 1) {
+        const settled = await run(entries[0]!, clock)
+        if (settled) result[settled]++
+      }
+      else if (entries.length > 1) {
+        const outcomes: Array<{ entry: OutboxEntry, options: OutboxSettleOptions }> = []
+        for (const entry of entries) {
+          const error = await executeListener(entry)
+          outcomes.push({ entry, options: { now: clock(), ...(error === undefined ? {} : { error }) } })
+        }
+        const settledStates = outbox.settleMany
+          ? await outbox.settleMany(outcomes)
+          : await Promise.all(outcomes.map(({ entry, options }) => outbox.settle(entry, options)))
+        for (const settled of settledStates) {
+          if (settled) result[settled]++
+        }
+      }
+      if (entries.length < size) break
+      remaining -= entries.length
     }
-    result.pruned = await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace })
-    result.pruned += await outbox.prune(now - failedRetentionMs, { namespace: eventsNamespace, state: "failed" })
-    await outbox.pruneGroups(markerTopic, eventsNamespace)
+    if (lastPrunedAt === undefined || now < lastPrunedAt || now - lastPrunedAt >= pruneIntervalMs) {
+      lastPrunedAt = now
+      result.pruned = outbox.pruneSweep
+        ? await outbox.pruneSweep({ namespace: eventsNamespace, sentBefore: now - sentRetentionMs, failedBefore: now - failedRetentionMs })
+        : (await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace }))
+          + (await outbox.prune(now - failedRetentionMs, { namespace: eventsNamespace, state: "failed" }))
+      await outbox.pruneGroups(markerTopic, eventsNamespace)
+    }
     return result
   }
 

@@ -1,14 +1,26 @@
 import type { ConsoleDatabaseEntry, ConsoleDatabaseInspection } from "../../console/internal.ts"
-import { asc, count, desc, getTableColumns, is, or, sql } from "drizzle-orm"
+import { asc, count, desc, entityKindsOf, getTableColumns, is, or, sql } from "drizzle-orm"
 import { DrizzleD1Database } from "drizzle-orm/d1"
-import { getTableConfig as getPgTableConfig, PgDate, PgTable, PgTimestamp } from "drizzle-orm/pg-core"
 import { getTableConfig as getSQLiteTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core"
 
 import { consoleHttpError } from "../../console/runtime/server/http-error.ts"
 import { getConsoleDatabase } from "../../console/runtime/server/database.ts"
 
-import type { Column, SQL } from "drizzle-orm"
+import type { Column, SQL, SQLWrapper } from "drizzle-orm"
+import type { PgTable } from "drizzle-orm/pg-core"
 import { viteHubErrorDiagnostics } from "../../error-diagnostics.ts"
+
+type PgCoreModule = typeof import("drizzle-orm/pg-core")
+
+let pgCorePromise: Promise<PgCoreModule> | undefined
+
+function loadPgCore(): Promise<PgCoreModule> {
+  return pgCorePromise ??= import("drizzle-orm/pg-core")
+}
+
+function isPgTable(value: unknown): value is PgTable {
+  return entityKindsOf(value)?.has("PgTable") === true
+}
 
 const defaultLimit = 50
 const maximumLimit = 100
@@ -69,7 +81,9 @@ export interface ConsoleDatabaseResponse {
 
 interface DatabaseTableEntry {
   columns: Array<[string, Column]>
+  config: DatabaseTableConfig
   name: string
+  primaryColumns: Column[]
   table: PgTable | SQLiteTable
 }
 
@@ -83,8 +97,8 @@ interface DatabaseTableConfig {
   uniqueConstraints: ReadonlyArray<{ columns: readonly Column[] }>
 }
 
-function tableConfig(table: PgTable | SQLiteTable): DatabaseTableConfig {
-  return is(table, PgTable) ? getPgTableConfig(table) : getSQLiteTableConfig(table)
+function tableConfig(table: PgTable | SQLiteTable, pgCore?: PgCoreModule): DatabaseTableConfig {
+  return isPgTable(table) ? pgCore!.getTableConfig(table) : getSQLiteTableConfig(table)
 }
 
 type SQLiteDatabase = Extract<ConsoleDatabaseEntry["db"], { run: unknown }>
@@ -121,6 +135,7 @@ async function postgresTieBreakers(db: PostgresDatabase, table: PgTable, config:
 }
 
 async function sqliteTieBreakers(db: SQLiteDatabase, config: DatabaseTableConfig, primary: Column[]) {
+  if (primary.length === 1 && primary[0]!.getSQLType().toLowerCase() === "integer") return primary
   const tables = await db.all<{ schema: string, type: string, wr: number }>(sql`pragma table_list(${sql.identifier(config.name)})`)
   const table = tables.find(candidate => candidate.schema === "temp")
     ?? tables.find(candidate => candidate.schema === "main")
@@ -225,18 +240,19 @@ function cell(value: unknown): ConsoleDatabaseCell {
   }
 }
 
-function databaseTables(schema: Record<string, unknown>): DatabaseTableEntry[] {
+function databaseTables(schema: Record<string, unknown>, pgCore?: PgCoreModule): DatabaseTableEntry[] {
   return Object.values(schema)
-    .filter((value): value is PgTable | SQLiteTable => is(value, SQLiteTable) || is(value, PgTable))
+    .filter((value): value is PgTable | SQLiteTable => is(value, SQLiteTable) || isPgTable(value))
     .map((table) => {
       // SAFETY: Drizzle's table column map contains Column values, while Object.entries only erases that value type.
       const columns = Object.entries(getTableColumns(table)) as Array<[string, Column]>
-      const config = tableConfig(table)
+      const config = tableConfig(table, pgCore)
       const identifier = (name: string) => /[."]/.test(name) ? `"${name.replaceAll('"', '""')}"` : name
-      const name = is(table, PgTable)
+      const name = isPgTable(table)
         ? [config.schema, config.name].filter((part): part is string => part !== undefined).map(identifier).join(".")
         : config.name
-      return { columns, name, table }
+      const primaryColumns = [...new Set([...config.columns.filter(column => column.primary), ...config.primaryKeys.flatMap(key => key.columns)])]
+      return { columns, config, name, primaryColumns, table }
     })
     .sort((left, right) => left.name.localeCompare(right.name))
 }
@@ -248,7 +264,7 @@ function tableMetadata(entries: readonly DatabaseTableEntry[]): {
   const tableNames = new Map(entries.map(entry => [entry.table, entry.name]))
   const relationships: ConsoleDatabaseRelationship[] = []
   const tables = entries.map((entry) => {
-    const config = tableConfig(entry.table)
+    const config = entry.config
     const columnKeys = new Map(entry.columns.map(([key, column]) => [column, key]))
     const primary = new Set([
       ...config.columns.filter(column => column.primary),
@@ -298,14 +314,24 @@ function tableMetadata(entries: readonly DatabaseTableEntry[]): {
   return { relationships, tables }
 }
 
+interface CachedConsoleDatabaseSchema {
+  entries: DatabaseTableEntry[]
+  metadata: { tables: ConsoleDatabaseTable[]; relationships: ConsoleDatabaseRelationship[] }
+  pgCore?: PgCoreModule
+}
+
+const schemaCache = new WeakMap<Record<string, unknown>, CachedConsoleDatabaseSchema>()
+const tieBreakersCache = new WeakMap<object, WeakMap<object, ReadonlyArray<Column | SQLWrapper>>>()
+
 /** Reads only schema metadata. It never queries table rows. */
-export function consoleDatabaseSchema(requested: string | null): {
+export async function consoleDatabaseSchema(requested: string | null): Promise<{
   database: ConsoleDatabaseInspection["databases"][string]
   requestedDatabase: string
   inspection: ConsoleDatabaseInspection
   entries: DatabaseTableEntry[]
   metadata: { tables: ConsoleDatabaseTable[]; relationships: ConsoleDatabaseRelationship[] }
-} {
+  pgCore?: PgCoreModule
+}> {
   const inspection = getConsoleDatabase()
   if (!inspection.names.length) throw requestError(404, "No Database Definitions are configured.")
 
@@ -314,14 +340,20 @@ export function consoleDatabaseSchema(requested: string | null): {
   const database = inspection.databases[requestedDatabase]
   if (!database) throw requestError(404, "Database not found.")
 
-  const entries = databaseTables(database.schema)
-  const metadata = tableMetadata(entries)
-  return { database, requestedDatabase, inspection, entries, metadata }
+  let cached = schemaCache.get(database.schema)
+  if (!cached) {
+    const pgCore = Object.values(database.schema).some(isPgTable) ? await loadPgCore() : undefined
+    const entries = databaseTables(database.schema, pgCore)
+    const metadata = tableMetadata(entries)
+    cached = { entries, metadata, pgCore }
+    schemaCache.set(database.schema, cached)
+  }
+  return { database, requestedDatabase, inspection, ...cached }
 }
 
 /** One page of rows of a database table, with the tables of the database, for the `databases.*` operations. */
 export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promise<ConsoleDatabaseResponse> {
-  const { database, requestedDatabase, inspection, entries, metadata } = consoleDatabaseSchema(query.database ?? null)
+  const { database, requestedDatabase, inspection, entries, metadata, pgCore } = await consoleDatabaseSchema(query.database ?? null)
   const requestedTable = query.table || undefined
   const entry = requestedTable ? entries.find(candidate => candidate.name === requestedTable) : undefined
 
@@ -340,14 +372,13 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
   let rows: Array<Record<string, unknown>> = []
   let total = 0
   if (entry) {
-    const postgres = is(entry.table, PgTable)
+    const postgres = isPgTable(entry.table)
     const conditions = search
       ? or(...entry.columns.map(([, column]) => postgres
           ? sql`strpos(lower(cast(${column} as text)), lower(${search})) > 0`
           : sql`instr(lower(cast(${column} as text)), lower(${search})) > 0`))
       : undefined
-    const config = tableConfig(entry.table)
-    const primaryColumns = [...new Set([...config.columns.filter(column => column.primary), ...config.primaryKeys.flatMap(key => key.columns)])]
+    const { config, primaryColumns } = entry
     const sortColumn = entry.columns.find(([key]) => key === sort)?.[1]
     const order = direction === "desc" ? desc : asc
     const databaseDriver = database.db
@@ -356,7 +387,7 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
     // SAFETY: A Definition has one dialect, so entry.table matches the SQLiteTable query builder surface of db.
     const table = entry.table as SQLiteTable
     const dateText = new Map(entry.columns
-      .filter(([, column]) => postgres && (is(column, PgTimestamp) || is(column, PgDate)))
+      .filter(([, column]) => postgres && pgCore && (is(column, pgCore.PgTimestamp) || is(column, pgCore.PgDate)))
       .map(([key, column]) => [key, { alias: `${key}\u0000text`, field: sql<string | null>`cast(${column} as text)` }]))
     let rowsQuery = db.select({
       ...getTableColumns(table),
@@ -369,15 +400,23 @@ export async function browseConsoleDatabase(query: ConsoleDatabaseQuery): Promis
     }
     const tableName = entry.name
     const readPage = async () => {
-      const tieBreakers = is(entry.table, PgTable)
+      const byTable = tieBreakersCache.get(databaseDriver)
+      const cachedTieBreakers = byTable?.get(entry.table)
+      const tieBreakers = cachedTieBreakers ?? (isPgTable(entry.table)
         ? await postgresTieBreakers(databaseDriver as PostgresDatabase, entry.table, config, primaryColumns)
-        : await sqliteTieBreakers(db, config, primaryColumns)
+        : await sqliteTieBreakers(db, config, primaryColumns))
       const orderColumns = [...new Set([sortColumn, ...tieBreakers].filter(column => column !== undefined))]
       if (!orderColumns.length && entry.columns[0]) orderColumns.push(entry.columns[0][1])
-      return await Promise.all([
+      const page = await Promise.all([
         rowsQuery.orderBy(...orderColumns.map(column => order(column))).limit(limit).offset(offset),
         countQuery,
       ])
+      if (!cachedTieBreakers) {
+        let nextByTable = tieBreakersCache.get(databaseDriver)
+        if (!nextByTable) tieBreakersCache.set(databaseDriver, nextByTable = new WeakMap())
+        nextByTable.set(entry.table, tieBreakers)
+      }
+      return page
     }
     const [selectedRows, totals] = await readPage().catch((error: unknown) => {
       if (isMissingTableError(error, postgres)) {

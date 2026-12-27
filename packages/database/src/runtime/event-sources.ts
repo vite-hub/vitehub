@@ -7,9 +7,9 @@
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { sourceNamespace, sourceTopic } from "./outbox.ts"
 import type { Outbox, OutboxEntry, OutboxMessage } from "./outbox.ts"
 
-const sourceNamespace = "vitehub-event-sources"
 const relayNamespace = "vitehub-event-relay"
 
 export interface EventSources {
@@ -49,7 +49,7 @@ export function createEventRelay(sources: EventSources, index: Outbox, publish: 
     const source = sources.open(database)
     if (!source) throw databaseErrorDiagnostics.DATABASE_NOT_FOUND({ database })
     if (!registered.has(database)) {
-      const row = await index.statement({ idempotencyKey: database, payload: null, topic: `${sourceNamespace}:database` }, () => {})
+      const row = await index.statement({ idempotencyKey: database, payload: null, topic: sourceTopic }, () => {})
       await row.statement
       registered.add(database)
     }

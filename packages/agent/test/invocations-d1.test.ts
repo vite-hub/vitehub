@@ -39,7 +39,20 @@ describe("D1 Agent Invocation store", () => {
       modules: true,
       script: "export default { fetch() { return new Response('test') } }",
     })
-    database = await miniflare.getD1Database("DB")
+    const d1: AgentInvocationD1Database = await miniflare.getD1Database("DB")
+    const inFlightStatementProxies = new Set<AgentInvocationD1Statement[]>()
+    database = {
+      prepare: query => d1.prepare(query),
+      async batch<T>(statements: AgentInvocationD1Statement[]) {
+        inFlightStatementProxies.add(statements)
+        try {
+          return await d1.batch<T>(statements)
+        }
+        finally {
+          inFlightStatementProxies.delete(statements)
+        }
+      },
+    }
   })
   beforeEach(async () => {
     tablePrefix = `test_${++sequence}_`
@@ -308,8 +321,18 @@ describe("D1 Agent Invocation store", () => {
     const journal = store()
     await journal.create(invocation("one"))
     let attempts = 0
+    const wrapStatement = (query: string, statement: ReturnType<AgentInvocationD1Database["prepare"]>): ReturnType<AgentInvocationD1Database["prepare"]> => ({
+      bind: (...values) => wrapStatement(query, statement.bind(...values)),
+      async all<T>() {
+        if (/^UPDATE .*status = \?/i.test(query.trim())) {
+          attempts++
+          await journal.claim("one", "owner", 30_000)
+        }
+        return statement.all<T>()
+      },
+    })
     const contended: AgentInvocationD1Database = {
-      prepare: query => database.prepare(query),
+      prepare: query => wrapStatement(query, database.prepare(query)),
       async batch(statements) {
         attempts++
         await journal.claim("one", "owner", 30_000)

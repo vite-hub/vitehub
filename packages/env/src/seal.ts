@@ -6,17 +6,37 @@ export const sealedPayloadPattern: RegExp = /^[a-f0-9]{24}:(?:[a-f0-9]{2}){16,}$
 /** An imported AES-GCM key. */
 export type SealKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
 
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+const hexBytes = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
+
 function sealError(): ViteHubError {
   return new ViteHubError("SEAL_INVALID", "Invalid sealed value or key.");
 }
 
 function hex(value: Uint8Array): string {
-  return Array.from(value, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  let out = "";
+  for (let index = 0; index < value.length; index++) out += hexBytes[value[index]!]!;
+  return out;
 }
 
-function bytes(value: string): Uint8Array<ArrayBuffer> {
-  if (!/^(?:[a-f0-9]{2})+$/.test(value)) throw sealError();
-  return Uint8Array.from(value.match(/../g)!, (byte) => Number.parseInt(byte, 16));
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 97 && code <= 102) return code - 87;
+  return -1;
+}
+
+function decodeHexSlice(value: string, start: number, end: number): Uint8Array<ArrayBuffer> {
+  const length = end - start;
+  if (length <= 0 || (length & 1) !== 0) throw sealError();
+  const out = new Uint8Array(length >>> 1);
+  for (let index = start, offset = 0; index < end; index += 2, offset++) {
+    const high = hexNibble(value.charCodeAt(index));
+    const low = hexNibble(value.charCodeAt(index + 1));
+    if ((high | low) < 0) throw sealError();
+    out[offset] = (high << 4) | low;
+  }
+  return out;
 }
 
 /** Imports a 32-byte AES-GCM key for `sealWithKey` and `unsealWithKey`. */
@@ -47,7 +67,7 @@ export async function sealWithKey(
   const encrypted = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData },
     key,
-    new TextEncoder().encode(plaintext),
+    encoder.encode(plaintext),
   );
   return `${hex(iv)}:${hex(new Uint8Array(encrypted))}`;
 }
@@ -58,12 +78,19 @@ export async function unsealWithKey(
   additionalData: Uint8Array<ArrayBuffer>,
   payload: string,
 ): Promise<string> {
-  if (!sealedPayloadPattern.test(payload)) throw sealError();
-  const [iv, ciphertext] = payload.split(":");
+  if (
+    typeof payload !== "string" ||
+    payload.length < 57 ||
+    ((payload.length - 25) & 1) !== 0 ||
+    payload.charCodeAt(24) !== 58
+  )
+    throw sealError();
+  const iv = decodeHexSlice(payload, 0, 24);
+  const ciphertext = decodeHexSlice(payload, 25, payload.length);
   const value = await crypto.subtle
-    .decrypt({ name: "AES-GCM", iv: bytes(iv!), additionalData }, key, bytes(ciphertext!))
+    .decrypt({ name: "AES-GCM", iv, additionalData }, key, ciphertext)
     .catch(() => {
       throw sealError();
     });
-  return new TextDecoder("utf-8", { ignoreBOM: true }).decode(value);
+  return decoder.decode(value);
 }

@@ -1,5 +1,6 @@
 import { consoleHttpError } from "./http-error.ts"
 import { copyConsoleRecords, getConsoleDefinitions, getConsoleSchedules } from "./definitions.ts"
+import { loadConsoleRuntimePart } from "./runtime.ts"
 import { isConsoleSectionId } from "../sections.ts"
 
 import type { ConsoleAccess } from "./access.ts"
@@ -59,6 +60,7 @@ export async function listConsoleDefinitions(input: { section: string, tenant?: 
   if (!isConsoleSectionId(section)) {
     throw requestError(400, "A valid definition section is required.")
   }
+  await loadConsoleRuntimePart("definitions")
   const { content: catalog, readers } = getConsoleDefinitions()
   const content = Object.hasOwn(catalog, section) ? catalog[section] : undefined
   if (!content) throw requestError(404, "Definition section not found.")
@@ -66,6 +68,7 @@ export async function listConsoleDefinitions(input: { section: string, tenant?: 
     const { readConsoleDocumentSection } = await (import.meta.viteHubConsoleDocuments === false ? Promise.reject(requestError(404, "Definition section not found.")) : import("./documents.ts"))
     return { ...await readConsoleDocumentSection(section, access, content.setup, input.tenant), kind: "document-editor", section }
   }
+  if (section === "schedules") await loadConsoleRuntimePart("schedules")
   if (section === "schedules" && content.kind === "definition-catalog") {
     const runnable = getConsoleSchedules()
     return {

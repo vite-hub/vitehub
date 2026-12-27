@@ -10,8 +10,7 @@ import { hasStreamTokenCounts } from "../internal/auxiliary-usage.ts"
 import type { InvocationRunContext } from "./context.ts"
 import { createAgentInvocationExtensions } from "../capability-runtime.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { isUIMessageStreamResult } from "../stream-output.ts"
-import { cloneWithPropertyDescriptors, toReadableAsyncIterableStream } from "../internal/stream-result.ts"
+import { cloneWithPropertyDescriptors, isUIMessageStreamResult, toReadableAsyncIterableStream } from "../internal/stream-result.ts"
 
 export function immediateAgentUsageRecord(
   value: unknown,
@@ -65,7 +64,7 @@ export function withEagerStreamUsageExtensions<
         },
         result,
         runtime: context.runtimeContext,
-        toolResults: [...context.toolResults],
+        toolResults: context.toolResults.snapshot(),
       } satisfies Omit<AgentFinishEvent<TRuntimeConfig, CALL_OPTIONS>, "extensions">
       // SAFETY: Agent definition normalization establishes the asserted internal Agent contract.
       await createAgentInvocationExtensions(eventBase as never, providers)

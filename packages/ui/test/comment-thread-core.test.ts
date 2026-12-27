@@ -115,6 +115,18 @@ describe("mentions", () => {
     expect(commentMentionedNames({ ...sent, delivery: { status: "pending" } } as CommentMessage, [ana, ben]).map(({ name }) => name)).toEqual(["Ana (old)", "ben"]);
   });
 
+  it("returns empty immediately without scanning known people when a message has no mentions", () => {
+    let read = 0;
+    const known = new Proxy([ana, ben], {
+      get(target, prop, receiver) {
+        if (prop === Symbol.iterator || prop === "0" || prop === "1") read++;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    expect(commentMentionedNames(message({ mentions: [] }), known)).toEqual([]);
+    expect(read).toBe(0);
+  });
+
   it("lets a later known person replace an earlier one", () => {
     expect(commentMentionedNames(message({ mentions: ["ben"] }), [ben, { id: "ben", name: "Benito" }])).toEqual([{ id: "ben", name: "Benito" }]);
   });

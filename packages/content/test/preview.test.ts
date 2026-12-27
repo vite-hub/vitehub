@@ -11,6 +11,7 @@ import { contentDraftTag } from "../src/client.ts"
 import { documents } from "../src/collections.ts"
 import { sqlite } from "../src/sqlite.ts"
 import { contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContentChangesHandler, defineContentHandler, defineContentPreviewPlugin } from "../src/index.ts"
+import { contentPreviewDraftTag } from "../src/preview.ts"
 import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 const key = Buffer.alloc(32, 7).toString("base64")
@@ -510,6 +511,90 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(response.headers.get("set-cookie")).toBe("locale=en; Path=/")
     expect(render).toHaveBeenCalledOnce()
   })
+  it("isolates custom Markdown plugin output and tracks Source refreshes and saved drafts in Console validators", async () => {
+    vi.stubEnv("VITEHUB_CONTENT_KEY", key)
+    let sourceTitle = "Private"
+    let sourceBody = "# Home"
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
+      route: false,
+      cache: false,
+      sources: { docs: { items: async () => [{ key: "index.md", content: sourceBody }] } },
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+      markdown: { plugins: [{ name: "source-title", post({ tree }) { tree.nodes.push(["p", {}, sourceTitle]) } }] },
+    })
+    const posts = content.collection("posts")
+    await posts.save("one", { data: { title: "One" }, body: "Body" })
+    await content.publish()
+    expect((await posts.get("one"))?.nodes).toContainEqual(["p", {}, "Private"])
+    sourceTitle = "Public"
+    expect((await posts.get("one"))?.nodes).toContainEqual(["p", {}, "Public"])
+    const tag = () => contentPreviewDraftTag(content.preview, "posts", "one")
+    const app = new H3().get("/page", async () => {
+      await content.get("docs/index.md")
+      return { nodes: (await posts.get("one"))?.nodes }
+    })
+    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+    defineContentPreviewPlugin(content)(nitroApp)
+    const { token } = await content.preview.sign({ collection: "posts", id: "one" })
+    const check = (etag?: string) => nitroApp.fetch(new Request(`https://site.test/page?${contentPreviewFrameParameter}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test", ...etag ? { "if-none-match": etag } : {} },
+      body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
+    }))
+    const initial = await tag()
+    expect(initial).toBeTruthy()
+    expect((await check()).status).toBe(200)
+    expect((await check(initial)).status).toBe(304)
+    await content.cache.refresh("docs")
+    expect((await check(initial)).status).toBe(304)
+    sourceBody = "# Changed"
+    await content.cache.refresh("docs")
+    const refreshed = await tag()
+    expect(refreshed).toBeTruthy()
+    expect(refreshed).not.toBe(initial)
+    await posts.save("one", { data: { title: "Edited" }, body: "New body" })
+    const changed = await check(refreshed!)
+    expect(changed.status).toBe(204)
+    expect(changed.headers.get("etag")).toBe(await tag())
+    expect(changed.headers.get("etag")).not.toBe(refreshed)
+  })
+
+  it.each(["draft", "published"])("refreshes dependent Markdown when the %s head changes in the same frame", async (ref) => {
+    vi.stubEnv("VITEHUB_CONTENT_KEY", key)
+    let title: (() => Promise<string>) | undefined
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
+      collections: { posts: documents({ path: "posts/*.md", fields: { title: z.string() } }) },
+      hooks: { "file:parsed": async ({ file }) => {
+        if (title && file?.meta.key.endsWith("/b.md")) file.nodes.push(["p", {}, await title()])
+      } },
+    })
+    const posts = content.collection("posts")
+    await posts.save("a", { data: { title: "Published" }, body: "A" })
+    await posts.save("b", { data: { title: "Related" }, body: "B" })
+    await content.publish()
+    title = async () => (await posts.get("a"))?.data.title ?? ""
+    const app = new H3().get("/page", async () => ({ nodes: (await posts.get("b"))?.nodes }))
+    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+    defineContentPreviewPlugin(content)(nitroApp)
+    const { token } = await content.preview.sign({ collection: "posts", id: ref === "draft" ? "a" : "b" })
+    await posts.save("a", { data: { title: "First" }, body: "A" })
+    const request = (tag?: string) => nitroApp.fetch(new Request(`https://site.test/page?${contentPreviewFrameParameter}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "same-origin", origin: "https://site.test", ...tag ? { "if-none-match": tag } : {} },
+      body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
+    }))
+    const before = await request()
+    expect(await before.json()).toMatchObject({ nodes: expect.arrayContaining([["p", {}, ref === "draft" ? "First" : "Published"]]) })
+    const tag = before.headers.get("etag")!
+    expect((await request(tag)).status).toBe(304)
+    if (ref === "draft") await posts.save("a", { data: { title: "Second" }, body: "A" })
+    else await content.publish()
+    expect((await request(tag)).status).toBe(204)
+    expect(await (await request()).json()).toMatchObject({ nodes: expect.arrayContaining([["p", {}, ref === "draft" ? "Second" : "First"]]) })
+  })
+
   it("lets a frame token read the draft of its one document, and no other draft through any read", async () => {
     vi.stubEnv("VITEHUB_CONTENT_KEY", key)
     const workspace = await createHistoryWorkspace()

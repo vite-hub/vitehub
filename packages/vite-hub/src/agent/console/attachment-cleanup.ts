@@ -1,4 +1,5 @@
 import * as v from "valibot"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { vitehubOwnedPrefix } from "@vite-hub/internal/owned-paths"
 import { invariant } from "@vite-hub/internal/invariant"
 import type { BlobStorage } from "@vite-hub/blob"
@@ -10,6 +11,7 @@ export const consoleAttachmentPrefix = `${consolePrefix}attachments/`
 export const consoleAttachmentCleanupPrefix = `${consolePrefix}cleanup/`
 export const consoleAttachmentQuarantinePrefix = `${consolePrefix}quarantine/`
 const cleanupPrefix = consoleAttachmentCleanupPrefix
+const cleanupReadConcurrency = 16
 const idSchema = v.pipe(v.string(), v.uuid())
 
 function asError(value: unknown): Error {
@@ -90,19 +92,28 @@ async function cleanupIds(storage: Pick<BlobStorage, "get">, pathname: string, c
   return parsed.output
 }
 
-/** Batch records must also prevent an abandoned image from gaining a new owner. */
-export async function isConsoleAttachmentPendingCleanup(storage: Pick<BlobStorage, "get" | "list">, id: string): Promise<boolean> {
-  const [failure, marker] = await storage.get(`${cleanupPrefix}${id}`)
-  if (failure) throw failure
-  if (marker) return true
+export interface ConsoleAttachmentCleanupSnapshot {
+  corrupt: boolean
+  pendingBatchIds: ReadonlySet<string>
+  quarantined: boolean
+}
+
+/** Load pending batch cleanup IDs and quarantine status once so multi-attachment reuse does not rescan storage. */
+export async function loadConsoleAttachmentCleanupSnapshot(storage: Pick<BlobStorage, "get" | "list">): Promise<ConsoleAttachmentCleanupSnapshot> {
+  const pendingBatchIds = new Set<string>()
   let cursor: string | undefined
   do {
     const [listError, result] = await storage.list({ prefix: `${cleanupPrefix}batch/`, limit: 100, cursor })
     if (listError) throw listError
+    const pathnames: string[] = []
     for (const blob of result.items) {
-      if (!blob.pathname.startsWith(`${cleanupPrefix}batch/`)) continue
-      const ids = await cleanupIds(storage, blob.pathname, cleanupPrefix)
-      if (ids && ("corrupt" in ids || ids.includes(id))) return true
+      if (blob.pathname.startsWith(`${cleanupPrefix}batch/`)) pathnames.push(blob.pathname)
+    }
+    const batches = await mapWithLimit(pathnames, cleanupReadConcurrency, pathname => cleanupIds(storage, pathname, cleanupPrefix))
+    for (const ids of batches) {
+      if (!ids) continue
+      if ("corrupt" in ids) return { corrupt: true, pendingBatchIds, quarantined: false }
+      for (const id of ids) pendingBatchIds.add(id)
     }
     if (result.cursor === null) break
     invariant(result.cursor !== cursor, "a Blob listing with more pages returns a new cursor")
@@ -110,6 +121,45 @@ export async function isConsoleAttachmentPendingCleanup(storage: Pick<BlobStorag
   } while (cursor)
   const [quarantineError, quarantine] = await storage.list({ prefix: consoleAttachmentQuarantinePrefix, limit: 1 })
   if (quarantineError) throw quarantineError
-  if (quarantine.items.length) throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED()
+  return { corrupt: false, pendingBatchIds, quarantined: quarantine.items.length > 0 }
+}
+
+/** Returns the first attachment ID pending cleanup, loading batch and quarantine state at most once. */
+export async function findPendingConsoleAttachmentCleanup(storage: Pick<BlobStorage, "get" | "list">, ids: readonly string[]): Promise<string | undefined> {
+  if (!ids.length) return undefined
+  const [singleMarkers, snapshotOutcome] = await Promise.all([
+    Promise.allSettled(ids.map(id => storage.get(`${cleanupPrefix}${id}`))),
+    loadConsoleAttachmentCleanupSnapshot(storage).then(
+      value => ({ status: "fulfilled" as const, value }),
+      (reason: unknown) => ({ status: "rejected" as const, reason }),
+    ),
+  ])
+  for (let index = 0; index < ids.length; index++) {
+    const id = ids[index]!
+    const markerOutcome = singleMarkers[index]!
+    if (markerOutcome.status === "rejected") throw markerOutcome.reason
+    const [failure, marker] = markerOutcome.value
+    if (failure) throw failure
+    if (marker) return id
+    if (snapshotOutcome.status === "rejected") throw snapshotOutcome.reason
+    const snapshot = snapshotOutcome.value
+    if (snapshot.corrupt || snapshot.pendingBatchIds.has(id)) return id
+    if (snapshot.quarantined) throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED()
+  }
+  return undefined
+}
+
+/** Batch records must also prevent an abandoned image from gaining a new owner. */
+export async function isConsoleAttachmentPendingCleanup(
+  storage: Pick<BlobStorage, "get" | "list">,
+  id: string,
+  snapshot?: ConsoleAttachmentCleanupSnapshot,
+): Promise<boolean> {
+  const [failure, marker] = await storage.get(`${cleanupPrefix}${id}`)
+  if (failure) throw failure
+  if (marker) return true
+  const resolved = snapshot ?? await loadConsoleAttachmentCleanupSnapshot(storage)
+  if (resolved.corrupt || resolved.pendingBatchIds.has(id)) return true
+  if (resolved.quarantined) throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED()
   return false
 }

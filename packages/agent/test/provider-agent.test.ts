@@ -1510,7 +1510,7 @@ describe("Provider Agent Driver", () => {
 
     const failure = await rejection(createProviderAgentAdapter({
       launch: {
-        args: ["-e", `process.stderr.write("x".repeat(${stderrBytes}),()=>process.exit(9))`],
+        args: ["-e", `process.stderr.write("x".repeat(${stderrBytes} - 4) + "last",()=>process.exit(9))`],
         command: process.execPath,
       },
       provider: "codex",
@@ -1524,7 +1524,7 @@ describe("Provider Agent Driver", () => {
         stderrTruncated: true,
       },
     })
-    expect(getViteHubErrorShape(failure)?.details?.stderr).toHaveLength(16_384)
+    expect(getViteHubErrorShape(failure)?.details?.stderr).toBe("x".repeat(16_384 - 4) + "last")
   })
 
   it("stops signal-ignoring descendants before a provider launcher exits", async () => {
@@ -7329,7 +7329,10 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("times out a provider turn and releases its resources", async () => {
-    fakeTimers()
+    const deadline = new AbortController()
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const timer = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 250 ? deadline.signal : timeout(ms))
+    onTestFinished(() => timer.mockRestore())
     const threadId = "thread-timeout"
     let reportTurnStarted!: () => void
     const turnStarted = new Promise<void>((resolve) => { reportTurnStarted = resolve })
@@ -7344,7 +7347,8 @@ cli_auth_credentials_store = "keyring"
 
     const rejected = expect(result).rejects.toMatchObject({ name: "TimeoutError" })
     await turnStarted
-    await vi.advanceTimersByTimeAsync(250)
+    expect(timer).toHaveBeenCalledWith(250)
+    deadline.abort(new DOMException("Timed out", "TimeoutError"))
     await rejected
     expect(provider.interrupt).toHaveBeenCalledOnce()
     expect(provider.close).toHaveBeenCalledOnce()

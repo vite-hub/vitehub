@@ -5157,13 +5157,13 @@
           "name": "format",
           "type": "((value: number) => string) | undefined",
           "required": false,
-          "default": "value.toLocaleString(\"en\")"
+          "default": "formatChartNumber"
         },
         {
           "name": "formatX",
           "type": "((x: number) => string) | undefined",
           "required": false,
-          "default": "x.toLocaleString(\"en\")"
+          "default": "formatChartNumber"
         },
         {
           "name": "label",

@@ -16,6 +16,7 @@ export function drizzleBuildCheckPlugin(): Plugin {
     enforce: "pre",
     resolveId: {
       order: "pre",
+      filter: { id: /^drizzle-orm\/(?:libsql|d1)\/codecs$/ },
       handler(source, importer) {
         if (source !== "drizzle-orm/libsql/codecs" && source !== "drizzle-orm/d1/codecs") return
         const path = importer?.split("?", 1)[0]

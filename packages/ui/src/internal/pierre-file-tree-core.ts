@@ -56,19 +56,24 @@ function selectFile(model: FileTreeModel, path: string) {
 }
 
 function sortAgain(model: FileTreeModel, shown: readonly string[], paths: readonly string[]) {
-  const folders = new Set(
-    shown.flatMap((path) => {
-      const parts = path.split("/").slice(0, -1);
-      return parts.map((_, depth) => parts.slice(0, depth + 1).join("/"));
-    }),
-  );
-  const folderAt = (path: string) => {
+  const folders = new Set<string>();
+  for (const path of shown) {
+    let slash = path.indexOf("/");
+    while (slash !== -1) {
+      folders.add(path.slice(0, slash));
+      slash = path.indexOf("/", slash + 1);
+    }
+  }
+  const open: string[] = [];
+  for (const path of folders) {
     const folder = model.getItem(path);
-    return folder && "expand" in folder ? folder : undefined;
-  };
-  const open = [...folders].filter((path) => folderAt(path)?.isExpanded());
-  model.resetPaths(paths, { initialExpandedPaths: [] });
-  for (const path of open) folderAt(path)?.expand();
+    if (folder && "isExpanded" in folder && folder.isExpanded()) open.push(path);
+  }
+  model.resetPaths(paths, { initialExpandedPaths: open });
+  for (const path of open) {
+    const folder = model.getItem(path);
+    if (folder && "expand" in folder && !folder.isExpanded()) folder.expand();
+  }
 }
 
 export interface PierreFileTreeView {
@@ -100,6 +105,14 @@ export function createPierreFileTree(
   let synced: { model: FileTreeModel; path: string | undefined } | undefined;
   let stopSelection: (() => void) | undefined;
   let previous: { options: PierreFileTreeInput["options"]; paths: readonly string[] } | undefined;
+  let lastRender: {
+    host: HTMLElement;
+    label: string;
+    model: FileTreeModel | undefined;
+    options: PierreFileTreeInput["options"];
+    searchLabel: string;
+    selectedPath: string | undefined;
+  } | undefined;
   const withLatestFunctions = createLatestFunctions((key) => /^(?:on[A-Z]|can[A-Z]|render$|sort$)/.test(key));
   let sort: unknown;
 
@@ -147,11 +160,27 @@ export function createPierreFileTree(
       ownedModel?.cleanUp();
       ownedModel = undefined;
       previous = undefined;
+      lastRender = undefined;
     },
     model: current,
     render(host, input) {
-      const options = previous && withLatestFunctions(input.options);
-      if (previous && !input.model && !sameContent(previous.options, options)) {
+      if (
+        host &&
+        lastRender &&
+        previous &&
+        host === lastRender.host &&
+        input.model === lastRender.model &&
+        input.options === lastRender.options &&
+        sameShallow(previous.paths, input.paths) &&
+        input.selectedPath === lastRender.selectedPath &&
+        input.label === lastRender.label &&
+        input.searchLabel === lastRender.searchLabel
+      ) {
+        return;
+      }
+      const sameOptionsRef = lastRender !== undefined && input.options === lastRender.options;
+      const options = previous && !sameOptionsRef ? withLatestFunctions(input.options) : previous?.options;
+      if (previous && !input.model && !sameOptionsRef && !sameContent(previous.options, options)) {
         if (mountedModel === ownedModel) releaseMountedModel();
         else ownedModel?.cleanUp();
         previous = { options, paths: [...input.paths] };
@@ -159,23 +188,40 @@ export function createPierreFileTree(
         ownedModel = createOwnedModel(input);
       }
       const model = current(input);
+      const state = previous;
       const sorted = input.model || input.options?.sort === sort;
       sort = input.options?.sort;
-      if (!sorted) sortAgain(model, previous!.paths, input.paths);
-      if (!sameShallow(previous!.paths, input.paths)) {
+      if (!sorted && state) sortAgain(model, state.paths, input.paths);
+      if (state && !sameShallow(state.paths, input.paths)) {
         if (sorted) model.resetPaths(input.paths);
-        previous!.paths = [...input.paths];
+        state.paths = [...input.paths];
         if (synced?.model === model && input.selectedPath !== undefined) synced.path = undefined;
       }
-      if (!host) return;
+      if (!host) {
+        lastRender = undefined;
+        return;
+      }
+      const needsMount = mountedModel !== model || lastRender?.host !== host;
       if (mountedModel !== model) releaseMountedModel();
-      model.render({ fileTreeContainer: host });
+      if (needsMount) model.render({ fileTreeContainer: host });
       mountedModel = model;
       syncSelection(model, input);
-      host.shadowRoot?.querySelector<HTMLElement>("[role='tree']")?.setAttribute("aria-label", input.label);
-      host.shadowRoot
-        ?.querySelector<HTMLElement>("[data-file-tree-search-input]")
-        ?.setAttribute("aria-label", input.searchLabel);
+      if (needsMount || lastRender?.label !== input.label) {
+        host.shadowRoot?.querySelector<HTMLElement>("[role='tree']")?.setAttribute("aria-label", input.label);
+      }
+      if (needsMount || lastRender?.searchLabel !== input.searchLabel) {
+        host.shadowRoot
+          ?.querySelector<HTMLElement>("[data-file-tree-search-input]")
+          ?.setAttribute("aria-label", input.searchLabel);
+      }
+      lastRender = {
+        host,
+        label: input.label,
+        model: input.model,
+        options: input.options,
+        searchLabel: input.searchLabel,
+        selectedPath: input.selectedPath,
+      };
     },
     select(input) {
       if (mountedModel) syncSelection(mountedModel, input);

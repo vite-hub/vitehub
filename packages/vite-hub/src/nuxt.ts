@@ -59,7 +59,7 @@ import { insertConsoleSection, resolveConsoleSectionIds, type ConsoleSectionId }
 import { consoleContributedSections, consoleDocumentEditorSectionIds, discoverConsoleEntrySections, isConsoleContributedSectionId } from "./console/contributions.ts"
 import { addConsoleRpcHandler } from "./console/nitro.ts"
 import { resolveConsoleHostedComments, resolveConsoleSiteAccess } from "./console/site-access.ts"
-import { serializeConsoleRefresh } from "./console/refresh.ts"
+import { serializeConsoleRefresh, shouldRefreshConsoleForPath } from "./console/refresh.ts"
 import { filterPluginOptions, flattenPlugins, pluginOptionHasName } from "./nuxt-plugin-options.ts"
 import { nuxtConsolePluginDiscovery } from "./console/nuxt-plugin-discovery.ts"
 import { assertConsoleAccess, assertConsoleProductionAuth, resolveConsoleOptions, resolveConsoleUrl, consoleInvocationRootPlugin, consoleAppModuleId, consoleOperationContributions, resolveConsoleAccessBuild, resolveGeneratedConsoleApp, reloadGeneratedServerModule, type ConsoleInvocationRootState } from "./console/vite.ts"
@@ -245,27 +245,30 @@ function nitroViteHubH3(generatedRoots: string[]) {
   const owners = new Map<string, boolean>()
   return {
     name: "vite-hub/nitro-h3",
-    resolveId(id: string, importer?: string) {
-      if (!/^h3(?:\/|$)/.test(id) || !importer) return
-      const path = importer.split("?", 1)[0]!.replaceAll("\\", "/")
-      if (!roots.some(root => path.startsWith(root))) {
-        const directory = dirname(path)
-        let owned = owners.get(directory)
-        if (owned === undefined) {
-          try {
-            const manifest = findPackageJSON(pathToFileURL(path), import.meta.url)
-            const pkg: unknown = manifest ? JSON.parse(readFileSync(manifest, "utf8")) : undefined
-            const hostH3 = isRecord(pkg) && isRecord(pkg.devDependencies) && "h3" in pkg.devDependencies && !(isRecord(pkg.dependencies) && "h3" in pkg.dependencies)
-            owned = isRecord(pkg) && !hostH3 && (pkg.name === "vite-hub" || (typeof pkg.name === "string" && pkg.name.startsWith("@vite-hub/"))
-              || (pkg.name === "nitro" && typeof pkg.version === "string" && pkg.version.startsWith("3."))
-              || (pkg.name === "h3" && typeof pkg.version === "string" && pkg.version.startsWith("2.")))
+    resolveId: {
+      filter: { id: /^h3(?:\/|$)/ },
+      handler(id: string, importer?: string) {
+        if (!/^h3(?:\/|$)/.test(id) || !importer) return
+        const path = importer.split("?", 1)[0]!.replaceAll("\\", "/")
+        if (!roots.some(root => path.startsWith(root))) {
+          const directory = dirname(path)
+          let owned = owners.get(directory)
+          if (owned === undefined) {
+            try {
+              const manifest = findPackageJSON(pathToFileURL(path), import.meta.url)
+              const pkg: unknown = manifest ? JSON.parse(readFileSync(manifest, "utf8")) : undefined
+              const hostH3 = isRecord(pkg) && isRecord(pkg.devDependencies) && "h3" in pkg.devDependencies && !(isRecord(pkg.dependencies) && "h3" in pkg.dependencies)
+              owned = isRecord(pkg) && !hostH3 && (pkg.name === "vite-hub" || (typeof pkg.name === "string" && pkg.name.startsWith("@vite-hub/"))
+                || (pkg.name === "nitro" && typeof pkg.version === "string" && pkg.version.startsWith("3."))
+                || (pkg.name === "h3" && typeof pkg.version === "string" && pkg.version.startsWith("2.")))
+            }
+            catch { owned = false }
+            owners.set(directory, owned)
           }
-          catch { owned = false }
-          owners.set(directory, owned)
+          if (!owned) return
         }
-        if (!owned) return
-      }
-      return fileURLToPath(import.meta.resolve(id))
+        return fileURLToPath(import.meta.resolve(id))
+      },
     },
   }
 }
@@ -466,7 +469,8 @@ async function installConsole({
   if (writeGeneratedApp) await refreshAgentDefinitions()
   if (nuxt.options.dev && writeGeneratedApp) {
     (nuxt.options.watch ??= []).push(join(projectRoot, "console").replaceAll("\\", "/"))
-    onNuxtBuilderWatch(nuxt, async (_event, _path) => {
+    onNuxtBuilderWatch(nuxt, async (_event, path) => {
+      if (!shouldRefreshConsoleForPath(path, { discoveryRoot, extraRoots: [discovery.databaseDiscoveryRoot, discovery.queueDiscoveryRoot, discovery.rateLimitDiscoveryRoot, discovery.scheduleDiscoveryRoot, discovery.workflowDiscoveryRoot, discovery.workspaceDiscoveryRoot], projectRoot, rateLimit: sections.includes("rate-limits") ? { root: discovery.rateLimitDiscoveryRoot, scanDirs: discovery.rateLimitScanDirs, serverDirs: discovery.rateLimitServerDirs } : undefined, serverDirs })) return
       await (refreshResolvedApp() ?? refreshAgentDefinitions())
     })
   }
@@ -763,10 +767,7 @@ async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
     if (!ui) return
     ui.addViteHubUIRuntime({
       hook: (name, callback) => Reflect.apply(hook, nuxt, [name, callback]),
-      options: {
-        build: { transpile: ((nuxt.options.build ??= {}).transpile ??= []) },
-        plugins: (nuxt.options.plugins ??= []),
-      },
+      options: { build: { transpile: ((nuxt.options.build ??= {}).transpile ??= []) }, plugins: (nuxt.options.plugins ??= []), vite: (nuxt.options.vite ??= {}) },
     })
     ui.addViteHubUIComponents(nuxt)
   })
@@ -940,6 +941,9 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   }
   nuxt.options.vite ??= {}
   nuxt.options.vite.root ??= rootDir
+  const viteBuild = (nuxt.options.vite.build ??= {})
+  const rolldownExperimental = ((viteBuild.rolldownOptions ??= {}).experimental ??= {})
+  rolldownExperimental.lazyBarrel ??= true
   const configuredDatabaseDiscoveryRoot = configuredProjectRoot(rootDir, options.database)
   const effectiveBlob = consoleOptions ? options.blob : false
   const explicitBlob = explicitBlobOption(effectiveBlob)

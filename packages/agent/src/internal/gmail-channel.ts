@@ -5,7 +5,7 @@ import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { acquireChannelStateLock } from "./channel-state.ts"
 import { redactCredentialText } from "./credential-redaction.ts"
-import { getGmailInboxMessage, getGmailMessage, gmailErrorStatus, gmailMailboxProfile, listGmailHistory, listGmailMessageIds, startGmailWatch } from "@vite-hub/channels/server/internal"
+import { getGmailMessageLabelsSettled, getGmailMessagesSettled, gmailErrorStatus, gmailMailboxProfile, listGmailHistory, listGmailMessageIds, startGmailWatch } from "@vite-hub/channels/server/internal/gmail"
 
 import type { ReplayChannelResult } from "../channel-replay.ts"
 import type { AgentChannelStateBinding } from "../types.ts"
@@ -17,6 +17,9 @@ const syncDeadlineMs = 4 * 60_000
 const stuckSyncMs = syncDeadlineMs + 60_000
 const watchRenewalMarginMs = 24 * 60 * 60_000
 const messageFetchConcurrency = 5
+const checkpointIntervalMs = 2_500
+const minimalBatchSize = 50
+const fullBatchSize = 20
 export const gmailDefaultMaxAttempts = 5
 const maxSkippedMessages = 100
 const failingAfterSyncs = 2
@@ -39,8 +42,23 @@ export interface GmailMailboxSync {
    * its checkpoint and returns `{ finished: false }`.
    */
   deadlineMs?: number
+  /**
+   * Optional callback reporting whether a Gmail write (`modify` or `trash`) occurred during `dispatch`.
+   * When true, the sync runs a fast `history.list` sweep before finishing so self-triggered echo pushes hit the cursor cache.
+   */
+  didWrite?: () => boolean
   /** Starts one Invocation per message with a stable Invocation ID. */
-  dispatch: (messages: GmailMessage[]) => Promise<ReplayChannelResult>
+  dispatch: (messages: GmailMessage[], options?: { prechecked?: true }) => Promise<ReplayChannelResult>
+  /**
+   * Optional batched pre-check run before fetching a page of messages from Gmail. Returns the subset of `ids` that
+   * already have a handled Invocation and do not need to be fetched or dispatched again.
+   */
+  areHandled?: (ids: readonly string[]) => Promise<ReadonlySet<string>>
+  /**
+   * Optional pre-check run before fetching a message from Gmail. Returns `true` when the message already has a handled
+   * Invocation and does not need to be fetched or dispatched again.
+   */
+  isHandled?: (id: string) => Promise<boolean>
   /**
    * The lowercase address of the credentials' mailbox. A stored cursor of another mailbox counts as no cursor, because
    * history IDs of two mailboxes cannot be compared.
@@ -227,17 +245,21 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
   }
   const seen = new Set(resumable ? await state.get<string[]>(keys.seen) ?? [] : [])
   let seenStored = resumable
+  const needsSeen = (next: GmailSyncProgress) => next.nextPageToken !== undefined || next.pageToken !== undefined
   const ensureSyncStarted = async (): Promise<void> => {
     if (!lease.record.syncStartedAt) await lease.write({ ...lease.record, syncStartedAt: new Date().toISOString() })
   }
   const save = async (next: GmailSyncProgress, saveSeen = false): Promise<void> => {
     const syncStartedAt = lease.record.syncStartedAt ?? new Date().toISOString()
-    await lease.write({ ...lease.record, progress: next, syncStartedAt }, saveSeen || !seenStored ? [{ key: keys.seen, type: "set", value: [...seen] }] : [])
-    seenStored = true
+    const persistSeen = (saveSeen || !seenStored) && (seenStored || needsSeen(next))
+    await lease.write({ ...lease.record, progress: next, syncStartedAt }, persistSeen ? [{ key: keys.seen, type: "set", value: [...seen] }] : [])
+    if (persistSeen) seenStored = true
     progress = next
   }
   const stop = async (): Promise<MailboxSyncOutcome> => {
-    await lease.write({ ...finishedRecord(lease.record), progress }, seenStored ? [] : [{ key: keys.seen, type: "set", value: [...seen] }])
+    const persistSeen = !seenStored && needsSeen(progress)
+    await lease.write({ ...finishedRecord(lease.record), progress }, persistSeen ? [{ key: keys.seen, type: "set", value: [...seen] }] : [])
+    if (persistSeen) seenStored = true
     log("sync.stopped", { pendingIds: progress.pendingIds.length })
     return "stopped"
   }
@@ -249,52 +271,251 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
     return true
   }
 
-  const settle = async (id: string, failure: string | undefined, dispatched: boolean): Promise<boolean> => {
-    const { [id]: previous, ...attempts } = progress.attempts ?? {}
-    const count = (previous?.attempts ?? 0) + 1
-    const retry = failure !== undefined && count < maxAttempts
-    if (failure !== undefined && !retry) {
-      lease.assertOwner()
-      const skippedAt = new Date().toISOString()
-      await updateSkippedMessages(state, sync.state.keyPrefix, skipped =>
-        [{ attempts: count, error: failure, id, skippedAt }, ...skipped.filter(message => message.id !== id)].slice(0, maxSkippedMessages))
-      log("message.skipped", { attempts: count, error: failure, id })
-    }
-    const pending = retry && !dispatched
-    await save({
-      ...progress,
-      attempts: retry ? { ...attempts, [id]: { attempts: count, error: failure } } : attempts,
-      pendingIds: pending ? progress.pendingIds : progress.pendingIds.filter(pendingId => pendingId !== id),
-      retryIds: retry && dispatched ? [...new Set([...progress.retryIds, id])] : retry ? progress.retryIds : progress.retryIds.filter(retryId => retryId !== id),
-    })
-    return retry
+  interface SettlementEntry {
+    dispatched: boolean
+    failure: string | undefined
+    id: string
   }
+
+  const settleBatch = async (entries: readonly SettlementEntry[], persist = true): Promise<void> => {
+    if (!entries.length) return
+    const nextAttempts = new Map<string, { attempts: number, error: string }>(Object.entries(progress.attempts ?? {}))
+    const removePending = new Set<string>()
+    const addRetry = new Set<string>()
+    const removeRetry = new Set<string>()
+    const newlySkipped: AgentChannelSkippedMessage[] = []
+    for (const { dispatched, failure, id } of entries) {
+      const previous = nextAttempts.get(id)
+      nextAttempts.delete(id)
+      const count = (previous?.attempts ?? 0) + 1
+      const retry = failure !== undefined && count < maxAttempts
+      if (failure !== undefined && !retry) {
+        const skippedAt = new Date().toISOString()
+        newlySkipped.push({ attempts: count, error: failure, id, skippedAt })
+        log("message.skipped", { attempts: count, error: failure, id })
+      }
+      if (retry) nextAttempts.set(id, { attempts: count, error: failure })
+      const keepPending = retry && !dispatched
+      if (!keepPending) removePending.add(id)
+      if (retry && dispatched) {
+        addRetry.add(id)
+        removeRetry.delete(id)
+      }
+      else if (!retry) {
+        removeRetry.add(id)
+        addRetry.delete(id)
+      }
+    }
+    if (newlySkipped.length) {
+      lease.assertOwner()
+      const skippedIds = new Set(newlySkipped.map(message => message.id))
+      await updateSkippedMessages(state, sync.state.keyPrefix, skipped =>
+        [...newlySkipped.toReversed(), ...skipped.filter(message => !skippedIds.has(message.id))].slice(0, maxSkippedMessages))
+    }
+    const nextPendingIds = removePending.size ? progress.pendingIds.filter(pendingId => !removePending.has(pendingId)) : progress.pendingIds
+    let nextRetryIds = removeRetry.size ? progress.retryIds.filter(retryId => !removeRetry.has(retryId)) : progress.retryIds
+    if (addRetry.size) nextRetryIds = [...new Set([...nextRetryIds, ...addRetry])]
+    const nextProgress: GmailSyncProgress = {
+      ...progress,
+      attempts: Object.fromEntries(nextAttempts),
+      pendingIds: nextPendingIds,
+      retryIds: nextRetryIds,
+    }
+    if (persist) await save(nextProgress)
+    else progress = nextProgress
+  }
+
   let historyInboxIds = new Set<string>()
   const dispatchMessageIds = async (ids: readonly string[], retrying = false): Promise<boolean> => {
-    for (let start = 0; start < ids.length; start += messageFetchConcurrency) {
+    if (!ids.length) return true
+    const prechecked = Boolean(sync.areHandled || sync.isHandled)
+    const dispatchOptions = prechecked ? { prechecked: true as const } : undefined
+    const deferredSettlements: SettlementEntry[] = []
+    let lastCheckpointAt = Date.now()
+    const handleFetchFailure = async (id: string, reason: unknown, batchSettlements: SettlementEntry[]): Promise<void> => {
+      if (!isMessageFailure(reason)) {
+        if (deferredSettlements.length) await settleBatch(deferredSettlements)
+        throw reason
+      }
+      const previousAttempt = progress.attempts ? new Map(Object.entries(progress.attempts)).get(id) : undefined
+      const count = (previousAttempt?.attempts ?? 0) + 1
+      const retry = count < maxAttempts
+      batchSettlements.push({ dispatched: false, failure: failureText(reason), id })
+      if (retry) {
+        await settleBatch([...deferredSettlements, ...batchSettlements])
+        deferredSettlements.length = 0
+        throw reason
+      }
+    }
+    let unhandledIds: readonly string[] = ids
+    if (sync.areHandled) {
       if (lease.pastDeadline()) return false
       lease.assertOwner()
-      const batch = ids.slice(start, start + messageFetchConcurrency)
-      const fetched = await Promise.allSettled(batch.map(id => retrying
-        ? getGmailMessage(client, id, sync.bodyLimit)
-        : historyInboxIds.has(id) ? getGmailMessage(client, id, sync.bodyLimit) : getGmailInboxMessage(client, id, sync.bodyLimit)))
-      for (const [index, id] of batch.entries()) {
-        const result = fetched[index]!
-        if (result.status === "rejected") {
-          if (!isMessageFailure(result.reason)) throw result.reason
-          if (await settle(id, failureText(result.reason), false)) throw result.reason
+      const handledIds = await sync.areHandled(ids)
+      const remaining: string[] = []
+      for (const id of ids) {
+        if (handledIds.has(id)) deferredSettlements.push({ dispatched: true, failure: undefined, id })
+        else remaining.push(id)
+      }
+      unhandledIds = remaining
+    }
+    for (let windowStart = 0; windowStart < unhandledIds.length; windowStart += minimalBatchSize) {
+      if (lease.pastDeadline()) {
+        if (deferredSettlements.length) await settleBatch(deferredSettlements)
+        return false
+      }
+      lease.assertOwner()
+      let windowIds = unhandledIds.slice(windowStart, windowStart + minimalBatchSize)
+      if (!sync.areHandled && sync.isHandled) {
+        const remaining: string[] = []
+        for (let start = 0; start < windowIds.length; start += messageFetchConcurrency) {
+          const slice = windowIds.slice(start, start + messageFetchConcurrency)
+          const handledFlags = await Promise.all(slice.map(id => sync.isHandled!(id)))
+          for (const [index, id] of slice.entries()) {
+            if (handledFlags[index]) deferredSettlements.push({ dispatched: true, failure: undefined, id })
+            else remaining.push(id)
+          }
+        }
+        windowIds = remaining
+      }
+      if (!windowIds.length) continue
+      let fullIds: string[] = windowIds
+      if (!retrying) {
+        const needMinimal = windowIds.filter(id => !historyInboxIds.has(id))
+        if (needMinimal.length) {
+          const labelResults = await getGmailMessageLabelsSettled(client, needMinimal)
+          const minimalById = new Map<string, PromiseSettledResult<string[] | undefined>>(
+            needMinimal.map((id, index) => [id, labelResults[index]!]),
+          )
+          const inboxIds: string[] = []
+          const minimalSettlements: SettlementEntry[] = []
+          for (const id of windowIds) {
+            if (historyInboxIds.has(id)) {
+              inboxIds.push(id)
+              continue
+            }
+            const result = minimalById.get(id)!
+            if (result.status === "rejected") {
+              await handleFetchFailure(id, result.reason, minimalSettlements)
+              continue
+            }
+            if (result.value?.includes("INBOX")) inboxIds.push(id)
+            else minimalSettlements.push({ dispatched: true, failure: undefined, id })
+          }
+          if (minimalSettlements.some(entry => entry.failure !== undefined)) {
+            await settleBatch([...deferredSettlements, ...minimalSettlements])
+            deferredSettlements.length = 0
+          }
+          else if (minimalSettlements.length) {
+            deferredSettlements.push(...minimalSettlements)
+          }
+          fullIds = inboxIds
+        }
+      }
+      for (let fetchStart = 0; fetchStart < fullIds.length; fetchStart += fullBatchSize) {
+        if (lease.pastDeadline()) {
+          if (deferredSettlements.length) await settleBatch(deferredSettlements)
+          return false
+        }
+        lease.assertOwner()
+        const fetchChunk = fullIds.slice(fetchStart, fetchStart + fullBatchSize)
+        const fetched = await getGmailMessagesSettled(client, fetchChunk, sync.bodyLimit)
+        const batchSettlements: SettlementEntry[] = []
+        const toDispatch: { id: string, message: GmailMessage }[] = []
+        for (const [index, id] of fetchChunk.entries()) {
+          const result = fetched[index]!
+          if (result.status === "rejected") {
+            await handleFetchFailure(id, result.reason, batchSettlements)
+            continue
+          }
+          const message = result.value
+          if (message && (retrying || message.labelIds.includes("INBOX"))) toDispatch.push({ id, message })
+          else batchSettlements.push({ dispatched: true, failure: undefined, id })
+        }
+        if (!toDispatch.length && !batchSettlements.some(entry => entry.failure !== undefined)) {
+          deferredSettlements.push(...batchSettlements)
           continue
         }
-        const message = result.value
-        let failure: string | undefined
-        if (message && (retrying || message.labelIds.includes("INBOX"))) {
-          if (lease.pastDeadline()) return false
-          lease.assertOwner()
-          const dispatched = await sync.dispatch([message])
-          if (dispatched.failed > 0 || dispatched.items.some(item => item.reason === "existing" && item.invocationStatus === "failed")) failure = "The Invocation failed."
+        if (!toDispatch.length) {
+          await settleBatch([...deferredSettlements, ...batchSettlements])
+          deferredSettlements.length = 0
+          continue
         }
-        await settle(id, failure, true)
+        let nextIndex = 0
+        let stoppedByDeadline = false
+        let firstDispatchError: unknown
+        let hasDispatchError = false
+        let checkpointError: unknown
+        let checkpointInFlight = false
+        let checkpointTask: Promise<void> = Promise.resolve()
+        const workerCount = Math.min(messageFetchConcurrency, toDispatch.length)
+        await Promise.all(Array.from({ length: workerCount }, async () => {
+          while (nextIndex < toDispatch.length) {
+            if (hasDispatchError || checkpointError !== undefined) return
+            if (lease.pastDeadline()) {
+              stoppedByDeadline = true
+              return
+            }
+            const entry = toDispatch[nextIndex++]!
+            try {
+              lease.assertOwner()
+              const result = dispatchOptions
+                ? await sync.dispatch([entry.message], dispatchOptions)
+                : await sync.dispatch([entry.message])
+              const failed = result.failed > 0 || result.items.some(item => item.reason === "existing" && item.invocationStatus === "failed")
+              batchSettlements.push({ dispatched: true, failure: failed ? "The Invocation failed." : undefined, id: entry.id })
+              if (!checkpointInFlight && !hasDispatchError && checkpointError === undefined && !lease.pastDeadline() && Date.now() - lastCheckpointAt >= checkpointIntervalMs) {
+                const snapshot = [...deferredSettlements, ...batchSettlements]
+                if (snapshot.length) {
+                  deferredSettlements.length = 0
+                  batchSettlements.length = 0
+                  lastCheckpointAt = Date.now()
+                  checkpointInFlight = true
+                  checkpointTask = settleBatch(snapshot, true).catch((error: unknown) => {
+                    checkpointError ??= error
+                  }).finally(() => {
+                    checkpointInFlight = false
+                  })
+                }
+              }
+            }
+            catch (error) {
+              if (!hasDispatchError) {
+                hasDispatchError = true
+                firstDispatchError = error
+              }
+            }
+          }
+        }))
+        await checkpointTask
+        const allSettlements = [...deferredSettlements, ...batchSettlements]
+        deferredSettlements.length = 0
+        batchSettlements.length = 0
+        if (checkpointError !== undefined) throw checkpointError
+        if (allSettlements.length) {
+          const isLast = !stoppedByDeadline
+            && windowStart + minimalBatchSize >= unhandledIds.length
+            && fetchStart + fullBatchSize >= fullIds.length
+          const finishesImmediately = isLast
+            && !retrying
+            && !progress.nextPageToken
+            && !hasDispatchError
+            && !progress.retryIds.length
+            && !allSettlements.some(entry => entry.failure !== undefined)
+          const persist = !finishesImmediately && (!stoppedByDeadline || hasDispatchError)
+          await settleBatch(allSettlements, persist)
+          if (persist) lastCheckpointAt = Date.now()
+        }
+        if (hasDispatchError) throw firstDispatchError
+        if (stoppedByDeadline) return false
       }
+    }
+    if (deferredSettlements.length) {
+      const finishesImmediately = !retrying
+        && !progress.nextPageToken
+        && !progress.retryIds.length
+        && !deferredSettlements.some(entry => entry.failure !== undefined)
+      await settleBatch(deferredSettlements, !finishesImmediately)
     }
     return true
   }
@@ -358,6 +579,17 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
     return "retrying"
   }
   if (progress.mode === "recovery") log("history.expired", { historyId: cursor, recovered: seen.size })
+  if (sync.didWrite?.() && !lease.pastDeadline()) {
+    try {
+      const sweep = await listGmailHistory(client, { startHistoryId: progress.historyId })
+      if (!sweep.ids.length && !sweep.nextPageToken && isNewerHistoryId(sweep.historyId, progress.historyId)) {
+        progress = { ...progress, historyId: sweep.historyId }
+      }
+    }
+    catch (error) {
+      log("cursor.sweep_failed", { error: failureText(error) })
+    }
+  }
   lease.finish(
     { historyId: progress.historyId, syncedAt: new Date().toISOString(), ...(lease.record.watchExpiresAt ? { watchExpiresAt: lease.record.watchExpiresAt } : {}) },
     seenStored ? [{ key: keys.seen, type: "delete" }] : [],
@@ -394,16 +626,26 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
     }
     if (known && !isNewerHistoryId(notification, known)) return { finished: true }
   }
-  const acquire = async (clear: boolean) => {
-    const { lock, values } = await acquireLockWith(state, keys.lock, syncLockTtlMs, clear ? [{ key: keys.pending, type: "delete" }] : [], [keys.mailbox])
+  const acquire = async (clear: boolean, onContention?: readonly AgentStateCacheMutation[]) => {
+    const { contentionApplied, lock, values } = await acquireLockWith(
+      state,
+      keys.lock,
+      syncLockTtlMs,
+      clear ? [{ key: keys.pending, type: "delete" }] : [],
+      [keys.mailbox],
+      onContention,
+    )
     // SAFETY: Only this sync writes the mailbox key, always with a GmailMailboxRecord.
-    return lock ? { lock, stored: { record: (values[0] ?? null) as GmailMailboxRecord | null } } : undefined
+    return { acquired: lock ? { lock, stored: { record: (values[0] ?? null) as GmailMailboxRecord | null } } : undefined, contentionApplied: contentionApplied === true }
   }
-  let acquired = await acquire(false)
+  const initialAcquire = await acquire(false, [{ key: keys.pending, type: "set", value: true }])
+  let acquired = initialAcquire.acquired
   let clearPending = false
   if (!acquired) {
-    await state.set(keys.pending, true)
-    acquired = await acquire(true)
+    if (!initialAcquire.contentionApplied) {
+      await state.set(keys.pending, true)
+      acquired = (await acquire(true)).acquired
+    }
     if (!acquired) {
       if (sync.throwOnDispatchFailure) throw agentDiagnostics.AGENT_GMAIL_SYNC_BUSY()
       return { finished: false }
@@ -503,8 +745,11 @@ export async function syncGmailMailbox(sync: GmailMailboxSync): Promise<GmailMai
       unfinished = true
       break
     }
-    acquired = await acquire(true)
-    if (!acquired) break
+    acquired = (await acquire(true)).acquired
+    if (!acquired) {
+      unfinished = true
+      break
+    }
     clearPending = true
   }
   if (failures.length === 1) throw failures[0]

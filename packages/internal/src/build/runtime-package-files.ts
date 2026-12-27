@@ -161,6 +161,34 @@ export async function copyRetainedSourceTree(source: string, target: string, fil
   await copyEntry(source, target, false)
 }
 
+const copyConcurrency = 16
+
+/** Deduplicates `mkdir(..., { recursive: true })` calls per parent directory path. */
+export function createDirEnsurer(): (directory: string) => Promise<void> {
+  const pending = new Map<string, Promise<void>>()
+  return (directory: string) => {
+    let task = pending.get(directory)
+    if (!task) {
+      task = mkdir(directory, { recursive: true }).then(() => undefined)
+      pending.set(directory, task)
+    }
+    return task
+  }
+}
+
+/** Runs async work over `items` with at most `limit` in-flight tasks. */
+export async function runBounded<T>(items: Iterable<T>, limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  const iterator = items[Symbol.iterator]()
+  const workers = Array.from({ length: limit }, async () => {
+    while (true) {
+      const next = iterator.next()
+      if (next.done) return
+      await work(next.value)
+    }
+  })
+  await Promise.all(workers)
+}
+
 async function copyTree(source: string, target: string): Promise<void> {
   const info: Stats | undefined = await unlessGone(() => stat(source))
   if (!info) return
@@ -168,12 +196,32 @@ async function copyTree(source: string, target: string): Promise<void> {
     await unlessGone(() => copyFile(source, target))
     return
   }
-  const entries = await unlessGone(() => readdir(source))
-  if (!entries) return
-  await mkdir(target, { recursive: true })
-  for (const entry of entries) {
-    if (entry !== "node_modules") await copyTree(join(source, entry), join(target, entry))
+  const ensureDir = createDirEnsurer()
+  const filesToCopy: Array<{ source: string, target: string }> = []
+  async function walk(srcDir: string, dstDir: string): Promise<void> {
+    const entries = await unlessGone(() => readdir(srcDir, { withFileTypes: true }))
+    if (!entries) return
+    await ensureDir(dstDir)
+    for (const entry of entries) {
+      if (entry.name === "node_modules") continue
+      const srcPath = join(srcDir, entry.name)
+      const dstPath = join(dstDir, entry.name)
+      if (entry.isDirectory()) {
+        await walk(srcPath, dstPath)
+      }
+      else if (entry.isFile()) {
+        filesToCopy.push({ source: srcPath, target: dstPath })
+      }
+      else if (entry.isSymbolicLink()) {
+        const linked = await unlessGone(() => stat(srcPath))
+        if (!linked) continue
+        if (linked.isDirectory()) await walk(srcPath, dstPath)
+        else filesToCopy.push({ source: srcPath, target: dstPath })
+      }
+    }
   }
+  await walk(source, target)
+  await runBounded(filesToCopy, copyConcurrency, ({ source: src, target: dst }) => unlessGone(() => copyFile(src, dst)).then(() => undefined))
 }
 
 /**
@@ -190,10 +238,11 @@ export async function copyRuntimePackageFiles(packageDir: string, targetDir: str
     await copyTree(packageDir, targetDir)
     return
   }
-  await mkdir(targetDir, { recursive: true })
-  for (const path of paths.files) {
+  const ensureDir = createDirEnsurer()
+  await ensureDir(targetDir)
+  await runBounded(paths.files, copyConcurrency, async (path) => {
     const target = join(targetDir, path)
-    await mkdir(dirname(target), { recursive: true })
+    await ensureDir(dirname(target))
     await unlessGone(() => copyFile(join(packageDir, path), target))
-  }
+  })
 }

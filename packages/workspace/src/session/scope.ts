@@ -1,5 +1,6 @@
 import { posix } from "node:path"
 
+import { pathInWorkspaceRoots } from "../core/path.ts"
 import { workspaceError } from "../core/errors.ts"
 
 import type { WorkspaceDiff, WorkspaceEntry, WorkspaceSearchQuery } from "../core/types.ts"
@@ -8,15 +9,34 @@ export function isMissingWorkspacePathError(error: unknown): boolean {
   return error instanceof Error && error.message.includes("Workspace path does not exist:")
 }
 
-function pathInSessionScope(path: string, paths: string[] | undefined): boolean {
-  return !paths || paths.some(scope => path === scope || path.startsWith(`${scope}/`))
+interface SessionScope {
+  roots: Set<string>
+  parents: Set<string>
 }
 
-export function pathIntersectsSessionScope(path: string, paths: string[] | undefined): boolean {
-  return pathInSessionScope(path, paths) || Boolean(paths?.some(scope => scope.startsWith(`${path}/`)))
+export function createSessionScope(paths: string[] | undefined): SessionScope | undefined {
+  if (!paths || paths.includes("")) return undefined
+  const roots = new Set(paths)
+  const parents = new Set<string>()
+  for (const root of roots) {
+    for (let end = root.lastIndexOf("/"); end > 0; end = root.lastIndexOf("/", end - 1)) {
+      const parent = root.slice(0, end)
+      if (parents.has(parent)) break
+      parents.add(parent)
+    }
+  }
+  return { roots, parents }
 }
 
-export function assertPathInSessionScope(path: string, paths: string[] | undefined, options: { masked?: boolean, mkdir?: boolean } = {}) {
+export function pathInSessionScope(path: string, scope: SessionScope | undefined): boolean {
+  return !scope || pathInWorkspaceRoots(path, scope.roots)
+}
+
+export function pathIntersectsSessionScope(path: string, scope: SessionScope | undefined): boolean {
+  return !scope || scope.parents.has(path) || pathInSessionScope(path, scope)
+}
+
+export function assertPathInSessionScope(path: string, paths: SessionScope | undefined, options: { masked?: boolean, mkdir?: boolean } = {}) {
   const valid = options.mkdir
     ? pathIntersectsSessionScope(path, paths)
     : pathInSessionScope(path, paths)
@@ -28,18 +48,18 @@ export function assertPathInSessionScope(path: string, paths: string[] | undefin
   return path
 }
 
-export function assertDiffInsideSessionPaths(diff: WorkspaceDiff, paths: string[] | undefined) {
+export function assertDiffInsideSessionPaths(diff: WorkspaceDiff, paths: SessionScope | undefined) {
   if (!paths) return
   const entry = diff.entries.find(entry => !diffEntryInSessionScope(entry, paths))
   if (entry) throw workspaceError(`[vitehub] Workspace session path ${entry.path} is outside the session scope.`)
 }
 
-export function filterSessionEntries(entries: WorkspaceEntry[], paths: string[] | undefined): WorkspaceEntry[] {
+export function filterSessionEntries(entries: WorkspaceEntry[], paths: SessionScope | undefined): WorkspaceEntry[] {
   if (!paths) return entries
   return entries.filter(entry => pathIntersectsSessionScope(entry.path, paths))
 }
 
-export function filterSessionDiff(diff: WorkspaceDiff, paths: string[] | undefined): WorkspaceDiff {
+export function filterSessionDiff(diff: WorkspaceDiff, paths: SessionScope | undefined): WorkspaceDiff {
   if (!paths) return diff
   return {
     ...diff,
@@ -47,14 +67,14 @@ export function filterSessionDiff(diff: WorkspaceDiff, paths: string[] | undefin
   }
 }
 
-function diffEntryInSessionScope(entry: WorkspaceDiff["entries"][number], paths: string[] | undefined): boolean {
+function diffEntryInSessionScope(entry: WorkspaceDiff["entries"][number], paths: SessionScope | undefined): boolean {
   if (pathInSessionScope(entry.path, paths)) return true
   return entry.after?.type === "directory" && pathIntersectsSessionScope(entry.path, paths)
 }
 
 export function scopedSearchQuery(
   query: WorkspaceSearchQuery,
-  paths: string[] | undefined,
+  paths: SessionScope | undefined,
   normalizePath: (path: string) => string,
 ): WorkspaceSearchQuery | undefined {
   if (!paths) return query
@@ -63,9 +83,9 @@ export function scopedSearchQuery(
 
   for (const rawPath of requested) {
     const path = normalizePath(rawPath)
-    for (const scope of paths) {
-      if (!path || pathInSessionScope(scope, [path])) scoped.add(scope)
-      else if (pathInSessionScope(path, [scope])) scoped.add(path)
+    for (const scope of paths.roots) {
+      if (!path || scope === path || scope.startsWith(`${path}/`)) scoped.add(scope)
+      else if (path.startsWith(`${scope}/`)) scoped.add(path)
     }
   }
 

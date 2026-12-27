@@ -108,18 +108,45 @@ async function githubAppIdentity<TRuntimeConfig extends AgentRuntimeConfig>(
   throw error
 }
 
+const githubActivityIdentityCacheTtlMs = 15 * 60_000
+const githubActivityIdentityCacheLimit = 128
+
+interface CachedGitHubActivityIdentity {
+  expiresAt: number
+  identity: GitHubActivityIdentity
+}
+
 async function githubActivityIdentity<TRuntimeConfig extends AgentRuntimeConfig>(
   provider: ForgeProvider,
   access: GitHubAppAccess,
   app: true | GitHubAppOptions<TRuntimeConfig> | undefined,
   context: GitHubAppContext<TRuntimeConfig>,
   signal?: AbortSignal,
+  cache?: Map<string, CachedGitHubActivityIdentity>,
 ): Promise<GitHubActivityIdentity> {
   const scoped = "identity" in access
   const configured = scoped ? access.identity : await resolveGithubAppOption(githubAppOptions(app)?.identity, context)
   if (configured?.appId) return configured
+  const cacheKey = cache
+    ? createHash("sha256").update(`${provider.forge}\0${provider.baseUrl}\0${access.token}\0${configured?.login ?? ""}`).digest("hex")
+    : undefined
+  if (cache && cacheKey) {
+    const cached = cache.get(cacheKey)
+    if (cached && cached.expiresAt > Date.now()) return cached.identity
+    if (cached) cache.delete(cacheKey)
+  }
+  const remember = (identity: GitHubActivityIdentity) => {
+    if (cache && cacheKey) {
+      if (cache.size >= githubActivityIdentityCacheLimit) {
+        const oldest = cache.keys().next().value
+        if (oldest !== undefined) cache.delete(oldest)
+      }
+      cache.set(cacheKey, { expiresAt: Date.now() + githubActivityIdentityCacheTtlMs, identity })
+    }
+    return identity
+  }
   try {
-    return await forgeIdentity(provider, { kind: "token" })
+    return remember(await forgeIdentity(provider, { kind: "token" }))
   }
   catch (error) {
     if (forgeErrorStatus(error) === undefined && !agentDiagnostics.AGENT_R0356.is(error)) throw error
@@ -129,10 +156,10 @@ async function githubActivityIdentity<TRuntimeConfig extends AgentRuntimeConfig>
     processEnv?.GITHUB_ACTIONS === "true"
     && processEnv.GITHUB_TOKEN === access.token
   ) {
-    return { login: "github-actions[bot]" }
+    return remember({ login: "github-actions[bot]" })
   }
-  if (configured) return configured
-  if (app && !scoped) return githubAppIdentity(app, context, signal)
+  if (configured) return remember(configured)
+  if (app && !scoped) return remember(await githubAppIdentity(app, context, signal))
   throw agentDiagnostics.AGENT_R0356({ message: "[vitehub] GitHub Agent activity could not resolve the authenticated identity." })
 }
 
@@ -389,6 +416,7 @@ export function githubAgentActivity<TRuntimeConfig extends AgentRuntimeConfig>(
 ): NonNullable<AgentChannelDefinition<TRuntimeConfig>["activity"]> {
   const options = githubAppOptions(app) || {}
   const commentIds = new Map<string, number>()
+  const identities = new Map<string, CachedGitHubActivityIdentity>()
   return {
     async update(context) {
       const trackActiveRuns = mode === "lifecycle" && context.run !== undefined
@@ -422,7 +450,7 @@ export function githubAgentActivity<TRuntimeConfig extends AgentRuntimeConfig>(
         deadline.throwIfAborted()
         const publication = async () => {
           const provider = hostProvider || await (await loadForge()).forgeProvider({ forge: "github", baseUrl: apiBaseUrl, token: access.token, fetch: forgeChannelFetch(fetcher), userAgent: options.userAgent })
-          const identity = services ? await githubActivityAwait(forgeIdentity(provider, { kind: "token" }), deadline) : await githubActivityIdentity(provider, access, app, context, deadline)
+          const identity = services ? await githubActivityAwait(forgeIdentity(provider, { kind: "token" }), deadline) : await githubActivityIdentity(provider, access, app, context, deadline, identities)
           const activityKey = `${githubActivityIdentityKey(identity)}\0${commentsTarget}`
           const runId = githubActivityRunId(context.activity.agentName || "", context.activity.runId)
           const activeRuns = githubActivityActiveRuns.get(activityKey) || new Set<string>()

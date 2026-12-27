@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { githubStoreCapabilities } from "../../core/capabilities.ts"
 import { posix } from "node:path";
 
@@ -10,6 +11,7 @@ import {
   normalizeSafeWorkspacePath,
   normalizeSafeWorkspacePattern,
   normalizeWorkspacePath,
+  pathInWorkspaceRoots,
 } from "../../core/path.ts";
 import { createSnapshotFromEntries, diffSnapshots } from "../../storage/utils.ts";
 import { workspaceStoreDiscard } from "../../storage/discard.ts";
@@ -23,9 +25,12 @@ import {
   gitBlobSha,
   gitFileMode,
   joinGitPath,
+  preloadGitHubFiles,
+  readCurrentHead,
   readGitHubArchive,
   readGitHubBranchState,
   readGitHubFile,
+  readGitHubTree,
   requireGitHubOption,
   resolveGitHubBranchOption,
   resolveGitHubRefsOption,
@@ -69,6 +74,7 @@ interface GitHubWorkspaceStoreFile {
 }
 
 const fileMetadataPrefix = ".vitehub/file-metadata/";
+const githubMetadataReadConcurrency = 16;
 
 function isFileMetadataPath(path: string): boolean {
   return path.startsWith(fileMetadataPrefix) && path.endsWith(".json");
@@ -268,6 +274,8 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     await this.#mutate(async () => {
       this.#dirty = false;
       this.#ready = undefined;
+      this.#baseline = undefined;
+      this.#baselineRefSha = undefined;
     });
   }
 
@@ -295,9 +303,11 @@ class GitHubWorkspaceStore implements WorkspaceStore {
       );
       const revision = this.#baselineRefSha!;
       const paths = options?.paths;
-      const files = [...this.#remoteFiles.keys()].filter(path =>
-        !isReservedWorkspacePath(path) && (!paths || paths.some(root => path === root || path.startsWith(`${root}/`))),
-      ).length;
+      const roots = paths && new Set(paths);
+      let files = 0;
+      for (const path of this.#remoteFiles.keys()) {
+        if (!isReservedWorkspacePath(path) && (!roots || pathInWorkspaceRoots(path, roots))) files++;
+      }
       const archive = !this.#dirty && paths === undefined
         ? await waitForGitHubOperation(this.#readSessionArchive(revision), options?.abortSignal)
         : undefined;
@@ -502,11 +512,7 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     });
     const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
     const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
-    const remoteAttributes = new Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>();
-    await Promise.all([...remoteMetadataFiles].map(async ([path, entry]) => {
-      const bytes = await readGitHubFile(this.#client, entry, remote.refSha);
-      remoteAttributes.set(filePathFromMetadataPath(path), parseFileAttributes(bytes));
-    }));
+    const remoteAttributes = await this.#readRemoteFileAttributes(remote.refSha, remoteMetadataFiles);
     const takeRemote = options.takeRemote || [];
     const shouldTakeRemote = (path: string) => takeRemote.some(
       root => path === root || path.startsWith(`${root}/`),
@@ -751,22 +757,49 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     return false;
   }
 
+  async #readRemoteFileAttributes(
+    refSha: string,
+    remoteMetadataFiles: ReadonlyMap<string, GitHubTreeEntry>,
+  ): Promise<Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>> {
+    const attributes = new Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>();
+    if (!remoteMetadataFiles.size) return attributes;
+    await preloadGitHubFiles(this.#client, refSha, [...remoteMetadataFiles.values()]);
+    const entries = [...remoteMetadataFiles];
+    const parsed = await mapWithLimit(entries, githubMetadataReadConcurrency, async ([path, entry]) => {
+      const bytes = await readGitHubFile(this.#client, entry, refSha);
+      return [filePathFromMetadataPath(path), parseFileAttributes(bytes)] as const;
+    });
+    for (const [path, fileAttributes] of parsed) attributes.set(path, fileAttributes);
+    return attributes;
+  }
+
   async #load(): Promise<void> {
     const previousFiles = this.#files;
-    const remote = await readGitHubBranchState({
-      branch: this.#branch,
-      repository: this.#client,
-      root: this.#root,
-    });
-    this.#baselineRefSha = remote.refSha;
-    this.#loadedAt = Date.now();
+    let remote: GitHubBranchState;
+    if (this.#baselineRefSha && this.#baseline) {
+      const currentHead = await readCurrentHead(this.#client, this.#branch);
+      if (currentHead === this.#baselineRefSha) {
+        this.#loadedAt = Date.now();
+        return;
+      }
+      remote = currentHead
+        ? { branchExists: true, files: await readGitHubTree(this.#client, currentHead, this.#root), refSha: currentHead }
+        : await readGitHubBranchState({
+          branch: this.#branch,
+          repository: this.#client,
+          root: this.#root,
+        });
+    }
+    else {
+      remote = await readGitHubBranchState({
+        branch: this.#branch,
+        repository: this.#client,
+        root: this.#root,
+      });
+    }
     const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
     const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
-    const attributes = new Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>();
-    await Promise.all([...remoteMetadataFiles].map(async ([path, entry]) => {
-      const bytes = await readGitHubFile(this.#client, entry, remote.refSha);
-      attributes.set(filePathFromMetadataPath(path), parseFileAttributes(bytes));
-    }));
+    const attributes = await this.#readRemoteFileAttributes(remote.refSha, remoteMetadataFiles);
     this.#remoteFiles = remoteFiles;
     this.#remoteMetadataFiles = remoteMetadataFiles;
     if (!this.#dirty) {
@@ -787,6 +820,8 @@ class GitHubWorkspaceStore implements WorkspaceStore {
         "github-workspace-store-load",
       );
     }
+    this.#baselineRefSha = remote.refSha;
+    this.#loadedAt = Date.now();
   }
 
   async #readWorkspaceFile(

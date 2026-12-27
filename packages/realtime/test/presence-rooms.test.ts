@@ -1,8 +1,10 @@
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
+import type { WebSocketPeer } from "h3"
 import { describe, expect, it, vi } from "vitest"
 import * as Y from "yjs"
 
 import type { RealtimeAuthorizeContext, RealtimeDocumentDefinition, RealtimePresenceDefinition } from "../src/types.ts"
+import { createRoomTargets, durableDocumentTag, durableRoomTag, pendingDurableSocketTags } from "../src/internal/room-targets.ts"
 import { localNotifiers } from "../src/request.ts"
 import { useRealtime } from "../src/server.ts"
 import { FakeSql, appendParagraph, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, settle } from "./harness.ts"
@@ -273,6 +275,43 @@ describe("rooms of a definition without a document", () => {
     expect(await useRealtime("docs").room("counted", { user: "ada" }).connections()).toEqual([undefined, 1])
   })
 
+  it.each(["tagged", "untagged", "changed room"])("handles CrossWS hook resolution on open (%s)", async (scenario) => {
+    const tagged = scenario !== "untagged"
+    let user = "ada"
+    const getWebSockets = vi.fn((_tag?: string) => [] as ReturnType<typeof hibernatedSocket>[])
+    const durable = createDurableServer({ ...userPresenceDefinition({ awareness: false }), identify: () => ({ id: user }) }, {
+      context: { getWebSockets, getTags: () => [] },
+    })
+    const count = () => durable.run(() => useRealtime("docs").room("page", { user: "ada" }).connections())
+    await count()
+    expect(getWebSockets).toHaveBeenCalledWith()
+    getWebSockets.mockClear()
+
+    const request = new Request("https://example.com/_vitehub/realtime/docs/page", { headers: { upgrade: "websocket" } })
+    const resolve = async () => (await durable.inside(request) as Response & {
+      crossws: { upgrade(request: Request): void, open(peer: object): void }
+    }).crossws
+    const pending = pendingDurableSocketTags()
+    const hooks = await resolve()
+    hooks.upgrade(request)
+    expect(pending.has(request)).toBe(true)
+    if (tagged) pending.delete(request)
+    if (scenario === "changed room") user = "grace"
+    const opened = await resolve()
+    expect(pending.has(request)).toBe(!tagged)
+    const peer = { request, id: "live", subscribe: vi.fn(), send: vi.fn(), close: vi.fn() }
+    opened.open(peer)
+    if (scenario === "changed room") {
+      expect(peer.close).toHaveBeenCalledWith(1013, expect.any(String))
+      expect(peer.subscribe).not.toHaveBeenCalled()
+      return
+    }
+    expect(peer.subscribe).toHaveBeenCalled()
+    expect(pending.has(request)).toBe(false)
+    await count()
+    expect(getWebSockets.mock.calls.some(args => args.length === 0)).toBe(!tagged)
+  })
+
   it("counts the sockets that stayed open while the Durable Object hibernated", async () => {
     const sockets = ["ada", "ada", "grace", null].map((id, index) => hibernatedSocket(id, `${id}-${index}`))
     const durable = createDurableServer({ ...presenceDefinition(), scope: "user" }, { context: { getWebSockets: () => sockets } })
@@ -370,6 +409,169 @@ describe("rooms of a definition without a document", () => {
     expect(durable.fetch).toHaveBeenCalledTimes(1)
     expect(getWebSockets).toHaveBeenCalledTimes(1)
     expect(sockets.map(socket => socket.send.mock.calls.length)).toEqual([1, 1, 0])
+  })
+
+  it("filters Durable Object sockets by room and document tags and caches deserialized attachments", () => {
+    const encoder = new TextEncoder()
+    const longAscii = JSON.stringify(["docs", `${"a".repeat(300)}.md`])
+    const longUnicode = JSON.stringify(["docs", `${"🌊".repeat(80)}.md`])
+    expect(encoder.encode(durableRoomTag(longAscii)).byteLength).toBeLessThanOrEqual(256)
+    expect(encoder.encode(durableRoomTag(longUnicode)).byteLength).toBeLessThanOrEqual(256)
+    expect(encoder.encode(durableDocumentTag("docs", "🌊".repeat(80))).byteLength).toBeLessThanOrEqual(256)
+    expect(durableRoomTag(longAscii)).toBe(durableRoomTag(longAscii))
+    expect(durableRoomTag(longAscii)).not.toBe(durableRoomTag(longUnicode))
+
+    const { connectedUsers, durableTargets } = createRoomTargets(new Map(), new Map())
+    let deserializeCalls = 0
+    type MockDurableSocket = {
+      deserializeAttachment: () => unknown
+      send: (data: Uint8Array) => void
+      close: (code: number, reason: string) => void
+    }
+    const allSockets: MockDurableSocket[] = []
+    const byTag = new Map<string, MockDurableSocket[]>()
+    const socketTags = new WeakMap<object, string[]>()
+
+    for (let roomIndex = 0; roomIndex < 100; roomIndex++) {
+      const documentId = `room-${roomIndex}`
+      const docTag = durableDocumentTag("docs", documentId)
+      for (let userIndex = 0; userIndex < 5; userIndex++) {
+        const user = `u-${userIndex}`
+        const key = JSON.stringify(["docs", documentId, `user:${user}`])
+        const roomTag = durableRoomTag(key)
+        const topic = `vitehub:realtime:${key}`
+        const socket: MockDurableSocket = {
+          deserializeAttachment: () => {
+            deserializeCalls++
+            return { i: `${roomIndex}-${userIndex}`, s: Date.now(), t: new Set([topic]) }
+          },
+          send: vi.fn<(data: Uint8Array) => void>(),
+          close: vi.fn<(code: number, reason: string) => void>(),
+        }
+        const tags = [roomTag, docTag]
+        socketTags.set(socket, tags)
+        allSockets.push(socket)
+        for (const tag of tags) {
+          const list = byTag.get(tag) ?? []
+          list.push(socket)
+          byTag.set(tag, list)
+        }
+      }
+    }
+
+    const getWebSockets = vi.fn((tag?: string) => tag ? (byTag.get(tag) ?? []) : allSockets)
+    const durable = {
+      getWebSockets,
+      getTags: (ws: object) => socketTags.get(ws) ?? [],
+    }
+
+    const targetKey = JSON.stringify(["docs", "room-42", "user:u-3"])
+    for (let i = 0; i < 50; i++) {
+      const matches = durableTargets([targetKey], durable)
+      expect(matches).toHaveLength(1)
+      expect(matches[0]!.id).toBe("42-3")
+    }
+    expect(deserializeCalls).toBe(1)
+
+    const multi = durableTargets(
+      [JSON.stringify(["docs", "room-42", "user:u-1"]), JSON.stringify(["docs", "room-42", "user:u-4"])],
+      durable,
+      durableDocumentTag("docs", "room-42"),
+    )
+    expect(multi.map(target => target.id)).toEqual(["42-1", "42-4"])
+    expect(deserializeCalls).toBe(5)
+
+    expect(connectedUsers("docs", "room-42", undefined, durable)).toEqual(["u-0", "u-1", "u-2", "u-3", "u-4"])
+    expect(connectedUsers("docs", "room-42", "u-2", durable)).toEqual(["u-2"])
+    expect(deserializeCalls).toBe(5)
+  })
+
+  it("falls back safely for legacy untagged realtime sockets while ignoring unrelated untagged sockets", () => {
+    const { durableTargets, invalidateSocketScan } = createRoomTargets(new Map(), new Map())
+    const key = JSON.stringify(["docs", "page", "user:ada"])
+    const roomTag = durableRoomTag(key)
+    const socket = (id: string, topic: string) => ({
+      deserializeAttachment: vi.fn(() => ({ i: id, t: new Set([topic]) })),
+      send: vi.fn<(data: Uint8Array) => void>(),
+      close: vi.fn<(code: number, reason: string) => void>(),
+    })
+    const tagged = socket("tagged", `vitehub:realtime:${key}`)
+    const legacy = socket("legacy", `vitehub:realtime:${key}`)
+    const unrelated = socket("other", "app:chat:lobby")
+
+    const active: typeof tagged[] = []
+    const tags = new WeakMap<object, string[]>([[tagged, [roomTag]], [legacy, []], [unrelated, []]])
+    const getWebSockets = vi.fn((tag?: string) => tag ? active.filter(ws => (tags.get(ws) ?? []).includes(tag)) : active)
+    const durable = { getWebSockets, getTags: (ws: object) => tags.get(ws) ?? [] }
+
+    expect(durableTargets([key], durable)).toEqual([])
+    active.push(tagged, legacy, unrelated)
+    expect(durableTargets([key], { getWebSockets }).map(target => target.id)).toEqual(["tagged", "legacy"])
+    invalidateSocketScan()
+    expect(durableTargets([key], durable).map(target => target.id)).toEqual(["tagged", "legacy"])
+
+    active.splice(active.indexOf(legacy), 1)
+    getWebSockets.mockClear()
+    expect(durableTargets([key], durable).map(target => target.id)).toEqual(["tagged"])
+    getWebSockets.mockClear()
+    expect(durableTargets([key], durable).map(target => target.id)).toEqual(["tagged"])
+    expect(getWebSockets).toHaveBeenCalledExactlyOnceWith(roomTag)
+  })
+
+  it("caches deserializeAttachment across calls even when a mock Durable Object ignores tags", () => {
+    const { durableTargets } = createRoomTargets(new Map(), new Map())
+    const key = JSON.stringify(["docs", "page", "user:ada"])
+    const sockets = Array.from({ length: 10 }, (_, index) => ({
+      deserializeAttachment: vi.fn(() => ({ i: `p-${index}`, t: new Set([index === 0 ? `vitehub:realtime:${key}` : `vitehub:realtime:other-${index}`]) })),
+      send: vi.fn<(data: Uint8Array) => void>(),
+      close: vi.fn<(code: number, reason: string) => void>(),
+    }))
+    const durable = { getWebSockets: () => sockets }
+
+    for (let i = 0; i < 20; i++) {
+      expect(durableTargets([key], durable)).toHaveLength(1)
+    }
+    expect(sockets.every(socket => socket.deserializeAttachment.mock.calls.length === 1)).toBe(true)
+  })
+
+  it("indexes open rooms and durable sockets by document and removes entries on room cleanup", () => {
+    const now = Date.now()
+    const openRooms = new Map<string, { peers: Set<WebSocketPeer> }>()
+    const peerSeen = new Map<string, number>()
+    const { connectedUsers, indexOpenRoom, unindexOpenRoom } = createRoomTargets(openRooms, peerSeen)
+
+    for (let i = 0; i < 200; i++) {
+      const key = JSON.stringify(["docs", `doc-${i}`, `user:u-${i}`])
+      const peer = { id: `p-${i}` } as WebSocketPeer
+      openRooms.set(key, { peers: new Set([peer]) })
+      peerSeen.set(peer.id, now)
+      indexOpenRoom(key)
+    }
+    expect(connectedUsers("docs", "doc-42", undefined)).toEqual(["u-42"])
+    expect(connectedUsers("docs", "doc-42", "u-42")).toEqual(["u-42"])
+
+    const removedKey = JSON.stringify(["docs", "doc-42", "user:u-42"])
+    openRooms.delete(removedKey)
+    unindexOpenRoom(removedKey)
+    expect(connectedUsers("docs", "doc-42", undefined)).toEqual([])
+
+    const active = [
+      {
+        deserializeAttachment: () => ({ i: "d-1", s: now, t: new Set([`vitehub:realtime:${removedKey}`]) }),
+        send: vi.fn<(data: Uint8Array) => void>(),
+        close: vi.fn<(code: number, reason: string) => void>(),
+      },
+      {
+        deserializeAttachment: () => ({ i: "d-2", s: now, t: new Set([`vitehub:realtime:${JSON.stringify(["docs", "other", "user:bob"])}`]) }),
+        send: vi.fn<(data: Uint8Array) => void>(),
+        close: vi.fn<(code: number, reason: string) => void>(),
+      },
+    ]
+    const durable = { getWebSockets: () => active }
+    expect(connectedUsers("docs", "doc-42", undefined, durable)).toEqual(["u-42"])
+    active.splice(0, 1)
+    expect(connectedUsers("docs", "doc-42", undefined, durable)).toEqual([])
+    expect(connectedUsers("docs", "other", undefined, durable)).toEqual(["bob"])
   })
 })
 
