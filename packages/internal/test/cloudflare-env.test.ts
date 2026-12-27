@@ -5,6 +5,7 @@ import {
   clearActiveCloudflareEnv,
   getActiveCloudflareBinding,
   getActiveCloudflareEnv,
+  getActiveCloudflareRequestScope,
   getCloudflareEnv,
   installCloudflareRequestEnv,
   resolveWaitUntil,
@@ -255,6 +256,51 @@ describe("Cloudflare environment context", () => {
       expect(workerCopy.getActiveCloudflareBinding("KV")).toBe("worker-kv")
       workerCopy.clearActiveCloudflareEnv()
       expect(enterWith).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      enterWith.mockRestore()
+    }
+  })
+
+  it("preserves request scope identity across nested runWithActiveCloudflareEnv calls with the same env", () => {
+    const env = { HYPERDRIVE: { connectionString: "postgres://hyperdrive/app" } }
+    const otherEnv = { HYPERDRIVE: { connectionString: "postgres://other/app" } }
+    setActiveCloudflareEnv(env)
+
+    const first = runWithActiveCloudflareEnv(env, () => {
+      const outer = getActiveCloudflareRequestScope()
+      const nested = runWithActiveCloudflareEnv(env, () => {
+        const inner = getActiveCloudflareRequestScope()
+        const deeper = runWithActiveCloudflareEnv(env, () => getActiveCloudflareRequestScope())
+        expect(deeper).toBe(outer)
+        return inner
+      })
+      expect(nested).toBe(outer)
+
+      const different = runWithActiveCloudflareEnv(otherEnv, () => getActiveCloudflareRequestScope())
+      expect(different).not.toBe(outer)
+      expect(getActiveCloudflareRequestScope()).toBe(outer)
+      return outer
+    })
+
+    const second = runWithActiveCloudflareEnv(env, () => getActiveCloudflareRequestScope())
+    expect(first).toBeDefined()
+    expect(second).toBeDefined()
+    expect(second).not.toBe(first)
+  })
+
+  it("keeps the active request scope and skips enterWith when setActiveCloudflareEnv receives the same scoped env", async () => {
+    const env = { KV: "worker-kv" }
+    const enterWith = vi.spyOn(AsyncLocalStorage.prototype, "enterWith")
+    try {
+      const workerCopy = await import("../src/runtime/cloudflare-env.ts?copy=enter-with-same-scoped")
+      workerCopy.runWithActiveCloudflareEnv(env, () => {
+        const scopeBefore = workerCopy.getActiveCloudflareRequestScope()
+        enterWith.mockClear()
+        workerCopy.setActiveCloudflareEnv(env)
+        expect(enterWith).not.toHaveBeenCalled()
+        expect(workerCopy.getActiveCloudflareRequestScope()).toBe(scopeBefore)
+      })
     }
     finally {
       enterWith.mockRestore()

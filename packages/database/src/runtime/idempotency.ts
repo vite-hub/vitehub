@@ -7,6 +7,7 @@ import type { Duration, Result } from "@vite-hub/runtime"
 import type { SQL } from "drizzle-orm"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
+import { schemaDatabase } from "./after-commit.ts"
 
 export interface WithIdempotencyOptions {
   /** How long the stored result answers a repeat, such as `"1d"`. After that, the key is new again. Default `"1d"`. A number is refused. */
@@ -33,9 +34,11 @@ const table = sql.raw("vitehub_idempotency_keys")
 const defaultTtl = 86_400_000
 const defaultTimeout = 300_000
 const sweepInterval = 60_000
+const sweepLimit = 500
 
 const ready = new WeakMap<object, Promise<void>>()
 const swept = new WeakMap<object, number>()
+const sweeping = new WeakSet<object>()
 
 /** Runs one statement on a Drizzle database and resolves its rows as objects. */
 export async function queryRows(db: IdempotencyDatabase, statement: SQL): Promise<Record<string, unknown>[]> {
@@ -47,7 +50,8 @@ export async function queryRows(db: IdempotencyDatabase, statement: SQL): Promis
 }
 
 function createTable(db: IdempotencyDatabase): Promise<void> {
-  let promise = ready.get(db)
+  const identity = schemaDatabase(db)
+  let promise = ready.get(identity)
   if (!promise) {
     promise = (async () => {
       const expiresAt = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
@@ -69,8 +73,8 @@ function createTable(db: IdempotencyDatabase): Promise<void> {
       }
       for (const statement of statements) await create(statement)
     })()
-    promise.catch(() => ready.delete(db))
-    ready.set(db, promise)
+    promise.catch(() => ready.delete(identity))
+    ready.set(identity, promise)
   }
   return promise
 }
@@ -87,22 +91,32 @@ async function claimKey(db: IdempotencyDatabase, key: string, claim: string, now
     return (await queryRows(db, statement))[0]
   }
   catch (error) {
-    ready.delete(db)
+    ready.delete(schemaDatabase(db))
     await createTable(db).catch(() => { throw error })
     return (await queryRows(db, statement))[0]
   }
 }
 
 async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
-  if (now - (swept.get(db) ?? 0) < sweepInterval) return
-  swept.set(db, now)
+  const identity = schemaDatabase(db)
+  if (sweeping.has(identity)) return
+  const last = swept.get(identity)
+  if (last !== undefined && now >= last && now - last < sweepInterval) return
+  sweeping.add(identity)
+  swept.set(identity, now)
   try {
-    await queryRows(db, sql`DELETE FROM ${table} WHERE expires_at <= ${now}`)
+    const statement = db.execute
+      ? sql`DELETE FROM ${table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${table} WHERE expires_at <= ${now} LIMIT ${sweepLimit} FOR UPDATE SKIP LOCKED))`
+      : sql`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at <= ${now} LIMIT ${sweepLimit}) AND expires_at <= ${now}`
+    await queryRows(db, statement)
   }
   catch (error) {
     logFailure({ field: "database", fields: { op: "idempotency-sweep" }, message: "Database could not delete expired idempotency keys", error }, () => {
       console.warn("[vitehub] Database could not delete expired idempotency keys. It tries again in one minute.", error)
     })
+  }
+  finally {
+    sweeping.delete(identity)
   }
 }
 

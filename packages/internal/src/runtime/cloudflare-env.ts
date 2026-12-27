@@ -19,8 +19,14 @@ export interface CloudflareWorkerExecutionContext {
   waitUntil?: (promise: Promise<unknown>) => void
 }
 
+interface ActiveEnvScope {
+  env: CloudflareWorkerEnv | undefined
+  scoped?: true
+}
+
 const runtimeGlobal = globalThis as typeof globalThis & Record<symbol, unknown>
-const activeEnvStorage = (runtimeGlobal[activeEnvStorageKey] ||= new AsyncLocalStorage<{ env: CloudflareWorkerEnv | undefined }>()) as AsyncLocalStorage<{ env: CloudflareWorkerEnv | undefined }>
+// SAFETY: Only this module writes `activeEnvStorageKey` on `globalThis`, always storing this AsyncLocalStorage instance.
+const activeEnvStorage = (runtimeGlobal[activeEnvStorageKey] ||= new AsyncLocalStorage<ActiveEnvScope>()) as AsyncLocalStorage<ActiveEnvScope>
 let enterWithUnsupported = typeof activeEnvStorage.enterWith !== "function"
 
 const globalEnvProbe = Symbol("vitehub.cloudflare.global-env-probe")
@@ -46,6 +52,8 @@ export function setActiveCloudflareEnv(env: CloudflareWorkerEnv | undefined): vo
   setInstalledCloudflareEnv(env)
   if (!env || (Reflect.get(globalThis, "__env__") !== env && !readsGlobalEnv(env))) Reflect.set(globalThis, "__env__", env)
   if (enterWithUnsupported) return
+  const current = activeEnvStorage.getStore()
+  if (current && current.env === env) return
   try {
     activeEnvStorage.enterWith({ env })
   }
@@ -60,7 +68,9 @@ export function clearActiveCloudflareEnv(): void {
 }
 
 export function runWithActiveCloudflareEnv<T>(env: CloudflareWorkerEnv | undefined, callback: () => T): T {
-  return activeEnvStorage.run({ env }, callback)
+  const current = activeEnvStorage.getStore()
+  if (current?.scoped && current.env === env) return callback()
+  return activeEnvStorage.run({ env, scoped: true }, callback)
 }
 
 /**
