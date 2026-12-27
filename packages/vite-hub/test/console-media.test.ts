@@ -656,7 +656,7 @@ describe("Console media library", () => {
     const conflictResponse = await media("move", {
       moves: [
         { from: "conflict/x.txt", to: "conflict/shared.txt" },
-        { from: "conflict/y.txt", to: "conflict/shared.txt" },
+        { from: "conflict/y.txt", to: "%63onflict/shared.txt" },
       ],
     })
     expect(maxInFlight).toBe(1)

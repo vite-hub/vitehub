@@ -377,7 +377,7 @@ function bulkFailure(pathname: string, error: unknown): BulkFailure {
 function areMovesDisjoint(moves: readonly { from: string, to: string }[]): boolean {
   const seen = new Set<string>()
   for (const { from, to } of moves) {
-    if (seen.has(from) || seen.has(to)) return false
+    if (from.includes("%") || to.includes("%") || seen.has(from) || seen.has(to)) return false
     seen.add(from)
     seen.add(to)
   }
@@ -417,7 +417,7 @@ async function move(context: MediaContext, input: Record<string, unknown>): Prom
 async function remove(context: MediaContext, input: Record<string, unknown>): Promise<{ failed: BulkFailure[], removed: string[] }> {
   requireAccess(context, "manage")
   const pathnames = textList(input.pathnames, "pathnames").map(raw => mediaPath(raw, "pathname"))
-  const limit = new Set(pathnames).size === pathnames.length ? bulkConcurrency : 1
+  const limit = !pathnames.some(path => path.includes("%")) && new Set(pathnames).size === pathnames.length ? bulkConcurrency : 1
   const outcomes = await mapWithLimit(pathnames, limit, async (pathname) => {
     try {
       await blobCall(() => context.storage.media.remove(pathname))
