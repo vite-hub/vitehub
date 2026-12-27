@@ -1,5 +1,6 @@
 import { isWebContainer } from "@vite-hub/web-container/env"
 
+import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { deferLibsqlClient } from "./deferred-libsql-client.ts"
 import { createLibsqlDrizzle } from "./libsql-drizzle.ts"
 import { resolveLocalSqlitePath } from "./local-path.ts"
@@ -30,11 +31,20 @@ function isWritableLocalSqliteFile(url: string): boolean {
 }
 
 async function configureLocalSqliteClient(client: Client, connections: number): Promise<void> {
-  try {
-    if (process.env.VITEHUB_SQLITE_JOURNAL_MODE?.toLowerCase() === "delete") {
-      await client.execute("PRAGMA journal_mode = DELETE")
+  if (process.env.VITEHUB_SQLITE_JOURNAL_MODE?.toLowerCase() === "delete") {
+    try {
+      const result = await client.execute("PRAGMA journal_mode = DELETE")
+      if (String(result.rows[0]?.journal_mode).toLowerCase() !== "delete") {
+        throw databaseErrorDiagnostics.DATABASE_SQLITE_JOURNAL_MODE_FAILED()
+      }
       return
     }
+    catch (error) {
+      client.close()
+      throw error
+    }
+  }
+  try {
     const result = await client.execute("PRAGMA journal_mode = WAL")
     if (String(result.rows[0]?.journal_mode ?? "").toLowerCase() === "wal") {
       await Promise.all(Array.from({ length: connections }, () => client.executeMultiple(localSqliteWalPragmas)))

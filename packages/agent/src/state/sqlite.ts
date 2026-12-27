@@ -225,6 +225,9 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         await this.sql(tx, `DELETE FROM ${this.tables.locks} WHERE thread_id = ? AND token = ?`, [lock.threadId, lock.token])
         return { committed, values: await this.readManyCacheKeys(tx, keys) }
       })
+    }).catch(async (error: unknown) => {
+      await this.releaseLock(lock).catch(() => undefined)
+      throw error
     })
   }
 

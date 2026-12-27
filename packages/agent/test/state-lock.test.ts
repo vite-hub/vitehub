@@ -58,6 +58,16 @@ describe("atomic State cache lease mutations", () => {
     } finally { await state.disconnect() }
   })
 
+  it("releases the lease when a batched mutation cannot be serialized", async () => {
+    const state = createLibsqlAgentState({ url: ":memory:" })
+    await state.connect()
+    try {
+      const lock = await state.acquireLock("mail", 60_000)
+      await expect(state.releaseLockWith(lock!, [{ key: "cursor", type: "set", value: 1n }], [])).rejects.toThrow(TypeError)
+      await expect(state.acquireLock("mail", 60_000)).resolves.toMatchObject({ threadId: "mail" })
+    } finally { await state.disconnect() }
+  })
+
   it("executes libSQL acquireLockWith, releaseLockWith, getMany, and single writes in one round trip each", async () => {
     const inner = createClient({ url: ":memory:" })
     const calls = { batch: 0, execute: 0, transaction: 0 }
