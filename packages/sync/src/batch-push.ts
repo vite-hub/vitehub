@@ -216,6 +216,12 @@ async function applyPlainRun<TReads, TRefusal>(
       consumed++
     }
 
+    const refusedIds: string[] = []
+    for (const entry of outcomes) {
+      if (entry.refused) refusedIds.push(entry.mutation.id)
+    }
+    const raced = refusedIds.length ? await ctx.duplicates(refusedIds) : undefined
+
     const slice = remaining.slice(0, consumed)
     if (plannedWrites.length > 0) {
       const guard = ctx.guardSql(reads)
@@ -239,11 +245,6 @@ async function applyPlainRun<TReads, TRefusal>(
       }
     }
 
-    const refusedIds: string[] = []
-    for (const entry of outcomes) {
-      if (entry.refused) refusedIds.push(entry.mutation.id)
-    }
-    const raced = refusedIds.length ? await ctx.duplicates(refusedIds) : undefined
     for (const entry of outcomes) {
       const finalResult = entry.refused ? (raced?.get(entry.mutation.id) ?? entry.result) : entry.result
       results.push(finalResult)

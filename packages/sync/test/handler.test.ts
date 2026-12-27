@@ -476,6 +476,16 @@ describe("push", () => {
     }
   })
 
+  it("keeps a refusal when a later insert reuses its mutation ID", async () => {
+    const app = await setup()
+    const alice = await app.start("alice")
+    const { body } = await app.push("alice", {
+      ...as(alice),
+      mutations: [update("m1", "missing", { title: "Milk" }), insert("m1", { id: "a1", title: "Eggs" })],
+    })
+    expect(body.results.map(result => result.status)).toEqual(["rejected", "applied"])
+  })
+
   it("batches contiguous plain mutations into one DB batch and falls back cleanly on a mid-batch constraint error", async () => {
     const app = await setup()
     const alice = await app.start("alice")

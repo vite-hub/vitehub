@@ -14,18 +14,22 @@ const s3PeerInstall = getFilesSdkPeerInstall("cloudflare")
 
 type R2AdapterFactory = (resolved: ResolvedCloudflareR2BlobStoreConfig) => Adapter | Promise<Adapter>
 
-function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig, createAdapter?: R2AdapterFactory): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
+function resolveHttpOptions(options: ResolvedCloudflareR2BlobStoreConfig): ResolvedCloudflareR2BlobStoreConfig {
   const bucketName = r2BucketName(options)
   if (!bucketName) {
     throw blobErrorDiagnostics.BLOB_R2_BUCKET_NAME_MISSING({ message: "Missing runtime environment variable `BLOB_BUCKET_NAME`, `CLOUDFLARE_R2_BUCKET_NAME`, or `R2_BUCKET_NAME` for Cloudflare R2 Blob." })
   }
-  return createFilesSdkDriver({
+  return {
     ...options,
     accountId: r2AccountId(options),
     accessKeyId: r2Credential(options, "accessKeyId"),
     bucketName,
     secretAccessKey: r2Credential(options, "secretAccessKey"),
-  }, createAdapter ?? (async resolved => (await importOptionalPeer(() => import("files-sdk/r2"), "files-sdk/r2", resolved.driver, s3PeerInstall)).r2({
+  }
+}
+
+function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig, createAdapter?: R2AdapterFactory) {
+  return createFilesSdkDriver(options, createAdapter ?? (async resolved => (await importOptionalPeer(() => import("files-sdk/r2"), "files-sdk/r2", resolved.driver, s3PeerInstall)).r2({
     accountId: resolved.accountId,
     accessKeyId: resolved.accessKeyId,
     bucket: resolved.bucketName,
@@ -48,7 +52,18 @@ async function signRequest(options: ResolvedCloudflareR2BlobStoreConfig, pathnam
 export function createDriver(options: ResolvedCloudflareR2BlobStoreConfig, createHttpAdapter?: R2AdapterFactory): BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> {
   const nativeDriver = createNativeDriver(options)
   let httpDriver: BlobDriverAdapter<ResolvedCloudflareR2BlobStoreConfig> | undefined
-  const activeDriver = () => getOptionalBucket(options) ? nativeDriver : (httpDriver ??= createHttpDriver(options, createHttpAdapter))
+  const activeDriver = () => {
+    if (getOptionalBucket(options)) return nativeDriver
+    const resolved = resolveHttpOptions(options)
+    if (!httpDriver
+      || httpDriver.options.accountId !== resolved.accountId
+      || httpDriver.options.bucketName !== resolved.bucketName
+      || httpDriver.options.accessKeyId !== resolved.accessKeyId
+      || httpDriver.options.secretAccessKey !== resolved.secretAccessKey) {
+      httpDriver = createHttpDriver(resolved, createHttpAdapter)
+    }
+    return httpDriver
+  }
 
   return {
     name: "cloudflare",
