@@ -22,6 +22,7 @@ const migration = [
   "CREATE TABLE workspace_history_revisions (workspace text NOT NULL, id text NOT NULL, ref text NOT NULL, parent_id text, sequence integer NOT NULL, created_at text NOT NULL, message text, metadata json, files integer NOT NULL, bytes bigint NOT NULL, entries json NOT NULL, file_index jsonb NOT NULL, committed boolean NOT NULL DEFAULT false, PRIMARY KEY (workspace, id))",
   "CREATE INDEX workspace_history_timeline ON workspace_history_revisions (workspace, ref, committed, sequence)",
   "CREATE TABLE workspace_history_objects (workspace text NOT NULL, digest text NOT NULL, size bigint NOT NULL, PRIMARY KEY (workspace, digest))",
+  "CREATE INDEX workspace_history_objects_digest ON workspace_history_objects (workspace, left(digest, 64))",
   "CREATE TABLE workspace_history_metadata (workspace text NOT NULL, key text NOT NULL, value json NOT NULL, PRIMARY KEY (workspace, key))",
   "CREATE TABLE workspace_history_partitions (parent text NOT NULL, partition text NOT NULL, workspace text NOT NULL UNIQUE, PRIMARY KEY (parent, partition))",
 ]

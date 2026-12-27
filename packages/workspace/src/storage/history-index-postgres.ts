@@ -204,13 +204,16 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
 
     async register(workspace, registry) {
       if (!registry.length) return
+      const digests = [...new Set(registry.map(entry => entry.digest))]
       await db.transaction(async (tx) => {
         if (!await lock(tx, workspace)) return
         await tx.insert(objects).select(sql`
           select ${workspace}, entry.key, entry.size
           from jsonb_to_recordset(${JSON.stringify(registry)}::text::jsonb) as entry(digest text, key text, size bigint)
-          where not exists (
-            select 1 from ${objects} where ${objects.workspace} = ${workspace} and ${objects.size} >= 0 and ${digestOf} = entry.digest
+          where entry.digest not in (
+            select ${digestOf} from ${objects}
+            where ${objects.workspace} = ${workspace} and ${objects.size} >= 0
+              and ${digestOf} = any(array${textValues(digests)})
           )
         `).onConflictDoNothing()
       })
@@ -219,7 +222,7 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
     async objectKeys(workspace, digests) {
       if (!digests.length) return []
       const rows = await db.select({ key: objects.digest }).from(objects)
-        .where(and(eq(objects.workspace, workspace), gte(objects.size, 0), sql`${digestOf} in ${textValues(digests)}`))
+        .where(and(eq(objects.workspace, workspace), gte(objects.size, 0), sql`${digestOf} = any(array${textValues(digests)})`))
       return rows.map(row => [row.key.slice(0, 64), row.key])
     },
 
@@ -237,7 +240,7 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
         const uploaded = [...new Set(keys)]
         if (uploaded.length) {
           const ready = await tx.select({ key: objects.digest }).from(objects)
-            .where(and(eq(objects.workspace, workspace), sql`${objects.digest} in ${textValues(uploaded)}`, gte(objects.size, 0)))
+            .where(and(eq(objects.workspace, workspace), sql`${objects.digest} = any(array${textValues(uploaded)})`, gte(objects.size, 0)))
           if (ready.length !== uploaded.length) return false
         }
         await tx.insert(refs).values({ workspace, ref: revision.ref }).onConflictDoNothing()
@@ -269,7 +272,7 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
         await tx.update(objects).set({ size: -1 }).where(and(
           eq(objects.workspace, workspace),
           gte(objects.size, 0),
-          sql`${digestOf} in ${manifestDigests(and(eq(revisions.workspace, workspace), eq(revisions.ref, ref)))}`,
+          sql`${digestOf} = any(array${manifestDigests(and(eq(revisions.workspace, workspace), eq(revisions.ref, ref)))})`,
           sql`${digestOf} not in ${manifestDigests(and(eq(revisions.workspace, workspace), ne(revisions.ref, ref), eq(revisions.committed, true)))}`,
         ))
         await tx.delete(revisions).where(and(eq(revisions.workspace, workspace), eq(revisions.ref, ref)))
@@ -284,7 +287,7 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
 
     async dropMarkedObjects(workspace, keys) {
       if (!keys.length) return
-      await db.delete(objects).where(and(eq(objects.workspace, workspace), sql`${objects.digest} in ${textValues(keys)}`, lt(objects.size, 0)))
+      await db.delete(objects).where(and(eq(objects.workspace, workspace), sql`${objects.digest} = any(array${textValues(keys)})`, lt(objects.size, 0)))
     },
 
     async tombstone(workspace) {
