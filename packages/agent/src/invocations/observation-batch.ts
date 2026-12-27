@@ -39,6 +39,7 @@ export function appendObservationBatch(
 export interface ObservationBatchIndex {
   capabilityIds: string[]
   identities: Set<string | undefined>
+  references: Set<TraceEventLogEntry>
   sequences: Set<number>
   owned?: TraceEventLogEntry[]
 }
@@ -47,6 +48,7 @@ export function createObservationBatchIndex(record: AgentInvocationRecord): Obse
   return {
     capabilityIds: invocationCapabilityIds(record),
     identities: new Set(record.observations.map(observationIdentity)),
+    references: new Set(record.observations),
     sequences: new Set(record.observations.map(event => event.sequence)),
   }
 }
@@ -64,6 +66,7 @@ export function insertObservation(observations: readonly TraceEventLogEntry[], i
   if (insertAt < 0) owned.push(incoming)
   else owned.splice(insertAt, 0, incoming)
   index.identities.add(observationIdentity(incoming))
+  index.references.add(incoming)
   index.sequences.add(incoming.sequence)
   return owned
 }

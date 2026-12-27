@@ -1507,8 +1507,8 @@ function applyStoreUpdate(
   const incomingObservation = input.observation
   const identity = batchIndex && incomingObservation && observationIdentity(incomingObservation)
   const duplicateObservation = !isAppend && incomingObservation !== undefined
-    && (batchIndex && identity !== undefined
-      ? batchIndex.identities.has(identity)
+    && (batchIndex
+      ? identity === undefined ? batchIndex.references.has(incomingObservation) : batchIndex.identities.has(identity)
       : record.observations.some(observation => sameObservation(observation, incomingObservation)))
   const status = input.status && (!terminalStatus(record.status) || input.status === record.status)
     ? input.status
