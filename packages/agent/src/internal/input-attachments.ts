@@ -114,3 +114,19 @@ export function attachmentFetchFailure(error: unknown): `fetch-failed:${string}`
     : typeof error.status === "number" ? String(error.status) : typeof error.statusCode === "number" ? String(error.statusCode) : undefined
   return `fetch-failed:${code ?? (error instanceof Error ? error.name : "unknown")}`
 }
+
+export function* attachmentBatches(parts: readonly AttachmentPart[], remaining: () => number) {
+  let index = 0
+  while (index < parts.length) {
+    const start = index
+    let available = remaining()
+    while (index < parts.length && index - start < 6) {
+      const size = parts[index]!.size ?? 0
+      if (index > start && size > available) break
+      index++
+      available -= Math.max(0, size)
+      if (available <= 0) break
+    }
+    yield parts.slice(start, index)
+  }
+}

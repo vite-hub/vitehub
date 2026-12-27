@@ -235,10 +235,98 @@ describe("media records on the fs driver", () => {
     ok(await storage.media.put("c.txt", "same"))
     const pages = countSingleItemPages("_vitehub/media/records/")
 
+    ok(await storage.media.remove("c.txt"))
     ok(await storage.media.remove("original.txt"))
 
     expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
     expect(pages()).toBe(0)
+  })
+
+  it("shares legacy discovery across distinct deduplicated uploads", async () => {
+    const pages = countSingleItemPages("_vitehub/media/records/")
+    for (const name of ["first", "second", "third"]) {
+      ok(await storage.media.put(`${name}.txt`, name, { dedupe: true }))
+    }
+    expect(pages()).toBe(1)
+  })
+
+  it("recovers an unindexed pre-upgrade record after removing a newer owner", async () => {
+    ok(await storage.put("older.txt", "same"))
+    const older = ok(await storage.media.get("older.txt"))!
+    await driver.delete([`_vitehub/media/hashes/${older.hash}.json`, "_vitehub/media/hashes/initialized.json"])
+    const upgraded = createBlobStorage(driver, "default", { images: false })
+    ok(await upgraded.media.put("newer.txt", "same"))
+    ok(await upgraded.media.remove("newer.txt"))
+    expect(ok(await upgraded.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("older.txt")
+  })
+
+  it("indexes a plain upload when media analysis saves its record", async () => {
+    ok(await storage.media.put("a.txt", "same"))
+    ok(await storage.put("b.txt", "same"))
+    ok(await storage.media.get("b.txt"))
+    ok(await storage.media.remove("a.txt"))
+    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
+  })
+
+  it.each(["move", "add", "overwrite", "replace"])("keeps legacy duplicates discoverable after %s and removal", async (operation) => {
+    const original = ok(await storage.media.put("a.txt", "same"))
+    ok(await storage.media.put("b.txt", "same"))
+    await driver.put(`_vitehub/media/hashes/${original.hash}.json`, JSON.stringify({ pathname: "a.txt" }), { contentType: "application/json" })
+
+    if (operation === "move") ok(await storage.media.move("a.txt", "c.txt"))
+    else if (operation === "overwrite") {
+      ok(await storage.media.put("other.txt", "other"))
+      ok(await storage.media.move("other.txt", "a.txt", { overwrite: true }))
+    }
+    else if (operation === "replace") ok(await storage.media.put("a.txt", "other"))
+    else {
+      ok(await storage.media.put("c.txt", "same"))
+      ok(await storage.media.remove("a.txt"))
+    }
+    if (operation === "move" || operation === "add") ok(await storage.media.remove("c.txt"))
+
+    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
+  })
+
+  it("rebuilds all owners from record pages for legacy hash entries", async () => {
+    const original = ok(await storage.media.put("original.txt", "same"))
+    ok(await storage.media.put("a.txt", "other"))
+    ok(await storage.media.put("b.txt", "same"))
+    ok(await storage.media.put("c.txt", "same"))
+    await driver.put(`_vitehub/media/hashes/${original.hash}.json`, JSON.stringify({ pathname: "original.txt" }), { contentType: "application/json" })
+    const pages = countSingleItemPages("_vitehub/media/records/")
+
+    ok(await storage.media.remove("original.txt"))
+
+    expect(ok(await storage.media.put("again.txt", "same", { dedupe: true })).pathname).toBe("b.txt")
+    expect(pages()).toBe(3)
+  })
+
+  it("removes owner-scoped crop replacements without scanning other records", async () => {
+    ok(await storage.media.put("hero.jpg", await photo(100, 100)))
+    const withCrop = ok(await storage.media.replaceCrop("hero.jpg", "mobile", await photo(80, 100)))
+    ok(await storage.media.put("other.jpg", await photo(50, 50)))
+    const pages = countSingleItemPages("_vitehub/media/records/")
+
+    ok(await storage.media.remove("hero.jpg"))
+
+    expect(pages()).toBe(0)
+    expect(ok(await storage.head(withCrop.crops!.mobile!.replacement!.pathname))).toBeNull()
+  })
+
+  it("removes a folder containing shared-hash duplicates cleanly with bounded concurrency", async () => {
+    for (let index = 0; index < 16; index++) {
+      ok(await storage.media.put(`batch/file-${index}.txt`, index % 2 === 0 ? "shared-content" : `unique-${index}`))
+    }
+    ok(await storage.media.put("keep.txt", "shared-content"))
+
+    expect(ok(await storage.media.removeFolder("batch", { force: true }))).toEqual({ removed: 16 })
+    expect(ok(await storage.list({ prefix: "batch/" })).items).toEqual([])
+    expect(ok(await storage.list({ prefix: "_vitehub/media/records/batch/" })).items).toEqual([])
+    expect(ok(await storage.media.put("deduped.txt", "shared-content", { dedupe: true })).pathname).toBe("keep.txt")
+
+    ok(await storage.media.remove("keep.txt"))
+    expect(ok(await storage.list({ prefix: "_vitehub/media/hashes/" })).items.map(item => item.pathname)).toEqual(["_vitehub/media/hashes/initialized.json"])
   })
 
   it("stops at the first non-marker page in an occupied move destination", async () => {
@@ -886,6 +974,34 @@ describe("image transformer selection", () => {
       expect(response.headers.get("content-type")).toBe("image/jpeg")
       expect((await response.arrayBuffer()).byteLength).toBe(bytes.byteLength)
     }
+  })
+
+  it("reads variant headers via 4 KB range reads and falls back to full reads when a header exceeds 4 KB", async () => {
+    const { driver } = await fsDriver("vitehub-blob-variant-range-")
+    const storage = createBlobStorage(driver, "default")
+    ok(await storage.media.put("photo.jpg", await photo(20, 20)))
+    const seed = await storage.serve(request(), "photo.jpg", { variant: { width: 16 } })
+    await seed.arrayBuffer()
+    const [existing] = ok(await storage.media.variants("photo.jpg"))
+    const prefix = existing!.cachePathname.slice(0, existing!.cachePathname.lastIndexOf("/") + 1)
+    const smallHeader = `${JSON.stringify({ key: "w=100", type: "image/webp" })}\n`
+    const largeKey = `w=200&pad=${"x".repeat(5000)}`
+    const largeHeader = `${JSON.stringify({ key: largeKey, type: "image/avif" })}\n`
+    const payload = new Uint8Array(12_000)
+    await driver.put(`${prefix}small`, new Blob([smallHeader, payload]))
+    await driver.put(`${prefix}large`, new Blob([largeHeader, payload]))
+
+    const getSpy = vi.spyOn(driver, "get")
+    const streamSpy = vi.spyOn(driver, "getStream")
+
+    const listed = ok(await storage.media.variants("photo.jpg"))
+    const byKey = new Map(listed.map(entry => [entry.key, entry]))
+    expect(byKey.get("w=100")).toMatchObject({ contentType: "image/webp", size: payload.byteLength })
+    expect(byKey.get(largeKey)).toMatchObject({ contentType: "image/avif", size: payload.byteLength })
+    expect(streamSpy).toHaveBeenCalledWith(`${prefix}small`, { range: { length: 4096, offset: 0 } })
+    expect(streamSpy).toHaveBeenCalledWith(`${prefix}large`, { range: { length: 4096, offset: 0 } })
+    expect(getSpy).not.toHaveBeenCalledWith(`${prefix}small`)
+    expect(getSpy).toHaveBeenCalledWith(`${prefix}large`)
   })
 
   it("auto-selects installed sharp on Node and produces a resized WebP", async () => {

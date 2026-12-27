@@ -37,14 +37,12 @@ import { sendPreparedResponse } from "@vite-hub/runtime/internal/h3"
 import { createRuntimeContext, resolveRuntimeWaitUntil, routeAgentIdentity, runWithRuntimeCloudflareEnv } from "./route-runtime.ts"
 import type { AgentRouteRuntimeOptions, ViteAgentRouteRuntimeConfig, ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import { resolveAgentChannelChatRouteHandlerOptions } from "./route-handlers.ts"
-import { createJsonErrorResponse, routeAgentInvocationName } from "./channel-history.ts"
 import { agentChannelDeliverySourceValue, openAgentChannelDelivery, readAgentChannelDeliveries, withAgentChannelDelivery } from "../internal/channel-delivery.ts"
 import type { AgentChatMessageTriggerInput } from "../chat-trigger.ts"
 import type { AgentChatStateResolver, AgentChannelDeliveryInspection, AgentDefinition, AgentInput, AgentRunInput, AgentRunMetadata, MaybePromise } from "../types.ts"
-import { createRouteError, createRouteBodyError, readableStreamFromResult, createRuntimeRequest, randomToken } from "./route-support.ts"
+import { createJsonErrorResponse, createRouteError, createRouteBodyError, readableStreamFromResult, createRuntimeRequest, randomToken, routeAgentInvocationName, withAgentInvokerRunAnnotation } from "./route-support.ts"
 import { channelDeliveryError, recordChannelDeliveryEvidence, settleChannelDeliveryInvocation, withDeliveryInvocationIds, channelDeliveryTerminalType, observeChannelDeliveryStream, observeChannelDeliveryResponse } from "./channel-delivery-evidence.ts"
 import { getAgentChatOptions, getChannelChatOptions, resolveChatState } from "./chat-state.ts"
-import { withAgentInvokerRunAnnotation } from "./chat-delivery.ts"
 import type { UIMessage } from "ai"
 import type { AgentChannelDeliveryTracker } from "../internal/channel-delivery.ts"
 import type { ResumableChatClaim } from "../internal/resumable-chat.ts"
@@ -601,7 +599,7 @@ export function createChannelChatRouteHandler(
         provider: registration.provider,
         scope: `chat:${agentName}:${registration.provider}:${encodeURIComponent(invoker.id)}:${sessionId || "default"}`,
         sourceId: agentChannelDeliverySourceValue(body.messageId) || agentChannelDeliverySourceValue(triggerInput.run?.messageId) || randomToken(),
-      })
+      }, { waitUntil: context.waitUntil })
       context = withAgentChannelDelivery(context, delivery)
       const sessionOptions = chatOptions.sessions
       let approvalTtlMs = resolveAgentChatApprovalTtl()

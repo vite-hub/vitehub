@@ -219,11 +219,11 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
     const eligible: { index: number; payload: Record<string, unknown> }[] = [];
     for (const [index, original] of messages.entries()) {
       try {
-        const message = applyUnsubscribe(original, "resend");
-        if (message.attachments?.length || message.delay !== undefined || message.idempotencyKey !== undefined) {
-          settle(index, await send(message, context));
+        if (original.attachments?.length || original.delay !== undefined || original.idempotencyKey !== undefined) {
+          settle(index, await send(original, context));
           continue;
         }
+        const message = applyUnsubscribe(original, "resend");
         validateAttachments("resend", message);
         eligible.push({ index, payload: payload(message) });
       } catch (cause) {

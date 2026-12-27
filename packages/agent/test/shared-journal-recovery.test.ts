@@ -408,17 +408,17 @@ describe("recovery at boot on processes that share one journal and one State", (
     await writeInterruptedTurn(files, "abandoned")
     const worker = await startProcess(files, [])
     const dispatch = vi.spyOn(Chat.prototype, "processMessage")
-    const commit = worker.state.mutateWithLock.bind(worker.state)
+    const commit = worker.state.releaseLockWith.bind(worker.state)
     let replaced = false
-    const writes = vi.spyOn(worker.state, "mutateWithLock").mockImplementation(async (lock, mutations) => {
-      const committed = await commit(lock, mutations)
+    const writes = vi.spyOn(worker.state, "releaseLockWith").mockImplementation(async (lock, mutations, keys) => {
+      const result = await commit(lock, mutations, keys)
       const records = await worker.state.get<Record<string, { recoveryToken?: string, recoveryNoticeId?: string }>>(indexKey)
       if (!replaced && records?.abandoned?.recoveryNoticeId) {
         replaced = true
         records.abandoned.recoveryToken = "other-worker"
         await worker.state.set(indexKey, records)
       }
-      return committed
+      return result
     })
     worker.boot()
     await vi.waitFor(() => {

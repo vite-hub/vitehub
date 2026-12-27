@@ -205,7 +205,8 @@ it("runs fn and keeps the result when the delete of expired keys fails", async (
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
   const sweepFails: IdempotencyDatabase = {
     async execute(statement) {
-      if (dialect.sqlToQuery(statement).sql.startsWith("DELETE FROM vitehub_idempotency_keys WHERE expires_at")) {
+      const query = dialect.sqlToQuery(statement).sql
+      if (query.startsWith("DELETE FROM vitehub_idempotency_keys WHERE") && query.includes("expires_at")) {
         throw new Error("database is locked")
       }
       return await db.execute(statement)
@@ -279,4 +280,58 @@ it("batches idempotency table and index creation into one round trip when db.bat
   const db = drizzleLibsql({ client: instrumented })
   expect(await runIdempotent(db, "batched-ddl", () => "ok")).toEqual([undefined, "ok"])
   expect(batchCalls).toEqual([2])
+})
+
+describe.each(dialects)("runIdempotent() bounded sweep on %s", (_dialect, fresh) => {
+  it("bounds expired key sweeps to 500 rows per 60-second window while expiring keys at read time", async () => {
+    const db = await fresh()
+    const now = 1_800_000_000_000
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now)
+    const run = (statement: ReturnType<typeof sql>) => db.execute ? db.execute(statement) : db.all!(statement)
+
+    await runIdempotent(db, "init-key", () => "init")
+
+    const expiredAt = now - 10_000
+    for (let offset = 0; offset < 1_200; offset += 200) {
+      const values = Array.from({ length: 200 }, (_, index) =>
+        sql`(${`expired-${offset + index}`}, NULL, '"old"', ${expiredAt})`)
+      await run(sql`INSERT INTO vitehub_idempotency_keys (id, claim, result, expires_at) VALUES ${sql.join(values, sql`, `)}`)
+    }
+
+    clock.mockReturnValue(now + 60_000)
+    expect(await runIdempotent(db, "expired-1199", () => "refreshed")).toEqual([undefined, "refreshed"])
+    for (let index = 0; index < 10; index++) {
+      expect(await runIdempotent(db, `fresh-${index}`, () => index)).toEqual([undefined, index])
+    }
+
+    const countRows = async () => {
+      const result = await run(sql`SELECT count(*) AS count FROM vitehub_idempotency_keys WHERE expires_at <= ${now + 60_000}`)
+      const rows = Array.isArray(result) ? result : (result as { rows: Record<string, unknown>[] }).rows
+      return Number(rows[0]!.count)
+    }
+    expect(await countRows()).toBe(699)
+
+    clock.mockReturnValue(now + 120_000)
+    expect(await runIdempotent(db, "fresh-after-minute", () => "ok")).toEqual([undefined, "ok"])
+    expect(await countRows()).toBe(199)
+  })
+})
+
+it("sweeps once when a later claim finishes first", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000)
+  const dialect = new PgDialect()
+  let deletes = 0
+  const db: IdempotencyDatabase = {
+    async execute(statement) {
+      const query = dialect.sqlToQuery(statement)
+      if (query.sql.startsWith("DELETE")) deletes++
+      if (query.sql.startsWith("INSERT") && query.params[0] === "slow") {
+        clock.mockReturnValue(100_001)
+        await runIdempotent(db, "fast", () => "fast")
+      }
+      return [{ claim: null, result: null }]
+    },
+  }
+  await runIdempotent(db, "slow", () => "slow")
+  expect(deletes).toBe(1)
 })

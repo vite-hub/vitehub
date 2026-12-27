@@ -64,7 +64,7 @@ import { diagnosedWait, recheckDiagnosis } from "./ci-diagnosis.ts";
 import { hasFailedActions, rerunFailedActions } from "./ci-recovery.ts";
 import { createBabysitterStatusRecovery, isWorkerBlocker } from "./status-recovery.ts";
 import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaces } from "./pr-workspaces.ts";
-import type { BabysitterRepositories } from "./repositories.ts";
+import { bootstrapRepositoriesWithLimit, type BabysitterRepositories } from "./repositories.ts";
 import { createBabysitterCheckRuns } from "./check-run.ts";
 import { errorCauses, isAbortError, isTransientNetworkError, retryTransient } from "./transient.ts";
 import { babysitterQueueHealth, type BabysitterSchedulerHealth } from "./queue-health.ts";
@@ -1554,7 +1554,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   async function recoverFailedCiWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
-    for (const snapshot of await pullRequestInbox.waitsToEvaluate(false, true)) {
+    const waits = await pullRequestInbox.ciRecoveryCandidates();
+    const recoveryMeta = await pullRequestInbox.metaByKeys(waits.flatMap(s => s.pr?.head?.sha ? [`ci-recovery-next:${s.repository}#${s.number}:${s.pr.head.sha}`] : []));
+    for (const snapshot of waits) {
       step("ci-recovery", `${snapshot.repository}#${snapshot.number}`);
       if (snapshot.generation > snapshot.handled || snapshot.wait?.diagnosis || isWorkerBlocker(snapshot) || !hasFailedActions(snapshot)) continue;
       if (snapshot.wait?.reasonCode === "ci-queue" && !hasNewFailure(snapshot, waitPolicy)) continue;
@@ -1562,7 +1564,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       if (!head) continue;
       if (snapshot.progressBudget?.exhausted && snapshot.progressBudget.head === head && (snapshot.wait?.retryAt ?? 0) > Date.now()) continue;
       const recoveryKey = `ci-recovery-next:${snapshot.repository}#${snapshot.number}:${head}`;
-      if ((await pullRequestInbox.metaNumber(recoveryKey) ?? 0) > Date.now()) continue;
+      if ((typeof recoveryMeta.get(recoveryKey) === "number" ? Number(recoveryMeta.get(recoveryKey)) : 0) > Date.now()) continue;
       signal.throwIfAborted();
       await pullRequestInbox.setMeta(recoveryKey, Date.now() + 10 * 60_000, signal);
       if (await ownRepairFailed(snapshot, signal)) continue;
@@ -1577,11 +1579,12 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
    * A parked PR on another PR's branch gets no event when that parent merges, so read its parents every
    * ten minutes. Otherwise a child stays parked on its parent's branch after the parent merged.
    */
-  async function stackParentMerged(snapshot: Snapshot, signal: AbortSignal): Promise<boolean> {
+  async function stackParentMerged(snapshot: Snapshot, signal: AbortSignal, prefetchedMeta?: Map<string, unknown>): Promise<boolean> {
     const target = snapshot.pr && !snapshot.wait?.wake ? nonDefaultBase(snapshot.pr) : undefined;
     if (!snapshot.pr || !target) return false;
     const nextReadKey = `stack-parent-next:${snapshot.repository}#${snapshot.number}`;
-    if (((await pullRequestInbox.metaNumber(nextReadKey)) ?? 0) > Date.now()) return false;
+    const rawNext = prefetchedMeta ? prefetchedMeta.get(nextReadKey) : await pullRequestInbox.metaNumber(nextReadKey);
+    if ((typeof rawNext === "number" ? rawNext : 0) > Date.now()) return false;
     signal.throwIfAborted();
     await pullRequestInbox.setMeta(nextReadKey, Date.now() + 10 * 60_000, signal);
     try {
@@ -1595,8 +1598,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   /** The unresolved review threads a worker declined while their reviewer labeled them P0 or P1. */
-  async function heldOpenThreads(snapshot: Snapshot): Promise<Set<string>> {
-    const saved = await pullRequestInbox.meta(heldThreadsKey(snapshot.repository, snapshot.number));
+  async function heldOpenThreads(snapshot: Snapshot, prefetchedMeta?: Map<string, unknown>): Promise<Set<string>> {
+    const key = heldThreadsKey(snapshot.repository, snapshot.number);
+    const saved = prefetchedMeta ? prefetchedMeta.get(key) : await pullRequestInbox.meta(key);
     const held = new Set(Array.isArray(saved) ? saved.filter(item => hasRuntimeType(item, "string")) : []);
     return new Set(snapshot.threads.filter(thread => thread.isResolved !== true).map(thread => String(thread.node_id ?? thread.id)).filter(id => held.has(id)));
   }
@@ -1605,12 +1609,20 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   async function evaluateWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
     signal.throwIfAborted();
     let queueDeadline: AbortSignal | undefined;
-    for (const snapshot of await pullRequestInbox.dueWaits(Date.now())) {
+    const due = await pullRequestInbox.dueWaits(Date.now());
+    const waitMeta = await pullRequestInbox.metaByKeys(due.flatMap(snapshot => [
+      `stack-parent-next:${snapshot.repository}#${snapshot.number}`,
+      `dependency-next:${snapshot.repository}#${snapshot.number}`,
+      `dependency:${snapshot.repository}#${snapshot.number}`,
+      heldThreadsKey(snapshot.repository, snapshot.number),
+    ]));
+    for (const snapshot of due) {
       step("waits", `${snapshot.repository}#${snapshot.number}`);
-      const parentMerged = await stackParentMerged(snapshot, signal);
+      const parentMerged = await stackParentMerged(snapshot, signal, waitMeta);
       signal.throwIfAborted();
       const nextReadKey = `dependency-next:${snapshot.repository}#${snapshot.number}`;
-      const probeDue = snapshot.wait?.wake && ((await pullRequestInbox.metaNumber(nextReadKey)) ?? 0) <= Date.now();
+      const nextDependencyRead = waitMeta.get(nextReadKey);
+      const probeDue = snapshot.wait?.wake && (typeof nextDependencyRead === "number" ? nextDependencyRead : 0) <= Date.now();
       const retryDue = (snapshot.wait?.retryAt ?? Infinity) <= Date.now();
       const waitsForCi = retryDue && snapshot.wait?.reasonCode === "ci-queue" && (snapshot.wait.retryAt ?? 0) > Date.now() - queueParkLimitMs &&
         !await ciHasRoom(snapshot.repository, snapshot.number, signal, true, queueDeadline ??= AbortSignal.timeout(5_000));
@@ -1620,7 +1632,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       signal.throwIfAborted();
       const repairOwnPush = snapshot.wait?.defer === "checks" && snapshot.wait.headSha === snapshot.pr?.head?.sha
         && await ownRepairFailed(snapshot, checkSignal);
-      let reasons = wakeReasons(snapshot, checks, { ...waitPolicy, heldThreads: await heldOpenThreads(snapshot) }, repairOwnPush);
+      let reasons = wakeReasons(snapshot, checks, { ...waitPolicy, heldThreads: await heldOpenThreads(snapshot, waitMeta) }, repairOwnPush);
       signal.throwIfAborted();
       if (parentMerged) reasons.push("stack-parent-merged");
       if (snapshot.wait?.reason === "non-default-base" && snapshot.pr && !nonDefaultBase(snapshot.pr)) reasons.push("base-retargeted");
@@ -1643,7 +1655,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         signal.throwIfAborted();
         const next = await dependencyEvidence(snapshot.wait.wake, signal);
         signal.throwIfAborted();
-        if (next !== await pullRequestInbox.meta(dependencyKey)) reasons.push("external-dependency-changed");
+        if (next !== waitMeta.get(dependencyKey)) reasons.push("external-dependency-changed");
       }
       signal.throwIfAborted();
       const owner = { pullRequest: snapshot.number, repository: snapshot.repository };
@@ -1874,14 +1886,14 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const bootstrapRepositories = new Set(eventScopedBootstrap ? [] : repositories);
     step("bootstrap");
     const bootstrap = new Map(bootstrapRepositories.size ? await pullRequestInbox.metaEntries(bootstrapPrefix) : []);
-    for (const repository of bootstrapRepositories) {
-      step("bootstrap", repository);
+    await bootstrapRepositoriesWithLimit([...bootstrapRepositories], step, async (repository) => {
+      signal.throwIfAborted();
       const key = bootstrapPrefix + repository;
       const previous = bootstrap.get(key);
-      if (isRuntimeRecord(previous) && hasRuntimeType(previous.at, "string") && Date.now() - Date.parse(previous.at) < 30 * 60_000) continue;
+      if (isRuntimeRecord(previous) && hasRuntimeType(previous.at, "string") && Date.now() - Date.parse(previous.at) < 30 * 60_000) return;
       const nextKey = `${key}:next`;
       const next = bootstrap.get(nextKey);
-      if (typeof next === "number" && next > Date.now()) continue;
+      if (typeof next === "number" && next > Date.now()) return;
       await pullRequestInbox.setMeta(nextKey, Date.now() + 2 * 60_000, signal);
       try {
         const prs = await readPulls(repository, { state: "open", limit: 10_000 }, signal);
@@ -1893,7 +1905,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         await noteForgeQuota(error, "bootstrap");
         schedulerError("babysitter.bootstrap.failed", error, { repository });
       }
-    }
+    });
     step("main-repair");
     await checkMainRepairs(repositories, track, signal);
     step("fork-head-sweep");
@@ -2734,9 +2746,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   invariant(providerDirectory, "the Babysitter pass prepares the repair workspace before the agent can call a repair tool");
                   await assertLease();
                   await assertRepairBase();
-                  const verifyDependencies = hostInstall() && !installDefect && (installRequired || !await installFailed(providerDirectory))
-                    && (refreshLimit === undefined || dependencyRefreshes < refreshLimit || await hasCurrentGitHubDependencies(providerDirectory));
-                  if (verifyDependencies) await assertGitHubDependenciesCurrent(providerDirectory);
+                  const canVerifyDependencies = hostInstall() && !installDefect && (installRequired || !await installFailed(providerDirectory));
+                  const checkedCurrent = canVerifyDependencies && refreshLimit !== undefined && dependencyRefreshes >= refreshLimit;
+                  const verifyDependencies = canVerifyDependencies && (!checkedCurrent || await hasCurrentGitHubDependencies(providerDirectory));
+                  if (verifyDependencies && !checkedCurrent) await assertGitHubDependenciesCurrent(providerDirectory);
                   const head = await prepared.commitRepair(providerDirectory, input, { verifyDependencies });
                   await assertLease();
                   return head;

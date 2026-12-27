@@ -392,10 +392,17 @@ export const labeller: LabellerAgent = defineAgent({
           if (selectedAction.archive && (!currentLabels || currentLabels.has("INBOX"))) removeLabels.push("INBOX")
           if (selectedAction.read && (!currentLabels || currentLabels.has("UNREAD"))) removeLabels.push("UNREAD")
           if (selectedAction.star && (!currentLabels || !currentLabels.has("STARRED"))) addLabels.push("STARRED")
+          const shouldTrash = Boolean(selectedAction.trash && trashEnabled)
+          if (shouldTrash && (addLabels.length || removeLabels.length)) {
+            if (!currentLabels || !currentLabels.has("TRASH")) addLabels.push("TRASH")
+            if ((!currentLabels || currentLabels.has("INBOX")) && !removeLabels.includes("INBOX")) removeLabels.push("INBOX")
+          }
           if (addLabels.length || removeLabels.length) {
             await message.modify({ addLabels, currentLabelIds, removeLabels })
           }
-          if (selectedAction.trash && trashEnabled) await message.trash()
+          else if (shouldTrash) {
+            await message.trash()
+          }
         },
       },
     })
@@ -415,6 +422,8 @@ export interface LabellerCleanupRuleResult {
   /** Gmail search query of the rule. */
   query: string
   rule: string
+  /** IDs of messages confirmed moved to Trash when `applied` is true; empty when not applied. */
+  trashedIds: string[]
 }
 
 export interface CleanupLabellerResult {
@@ -423,28 +432,38 @@ export interface CleanupLabellerResult {
 }
 
 const cleanupLimit = 500
+const cleanupTrashConcurrency = 4
 const trashConcurrency = 5
 const trashBatchMinimum = 3
 const messageList = v.object({ messages: v.optional(v.array(v.object({ id: v.string() }))) })
 
-async function trashMessages(client: GmailClient, ids: string[]) {
+async function trashMessages(client: GmailClient, ids: string[]): Promise<string[]> {
   if (ids.length >= trashBatchMinimum) {
     try {
       await client({ method: "POST", path: "messages/batchModify", body: { ids, addLabelIds: ["TRASH"], removeLabelIds: ["INBOX"] } })
-      return
+      return [...ids]
     }
     catch (error) {
       if (!isRuntimeRecord(error) || (error.status !== 400 && error.status !== 404)) throw error
     }
   }
+  const trashed: string[] = []
   for (let start = 0; start < ids.length; start += trashConcurrency) {
-    await Promise.all(ids.slice(start, start + trashConcurrency).map(async (id) => {
-      try { await client({ method: "POST", path: `messages/${encodeURIComponent(id)}/trash` }) }
+    const batch = await Promise.all(ids.slice(start, start + trashConcurrency).map(async (id) => {
+      try {
+        await client({ method: "POST", path: `messages/${encodeURIComponent(id)}/trash` })
+        return id
+      }
       catch (error) {
         if (!isRuntimeRecord(error) || error.status !== 404) throw error
+        return undefined
       }
     }))
+    for (const id of batch) {
+      if (id !== undefined) trashed.push(id)
+    }
   }
+  return trashed
 }
 
 /**
@@ -458,15 +477,33 @@ export async function cleanupLabeller(agent: LabellerAgent, options: CleanupLabe
   const rules = Object.entries(agent.options.cleanup)
   if (!rules.length) return { applied: apply, rules: [] }
   const client = await gmailClient(channel, options.runtime ? { runtime: options.runtime } : {})
-  const pages = await Promise.all(rules.map(async ([rule, { label, olderThan }]) => {
+  const pages: LabellerCleanupRuleResult[] = await Promise.all(rules.map(async ([rule, { label, olderThan }]) => {
     const query = `label:"${label}" older_than:${olderThan}d -is:starred -in:trash`
     const page = v.parse(messageList, await client({ method: "GET", path: "messages", query: { fields: "messages(id)", includeSpamTrash: true, maxResults: cleanupLimit, q: query } }))
-    return { messageIds: (page.messages ?? []).map(message => message.id), query, rule }
+    return { messageIds: (page.messages ?? []).map(message => message.id), query, rule, trashedIds: [] }
   }))
   if (apply) {
-    for (const { messageIds } of pages) {
-      if (messageIds.length) await trashMessages(client, messageIds)
-    }
+    const nonEmpty = pages.filter(page => page.messageIds.length > 0)
+    let nextIndex = 0
+    let firstError: unknown
+    let failed = false
+    const workerCount = Math.min(cleanupTrashConcurrency, nonEmpty.length)
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (!failed && nextIndex < nonEmpty.length) {
+        const page = nonEmpty[nextIndex++]!
+        try {
+          page.trashedIds = await trashMessages(client, page.messageIds)
+        }
+        catch (error) {
+          if (!failed) {
+            failed = true
+            firstError = error
+          }
+          return
+        }
+      }
+    }))
+    if (failed) throw firstError
   }
   return { applied: apply, rules: pages }
 }

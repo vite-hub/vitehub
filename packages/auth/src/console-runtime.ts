@@ -730,7 +730,8 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     )
       return { ...pagination(query), total: 0, items: [] };
     let matches: string[] | undefined;
-    if (query.search?.trim())
+    let verifiedUserIds = false;
+    if (query.search?.trim()) {
       matches = await ids("user", "id", [
         {
           field: "name",
@@ -747,6 +748,8 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
           connector: "OR",
         },
       ]);
+      verifiedUserIds = true;
+    }
     const filterMatches = (allowed: ReadonlySet<string>, fallback?: string[]) =>
       matches ? matches.filter((id) => allowed.has(id)) : (fallback ?? [...allowed].sort());
     if (query.filter === "admins") {
@@ -757,6 +760,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
             ...(adminRoleFilter(admin.roles).length ? await ids("user", "id", adminRoleFilter(admin.roles)) : []),
             ...admin.userIds,
           ]);
+      if (!matches && (readRoles || admin.userIds.length === 0)) verifiedUserIds = true;
       matches = filterMatches(adminIds);
     }
     if (query.filter === "agents") {
@@ -765,21 +769,35 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     }
     let result: AuthConsoleList<Row>;
     if (!matches) result = await list("user", query, where);
-    else {
+    else if (where.length === 0 && verifiedUserIds) {
       const { offset, limit } = pagination(query);
+      const db = await adapter();
+      const items: Row[] = [];
+      for (const batchIds of chunks(matches.slice(offset, offset + limit))) {
+        items.push(...await db.findMany<Row>({ model: "user", where: [{ field: "id", operator: "in" as const, value: batchIds }], limit: batchIds.length, sortBy: { field: "id", direction: "asc" } }));
+      }
+      result = { offset, limit, total: matches.length, items };
+    } else {
+      const { offset, limit } = pagination(query);
+      const db = await adapter();
+      const batches = chunks(matches);
       result = { offset, limit, total: 0, items: [] };
-      for (const batchIds of chunks(matches)) {
-        const batchWhere = [
-          ...where,
-          { field: "id", operator: "in" as const, value: batchIds },
-        ];
-        const batch = await list(
-          "user",
-          { offset: Math.max(0, offset - result.total), limit },
-          batchWhere,
-        );
+      for (let index = 0; index < batches.length; index++) {
+        const remaining = limit - result.items.length;
+        if (remaining === 0) {
+          const counts = await Promise.all(batches.slice(index).map((batchIds) => db.count({ model: "user", where: [...where, { field: "id", operator: "in" as const, value: batchIds }] })));
+          for (const total of counts) result.total += total;
+          break;
+        }
+        const batchIds = batches[index]!;
+        const batchWhere = [...where, { field: "id", operator: "in" as const, value: batchIds }];
+        if (offset - result.total >= batchIds.length) {
+          result.total += await db.count({ model: "user", where: batchWhere });
+          continue;
+        }
+        const batch = await list("user", { offset: Math.max(0, offset - result.total), limit: remaining }, batchWhere);
         result.total += batch.total;
-        result.items.push(...batch.items.slice(0, limit - result.items.length));
+        result.items.push(...batch.items.slice(0, remaining));
       }
     }
     return { ...result, items: await enrichUsers(result.items) };

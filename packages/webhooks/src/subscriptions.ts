@@ -14,14 +14,33 @@ import { registerHubEventListener } from "@vite-hub/runtime/internal/hub-events"
 import { subscriptionAgent } from "./database.ts"
 import { isExclusiveFailureEvent } from "./define.ts"
 import { jsonStringify, webhooksErrors } from "./errors.ts"
-import { sendToMemberEndpoint, toMemberEndpoint } from "./members.ts"
+import { sendToLoadedMemberEndpoint, sendToMemberEndpoint, toMemberEndpoint } from "./members.ts"
 import { memberBodyLabel, unsealWebhooksText } from "./sealing.ts"
 import { createDeliveryId, installedWebhooks, memberWebhookPrefix, sealedMemberBody, wake } from "./runtime.ts"
 
 import type { HubPackageEvent } from "@vite-hub/runtime/internal/hub-events"
-import type { MemberEndpoint, WebhookDelivery } from "./database.ts"
+import type { MemberEndpoint, StoredMemberEndpoint, WebhookDelivery } from "./database.ts"
 import type { InstalledWebhooks } from "./runtime.ts"
-import type { EndpointTarget } from "./sealing.ts"
+import type { EndpointTarget, SubscriptionMeta } from "./sealing.ts"
+
+export type OpenedSubscription = EndpointTarget & { subscription: SubscriptionMeta }
+
+export interface PreloadedMemberContext {
+  endpoint?: StoredMemberEndpoint
+  openedSubscription?: OpenedSubscription
+  plainBodyJson?: string
+}
+
+const eventSubscriptions = new WeakMap<object, Map<string, { endpoint: StoredMemberEndpoint, opened: OpenedSubscription }>>()
+const authorizeContext = new WeakMap<MemberAuthorizeRequest, { stored: StoredMemberEndpoint, opened?: OpenedSubscription }>()
+
+export function cacheEventSubscriptions(event: object, entries: Map<string, { endpoint: StoredMemberEndpoint, opened: OpenedSubscription }>): void {
+  eventSubscriptions.set(event, entries)
+}
+
+export function readAuthorizeContext(request: MemberAuthorizeRequest): { stored: StoredMemberEndpoint, opened?: OpenedSubscription } | undefined {
+  return authorizeContext.get(request)
+}
 
 /** Why Webhooks asks the app: `create` an endpoint, or a `send`, a queued `retry`, a `test`, a `flush`, or a `redeliver`. */
 export type MemberAuthorizePhase = "create" | "send" | "retry" | "test" | "flush" | "redeliver"
@@ -111,7 +130,7 @@ async function decide(policy: MemberSubscriptionPolicy, request: MemberAuthorize
 
 /** The result of the check before a post: go on with these values, or the delivery is already settled. */
 export type MemberGate =
-  | { go: true, target?: EndpointTarget, body?: string, hosts?: readonly string[] }
+  | { go: true, endpoint?: StoredMemberEndpoint, target?: EndpointTarget, body?: string, hosts?: readonly string[] }
   | { go: false, status: "cancelled" | "pending", wakeError?: ReturnType<typeof webhooksErrors.WEBHOOKS_WAKE_FAILED> }
 
 /**
@@ -119,26 +138,34 @@ export type MemberGate =
  * one cancels. Without a configured `authorize`, it lets the post go on unchanged, except for a user subscription, which
  * is cancelled when the app no longer configures user subscriptions.
  */
-export async function gateMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, phase: MemberAuthorizePhase): Promise<MemberGate> {
+export async function gateMemberClaim(installed: InstalledWebhooks, claim: WebhookDelivery, phase: MemberAuthorizePhase, preloaded?: PreloadedMemberContext): Promise<MemberGate> {
   const policy = memberSubscriptionPolicy()
   const { store } = installed
   const cancel = async (reason: string): Promise<MemberGate> => {
     await store.cancelClaimed(claim, reason, Date.now())
     return { go: false, status: "cancelled" }
   }
-  const endpoint = await installed.endpoints?.find(claim.webhook.slice(memberWebhookPrefix.length))
+  const endpoint = preloaded?.endpoint?.agent === subscriptionAgent ? preloaded.endpoint : await installed.endpoints?.find(claim.webhook.slice(memberWebhookPrefix.length))
   if (endpoint?.agent === subscriptionAgent && (!policy?.authorize || !userSubscriptionHosts())) return await cancel("user subscriptions are off")
   if (!endpoint || endpoint.disabledAt !== null) return await cancel("the endpoint is removed or disabled")
-  if (!policy?.authorize) return { go: true, hosts: policy?.trustedHosts }
-  const userHosts = userSubscriptionHosts()
-  let body: unknown = claim.body
-  const sealed = sealedMemberBody(claim)
-  if (sealed !== undefined) {
-    const [error, opened] = await unsealWebhooksText(memberBodyLabel(claim.webhook, claim.event), sealed, installed.developmentKey)
-    if (error) return await cancel("the sealed body cannot be opened")
-    body = JSON.parse(opened)
+  if (!policy?.authorize) {
+    return { go: true, endpoint, hosts: policy?.trustedHosts, ...preloaded?.plainBodyJson === undefined ? {} : { body: preloaded.plainBodyJson } }
   }
-  const decision = await decide(policy, { phase, endpoint: toMemberEndpoint(endpoint), event: claim.event, delivery: { id: claim.id, key: claim.key }, body })
+  const userHosts = userSubscriptionHosts()
+  let openedText = preloaded?.plainBodyJson
+  let body: unknown = openedText === undefined ? claim.body : JSON.parse(openedText)
+  if (openedText === undefined) {
+    const sealed = sealedMemberBody(claim)
+    if (sealed !== undefined) {
+      const [error, opened] = await unsealWebhooksText(memberBodyLabel(claim.webhook, claim.event), sealed, installed.developmentKey)
+      if (error) return await cancel("the sealed body cannot be opened")
+      openedText = opened
+      body = JSON.parse(opened)
+    }
+  }
+  const request: MemberAuthorizeRequest = { phase, endpoint: toMemberEndpoint(endpoint), event: claim.event, delivery: { id: claim.id, key: claim.key }, body }
+  authorizeContext.set(request, { stored: endpoint, ...preloaded?.openedSubscription ? { opened: preloaded.openedSubscription } : {} })
+  const decision = await decide(policy, request)
   if (decision.action === "cancel") return await cancel(`not authorized: ${reasonText(decision.reason)}`)
   if (decision.action === "defer") {
     const delayMs = Math.min(maxDeferMs, Math.max(1000, decision.delayMs ?? defaultDeferMs))
@@ -154,12 +181,12 @@ export async function gateMemberClaim(installed: InstalledWebhooks, claim: Webho
   const hosts = endpoint.agent === subscriptionAgent ? userHosts : policy.trustedHosts ?? (isWorkers() ? [] : undefined)
   const replaced = decision.url !== undefined || decision.secret !== undefined
   if (replaced && (typeof decision.url !== "string" || typeof decision.secret !== "string")) return await cancel("the app gave a target without both a URL and a secret")
-  let json: string | undefined
+  let json: string | undefined = openedText
   if (decision.body !== undefined) {
     json = jsonStringify(decision.body)
     if (json === undefined) return await cancel("the app gave a body that is not JSON")
   }
-  return { go: true, hosts, ...replaced ? { target: { url: decision.url ?? "", secret: decision.secret ?? "" } } : {}, ...json === undefined ? {} : { body: json } }
+  return { go: true, endpoint, hosts, ...replaced ? { target: { url: decision.url ?? "", secret: decision.secret ?? "" } } : {}, ...json === undefined ? {} : { body: json } }
 }
 
 /** Asks the app before `createMemberEndpoint()` stores an endpoint. A refusal gives `WEBHOOKS_MEMBER_DENIED`. */
@@ -197,11 +224,21 @@ const workersOpenConnectionLimit = 6
 async function deliverToMembers(installed: InstalledWebhooks, policy: MemberSubscriptionPolicy, event: HubPackageEvent, errors: unknown[]): Promise<void> {
   if (!policy.events?.matches(event.name)) return
   const ids = new Set(await policy.events.endpoints(event)).values()
+  const preloaded = eventSubscriptions.get(event)
+  eventSubscriptions.delete(event)
+  const payload = eventBody(event)
   const deliver = async (): Promise<void> => {
     for (const id of ids) {
-      const endpoint = await installed.endpoints?.find(id)
+      const cached = preloaded?.get(id)
+      const endpoint = cached?.endpoint ?? await installed.endpoints?.find(id)
       if (!endpoint || endpoint.disabledAt !== null) continue
-      const [error] = await sendMemberEvent(endpoint.owner, id, event)
+      const [error] = await sendToLoadedMemberEndpoint(
+        installed,
+        endpoint,
+        payload,
+        { event: event.name, key: event.id, endpointId: id, sealBody: true, keepTerminal: true },
+        cached ? { openedSubscription: cached.opened } : undefined,
+      )
       if (error) errors.push(error)
     }
   }

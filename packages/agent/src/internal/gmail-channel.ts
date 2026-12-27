@@ -5,7 +5,7 @@ import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { acquireChannelStateLock } from "./channel-state.ts"
 import { redactCredentialText } from "./credential-redaction.ts"
-import { getGmailInboxMessage, getGmailMessage, gmailErrorStatus, gmailMailboxProfile, listGmailHistory, listGmailMessageIds, startGmailWatch } from "@vite-hub/channels/server/internal"
+import { getGmailMessageLabelsSettled, getGmailMessagesSettled, gmailErrorStatus, gmailMailboxProfile, listGmailHistory, listGmailMessageIds, startGmailWatch } from "@vite-hub/channels/server/internal/gmail"
 
 import type { ReplayChannelResult } from "../channel-replay.ts"
 import type { AgentChannelStateBinding } from "../types.ts"
@@ -17,6 +17,9 @@ const syncDeadlineMs = 4 * 60_000
 const stuckSyncMs = syncDeadlineMs + 60_000
 const watchRenewalMarginMs = 24 * 60 * 60_000
 const messageFetchConcurrency = 5
+const checkpointIntervalMs = 2_500
+const minimalBatchSize = 50
+const fullBatchSize = 20
 export const gmailDefaultMaxAttempts = 5
 const maxSkippedMessages = 100
 const failingAfterSyncs = 2
@@ -45,7 +48,12 @@ export interface GmailMailboxSync {
    */
   didWrite?: () => boolean
   /** Starts one Invocation per message with a stable Invocation ID. */
-  dispatch: (messages: GmailMessage[]) => Promise<ReplayChannelResult>
+  dispatch: (messages: GmailMessage[], options?: { prechecked?: true }) => Promise<ReplayChannelResult>
+  /**
+   * Optional batched pre-check run before fetching a page of messages from Gmail. Returns the subset of `ids` that
+   * already have a handled Invocation and do not need to be fetched or dispatched again.
+   */
+  areHandled?: (ids: readonly string[]) => Promise<ReadonlySet<string>>
   /**
    * Optional pre-check run before fetching a message from Gmail. Returns `true` when the message already has a handled
    * Invocation and does not need to be fetched or dispatched again.
@@ -319,93 +327,188 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
 
   let historyInboxIds = new Set<string>()
   const dispatchMessageIds = async (ids: readonly string[], retrying = false): Promise<boolean> => {
+    if (!ids.length) return true
+    const prechecked = Boolean(sync.areHandled || sync.isHandled)
+    const dispatchOptions = prechecked ? { prechecked: true as const } : undefined
     const deferredSettlements: SettlementEntry[] = []
-    for (let start = 0; start < ids.length; start += messageFetchConcurrency) {
+    let lastCheckpointAt = Date.now()
+    const handleFetchFailure = async (id: string, reason: unknown, batchSettlements: SettlementEntry[]): Promise<void> => {
+      if (!isMessageFailure(reason)) {
+        if (deferredSettlements.length) await settleBatch(deferredSettlements)
+        throw reason
+      }
+      const previousAttempt = progress.attempts ? new Map(Object.entries(progress.attempts)).get(id) : undefined
+      const count = (previousAttempt?.attempts ?? 0) + 1
+      const retry = count < maxAttempts
+      batchSettlements.push({ dispatched: false, failure: failureText(reason), id })
+      if (retry) {
+        await settleBatch([...deferredSettlements, ...batchSettlements])
+        deferredSettlements.length = 0
+        throw reason
+      }
+    }
+    let unhandledIds: readonly string[] = ids
+    if (sync.areHandled) {
+      if (lease.pastDeadline()) return false
+      lease.assertOwner()
+      const handledIds = await sync.areHandled(ids)
+      const remaining: string[] = []
+      for (const id of ids) {
+        if (handledIds.has(id)) deferredSettlements.push({ dispatched: true, failure: undefined, id })
+        else remaining.push(id)
+      }
+      unhandledIds = remaining
+    }
+    for (let windowStart = 0; windowStart < unhandledIds.length; windowStart += minimalBatchSize) {
       if (lease.pastDeadline()) {
         if (deferredSettlements.length) await settleBatch(deferredSettlements)
         return false
       }
       lease.assertOwner()
-      const batch = ids.slice(start, start + messageFetchConcurrency)
-      const batchSettlements: SettlementEntry[] = []
-      let toFetch = batch
-      if (sync.isHandled) {
-        const handledFlags = await Promise.all(batch.map(id => sync.isHandled!(id)))
+      let windowIds = unhandledIds.slice(windowStart, windowStart + minimalBatchSize)
+      if (!sync.areHandled && sync.isHandled) {
         const remaining: string[] = []
-        for (const [index, id] of batch.entries()) {
-          if (handledFlags[index]) batchSettlements.push({ dispatched: true, failure: undefined, id })
-          else remaining.push(id)
-        }
-        toFetch = remaining
-      }
-      if (!toFetch.length) {
-        deferredSettlements.push(...batchSettlements)
-        continue
-      }
-      const fetched = await Promise.allSettled(toFetch.map(id => retrying
-        ? getGmailMessage(client, id, sync.bodyLimit)
-        : historyInboxIds.has(id) ? getGmailMessage(client, id, sync.bodyLimit) : getGmailInboxMessage(client, id, sync.bodyLimit)))
-      const toDispatch: { id: string, message: GmailMessage }[] = []
-      for (const [index, id] of toFetch.entries()) {
-        const result = fetched[index]!
-        if (result.status === "rejected") {
-          if (!isMessageFailure(result.reason)) {
-            if (deferredSettlements.length) await settleBatch(deferredSettlements)
-            throw result.reason
+        for (let start = 0; start < windowIds.length; start += messageFetchConcurrency) {
+          const slice = windowIds.slice(start, start + messageFetchConcurrency)
+          const handledFlags = await Promise.all(slice.map(id => sync.isHandled!(id)))
+          for (const [index, id] of slice.entries()) {
+            if (handledFlags[index]) deferredSettlements.push({ dispatched: true, failure: undefined, id })
+            else remaining.push(id)
           }
-          const previousAttempt = progress.attempts ? new Map(Object.entries(progress.attempts)).get(id) : undefined
-          const count = (previousAttempt?.attempts ?? 0) + 1
-          const retry = count < maxAttempts
-          batchSettlements.push({ dispatched: false, failure: failureText(result.reason), id })
-          if (retry) {
-            await settleBatch([...deferredSettlements, ...batchSettlements])
+        }
+        windowIds = remaining
+      }
+      if (!windowIds.length) continue
+      let fullIds: string[] = windowIds
+      if (!retrying) {
+        const needMinimal = windowIds.filter(id => !historyInboxIds.has(id))
+        if (needMinimal.length) {
+          const labelResults = await getGmailMessageLabelsSettled(client, needMinimal)
+          const minimalById = new Map<string, PromiseSettledResult<string[] | undefined>>(
+            needMinimal.map((id, index) => [id, labelResults[index]!]),
+          )
+          const inboxIds: string[] = []
+          const minimalSettlements: SettlementEntry[] = []
+          for (const id of windowIds) {
+            if (historyInboxIds.has(id)) {
+              inboxIds.push(id)
+              continue
+            }
+            const result = minimalById.get(id)!
+            if (result.status === "rejected") {
+              await handleFetchFailure(id, result.reason, minimalSettlements)
+              continue
+            }
+            if (result.value?.includes("INBOX")) inboxIds.push(id)
+            else minimalSettlements.push({ dispatched: true, failure: undefined, id })
+          }
+          if (minimalSettlements.some(entry => entry.failure !== undefined)) {
+            await settleBatch([...deferredSettlements, ...minimalSettlements])
             deferredSettlements.length = 0
-            throw result.reason
           }
-          continue
+          else if (minimalSettlements.length) {
+            deferredSettlements.push(...minimalSettlements)
+          }
+          fullIds = inboxIds
         }
-        const message = result.value
-        if (message && (retrying || message.labelIds.includes("INBOX"))) toDispatch.push({ id, message })
-        else batchSettlements.push({ dispatched: true, failure: undefined, id })
       }
-      if (!toDispatch.length && !batchSettlements.some(entry => entry.failure !== undefined)) {
-        deferredSettlements.push(...batchSettlements)
-        continue
-      }
-      let firstDispatchError: unknown
-      let hasDispatchError = false
-      if (toDispatch.length) {
+      for (let fetchStart = 0; fetchStart < fullIds.length; fetchStart += fullBatchSize) {
         if (lease.pastDeadline()) {
-          if (deferredSettlements.length || batchSettlements.length) await settleBatch([...deferredSettlements, ...batchSettlements])
+          if (deferredSettlements.length) await settleBatch(deferredSettlements)
           return false
         }
         lease.assertOwner()
-        const dispatched = await Promise.allSettled(toDispatch.map(entry => sync.dispatch([entry.message])))
-        for (const [index, entry] of toDispatch.entries()) {
-          const result = dispatched[index]!
+        const fetchChunk = fullIds.slice(fetchStart, fetchStart + fullBatchSize)
+        const fetched = await getGmailMessagesSettled(client, fetchChunk, sync.bodyLimit)
+        const batchSettlements: SettlementEntry[] = []
+        const toDispatch: { id: string, message: GmailMessage }[] = []
+        for (const [index, id] of fetchChunk.entries()) {
+          const result = fetched[index]!
           if (result.status === "rejected") {
-            if (!hasDispatchError) {
-              hasDispatchError = true
-              firstDispatchError = result.reason
-            }
+            await handleFetchFailure(id, result.reason, batchSettlements)
             continue
           }
-          const failed = result.value.failed > 0 || result.value.items.some(item => item.reason === "existing" && item.invocationStatus === "failed")
-          batchSettlements.push({ dispatched: true, failure: failed ? "The Invocation failed." : undefined, id: entry.id })
+          const message = result.value
+          if (message && (retrying || message.labelIds.includes("INBOX"))) toDispatch.push({ id, message })
+          else batchSettlements.push({ dispatched: true, failure: undefined, id })
         }
-      }
-      if (deferredSettlements.length || batchSettlements.length) {
+        if (!toDispatch.length && !batchSettlements.some(entry => entry.failure !== undefined)) {
+          deferredSettlements.push(...batchSettlements)
+          continue
+        }
+        if (!toDispatch.length) {
+          await settleBatch([...deferredSettlements, ...batchSettlements])
+          deferredSettlements.length = 0
+          continue
+        }
+        let nextIndex = 0
+        let stoppedByDeadline = false
+        let firstDispatchError: unknown
+        let hasDispatchError = false
+        let checkpointError: unknown
+        let checkpointInFlight = false
+        let checkpointTask: Promise<void> = Promise.resolve()
+        const workerCount = Math.min(messageFetchConcurrency, toDispatch.length)
+        await Promise.all(Array.from({ length: workerCount }, async () => {
+          while (nextIndex < toDispatch.length) {
+            if (hasDispatchError || checkpointError !== undefined) return
+            if (lease.pastDeadline()) {
+              stoppedByDeadline = true
+              return
+            }
+            const entry = toDispatch[nextIndex++]!
+            try {
+              lease.assertOwner()
+              const result = dispatchOptions
+                ? await sync.dispatch([entry.message], dispatchOptions)
+                : await sync.dispatch([entry.message])
+              const failed = result.failed > 0 || result.items.some(item => item.reason === "existing" && item.invocationStatus === "failed")
+              batchSettlements.push({ dispatched: true, failure: failed ? "The Invocation failed." : undefined, id: entry.id })
+              if (!checkpointInFlight && !hasDispatchError && checkpointError === undefined && !lease.pastDeadline() && Date.now() - lastCheckpointAt >= checkpointIntervalMs) {
+                const snapshot = [...deferredSettlements, ...batchSettlements]
+                if (snapshot.length) {
+                  deferredSettlements.length = 0
+                  batchSettlements.length = 0
+                  lastCheckpointAt = Date.now()
+                  checkpointInFlight = true
+                  checkpointTask = settleBatch(snapshot, true).catch((error: unknown) => {
+                    checkpointError ??= error
+                  }).finally(() => {
+                    checkpointInFlight = false
+                  })
+                }
+              }
+            }
+            catch (error) {
+              if (!hasDispatchError) {
+                hasDispatchError = true
+                firstDispatchError = error
+              }
+            }
+          }
+        }))
+        await checkpointTask
         const allSettlements = [...deferredSettlements, ...batchSettlements]
-        const finishesImmediately = start + messageFetchConcurrency >= ids.length
-          && !retrying
-          && !progress.nextPageToken
-          && !hasDispatchError
-          && !progress.retryIds.length
-          && !allSettlements.some(entry => entry.failure !== undefined)
-        await settleBatch(allSettlements, !finishesImmediately)
         deferredSettlements.length = 0
+        batchSettlements.length = 0
+        if (checkpointError !== undefined) throw checkpointError
+        if (allSettlements.length) {
+          const isLast = !stoppedByDeadline
+            && windowStart + minimalBatchSize >= unhandledIds.length
+            && fetchStart + fullBatchSize >= fullIds.length
+          const finishesImmediately = isLast
+            && !retrying
+            && !progress.nextPageToken
+            && !hasDispatchError
+            && !progress.retryIds.length
+            && !allSettlements.some(entry => entry.failure !== undefined)
+          const persist = !finishesImmediately && (!stoppedByDeadline || hasDispatchError)
+          await settleBatch(allSettlements, persist)
+          if (persist) lastCheckpointAt = Date.now()
+        }
+        if (hasDispatchError) throw firstDispatchError
+        if (stoppedByDeadline) return false
       }
-      if (hasDispatchError) throw firstDispatchError
     }
     if (deferredSettlements.length) {
       const finishesImmediately = !retrying

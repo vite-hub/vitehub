@@ -92,17 +92,6 @@ function githubBodyImagePath(value: string): string | undefined {
   }
 }
 
-async function existingWorkspaceImagePath<TRuntimeConfig extends AgentRuntimeConfig>(
-  context: AgentChannelDeliveryEffectContext<TRuntimeConfig>,
-  path: string,
-): Promise<string | undefined> {
-  const normalized = githubBodyImagePath(path)
-  if (!normalized || !context.workspace) return
-  const stat = await context.workspace.fs.stat(normalized).catch(() => undefined)
-  if (!stat || stat.type !== "file") return
-  return normalized
-}
-
 async function githubBodyImageArtifacts<TRuntimeConfig extends AgentRuntimeConfig>(
   context: AgentChannelDeliveryEffectContext<TRuntimeConfig>,
   body: string | undefined,
@@ -111,25 +100,30 @@ async function githubBodyImageArtifacts<TRuntimeConfig extends AgentRuntimeConfi
   provider: ForgeProvider,
 ): Promise<PublishedAgentDeliveryArtifact[]> {
   if (!body || !context.workspace || options.artifacts === false) return []
-  const paths = new Set<string>()
-  const collect = async (value: string) => {
-    const path = await existingWorkspaceImagePath(context, value)
-    if (path) paths.add(path)
+  const candidates = new Set<string>()
+  const collect = (value: string) => {
+    const normalized = githubBodyImagePath(value)
+    if (normalized) candidates.add(normalized)
   }
   for (const match of body.matchAll(/!\[[^\]\r\n]*\]\(\s*<?(\.?\/?(?:[\w.-]+\/)*[\w.-]+\.(?:gif|jpe?g|png|svg|webp))>?\s*\)/gi)) {
-    await collect(match[1])
+    collect(match[1]!)
   }
   for (const match of body.matchAll(/(?<!!)\[[^\]\r\n]*\]\(\s*<?(\.?\/?(?:[\w.-]+\/)*[\w.-]+\.(?:gif|jpe?g|png|svg|webp))>?\s*\)/gi)) {
-    await collect(match[1])
+    collect(match[1]!)
   }
   for (const match of body.matchAll(/(^|\s)((?:\.\/)?(?:[\w.-]+\/)*[\w.-]+\.(?:gif|jpe?g|png|svg|webp))(?![\w.-])/gi)) {
-    await collect(match[2])
+    collect(match[2]!)
   }
-  if (!paths.size) return []
+  if (!candidates.size) return []
+  const paths = (await Promise.all([...candidates].map(async (normalized) => {
+    const stat = await context.workspace!.fs.stat(normalized).catch(() => undefined)
+    return stat?.type === "file" ? normalized : undefined
+  }))).filter((path): path is string => path !== undefined)
+  if (!paths.length) return []
   const branch = options.artifacts && options.artifacts.branch || "vitehub-agent-assets"
   const pathPrefix = options.artifacts && options.artifacts.pathPrefix || "vitehub-agent-assets"
   await ensureGitHubArtifactBranch(provider, command, branch)
-  return await publishWorkspaceArtifacts(context, [...paths].map(path => ({ path, placement: "inline" })), {
+  return await publishWorkspaceArtifacts(context, paths.map(path => ({ path, placement: "inline" })), {
     prefix: `${pathPrefix}/pr-${command.issueNumber}/${context.run?.runId || command.commentId}`,
     publish: async input => await publishGitHubArtifact(provider, command, branch, input),
   })

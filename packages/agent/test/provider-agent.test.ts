@@ -7329,7 +7329,10 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("times out a provider turn and releases its resources", async () => {
-    fakeTimers()
+    const deadline = new AbortController()
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const timer = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 250 ? deadline.signal : timeout(ms))
+    onTestFinished(() => timer.mockRestore())
     const threadId = "thread-timeout"
     let reportTurnStarted!: () => void
     const turnStarted = new Promise<void>((resolve) => { reportTurnStarted = resolve })
@@ -7344,7 +7347,8 @@ cli_auth_credentials_store = "keyring"
 
     const rejected = expect(result).rejects.toMatchObject({ name: "TimeoutError" })
     await turnStarted
-    await vi.advanceTimersByTimeAsync(250)
+    expect(timer).toHaveBeenCalledWith(250)
+    deadline.abort(new DOMException("Timed out", "TimeoutError"))
     await rejected
     expect(provider.interrupt).toHaveBeenCalledOnce()
     expect(provider.close).toHaveBeenCalledOnce()

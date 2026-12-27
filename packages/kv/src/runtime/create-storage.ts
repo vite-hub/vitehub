@@ -3,7 +3,7 @@ import { createStorage, normalizeKey } from "unstorage"
 import type { Driver, StorageValue, TransactionOptions } from "unstorage"
 
 import { kvErrorDiagnostics } from "../error-diagnostics.ts"
-import { assertKVKeyLength, assertKVTextValue, isDriverKeyLengthChecked, kvBytesAbove, kvMaxKeyBytes } from "../errors.ts"
+import { assertKVKeyLength, assertKVTextValue, isDriverKeyLengthChecked, kvBytesAbove, kvMaxKeyBytes, markStorageSupportsRawText } from "../errors.ts"
 import { kvBatchConcurrency, setItemsOneByOne } from "./batch.ts"
 import { normalizeKVListPrefix } from "./list-prefix.ts"
 
@@ -13,6 +13,8 @@ export interface KVBatchStorage {
   getMany(keys: readonly string[], options?: TransactionOptions): Promise<unknown[]>
   /** Reads a driver's own list results, including keys written before the key limit. */
   getListedValues(keys: readonly string[]): Promise<unknown[]>
+  /** Removes keys in batches when the underlying driver supports batch deletion. */
+  removeItems?(keys: readonly string[], options?: TransactionOptions): Promise<void>
   setMany(entries: readonly { key: string, value: StorageValue | undefined }[], options?: TransactionOptions): Promise<void>
 }
 
@@ -57,8 +59,11 @@ export function serializeKVValue(value: unknown, operation: "deleteIfEquals" | "
 }
 
 /** Gives `clear(prefix)` the text-prefix meaning of `list({ prefix })`, and adds the batch methods. */
-export function createKVStorage(driver: Driver & { validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void> }) {
-  const { getItem, getItemRaw, getItems, getMeta, hasItem, removeItem, setItem, setItemRaw, setItems } = driver
+export function createKVStorage(driver: Driver & {
+  removeItems?: (keys: readonly string[], options?: TransactionOptions) => Promise<void>
+  validateBatch?: (items: Parameters<NonNullable<Driver["setItems"]>>[0], removals: string[], options?: TransactionOptions) => void | Promise<void>
+}) {
+  const { getItem, getItemRaw, getItems, getMeta, hasItem, removeItem, removeItems, setItem, setItemRaw, setItems } = driver
   const rawDriver = { ...driver }
   let listedStorage: ReturnType<typeof createStorage> | undefined
   const getListedStorage = () => (listedStorage ??= createStorage({ driver: rawDriver }))
@@ -78,9 +83,16 @@ export function createKVStorage(driver: Driver & { validateBatch?: (items: Param
     if (getMeta) driver.getMeta = guardKey(getMeta)
     driver.hasItem = guardKey(hasItem)
     if (removeItem) driver.removeItem = guardKey(removeItem)
+    if (removeItems) {
+      driver.removeItems = (keys, options) => {
+        for (const key of keys) assertKVKeyLength(key)
+        return removeItems.call(driver, keys, options)
+      }
+    }
     if (setItemRaw) driver.setItemRaw = guardKey(setItemRaw)
     if (setItems) driver.setItems = guardItems(setItems)
   }
+  const guardedRemoveItems = driver.removeItems
   if (setItem) {
     driver.setItem = (key, text, options) => {
       if (!keyLengthChecked) assertKVKeyLength(key)
@@ -117,6 +129,13 @@ export function createKVStorage(driver: Driver & { validateBatch?: (items: Param
       return readMany(storage, keys, options)
     },
     getListedValues: keys => readMany(getListedStorage(), keys),
+    ...(guardedRemoveItems ? {
+      async removeItems(keys: readonly string[], options: TransactionOptions = {}) {
+        if (keys.length === 0) return
+        const normalized = keys.map(key => normalizeKey(key))
+        await guardedRemoveItems.call(driver, normalized, options)
+      },
+    } : {}),
     async setMany(entries, options) {
       if (!Array.isArray(entries)) throw kvErrorDiagnostics.KV_INVALID_BATCH({ operation: "setMany" })
       const latest = new Map<string, StorageValue | undefined>()
@@ -135,8 +154,13 @@ export function createKVStorage(driver: Driver & { validateBatch?: (items: Param
       for (const { value } of writes) assertKVTextValue(value, "setMany")
       await driver.validateBatch?.(writes, removals, options)
       if (writes.length > 0) await writeBatch(writes, options)
-      if (removals.length > 0) await mapWithLimit(removals, kvBatchConcurrency, async key => removeItem ? removeItem.call(driver, key, options ?? {}) : storage.removeItem(key, options))
+      if (removals.length > 0) {
+        if (removeItems) await removeItems.call(driver, removals, options ?? {})
+        else await mapWithLimit(removals, kvBatchConcurrency, async key => removeItem ? removeItem.call(driver, key, options ?? {}) : storage.removeItem(key, options))
+      }
     },
   }
-  return Object.assign(storage, batch)
+  const result = Object.assign(storage, batch)
+  markStorageSupportsRawText(result)
+  return result
 }

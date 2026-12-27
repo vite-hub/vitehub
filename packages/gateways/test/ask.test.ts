@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ask, cliproxy, cloudflare, defineAiGateway, typesafe, vercel } from "../src/index.ts"
 import { askAiGateway } from "../src/internal.ts"
+import { prepareJevQuestions } from "../src/jev.ts"
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -293,6 +294,76 @@ describe("gateway.ask()", () => {
     mutableQuestions.flag = ask.if("Is it spam?")
     await typesafe({ apiKey: "ts-key", fetch }).ask("state", mutableQuestions)
     expect(sentPrompts).toEqual(["Is it urgent?", "Is it spam?"])
+  })
+
+  it("leaves caller metadata mutable and reads frozen accessors afresh", () => {
+    const metadata = { count: 0 }
+    const category = { ...ask.choice("Which?", { a: "First", b: "Second" }), metadata }
+    prepareJevQuestions({ category })
+    expect(Object.isFrozen(metadata)).toBe(false)
+
+    let prompt = "First?"
+    const check = Object.freeze({ ...ask.if(prompt), get instructions() { return prompt } })
+    const questions = Object.freeze({ check })
+    prepareJevQuestions(questions)
+    prompt = "Second?"
+    expect(prepareJevQuestions(questions)[0]!.advocaat.instructions).toBe(prompt)
+  })
+
+  it("reads inherited instructions on frozen questions afresh", () => {
+    let prompt = "First?"
+    class Check {
+      readonly type = "if" as const
+      readonly threshold = 0.5
+      get instructions() { return prompt }
+    }
+    const questions = Object.freeze({ check: Object.freeze(new Check()) })
+    prepareJevQuestions(questions)
+    prompt = "Second?"
+    expect(prepareJevQuestions(questions)[0]!.advocaat.instructions).toBe(prompt)
+  })
+
+  it("refreshes prepared question and choice order after reinsertion", () => {
+    const criteria = { groceries: "Food shops.", rent: "Housing." }
+    const category = ask.choice("Which category fits?", criteria)
+    const questions = { category, urgent: ask.if("Is it urgent?") }
+    prepareJevQuestions(questions)
+    Reflect.deleteProperty(questions, "category")
+    questions.category = category
+    expect(prepareJevQuestions(questions).map(item => item.name)).toEqual(["urgent", "category"])
+
+    Reflect.deleteProperty(criteria, "groceries")
+    criteria.groceries = "Food shops."
+    const choice = prepareJevQuestions(questions)[1]!.wire
+    expect("criteria" in choice && Object.keys(choice.criteria ?? {})).toEqual(["rent", "groceries"])
+  })
+
+  it("caches prepared questions in a WeakMap with frozen outputs and invalidates on nested mutations", () => {
+    const criteria = { groceries: "Food shops.", rent: "Housing." }
+    const questions = {
+      category: ask.choice("Which category fits?", criteria),
+      urgent: ask.if("Is it urgent?"),
+    }
+    const first = prepareJevQuestions(questions)
+    const second = prepareJevQuestions(questions)
+    expect(second).toBe(first)
+    expect(Object.isFrozen(first)).toBe(true)
+    expect(Object.isFrozen(first[0])).toBe(true)
+    expect(Object.isFrozen(first[0]!.advocaat)).toBe(true)
+    expect(Object.isFrozen(first[0]!.wire)).toBe(true)
+    expect(Object.isFrozen(questions)).toBe(false)
+    expect(Object.isFrozen(questions.urgent)).toBe(false)
+
+    criteria.groceries = "Supermarkets."
+    const afterCriteriaMutation = prepareJevQuestions(questions)
+    expect(afterCriteriaMutation).not.toBe(first)
+    expect(afterCriteriaMutation[0]!.wire).toMatchObject({ criteria: { groceries: "Supermarkets.", rent: "Housing." } })
+
+    const mutable = questions as Record<string, ReturnType<typeof ask.if> | typeof questions.category>
+    mutable.extra = ask.if("Extra check?")
+    const afterKeyAdd = prepareJevQuestions(questions)
+    expect(afterKeyAdd).not.toBe(afterCriteriaMutation)
+    expect(afterKeyAdd.map(item => item.name)).toEqual(["category", "urgent", "extra"])
   })
 
   it("records request usage even when response validation rejects a missing answer", async () => {

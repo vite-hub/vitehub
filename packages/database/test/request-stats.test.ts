@@ -206,4 +206,20 @@ describe("database request stats", () => {
     expect(set.mock.calls[0]![0]).toMatchObject({ database: { calls: 1 } })
   })
 
+  it("short-circuits nested runWithDatabaseRequestStats calls so the outer request reports once", async () => {
+    const outer = requestWithLogger()
+    const inner = requestWithLogger()
+
+    const result = await runWithDatabaseRequestStats(outer.event, () =>
+      runWithDatabaseRequestStats(inner.event, async () => {
+        await trackDatabaseCall(() => wait(1))
+        return "ok"
+      }))
+
+    expect(result).toBe("ok")
+    expect(outer.set).toHaveBeenCalledOnce()
+    expect(outer.set.mock.calls[0]![0]).toMatchObject({ database: { calls: 1, maxConcurrent: 1 } })
+    expect(inner.set).not.toHaveBeenCalled()
+  })
+
 })

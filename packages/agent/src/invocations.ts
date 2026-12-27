@@ -4,6 +4,7 @@ import { boxedPrimitive } from "./internal/boxed-primitive.ts"
 import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
 import { registerAgentInvocationsStore } from "./internal/invocation-store.ts"
+import { collectTriggerLabels } from "./invocations/trigger-labels.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { arrayBufferByteLength, isAggregateErrorValue, isArray, isArrayBufferView, isDateValue, isInstance, isRegExpValue, reflectedMapEntries, reflectedSetValues } from "./internal/intrinsic-values.ts"
@@ -487,6 +488,7 @@ interface AgentInvocationBindOptions {
   agentName?: string
   cancellationDriver?: AgentInvocationCancellationDriver
   deferClaim?: boolean
+  hasCapacity?: boolean
   executionMode?: AgentInvocationRecord["executionMode"]
   driverAtMostOnce?: boolean
   enforcement?: AgentInvocationsOptions["enforcement"]
@@ -589,7 +591,7 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   /** Persist resolved run metadata while this journal owns the execution claim. */
   setRunMetadata(run: AgentRunMetadata): Promise<boolean>
   /** Registers this run and checks durable cancellation before setup or dispatch consumes {@link abortSignal}. */
-  watchCancellation(driver: AgentInvocationCancellationDriver): Promise<void>
+  watchCancellation(driver: AgentInvocationCancellationDriver, options?: { deferPoll?: boolean }): Promise<void>
 }
 
 
@@ -1506,10 +1508,12 @@ export function applyAgentInvocationStoreUpdate(
 }
 
 export function applyAgentInvocationStoreUpdateWithBudget(
-  record: AgentInvocationRecord,
-  input: AgentInvocationStoreUpdateInput,
-  budgetState?: AgentInvocationObservationBudgetState,
+  record: AgentInvocationRecord, input: AgentInvocationStoreUpdateInput, budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
+  return applyStoreUpdate(record, input, budgetState)
+}
+
+function applyStoreUpdate(record: AgentInvocationRecord, input: AgentInvocationStoreUpdateInput, budgetState?: AgentInvocationObservationBudgetState, appendIdentities?: Set<string | undefined>): AgentInvocationRecord {
   if (input.observations?.length) {
     if (input.observation || input.appendObservation || input.appendObservations) {
       throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
@@ -1527,7 +1531,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     }
     return updated
   }
-  if (input.appendObservations) return appendObservationBatch(record, input, budgetState, applyAgentInvocationStoreUpdateWithBudget)
+  if (input.appendObservations) return appendObservationBatch(record, input, budgetState, applyStoreUpdate)
   const { appendObservation: appended, otlpAgentName } = input
   const otlpHarness = record.origin === "otlp" && input.appendObservation ? input.otlpHarness : undefined
   const isAppend = input.appendObservation !== undefined
@@ -1541,7 +1545,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     if (input.observation) throw agentDiagnostics.AGENT_R0898({ message: "[vitehub] Append and update observations cannot be combined." })
     const identity = observationIdentity({ ...input.appendObservation, sequence: 0 })
     if (!identity) throw agentDiagnostics.AGENT_R0899({ message: "[vitehub] Appended observations require a stable identity." })
-    if (record.observations.some(observation => observationIdentity(observation) === identity)) {
+    if (appendIdentities?.has(identity) ?? record.observations.some(observation => observationIdentity(observation) === identity)) {
       if (!otlpHarness) return record
       const updated = { ...record }
       reconcileOtlpMetadata(updated, input.appendObservation, otlpHarness, otlpAgentName)
@@ -1582,7 +1586,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   if (terminalStatus(record.status) && input.observation && !recoverableOutcomeObservation(input.observation)) return record
   if (terminalStatus(record.status) && !input.observation && !input.observationsTruncated) return record
   const incomingObservation = input.observation
-  const duplicateObservation = incomingObservation !== undefined
+  const duplicateObservation = !isAppend && incomingObservation !== undefined
     && record.observations.some(observation => sameObservation(observation, incomingObservation))
   const status = input.status && (!terminalStatus(record.status) || input.status === record.status)
     ? input.status
@@ -1853,6 +1857,11 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
     listAgentNames() {
       return [...new Set([...records.values()].flatMap(record => record.agentName?.trim() || []))]
         .sort()
+    },
+    listTriggeredBy(agentName) {
+      const labels = new Set<string>()
+      collectTriggerLabels(labels, records.values(), agentName?.trim())
+      return [...labels].sort()
     },
     listCapabilityIds(agentName) {
       const selectedAgent = agentName?.trim()
@@ -2405,7 +2414,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           }
         }
         if (claim === false && driverDispatched && !finished) requestCancellation()
-        if (ownsRecord) {
+        if (ownsRecord && !(attempt === 1 && createdNew && !bindOptions.deferClaim && !bindOptions.hasCapacity)) {
           const latest = await boundedStore(() => store.getSummary(recordId))
           if (latest && latest !== storeOperationTimedOut) {
             readCancellationRequest(latest)
@@ -2835,7 +2844,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         async finish(status, error) {
           if (finished) {
             stopWatchingCancellation()
-            return
+            return releaseClaim()
           }
           if (finishing) return
           finishing = true
@@ -3090,19 +3099,18 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             timestamp: new Date().toISOString(),
           })
         },
-        async watchCancellation(driver) {
+        async watchCancellation(driver, watchOptions) {
           if (finished || finishing) return
-          if (unregisterCancellation) {
-            await cancellationRegistration
-            await pollCancellationRequest()
-            return
+          if (!unregisterCancellation) {
+            cancellationDriver = driver
+            unregisterCancellation = registerAgentInvocationCancellation(store, recordId, { abort: requestCancellation, driver: () => driverDispatched ? driver : undefined, ownerId: cancellationOwnerId })
+            cancellationPolling = setInterval(() => { void pollCancellationRequest().catch(() => undefined) }, CLAIM_RENEW_INTERVAL_MS)
+            unrefTimer(cancellationPolling)
           }
-          cancellationDriver = driver
-          unregisterCancellation = registerAgentInvocationCancellation(store, recordId, { abort: requestCancellation, driver: () => driverDispatched ? driver : undefined, ownerId: cancellationOwnerId })
-          cancellationPolling = setInterval(() => { void pollCancellationRequest().catch(() => undefined) }, CLAIM_RENEW_INTERVAL_MS)
-          unrefTimer(cancellationPolling)
+          if (!strict && watchOptions?.deferPoll) return
+          if (cancellationRegistration) return cancellationRegistration.then(() => pollCancellationRequest())
           cancellationRegistration = pollCancellationRequest(true)
-          await cancellationRegistration
+          return cancellationRegistration
         },
       }
     },
@@ -3301,10 +3309,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         const page = await publicStore(() => store.list({ ...(selectedAgent ? { agentName: selectedAgent } : {}), cursor, limit: MAX_LIST_LIMIT }))
         if (page.cursor && seenCursors.has(page.cursor)) throw invocationDiagnostics.AGENT_INVOCATION_CURSOR_REPEATED()
         if (page.cursor) seenCursors.add(page.cursor)
-        for (const invocation of page.invocations) {
-          const label = invocation.annotations?.triggeredBy
-          if (typeof label === "string" && label.trim()) triggeredBy.add(label.trim())
-        }
+        collectTriggerLabels(triggeredBy, page.invocations)
         cursor = page.cursor
       } while (cursor)
       return [...triggeredBy].sort()

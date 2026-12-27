@@ -8,7 +8,12 @@ const hasDirectiveLinePattern = /^[\t ]*:/m
 const literalIndicatorPattern = /```|~~~|\t| {4}|<(?:code|pre|script|style|textarea|kbd|samp|var)(?:[\s/>]|$)|:{1,2}(?:code|pre|script|style|textarea|kbd|samp|var)(?:[\s[{]|$)/i
 const backtickSyntaxPattern = /(?:[\\<]|\]\(|(?<!\{)\{(?!\{))/
 
-const parseForPrepare = createMarkdownParser({ autoUnwrap: false, plugins: templatePlugins(...htmlPlugins) })
+let prepareParser: ReturnType<typeof createMarkdownParser> | undefined
+
+function getPrepareParser() {
+  prepareParser ??= createMarkdownParser({ autoUnwrap: false, plugins: templatePlugins(...htmlPlugins) })
+  return prepareParser
+}
 
 const identity = (rendered: string) => rendered
 
@@ -69,7 +74,7 @@ export async function prepareTemplate(source: string) {
       else visit(node.slice(2) as Node[], literal || (node[0] !== null && literalHtmlTags.has(node[0])))
     }
   }
-  visit((await parseForPrepare(masked)).nodes)
+  visit((await getPrepareParser()(masked)).nodes)
   if (!inCode.size) {
     if (source.includes("::")) validateBranches(source)
     return { template: source, restore: identity }

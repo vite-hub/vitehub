@@ -14,8 +14,8 @@ import type {
 } from "../types.ts"
 import type { ReplayChannelResult } from "../channel-replay.ts"
 import type { AgentStateCacheMutation } from "./state-lock.ts"
-import type { WebhookQueue, WebhookQueueDelivery, WebhookQueueRegistration } from "@vite-hub/channels/server/internal"
-import { hasWebhookQueue } from "@vite-hub/channels/server/internal"
+import type { WebhookQueue, WebhookQueueDelivery, WebhookQueueRegistration } from "@vite-hub/channels/server/internal/inbound"
+import { hasWebhookQueue } from "@vite-hub/channels/server/internal/inbound"
 import { isResponse } from "./response.ts"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 

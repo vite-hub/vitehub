@@ -25,23 +25,68 @@ export function chatContextModelText(part: { data?: unknown, type: string }): st
 const separator = " · "
 const replyLinePrefix = "↪ replying to "
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const headerTimeFormatters = new Map<string, Intl.DateTimeFormat | null>()
+const maxHeaderTimeFormatters = 64
+
+function getHeaderTimeFormatter(timeZone: string): Intl.DateTimeFormat | null {
+  const cached = headerTimeFormatters.get(timeZone)
+  if (cached !== undefined) return cached
+  let formatter: Intl.DateTimeFormat | null
+  try {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      day: "2-digit",
+      hour: "2-digit",
+      hourCycle: "h23",
+      minute: "2-digit",
+      month: "2-digit",
+      second: "2-digit",
+      timeZone,
+      timeZoneName: "longOffset",
+      weekday: "short",
+      year: "numeric",
+    })
+  }
+  catch {
+    formatter = null
+  }
+  if (headerTimeFormatters.size >= maxHeaderTimeFormatters) {
+    const oldest = headerTimeFormatters.keys().next().value
+    if (oldest !== undefined) headerTimeFormatters.delete(oldest)
+  }
+  headerTimeFormatters.set(timeZone, formatter)
+  return formatter
+}
+
+export function isValidChatHeaderTimeZone(timeZone: string): boolean {
+  return getHeaderTimeFormatter(timeZone) !== null
+}
 
 export function formatChatHeaderTime(time: number, timeZone: string, short = false): string {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
-    day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-    minute: "2-digit",
-    month: "2-digit",
-    second: "2-digit",
-    timeZone,
-    timeZoneName: "longOffset",
-    weekday: "short",
-    year: "numeric",
-  }).formatToParts(new Date(time)).map(part => [part.type, part.value]))
-  if (short) return `${parts.weekday} ${parts.hour}:${parts.minute}`
-  const offset = parts.timeZoneName === "GMT" ? "+00:00" : parts.timeZoneName?.replace("GMT", "")
-  return `${parts.weekday} ${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} ${offset}`
+  const formatter = getHeaderTimeFormatter(timeZone)
+  if (!formatter) new Intl.DateTimeFormat("en-US", { timeZone })
+  let weekday = ""
+  let year = ""
+  let month = ""
+  let day = ""
+  let hour = ""
+  let minute = ""
+  let second = ""
+  let timeZoneName = ""
+  for (const part of formatter!.formatToParts(time)) {
+    switch (part.type) {
+      case "weekday": weekday = part.value; break
+      case "year": year = part.value; break
+      case "month": month = part.value; break
+      case "day": day = part.value; break
+      case "hour": hour = part.value; break
+      case "minute": minute = part.value; break
+      case "second": second = part.value; break
+      case "timeZoneName": timeZoneName = part.value; break
+    }
+  }
+  if (short) return `${weekday} ${hour}:${minute}`
+  const offset = timeZoneName === "GMT" ? "+00:00" : timeZoneName.replace("GMT", "")
+  return `${weekday} ${year}-${month}-${day} ${hour}:${minute}:${second} ${offset}`
 }
 
 /** `[Tue 2026-11-03 13:05:22 +01:00 · msg 812 · photo AgADxyz]`, or `""` without fields. */

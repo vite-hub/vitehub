@@ -86,9 +86,8 @@ function methodProxy(client: Pick<ConnectionRuntimeClient, "call">, path: string
   const call = (input?: unknown, options?: { signal?: AbortSignal }) => connectionResult(() => client.call(path, input, options))
   return new Proxy(call, {
     get(_target, property) {
-      const key = v.safeParse(v.string(), property)
-      if (!key.success || key.output === "then" || key.output === "toJSON") return undefined
-      return methodProxy(client, `${path}.${key.output}`)
+      if (typeof property !== "string" || property === "then" || property === "toJSON") return undefined
+      return methodProxy(client, `${path}.${property}`)
     },
   })
 }
@@ -122,11 +121,10 @@ export function useConnection(name: string, options: UseConnectionOptions = {}):
       if (property === "name") return target.name
       if (property === "fetch") return (input: string | URL, init?: ConnectionFetchInit) => connectionResult(() => resolveClient().fetch(input, init))
       if (property === "status") return () => connectionResult(() => connectionStatus(name))
-      const key = v.safeParse(v.string(), property)
-      if (!key.success || key.output === "then" || key.output === "toJSON") return undefined
+      if (typeof property !== "string" || property === "then" || property === "toJSON") return undefined
       return methodProxy({
         call: (action, input, callOptions) => resolveClient().call(action, input, callOptions),
-      }, key.output)
+      }, property)
     },
   })
 }

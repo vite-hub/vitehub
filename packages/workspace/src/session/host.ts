@@ -970,6 +970,20 @@ async function materializeWorkspace(
   return { revision: revision?.revision ?? (matchesRetained ? retained?.revision : undefined), snapshot }
 }
 
+function publishedEntries(baseline: WorkspaceSnapshot, diff: WorkspaceDiff): WorkspaceEntry[] {
+  const changes = new Map(diff.entries.map(entry => [entry.path, entry]))
+  const entries: WorkspaceEntry[] = []
+  for (const path of Object.keys(baseline.entries)) {
+    const change = changes.get(path)
+    const entry = change ? change.after : baseline.entries[path]
+    if (entry) entries.push({ path, ...entry })
+  }
+  for (const { path, after } of diff.entries) {
+    if (after && !baseline.entries[path]) entries.push({ path, ...after })
+  }
+  return entries
+}
+
 async function commitHostChanges(
   workspace: Workspace,
   diff: WorkspaceDiff,
@@ -1218,15 +1232,7 @@ export async function createHostedWorkspaceSession(
           ? { ...capturedState, snapshot: sanitizedCapturedSnapshot }
           : undefined
         const nextBaseline = nextAttachedState?.snapshot || await createSnapshotFromEntries(
-          Object.entries(baseline.entries)
-            .filter(([path]) => !publicationDiff.entries.some(entry => entry.path === path && !entry.after))
-            .map(([path, entry]) => {
-              const changed = publicationDiff.entries.find(item => item.path === path)?.after
-              return { path, ...(changed || entry) }
-            })
-            .concat(publicationDiff.entries
-              .filter(entry => entry.after && !baseline.entries[entry.path])
-              .map(entry => ({ path: entry.path, ...entry.after! }))),
+          publishedEntries(baseline, publicationDiff),
           commitOptions?.message || "host-commit",
         )
         for (const entry of sanitizedPaths) {

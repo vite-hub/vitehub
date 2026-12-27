@@ -34,6 +34,8 @@ export interface EgressProxy {
   close(): Promise<void>
   /** Calls `listener` for each connection that the proxy refuses. Returns a function that stops it. */
   onBlocked(listener: (block: EgressBlock) => void): () => void
+  ref(): void
+  unref(): void
   /** The proxy URL for `--proxy-server`, such as `http://127.0.0.1:40123`. */
   url: string
 }
@@ -232,6 +234,12 @@ export async function startEgressProxy({ addressRange = privateAddressRange, loo
     onBlocked(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+    ref() {
+      server.ref()
+    },
+    unref() {
+      server.unref()
     },
     url: `http://127.0.0.1:${port}`,
   }
