@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { githubStoreCapabilities } from "../../core/capabilities.ts"
 import { posix } from "node:path";
 
@@ -23,6 +24,7 @@ import {
   gitBlobSha,
   gitFileMode,
   joinGitPath,
+  preloadGitHubFiles,
   readGitHubArchive,
   readGitHubBranchState,
   readGitHubFile,
@@ -69,6 +71,7 @@ interface GitHubWorkspaceStoreFile {
 }
 
 const fileMetadataPrefix = ".vitehub/file-metadata/";
+const githubMetadataReadConcurrency = 16;
 
 function isFileMetadataPath(path: string): boolean {
   return path.startsWith(fileMetadataPrefix) && path.endsWith(".json");
@@ -502,11 +505,7 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     });
     const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
     const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
-    const remoteAttributes = new Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>();
-    await Promise.all([...remoteMetadataFiles].map(async ([path, entry]) => {
-      const bytes = await readGitHubFile(this.#client, entry, remote.refSha);
-      remoteAttributes.set(filePathFromMetadataPath(path), parseFileAttributes(bytes));
-    }));
+    const remoteAttributes = await this.#readRemoteFileAttributes(remote.refSha, remoteMetadataFiles);
     const takeRemote = options.takeRemote || [];
     const shouldTakeRemote = (path: string) => takeRemote.some(
       root => path === root || path.startsWith(`${root}/`),
@@ -751,6 +750,22 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     return false;
   }
 
+  async #readRemoteFileAttributes(
+    refSha: string,
+    remoteMetadataFiles: ReadonlyMap<string, GitHubTreeEntry>,
+  ): Promise<Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>> {
+    const attributes = new Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>();
+    if (!remoteMetadataFiles.size) return attributes;
+    await preloadGitHubFiles(this.#client, refSha, [...remoteMetadataFiles.values()]);
+    const entries = [...remoteMetadataFiles];
+    const parsed = await mapWithLimit(entries, githubMetadataReadConcurrency, async ([path, entry]) => {
+      const bytes = await readGitHubFile(this.#client, entry, refSha);
+      return [filePathFromMetadataPath(path), parseFileAttributes(bytes)] as const;
+    });
+    for (const [path, fileAttributes] of parsed) attributes.set(path, fileAttributes);
+    return attributes;
+  }
+
   async #load(): Promise<void> {
     const previousFiles = this.#files;
     const remote = await readGitHubBranchState({
@@ -762,11 +777,7 @@ class GitHubWorkspaceStore implements WorkspaceStore {
     this.#loadedAt = Date.now();
     const remoteFiles = new Map([...remote.files].filter(([path]) => !isFileMetadataPath(path)));
     const remoteMetadataFiles = new Map([...remote.files].filter(([path]) => isFileMetadataPath(path)));
-    const attributes = new Map<string, { mediaType?: string; metadata?: Record<string, unknown> }>();
-    await Promise.all([...remoteMetadataFiles].map(async ([path, entry]) => {
-      const bytes = await readGitHubFile(this.#client, entry, remote.refSha);
-      attributes.set(filePathFromMetadataPath(path), parseFileAttributes(bytes));
-    }));
+    const attributes = await this.#readRemoteFileAttributes(remote.refSha, remoteMetadataFiles);
     this.#remoteFiles = remoteFiles;
     this.#remoteMetadataFiles = remoteMetadataFiles;
     if (!this.#dirty) {

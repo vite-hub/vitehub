@@ -41,24 +41,39 @@ function limited(data: Required<DatabaseRateLimitCounts>): ResultError<"RATE_LIM
 
 const table = sql.raw("vitehub_rate_limit")
 const sweepInterval = 60_000
+const sweepBatchSize = 1000
 const ready = new WeakMap<object, true | Promise<void>>()
 const swept = new WeakMap<object, number>()
+const sweeping = new WeakSet<object>()
 
 async function createTable(db: IdempotencyDatabase): Promise<void> {
   const initialization = ready.get(db)
   if (initialization === true) return
   if (initialization) return initialization
   const bigint = db.execute ? sql.raw("BIGINT") : sql.raw("INTEGER")
-  const created = queryRows(db, sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, count INTEGER NOT NULL, expires_at ${bigint} NOT NULL)`)
-    .then(() => { ready.set(db, true) })
+  const created = (async () => {
+    await queryRows(db, sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, count INTEGER NOT NULL, expires_at ${bigint} NOT NULL)`)
+    await queryRows(db, sql`CREATE INDEX IF NOT EXISTS vitehub_rate_limit_expires_at ON ${table} (expires_at)`)
+    ready.set(db, true)
+  })()
   if (db.execute) ready.set(db, created)
   await created
 }
 
 async function sweep(db: IdempotencyDatabase, now: number): Promise<void> {
-  if (now - (swept.get(db) ?? 0) < sweepInterval) return
+  if (sweeping.has(db) || now - (swept.get(db) ?? 0) < sweepInterval) return
+  sweeping.add(db)
   swept.set(db, now)
-  await queryRows(db, sql`DELETE FROM ${table} WHERE expires_at <= ${now}`)
+  try {
+    const statement = db.execute
+      ? sql`DELETE FROM ${table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${table} WHERE expires_at <= ${now} LIMIT ${sweepBatchSize} FOR UPDATE SKIP LOCKED)) RETURNING 1`
+      : sql`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at <= ${now} LIMIT ${sweepBatchSize}) RETURNING 1`
+    const rows = await queryRows(db, statement)
+    if (rows.length === sweepBatchSize) swept.set(db, 0)
+  }
+  finally {
+    sweeping.delete(db)
+  }
 }
 
 /** Fixed windows in the table `vitehub_rate_limit` of a Drizzle database. The first call creates the table. */

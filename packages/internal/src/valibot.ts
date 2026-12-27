@@ -35,10 +35,29 @@ export function openJsonObject<const TEntries extends v.ObjectEntries>(entries: 
 /** The JSON Schema dialects that Valibot converts to. */
 export type ValibotJsonSchemaTarget = "draft-07" | "draft-2020-12" | "openapi-3.0"
 
+interface ValibotJsonSchemaBuckets {
+  input: Map<string, Record<string, unknown>>
+  output: Map<string, Record<string, unknown>>
+}
+
 const valibotTargets: ReadonlySet<string> = new Set<ValibotJsonSchemaTarget>(["draft-07", "draft-2020-12", "openapi-3.0"])
+const valibotJsonSchemaCache = new WeakMap<object, ValibotJsonSchemaBuckets>()
 
 function isValibotTarget(value: unknown): value is ValibotJsonSchemaTarget {
   return valibotTargets.has(String(value))
+}
+
+function getSchemaBuckets(schema: object): ValibotJsonSchemaBuckets {
+  let buckets = valibotJsonSchemaCache.get(schema)
+  if (!buckets) {
+    buckets = { input: new Map(), output: new Map() }
+    valibotJsonSchemaCache.set(schema, buckets)
+  }
+  return buckets
+}
+
+function isValibotSyncSchema(schema: unknown): schema is Parameters<typeof toJsonSchema>[0] {
+  return typeof schema === "object" && schema !== null && Reflect.get(schema, "kind") === "schema" && Reflect.get(schema, "async") !== true
 }
 
 /**
@@ -51,15 +70,21 @@ function isValibotTarget(value: unknown): value is ValibotJsonSchemaTarget {
  */
 export function withValibotJsonSchema<TSchema extends StandardSchemaV1>(schema: TSchema, options: { target?: ValibotJsonSchemaTarget } = {}): TSchema {
   const standard = schema["~standard"]
-  if (standard.vendor !== "valibot" || Reflect.get(schema, "async") === true) return schema
+  if (standard.vendor !== "valibot" || !isValibotSyncSchema(schema)) return schema
   // SAFETY: JSON Schema conversion is optional on Standard Schema; its presence is checked before it is read.
   if (Object.hasOwn(standard, "jsonSchema") && (standard as Partial<StandardJSONSchemaV1["~standard"]>).jsonSchema) return schema
-  const convert = (typeMode: "input" | "output") => (request: StandardJSONSchemaV1.Options): Record<string, unknown> => {
-    const target = options.target ?? request.target
+  const buckets = getSchemaBuckets(schema)
+  const fixedTarget = options.target
+  const convert = (typeMode: "input" | "output", cache: Map<string, Record<string, unknown>>) => (request: StandardJSONSchemaV1.Options): Record<string, unknown> => {
+    const target = fixedTarget ?? request.target
+    const cached = cache.get(target)
+    if (cached) return cached
     if (!isValibotTarget(target)) throw internalErrorDiagnostics.INTERNAL_VALIBOT_JSON_SCHEMA_TARGET_UNSUPPORTED({ target: String(target) })
-    // SAFETY: The vendor marks a Valibot schema, and Valibot's JsonSchema object is a JSON Schema record without an index signature.
-    return toJsonSchema(schema as never, { target, typeMode, errorMode: "ignore" }) as Record<string, unknown>
+    // SAFETY: Valibot's `JsonSchema` object is a plain JSON Schema record without an index signature.
+    const converted = toJsonSchema(schema, { target, typeMode, errorMode: "ignore" }) as Record<string, unknown>
+    cache.set(target, converted)
+    return converted
   }
   // SAFETY: The copy keeps Valibot validation and adds only Standard JSON Schema conversion.
-  return { ...schema, "~standard": { ...standard, jsonSchema: { input: convert("input"), output: convert("output") } } } as TSchema
+  return { ...schema, "~standard": { ...standard, jsonSchema: { input: convert("input", buckets.input), output: convert("output", buckets.output) } } } as TSchema
 }

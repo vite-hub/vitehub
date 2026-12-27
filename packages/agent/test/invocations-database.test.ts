@@ -232,4 +232,22 @@ describe("createDatabaseAgentInvocationStore", () => {
     expect(batch).toHaveBeenCalled()
     expect(set).toHaveBeenCalledWith({ database: expect.objectContaining({ calls: batch.mock.calls.length }) })
   })
+
+  it("detects Postgres databases via Drizzle entity kinds without importing drizzle-orm/pg-core", async () => {
+    const { readFileSync } = await import("node:fs")
+    const { fileURLToPath } = await import("node:url")
+    const source = readFileSync(fileURLToPath(new URL("../src/invocations/database.ts", import.meta.url)), "utf8")
+    expect(source).not.toContain("drizzle-orm/pg-core")
+
+    const { withReplicas } = await import("drizzle-orm/pg-core")
+    const { drizzle: drizzlePgProxy } = await import("drizzle-orm/pg-proxy")
+    const pgPrimary = drizzlePgProxy(async () => ({ rows: [] }))
+    const pgReplicated = withReplicas(pgPrimary, [pgPrimary])
+    useDatabase.mockReturnValue({ db: pgReplicated })
+
+    const { createDatabaseAgentInvocationStore, databaseChatStreamSql } = await import("../src/invocations/database.ts")
+    const store = createDatabaseAgentInvocationStore({ database: "replicated", maxAge: false, maxRecords: false })
+    await expect(store.create(input)).rejects.toMatchObject({ code: "AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED" })
+    expect(() => databaseChatStreamSql("replicated")).toThrow(expect.objectContaining({ code: "AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED" }))
+  })
 })

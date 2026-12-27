@@ -85,6 +85,32 @@ describe("Console RPC ETag and compression", () => {
     })
   })
 
+  it("serializes read output once across ETag hashing and response body encoding", async () => {
+    const marker = { sentinel: "single-pass-output" }
+    const readOp = defineOperation({
+      description: "Read a marker payload.",
+      input: v.object({}),
+      kind: "read",
+      mcp: { catalog: true },
+      name: "fixture.single-pass",
+      run: () => marker,
+      section: false,
+    })
+    installConsoleOperations([{ operations: [readOp], plugin: "fixture" }])
+    const stringifySpy = vi.spyOn(JSON, "stringify")
+    try {
+      const response = await rpcCall("fixture.single-pass", "{}")
+      expect(response.status).toBe(200)
+      const outputCalls = stringifySpy.mock.calls.filter(([value]) => value === marker)
+      expect(outputCalls).toHaveLength(1)
+      await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ ok: true, value: marker })
+    }
+    finally {
+      stringifySpy.mockRestore()
+      installConsoleOperations([])
+    }
+  })
+
   it("never emits ETag or returns 304 for write or destructive operations", async () => {
     let count = 0
     const writeOp = defineOperation({

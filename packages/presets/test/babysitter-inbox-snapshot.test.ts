@@ -387,7 +387,7 @@ test('a transient snapshot read failure retries the batch without losing comment
  const inbox = new PullRequestInbox({ repositories: [repo], storage: {
   ...base, transaction: run => base.transaction(tx => run({
    execute: async (sql, args) => {
-    if (failRead && sql.startsWith('SELECT value, summary FROM')) {
+    if (failRead && sql.startsWith('SELECT value, summary, status, generation FROM')) {
      failRead = false
      throw new Error('snapshot read failed')
     }

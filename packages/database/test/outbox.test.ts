@@ -281,6 +281,43 @@ describe.each(databases)("outbox on %s", (_, open) => {
     expect(await outbox.list()).toMatchObject([{ options: options.at(-1), state: "sent" }])
   })
 
+  it("prunes expired held rows in batched DELETE statements instead of one query per row", async () => {
+    const { db, stage } = await openOutbox(open)
+    const now = Date.now()
+    const run = (query: ReturnType<typeof sql>) => db.execute ? db.execute(query) : db.all?.(query)
+    await stage({ payload: 1, topic: "init" })
+    const expiredOptions = JSON.stringify({ dedupeUntil: now - 10_000 })
+    const activeOptions = JSON.stringify({ dedupeUntil: now + 60_000 })
+    const values = Array.from({ length: 150 }, (_, index) =>
+      sql`(${`held-${index}`}, 'jobs', ${`k-${index}`}, '{}', ${expiredOptions}, 'sent', 1, ${now - 60_000}, ${now - 60_000}, ${now - 60_000})`)
+    values.push(sql`('kept', 'jobs', 'k-kept', '{}', ${activeOptions}, 'sent', 1, ${now - 60_000}, ${now - 60_000}, ${now - 60_000})`)
+    await run(sql`INSERT INTO vitehub_outbox (id, topic, idempotency_key, payload, options, state, attempts, next_attempt_at, created_at, sent_at) VALUES ${sql.join(values, sql`, `)}`)
+
+    let calls = 0
+    const execute = db.execute?.bind(db)
+    const all = db.all?.bind(db)
+    const tracked = execute
+      ? {
+          execute: (statement: ReturnType<typeof sql>) => {
+            calls++
+            return execute(statement)
+          },
+        }
+      : {
+          all: (statement: ReturnType<typeof sql>) => {
+            calls++
+            return all ? all(statement) : Promise.resolve([])
+          },
+        }
+    const trackedOutbox = createOutbox(tracked)
+    await trackedOutbox.list({ limit: 1 })
+    calls = 0
+
+    expect(await trackedOutbox.prune(now)).toBe(150)
+    expect(calls).toBeLessThanOrEqual(db.execute ? 4 : 5)
+    expect(await trackedOutbox.list({ topic: "jobs" })).toMatchObject([{ id: "kept", state: "sent" }])
+  })
+
   it("claims a message once, retries with backoff, and stops at the attempt cap", async () => {
     const { outbox, stage } = await openOutbox(open)
     const { id } = await stage({ payload: "x", topic: "jobs" })
@@ -343,5 +380,64 @@ describe("outbox batch statement", () => {
     await db.batch([first.statement, second.statement])
     expect(second.id).not.toBe(first.id)
     expect(await outbox.list()).toEqual([expect.objectContaining({ id: first.id, payload: "first" })])
+  })
+
+  it("prunes more than 100 expired held rows in chunked DELETE statements and batches DDL", async () => {
+    const baseClient = createClient({ url: ":memory:" })
+    let roundTrips = 0
+    const instrumentedClient = new Proxy(baseClient, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target)
+        if ((prop === "execute" || prop === "batch") && typeof value === "function") {
+          return (...args: unknown[]) => {
+            roundTrips++
+            return Reflect.apply(value, target, args)
+          }
+        }
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+    const config = { cloudflare: { binding: "DB" }, connection: { url: ":memory:" }, dialect: "sqlite", localLimits: "d1", name: "default" } as RuntimeDrizzleDatabaseConfig
+    const db = createDrizzleSqliteAdapter(config, {}, {
+      libsql: { createClient: () => instrumentedClient, drizzle: createLibsqlDrizzle },
+      missingConnection: "a URL",
+      requireRemoteUrl: false,
+    }) as unknown as TestDatabase
+    const outbox = createOutbox(db as never)
+
+    roundTrips = 0
+    await outbox.statement({ payload: "init", topic: "jobs" }, () => {})
+    expect(roundTrips).toBe(1)
+
+    const now = Date.now()
+    const expiredAt = now - 60_000
+    const stagedStatements: unknown[] = []
+    for (let index = 0; index < 105; index++) {
+      const staged = await outbox.statement({
+        idempotencyKey: `expired-${index}`,
+        options: { dedupeUntil: expiredAt },
+        payload: index,
+        topic: "jobs",
+      }, () => {}, { createdAt: expiredAt })
+      stagedStatements.push(staged.statement)
+    }
+    const kept = await outbox.statement({
+      idempotencyKey: "still-held",
+      options: { dedupeUntil: now + 60_000 },
+      payload: "keep",
+      topic: "jobs",
+    }, () => {}, { createdAt: expiredAt })
+    stagedStatements.push(kept.statement)
+    await db.batch(stagedStatements)
+    for (let batch = 0; batch < 3; batch++) {
+      const claimed = await outbox.claim({ limit: 50, now: expiredAt })
+      if (claimed.length) await outbox.settleMany!(claimed.map(entry => ({ entry, options: { now: expiredAt } })))
+    }
+
+    roundTrips = 0
+    expect(await outbox.prune(now)).toBe(105)
+    expect(roundTrips).toBe(3)
+    expect(await outbox.list()).toMatchObject([{ idempotencyKey: "still-held", state: "sent" }])
+    baseClient.close()
   })
 })

@@ -146,3 +146,33 @@ it("says that Analytics is off before the server starts", async () => {
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.analytics.installed"))
   expect((await analytics.track("a"))[0]?.code).toBe("ANALYTICS_NOT_INSTALLED")
 })
+
+it("imports the daily HMAC key once per UTC day and recovers after a salt failure", async () => {
+  const { driver, events } = recorder()
+  let failOnce = true
+  const salt = vi.fn(async (day: string) => {
+    if (failOnce) {
+      failOnce = false
+      throw new Error("salt unavailable")
+    }
+    return `secret-${day}`
+  })
+  const importKey = vi.spyOn(crypto.subtle, "importKey")
+  const instance = createAnalytics({ ...driver, salt })
+  const makeRequest = () => new Request("https://shop.example/", { headers: { "user-agent": chrome, "cf-connecting-ip": "198.51.100.1" } })
+
+  expect((await instance.track("a", {}, { event: makeRequest() }))[0]?.code).toBe("ANALYTICS_OPERATION_FAILED")
+  for (let i = 0; i < 10; i++) {
+    expect((await instance.track("a", {}, { event: makeRequest() }))[0]).toBeUndefined()
+  }
+  expect(salt).toHaveBeenCalledTimes(2)
+  expect(importKey).toHaveBeenCalledTimes(1)
+  expect(new Set(events.map(item => item.visitor)).size).toBe(1)
+
+  vi.setSystemTime(Date.parse("2026-12-23T00:00:01Z"))
+  expect((await instance.track("a", {}, { event: makeRequest() }))[0]).toBeUndefined()
+  expect(salt).toHaveBeenCalledTimes(3)
+  expect(importKey).toHaveBeenCalledTimes(2)
+  expect(events.at(-1)!.visitor).not.toBe(events[0]!.visitor)
+  importKey.mockRestore()
+})

@@ -101,6 +101,35 @@ describe("Console database inspection", () => {
     expect(page.rows.map(row => row.id?.value)).toEqual(["1", "2"]);
   });
 
+  it("skips PRAGMA tie-breaker queries on a SQLite table with an integer primary key", async () => {
+    const rawClient = memoryClient();
+    await rawClient.execute("create table users (id integer primary key autoincrement, email text not null unique, full_name text)");
+    let queries = 0;
+    const countedClient = new Proxy(rawClient, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target);
+        if ((prop === "execute" || prop === "batch") && typeof value === "function") {
+          return (...args: unknown[]) => {
+            queries++;
+            return Reflect.apply(value, target, args);
+          };
+        }
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const db = drizzle({ client: countedClient });
+    await db.insert(users).values([
+      { email: "ada@example.com", name: "Ada" },
+      { email: "grace@example.com", name: "Grace" },
+    ]);
+    installConsoleDatabase("/project", { default: { db, schema: { users } } }, ["default"]);
+
+    queries = 0;
+    const page = await browseConsoleDatabase({ table: "users" });
+    expect(page.total).toBe(2);
+    expect(queries).toBe(2);
+  });
+
   it("serves local table and row operations with Setup-only navigation", async () => {
     installConsoleSections("/project", ["setup", "databases"], ["setup"]);
     installConsoleDatabase("/project", { default: await database() }, ["default"]);

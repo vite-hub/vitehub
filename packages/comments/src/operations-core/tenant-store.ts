@@ -34,6 +34,9 @@ export function tenantCommentsStore(store: CommentsStore, options: TenantComment
     async getById(id) {
       return visible(await store.getById(id))
     },
+    async getByIds(ids) {
+      return (await store.getByIds(ids)).filter(owned).map(shown)
+    },
     async getByNumber(scope, n) {
       return scope === tenantScope ? visible(await store.getByNumber(tenant, n)) : null
     },

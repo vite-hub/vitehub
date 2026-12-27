@@ -35,7 +35,7 @@ import { agentInvocationInputSupport, sendAgentInvocationInput } from "./interna
 import { agentInvocationCancellationDriver, type AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
 import { withAgentInvocationResponseOwner } from "./internal/agent-invocation-response-owner.ts"
 import { inlineChatTurn, type InlineChatTurnContext } from "./internal/inline-chat-step-log.ts"
-import { channelItemRetryFailure, installAgentChannelItemReservation, type RetryableChannelItemContext } from "./internal/channel-item-reservation.ts"
+import { channelItemRetryFailure, installAgentChannelItemReservation, reservedAgentInvocationJournal, type ReservedChannelItemContext, type RetryableChannelItemContext } from "./internal/channel-item-reservation.ts"
 
 export { defineFinishEffect } from "./delivery-effects.ts"
 import { createTraceEventLog } from "@vite-hub/runtime"
@@ -46,7 +46,7 @@ import { installAgentRunners, type RunAgentInlineOptions } from "./internal/agen
 import { agentRunError, type AgentErrorCode } from "./run-errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import type { UIMessage, UIMessageStreamOnEndCallback } from "ai"
-import { agentTelemetryWorkspaceSources, getAgentTelemetryConfiguration, observeAgentWorkspaceRevision, safeAgentTelemetryMetadata, setAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
+import { buildAgentTelemetryConfiguration, getAgentTelemetryConfiguration, markAgentTelemetryConfiguration, setAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
@@ -62,7 +62,7 @@ import { agentInspectedInvocationContextKey, agentInvocationCallbackContextValue
 import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
-import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, sharedChatInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
+import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, confirmPendingOnRunningSymbol, exclusiveAgentInvocation, sharedChatInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
 import type { Message, StreamEvent } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
@@ -96,7 +96,6 @@ import { isResponse } from "./internal/response.ts"
 import { isNonAssistantText } from "./internal/output-content.ts"
 import { asUIMessageStreamMethod, cancellableAsyncIterableSource, isReadableStreamWithReader, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
 import { prepareAgentTools } from "./tool-runtime.ts"
-import { inspectAgentTools } from "./tool-inspection.ts"
 import { withAgentToolJsonSchema } from "./tool-schema.ts"
 import {
   agentInvocationJournalContentTraceLogSymbol,
@@ -138,7 +137,6 @@ import type {
   AgentDriver,
   AgentDriverKind,
   AgentInput,
-  AgentInspectionValue,
   AgentInvocationContextValues,
   AgentHookObserverHooks,
   AgentInvoker,
@@ -150,10 +148,10 @@ import type {
   AgentRuntimeContext,
   AgentRuntimeContextInput,
   AgentSettings,
+  AgentTelemetryConfiguration,
   AgentToolDefinition,
   AgentToolSchema,
   AgentToolSet,
-  AgentToolStepItem,
   AgentUsageRecord,
   MaybePromise,
   ResolvedAgentRuntimeContext,
@@ -279,7 +277,7 @@ import { traceUiMessageStream, maybeTraceAgentStream, maybeTraceUiMessageStreamO
 import { withEagerStreamUsageExtensions, withEagerUiMessageStreamUsageExtensions } from "./invocation/stream-usage.ts"
 import {
   includeReminderUsage, resultWithPreservedProperties,
-  appendAgentToolResult,
+  AgentToolResults,
   withStreamedResult,
   resultWithStreamedTextAndUsage,
   nonBlockingPendingAsyncIterableSource,
@@ -810,17 +808,21 @@ async function getAgentWorkflowClient<
 async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig>(agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>, context: AgentRuntimeContext<TRuntimeConfig> & RetryableChannelItemContext): Promise<AgentInvocationJournal<TRuntimeConfig> | undefined> {
   if (!agent.invocations) return
   await loadAgentHost()
+  const binding = resolveAgentWorkflowRuntimeBinding<TRuntimeConfig>(agent)
+  const inline = !canDispatchAgentWorkflow(binding, context)
+  const effectiveAgent = agentForInvocationChannel(agent, context, {})
   const journal = await bindAgentInvocations(agent.invocations, { ...context, run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } }, {
     agentName: agentInvocationName(agent, context),
+    cancellationDriver: invocationCancellationDriver(hasAgentDefinition(effectiveAgent) ? asAgentObjectKey(effectiveAgent) : effectiveAgent),
+    ...(inline ? { executionMode: "inline" as const } : {}),
     enforcement: "strict",
     recoverPending: true,
-    ...(context[channelItemRetryFailure] ? { reopenFailed: "retry-pending" } : {}),
+    ...(context[channelItemRetryFailure] ? { reopenFailed: "retry-pending" as const, retryPending: context[channelItemRetryFailure] } : {}),
   })
   if (journal?.claimStatus !== "owned") {
     if (journal?.claimStatus === "conflict") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
     throw agentDiagnostics.AGENT_INVOCATION_CLAIM_UNAVAILABLE()
   }
-  const binding = resolveAgentWorkflowRuntimeBinding<TRuntimeConfig>(agent)
   if (!journal.createdNew) {
     try {
       const stableId = context.run?.runId || ""
@@ -869,7 +871,10 @@ async function reserveAgentChannelItem<TRuntimeConfig extends AgentRuntimeConfig
   }
   return journal
 }
-installAgentChannelItemReservation(reserveAgentChannelItem)
+installAgentChannelItemReservation(
+  reserveAgentChannelItem,
+  (agent, context) => !canDispatchAgentWorkflow(resolveAgentWorkflowRuntimeBinding(agent), context),
+)
 
 async function runAgentAsWorkflow<
   TRuntimeConfig extends AgentRuntimeConfig,
@@ -1884,10 +1889,10 @@ async function createAgentInvocationContext<
   const telemetryInvocationId = createTraceId()
   let telemetryScheduler: AgentTelemetryScheduler | undefined
   const telemetryChanged = (entry: TraceEventLogEntry) => telemetryScheduler?.changed(entry)
-  const toolResults: AgentToolStepItem[] = []
+  const toolResults = new AgentToolResults()
   const toolStepReporter: NonNullable<AgentRuntimeContext<TRuntimeConfig>["toolStepReporter"]> = async (step) => {
     if (step.toolResults?.length) {
-      for (const result of step.toolResults) appendAgentToolResult(toolResults, result)
+      for (const result of step.toolResults) toolResults.report(result)
     }
     await context.toolStepReporter?.(step)
   }
@@ -1929,6 +1934,8 @@ async function createAgentInvocationContext<
   let runtimeContext: ResolvedAgentRuntimeContext<TRuntimeConfig> & { runEvents?: AgentRunEventPublisher } = tracedRuntimeContext
   let invoker = createFallbackAgentInvoker(context.run)
   let capabilityPreparationPending = true
+  let initialTelemetryConfiguration: AgentTelemetryConfiguration | undefined
+  let telemetryConfigurationCommitted = false
   let failureTelemetry = initialTelemetry
   let failureActivity: TraceActivityContext = { owner: "vitehub", phase: "setup" }
   let failureTraced = false
@@ -2105,15 +2112,18 @@ async function createAgentInvocationContext<
     if (!telemetryContentTraceLogWrapped && runtimeContext.traceLog && failureTelemetry.some(({ registration }) => agentTelemetryUsesContent(registration))) {
       runtimeContext = { ...runtimeContext, traceLog: agentContentTraceLog(runtimeContext.traceLog, telemetryInvocationId, context.run?.runId, runtimeContext.trace) }
     }
-    if (failureTelemetry.length || invocationJournal) await setAgentTelemetryConfiguration(invocationContext, {
-      agent: definition?.name ? { name: definition.name } : {},
-      capabilities: resolvedCapabilityDefinitions.map(capability => ({
-        id: capability.id,
-        ...(capability.inspection ? { inspection: capability.inspection } : {}),
-      })),
-      driver: { kind: driverKind },
-      runtime: { name: runtimeContext.runtime },
-    })
+    if (failureTelemetry.length || invocationJournal) {
+      initialTelemetryConfiguration = {
+        agent: definition?.name ? { name: definition.name } : {},
+        capabilities: resolvedCapabilityDefinitions.map(capability => ({
+          id: capability.id,
+          ...(capability.inspection ? { inspection: capability.inspection } : {}),
+        })),
+        driver: { kind: driverKind },
+        runtime: { name: runtimeContext.runtime },
+      }
+      markAgentTelemetryConfiguration(invocationContext)
+    }
     if (invocationJournal) {
       const journalTraceLog = invocationJournal.context.traceLog
       const journalKeepsInspection = invocationJournal.configuration === "content" || Boolean(journalTraceLog
@@ -2313,69 +2323,29 @@ async function createAgentInvocationContext<
       : undefined
 
     if (capabilities.registries.telemetry.length || invocationJournal) {
-      const capabilityTelemetryMetadata = new Map<string, Record<string, AgentInspectionValue>>()
-      const addCapabilityTelemetryMetadata = (id: string, metadata: unknown) => {
-        if (!capabilityTelemetryMetadata.has(id)) capabilityTelemetryMetadata.set(id, {})
-        const safeMetadata = safeAgentTelemetryMetadata(metadata)
-        if (!safeMetadata) return
-        capabilityTelemetryMetadata.set(id, { ...capabilityTelemetryMetadata.get(id), ...safeMetadata })
-      }
-      for (const capability of resolvedCapabilityDefinitions) {
-        addCapabilityTelemetryMetadata(capability.id, capability.metadata)
-      }
-      for (const contribution of capabilities.registries.telemetryMetadata) {
-        addCapabilityTelemetryMetadata(contribution.capabilityId, contribution.metadata)
-      }
       const settings = asAgentSettingsCarrier(definition)?.__vitehubAgentSettings
       const configuredDriver = settings ? normalizeAgentDriver(settings) : undefined
-      const toolOwners = new Map(capabilities.driverContributions
-        .filter(contribution => contribution.kind === "Capability tools")
-        .flatMap(contribution => (contribution.names || []).map(name => [name, contribution.capabilityId] as const)))
-      const inspectedTools = inspectAgentTools(tools)?.map(tool => ({
-        ...tool,
-        ...(toolOwners.has(transformed.originalNames.get(tool.name) ?? tool.name) ? { capabilityId: toolOwners.get(transformed.originalNames.get(tool.name) ?? tool.name) } : {}),
+      telemetryConfigurationCommitted = true
+      await setAgentTelemetryConfiguration(invocationContext, await buildAgentTelemetryConfiguration({
+        activeWorkspace,
+        activeWorkspaceDefinition,
+        agent: definition,
+        capabilities: resolvedCapabilityDefinitions,
+        channels: definition?.channels,
+        configuredDriverProvider: configuredDriver?.kind === "provider" ? configuredDriver.provider : undefined,
+        driverContributions: capabilities.driverContributions,
+        driverKind,
+        instructions,
+        runtimeName: runtimeContext.runtime,
+        telemetryMetadata: capabilities.registries.telemetryMetadata,
+        toolOriginalNames: transformed.originalNames,
+        tools,
+        workspaceMode,
       }))
-      const workspaceRevision = activeWorkspace && driverKind !== "provider"
-        ? await observeAgentWorkspaceRevision(activeWorkspace)
-        : undefined
-      await setAgentTelemetryConfiguration(invocationContext, {
-        agent: {
-          ...(definition?.name ? { name: definition.name } : {}),
-          ...(definition?.version ? { version: definition.version } : {}),
-        },
-        capabilities: [...capabilityTelemetryMetadata.entries()]
-          .map(([id, metadata]) => {
-            const inspection = resolvedCapabilityDefinitions.find(capability => capability.id === id)?.inspection
-            return { id, ...(inspection ? { inspection } : {}), ...(Object.keys(metadata).length ? { metadata } : {}) }
-          })
-          .sort((left, right) => left.id.localeCompare(right.id)),
-        ...(definition?.channels
-          ? {
-              channels: Object.entries(definition.channels)
-                .map(([id, channel]) => ({ id, kind: channel.kind }))
-                .sort((left, right) => left.id.localeCompare(right.id)),
-            }
-          : {}),
-        driver: {
-          kind: driverKind,
-          ...(configuredDriver?.kind === "provider" ? { provider: configuredDriver.provider } : {}),
-        },
-        ...(instructions ? { instructions: [instructions] } : {}),
-        runtime: {
-          name: runtimeContext.runtime,
-        },
-        ...(inspectedTools ? { tools: inspectedTools } : {}),
-        ...(activeWorkspaceDefinition
-          ? {
-              workspace: {
-                mode: workspaceMode,
-                ...(activeWorkspaceDefinition.name ? { name: activeWorkspaceDefinition.name } : {}),
-                ...(workspaceRevision ? { ref: workspaceRevision.ref, revision: workspaceRevision.id } : {}),
-                ...(activeWorkspaceDefinition.sources ? { sources: agentTelemetryWorkspaceSources(activeWorkspaceDefinition.sources) } : {}),
-              },
-            }
-          : {}),
-      })
+    }
+    else if (initialTelemetryConfiguration) {
+      telemetryConfigurationCommitted = true
+      await setAgentTelemetryConfiguration(invocationContext, initialTelemetryConfiguration)
     }
 
     telemetryScheduler = createAgentTelemetryScheduler(
@@ -2470,6 +2440,10 @@ async function createAgentInvocationContext<
     return invocation
   }
   catch (error) {
+    if (initialTelemetryConfiguration && !telemetryConfigurationCommitted) {
+      telemetryConfigurationCommitted = true
+      await setAgentTelemetryConfiguration(invocationContext, initialTelemetryConfiguration)
+    }
     capabilityPreparationPending = false
     await invocationContext.get(agentInvocationConfigurationUpdatedContextKey)?.()
     if (!failureTraced) {
@@ -3711,7 +3685,7 @@ function invocationCancellationDriver(definition: unknown): AgentInvocationCance
   const driver = internal?.[baseAgentDriver]
   const provider = isRuntimeRecord(driver) && typeof driver.provider === "string" ? driver.provider : undefined
   const kind = internal?.[baseAgentDriverKind] ?? "model"
-  const cancellationDriver: { kind: "model" | "provider" | "run", provider?: string } = { kind: kind === "ask" || kind === "external" ? "run" : kind }
+  const cancellationDriver: { kind: "ask" | "model" | "provider" | "run", provider?: string } = { kind: kind === "external" ? "run" : kind }
   if (provider) cancellationDriver.provider = provider
   return agentInvocationCancellationDriver(cancellationDriver)
 }
@@ -3749,24 +3723,41 @@ async function executeAgentInvocation<
   let invocationJournal: AgentInvocationJournal<TRuntimeConfig> | undefined
   // SAFETY: Workflow replay attaches the reserved runId string under agentInvocationRunId on context.
   const boundRunId = (context as AgentRuntimeContext & { [agentInvocationRunId]?: string })[agentInvocationRunId]
+  // SAFETY: Inline Channel replay attaches the already-claimed reservation journal on the runtime context.
+  const reservedJournal = !workflowAttempt && !sharedChat && !queuedAttempt && !boundRunId
+    ? (context as AgentRuntimeContext & ReservedChannelItemContext<TRuntimeConfig>)[reservedAgentInvocationJournal]
+    : undefined
+  const reusableReservation = reservedJournal && typedDefinition
+    && reservedJournal.invocations === typedDefinition.invocations
+    && reservedJournal.journal.agentName === agentInvocationName(typedDefinition, context)
+    && reservedJournal.journal.claimStatus === "owned"
+    ? reservedJournal.journal
+    : undefined
   try {
-    invocationJournal = typedDefinition
-      ? await bindAgentInvocations(typedDefinition.invocations, {
-        ...context,
-        ...(exclusive ? { run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } } : {}),
-        ...(boundRunId ? { run: { ...context.run, runId: boundRunId } } : {}),
-      }, {
-        agentName: agentInvocationName(typedDefinition, context),
-        cancellationDriver: invocationCancellationDriver(typedDefinition),
-        executionMode: workflowAttempt ? "workflow" : "inline",
-        ...(workflowAttempt || sharedChat ? { driverAtMostOnce: true } : {}),
-        ...(exclusive || inheritedClaim ? { enforcement: "strict" } : {}),
-        ...(inheritedClaim ? { replaceClaimToken: inheritedClaim } : {}),
-        ...(queuedAttempt ? { reopenFailed: queuedAttempt.reopenFailed, retryPending: queuedAttempt.retryPending } : {}),
-        ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
-        ...(chatTurn ? { inlineChatTurn: chatTurn } : {}),
-      })
-      : undefined
+    if (reusableReservation) {
+      invocationJournal = reusableReservation
+      const confirmPending = Reflect.get(invocationJournal, confirmPendingOnRunningSymbol)
+      if (typeof confirmPending === "function") confirmPending.call(invocationJournal)
+    }
+    else {
+      invocationJournal = typedDefinition
+        ? await bindAgentInvocations(typedDefinition.invocations, {
+          ...context,
+          ...(exclusive ? { run: { ...context.run, runId: context.run?.runId || createTraceId(), annotations: pendingAgentInvocationAnnotations(context.run?.annotations) } } : {}),
+          ...(boundRunId ? { run: { ...context.run, runId: boundRunId } } : {}),
+        }, {
+          agentName: agentInvocationName(typedDefinition, context),
+          cancellationDriver: invocationCancellationDriver(typedDefinition),
+          executionMode: workflowAttempt ? "workflow" : "inline",
+          ...(workflowAttempt || sharedChat ? { driverAtMostOnce: true } : {}),
+          ...(exclusive || inheritedClaim ? { enforcement: "strict" } : {}),
+          ...(inheritedClaim ? { replaceClaimToken: inheritedClaim } : {}),
+          ...(queuedAttempt ? { reopenFailed: queuedAttempt.reopenFailed, retryPending: queuedAttempt.retryPending } : {}),
+          ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
+          ...(chatTurn ? { inlineChatTurn: chatTurn } : {}),
+        })
+        : undefined
+    }
     if (sharedChat && invocationJournal?.reusedTerminal) throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
     if (workflowAttempt && invocationJournal?.reusedTerminal) {
       const record = await typedDefinition?.invocations?.getSummary(invocationJournal.id)
@@ -3797,7 +3788,14 @@ async function executeAgentInvocation<
     throw error
   }
   if (invocationJournal) {
-    context = invocationJournal.context
+    context = reusableReservation
+      ? {
+          ...context,
+          run: { ...context.run, runId: invocationJournal.context.run?.runId ?? context.run?.runId ?? invocationJournal.id },
+          trace: context.trace || invocationJournal.context.trace,
+          traceLog: invocationJournal.context.traceLog,
+        }
+      : invocationJournal.context
     const callerAbortSignal = agentInvocationCallerAbortSignal(input)
     input = {
       ...input,
