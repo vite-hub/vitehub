@@ -115,6 +115,11 @@ export default function createRedisKVDriver(options: ResolvedRedisKVStoreConfig)
     async removeItem(key) {
       await run(client => client.unlink(prefixed(key)))
     },
+    async removeItems(keys) {
+      for (const batch of chunks(keys, mgetBatchSize)) {
+        await run(client => client.unlink(...batch.map(prefixed)))
+      }
+    },
     getKeys: async base => (await scanAll(base)).map(unprefixed),
     async clear(base) {
       const keys = await scanAll(base)
