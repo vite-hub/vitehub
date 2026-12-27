@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import * as v from "valibot"
 
 import { createOperationRegistry } from "@vite-hub/internal/operations"
 
@@ -8,7 +9,8 @@ import { defineWorkflow, useWorkflow } from "../src/index.ts"
 import { getCloudflareWorkflowBindingName } from "../src/integrations/cloudflare.ts"
 import { workflowOperations } from "../src/operations.ts"
 import { vercelNativeRegistryKey } from "../src/runtime/delay.ts"
-import { getOpenWorkflowRuntime, resetOpenWorkflowRuntime } from "../src/runtime/openworkflow.ts"
+import { getOpenWorkflowRuntime, resetOpenWorkflowRuntime, setOpenWorkflowImporter } from "../src/runtime/openworkflow.ts"
+import { createOpenWorkflowQueries } from "../src/runtime/openworkflow-queries.ts"
 import { createOpenWorkflowWorker } from "../src/runtime/openworkflow-worker.ts"
 import { enterWorkflowRuntimeEvent, resetWorkflowRuntime, setWorkflowRuntimeConfig, setWorkflowRuntimeRegistry } from "../src/runtime/state.ts"
 import { setVercelWorkflowRuntimeLoader } from "../src/runtime/vercel.ts"
@@ -158,6 +160,144 @@ describe("OpenWorkflow replay, lookup, and batch optimizations", () => {
     expect(stored).toHaveLength(4)
     expect(stored.find(run => run.idempotencyKey === "dup-id")?.input).toEqual({ n: 1 })
     expect(stored.find(run => run.idempotencyKey === "existing-id")?.input).toEqual({ n: 0 })
+  })
+
+  it("batches Postgres startBatch in one transaction with duplicate custom IDs and reports invalid payloads", async () => {
+    interface MockPgRow {
+      createdAt: Date
+      error: unknown
+      finishedAt: Date | null
+      id: string
+      idempotencyKey: string | null
+      input: unknown
+      namespaceId: string
+      output: unknown
+      startedAt: Date | null
+      status: string
+      version: string | null
+      workerId: string | null
+      workflowName: string
+    }
+    const stored: MockPgRow[] = [{
+      createdAt: new Date("2026-01-01T00:00:00.000Z"),
+      error: null,
+      finishedAt: null,
+      id: "pre-existing-uuid",
+      idempotencyKey: "existing-id",
+      input: { n: 0 },
+      namespaceId: "ns",
+      output: null,
+      startedAt: null,
+      status: "pending",
+      version: null,
+      workerId: null,
+      workflowName: "pgBatch",
+    }]
+    const sqlLog: string[] = []
+    let beginCount = 0
+    let lockScopes: string[] = []
+
+    const makePgTag = () => {
+      const tag = ((first: unknown, ...values: unknown[]) => {
+        if (typeof first === "string") return first
+        const sqlText = (first as readonly string[]).join(" ")
+        sqlLog.push(sqlText)
+        if (sqlText.includes("pg_advisory_xact_lock")) {
+          lockScopes = JSON.parse(String(values[0])) as string[]
+          return Promise.resolve([])
+        }
+        if (sqlText.includes("UNION ALL")) {
+          const keys = new Set(JSON.parse(String(values[0])) as string[])
+          return Promise.resolve(stored.filter(row => (row.idempotencyKey !== null && keys.has(row.idempotencyKey)) || keys.has(row.id)))
+        }
+        if (sqlText.includes("INSERT INTO") && sqlText.includes("jsonb_to_recordset")) {
+          const rows = JSON.parse(String(values[4])) as Array<{ available_at: string | null, id: string, idempotency_key: string | null, input: unknown }>
+          const inserted = rows.map<MockPgRow>(entry => ({
+            createdAt: new Date("2026-01-02T00:00:00.000Z"),
+            error: null,
+            finishedAt: null,
+            id: entry.id,
+            idempotencyKey: entry.idempotency_key,
+            input: entry.input,
+            namespaceId: "ns",
+            output: null,
+            startedAt: null,
+            status: "pending",
+            version: null,
+            workerId: null,
+            workflowName: "pgBatch",
+          }))
+          stored.push(...inserted)
+          return Promise.resolve(inserted)
+        }
+        throw new Error(`Unexpected SQL: ${sqlText}`)
+      }) as ((first: unknown, ...values: unknown[]) => unknown) & { begin: <T>(run: (tx: unknown) => Promise<T>) => Promise<T> }
+      tag.begin = async (run) => {
+        beginCount++
+        return await run(makePgTag())
+      }
+      return tag
+    }
+
+    const pg = makePgTag()
+    const fakeBackend = {
+      pg,
+      stop: async () => {},
+    }
+    const queries = createOpenWorkflowQueries(fakeBackend, { backend: "postgres", namespaceId: "ns", schema: "openworkflow" }, () => {
+      throw new Error("missing connection")
+    })
+    const autoOnly = await queries.insertPostgresBatch("pgBatch", [
+      { customId: false, id: "a1", rawPayload: { n: 10 } },
+      { customId: false, id: "a2", rawPayload: { n: 11 } },
+    ])
+    expect(beginCount).toBe(0)
+    expect(sqlLog).toHaveLength(1)
+    expect(autoOnly?.created).toBe(true)
+    expect(autoOnly?.rows).toHaveLength(2)
+
+    sqlLog.length = 0
+    const owMod = await import("openworkflow")
+    setOpenWorkflowImporter(async (specifier) => {
+      if (specifier === "openworkflow") return owMod as never
+      if (specifier === "openworkflow/postgres") {
+        return { BackendPostgres: { connect: async () => fakeBackend } } as never
+      }
+      return await import(specifier)
+    })
+    setWorkflowRuntimeConfig({ driver: "openworkflow", postgres: { namespaceId: "ns", schema: "openworkflow", url: "postgres://local/test" } })
+    setWorkflowRuntimeRegistry({
+      pgBatch: async () => ({
+        default: defineWorkflow({
+          schema: v.object({ n: v.number() }),
+          run: event => event.payload.n,
+        }),
+      }),
+    })
+
+    const batch = await unwrap(useWorkflow("pgBatch").startBatch([
+      { id: "dup-id", payload: { n: 1 } },
+      { id: "bad-payload", payload: { n: "not-a-number" as unknown as number } },
+      { id: "dup-id", payload: { n: 2 } },
+      { id: "existing-id", payload: { n: 3 } },
+      { payload: { n: 4 } },
+    ]))
+
+    expect(beginCount).toBe(1)
+    expect(sqlLog).toHaveLength(3)
+    expect(lockScopes).toEqual([
+      JSON.stringify({ namespaceId: "ns", workflowName: "pgBatch", idempotencyKey: "dup-id" }),
+      JSON.stringify({ namespaceId: "ns", workflowName: "pgBatch", idempotencyKey: "existing-id" }),
+    ])
+    expect(batch.errors).toEqual([expect.objectContaining({ index: 1 })])
+    expect(batch.created).toHaveLength(4)
+    expect(batch.created[0]!.id).toBe("dup-id")
+    expect(batch.created[1]!.id).toBe("dup-id")
+    expect(batch.created[0]!.createdAt?.getTime()).toBe(batch.created[1]!.createdAt?.getTime())
+    expect(batch.created[2]!.id).toBe("existing-id")
+    expect(batch.created[2]!.createdAt?.toISOString()).toBe("2026-01-01T00:00:00.000Z")
+    expect(stored.filter(row => row.idempotencyKey === "dup-id")).toHaveLength(1)
+    expect(stored.find(row => row.idempotencyKey === "dup-id")?.input).toEqual({ n: 1 })
   })
 })
 

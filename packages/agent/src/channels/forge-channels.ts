@@ -2,7 +2,7 @@
  * Maps the `github()`, `gitlab()`, and `forgejo()` Channels from `@vite-hub/channels/adapters` to Agent Channels.
  * Owns: the GitHub Channel builder and the shared forge Channel that GitLab and Forgejo use.
  * Invariants: each Channels value maps to one Agent Channel from `channelAdapter()` with the triggers, effects, activity,
- * and capabilities of its forge.
+ * and capabilities of its forge. Runtime trigger, effect, and sync modules load lazily on first async invocation.
  * Does not: hold the logic of a trigger, effect, or comment. It composes the other forge modules.
  */
 import { invariant } from "@vite-hub/internal/invariant"
@@ -10,15 +10,22 @@ import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { randomUUID } from "node:crypto"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { channelEnvValue } from "@vite-hub/channels/server"
+import {
+  defineCapability,
+  trustGitHubPullRequestWorkspaceCapability,
+  workspaceMaterializationPathsSymbol,
+  workspacePersistencePathsSymbol,
+} from "../capability-runtime.ts"
 import { channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
-import { cleanSecret, createForgeChannelSyncProvider, getForgeChannelConfig, maybeString, withChannelSyncDefinition } from "@vite-hub/channels/server/internal"
+import { cleanSecret, getForgeChannelConfig, maybeString, withChannelSyncDefinition } from "@vite-hub/channels/server/internal"
 import { loadForge } from "../internal/forge-module.ts"
-import { forgeAccessKey, sameGitHubHost, type ForgeAccess } from "../internal/forge-access.ts"
-import { forgeChannelFetch, forgeDeliveryEffects, type ForgeTarget } from "../internal/forge-channel.ts"
-import { forgeIngest, forgeWebhookInput } from "../internal/forge-events.ts"
+import { forgeAccessKey, sameGitHubHost, type ForgeAccess } from "../internal/forge-access-key.ts"
+import type { ForgeTarget } from "../internal/forge-channel.ts"
+import { mergeConflictSkillContent, mergeConflictSkillPath } from "../internal/merge-conflict-skill.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type {
   AgentCallbackContext,
+  AgentCapabilityDefinition,
   AgentChannelActivityDefinition,
   AgentChannelDefinition,
   AgentChannelTriggerDefinition,
@@ -36,21 +43,18 @@ import {
   resolveGithubAppOption,
 } from "./github-app.ts"
 import {
-  githubPullRequestEffects,
-  githubPullRequestSkillCapability,
-  githubPullRequestWorkspaceCapability,
-} from "./github-effects.ts"
-import { forgeCommandForTrigger, githubCommandFromUnknown, githubPullRequestWorkspacePolicy } from "./github-input.ts"
-import {
   githubPullRequestRunContextFromUnknown,
   githubPullRequestTriggerKey,
   githubPullRequestTriggerOptionsOf,
+  githubPullRequestWorkspacePolicy,
   type ForgeAgentChannelOptions,
   type ForgeChannelServices,
   type GitHubAgentChannelOptions,
+  type GitHubAppOptions,
   type GitHubPullRequestCommentEventOptions,
   type GitHubPullRequestRunContext,
   type GitHubPullRequestTriggerOptions,
+  type GitHubPullRequestWorkspacePolicy,
   type PullRequestOptions,
   type PullRequestTrigger,
 } from "./github-options.ts"
@@ -64,6 +68,69 @@ function lazyForgeHandlers<T>(create: (handlers: ForgeHandlers) => T) {
     const handlers = await import("./github-triggers.ts")
     return instance ??= create(handlers)
   }
+}
+
+function lazyDeliveryEffects<TRuntimeConfig extends AgentRuntimeConfig>(
+  load: () => Promise<AgentChannelDeliveryEffects<TRuntimeConfig>>,
+): AgentChannelDeliveryEffects<TRuntimeConfig> {
+  let instance: Promise<AgentChannelDeliveryEffects<TRuntimeConfig>> | undefined
+  const resolve = () => instance ??= load().catch((error: unknown) => {
+    instance = undefined
+    throw error
+  })
+  const run = async (
+    kind: "reaction" | "reply" | "review" | "status" | "update",
+    context: Parameters<Extract<NonNullable<AgentChannelDeliveryEffects<TRuntimeConfig>["reply"]>, (...args: never[]) => unknown>>[0],
+  ) => {
+    const handler = (await resolve())[kind]
+    if (!handler) return
+    if (typeof handler === "function") return await handler(context)
+    for (const entry of handler) await entry(context)
+  }
+  return {
+    reaction: async context => await run("reaction", context),
+    reply: async context => await run("reply", context),
+    review: async context => await run("review", context),
+    status: async context => await run("status", context),
+    update: async context => await run("update", context),
+  }
+}
+
+function lazyGitHubPullRequestWorkspaceCapability<TRuntimeConfig extends AgentRuntimeConfig>(
+  workspace: GitHubPullRequestWorkspacePolicy | undefined,
+  app: true | GitHubAppOptions<TRuntimeConfig> | undefined,
+): AgentCapabilityDefinition<TRuntimeConfig> | undefined {
+  if (!workspace?.enabled) return
+  const capability = defineCapability({
+    id: "github-pull-request-workspace",
+    async workspace(context) {
+      const { resolveGitHubPullRequestWorkspaceSources } = await import("./github-effects.ts")
+      return await resolveGitHubPullRequestWorkspaceSources(workspace, app, context)
+    },
+  })
+  return trustGitHubPullRequestWorkspaceCapability(Object.freeze(capability))
+}
+
+// doctor-disable-next-line typescript/evidence/no-caller-chosen-result-type -- The Channel's Agent runs this Capability, so the Channel's runtime configuration types it. It reads no runtime configuration.
+function lazyGitHubPullRequestSkillCapability<TRuntimeConfig extends AgentRuntimeConfig>(
+  workspace: GitHubPullRequestWorkspacePolicy | undefined,
+): AgentCapabilityDefinition<TRuntimeConfig> | undefined {
+  if (!workspace?.enabled) return
+  return Object.assign(defineCapability({
+    id: "github-pull-request-skills",
+    workspace: {
+      sources: {
+        "skill.mergeConflicts": {
+          content: mergeConflictSkillContent,
+          mediaType: "text/markdown",
+          workspacePath: mergeConflictSkillPath,
+        },
+      },
+    },
+  }), {
+    [workspaceMaterializationPathsSymbol]: [mergeConflictSkillPath],
+    [workspacePersistencePathsSymbol]: [mergeConflictSkillPath],
+  })
 }
 
 function githubAgentActivity(...args: Parameters<ForgeHandlers["githubAgentActivity"]>): AgentChannelActivityDefinition {
@@ -107,16 +174,19 @@ function agentGitHubChannel(options: GitHubAgentChannelOptions): AgentChannelDef
   const app = githubAppOptions(appOptions)
   const pullRequestOptions = pullRequest === true ? {} : pullRequest || {}
   const workspace = pullRequest ? githubPullRequestWorkspacePolicy(pullRequestOptions) : undefined
-  const workspaceCapability = githubPullRequestWorkspaceCapability(workspace, appOptions)
-  const skillCapability = githubPullRequestSkillCapability<AgentRuntimeConfig>(workspace)
+  const workspaceCapability = lazyGitHubPullRequestWorkspaceCapability(workspace, appOptions)
+  const skillCapability = lazyGitHubPullRequestSkillCapability<AgentRuntimeConfig>(workspace)
   const appEffects: AgentChannelDeliveryEffects<AgentRuntimeConfig> | undefined = appOptions
-    ? githubPullRequestEffects<AgentRuntimeConfig>({
-        apiBaseUrl: app?.apiBaseUrl,
-        artifacts: app?.artifacts,
-        fetch: app?.fetch,
-        statusContext: app?.statusContext,
-        token: async context => (await githubAppInstallationAccess(appOptions, context)).token,
-        userAgent: app?.userAgent,
+    ? lazyDeliveryEffects(async () => {
+        const { githubPullRequestEffects } = await import("./github-effects.ts")
+        return githubPullRequestEffects<AgentRuntimeConfig>({
+          apiBaseUrl: app?.apiBaseUrl,
+          artifacts: app?.artifacts,
+          fetch: app?.fetch,
+          statusContext: app?.statusContext,
+          token: async context => (await githubAppInstallationAccess(appOptions, context)).token,
+          userAgent: app?.userAgent,
+        })
       })
     : undefined
   const channel = channelAdapter("github", {
@@ -143,11 +213,12 @@ function agentGitHubChannel(options: GitHubAgentChannelOptions): AgentChannelDef
     const access: ForgeAccess = async (context, scope) => {
       if (Object.hasOwn(scope, "baseUrl") && !sameGitHubHost(scope.baseUrl, app?.apiBaseUrl)) return undefined
       // SAFETY: the Agent passes the callback context of its own runtime configuration.
-      const access = await githubPullRequestAccess(appOptions, context as AgentCallbackContext<AgentRuntimeConfig>, undefined, scope.repository, scope.signal, scope.minLifetime)
-      if (!access) return undefined
-      const identity = "identity" in access ? access.identity : await resolveGithubAppOption(app?.identity, context as AgentCallbackContext<AgentRuntimeConfig>)
+      const callbackContext = context as AgentCallbackContext<AgentRuntimeConfig>
+      const resolvedAccess = await githubPullRequestAccess(appOptions, callbackContext, undefined, scope.repository, scope.signal, scope.minLifetime)
+      if (!resolvedAccess) return undefined
+      const identity = "identity" in resolvedAccess ? resolvedAccess.identity : await resolveGithubAppOption(app?.identity, callbackContext)
       return {
-        token: access.token,
+        token: resolvedAccess.token,
         baseUrl: app?.apiBaseUrl,
         ...(identity?.login ? { identity: { login: identity.login, ...(identity.email ? { email: identity.email } : {}) } } : {}),
       }
@@ -187,7 +258,13 @@ function forgeChannel(kind: "gitlab" | "forgejo", options: ForgeAgentChannelOpti
   const setting = forgeChannelSetting(kind, options)
   const services: ForgeChannelServices<AgentRuntimeConfig> = {
     kind,
-    provider: async (context, fetcher) => await (await loadForge()).forgeProvider({ forge: kind, baseUrl: await setting("baseUrl", context), token: await setting("token", context), fetch: forgeChannelFetch(fetcher || globalThis.fetch) }),
+    provider: async (context, fetcher) => {
+      const [{ forgeProvider }, { forgeChannelFetch }] = await Promise.all([
+        loadForge(),
+        import("../internal/forge-channel.ts"),
+      ])
+      return await forgeProvider({ forge: kind, baseUrl: await setting("baseUrl", context), token: await setting("token", context), fetch: forgeChannelFetch(fetcher || globalThis.fetch) })
+    },
   }
   const secret = async (context: AgentCallbackContext<AgentRuntimeConfig>) => {
     const value = await setting("webhookSecret", context)
@@ -209,9 +286,11 @@ function forgeChannel(kind: "gitlab" | "forgejo", options: ForgeAgentChannelOpti
         const request = isRuntimeRecord(raw.request) ? raw.request : {}
         const headers = isRuntimeRecord(request.headers) ? Object.fromEntries(Object.entries(request.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {}
         const normalized = name === "webhook" && !context.queuedInvocation
-          ? await forgeWebhookInput(provider, { headers, body: maybeString(raw.body) || JSON.stringify(raw.payload), secret: await secret(context) }) : input
+          ? await (await import("../internal/forge-events.ts")).forgeWebhookInput(provider, { headers, body: maybeString(raw.body) || JSON.stringify(raw.payload), secret: await secret(context) })
+          : input
         const result = await trigger.invoke(context, normalized)
         if (result instanceof Response) return result
+        const { forgeCommandForTrigger, githubCommandFromUnknown } = await import("./github-input.ts")
         const value = githubPullRequestRunContextFromUnknown(result.input?.context?.pullRequest)
         const command = githubCommandFromUnknown(result.input?.context?.github || forgeCommandForTrigger(result.input?.context?.forge || result.input?.context?.codeHost))
         if (!value || !command) return result
@@ -253,16 +332,20 @@ function forgeChannel(kind: "gitlab" | "forgejo", options: ForgeAgentChannelOpti
     ...channelOptions,
     activity: activityDefinition,
     messages: false,
-    [channelDeliveryHandlers]: forgeDeliveryEffects({
-      provider: services.provider,
-      target: context => {
-        const value = githubPullRequestRunContextFromUnknown(context.input.context?.pullRequest)
-        if (!value) return
-        const target: ForgeTarget = { forge: kind, instance: value.forge?.instance || "", repository: value.repository.fullName, number: value.pullRequest.number }
-        if (value.trigger.event === "comment" || value.trigger.event === "review_comment") target.commentId = value.trigger.comment.id
-        return target
-      },
-      statusContext: statusContext || "ViteHub Agent", reactions: "content",
+    [channelDeliveryHandlers]: lazyDeliveryEffects(async () => {
+      const { forgeDeliveryEffects } = await import("../internal/forge-channel.ts")
+      return forgeDeliveryEffects({
+        provider: services.provider,
+        target: context => {
+          const value = githubPullRequestRunContextFromUnknown(context.input.context?.pullRequest)
+          if (!value) return
+          const target: ForgeTarget = { forge: kind, instance: value.forge?.instance || "", repository: value.repository.fullName, number: value.pullRequest.number }
+          if (value.trigger.event === "comment" || value.trigger.event === "review_comment") target.commentId = value.trigger.comment.id
+          return target
+        },
+        statusContext: statusContext || "ViteHub Agent",
+        reactions: "content",
+      })
     }),
     triggers: { ...triggers, ...channelOptions.triggers },
     webhooks: forgeWebhookRegistrations(channelOptions.webhooks, {
@@ -270,7 +353,10 @@ function forgeChannel(kind: "gitlab" | "forgejo", options: ForgeAgentChannelOpti
       signature: {
         async verify({ context, rawBody, request, secret: verifiedSecret }) {
           invariant(context, "the webhook route passes a runtime context to Forge signature verification")
-          const provider = await services.provider(context)
+          const [provider, { forgeIngest }] = await Promise.all([
+            services.provider(context),
+            import("../internal/forge-events.ts"),
+          ])
           await forgeIngest(provider, { headers: request.headers, body: rawBody, secret: verifiedSecret })
           return true
         },
@@ -281,9 +367,12 @@ function forgeChannel(kind: "gitlab" | "forgejo", options: ForgeAgentChannelOpti
   return withChannelSyncDefinition<typeof channel, AgentCallbackContext<AgentRuntimeConfig>>(channel, {
     provider: kind,
     async resolve(context) {
-      const [baseUrl, token, webhookSecret] = sync ? await Promise.all([
-        setting("baseUrl", context), setting("token", context), setting("webhookSecret", context),
-      ]) : []
+      const [[baseUrl, token, webhookSecret], { createForgeChannelSyncProvider }] = await Promise.all([
+        sync
+          ? Promise.all([setting("baseUrl", context), setting("token", context), setting("webhookSecret", context)])
+          : Promise.resolve<[undefined, undefined, undefined]>([undefined, undefined, undefined]),
+        import("@vite-hub/channels/server/internal/sync"),
+      ])
       return createForgeChannelSyncProvider({
         forge: kind, baseUrl, token, webhookSecret, repositories: sync?.repositories,
         pullRequest: pullRequestInput, activity: Boolean(activity),

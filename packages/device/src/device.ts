@@ -90,8 +90,32 @@ type StorageResult = Result<void, "DEVICE_STORAGE_FAILED">
 const maxDeviceBytes = 5 * 1024 * 1024
 const openTimeout = 1000
 
-const encoder = /*#__PURE__*/ new TextEncoder()
 const ok: StorageResult = [undefined, undefined]
+
+export function utf8ByteLength(text: string): number {
+  const length = text.length
+  let i = 0
+  while (i < length && text.charCodeAt(i) < 0x80) i++
+  if (i === length) return length
+  let bytes = i
+  for (; i < length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xD800 && code <= 0xDBFF && i + 1 < length) {
+      const next = text.charCodeAt(i + 1)
+      if (next >= 0xDC00 && next <= 0xDFFF) {
+        bytes += 4
+        i++
+      }
+      else {
+        bytes += 3
+      }
+    }
+    else bytes += 3
+  }
+  return bytes
+}
 
 function describe(value: unknown): string {
   return typeof value === "string" ? JSON.stringify(value) : String(value)
@@ -218,23 +242,59 @@ export function createDevice(options: DeviceOptions): Device {
   function hold(entry: MemoryEntry): void {
     const previous = entries.get(entry.key)
     heldBytes += entry.bytes - (previous?.bytes ?? 0)
-    ordered &&= previous ? entry.storedAt === previous.storedAt : entry.storedAt >= newest
-    if (!previous) newest = entry.storedAt
+    if (previous) {
+      if (ordered && entry.storedAt !== previous.storedAt) {
+        if (entry.storedAt >= newest) {
+          entries.delete(entry.key)
+          newest = entry.storedAt
+        }
+        else {
+          ordered = false
+        }
+      }
+      else if (entry.storedAt > newest) {
+        newest = entry.storedAt
+      }
+    }
+    else if (entry.storedAt >= newest) {
+      newest = entry.storedAt
+    }
+    else {
+      ordered = false
+    }
     entries.set(entry.key, entry)
   }
 
   function release(key: string): void {
     heldBytes -= entries.get(key)?.bytes ?? 0
     entries.delete(key)
+    if (!entries.size) {
+      ordered = true
+      newest = -Infinity
+    }
   }
 
   function evict(keep?: string): void {
     if (heldBytes <= maxBytes) return
-    const oldestFirst = ordered ? entries.values() : [...entries.values()].sort((a, b) => a.storedAt - b.storedAt)
-    for (const entry of oldestFirst) {
-      if (heldBytes <= maxBytes) return
-      if (entry.key !== keep) release(entry.key)
+    if (ordered) {
+      for (const entry of entries.values()) {
+        if (heldBytes <= maxBytes) return
+        if (entry.key !== keep) release(entry.key)
+      }
+      return
     }
+    const oldestFirst = [...entries.values()].sort((a, b) => a.storedAt - b.storedAt)
+    entries.clear()
+    newest = -Infinity
+    for (const entry of oldestFirst) {
+      if (heldBytes > maxBytes && entry.key !== keep) {
+        heldBytes -= entry.bytes
+        continue
+      }
+      entries.set(entry.key, entry)
+      newest = entry.storedAt
+    }
+    ordered = true
   }
 
   function receive(message: DeviceMessage): void {
@@ -412,7 +472,7 @@ export function createDevice(options: DeviceOptions): Device {
       warnOnce(`json:${key}`, deviceErrors.DEVICE_VALUE_NOT_JSON({ key, cause }))
       json = undefined
     }
-    const bytes = json === undefined ? 0 : encoder.encode(json).byteLength
+    const bytes = json === undefined ? 0 : utf8ByteLength(json)
     if (json !== undefined && bytes > maxBytes) {
       warnOnce(`size:${key}`, deviceErrors.DEVICE_VALUE_TOO_LARGE({ key, bytes, limit: maxBytes }))
       json = undefined

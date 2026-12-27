@@ -4,7 +4,7 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { utf8ByteLength } from "../internal/invocation-observation-bytes.ts"
 import { schemaIdentity } from "../internal/schema-identity.ts"
 import { applyAgentInvocationStoreUpdateWithBudget, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, serializedObservationsByteLength, terminalStatus } from "../invocations.ts"
-import { summaryUsageFields } from "../usage.ts"
+import { summaryUsageFields } from "../usage-summary.ts"
 import { fetchByIds } from "./batch-ids.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
@@ -12,21 +12,15 @@ import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
 import { postgresSummaryMatch } from "./postgres-summary.ts"
 import { postgresAgentInvocationTableNames } from "./postgres-table-names.ts"
 import { countRetentionDue, createAgeRetentionCadence } from "./retention.ts"
-import {
-  applyIncrementalObservationSearchDelta,
-  combineSearchableText,
-  createIncrementalObservationSearch,
-  diffIncrementalObservationSearch,
-  searchableAgentInvocationText,
-  searchableSummaryText,
-} from "./search.ts"
+import { commitIncrementalSearchState, incrementalSearchableAgentInvocationText, isAppendedObservationPrefix } from "./search.ts"
 import { sqlTrimWhitespace, sqlTrimWhitespaceLiteral } from "./sql-whitespace.ts"
+import { registerCreateAndClaimOwner } from "./store-capabilities.ts"
 import { parseStoredAgentInvocationRecord, parseStoredAgentInvocationSummary, serializeStoredAgentInvocation, storedRecord } from "./stored-record.ts"
 
 import type { AgentInvocationGetOptions, AgentInvocationObservationBudgetState, AgentInvocationRecord, AgentInvocationStore, AgentInvocationSummary } from "../invocations.ts"
 import type { AgentRetentionPolicy } from "../retention.ts"
 import type { ObservationRow } from "./observation-rows.ts"
-import type { IncrementalObservationSearch, IncrementalObservationSearchDelta } from "./search.ts"
+import type { IncrementalSearchDelta, IncrementalSearchState } from "./search.ts"
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
 
 type PostgresValue = boolean | number | string | null
@@ -58,18 +52,31 @@ const observationInsertChunkSize = 200
 const maxCachedActiveInvocations = 64
 const maxCachedObservationBytes = 32 * 1024 * 1024
 
+interface CapabilityState {
+  list: string[]
+  values: Set<string>
+}
+
+interface CapabilityDelta {
+  added: string[]
+  base?: CapabilityState
+  list: string[]
+  values?: Set<string>
+}
+
 interface CachedActiveInvocation {
   bytes: number
-  capabilityIds: Set<string>
+  capabilityState?: CapabilityState
   client: WeakRef<object>
-  lastSearch: string
-  lastSummarySearch: string
   maxPosition: number
   observationBytes: number
-  observationSearch: IncrementalObservationSearch
   revision: number
+  searchState?: IncrementalSearchState
+  stored: AgentInvocationRecord
   tableId: string
   id: string
+  lastSearch: string
+  lastCapabilities: string
   rawRecord: string
   rows: ObservationRow[]
 }
@@ -78,6 +85,11 @@ function isolatedUpdateResult(record: AgentInvocationRecord): AgentInvocationRec
   let observations: AgentInvocationRecord["observations"] | undefined
   return {
     ...record,
+    ...(record.workflow ? { workflow: { ...record.workflow } } : {}),
+    ...(record.annotations ? { annotations: { ...record.annotations } } : {}),
+    ...(record.capabilityIds ? { capabilityIds: [...record.capabilityIds] } : {}),
+    ...(record.observationLimits ? { observationLimits: { ...record.observationLimits } } : {}),
+    ...(record.error ? { error: structuredClone(record.error) } : {}),
     get observations() {
       return observations ??= structuredClone(record.observations)
     },
@@ -110,19 +122,74 @@ function plainText(value: string): string {
   return value.includes("\u0000") ? value.replaceAll("\u0000", "") : value
 }
 
-function capabilityIdSet(record: Omit<AgentInvocationRecord, "cursor">): Set<string> {
+function normalizePgCapabilityId(value: unknown): string | undefined {
+  const id = typeof value === "string" ? value.trim() : ""
+  return id && !id.includes("\u0000") ? id : undefined
+}
+
+function sameCapabilityPrefix(previous: readonly string[], next: readonly string[] | undefined): boolean {
+  if (previous.length === 0) return true
+  if (!next || next.length < previous.length) return false
+  for (let index = 0; index < previous.length; index++) {
+    if (next[index] !== previous[index]) return false
+  }
+  return true
+}
+
+function capabilityIds(
+  record: Omit<AgentInvocationRecord, "cursor">,
+  previousState?: CapabilityState,
+  previousSearch?: IncrementalSearchState,
+): CapabilityDelta {
+  if (
+    previousState
+    && previousSearch
+    && isAppendedObservationPrefix(previousSearch.observations, record.observations)
+    && sameCapabilityPrefix(previousState.list, record.capabilityIds)
+  ) {
+    const added: string[] = []
+    const addedSet = new Set<string>()
+    const add = (value: unknown) => {
+      const id = normalizePgCapabilityId(value)
+      if (!id || previousState.values.has(id) || addedSet.has(id)) return
+      addedSet.add(id)
+      added.push(id)
+    }
+    if (record.capabilityIds) {
+      for (let index = previousState.list.length; index < record.capabilityIds.length; index++) {
+        add(record.capabilityIds[index])
+      }
+    }
+    for (let index = previousSearch.indexedCount; index < record.observations.length; index++) {
+      add(record.observations[index]?.attributes?.["capability.id"])
+    }
+    return {
+      added,
+      base: previousState,
+      list: added.length ? [...previousState.list, ...added] : previousState.list,
+    }
+  }
   const ids = new Set<string>()
   const add = (value: unknown) => {
-    const id = typeof value === "string" ? value.trim() : ""
-    if (id && !id.includes("\u0000")) ids.add(id)
+    const id = normalizePgCapabilityId(value)
+    if (id) ids.add(id)
   }
   for (const id of record.capabilityIds ?? []) add(id)
   for (const observation of record.observations) add(observation.attributes?.["capability.id"])
-  return ids
+  return { added: [], list: [...ids], values: ids }
 }
 
-function capabilityIds(record: Omit<AgentInvocationRecord, "cursor">): string[] {
-  return [...capabilityIdSet(record)]
+function commitCapabilityDelta(delta: CapabilityDelta): CapabilityState {
+  if (delta.values) return { list: delta.list, values: delta.values }
+  const state = delta.base!
+  if (delta.added.length) {
+    for (let index = 0; index < delta.added.length; index++) {
+      const id = delta.added[index]!
+      state.values.add(id)
+      state.list.push(id)
+    }
+  }
+  return state
 }
 
 function triggeredBy(record: Omit<AgentInvocationRecord, "cursor">): string | null {
@@ -135,18 +202,29 @@ function summaryText(record: Omit<AgentInvocationRecord, "cursor">): string {
   return serializeInvocation({ ...summary, ...summaryUsageFields(record) })
 }
 
-function recordValues(record: Omit<AgentInvocationRecord, "cursor">): PostgresValue[] {
-  return [
-    record.status,
-    plainText(record.agentName || ""),
-    plainText(record.traceId),
-    searchableAgentInvocationText(record),
-    summaryText(record),
-    JSON.stringify(capabilityIds(record)),
-    triggeredBy(record),
-    record.updatedAt,
-    serializeInvocation(record),
-  ]
+function recordValues(
+  record: Omit<AgentInvocationRecord, "cursor">,
+  recordRow: Omit<AgentInvocationRecord, "cursor"> = record,
+  previousSearch?: IncrementalSearchState,
+  previousCapability?: CapabilityState,
+): { capabilityDelta: CapabilityDelta, searchDelta: IncrementalSearchDelta, values: PostgresValue[] } {
+  const search = incrementalSearchableAgentInvocationText(record, previousSearch)
+  const capabilityDelta = capabilityIds(record, previousCapability, previousSearch)
+  return {
+    capabilityDelta,
+    searchDelta: search.delta,
+    values: [
+      record.status,
+      plainText(record.agentName || ""),
+      plainText(record.traceId),
+      search.text,
+      summaryText(record),
+      JSON.stringify(capabilityDelta.list),
+      triggeredBy(record),
+      record.updatedAt,
+      serializeInvocation(recordRow),
+    ],
+  }
 }
 
 const recordColumns = ["status", "agent_name", "trace_id", "search", "summary", "capability_ids", "triggered_by", "updated_at", "record"]
@@ -304,6 +382,38 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     return hydrateReadRow(row, selected, getOptions?.afterSequence)
   }
 
+  const runClaim = async (
+    sql: AgentInvocationPostgresQuery,
+    id: string,
+    claimId: string,
+    leaseMs: number,
+    claimOptions?: Parameters<AgentInvocationStore["claim"]>[3],
+  ): Promise<boolean> => {
+    if (!Number.isSafeInteger(leaseMs) || leaseMs < 1) throw agentDiagnostics.AGENT_R0916({ message: "[vitehub] Postgres Agent Invocation leaseMs must be a positive safe integer." })
+    if (utf8ByteLength(claimId) > 512) throw agentDiagnostics.AGENT_R0917({ message: "[vitehub] Postgres Agent Invocation claimId must be at most 512 UTF-8 bytes." })
+    if (claimOptions?.expectedCursor !== undefined && !/^[1-9]\d{0,15}$/.test(claimOptions.expectedCursor)) return false
+    const expectedClaimIds = claimOptions?.expectedClaimIds === undefined ? null : JSON.stringify(claimOptions.expectedClaimIds)
+    const rows = await sql.unsafe(`UPDATE ${table}
+      SET revision = revision + 1, claim_id = $2, claim_token = $3, claim_expires_at = now() + $4::bigint * interval '1 millisecond',
+        superseded_claim_ids = CASE WHEN claim_id IS NOT NULL AND claim_id <> $2 THEN superseded_claim_ids || jsonb_build_array(claim_id) ELSE superseded_claim_ids END
+      WHERE id = $1 AND ($5::bigint IS NULL OR sequence = $5::bigint) AND ($6::text IS NULL OR trace_id = $6::text)
+        AND NOT superseded_claim_ids @> jsonb_build_array($2::text) AND (claim_id IS NULL
+        OR ($7::text::jsonb IS NOT NULL AND $7::text::jsonb @> jsonb_build_array(claim_id))
+        OR ($7::text::jsonb IS NULL AND ($8::boolean OR claim_id = $2 OR claim_expires_at <= now() OR ($9::text IS NOT NULL AND claim_token = $9::text))))
+      RETURNING 1 AS claimed`, [
+      id,
+      claimId,
+      crypto.randomUUID(),
+      leaseMs,
+      claimOptions?.expectedCursor ?? null,
+      claimOptions?.expectedTraceId ?? null,
+      expectedClaimIds,
+      claimOptions?.replaceExisting === true,
+      claimOptions?.replaceClaimToken ?? null,
+    ])
+    return rows.length > 0
+  }
+
   const ageRetention = createAgeRetentionCadence(maxAgeMs)
   const ageSelection = (updatedBefore: string) => ({ values: [updatedBefore], where: `status IN (${terminal}) AND updated_at < $1` })
   const countSelection = (limit: number) => ({
@@ -374,7 +484,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const isTerminal = terminalStatus(input.status)
       const count = countRetentionDue(maxRecords)
       let runAge = ageRetention.due(now) || ageRetention.expired(input.status, input.updatedAt, now)
-      const values = recordValues(input)
+      const { values } = recordValues(input)
       const insertSql = `INSERT INTO ${table} (id, ${recordColumns.join(", ")}) VALUES ($1, ${recordColumns.map((column, index) => column === "capability_ids" ? `$${index + 2}::text::jsonb` : `$${index + 2}`).join(", ")})
         ON CONFLICT (id) DO NOTHING RETURNING sequence::text AS sequence`
       const insertParams: PostgresValue[] = [input.id, ...values]
@@ -419,6 +529,109 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         return { created: false, record }
       })
       if (runAge) ageRetention.checked(now)
+      return result
+    },
+    async createAndClaim(input, claimId, leaseMs, claimOptions) {
+      if (!Number.isSafeInteger(leaseMs) || leaseMs < 1) throw agentDiagnostics.AGENT_R0916({ message: "[vitehub] Postgres Agent Invocation leaseMs must be a positive safe integer." })
+      if (utf8ByteLength(claimId) > 512) throw agentDiagnostics.AGENT_R0917({ message: "[vitehub] Postgres Agent Invocation claimId must be at most 512 UTF-8 bytes." })
+      if (
+        claimOptions?.expectedCursor !== undefined
+        || (claimOptions?.expectedTraceId !== undefined && claimOptions.expectedTraceId !== input.traceId)
+      ) {
+        const created = await store.create(input)
+        const claimed = await store.claim(created.record.id, claimId, leaseMs, claimOptions)
+        return { ...created, claimed }
+      }
+      const sql = await client()
+      const sqlKey = schemaIdentity(sql)
+      const now = Date.now()
+      const isTerminal = terminalStatus(input.status)
+      const count = countRetentionDue(maxRecords)
+      let runAge = ageRetention.due(now) || ageRetention.expired(input.status, input.updatedAt, now)
+      const built = recordValues(input)
+      const rawRecord = String(built.values.at(-1))
+      const claimToken = crypto.randomUUID()
+      const insertSql = `INSERT INTO ${table} (id, ${recordColumns.join(", ")}, claim_id, claim_token, claim_expires_at)
+        VALUES ($1, ${recordColumns.map((column, index) => column === "capability_ids" ? `$${index + 2}::text::jsonb` : `$${index + 2}`).join(", ")}, $11, $12, now() + $13::bigint * interval '1 millisecond')
+        ON CONFLICT (id) DO NOTHING
+        RETURNING sequence::text AS sequence, revision::text AS revision, tableoid::text AS table_id`
+      const insertParams: PostgresValue[] = [input.id, ...built.values, claimId, claimToken, leaseMs]
+      const buildCreatedEntry = (insertedRow: PostgresRow) => {
+        const sequence = String(insertedRow.sequence)
+        const createdRecord: AgentInvocationRecord = input.error !== undefined
+          ? parseRecord(rawRecord, sequence)
+          : { ...input, cursor: sequence }
+        if (isTerminal) return { createdRecord }
+        const observationBytes = serializedObservationsByteLength(createdRecord.observations)
+        if (observationBytes === undefined) return { createdRecord }
+        const entry: CachedActiveInvocation = {
+          bytes: observationBytes + utf8ByteLength(rawRecord),
+          capabilityState: commitCapabilityDelta(built.capabilityDelta),
+          client: new WeakRef(sqlKey),
+          id: input.id,
+          maxPosition: 0,
+          observationBytes,
+          lastSearch: String(built.values[3]),
+          lastCapabilities: String(built.values[5]),
+          rawRecord,
+          revision: Number(insertedRow.revision),
+          rows: [],
+          searchState: commitIncrementalSearchState(built.searchDelta),
+          stored: createdRecord,
+          tableId: String(insertedRow.table_id),
+        }
+        return { createdRecord, entry, sequence }
+      }
+
+      if (!count && !runAge) {
+        const inserted = await sql.unsafe(insertSql, insertParams)
+        if (inserted.length > 0) {
+          const { createdRecord, entry, sequence } = buildCreatedEntry(inserted[0]!)
+          if (entry && sequence !== undefined) rememberActiveInvocation(sequence, entry)
+          return { claimed: true, created: true, record: isTerminal ? createdRecord : isolatedUpdateResult(createdRecord) }
+        }
+        const existing = await read(sql, input.id)
+        if (existing && !ageRetention.expired(existing.status, existing.updatedAt, now)) {
+          const claimed = await runClaim(sql, input.id, claimId, leaseMs, claimOptions)
+          return { claimed, created: false, record: existing }
+        }
+        if (maxAgeMs !== false) runAge = true
+      }
+
+      let rememberedEntry: { entry: CachedActiveInvocation, sequence: string } | undefined
+      const result = await sql.begin(async (transaction) => {
+        rememberedEntry = undefined
+        await prune(transaction, count, runAge, now)
+        let inserted = await transaction.unsafe(insertSql, insertParams)
+        if (!inserted.length && !runAge && maxAgeMs !== false) {
+          const existing = await read(transaction, input.id)
+          if (existing && !ageRetention.expired(existing.status, existing.updatedAt, now)) {
+            const claimed = await runClaim(transaction, input.id, claimId, leaseMs, claimOptions)
+            return { claimed, created: false, record: existing }
+          }
+          runAge = true
+          await prune(transaction, false, true, now)
+          inserted = await transaction.unsafe(insertSql, insertParams)
+        }
+        const created = inserted.length > 0
+        if (isTerminal) {
+          const prunedIds = await prune(transaction, count, runAge, now)
+          if (created && prunedIds.includes(input.id)) {
+            throw agentDiagnostics.AGENT_R0915({ message: `[vitehub] Postgres Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
+          }
+        }
+        if (created) {
+          const { createdRecord, entry, sequence } = buildCreatedEntry(inserted[0]!)
+          if (entry && sequence !== undefined) rememberedEntry = { entry, sequence }
+          return { claimed: true, created: true, record: isTerminal ? createdRecord : isolatedUpdateResult(createdRecord) }
+        }
+        const existing = await read(transaction, input.id)
+        if (!existing) throw agentDiagnostics.AGENT_R0915({ message: `[vitehub] Postgres Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
+        const claimed = await runClaim(transaction, input.id, claimId, leaseMs, claimOptions)
+        return { claimed, created: false, record: existing }
+      })
+      if (runAge) ageRetention.checked(now)
+      if (rememberedEntry) rememberActiveInvocation(rememberedEntry.sequence, rememberedEntry.entry)
       return result
     },
     async delete(id) {
@@ -482,30 +695,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       })
     },
     async claim(id, claimId, leaseMs, claimOptions) {
-      if (!Number.isSafeInteger(leaseMs) || leaseMs < 1) throw agentDiagnostics.AGENT_R0916({ message: "[vitehub] Postgres Agent Invocation leaseMs must be a positive safe integer." })
-      if (utf8ByteLength(claimId) > 512) throw agentDiagnostics.AGENT_R0917({ message: "[vitehub] Postgres Agent Invocation claimId must be at most 512 UTF-8 bytes." })
-      if (claimOptions?.expectedCursor !== undefined && !/^[1-9]\d{0,15}$/.test(claimOptions.expectedCursor)) return false
-      const sql = await client()
-      const expectedClaimIds = claimOptions?.expectedClaimIds === undefined ? null : JSON.stringify(claimOptions.expectedClaimIds)
-      const rows = await sql.unsafe(`UPDATE ${table}
-        SET revision = revision + 1, claim_id = $2, claim_token = $3, claim_expires_at = now() + $4::bigint * interval '1 millisecond',
-          superseded_claim_ids = CASE WHEN claim_id IS NOT NULL AND claim_id <> $2 THEN superseded_claim_ids || jsonb_build_array(claim_id) ELSE superseded_claim_ids END
-        WHERE id = $1 AND ($5::bigint IS NULL OR sequence = $5::bigint) AND ($6::text IS NULL OR trace_id = $6::text)
-          AND NOT superseded_claim_ids @> jsonb_build_array($2::text) AND (claim_id IS NULL
-          OR ($7::text::jsonb IS NOT NULL AND $7::text::jsonb @> jsonb_build_array(claim_id))
-          OR ($7::text::jsonb IS NULL AND ($8::boolean OR claim_id = $2 OR claim_expires_at <= now() OR ($9::text IS NOT NULL AND claim_token = $9::text))))
-        RETURNING 1 AS claimed`, [
-        id,
-        claimId,
-        crypto.randomUUID(),
-        leaseMs,
-        claimOptions?.expectedCursor ?? null,
-        claimOptions?.expectedTraceId ?? null,
-        expectedClaimIds,
-        claimOptions?.replaceExisting === true,
-        claimOptions?.replaceClaimToken ?? null,
-      ])
-      return rows.length > 0
+      return await runClaim(await client(), id, claimId, leaseMs, claimOptions)
     },
     async getClaimToken(id) {
       const sql = await client()
@@ -522,12 +712,14 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const count = countRetentionDue(maxRecords)
       const remembered: {
         agePrunedAt?: number
-        commitDelta?: { addedCapabilities: string[], searchDelta: IncrementalObservationSearchDelta }
-        entry?: CachedActiveInvocation
+        capabilityDelta?: CapabilityDelta
+        entry?: Omit<CachedActiveInvocation, "capabilityState" | "searchState">
+        searchDelta?: IncrementalSearchDelta
+        searchObservations?: readonly TraceEventLogEntry[]
         sequence?: string
       } = {}
       const result = await sql.begin(async (transaction) => {
-        remembered.agePrunedAt = remembered.commitDelta = remembered.entry = remembered.sequence = undefined
+        remembered.agePrunedAt = remembered.capabilityDelta = remembered.entry = remembered.searchDelta = remembered.searchObservations = remembered.sequence = undefined
         const [row] = await transaction.unsafe(
           `SELECT r.sequence::text AS sequence, r.record, r.claim_id, r.revision::text AS revision, r.tableoid::text AS table_id,
             obs.observation_count, obs.observation_max_position
@@ -542,7 +734,6 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         if (!row || (claimId !== undefined && row.claim_id !== claimId)) return undefined
         const sequence = String(row.sequence)
         const revision = Number(row.revision)
-        const stored = parseRecord(row.record, sequence)
         const observationCount = Number(row.observation_count)
         const observationMaxPosition = Number(row.observation_max_position)
         const cached = activeObservations.get(sequence)
@@ -554,6 +745,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           && cached.rawRecord === row.record
           && cached.rows.length === observationCount
           && cached.maxPosition === observationMaxPosition
+        const stored = cacheHit ? cached.stored : parseRecord(row.record, sequence)
         const rows = cacheHit
           ? cached.rows
           : observationCount === 0 && revision === 0
@@ -588,91 +780,29 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         const ended = terminalStatus(updated.status)
         const changes = ended ? undefined : observationRowChanges(stored.observations, rows, updated.observations)
         const recordRow = { ...next, observations: ended ? next.observations : changes ? stored.observations : [] }
-        const rawRecord = serializeInvocation(recordRow)
-        const releaseSql = ended && input.releaseClaim && claimId !== undefined
+        const built = recordValues(
+          next,
+          recordRow,
+          cacheHit ? cached.searchState : undefined,
+          cacheHit ? cached.capabilityState : undefined,
+        )
+        const releaseSql = ended && claimId !== undefined && input.releaseClaim === true
           ? ", claim_id = NULL, claim_token = NULL, claim_expires_at = NULL"
           : ""
-        const incremental = cacheHit && !ended && changes !== undefined && changes.removed.length === 0
-        let nextSummarySearch: string
-        let nextSearch: string
-        let nextObservationSearch: IncrementalObservationSearch
-        let nextCapabilityIds: Set<string>
-        if (incremental) {
-          nextSummarySearch = searchableSummaryText(next)
-          const searchDelta = diffIncrementalObservationSearch(cached.observationSearch, changes.added)
-          nextSearch = searchDelta.added.length === 0 && nextSummarySearch === cached.lastSummarySearch
-            ? cached.lastSearch
-            : combineSearchableText(nextSummarySearch, searchDelta.json)
-          const searchChanged = nextSearch !== cached.lastSearch
-          const addedCapabilities: string[] = []
-          const seenAddedCaps = new Set<string>()
-          const checkCap = (value: unknown) => {
-            const capId = typeof value === "string" ? value.trim() : ""
-            if (capId && !capId.includes("\u0000") && !cached.capabilityIds.has(capId) && !seenAddedCaps.has(capId)) {
-              seenAddedCaps.add(capId)
-              addedCapabilities.push(capId)
-            }
-          }
-          for (const capId of next.capabilityIds ?? []) checkCap(capId)
-          for (const obs of changes.added) checkCap(obs.attributes?.["capability.id"])
-          const capabilityIdsChanged = addedCapabilities.length > 0
-          const assignments: string[] = [
-            "status = $2",
-            "agent_name = $3",
-            "trace_id = $4",
-            "summary = $5",
-            "triggered_by = $6",
-            "updated_at = $7",
-            "record = $8",
-          ]
-          const updateValues: PostgresValue[] = [
-            sequence,
-            next.status,
-            plainText(next.agentName || ""),
-            plainText(next.traceId),
-            summaryText(next),
-            triggeredBy(next),
-            next.updatedAt,
-            rawRecord,
-          ]
-          if (searchChanged) {
-            updateValues.push(nextSearch)
-            assignments.push(`search = $${updateValues.length}`)
-          }
-          if (capabilityIdsChanged) {
-            updateValues.push(JSON.stringify([...cached.capabilityIds, ...addedCapabilities]))
-            assignments.push(`capability_ids = $${updateValues.length}::text::jsonb`)
-          }
-          await transaction.unsafe(
-            `UPDATE ${table} SET ${assignments.join(", ")}, revision = revision + 1 WHERE sequence = $1::bigint`,
-            updateValues,
-          )
-          nextObservationSearch = cached.observationSearch
-          nextCapabilityIds = cached.capabilityIds
-          remembered.commitDelta = { addedCapabilities, searchDelta }
+        const params: PostgresValue[] = [sequence]
+        const assignments: string[] = []
+        for (const [index, column] of recordColumns.entries()) {
+          const value = built.values[index]!
+          if (cacheHit && column === "search" && value === cached.lastSearch) continue
+          if (cacheHit && column === "capability_ids" && value === cached.lastCapabilities) continue
+          params.push(value)
+          assignments.push(`${column} = $${params.length}${column === "capability_ids" ? "::text::jsonb" : ""}`)
         }
-        else {
-          nextSummarySearch = searchableSummaryText(next)
-          nextObservationSearch = createIncrementalObservationSearch(next.observations)
-          nextSearch = combineSearchableText(nextSummarySearch, nextObservationSearch.json)
-          nextCapabilityIds = capabilityIdSet(next)
-          const values: PostgresValue[] = [
-            next.status,
-            plainText(next.agentName || ""),
-            plainText(next.traceId),
-            nextSearch,
-            summaryText(next),
-            JSON.stringify([...nextCapabilityIds]),
-            triggeredBy(next),
-            next.updatedAt,
-            rawRecord,
-          ]
-          await transaction.unsafe(
-            `UPDATE ${table} SET ${recordColumns.map((column, index) => `${column} = $${index + 2}${column === "capability_ids" ? "::text::jsonb" : ""}`).join(", ")}, revision = revision + 1${releaseSql}
-              WHERE sequence = $1::bigint`,
-            [sequence, ...values],
-          )
-        }
+        await transaction.unsafe(
+          `UPDATE ${table} SET ${assignments.join(", ")}, revision = revision + 1${releaseSql}
+            WHERE sequence = $1::bigint`,
+          params,
+        )
         if (changes) {
           if (changes.removed.length) {
             await transaction.unsafe(
@@ -694,6 +824,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           if (ageDue) remembered.agePrunedAt = now
         }
         if (!ended && changes !== undefined && budgetState.bytes !== undefined && inserted.positions.length === added.length) {
+          const rawRecord = String(built.values.at(-1))
           const removedSet = changes.removed.length ? new Set(changes.removed) : undefined
           const nextRows = removedSet ? rows.filter(item => !removedSet.has(item.position)) : rows.slice()
           for (let index = 0; index < added.length; index++) {
@@ -701,18 +832,23 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
             const observation = parsedObservation(serializedAdded.get(addedObservation) ?? serialize(addedObservation))!
             nextRows.push({ observation, position: inserted.positions[index]! })
           }
+          const nextStored: AgentInvocationRecord = { ...recordRow, cursor: sequence }
+          remembered.capabilityDelta = built.capabilityDelta
+          remembered.searchDelta = built.searchDelta
+          remembered.searchObservations = nextRows.length
+            ? [...nextStored.observations, ...nextRows.map(item => item.observation)]
+            : nextStored.observations
           remembered.entry = {
             bytes: budgetState.bytes + utf8ByteLength(rawRecord),
-            capabilityIds: nextCapabilityIds,
             client: new WeakRef(sqlKey),
             id,
-            lastSearch: nextSearch,
-            lastSummarySearch: nextSummarySearch,
             maxPosition: nextRows.length ? nextRows.at(-1)!.position : 0,
             observationBytes: budgetState.bytes,
-            observationSearch: nextObservationSearch,
+            lastSearch: String(built.values[3]),
+            lastCapabilities: String(built.values[5]),
             rawRecord,
             revision: revision + 1,
+            stored: nextStored,
             tableId: String(row.table_id),
             rows: nextRows,
           }
@@ -721,12 +857,16 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       })
       if (remembered.agePrunedAt !== undefined) ageRetention.checked(remembered.agePrunedAt)
       if (remembered.sequence !== undefined) {
-        if (remembered.entry) {
-          if (remembered.commitDelta) {
-            applyIncrementalObservationSearchDelta(remembered.entry.observationSearch, remembered.commitDelta.searchDelta)
-            for (const capabilityId of remembered.commitDelta.addedCapabilities) remembered.entry.capabilityIds.add(capabilityId)
-          }
-          rememberActiveInvocation(remembered.sequence, remembered.entry)
+        if (remembered.entry && remembered.searchDelta && remembered.capabilityDelta) {
+          const committedSearch = commitIncrementalSearchState({
+            ...remembered.searchDelta,
+            observations: remembered.searchObservations ?? remembered.searchDelta.observations,
+          })
+          rememberActiveInvocation(remembered.sequence, {
+            ...remembered.entry,
+            capabilityState: commitCapabilityDelta(remembered.capabilityDelta),
+            searchState: committedSearch,
+          })
         }
         else forgetActiveInvocation(remembered.sequence)
       }
@@ -805,5 +945,5 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       return rows.flatMap(row => typeof row.triggered_by === "string" ? [row.triggered_by] : [])
     },
   }
-  return markAtomicTerminalReleaseStore(markBatchObservationUpdatesStore(store))
+  return markAtomicTerminalReleaseStore(markBatchObservationUpdatesStore(registerCreateAndClaimOwner(store)))
 }

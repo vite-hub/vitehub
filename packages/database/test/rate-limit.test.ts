@@ -6,6 +6,7 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { useDatabaseRateLimit } from "../src/rate-limit.ts"
+import { schemaDatabaseKey } from "../src/runtime/after-commit.ts"
 import { queryRows } from "../src/runtime/idempotency.ts"
 import { createDatabaseRateLimit } from "../src/runtime/rate-limit.ts"
 import { sharedRuntimeKey } from "../src/runtime/shared-runtime.ts"
@@ -151,4 +152,28 @@ it("reports a missing batch count without repeating the upsert", async () => {
   const [error] = await check(request, "forms", { key: "a", ...policy })
   expect(error).toMatchObject({ code: "DATABASE_D1_INVALID_RESPONSE" })
   expect(all).toHaveBeenCalledTimes(2)
+})
+
+it("shares schema readiness across per-request wrappers via schemaDatabase", async () => {
+  const client = createClient({ url: ":memory:" })
+  let ddlCalls = 0
+  const base = drizzleLibsql({ client })
+  const wrap = () => {
+    const wrapper = {
+      all: (statement: SQL) => {
+        const text = (base as unknown as { dialect: { sqlToQuery: (q: SQL) => { sql: string } } }).dialect.sqlToQuery(statement).sql
+        if (/^\s*CREATE\s+(?:TABLE|INDEX)/i.test(text)) ddlCalls++
+        return base.all(statement)
+      },
+    }
+    Object.defineProperty(wrapper, schemaDatabaseKey, { value: client })
+    return wrapper as unknown as IdempotencyDatabase
+  }
+
+  for (let index = 0; index < 5; index++) {
+    const [error] = await createDatabaseRateLimit(wrap())(request, "forms", { key: `k-${index}`, ...policy })
+    expect(error).toBeUndefined()
+  }
+  expect(ddlCalls).toBe(2)
+  client.close()
 })

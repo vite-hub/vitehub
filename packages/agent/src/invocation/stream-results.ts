@@ -19,10 +19,9 @@ import {
   usageRecordFromStreamChunk,
 } from "../agent-output.ts"
 import { completeUsageTotals, streamUsageAfterChunk } from "../internal/auxiliary-usage.ts"
-import { isUIMessageStreamResult } from "../stream-output.ts"
 import type { cancellableAsyncIterableSource } from "../stream-output.ts"
 import { isRuntimeRecord, isRuntimeObject } from "../internal/runtime-type.ts"
-import { cloneWithPropertyDescriptors } from "../internal/stream-result.ts"
+import { cloneWithPropertyDescriptors, isUIMessageStreamResult } from "../internal/stream-result.ts"
 import { invariant } from "@vite-hub/internal/invariant"
 import {
   definedObjectPropertiesWithInherited,

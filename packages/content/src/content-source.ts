@@ -79,6 +79,22 @@ export interface ContentSourceRoute {
 }
 
 type ContentSourceItem = SourceItem<string, unknown, object>
+const sourceFileIndexes = new WeakMap<readonly ContentSourceItem[], Map<string, ContentSourceItem>>()
+
+/** O(1) lookup index over a commit's files array, preserving first-match `.find(f => f.key === k || f.path === k)` order. */
+export function sourceFileIndex(files: readonly ContentSourceItem[]): ReadonlyMap<string, ContentSourceItem> {
+  let index = sourceFileIndexes.get(files)
+  if (!index) {
+    index = new Map<string, ContentSourceItem>()
+    for (const file of files) {
+      if (!index.has(file.key)) index.set(file.key, file)
+      if (file.path !== undefined && !index.has(file.path)) index.set(file.path, file)
+    }
+    sourceFileIndexes.set(files, index)
+  }
+  return index
+}
+
 type RuntimeObject = Record<string, unknown>
 /** How each load of a Source definition reads one commit, such as the head commit of a `github()` Source. */
 export interface ContentSourceCommits {

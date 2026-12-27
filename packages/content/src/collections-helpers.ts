@@ -86,15 +86,22 @@ export function createComarkHistorySource(input: {
   }
 }
 
-export function draftBases(revision: WorkspaceRevision | null | undefined): Record<string, string | null> | undefined {
+const validatedDraftBases = new WeakSet<object>()
+
+export function draftBases(revision: WorkspaceRevision | null | undefined, target?: string): Record<string, string | null> | undefined {
   const content: unknown = revision?.metadata?.content
   const bases: unknown = content !== null && Object(content) === content ? Reflect.get(Object(content), "bases") : undefined
   if (bases === null || Object(bases) !== bases || Array.isArray(bases)) return
   const result: Record<string, string | null> = Object.create(null)
+  if (target !== undefined && validatedDraftBases.has(Object(bases))) {
+    if (Object.hasOwn(Object(bases), target)) result[target] = Reflect.get(Object(bases), target)
+    return result
+  }
   for (const [path, digest] of Object.entries(Object(bases))) {
     if (digest !== null && String(digest) !== digest) return
-    result[path] = digest
+    if (target === undefined || path === target) result[path] = digest
   }
+  validatedDraftBases.add(Object(bases))
   return result
 }
 
@@ -258,4 +265,72 @@ export function publishMismatchError(method: string, mismatches: ContentPublishM
     ref: "draft",
     documents: mismatches.map(mismatch => ({ ...mismatch })),
   })
+}
+
+export interface StatusEntry {
+  path: string
+  digest: string
+}
+
+function diffCollectionIds(
+  source: ReadonlyMap<string, string> | undefined,
+  other: ReadonlyMap<string, string> | undefined,
+  compiled: { base: string, extension: string, match: (path: string) => boolean },
+): string[] {
+  if (!source) return []
+  const ids: string[] = []
+  for (const path of source.keys()) {
+    if (compiled.match(path) && !other?.has(path)) {
+      ids.push(path.slice(compiled.base.length, path.length - compiled.extension.length))
+    }
+  }
+  return ids
+}
+
+export async function resolveStatusEntries(input: {
+  id: string | undefined
+  path: string | undefined
+  draft: OpenedRevision | undefined
+  published: OpenedRevision | undefined
+  ownDraft: OpenedRevision | undefined
+  compiled: { base: string, extension: string, match: (path: string) => boolean }
+  entries: (files: ReadonlyMap<string, string>) => Map<string, StatusEntry>
+  findRenames: (added: readonly string[], deleted: ReadonlySet<string>) => Promise<Map<string, string>>
+}): Promise<{
+  draftEntries: Map<string, StatusEntry>
+  hiddenEntries: Map<string, StatusEntry>
+  publishedEntries: Map<string, StatusEntry>
+  renamedFrom: Map<string, string>
+} | null> {
+  const { id, path, draft, published, ownDraft, compiled, entries, findRenames } = input
+  if (id !== undefined) {
+    const target = path!
+    const draftDigest = draft?.files.get(target)
+    const publishedDigest = published?.files.get(target)
+    const hiddenDigest = ownDraft?.hidden?.get(target)
+    const hidden = hiddenDigest !== undefined && draft?.overlay?.base.files.has(target) === true
+    if (draftDigest === undefined && publishedDigest === undefined && !hidden) return null
+    const draftEntries = draftDigest === undefined ? new Map<string, StatusEntry>() : new Map([[id, { path: target, digest: draftDigest }]])
+    const publishedEntries = publishedDigest === undefined ? new Map<string, StatusEntry>() : new Map([[id, { path: target, digest: publishedDigest }]])
+    const hiddenEntries = hidden ? new Map([[id, { path: target, digest: hiddenDigest }]]) : new Map<string, StatusEntry>()
+    let renamedFrom: Map<string, string>
+    if (draftDigest !== undefined && publishedDigest === undefined) {
+      const deleted = new Set(diffCollectionIds(published?.files, draft?.files, compiled))
+      renamedFrom = deleted.size ? await findRenames([id], deleted) : new Map()
+    }
+    else if (draftDigest === undefined && publishedDigest !== undefined) {
+      const added = diffCollectionIds(draft?.files, published?.files, compiled)
+      renamedFrom = added.length ? await findRenames(added, new Set(diffCollectionIds(published?.files, draft?.files, compiled))) : new Map()
+    }
+    else renamedFrom = new Map()
+    return { draftEntries, hiddenEntries, publishedEntries, renamedFrom }
+  }
+  const draftEntries = draft ? entries(draft.files) : new Map<string, StatusEntry>()
+  const hiddenEntries = entries(new Map([...ownDraft?.hidden ?? []].filter(([candidate]) => draft?.overlay?.base.files.has(candidate))))
+  const publishedEntries = published ? entries(published.files) : new Map<string, StatusEntry>()
+  const renamedFrom = await findRenames(
+    [...draftEntries.keys()].filter(key => !publishedEntries.has(key)),
+    new Set([...publishedEntries.keys()].filter(key => !draftEntries.has(key))),
+  )
+  return { draftEntries, hiddenEntries, publishedEntries, renamedFrom }
 }

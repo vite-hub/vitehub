@@ -1,15 +1,38 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 
 import { applyAgentInvocationStoreUpdateWithBudget, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength, terminalStatus } from "../invocations.ts"
-import { summaryUsageFields } from "../usage.ts"
 import { fetchByIds } from "./batch-ids.ts"
 import { countRetentionDue, createAgeRetentionCadence, createSizeRetentionCadence } from "./retention.ts"
 import { normalizeRetention } from "../internal/retention-policy.ts"
 import { searchableAgentInvocationText } from "./search.ts"
-import { inputTokensProjection, observationRecordProjection, peakInputTokens } from "./observation-projection.ts"
+import { inputTokensProjection, observationRecordProjection } from "./observation-projection.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
-import { capabilityIdsProjection, hasCurrentJournalSchema, journalSchema, schemaFingerprint, searchVersion, triggeredByProjection } from "./sqlite-schema.ts"
+import {
+  agentNameRecord,
+  capabilityIdsProjection,
+  deserialize,
+  deserializeSummary,
+  escapeLike,
+  hasCurrentJournalSchema,
+  hasSqliteCode,
+  isolatedSqliteUpdateResult,
+  journalSchema,
+  numberValue,
+  observationRows,
+  retentionError,
+  schemaFingerprint,
+  searchVersion,
+  serialize,
+  serializedSummary,
+  statementTextLength,
+  stringify,
+  tableName,
+  terminalStatuses,
+  triggeredByProjection,
+  withObservationRows,
+} from "./sqlite-schema.ts"
 import { sqlTrimWhitespaceLiteral } from "./sql-whitespace.ts"
+import { registerCreateAndClaimOwner } from "./store-capabilities.ts"
 import { storedRecord } from "./stored-record.ts"
 
 import type {
@@ -59,110 +82,6 @@ const backfillPageSize = 100
 const observationInsertChunkSize = 200
 const maxCachedActiveInvocations = 64
 const maxCachedObservationBytes = 32 * 1024 * 1024
-const terminalStatuses = ["completed", "failed", "cancelled"] as const
-
-function tableName(prefix = "vitehub_agent_"): string {
-  const name = `${prefix}invocations`
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-    throw agentDiagnostics.AGENT_R0628({ message: `[vitehub] Invalid SQLite Agent Invocation table name "${name}". Use an alphanumeric tablePrefix.` })
-  }
-  return name
-}
-
-function numberValue(value: unknown): number {
-  return typeof value === "bigint" ? Number(value) : Number(value)
-}
-
-function stringify(value: unknown): string {
-  try {
-    return JSON.stringify(value)
-  }
-  catch {
-    return JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? String(item) : item)
-  }
-}
-
-function serialize(record: Omit<AgentInvocationRecord, "cursor">): string {
-  return stringify(record)
-}
-
-function observationRows(rows: readonly Row[]): ObservationRow[] {
-  return rows.flatMap((row) => {
-    const observation = parsedObservation(row.observation)
-    return observation ? [{ observation, position: numberValue(row.position) }] : []
-  })
-}
-
-function withObservationRows(record: AgentInvocationRecord, rows: readonly Row[]): AgentInvocationRecord {
-  if (!rows.length) return record
-  return { ...record, observations: [...record.observations, ...observationRows(rows).map(row => row.observation)] }
-}
-
-function parsedRecord(value: unknown): Omit<AgentInvocationRecord, "cursor"> | undefined {
-  if (typeof value !== "string") return
-  const parsed: unknown = JSON.parse(value)
-  if (
-    parsed === null
-    || typeof parsed !== "object"
-    || !("id" in parsed)
-    || typeof parsed.id !== "string"
-    || !("status" in parsed)
-    || (parsed.status !== "pending" && parsed.status !== "running" && parsed.status !== "completed" && parsed.status !== "failed" && parsed.status !== "cancelled")
-    || !("traceId" in parsed)
-    || typeof parsed.traceId !== "string"
-    || !("createdAt" in parsed)
-    || typeof parsed.createdAt !== "string"
-    || !("updatedAt" in parsed)
-    || typeof parsed.updatedAt !== "string"
-  ) return
-  // SAFETY: SQLite values are written by serialize(), and required invocation identity/lifecycle fields were validated.
-  return parsed as Omit<AgentInvocationRecord, "cursor">
-}
-
-function deserialize(value: unknown, cursor: unknown): AgentInvocationRecord | undefined {
-  const record = parsedRecord(value)
-  if (!record || !("observations" in record) || !Array.isArray(record.observations)) return
-  return { ...record, cursor: String(cursor) }
-}
-
-function deserializeSummary(value: unknown, cursor: unknown): AgentInvocationSummary | undefined {
-  const record = parsedRecord(value)
-  if (!record) return
-  const { observations: _observations, ...summary } = record
-  return { ...summary, cursor: String(cursor) }
-}
-
-function serializedSummary(record: Omit<AgentInvocationRecord, "cursor">): string {
-  const { observations: _observations, ...summary } = record
-  return stringify({ ...summary, inputTokens: peakInputTokens(_observations), ...summaryUsageFields(record) })
-}
-
-function agentNameRecord(record: Omit<AgentInvocationRecord, "cursor">): string {
-  return record.agentName || ""
-}
-
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, match => `\\${match}`)
-}
-
-function statementTextLength(statement: InStatement): number {
-  if (typeof statement === "string" || !Array.isArray(statement.args)) return 0
-  return statement.args.reduce<number>((length, value) => length + (typeof value === "string" ? value.length : 0), 0)
-}
-
-function retentionError(message: string): Error {
-  return agentDiagnostics.AGENT_R0632({ message: `[vitehub] ${message}` })
-}
-
-function hasSqliteCode(error: unknown, code: string): boolean {
-  let current = error
-  while (current instanceof Error) {
-    // SAFETY: libSQL errors extend Error with the conventional SQLite error code.
-    if ((current as Error & { code?: unknown }).code === code) return true
-    current = current.cause
-  }
-  return false
-}
 
 interface PendingUpdate {
   input: AgentInvocationStoreUpdateInput
@@ -170,24 +89,12 @@ interface PendingUpdate {
   resolve: (record: AgentInvocationRecord | undefined) => void
 }
 
-function isolatedUpdateResult(record: AgentInvocationRecord): AgentInvocationRecord {
-  let observations: AgentInvocationRecord["observations"] | undefined
-  return {
-    ...record,
-    get observations() {
-      return observations ??= structuredClone(record.observations)
-    },
-    set observations(value) {
-      observations = value
-    },
-  }
-}
-
 interface CachedActiveInvocation {
   maxPosition: number
   observationBytes: number
   rawRecord: string
   rows: ObservationRow[]
+  stored: AgentInvocationRecord
   id: string
 }
 
@@ -298,6 +205,28 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     if (!synchronousNormal) return await (await getClient()).execute(statement)
     return (await batchWrite([statement]))[0]!
   }
+  const runClaimStatement = async (
+    id: string,
+    claimId: string,
+    leaseMs: number,
+    claimOptions?: Parameters<AgentInvocationStore["claim"]>[3],
+  ): Promise<boolean> => {
+    const claimToken = globalThis.crypto.randomUUID()
+    const expectedClaimIds = claimOptions?.expectedClaimIds === undefined ? null : JSON.stringify(claimOptions.expectedClaimIds)
+    const expectedTraceId = claimOptions?.expectedTraceId ?? null
+    const expectedCursor = claimOptions?.expectedCursor === undefined ? null : Number(claimOptions.expectedCursor)
+    const result = await executeWrite({
+      args: [id, claimId, claimToken, leaseMs, id, expectedCursor, expectedCursor, expectedTraceId, expectedTraceId, id, claimId, expectedClaimIds, expectedClaimIds, expectedClaimIds, claimOptions?.replaceExisting ? 1 : 0, claimOptions?.replaceClaimToken ?? null, claimOptions?.replaceClaimToken ?? null],
+      sql: `INSERT INTO ${table}_claims (id, claim_id, claim_token, claimed_at, expires_at)
+        SELECT ?, ?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER) + ? WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND (? IS NULL OR sequence = ?) AND (? IS NULL OR json_extract(record, '$.traceId') = ?))
+          AND NOT EXISTS (SELECT 1 FROM ${table}_superseded_claims WHERE id = ? AND claim_id = ?)
+        ON CONFLICT(id) DO UPDATE SET claim_id = excluded.claim_id, claim_token = excluded.claim_token, claimed_at = excluded.claimed_at, expires_at = excluded.expires_at
+        WHERE (? IS NOT NULL AND ${table}_claims.claim_id IN (SELECT value FROM json_each(?)))
+          OR (? IS NULL AND (? = 1 OR (? IS NOT NULL AND ${table}_claims.claim_token = ?) OR ${table}_claims.claim_id = excluded.claim_id
+            OR ${table}_claims.expires_at <= CAST(unixepoch('subsec') * 1000 AS INTEGER)))`,
+    })
+    return result.rowsAffected > 0
+  }
   let searchBackfill: Promise<void> | undefined
   let writes = Promise.resolve()
   const write = <T>(operation: () => Promise<T>): Promise<T> => {
@@ -362,7 +291,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           && cached.rawRecord === rawRecord
           && cached.rows.length === obsCount
           && cached.maxPosition === obsMaxPosition
-        const stored = deserialize(row.record, row.sequence)
+        const stored = cacheHit ? cached.stored : deserialize(row.record, row.sequence)
         if (!stored) {
           await transaction.commit()
           return inputs.map(() => undefined)
@@ -472,6 +401,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             observationBytes: budgetState.bytes!,
             rawRecord: serializedRow,
             rows: nextRows,
+            stored: { ...recordRow, cursor: String(sequence) },
             id,
           })
         }
@@ -834,21 +764,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     async claim(id, claimId, leaseMs, options) {
       return write(async () => {
         await initialize()
-        const claimToken = globalThis.crypto.randomUUID()
-        const expectedClaimIds = options?.expectedClaimIds === undefined ? null : JSON.stringify(options.expectedClaimIds)
-        const expectedTraceId = options?.expectedTraceId ?? null
-        const expectedCursor = options?.expectedCursor === undefined ? null : Number(options.expectedCursor)
-        const result = await executeWrite({
-          args: [id, claimId, claimToken, leaseMs, id, expectedCursor, expectedCursor, expectedTraceId, expectedTraceId, id, claimId, expectedClaimIds, expectedClaimIds, expectedClaimIds, options?.replaceExisting ? 1 : 0, options?.replaceClaimToken ?? null, options?.replaceClaimToken ?? null],
-          sql: `INSERT INTO ${table}_claims (id, claim_id, claim_token, claimed_at, expires_at)
-            SELECT ?, ?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER) + ? WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND (? IS NULL OR sequence = ?) AND (? IS NULL OR json_extract(record, '$.traceId') = ?))
-              AND NOT EXISTS (SELECT 1 FROM ${table}_superseded_claims WHERE id = ? AND claim_id = ?)
-            ON CONFLICT(id) DO UPDATE SET claim_id = excluded.claim_id, claim_token = excluded.claim_token, claimed_at = excluded.claimed_at, expires_at = excluded.expires_at
-            WHERE (? IS NOT NULL AND ${table}_claims.claim_id IN (SELECT value FROM json_each(?)))
-              OR (? IS NULL AND (? = 1 OR (? IS NOT NULL AND ${table}_claims.claim_token = ?) OR ${table}_claims.claim_id = excluded.claim_id
-                OR ${table}_claims.expires_at <= CAST(unixepoch('subsec') * 1000 AS INTEGER)))`,
-        })
-        return result.rowsAffected > 0
+        return await runClaimStatement(id, claimId, leaseMs, options)
       })
     },
     async create(input: AgentInvocationStoreCreateInput) {
@@ -885,6 +801,94 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           }
           if (outcome.created) recordWrite(serializedInput.length, true)
           return outcome
+        })
+      })
+    },
+    async createAndClaim(input, claimId, leaseMs, claimOptions) {
+      if (
+        claimOptions?.expectedCursor !== undefined
+        || (claimOptions?.expectedTraceId !== undefined && claimOptions.expectedTraceId !== input.traceId)
+      ) {
+        const created = await store.create(input)
+        const claimed = await store.claim(created.record.id, claimId, leaseMs, claimOptions)
+        return { ...created, claimed }
+      }
+      return write(async () => {
+        const client = await initialize()
+        return await retrySqliteBusy(async () => {
+          const retentionNow = Date.now()
+          const serializedInput = serialize(input)
+          const count = countRetentionDue(maxRecords)
+          const ended = input.status === "completed" || input.status === "failed" || input.status === "cancelled"
+          const runCreateAndClaim = async (ageDue: boolean) => {
+            const prePrune = pruneStatements(count, retentionNow, ageDue)
+            const insertIndex = prePrune.length
+            const claimToken = globalThis.crypto.randomUUID()
+            const statements: InStatement[] = [
+              ...prePrune,
+              {
+                args: [input.id, input.status, agentNameRecord(input), searchableAgentInvocationText(input), searchVersion, serializedSummary(input), input.updatedAt, serializedInput],
+                sql: `INSERT OR IGNORE INTO ${table} (id, status, agent_name, search, search_version, summary, updated_at, record) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING sequence`,
+              },
+              {
+                args: [input.id, claimId, claimToken, leaseMs],
+                sql: `INSERT OR IGNORE INTO ${table}_claims (id, claim_id, claim_token, claimed_at, expires_at)
+                  SELECT ?, ?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER) + ? WHERE changes() > 0`,
+              },
+            ]
+            const postPrune = ended ? pruneStatements(count, retentionNow, ageDue) : []
+            if (postPrune.length) {
+              statements.push(...postPrune, { args: [input.id], sql: `SELECT sequence FROM ${table} WHERE id = ? LIMIT 1` })
+            }
+            const results = await batchWrite(statements)
+            if (ageDue) ageRetention.checked(retentionNow)
+            const insertedRow = results[insertIndex]?.rows[0]
+            if (insertedRow) {
+              if (postPrune.length && !results.at(-1)?.rows[0]) {
+                throw agentDiagnostics.AGENT_R0634({ message: `[vitehub] SQLite Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
+              }
+              const sequence = numberValue(insertedRow.sequence)
+              const createdRecord: AgentInvocationRecord = input.error !== undefined
+                ? (deserialize(serializedInput, sequence) ?? { ...input, cursor: String(sequence) })
+                : { ...input, cursor: String(sequence) }
+              if (!ended) {
+                const observationBytes = serializedObservationsByteLength(createdRecord.observations)
+                if (observationBytes !== undefined) {
+                  rememberActiveInvocation(sequence, {
+                    id: input.id,
+                    maxPosition: 0,
+                    observationBytes,
+                    rawRecord: serializedInput,
+                    rows: [],
+                    stored: createdRecord,
+                  })
+                }
+              }
+              return { claimed: true, created: true, record: ended ? createdRecord : isolatedSqliteUpdateResult(createdRecord) }
+            }
+            const [selected, rows] = await client.batch([
+              { args: [input.id], sql: `SELECT sequence, record FROM ${table} WHERE id = ? LIMIT 1` },
+              observationRowsStatement(input.id),
+            ], "read")
+            const row = selected!.rows[0]
+            const stored = row ? deserialize(row.record, row.sequence) : undefined
+            const existing = stored && withObservationRows(stored, rows!.rows)
+            if (!existing) {
+              throw agentDiagnostics.AGENT_R0634({ message: `[vitehub] SQLite Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
+            }
+            return { claimed: false, created: false, record: existing }
+          }
+          const initialAgeDue = ageRetention.due(retentionNow) || ageRetention.expired(input.status, input.updatedAt, retentionNow)
+          let outcome = await runCreateAndClaim(initialAgeDue)
+          if (!outcome.created && !initialAgeDue && ageRetention.expired(outcome.record.status, outcome.record.updatedAt, retentionNow)) {
+            outcome = await runCreateAndClaim(true)
+          }
+          if (outcome.created) {
+            recordWrite(serializedInput.length, true)
+            return outcome
+          }
+          const claimed = await runClaimStatement(input.id, claimId, leaseMs, claimOptions)
+          return { ...outcome, claimed }
         })
       })
     },
@@ -1127,7 +1131,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             items.forEach((item, index) => {
               const result = results[index]
               if (result instanceof Error) item.reject(result)
-              else item.resolve(result && isolatedUpdateResult(result))
+              else item.resolve(result && isolatedSqliteUpdateResult(result))
             })
           }
           catch (error) {
@@ -1141,5 +1145,5 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       })
     },
   }
-  return markAtomicTerminalReleaseStore(markBatchObservationUpdatesStore(store))
+  return markAtomicTerminalReleaseStore(markBatchObservationUpdatesStore(registerCreateAndClaimOwner(store)))
 }

@@ -1,9 +1,9 @@
-import { parseMarkdown } from "comark/parse"
+import { createMarkdownParser } from "comark"
 import type { ComarkPlugin } from "comark"
 import type { LeaseStore } from "@vite-hub/runtime"
 import { escapeXml, renderRobots, renderSitemap, sitemapUrlLimit } from "@vite-hub/internal/sitemap"
 
-import { contentDocumentUrl } from "./documents.ts"
+import { contentDocumentUrl, contentUrlNeedsOnlyId } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { AnyContentCollection } from "./collections-types.ts"
@@ -406,34 +406,78 @@ export function markdownCopyCode(codeLines: Set<number>): ComarkPlugin {
   }
 }
 
-async function absoluteLinks(markdown: string, site: string | undefined): Promise<string> {
-  if (!site || (!markdown.includes("](/") && !markdown.includes("]:"))) return markdown
+interface MarkdownCopyParser {
+  codeLines: Set<number>
+  parse: ReturnType<typeof createMarkdownParser>
+}
+
+const maxMarkdownCopyParsers = 8
+const markdownCopyParserPool: MarkdownCopyParser[] = []
+
+function acquireMarkdownCopyParser(): MarkdownCopyParser {
+  const pooled = markdownCopyParserPool.pop()
+  if (pooled) return pooled
   const codeLines = new Set<number>()
-  await parseMarkdown<ComarkPlugin[]>(markdown, {
-    autoClose: false,
-    registerDefaultPlugins: false,
-    plugins: [markdownCopyCode(codeLines)],
-  })
+  return {
+    codeLines,
+    parse: createMarkdownParser({
+      autoClose: false,
+      registerDefaultPlugins: false,
+      plugins: [markdownCopyCode(codeLines)],
+    }),
+  }
+}
+
+function mayContainCodeBlock(markdown: string): boolean {
+  return markdown.includes("```") || markdown.includes("~~~") || markdown.includes("    ") || markdown.includes("\t")
+}
+
+function rewriteRelativeLinks(markdown: string, site: string, codeLines?: ReadonlySet<number>): string {
+  if (!codeLines?.size && !markdown.includes("\r")) {
+    let rewritten = markdown.includes("](/") ? markdown.replace(/\]\(\/(?!\/)/g, `](${site}/`) : markdown
+    if (rewritten.includes("]:")) rewritten = rewritten.replace(/((?:^|\n) {0,3}\[(?:\\.|[^\]\\\n])+\]:[ \t]*<?)\/(?!\/)/g, `$1${site}/`)
+    return rewritten
+  }
   return markdown.split("\n").map((line, index) => {
-    if (codeLines.has(index)) return line
+    if (codeLines?.has(index)) return line
     return line
       .replace(/\]\(\/(?!\/)/g, `](${site}/`)
       .replace(/^( {0,3}\[(?:\\.|[^\]\\])+\]:[ \t]*<?)\/(?!\/)/, `$1${site}/`)
   }).join("\n")
 }
 
+async function absoluteLinks(markdown: string, site: string | undefined): Promise<string> {
+  if (!site || (!markdown.includes("](/") && !markdown.includes("]:"))) return markdown
+  if (!mayContainCodeBlock(markdown)) return rewriteRelativeLinks(markdown, site)
+  const parser = acquireMarkdownCopyParser()
+  parser.codeLines.clear()
+  try {
+    await parser.parse(markdown)
+    return rewriteRelativeLinks(markdown, site, parser.codeLines)
+  }
+  finally {
+    parser.codeLines.clear()
+    if (markdownCopyParserPool.length < maxMarkdownCopyParsers) markdownCopyParserPool.push(parser)
+  }
+}
+
 const trimRoute = (route: string) => route.replace(/\/+$/, "") || "/"
 
-async function routedMarkdown(collections: Iterable<AnyContentCollection>, page: string, singletons = false): Promise<{ collection: string, id: string, locale?: string } | null> {
+async function routedMarkdown(collections: Iterable<AnyContentCollection>, page: string, singletons: boolean): Promise<{ collection: string, id: string, locale?: string } | null> {
+  const target = trimRoute(page)
   for (const collection of collections) {
     if (!collection.routable || collection.format !== "markdown" || (singletons && collection.kind !== "singleton")) continue
+    if (collection.kind === "singleton" && collection.urlPattern !== undefined && contentUrlNeedsOnlyId(collection.urlPattern, false)) {
+      const staticUrl = contentDocumentUrl(collection.urlPattern, { id: collection.id, data: {} })
+      if (staticUrl === null || trimRoute(staticUrl) !== target) continue
+    }
     let cursor: string | undefined
     let revision: string | undefined
     do {
       const result = await collection.list({ ...(revision ? { revision } : { ref: "published" }), limit: 1_000, ...(cursor ? { cursor } : {}) })
       revision ??= result.revision ?? undefined
       for (const document of result.items) {
-        if (String(document.url) === document.url && trimRoute(document.url) === trimRoute(page)) return { collection: collection.name, id: document.id }
+        if (String(document.url) === document.url && trimRoute(document.url) === target) return { collection: collection.name, id: document.id }
       }
       cursor = result.nextCursor ?? undefined
     } while (cursor)
@@ -450,7 +494,7 @@ export async function contentMarkdownCopy(runtime: Pick<ContentCollectionsRuntim
   if (page === undefined) return null
   let resolved = await runtime.resolve(page, { ref: "published" })
   const matchedCollection = resolved ? runtime.collection(resolved.collection) : undefined
-  if (!matchedCollection?.routable || matchedCollection.format !== "markdown") resolved = await routedMarkdown(runtime.collections.values(), page)
+  if (!matchedCollection?.routable || matchedCollection.format !== "markdown") resolved = await routedMarkdown(runtime.collections.values(), page, !resolved)
   if (!resolved) return null
   const collection = runtime.collection(resolved.collection)
   if (!collection.routable || collection.format !== "markdown") return null

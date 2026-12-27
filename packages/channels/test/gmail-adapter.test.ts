@@ -667,4 +667,109 @@ describe("Gmail HTTP Batch API", () => {
     expect(results[3]).toMatchObject({ reason: { code: "CHANNEL_GMAIL_RESPONSE_INVALID" }, status: "rejected" })
     expect(results[4]).toMatchObject({ status: "fulfilled", value: { id: "m5" } })
   })
+
+  it("batches label create, update, and hide mutations in apply() and recovers from 409 conflicts", async () => {
+    let batchPosts = 0
+    let labelListGets = 0
+    const createdMethods: string[] = []
+    const patchedPaths: string[] = []
+    const fetchImpl: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.href === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "tok", expires_in: 3600 })
+      if (url.pathname === "/gmail/v1/users/me/labels" && (init?.method ?? "GET") === "GET") {
+        labelListGets += 1
+        if (labelListGets === 1) {
+          return Response.json({
+            labels: [
+              { id: "L_upd_1", labelListVisibility: "labelHide", messageListVisibility: "hide", name: "ExistingA", type: "user" },
+              { id: "L_upd_2", labelListVisibility: "labelHide", messageListVisibility: "hide", name: "ExistingB", type: "user" },
+              { id: "L_old_1", labelListVisibility: "labelShow", messageListVisibility: "show", name: "UnmanagedA", type: "user" },
+            ],
+          })
+        }
+        return Response.json({
+          labels: [
+            { id: "L_new_1", labelListVisibility: "labelShow", messageListVisibility: "show", name: "NewA", type: "user" },
+            { id: "L_new_2", labelListVisibility: "labelShow", messageListVisibility: "show", name: "NewB", type: "user" },
+          ],
+        })
+      }
+      if (url.pathname === "/batch/gmail/v1" && init?.method === "POST") {
+        batchPosts += 1
+        const reqParts = parseRequestParts(String(init.body ?? ""), new Headers(init.headers).get("content-type") ?? "")
+        return buildBatchResponse(reqParts.map((part, idx) => {
+          if (part.method === "POST") {
+            createdMethods.push(part.path)
+            if (idx === 1) {
+              return { body: { error: { code: 409, message: "Label name exists" } }, contentId: `<response-${part.contentId}>`, status: 409 }
+            }
+            return { body: { id: `L_created_${idx}`, name: "NewA", type: "user" }, contentId: `<response-${part.contentId}>`, status: 200 }
+          }
+          patchedPaths.push(part.path)
+          return { body: { id: `L_patched_${idx}`, name: `Patched_${idx}`, type: "user" }, contentId: `<response-${part.contentId}>`, status: 200 }
+        }))
+      }
+      throw new Error(`Unexpected ${init?.method} ${url}`)
+    }
+
+    const client = createGmailOAuthClient({ clientId: "c-label-batch", clientSecret: "s", refreshToken: "r" }, fetchImpl)
+    const provider = createGmailChannelSyncProvider({
+      client: () => client,
+      hideUnmanagedLabels: true,
+      labels: {
+        ExistingA: { labelListVisibility: "labelShow", messageListVisibility: "show" },
+        ExistingB: { labelListVisibility: "labelShow", messageListVisibility: "show" },
+        NewA: { labelListVisibility: "labelShow", messageListVisibility: "show" },
+        NewB: { labelListVisibility: "labelShow", messageListVisibility: "show" },
+      },
+      resourceKey: "gmail:label-batch@example.com",
+    })
+
+    const plan = await provider.plan({ fetch: globalThis.fetch, force: false })
+    expect(plan.action).toBe("update")
+    const applied = await provider.apply(plan, globalThis.fetch)
+    expect(batchPosts).toBe(2)
+    expect(labelListGets).toBe(2)
+    expect(createdMethods).toHaveLength(2)
+    expect(patchedPaths).toEqual([
+      "/gmail/v1/users/me/labels/L_upd_1",
+      "/gmail/v1/users/me/labels/L_upd_2",
+      "/gmail/v1/users/me/labels/L_old_1",
+    ])
+    expect(applied).toEqual({
+      labels: {
+        created: ["NewA", "NewB"],
+        hidden: ["UnmanagedA"],
+        updated: ["ExistingA", "ExistingB"],
+      },
+    })
+  })
+
+  it("rethrows 409 during batched label creation when refresh does not find the conflicted label", async () => {
+    const fetchImpl: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.href === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "tok", expires_in: 3600 })
+      if (url.pathname === "/gmail/v1/users/me/labels") return Response.json({ labels: [] })
+      if (url.pathname === "/batch/gmail/v1" && init?.method === "POST") {
+        const reqParts = parseRequestParts(String(init.body ?? ""), new Headers(init.headers).get("content-type") ?? "")
+        return buildBatchResponse(reqParts.map((part, idx) =>
+          idx === 0
+            ? { body: { id: "L_1", name: "First", type: "user" }, contentId: `<response-${part.contentId}>`, status: 200 }
+            : { body: { error: { code: 409, message: "Label name exists" } }, contentId: `<response-${part.contentId}>`, status: 409 },
+        ))
+      }
+      throw new Error(`Unexpected ${url}`)
+    }
+    const client = createGmailOAuthClient({ clientId: "c-label-409-miss", clientSecret: "s", refreshToken: "r" }, fetchImpl)
+    const provider = createGmailChannelSyncProvider({
+      client: () => client,
+      labels: { First: {}, Second: {} },
+      resourceKey: "gmail:label-409-miss@example.com",
+    })
+    const plan = await provider.plan({ fetch: globalThis.fetch, force: false })
+    await expect(provider.apply(plan, globalThis.fetch)).rejects.toMatchObject({
+      code: "CHANNEL_GMAIL_REQUEST_FAILED",
+      status: 409,
+    })
+  })
 })

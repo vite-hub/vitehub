@@ -1,7 +1,7 @@
 import * as v from "valibot"
 
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
-import { chatgptResource } from "./internal/chatgpt-identity.ts"
+import { chatgptResource } from "./internal/chatgpt-constants.ts"
 import type { ConnectionChatGPTProvider, ConnectionDefinition } from "./types.ts"
 
 const appText = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(128), v.check(value => [...value].every(character => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127)))

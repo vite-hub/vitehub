@@ -7,6 +7,7 @@
  * Does not: decide when a run starts.
  */
 import type { ForgeProvider } from "@vite-hub/forge"
+import type { WorkspaceSourceInput } from "@vite-hub/workspace"
 import { forgeErrorStatus } from "@vite-hub/internal/forge"
 import { createHash } from "node:crypto"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
@@ -270,6 +271,27 @@ function githubPullRequestInstallationId(value: GitHubPullRequestContext): numbe
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
+export async function resolveGitHubPullRequestWorkspaceSources<TRuntimeConfig extends AgentRuntimeConfig>(
+  workspace: GitHubPullRequestWorkspacePolicy,
+  app: true | GitHubAppOptions<TRuntimeConfig> | undefined,
+  context: Parameters<Extract<NonNullable<AgentCapabilityDefinition<TRuntimeConfig>["workspace"]>, (...args: never[]) => unknown>>[0],
+): Promise<{ sources: Record<string, WorkspaceSourceInput> }> {
+  const value = githubPullRequestContextValue(context)
+  const token = await githubPullRequestMetadataToken(app, context, githubPullRequestInstallationId(value), value.repository)
+  const { github: githubSource } = await import("@vite-hub/workspace")
+  return {
+    sources: {
+      vitehubGitHubPullRequest: githubSource({
+        ...(token ? { auth: token } : {}),
+        materialize: "lazy" as const,
+        mount: { path: workspace.mount ?? value.source!.mount },
+        ref: value.head!.sha!,
+        repo: value.source!.repo!,
+      }),
+    },
+  }
+}
+
 export function githubPullRequestWorkspaceCapability<TRuntimeConfig extends AgentRuntimeConfig>(
   workspace: GitHubPullRequestWorkspacePolicy | undefined,
   app: true | GitHubAppOptions<TRuntimeConfig> | undefined,
@@ -278,20 +300,7 @@ export function githubPullRequestWorkspaceCapability<TRuntimeConfig extends Agen
   const capability = defineCapability({
     id: "github-pull-request-workspace",
     async workspace(context) {
-      const value = githubPullRequestContextValue(context)
-      const token = await githubPullRequestMetadataToken(app, context, githubPullRequestInstallationId(value), value.repository)
-      const { github: githubSource } = await import("@vite-hub/workspace")
-      return {
-        sources: {
-          vitehubGitHubPullRequest: githubSource({
-            ...(token ? { auth: token } : {}),
-            materialize: "lazy",
-            mount: { path: workspace.mount ?? value.source!.mount },
-            ref: value.head!.sha!,
-            repo: value.source!.repo!,
-          }),
-        },
-      }
+      return await resolveGitHubPullRequestWorkspaceSources(workspace, app, context)
     },
   })
   return trustGitHubPullRequestWorkspaceCapability(Object.freeze(capability))

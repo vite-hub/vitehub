@@ -43,8 +43,8 @@
   const { run, view: task } = createTask();
 
   const self = $derived(user?.id ?? comments?.user?.id);
-  const names = stable(() => commentMentionedNames(message, [...(comments?.people ?? none), ...people, ...(user ? [user] : [])]));
-  const plugins = $derived([mentionPlugin(names())]);
+  const names = stable(() => message.mentions.length === 0 ? none : commentMentionedNames(message, [...(comments?.people ?? none), ...people, ...(user ? [user] : [])]));
+  const plugins = $derived(names().length > 0 ? [mentionPlugin(names())] : undefined);
   const canEdit = $derived(editable && onEdit !== undefined);
   const canDelete = $derived((deletable ?? editable) && onDelete !== undefined);
   provideMentionChips({

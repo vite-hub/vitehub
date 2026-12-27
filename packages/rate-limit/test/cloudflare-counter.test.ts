@@ -153,4 +153,84 @@ describe("ViteHubRateLimit SQLite persistence", () => {
     expect(counter.peek(60_000, "fixed-window")).toMatchObject({ admitted: 1, used: 1 })
     expect(counter.consume(5, 60_000, 1, "fixed-window")).toMatchObject({ allowed: true, used: 2 })
   })
+
+  it("uses the (window_ms, at) index for single-hit expiry and refund deletes", () => {
+    let clock = 100_000
+    vi.spyOn(Date, "now").mockImplementation(() => clock)
+    const db = new DatabaseSync(":memory:")
+    const harness = createSqliteCounterState(db)
+    const counter = createCloudflareRateLimitCounter(harness.state)
+
+    const tokens: string[] = []
+    for (let index = 0; index < 10; index++) {
+      clock = 100_000 + index * 1_000
+      const res = counter.consume(10, 10_000, 1, "sliding-window")
+      expect(res.allowed).toBe(true)
+      tokens.push(res.refundToken!)
+    }
+
+    harness.resetQueries()
+    clock = 110_000
+    const steady = counter.consume(10, 10_000, 1, "sliding-window")
+    expect(steady).toMatchObject({ allowed: true, remaining: 0, used: 10 })
+    const expiryDelete = harness.queries.find(entry => entry.query.startsWith("DELETE FROM sliding_hits"))
+    expect(expiryDelete?.query).toBe("DELETE FROM sliding_hits WHERE window_ms = ? AND at <= ?")
+    const expiryPlan = db.prepare(`EXPLAIN QUERY PLAN ${expiryDelete!.query}`).all(...expiryDelete!.bindings) as Array<{ detail: string }>
+    expect(expiryPlan.map(row => row.detail).join(" ")).toContain("sliding_hits_window_at (window_ms=? AND at<?)")
+
+    harness.resetQueries()
+    counter.refund(10_000, steady.refundToken!, 1, "sliding-window")
+    const refundDelete = harness.queries.find(entry => entry.query.startsWith("DELETE FROM sliding_hits"))
+    expect(refundDelete?.query).toBe("DELETE FROM sliding_hits WHERE window_ms = ? AND at = ? AND id = ?")
+    const refundPlan = db.prepare(`EXPLAIN QUERY PLAN ${refundDelete!.query}`).all(...refundDelete!.bindings) as Array<{ detail: string }>
+    expect(refundPlan.map(row => row.detail).join(" ")).toContain("sliding_hits_window_at (window_ms=? AND at=?)")
+  })
+
+  it("handles out-of-order timestamps, head/middle/tail refunds, and reset/clear after reload", () => {
+    let clock = 10_000
+    vi.spyOn(Date, "now").mockImplementation(() => clock)
+    const db = new DatabaseSync(":memory:")
+    const harness = createSqliteCounterState(db)
+    const counter = createCloudflareRateLimitCounter(harness.state)
+
+    const t2 = counter.consume(10, 20_000, 2, "sliding-window")
+    clock = 15_000
+    const t4 = counter.consume(10, 20_000, 1, "sliding-window")
+    clock = 8_000
+    const t1 = counter.consume(10, 20_000, 3, "sliding-window")
+    clock = 12_000
+    const t3 = counter.consume(10, 20_000, 2, "sliding-window")
+
+    expect(t1).toMatchObject({ allowed: true, remaining: 4, resetAt: 28_000 })
+    expect(t3).toMatchObject({ allowed: true, remaining: 2, resetAt: 28_000 })
+
+    counter.refund(20_000, t3.refundToken!, 2, "sliding-window")
+    expect(counter.peek(20_000, "sliding-window")).toMatchObject({ admitted: 6, resetAt: 28_000 })
+
+    counter.refund(20_000, t1.refundToken!, 3, "sliding-window")
+    expect(counter.peek(20_000, "sliding-window")).toMatchObject({ admitted: 3, resetAt: 30_000 })
+
+    counter.refund(20_000, t4.refundToken!, 1, "sliding-window")
+    expect(counter.peek(20_000, "sliding-window")).toMatchObject({ admitted: 2, resetAt: 30_000 })
+
+    const reloaded = createCloudflareRateLimitCounter(harness.state)
+    expect(reloaded.peek(20_000, "sliding-window")).toMatchObject({ admitted: 2, resetAt: 30_000 })
+
+    reloaded.refund(20_000, t2.refundToken!, 2, "sliding-window")
+    expect(reloaded.peek(20_000, "sliding-window")).toEqual({ admitted: 0, resetAt: undefined, used: 0 })
+    expect(db.prepare("SELECT count(*) AS count FROM sliding_hits").get()).toEqual({ count: 0 })
+    expect(db.prepare("SELECT count(*) AS count FROM sliding_windows").get()).toEqual({ count: 0 })
+
+    clock = 40_000
+    reloaded.consume(5, 20_000, 1, "sliding-window")
+    reloaded.consume(5, 20_000, 1, "fixed-window")
+    const reloadedBeforeReset = createCloudflareRateLimitCounter(harness.state)
+    reloadedBeforeReset.reset()
+    expect(createCloudflareRateLimitCounter(harness.state).windows()).toEqual([])
+
+    reloadedBeforeReset.consume(5, 20_000, 1, "sliding-window")
+    clock = 70_000
+    reloadedBeforeReset.alarm()
+    expect(createCloudflareRateLimitCounter(harness.state).windows()).toEqual([])
+  })
 })

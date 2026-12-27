@@ -4,7 +4,7 @@
  * - Sargable `UNION ALL` lookups for `findRunId` and `findRuns`, with a lazy partial index on
  *   `("namespace_id", "idempotency_key") WHERE "idempotency_key" IS NOT NULL`.
  * - Single-query projected replay metadata (`workflow_runs.idempotency_key` + failed-step attempt metadata).
- * - Batched SQLite transactional inserts for `startBatch()`, reusing existing runs for duplicate custom IDs.
+ * - Batched SQLite and Postgres transactional inserts for `startBatch()`, reusing existing runs for duplicate custom IDs.
  *
  * Callers pass `missingConnection` so connection-absence errors stay on the existing invariant path in
  * `openworkflow.ts`. Replay metadata and batch inserts return `undefined` when a test double lacks the raw handle.
@@ -67,9 +67,13 @@ interface SqliteHandle {
   prepare: (sql: string) => SqliteStatement
 }
 
-interface PostgresHandle {
+interface PostgresTransactionHandle {
   (strings: TemplateStringsArray, ...values: unknown[]): PromiseLike<unknown[]>
   (identifier: string): unknown
+}
+
+interface PostgresHandle extends PostgresTransactionHandle {
+  begin?: <T>(run: (tx: PostgresTransactionHandle) => Promise<T>) => Promise<T>
 }
 
 function isSqliteHandle(value: unknown): value is SqliteHandle {
@@ -134,12 +138,36 @@ function readSqliteBatchRow(row: unknown): OpenWorkflowBatchRow | undefined {
   }
 }
 
+function readPostgresBatchRow(row: unknown): OpenWorkflowBatchRow | undefined {
+  if (!isRecord(row)) return undefined
+  const namespaceId = typeof row.namespaceId === "string" ? row.namespaceId : typeof row.namespace_id === "string" ? row.namespace_id : undefined
+  const workflowName = typeof row.workflowName === "string" ? row.workflowName : typeof row.workflow_name === "string" ? row.workflow_name : undefined
+  if (typeof row.id !== "string" || workflowName === undefined || typeof row.status !== "string" || namespaceId === undefined) return undefined
+  const idempotencyKey = typeof row.idempotencyKey === "string" ? row.idempotencyKey : typeof row.idempotency_key === "string" ? row.idempotency_key : null
+  const workerId = typeof row.workerId === "string" ? row.workerId : typeof row.worker_id === "string" ? row.worker_id : null
+  return {
+    createdAt: toOptionalDate(row.createdAt ?? row.created_at) ?? new Date(),
+    error: row.error ?? null,
+    finishedAt: toOptionalDate(row.finishedAt ?? row.finished_at),
+    id: row.id,
+    idempotencyKey,
+    namespaceId,
+    output: row.output ?? null,
+    startedAt: toOptionalDate(row.startedAt ?? row.started_at),
+    status: row.status,
+    version: typeof row.version === "string" ? row.version : null,
+    workerId,
+    workflowName,
+  }
+}
+
 const idempotencyKeyIndexName = "vitehub_workflow_runs_ns_idempotency_key_idx"
 const sqliteParamChunkSize = 200
 
 export interface OpenWorkflowQueries {
   findRunId: (name: string, key: string) => Promise<string | undefined>
   findRuns: (id: string, name?: string) => Promise<StoredRunIdentity[]>
+  insertPostgresBatch: (name: string, items: readonly OpenWorkflowBatchInsertItem[]) => Promise<{ created: boolean, rows: OpenWorkflowBatchRow[] } | undefined>
   insertSqliteBatch: (name: string, items: readonly OpenWorkflowBatchInsertItem[]) => { created: boolean, rows: OpenWorkflowBatchRow[] } | undefined
   loadReplayMetadata: (runId: string) => Promise<OpenWorkflowReplayMetadata | undefined>
   retireRunKey: (name: string, runId: string, key: string) => Promise<void>
@@ -253,6 +281,148 @@ export function createOpenWorkflowQueries(
         if (run && !matches.has(run.workflow)) matches.set(run.workflow, run)
       }
       return [...matches.values()]
+    },
+
+    async insertPostgresBatch(name, items) {
+      if (options.backend !== "postgres" || !isPostgresHandle(connection) || typeof connection.begin !== "function") return undefined
+      if (items.length === 0) return { created: false, rows: [] }
+
+      const insertRows = async (
+        sqlHandle: PostgresTransactionHandle,
+        toInsert: Array<{ available_at: string | null, id: string, idempotency_key: string | null, input: unknown }>,
+      ): Promise<Map<string, OpenWorkflowBatchRow>> => {
+        const insertedById = new Map<string, OpenWorkflowBatchRow>()
+        if (toInsert.length === 0) return insertedById
+        const returned = await sqlHandle`INSERT INTO ${sqlHandle(options.schema)}.${sqlHandle("workflow_runs")} (
+          "namespace_id", "id", "workflow_name", "version", "status", "idempotency_key",
+          "config", "context", "input", "attempts", "parent_step_attempt_namespace_id",
+          "parent_step_attempt_id", "available_at", "deadline_at", "created_at", "updated_at"
+        )
+        SELECT
+          ${options.namespaceId},
+          "v"."id",
+          ${name},
+          NULL,
+          'pending',
+          "v"."idempotency_key",
+          '{}'::jsonb,
+          NULL,
+          "v"."input",
+          0,
+          NULL,
+          NULL,
+          COALESCE("v"."available_at", NOW()),
+          NULL,
+          date_trunc('milliseconds', NOW()),
+          NOW()
+        FROM jsonb_to_recordset(${JSON.stringify(toInsert)}::text::jsonb)
+          AS "v"("id" text, "idempotency_key" text, "input" jsonb, "available_at" timestamptz)
+        RETURNING "id", "namespace_id" AS "namespaceId", "workflow_name" AS "workflowName", "version", "status",
+          "idempotency_key" AS "idempotencyKey", "output", "error", "worker_id" AS "workerId",
+          "started_at" AS "startedAt", "finished_at" AS "finishedAt", "created_at" AS "createdAt"`
+        for (const rawRow of returned) {
+          const parsed = readPostgresBatchRow(rawRow)
+          if (parsed) insertedById.set(parsed.id, parsed)
+        }
+        return insertedById
+      }
+
+      const uniqueCustomIds = [...new Set(items.filter(item => item.customId).map(item => item.id))]
+      if (uniqueCustomIds.length === 0) {
+        const toInsert = items.map(item => ({
+          available_at: item.startAt === undefined ? null : new Date(item.startAt).toISOString(),
+          id: randomUUID(),
+          idempotency_key: null,
+          input: item.rawPayload === undefined ? null : item.rawPayload,
+        }))
+        const insertedById = await insertRows(connection, toInsert)
+        const rows: OpenWorkflowBatchRow[] = []
+        for (const entry of toInsert) {
+          const row = insertedById.get(entry.id)
+          if (!row) return undefined
+          rows.push(row)
+        }
+        return { created: rows.length > 0, rows }
+      }
+
+      return await connection.begin(async (tx) => {
+        const lockScopes = [...uniqueCustomIds].sort().map(idempotencyKey => JSON.stringify({
+          namespaceId: options.namespaceId,
+          workflowName: name,
+          idempotencyKey,
+        }))
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended("scope", 0::bigint))
+          FROM jsonb_array_elements_text(${JSON.stringify(lockScopes)}::text::jsonb) AS "scope"`
+
+        const found = await tx`WITH "keys"("k") AS (
+          SELECT "value" FROM jsonb_array_elements_text(${JSON.stringify(uniqueCustomIds)}::text::jsonb)
+        )
+        SELECT "id", "namespace_id" AS "namespaceId", "workflow_name" AS "workflowName", "version", "status",
+          "idempotency_key" AS "idempotencyKey", "output", "error", "worker_id" AS "workerId",
+          "started_at" AS "startedAt", "finished_at" AS "finishedAt", "created_at" AS "createdAt", 0 AS "priority"
+        FROM ${tx(options.schema)}.${tx("workflow_runs")}
+        WHERE "namespace_id" = ${options.namespaceId} AND "workflow_name" = ${name}
+          AND "idempotency_key" IN (SELECT "k" FROM "keys")
+        UNION ALL
+        SELECT "id", "namespace_id" AS "namespaceId", "workflow_name" AS "workflowName", "version", "status",
+          "idempotency_key" AS "idempotencyKey", "output", "error", "worker_id" AS "workerId",
+          "started_at" AS "startedAt", "finished_at" AS "finishedAt", "created_at" AS "createdAt", 1 AS "priority"
+        FROM ${tx(options.schema)}.${tx("workflow_runs")}
+        WHERE "namespace_id" = ${options.namespaceId} AND "workflow_name" = ${name}
+          AND "id" IN (SELECT "k" FROM "keys")
+        ORDER BY "priority" ASC, "createdAt" ASC, "id" ASC`
+
+        const existingByKey = new Map<string, OpenWorkflowBatchRow>()
+        const existingById = new Map<string, OpenWorkflowBatchRow>()
+        for (const rawRow of found) {
+          const parsed = readPostgresBatchRow(rawRow)
+          if (!parsed) continue
+          if (parsed.idempotencyKey !== null && !existingByKey.has(parsed.idempotencyKey)) existingByKey.set(parsed.idempotencyKey, parsed)
+          if (!existingById.has(parsed.id)) existingById.set(parsed.id, parsed)
+        }
+
+        const pendingKeyToId = new Map<string, string>()
+        const toInsert: Array<{ available_at: string | null, id: string, idempotency_key: string | null, input: unknown }> = []
+        const targets: Array<{ kind: "existing", row: OpenWorkflowBatchRow } | { kind: "inserted", id: string }> = []
+
+        for (const item of items) {
+          if (item.customId) {
+            const existing = existingByKey.get(item.id) ?? existingById.get(item.id)
+            if (existing) {
+              targets.push({ kind: "existing", row: existing })
+              continue
+            }
+            const pendingId = pendingKeyToId.get(item.id)
+            if (pendingId !== undefined) {
+              targets.push({ kind: "inserted", id: pendingId })
+              continue
+            }
+          }
+          const id = randomUUID()
+          toInsert.push({
+            available_at: item.startAt === undefined ? null : new Date(item.startAt).toISOString(),
+            id,
+            idempotency_key: item.customId ? item.id : null,
+            input: item.rawPayload === undefined ? null : item.rawPayload,
+          })
+          if (item.customId) pendingKeyToId.set(item.id, id)
+          targets.push({ kind: "inserted", id })
+        }
+
+        const insertedById = await insertRows(tx, toInsert)
+        const rows: OpenWorkflowBatchRow[] = []
+        for (const target of targets) {
+          if (target.kind === "existing") {
+            rows.push(target.row)
+          }
+          else {
+            const row = insertedById.get(target.id)
+            if (!row) return undefined
+            rows.push(row)
+          }
+        }
+        return { created: toInsert.length > 0, rows }
+      })
     },
 
     insertSqliteBatch(name, items) {

@@ -15,7 +15,7 @@ import { getChatCapabilityOptions, defineChatCapability } from "../chat-trigger.
 import { budget as budgetCapability } from "../capabilities/budget.ts"
 import { namedAgentChannels } from "../internal/named-channels.ts"
 import { resolveAgentChannelChatOptions } from "../internal/channels.ts"
-import { normalizeAgentChannelInput } from "../channels.ts"
+import { normalizeAgentChannelInput } from "../internal/normalize-channel.ts"
 import { createAgentInvocationContextStore } from "../invocation-context.ts"
 import { normalizeAgentInvokerOptions } from "../invoker.ts"
 import {

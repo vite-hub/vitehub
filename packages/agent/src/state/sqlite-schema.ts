@@ -252,7 +252,7 @@ export function debounceMatch(dialect: AgentStateSqlDialect, column = "value", o
   return dialect.name === "postgresql" ? `md5(${key}) = md5(${other}) AND ${match}` : match
 }
 
-export function debounceArgs(dialect: AgentStateSqlDialect, value: string) {
+export function debounceArgs(dialect: AgentStateSqlDialect, value: string): string[] {
   const key = dialect.encodeWebhookKey(value)
   return dialect.name === "postgresql" ? [key, key] : [key]
 }

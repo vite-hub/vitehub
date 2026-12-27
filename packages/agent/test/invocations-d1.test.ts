@@ -321,8 +321,18 @@ describe("D1 Agent Invocation store", () => {
     const journal = store()
     await journal.create(invocation("one"))
     let attempts = 0
+    const wrapStatement = (query: string, statement: ReturnType<AgentInvocationD1Database["prepare"]>): ReturnType<AgentInvocationD1Database["prepare"]> => ({
+      bind: (...values) => wrapStatement(query, statement.bind(...values)),
+      async all<T>() {
+        if (/^UPDATE .*status = \?/i.test(query.trim())) {
+          attempts++
+          await journal.claim("one", "owner", 30_000)
+        }
+        return statement.all<T>()
+      },
+    })
     const contended: AgentInvocationD1Database = {
-      prepare: query => database.prepare(query),
+      prepare: query => wrapStatement(query, database.prepare(query)),
       async batch(statements) {
         attempts++
         await journal.claim("one", "owner", 30_000)

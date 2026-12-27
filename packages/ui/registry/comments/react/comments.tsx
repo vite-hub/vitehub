@@ -358,13 +358,17 @@ export const CommentReply = memo(function CommentReply(props: CommentReplyProps)
   current.current = { draft, picked };
 
   const self = user?.id ?? comments?.user?.id;
-  const names = useStable(commentMentionedNames(message, [...(comments?.people ?? none), ...people, ...(user ? [user] : [])]));
+  const names = useStable(
+    message.mentions.length === 0
+      ? none
+      : commentMentionedNames(message, [...(comments?.people ?? none), ...people, ...(user ? [user] : [])]),
+  );
   const namesKeyRef = useRef<{ names: typeof names; version: number }>({ names, version: 0 });
   if (namesKeyRef.current.names !== names) {
     namesKeyRef.current = { names, version: namesKeyRef.current.version + 1 };
   }
   const namesVersion = namesKeyRef.current.version;
-  const plugins = useMemo(() => [mentionPlugin(names)], [names]);
+  const plugins = useMemo(() => (names.length > 0 ? [mentionPlugin(names)] : undefined), [names]);
   const chips = useMemo(() => ({ mentions: message.mentions, self }), [message.mentions, self]);
   const canEdit = editable && onEdit !== undefined;
   const canDelete = (deletable ?? editable) && onDelete !== undefined;

@@ -9,7 +9,7 @@ import type { Forge } from "@vite-hub/forge"
 import { forgeEnv, forgeErrorStatus } from "@vite-hub/internal/forge"
 import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { channelEnv } from "@vite-hub/channels/server"
-import { sameGitHubHost } from "../internal/forge-access.ts"
+import { sameGitHubHost } from "../internal/forge-access-key.ts"
 import { loadForge } from "../internal/forge-module.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import type {
@@ -20,7 +20,6 @@ import type {
   AgentRuntimeConfig,
   AgentWebhookSecret,
 } from "../types.ts"
-import { githubCommandFromEffect } from "./github-input.ts"
 import type { GitHubAppAccess, GitHubAppContext, GitHubAppOptions, GitHubAppValue } from "./github-options.ts"
 import { cleanSecret, unseal } from "@vite-hub/channels/server/internal"
 
@@ -134,8 +133,11 @@ export async function githubAppInstallationAccess<TRuntimeConfig extends AgentRu
 ): Promise<GitHubAppAccess> {
   const options = githubAppOptions(app) || {}
   if (options.token) {
+    const effectCommand = repository === undefined && "effect" in context
+      ? (await import("./github-input.ts")).githubCommandFromEffect(context)
+      : undefined
     const access = typeof options.token === "function" ? await options.token(context, {
-      repository: repository ?? ("effect" in context ? githubCommandFromEffect(context)?.repository : undefined),
+      repository: repository ?? effectCommand?.repository,
       signal,
       ...(minLifetime === undefined ? {} : { minLifetime }),
     }) : options.token
@@ -145,7 +147,7 @@ export async function githubAppInstallationAccess<TRuntimeConfig extends AgentRu
   }
   const configured = installation
     // SAFETY: Presence of the effect discriminator establishes the delivery-effect context variant.
-    ?? ("effect" in context ? githubCommandFromEffect(context as AgentChannelDeliveryEffectContext<TRuntimeConfig>)?.installationId : undefined)
+    ?? ("effect" in context ? (await import("./github-input.ts")).githubCommandFromEffect(context as AgentChannelDeliveryEffectContext<TRuntimeConfig>)?.installationId : undefined)
     ?? await resolveGithubAppOption(options.installationId, context)
   const forge = await githubAppForge(options, context, configured === undefined || configured === "")
   const [error, minted] = await forge.token({

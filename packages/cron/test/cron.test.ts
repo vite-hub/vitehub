@@ -17,6 +17,7 @@ it("returns the calendar fields used by Schedule", () => {
     months: [0, 1, 2, 11],
     weekdays: [0, 5, 6],
   })
+  compare("0 0 * * 07")
 })
 
 it("matches cron-schedule across combinations of five fields", () => {
@@ -78,3 +79,44 @@ it.each(["", "@daily", "* * * *", "* * * * * *", " * * * * *", "* * * * * ", "0\
   "requires exactly five space-separated fields in %s",
   expression => expect(() => parse(expression)).toThrow(),
 )
+
+it("never lets mutated returned arrays poison the cache and handles cache eviction past 256 entries", () => {
+  const expr = "0,30 8-18/2 1,15 JAN-Mar Mon-Fri"
+  const first = parse(expr)
+  first.minutes.push(59)
+  first.hours.length = 0
+  first.days[0] = 99
+  first.months.pop()
+  first.weekdays.splice(0)
+  compare(expr)
+
+  for (let i = 0; i < 300; i++) {
+    const unique = `${i % 60} ${Math.floor(i / 60) % 24} * * *`
+    const parsed = parse(unique)
+    expect(parsed.minutes).toEqual([i % 60])
+    expect(parsed.hours).toEqual([Math.floor(i / 60) % 24])
+    parsed.minutes.push(999)
+  }
+  compare(expr)
+})
+
+it("preserves exact error types and messages on invalid ranges and steps without caching errors", () => {
+  const cases: [string, ErrorConstructor, string][] = [
+    ["60 * * * *", RangeError, "Failed to parse 60: 60 is outside of constraint range of 0 - 59."],
+    ["0 0 * * Fri-mon", RangeError, "Invalid cron range: Fri-mon"],
+    ["*/0 * * * *", RangeError, "Invalid cron range: */0"],
+    ["0/15 * * * *", SyntaxError, "Failed to parse 0/15: 0/15 is NaN."],
+    ["1-5/2x * * * *", SyntaxError, "Failed to parse 1-5/2x: 1-5/2x is NaN."],
+    ["* * * *", SyntaxError, "Expected five cron fields."],
+  ]
+  for (const [expression, errorType, message] of cases) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(() => parse(expression)).toThrow(errorType)
+      expect(() => parse(expression)).toThrow(expect.objectContaining({
+        code: "CRON_INVALID_EXPRESSION",
+        message,
+        why: message,
+      }))
+    }
+  }
+})

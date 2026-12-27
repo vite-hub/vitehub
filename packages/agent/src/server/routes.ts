@@ -387,19 +387,27 @@ async function recoverInterruptedWebhookAgentInvocations(
   const resumed = new Set<string>()
   for (const { owns, state } of queues) {
     if (options.canRecover?.() === false) return
-    for (const scope of await state.webhookDeliveryScopes()) {
-      if (options.canRecover?.() === false) return
-      if (!discovered && !owns(scope)) continue
-      for (const delivery of await state.webhookDeliveries(scope)) {
+    const scopes = (await state.webhookDeliveryScopes()).filter(scope => discovered || owns(scope))
+    let nextIndex = 0
+    const workerCount = Math.min(8, scopes.length)
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (nextIndex < scopes.length) {
         if (options.canRecover?.() === false) return
-        const run = delivery.invocation?.run
-        if (isRuntimeRecord(run) && typeof run.runId === "string" && run.runId) {
-          const deliveryAgentName = delivery.invocation?.agentName
-          resumed.add(await agentInvocationId(run.runId, deliveryAgentName || agentName))
-          if (discovered && !deliveryAgentName) resumed.add(await agentInvocationId(run.runId, undefined))
+        const scope = scopes[nextIndex++]!
+        const deliveries = await state.webhookDeliveries(scope)
+        if (options.canRecover?.() === false) return
+        for (const delivery of deliveries) {
+          if (options.canRecover?.() === false) return
+          const run = delivery.invocation?.run
+          if (isRuntimeRecord(run) && typeof run.runId === "string" && run.runId) {
+            const deliveryAgentName = delivery.invocation?.agentName
+            resumed.add(await agentInvocationId(run.runId, deliveryAgentName || agentName))
+            if (discovered && !deliveryAgentName) resumed.add(await agentInvocationId(run.runId, undefined))
+          }
         }
       }
-    }
+    }))
+    if (options.canRecover?.() === false) return
   }
   await recoverInterruptedAgentInvocations(journal, {
     ...recoveryOptions,
