@@ -32,23 +32,28 @@ describe("KV unstorage driver", () => {
     const driver = createKVStorageDriver({ base: "tenant", store: "sessions" })
     root.mount("cache", driver)
     const cache = prefixStorage(root, "cache")
-    await runWithActiveCloudflareEnv({ SESSIONS: sessions }, async () => {
+    const get = vi.fn(async (key: string | string[]) => Array.isArray(key)
+      ? new Map(key.map(name => [name, sessions.values.get(name) ?? null]))
+      : sessions.get(key))
+    const events = vi.fn()
+    const unwatch = await cache.watch(events)
+    await runWithActiveCloudflareEnv({ SESSIONS: { ...sessions, get } }, async () => {
       const store = kv.store("sessions")
       const lookup = vi.spyOn(kv, "store").mockReturnValue(store)
-      const reads = vi.spyOn(store, "getMany")
       const writes = vi.spyOn(store, "setMany")
       try {
         await cache.setItem("a", { value: 1 })
         await cache.setItem("b", { value: 2 })
         expect(await cache.getItems(["a", "b"])).toEqual([{ key: "a", value: { value: 1 } }, { key: "b", value: { value: 2 } }])
-        expect(reads).toHaveBeenCalledExactlyOnceWith(["tenant:a", "tenant:b"], { type: "text" })
+        expect(get).toHaveBeenCalledExactlyOnceWith(["tenant:a", "tenant:b"], "text")
         await driver.removeItems(["a", "b"])
         expect(writes).toHaveBeenCalledTimes(1)
         expect([...sessions.values.keys()]).toEqual([])
         expect(lookup).toHaveBeenCalledWith("sessions")
+        expect(events.mock.calls).toEqual([["update", "a"], ["update", "b"], ["remove", "a"], ["remove", "b"]])
       }
       finally {
-        reads.mockRestore()
+        await unwatch()
         writes.mockRestore()
         lookup.mockRestore()
       }

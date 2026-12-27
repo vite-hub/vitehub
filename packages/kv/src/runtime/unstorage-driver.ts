@@ -1,6 +1,6 @@
 import { kv } from "@vite-hub/kv"
 import { normalizeKey } from "unstorage"
-import type { Driver, TransactionOptions } from "unstorage"
+import type { Driver, TransactionOptions, WatchCallback, WatchEvent } from "unstorage"
 
 import type { Result } from "@vite-hub/runtime"
 
@@ -29,10 +29,18 @@ export default function createKVStorageDriver(options: KVStorageDriverOptions = 
     const value = key(name)
     return value && !value.endsWith(":") ? `${value}:` : value
   }
+  const listeners = new Set<WatchCallback>()
+  function notify(event: WatchEvent, name: string) {
+    for (const listener of listeners) listener(event, name)
+  }
   const store = () => options.store === undefined ? kv : kv.store(options.store)
   return {
     name: "vitehub-kv",
     options,
+    watch(callback) {
+      listeners.add(callback)
+      return () => { listeners.delete(callback) }
+    },
     hasItem: name => unwrap(store().has(key(name))),
     getItem: name => unwrap(store().get(key(name), { type: "text" })),
     async getItems(items) {
@@ -40,9 +48,18 @@ export default function createKVStorageDriver(options: KVStorageDriverOptions = 
       return items.map((item, index) => ({ key: item.key, value: values[index] ?? null }))
     },
     getItemRaw: name => unwrap(store().get(key(name), { type: "bytes" })),
-    setItem: (name, value, opts: TransactionOptions) => unwrap(store().set(key(name), value, typeof opts?.ttl === "number" && opts.ttl > 0 ? { ttl: `${opts.ttl}s` } : undefined)),
-    removeItem: name => unwrap(store().delete(key(name))),
-    removeItems: names => unwrap(store().setMany(names.map(name => ({ key: key(name), value: undefined })))),
+    async setItem(name, value, opts: TransactionOptions) {
+      await unwrap(store().set(key(name), value, typeof opts?.ttl === "number" && opts.ttl > 0 ? { ttl: `${opts.ttl}s` } : undefined))
+      notify("update", name)
+    },
+    async removeItem(name) {
+      await unwrap(store().delete(key(name)))
+      notify("remove", name)
+    },
+    async removeItems(names) {
+      await unwrap(store().setMany(names.map(name => ({ key: key(name), value: undefined }))))
+      for (const name of names) notify("remove", name)
+    },
     async getKeys(keyBase) {
       return (await unwrap(store().list({ prefix: below(keyBase) }))).items.map(item => item.key.slice(prefix.length))
     },
