@@ -40,7 +40,7 @@ const quotedRuntimePropertyPattern = /["']runtime["']\s*:/y
 const exportDefaultReExportPattern = /\bexport\s+\{\s*default\s*\}\s+from\s*(["'])([^"']+)\1/g
 const exportDefaultReExportPrefixPattern = /export\s+\{\s*default\s*\}\s+from\b/y
 const importPrefixPattern = /import\b/y
-const agentWorkflowCallPattern = /^(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*agentWorkflow\s*\(\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*(["'`])([^"'`]+)\1\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$))\s*)*\)(?:\s*(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*(?:\n|$)))*\s*$/
+const agentWorkflowCallPattern = /^agentWorkflow\s*\(\s*(["'`])([^"'`]+)\1\s*\)$/
 
 function isWhitespaceCode(code: number): boolean {
   if (code <= 0x20) {
@@ -175,6 +175,16 @@ function isFolderAgentImplementationTarget(file: string): boolean {
     && normalize(resolve(file, "../..")).split("/").pop() === "definition"
 }
 
+function sourceWithoutComments(source: string, file: string): string {
+  const { comments } = scanModuleText(source, file)
+  if (!comments.length) return source
+  const output = source.split("")
+  for (const { start, end } of comments) {
+    output.fill(" ", start, end)
+  }
+  return output.join("")
+}
+
 function readRuntimePropertyValue(source: string, masked: string, index: number): { masked: string, raw: string } {
   const colon = source.indexOf(":", index + 7)
   let end = colon + 1
@@ -206,6 +216,7 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
     if (hasExportedDefineAgent(source, masked)) return {}
     return /\bexport\s+default\s+[A-Za-z_$][\w$]*Agent\b/.test(masked) ? {} : undefined
   }
+  const uncommented = sourceWithoutComments(source, file)
   let depth = 0
   let previous = ""
   for (let index = start; index < masked.length; index++) {
@@ -221,10 +232,10 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
     else {
       if (depth === 1) {
         if (previous === "{" || previous === ",") {
-          const sourceChar = source[index]
+          const sourceChar = uncommented[index]
           if (sourceChar === "d" || sourceChar === "\"" || sourceChar === "'") {
             driverExternalPattern.lastIndex = index
-            if (driverExternalPattern.test(source)) {
+            if (driverExternalPattern.test(uncommented)) {
               return { masked: "false", raw: "false" }
             }
           }
@@ -235,20 +246,20 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
             }
             runtimePropertyPattern.lastIndex = index
             if (runtimePropertyPattern.test(masked)) {
-              return readRuntimePropertyValue(source, masked, index)
+              return readRuntimePropertyValue(uncommented, masked, index)
             }
           }
           else if (sourceChar === "\"" || sourceChar === "'") {
             quotedRuntimePropertyPattern.lastIndex = index
-            if (quotedRuntimePropertyPattern.test(source)) {
-              return readRuntimePropertyValue(source, masked, index)
+            if (quotedRuntimePropertyPattern.test(uncommented)) {
+              return readRuntimePropertyValue(uncommented, masked, index)
             }
           }
         }
         else if (ch === "r") {
           runtimePropertyPattern.lastIndex = index
           if (runtimePropertyPattern.test(masked)) {
-            return readRuntimePropertyValue(source, masked, index)
+            return readRuntimePropertyValue(uncommented, masked, index)
           }
         }
       }
@@ -293,7 +304,7 @@ function extractAgentWorkflowName(file: string, fallbackName: string, runtimeCac
         else if (ch === ")" || ch === "]" || ch === "}") depth--
         else if (depth === 0 && (ch === ";" || ch === "\n")) break
       }
-      const initializer = source.slice(start, end).trim()
+      const initializer = sourceWithoutComments(source, file).slice(start, end).trim()
       if (/^false(?:\s+as\s+const)?$/.test(masked.slice(start, end).trim())) return undefined
       const shorthandWorkflow = agentWorkflowCallPattern.exec(initializer)
       if (shorthandWorkflow) return shorthandWorkflow[2] || fallbackName
