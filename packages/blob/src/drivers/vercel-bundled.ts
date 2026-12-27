@@ -60,20 +60,20 @@ function decodeMultipartState(uploadId: string): VercelMultipartState {
 }
 
 function toBlobObject(blob: {
-  contentType?: string
+  contentType?: string | null
   etag?: string
-  pathname: string
-  size: number
-  uploadedAt: Date
+  pathname?: string
+  size?: number | null
+  uploadedAt?: Date
   url?: string
-}): BlobObject {
+}, fallbackPathname?: string): BlobObject & { size: number } {
   return {
-    contentType: blob.contentType,
-    etag: blob.etag,
+    contentType: blob.contentType ?? undefined,
+    etag: blob.etag || undefined,
     metadata: {},
-    pathname: blob.pathname,
-    size: blob.size,
-    uploadedAt: blob.uploadedAt,
+    pathname: blob.pathname ?? fallbackPathname ?? "",
+    size: blob.size ?? 0,
+    uploadedAt: blob.uploadedAt ?? new Date(0),
     url: blob.url,
   }
 }
@@ -88,7 +88,12 @@ async function ignoreNotFound<T, TFallback>(run: () => Promise<T>, fallback: TFa
   }
 }
 
+function isHttpUrl(value: string): boolean {
+  return value.startsWith("http://") || value.startsWith("https://")
+}
+
 function resolveBlobAccess(url: string, fallback: "private" | "public") {
+  if (!isHttpUrl(url)) return fallback
   try {
     const hostname = new URL(url).hostname
     if (hostname.endsWith(".private.blob.vercel-storage.com")) return "private"
@@ -210,6 +215,13 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     return oidcToken ? { oidcToken } : {}
   }
 
+  function canDirectGetPathname(pathname: string, fresh: boolean): boolean {
+    if (fresh && options.access === "public") return false
+    if (/[?#]/.test(pathname)) return false
+    if (globalThis.process?.env?.VERCEL_BLOB_API_URL || globalThis.process?.env?.NEXT_PUBLIC_VERCEL_BLOB_API_URL) return false
+    return true
+  }
+
   function download(source: string, credentials: Awaited<ReturnType<typeof auth>>, abortSignal: AbortSignal | undefined, fresh = false) {
     const access = resolveBlobAccess(source, options.access)
     let url = source
@@ -226,10 +238,16 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     })
   }
 
-  function openRead(pathname: string, maxBytes?: number, fresh?: boolean) {
+  function openRead(pathname: string, maxBytes?: number, fresh = false) {
     const abortSignal = downloadTimeoutMs > 0 ? AbortSignal.timeout(downloadTimeoutMs) : undefined
     return ignoreNotFound(async () => {
       const credentials = await auth()
+      if (canDirectGetPathname(pathname, fresh)) {
+        const result = await download(pathname, credentials, abortSignal, fresh)
+        if (!result) return null
+        if (maxBytes !== undefined) checkBlobReadSize(pathname, maxBytes, result.blob.size ?? undefined, result.stream ?? undefined)
+        return result
+      }
       const metadata = await head(pathname, { ...credentials, abortSignal })
       if (maxBytes !== undefined) checkBlobReadSize(pathname, maxBytes, metadata.size)
       return await download(metadata.url, credentials, abortSignal, fresh)
@@ -348,16 +366,44 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       const result = await openRead(pathname, maxBytes)
       if (!result) return null
       if (!result.stream) return new Blob([])
-      const bytes = await readBlobBytes(pathname, maxBytes, result.stream, result.blob.size)
+      const bytes = await readBlobBytes(pathname, maxBytes, result.stream, result.blob.size ?? undefined)
       return new Blob([bytes], { type: result.blob.contentType ?? "" })
     },
     async getStream(pathname, { etag, range }: BlobDriverStreamOptions = {}) {
       const abortSignal = downloadTimeoutMs > 0 ? AbortSignal.timeout(downloadTimeoutMs) : undefined
       return ignoreNotFound(async () => {
         const credentials = await auth()
+        if (canDirectGetPathname(pathname, false)) {
+          let source = pathname
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const fresh = attempt > 0
+            if (fresh && resolveBlobAccess(source, options.access) === "public" && !isHttpUrl(source)) {
+              source = (await head(pathname, { ...credentials, abortSignal })).url
+            }
+            const result = await download(source, credentials, abortSignal, fresh)
+            if (!result) return null
+            const object = toBlobObject(result.blob, pathname)
+            if (etag && object.etag !== etag) {
+              await result.stream?.cancel()
+              if (attempt === 0) {
+                if (result.blob.url && isHttpUrl(result.blob.url)) source = result.blob.url
+                continue
+              }
+              return false
+            }
+            const bounds = range ? byteRangeBounds(range, object.size) : object.size > 0 ? { start: 0, end: object.size - 1 } : undefined
+            if (!bounds) {
+              await result.stream?.cancel()
+              return { body: new Blob([]).stream(), object }
+            }
+            if (!result.stream) return { body: new Blob([]).stream(), object }
+            const body = range ? sliceByteStream(result.stream, bounds.start, bounds.end) : result.stream
+            return { body, object }
+          }
+        }
         for (let attempt = 0; attempt < 3; attempt++) {
           const metadata = await head(pathname, { ...credentials, abortSignal })
-          const object = { ...toBlobObject(metadata), size: metadata.size }
+          const object = toBlobObject(metadata, pathname)
           if (etag && object.etag !== etag) return false
           const bounds = range ? byteRangeBounds(range, object.size) : object.size > 0 ? { start: 0, end: object.size - 1 } : undefined
           if (!bounds) return { body: new Blob([]).stream(), object }
@@ -394,7 +440,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
       return {
         cursor: heldBlob ? unconsumedListCursor(cursor) : result.hasMore ? fromProviderListCursor(result.cursor) : null,
         folders: folded && "folders" in result ? result.folders : [],
-        items: empty ? [] : result.blobs.map(toBlobObject),
+        items: empty ? [] : result.blobs.map(blob => toBlobObject(blob)),
       }
     },
     put: (pathname, body, putOptions = {}) => write(pathname, body, putOptions),

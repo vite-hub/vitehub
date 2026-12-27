@@ -188,6 +188,31 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     async getStream(pathname, { etag, range }: BlobDriverStreamOptions = {}) {
       const client = await files()
       return nullIfNotFound(async () => {
+        const downloadHasMetadata = !(options.driver === "gcs" && (options.binding || options.workloadIdentityProvider))
+        if (!range && downloadHasMetadata) {
+          const file = await client.download(pathname, { as: "stream" })
+          if (file.size > 0 && file.etag !== undefined && file.contentType !== undefined) {
+            const object = { ...mapFileInfo(file), pathname: file.key || pathname, size: file.size }
+            if (etag && object.etag !== etag) {
+              await file.stream().cancel()
+              return false
+            }
+            return { body: file.stream(), object }
+          }
+          const stream = file.stream()
+          try {
+            const object = mapFileInfo(await client.head(pathname))
+            if (etag && object.etag !== etag) {
+              await stream.cancel()
+              return false
+            }
+            return { body: stream, object: { ...object, size: file.size || object.size || 0 } }
+          }
+          catch (error) {
+            await stream.cancel().catch(() => undefined)
+            throw error
+          }
+        }
         const object = mapFileInfo(await client.head(pathname))
         if (etag && object.etag !== etag) return false
         const size = object.size ?? 0

@@ -110,4 +110,43 @@ describe("files-sdk driver", () => {
     await expect(driver.head("a.txt")).resolves.toMatchObject({ pathname: "a.txt" })
     expect(createAdapter).toHaveBeenCalledTimes(2)
   })
+
+  it("skips head() in getStream() for full downloads when download() returns full FileInfo metadata", async () => {
+    const head = vi.fn()
+    const cancel = vi.fn()
+    const payload = new TextEncoder().encode("hello-stream")
+    class CompleteFiles {
+      head = head
+      async download(pathname: string, opts: Record<string, unknown> = {}) {
+        expect(opts).toEqual({ as: "stream" })
+        return {
+          contentType: "text/plain",
+          etag: '"e2"',
+          key: pathname,
+          lastModified: 1000,
+          metadata: { tag: "v1" },
+          name: pathname,
+          size: payload.byteLength,
+          stream: () => new ReadableStream({
+            cancel,
+            start(controller) {
+              controller.enqueue(payload)
+              controller.close()
+            },
+          }),
+          type: "text/plain",
+        }
+      }
+    }
+    const driver = createFilesSdkDriver({ bucket: "bucket", driver: "s3" }, () => ({} as never), CompleteFiles as never)
+
+    const result = await driver.getStream!("doc.txt")
+    expect(head).not.toHaveBeenCalled()
+    expect(result && result.object).toMatchObject({ contentType: "text/plain", etag: '"e2"', metadata: { tag: "v1" }, pathname: "doc.txt", size: 12 })
+    expect(result && await new Response(result.body).text()).toBe("hello-stream")
+
+    await expect(driver.getStream!("doc.txt", { etag: '"other"' })).resolves.toBe(false)
+    expect(head).not.toHaveBeenCalled()
+    expect(cancel).toHaveBeenCalledOnce()
+  })
 })
