@@ -1271,6 +1271,19 @@ describe("GitHub workspace store", () => {
     });
   });
 
+  it("rolls back overlapping subtrees without replacing similarly named drafts", async () => {
+    seedRemote(".vitehub/workspaces/docs/src/lib/page.md", "remote");
+    const store = await openRootedStore()
+    await store.rm("src", { recursive: true });
+    await store.writeFile("src/new.md", { path: "src/new.md", content: "new" });
+    await store.writeFile("src-old/page.md", { path: "src-old/page.md", content: "keep" });
+    const takeRemote = ["src/lib", "missing", "src", "src"];
+    await store.rebase?.({ takeRemote });
+    expect((await store.readFile("src/lib/page.md"))?.content).toEqual(textBytes("remote"));
+    expect(await store.readFile("src/new.md")).toBeUndefined();
+    expect((await store.readFile("src-old/page.md"))?.content).toEqual(textBytes("keep"));
+  });
+
   it("rebases a conflicted snapshot without dropping unrelated staged writes", async () => {
     seedRemote(".vitehub/workspaces/docs/page.md", "# Base\n");
     const store = await openRootedStore()
