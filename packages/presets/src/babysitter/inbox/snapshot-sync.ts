@@ -505,10 +505,12 @@ export async function probeChangedSnapshots(inbox: PullRequestInbox, read: ReadG
   for (const item of due) {
     signal?.throwIfAborted()
     if (item.pending.settled ? settled >= settledLimit : selected.length - settled >= limit) continue
-    const snapshot = await inbox.get(item.repository, Number(item.number))
+    const snapshot = item.pending.fingerprint === 'closed'
+      ? await inbox.get(item.repository, Number(item.number))
+      : await inbox.getUnlessLeased(item.repository, Number(item.number))
     signal?.throwIfAborted()
     if (!snapshot) { await inbox.deleteMeta(item.key, signal); continue }
-    if (snapshot.lease && item.pending.fingerprint !== 'closed') continue
+    if (snapshot === 'leased') continue
     selected.push({ ...item, snapshot })
     if (item.pending.settled) settled++
   }
