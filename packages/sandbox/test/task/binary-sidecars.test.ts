@@ -19,6 +19,12 @@ it("encodes boxed primitives created in another realm", async () => {
   }, "/assets", "payload")).resolves.toEqual({ bool: true, number: 7, string: "ready", bigint: 9n })
 })
 
+it("reports a non-callable boxed valueOf as a serialization error", async () => {
+  const number = Object.defineProperty(new Number(5), "valueOf", { value: null })
+  await expect(encodeSandboxTaskValue({} as never, number, "/assets", "payload"))
+    .rejects.toMatchObject({ code: "SANDBOX_TASK_SERIALIZATION_ERROR" })
+})
+
 it("honors boxed primitive valueOf overrides", async () => {
   const sandbox = { fs: { mkdir: vi.fn(async () => {}), writeFile: vi.fn(async () => {}) } }
   const number = new Number(5)

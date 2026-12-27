@@ -101,24 +101,17 @@ function isUint8Array(value: unknown): value is Uint8Array {
   catch { return false }
 }
 
-function invokeValueOf(value: unknown): { value: unknown } {
-  const valueOf = isObjectRecord(value) ? value.valueOf : undefined
-  if (typeof valueOf !== 'function')
-    throw new TypeError('Boxed primitive valueOf is not callable.')
-  return { value: Reflect.apply(valueOf, value, []) }
-}
-
-function unboxJsonPrimitive(value: unknown): { value: unknown } | undefined {
+function unboxJsonPrimitive(value: object): { value: unknown } | undefined {
   if (nodeUtilTypes) {
     if (!nodeUtilTypes.isBoxedPrimitive(value) || nodeUtilTypes.isSymbolObject(value))
       return undefined
-    return invokeValueOf(value)
+    return { value: value.valueOf() }
   }
   if (isPlainRecord(value)) return undefined
   for (const unbox of primitiveUnboxers) {
     try { Reflect.apply(unbox, value, []) }
     catch { continue }
-    return invokeValueOf(value)
+    return { value: value.valueOf() }
   }
   return undefined
 }
