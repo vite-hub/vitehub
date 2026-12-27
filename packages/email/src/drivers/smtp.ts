@@ -25,6 +25,11 @@ export interface SmtpEmailDriverOptions {
 type Nodemailer = typeof import("nodemailer")
 type SmtpTransporter = Transporter<SMTPPoolSentMessageInfo>
 
+interface PoolResource {
+  connection?: { lastServerResponse?: unknown }
+  queueEntry?: { callback?: unknown } | false
+}
+
 interface PoolEntry {
   ready: Promise<SmtpTransporter>
   waiting: Set<() => void>
@@ -124,12 +129,12 @@ function preserveRateLimitOnPoolClose(transport: SmtpTransporter): SmtpTransport
   const pool = transport.transporter
   const fail = readProperty(pool, "_failDeliveryOnConnectionClose")
   if (typeof fail === "function") {
-    Reflect.set(pool, "_failDeliveryOnConnectionClose", (resource: object) => {
-      const response = readProperty(readProperty(resource, "connection"), "lastServerResponse")
-      const entry = readProperty(resource, "queueEntry")
-      const callback = readProperty(entry, "callback")
+    Reflect.set(pool, "_failDeliveryOnConnectionClose", (resource: PoolResource) => {
+      const response = resource.connection?.lastServerResponse
+      const entry = resource.queueEntry
+      const callback = entry && entry.callback
       if (typeof response === "string" && /^421[ -]/.test(response) && typeof callback === "function") {
-        Reflect.set(resource, "queueEntry", false)
+        resource.queueEntry = false
         Reflect.apply(callback, entry, [Object.assign(new Error(response), { responseCode: 421 })])
         return
       }
