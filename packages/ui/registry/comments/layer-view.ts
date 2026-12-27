@@ -252,6 +252,7 @@ export function createLayerView(host: {
   let previous: ReturnType<typeof view> | undefined;
   let previousLabel: HTMLElement | null | undefined;
   let origin: HTMLElement | undefined;
+  let islandFocused = false;
   let motion: ReturnType<typeof createMotionList> | undefined;
   let observer: ResizeObserver | undefined;
   let measured = new Set<HTMLElement>();
@@ -271,7 +272,7 @@ export function createLayerView(host: {
     if (page.commentMode && !before?.page.commentMode) {
       origin = focused instanceof HTMLElement && focused !== document.body ? focused : undefined;
       if (page.status === "compose") find("comment-page-island-composer")?.querySelector("textarea")?.focus({ preventScroll: true });
-    } else if (!page.commentMode && before?.page.commentMode && (!focused || focused === document.body)) {
+    } else if (!page.commentMode && before?.page.commentMode && islandFocused && (!focused || focused === document.body)) {
       (origin?.isConnected ? origin : find("comment-toolbar-mode"))?.focus({ preventScroll: true });
     }
     const current = opened ?? page.opened;
@@ -310,12 +311,15 @@ export function createLayerView(host: {
       const next = window.innerWidth >= marginMinWidth;
       if (next !== wide) { wide = next; update(); }
     };
+    const trackFocus = () => { islandFocused = Boolean(island()?.contains(focus())); };
+    element.addEventListener("focusin", trackFocus);
     resize();
     window.addEventListener("resize", resize);
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", outside, true);
     return () => {
       observer?.disconnect();
+      element.removeEventListener("focusin", trackFocus);
       measured.clear();
       motion?.destroy();
       window.removeEventListener("resize", resize);

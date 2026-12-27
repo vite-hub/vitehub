@@ -130,7 +130,7 @@
     translate: 0 -100%;
   }
 
-  [data-slot="comment-pin"] [data-slot="avatar-stack"] {
+  [data-slot="comment-pin"] [data-slot="avatar-stack"][data-size] {
     --vh-avatar-size: var(--vh-comment-pin-size);
     border-radius: inherit;
   }
@@ -344,7 +344,7 @@
     display: flex;
     flex: none;
 
-    & [data-slot="avatar-stack"] {
+    & [data-slot="avatar-stack"][data-size] {
       --vh-avatar-size: 1.125rem;
     }
   }

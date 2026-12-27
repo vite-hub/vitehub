@@ -41,6 +41,7 @@
       "relative-time",
       "activity-timeline",
       "comments",
+      "comments-layer",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -55,6 +56,7 @@
       "relative-time",
       "activity-timeline",
       "comments",
+      "comments-layer",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -69,6 +71,7 @@
       "relative-time",
       "activity-timeline",
       "comments",
+      "comments-layer",
       "comments-thread",
       "comments-panel",
       "comments-list"
@@ -89,6 +92,7 @@
       "chat-session-states",
       "code-block",
       "comments",
+      "comments-layer",
       "comments-panel",
       "copy-button",
       "drop-field",
@@ -120,6 +124,7 @@
       "chat-session-states",
       "code-block",
       "comments",
+      "comments-layer",
       "comments-panel",
       "copy-button",
       "drop-field",
@@ -150,6 +155,8 @@
       "chat-session",
       "chat-session-states",
       "code-block",
+      "comments",
+      "comments-layer",
       "copy-button",
       "drop-field",
       "editor-preview-states",
@@ -240,16 +247,16 @@
   {
     "framework": "svelte",
     "field": "resources",
-    "match": "resize observers: 1",
-    "example": "comments",
-    "reason": "The Svelte MotionList observes the comment list until it unmounts."
+    "match": "media query listeners: 0",
+    "example": "comments-layer",
+    "reason": "Svelte first reads the motion preference when the page island opens. Vue reads it earlier when a pin opens. Both keep one listener for the life of the page."
   },
   {
     "framework": "svelte",
-    "field": "unmount",
-    "match": "media query listeners: 1",
+    "field": "resources",
+    "match": "resize observers: 1",
     "example": "comments",
-    "reason": "The motion preference listener lives for the page lifetime in all three frameworks."
+    "reason": "The Svelte MotionList observes the comment list until it unmounts."
   },
   {
     "framework": "svelte",

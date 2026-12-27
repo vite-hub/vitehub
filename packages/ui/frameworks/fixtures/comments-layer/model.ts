@@ -2,8 +2,6 @@ import { createCommentsClient, type CommentsClient } from "@vite-hub/comments/cl
 import { createMemoryTransport } from "@vite-hub/comments/testing";
 
 export function options() {
-  let ids = 0;
-  crypto.randomUUID = () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`;
   const user = { id: "ana", name: "Ana Ruiz" };
   const client = createCommentsClient({ transport: createMemoryTransport({ now: () => 1_700_000_300_000, user, users: [user] }), user });
   return { client, subject: { kind: "page", id: "/" } as const, hotkey: "c" };
