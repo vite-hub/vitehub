@@ -512,6 +512,30 @@ describe("Auth Console with real Better Auth plugins", () => {
     expect(queries).toBeLessThanOrEqual(14);
   });
 
+  it("reads a live admin session once across all console permissions", async () => {
+    const origin = "http://localhost:3000";
+    const db = memoryTables();
+    const auth = getAuthForDefinition(defineFixedAuth({
+      emailAndPassword: { enabled: true },
+      plugins: [admin()],
+      database: memoryAdapter(db),
+      secret: "vitehub-console-session-budget-abcdefghijklmnopqrstuvwxyz",
+      baseURL: origin,
+    }));
+    const ctx = await auth.$context;
+    await writeSignUpMode(ctx, "open");
+    const response = await auth.handler(signUpRequest(origin));
+    expect(response.status).toBe(200);
+    db.user[0]!.role = "admin";
+    const reads = vi.spyOn(ctx.adapter, "findOne");
+    const request = new Request(origin, { headers: { cookie: cookieHeader(response), origin } });
+    const description = await data(createAuthConsole(auth).describe(request));
+    expect(description.actions.ban.enabled).toBe(true);
+    expect(description.signUps?.edit.enabled).toBe(true);
+    expect(reads.mock.calls.filter(([input]) => input.model === "session")).toHaveLength(1);
+    reads.mockRestore();
+  });
+
   it("short-circuits unauthenticated and expired sessions in describe() without repeated session lookups", async () => {
     const { api, auth, db, operator } = await fixture();
     const ctx = await auth.$context;

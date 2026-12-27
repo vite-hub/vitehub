@@ -397,7 +397,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     const value = record(await getSession({ headers: request.headers, query: { disableCookieCache: true, disableRefresh: true } }));
     return value.session && value.user ? { session: record(value.session), user: record(value.user) } : null;
   }
-  const sessionPreservingPlugins = new Set(["admin", "vitehub-request-log", adminsPluginId, firstAdminPluginId, signUpModePluginId, accessPolicyPluginId]);
+  const sessionPreservingPlugins = new Set(["admin", "vitehub-impersonation", "vitehub-request-log", adminsPluginId, firstAdminPluginId, signUpModePluginId, accessPolicyPluginId]);
   async function evaluatePermission(ctx: AuthContext<Options>, request: Request, session: AppSession | null, required: Record<string, string[]>): Promise<PermissionCheck> {
     const run = endpoint("userHasPermission");
     if (!run) return { ok: false };
