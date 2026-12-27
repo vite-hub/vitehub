@@ -1,6 +1,7 @@
 import { invariant, invariantError } from '@vite-hub/internal/invariant'
 import { parseProviderBudget, parseProgressBudget, parseReviewPushBudget, nextReviewPushBudget, parseDailyPassBudget, nextDailyPassBudget, validateBudgets, requireEvidence, progressCooldownMs, type InboxBudgets, type ProgressBudget, type ProgressGrant, type ProgressOutcome, type ProviderBudget, type ProviderAttempt, type ProviderAttemptOutcome, type ReviewPushBudget, type DailyPassBudget, nextMinorReviewRound, type AutomatedReviewClass } from './budgets.ts'
 
+import { failed } from './ci-evidence.ts'
 import { parseSummary } from './summary.ts'
 import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
@@ -446,7 +447,8 @@ export class PullRequestInbox {
     this.compactTerminal(s)
     const head = s.pr?.head?.sha
     const waitUntil = s.wait && !s.wait.wake && !(s.pr && nonDefaultBase(s.pr)) ? s.wait.retryAt ?? Number.MAX_SAFE_INTEGER : undefined
-    const value = JSON.stringify(s), summary = JSON.stringify({ ...summaryOf(s), waitUntil })
+    const failedChecks = s.wait && !s.wait.wake && s.generation === s.handled ? Object.values(s.checks).some(failed) : undefined
+    const value = JSON.stringify(s), summary = JSON.stringify({ ...summaryOf(s), waitUntil, failedChecks })
     const stored = this.stored.get(s)
     if (stored?.value !== value || stored.summary !== summary) {
       const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
@@ -1522,6 +1524,13 @@ export class PullRequestInbox {
   async waitsToEvaluate(includeExternal = false, includeIdle = false): Promise<Snapshot[]> {
     const waits = await this.waitingSnapshots(includeExternal || includeIdle ? '' : 'AND generation>handled')
     return waits.filter(snapshot => snapshot.generation > snapshot.handled || includeExternal && (snapshot.wait?.wake || snapshot.wait?.retryAt !== undefined) || includeIdle && !snapshot.wait?.wake)
+  }
+  /** Older summaries lack the hint. Only an explicit false rules out a failed Actions run. */
+  async ciRecoveryCandidates(): Promise<Snapshot[]> {
+    const waits = await this.waitingSnapshots(`AND generation<=handled AND CASE
+      WHEN json_valid(summary) THEN json_type(summary, '$.failedChecks') IS NOT 'false'
+      ELSE 1 END`)
+    return waits.filter(snapshot => !snapshot.wait?.wake)
   }
   /** Skip unchanged waits until their retry time. Stacks, external probes and older summaries have no waitUntil. */
   async dueWaits(now: number): Promise<Snapshot[]> {
