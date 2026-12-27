@@ -265,7 +265,24 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
     if (!userById.has(entry.message.id)) userById.set(entry.message.id, entry)
     if (entry.time !== undefined) timedUsers.push(entry)
   }
-  let synthesizedPrompts = false
+  const insertSynthesized = (entries: Entry[]) => {
+    if (!entries.length) return
+    if (entries.length > 1) {
+      for (const entry of entries) list.push(entry)
+      list.sort(compareEntries)
+      return
+    }
+    const entry = entries[0]!
+    let low = 0
+    let high = list.length
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if (compareEntries(list[middle]!, entry) <= 0) low = middle + 1
+      else high = middle
+    }
+    list.splice(low, 0, entry)
+  }
+  const synthesizedPrompts: Entry[] = []
   const pending = [...input.invocations].sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime()).map((invocation) => {
     const created = new Date(invocation.createdAt).getTime()
     const updated = new Date(invocation.updatedAt).getTime()
@@ -282,14 +299,13 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
     }
     if (!triggerEntry && invocation.prompt) {
       triggerEntry = createSynthesized(invocation, "user", invocation.prompt, Number.isFinite(created) ? created : 0, "input")
-      list.push(triggerEntry)
+      synthesizedPrompts.push(triggerEntry)
       if (!userById.has(triggerEntry.message.id)) userById.set(triggerEntry.message.id, triggerEntry)
-      synthesizedPrompts = true
     }
     if (triggerEntry) mark(triggerEntry, invocation.id)
     return { created, invocation, triggerEntry, updated }
   })
-  if (synthesizedPrompts) list.sort(compareEntries)
+  insertSynthesized(synthesizedPrompts)
   const entryPositions = new Map<Entry, number>()
   for (let position = 0; position < list.length; position++) entryPositions.set(list[position]!, position)
   interface ReplyCandidate {
@@ -415,10 +431,7 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
       existingHeld.push(synthesized.normalizedText)
     }
   }
-  if (synthesizedReplies.length) {
-    list.push(...synthesizedReplies)
-    list.sort(compareEntries)
-  }
+  insertSynthesized(synthesizedReplies)
   return list.map(entry => entry.message)
 }
 
