@@ -49,7 +49,6 @@ export async function openAgentInvocationJournalFile(path: string, tablePrefix =
     db.exec("PRAGMA busy_timeout = 5000")
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name))
     if (!tables.has(table)) throw agentDiagnostics.AGENT_INVOCATIONS_JOURNAL_TABLE_MISSING({ table, location: path })
-    // Nullable OR filters force a full scan on each wait-idle poll, even with the status index.
     const list = (where: string) => db.prepare(`SELECT sequence, summary FROM ${table} ${where} ORDER BY sequence DESC LIMIT ?`)
     const newest = list("")
     const older = list("WHERE sequence < ?")
