@@ -290,12 +290,16 @@ describe("workflow definitions", () => {
       writeFile(join(rootDir, "server", "agents", "backtick-external.ts"), "export default defineAgent({ a: 1, /* note */ \"driver\": `external` })\n", "utf8"),
       writeFile(join(rootDir, "server", "agents", "template-decoys.ts"), "export default defineAgent({\n  instructions: `\n    runtime: false,\n    \"runtime\": false,\n    driver: 'external',\n  `,\n  runtime: agentWorkflow('template-real'),\n})\n", "utf8"),
       writeFile(join(rootDir, "server", "agents", "nested-and-comments.ts"), "export default defineAgent({\n  nested: { a: { b: 1 }, runtime: false, driver: 'external' },\n  /* runtime: false */\n  // driver: 'external',\n  runtime: agentWorkflow('nested-real'),\n})\n", "utf8"),
+      writeFile(join(rootDir, "server", "agents", "argument.ts"), "export default defineAgent({ instructions: choose(a, `driver: 'external',`), runtime: agentWorkflow('argument-real') })\n", "utf8"),
+      writeFile(join(rootDir, "server", "agents", "multiline.ts"), "const runtime = agentWorkflow /* a\nb */ ('multiline-real')\nexport default defineAgent({ runtime })\n", "utf8"),
       writeFile(join(rootDir, "server", "agents", "quoted-comment.ts"), "export default defineAgent({ /* \"runtime\": false, */ runtime: agentWorkflow('quoted-real') })\n", "utf8"),
       writeFile(join(rootDir, "server", "agents", "many-comments.ts"), `export default defineAgent({ runtime: ${"/* note */".repeat(100)}false })\n`, "utf8"),
       writeFile(join(rootDir, "server", "agents", "shorthand-closing.ts"), "const runtime = false\nexport default defineAgent({ a: 1, runtime })\n", "utf8"),
     ])
 
     expect(discoverWorkflowDefinitions({ rootDir }).map(definition => definition.name)).toEqual([
+      "argument-real",
+      "multiline-real",
       "nested-real",
       "quoted-real",
       "template-real",

@@ -221,44 +221,36 @@ function extractAgentRuntime(file: string, seen = new Set<string>()): { masked?:
   let previous = ""
   for (let index = start; index < masked.length; index++) {
     const ch = masked[index]!
-    if (ch === "{") {
+    if (ch === "{" || ch === "(" || ch === "[") {
       depth++
-      previous = "{"
+      previous = ch
     }
-    else if (ch === "}") {
+    else if (ch === "}" || ch === ")" || ch === "]") {
       if (--depth === 0) return {}
-      previous = "}"
+      previous = ch
     }
     else {
-      if (depth === 1) {
-        if (previous === "{" || previous === ",") {
-          const sourceChar = uncommented[index]
-          if (sourceChar === "d" || sourceChar === "\"" || sourceChar === "'") {
-            driverExternalPattern.lastIndex = index
-            if (driverExternalPattern.test(uncommented)) {
-              return { masked: "false", raw: "false" }
-            }
-          }
-          if (ch === "r") {
-            runtimeShorthandPattern.lastIndex = index
-            if (runtimeShorthandPattern.test(masked)) {
-              return { masked: "runtime", raw: "runtime" }
-            }
-            runtimePropertyPattern.lastIndex = index
-            if (runtimePropertyPattern.test(masked)) {
-              return readRuntimePropertyValue(uncommented, masked, index)
-            }
-          }
-          else if (sourceChar === "\"" || sourceChar === "'") {
-            quotedRuntimePropertyPattern.lastIndex = index
-            if (quotedRuntimePropertyPattern.test(uncommented)) {
-              return readRuntimePropertyValue(uncommented, masked, index)
-            }
+      if (depth === 1 && (previous === "{" || previous === ",")) {
+        const sourceChar = uncommented[index]
+        if (sourceChar === "d" || sourceChar === "\"" || sourceChar === "'") {
+          driverExternalPattern.lastIndex = index
+          if (driverExternalPattern.test(uncommented)) {
+            return { masked: "false", raw: "false" }
           }
         }
-        else if (ch === "r") {
+        if (ch === "r") {
+          runtimeShorthandPattern.lastIndex = index
+          if (runtimeShorthandPattern.test(masked)) {
+            return { masked: "runtime", raw: "runtime" }
+          }
           runtimePropertyPattern.lastIndex = index
           if (runtimePropertyPattern.test(masked)) {
+            return readRuntimePropertyValue(uncommented, masked, index)
+          }
+        }
+        else if (sourceChar === "\"" || sourceChar === "'") {
+          quotedRuntimePropertyPattern.lastIndex = index
+          if (quotedRuntimePropertyPattern.test(uncommented)) {
             return readRuntimePropertyValue(uncommented, masked, index)
           }
         }
@@ -296,15 +288,16 @@ function extractAgentWorkflowName(file: string, fallbackName: string, runtimeCac
     const declaration = new RegExp(`\\b(?:const|let|var)\\s+${shorthand}\\s*(?::(?:=>|[^=])*?)?=\\s*`).exec(masked)
     if (declaration) {
       const start = declaration.index + declaration[0].length
+      const uncommented = sourceWithoutComments(source, file)
       let end = start
       let depth = 0
       for (; end < masked.length; end++) {
         const ch = masked[end]
         if (ch === "(" || ch === "[" || ch === "{") depth++
         else if (ch === ")" || ch === "]" || ch === "}") depth--
-        else if (depth === 0 && (ch === ";" || ch === "\n")) break
+        else if (depth === 0 && (ch === ";" || uncommented[end] === "\n")) break
       }
-      const initializer = sourceWithoutComments(source, file).slice(start, end).trim()
+      const initializer = uncommented.slice(start, end).trim()
       if (/^false(?:\s+as\s+const)?$/.test(masked.slice(start, end).trim())) return undefined
       const shorthandWorkflow = agentWorkflowCallPattern.exec(initializer)
       if (shorthandWorkflow) return shorthandWorkflow[2] || fallbackName
