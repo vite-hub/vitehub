@@ -191,43 +191,39 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
       return nullIfNotFound(async () => {
         const downloadHasMetadata = !(options.driver === "gcs" && (options.binding || options.workloadIdentityProvider))
         if (!range && downloadHasMetadata) {
-          for (let attempt = 0; attempt < 3; attempt++) {
-            const file = await client.download(pathname, { as: "stream" })
-            if (file.size > 0 && file.etag !== undefined && file.contentType !== undefined) {
-              const object = { ...mapFileInfo(file), pathname: file.key || pathname, size: file.size }
-              if (etag && object.etag !== etag) {
-                await file.stream().cancel()
-                return false
-              }
-              return { body: file.stream(), object }
+          const file = await client.download(pathname, { as: "stream" })
+          if (file.size > 0 && file.etag !== undefined && file.contentType !== undefined) {
+            const object = { ...mapFileInfo(file), pathname: file.key || pathname, size: file.size }
+            if (etag && object.etag !== etag) {
+              await file.stream().cancel()
+              return false
             }
-            const stream = file.stream()
-            try {
-              const object = mapFileInfo(await client.head(pathname))
-              if (file.etag !== undefined && object.etag !== undefined && file.etag !== object.etag) {
-                await stream.cancel()
-                continue
-              }
-              if (etag && object.etag !== etag) {
-                await stream.cancel()
-                return false
-              }
-              return { body: stream, object: { ...object, size: file.size || object.size || 0 } }
-            }
-            catch (error) {
-              await stream.cancel().catch(() => undefined)
-              throw error
-            }
+            return { body: file.stream(), object }
           }
-          throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
+          await file.stream().cancel()
         }
-        const object = mapFileInfo(await client.head(pathname))
-        if (etag && object.etag !== etag) return false
-        const size = object.size ?? 0
-        const bounds = range ? byteRangeBounds(range, size) : size > 0 ? { start: 0, end: size - 1 } : undefined
-        if (!bounds) return { body: new Blob([]).stream(), object: { ...object, size } }
-        const file = await client.download(pathname, { as: "stream", ...(range ? { range: bounds } : {}) })
-        return { body: file.stream(), object: { ...object, size: range ? size : file.size || size } }
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const object = mapFileInfo(await client.head(pathname))
+          if (etag && object.etag !== etag) return false
+          const size = object.size ?? 0
+          const bounds = range ? byteRangeBounds(range, size) : size > 0 ? { start: 0, end: size - 1 } : undefined
+          if (!bounds) return { body: new Blob([]).stream(), object: { ...object, size } }
+          const file = await client.download(pathname, { as: "stream", ...(range ? { range: bounds } : {}) })
+          const body = file.stream()
+          try {
+            const version = file.etag ?? (object.etag ? (await client.head(pathname)).etag : undefined)
+            if (object.etag && version !== object.etag) {
+              await body.cancel()
+              continue
+            }
+            return { body, object: { ...object, size: range ? size : file.size || size } }
+          }
+          catch (error) {
+            await body.cancel().catch(() => undefined)
+            throw error
+          }
+        }
+        throw blobErrorDiagnostics.BLOB_OBJECT_CHANGED_DURING_READ({ step: "contents" })
       })
     },
     head: pathname => nullIfNotFound(async () => mapFileInfo(await (await files()).head(pathname))),

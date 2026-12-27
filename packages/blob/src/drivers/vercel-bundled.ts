@@ -399,7 +399,7 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
           if (etag && object.etag !== etag) return false
           const bounds = range ? byteRangeBounds(range, object.size) : object.size > 0 ? { start: 0, end: object.size - 1 } : undefined
           if (!bounds) return { body: new Blob([]).stream(), object }
-          const result = await download(metadata.url, credentials, abortSignal, attempt > 0)
+          const result = await download(metadata.url, credentials, abortSignal, true)
           if (!result) return null
           if (!result.stream) return { body: new Blob([]).stream(), object }
           if (result.blob.etag && metadata.etag && result.blob.etag !== metadata.etag) {

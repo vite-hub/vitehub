@@ -240,6 +240,7 @@ describe("Vercel Blob getStream and serve()", () => {
     expect(response.status).toBe(206)
     expect(response.headers.get("content-range")).toBe("bytes 1-3/6")
     expect(await response.text()).toBe("bcd")
+    expect(vercel.get).toHaveBeenLastCalledWith(metadata.url, expect.objectContaining({ useCache: false }))
   })
 
   it("falls back to head() when VERCEL_BLOB_API_URL is set and retries when the object changes between head() and get()", async () => {

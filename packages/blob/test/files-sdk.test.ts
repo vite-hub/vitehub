@@ -80,6 +80,7 @@ describe("files-sdk driver", () => {
 
     expect(calls).toEqual([
       { opts: { as: "stream" }, pathname: "video.bin" },
+      { opts: { as: "stream" }, pathname: "video.bin" },
       { opts: { as: "stream", range: { end: 5, start: 2 } }, pathname: "video.bin" },
     ])
 
@@ -114,6 +115,7 @@ describe("files-sdk driver", () => {
   it("retries when head returns a newer version than the incomplete download", async () => {
     const cancel = vi.fn()
     const download = vi.fn()
+      .mockResolvedValueOnce({ size: 3, stream: () => new ReadableStream({ cancel }) })
       .mockResolvedValueOnce({ etag: "old", size: 3, stream: () => new ReadableStream({ cancel }) })
       .mockResolvedValueOnce({ etag: "new", size: 3, stream: () => new Blob(["new"]).stream() })
     class ChangingFiles {
@@ -125,7 +127,7 @@ describe("files-sdk driver", () => {
     const driver = createFilesSdkDriver({ bucket: "bucket", driver: "s3" }, () => ({} as never), ChangingFiles as never)
     const result = await driver.getStream!("doc.txt", { etag: "new" })
     expect(result && await new Response(result.body).text()).toBe("new")
-    expect(cancel).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledTimes(2)
   })
 
   it("skips head() in getStream() for full downloads when download() returns full FileInfo metadata", async () => {
