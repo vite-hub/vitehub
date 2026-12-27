@@ -9,6 +9,7 @@ function storage(): CacheStorage {
   const mounts = cache.getMounts?.("cache").filter(mount => mount.base.startsWith("cache:"))
   const mount = mounts?.length === 1 ? mounts[0] : undefined
   if (mount?.base === "cache:" && mount.driver.name === "vitehub-kv") {
+    // SAFETY: The vitehub-kv driver accepts relative keys in removeItems, which Unstorage omits from its Driver type.
     const driver = mount.driver as typeof mount.driver & Pick<CacheStorage, "removeItems">
     if (driver.removeItems) return { ...cache, removeItems: driver.removeItems.bind(driver) }
   }
