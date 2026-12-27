@@ -43,6 +43,7 @@ import { contentLeaseHeld, contentLeasesHeld, createContentSessions } from "./se
 import { publishBranchPrefix } from "./source-access.ts"
 import { markPublishedRenames } from "./renames.ts"
 import { createCollectionRevisions } from "./collection-revisions.ts"
+import { createCollectionListing } from "./collection-listing.ts"
 import { createCollectionProbe, registerCollectionProbe } from "./collection-probe.ts"
 
 import type { ArrayCollectionQuery, Collection, CollectionFacets } from "@vite-hub/source"
@@ -72,8 +73,6 @@ export type ContentRef = "draft" | "published"
 
 const maxCommitAttempts = 8
 const maxUpdatedAtScan = 5_000
-const listDefaultLimit = 50
-const listMaxLimit = 1_000
 const lineageDigestPattern = /^sha256-[0-9a-f]{64}$/
 
 
@@ -1290,6 +1289,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     const comarkSchema: JsonSchema = comarkJsonSchema(schema)
     const parsedTexts = new BoundedCache<Promise<ParsedText>>(10_000)
     const parsedNodes = new BoundedCache<Promise<MarkdownDocument["nodes"]>>(256)
+    const completedParses = new WeakSet<Promise<MarkdownDocument["nodes"]>>()
     const sessionCollection: SessionCollection = {
       name,
       lease: definition.editing.lease,
@@ -1507,6 +1507,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return withNodes ? await addNodes(document, () => readText(opened, entry.path), true) : document
     }
 
+    const { listing, referenceIndex } = createCollectionListing({ definition, fieldPath, index, searchFields, withUpdatedAt })
+
     async function list(options: ContentListOptions = {}): Promise<ContentPage> {
       const locale = localeOf(options.locale)
       const opened = await openFor("list", options)
@@ -1526,17 +1528,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         ? [...stored.filter(item => item.id !== target.id), ...draftItem ? [draftItem] : []].sort((left, right) => left.id.localeCompare(right.id))
         : stored
       const digest = `${name}:${locale ? `${locale}:` : ""}${opened?.key ?? "empty"}${allDates ? ":dated" : ""}${target ? `:${target.id}@${draftItem?.digest ?? "none"}` : ""}`
-      const listed = defineCollection({
-        source: array(() => ({ digest, items }), {
-          defaultLimit: listDefaultLimit,
-          facets: options.facets?.map(fieldPath),
-          maxLimit: listMaxLimit,
-          search: searchFields,
-          sort: sort ? { direction: sort.direction, field: fieldPath(sort.field) } : undefined,
-        }),
-        route: false,
-        transform: ({ body: _body, ...summary }: IndexedDocument): ContentDocumentSummary => summary,
-      })
+      const listed = listing(items, digest, sort, undefined, options.facets)
       const page = await listed.page({ cursor: options.cursor, limit: options.limit, query, signal: options.signal })
       const facets = page.facets && Object.fromEntries(Object.entries(page.facets).map(([path, values]) => [path.replace(/^data\./, ""), values]))
       const dated = allDates || !opened ? page.items : await withUpdatedAt(opened, page.items, draftItem ?? undefined)
@@ -1577,7 +1569,15 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (!parseMarkdown || format !== "markdown") return document
       const { path, digest } = document
       const parse = async () => await parseMarkdown(name, path, await text(), comarkSchema, marked)
-      document.nodes = options.isParsingMarkdown?.() ? await parse() : await memoize(parsedNodes, `${digest}:${path}${marked ? ":marked" : ""}`, parse)
+      const key = `${digest}:${path}${marked ? ":marked" : ""}`
+      const cached = parsedNodes.get(key)
+      if (cached && options.isParsingMarkdown?.() && !completedParses.has(cached)) {
+        document.nodes = await parse()
+        return document
+      }
+      const result = cached ?? memoize(parsedNodes, key, parse)
+      document.nodes = await result
+      completedParses.add(result)
       return document
     }
 
@@ -2183,7 +2183,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
     }
 
-    registerCollectionProbe(collection, createCollectionProbe({ index, kind: definition.kind, locales, localeOf, pathFor, framed, frameDraft, openFor, parseEntry, listable, documentOf }))
+    registerCollectionProbe(collection, createCollectionProbe({ index: referenceIndex, kind: definition.kind, locales, localeOf, pathFor, framed, frameDraft, openFor, parseEntry, listable, documentOf }))
     return { name, single, compiled, comarkSchema, collection, entries, idFor, index, locales, localeOf, parseBytes, parseEntry, parseText, pathFor, readShared, resolveFrame, routes: single ? undefined : routes, sessionCollection, overridable }
   }
 

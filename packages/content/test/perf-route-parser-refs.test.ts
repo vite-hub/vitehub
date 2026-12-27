@@ -174,7 +174,8 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
     expect(empty?.nodes?.filter(node => Array.isArray(node) && node[0] !== "typeset-styles")).toEqual([])
   })
 
-  it.each([false, true])("lets a parsed hook read another uncached document (concurrent %s)", async (concurrent) => {
+  it.each(["cold", "cached", "concurrent"])("lets a parsed hook read another document (%s)", async (mode) => {
+    let relatedParses = 0
     let readRelated: (() => Promise<void>) | undefined
     const content = createContent({
       workspace: await createHistoryWorkspace(),
@@ -185,6 +186,7 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
         name: "related-post",
         setup(instance) {
           instance.hooks.hook("file:parsed", async ({ file }) => {
+            if (file?.meta.key.endsWith("/two.md")) relatedParses++
             if (file?.meta.key.endsWith("/one.md")) await readRelated?.()
           })
         },
@@ -199,8 +201,13 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
       const related = await posts.get("two")
       if (related) seen.push(related.data.title)
     }
-    await Promise.all([posts.get("one"), concurrent && posts.get("two")])
+    if (mode === "cached") {
+      await posts.get("two")
+      relatedParses = 0
+    }
+    await Promise.all([posts.get("one"), mode === "concurrent" && posts.get("two")])
     expect(seen).toContain("Two")
+    if (mode === "cached") expect(relatedParses).toBe(0)
   })
 
   it("reuses persistent ComarkContent instance for plugins/hooks and handles concurrent + rejected parses", async () => {
@@ -303,6 +310,23 @@ describe("single-document reference parity without full collection scans", { tim
     vi.stubEnv("NODE_ENV", "development")
     return createContentCli(content, { surface }).run
   }
+
+  it("keeps the configured order of incoming references", async () => {
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
+      collections: {
+        posts: documents({
+          path: "posts/*.md",
+          fields: { title: z.string(), related: optional(reference("posts")) },
+          sort: { field: "title", direction: "desc" },
+        }),
+      },
+    })
+    const posts = content.collection("posts")
+    await posts.save("one", { data: { title: "Alpha", related: "target" } })
+    await posts.save("two", { data: { title: "Beta", related: "target" } })
+    expect((await content.usedIn("posts", "target", { ref: "draft" })).map(entry => entry.id)).toEqual(["two", "one"])
+  })
 
   it("avoids list() calls on single-doc references, status, and show, and handles invalid/malformed/singleton targets", async () => {
     const { authors, content, posts, settings } = await setupRefs({
