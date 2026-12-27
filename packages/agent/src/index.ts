@@ -3825,9 +3825,10 @@ async function executeAgentInvocation<
   let preparedInvocation: AgentInvocationContext<TRuntimeConfig, CALL_OPTIONS> | undefined
   let release: (() => void) | undefined
   try {
-    await invocationJournal?.watchCancellation(invocationCancellationDriver(definition))
+    const hasCapacity = Boolean(definition && inspectAgentCapacity(definition))
+    await invocationJournal?.watchCancellation(invocationCancellationDriver(definition), { deferPoll: invocationJournal.createdNew && !hasCapacity })
     input.abortSignal?.throwIfAborted()
-    if (definition && inspectAgentCapacity(definition)) {
+    if (hasCapacity) {
       preparedInvocation = await createAgentInvocationContextWithWorkflowFailureDelivery(
         asAgentDefinitionBoundary<TRuntimeConfig, CALL_OPTIONS, TOutput>(agent),
         context,

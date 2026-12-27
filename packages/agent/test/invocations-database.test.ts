@@ -229,8 +229,29 @@ describe("createDatabaseAgentInvocationStore", () => {
 
     await runWithDatabaseRequestStats({ req: { context: { log: { set, warn: vi.fn(), error: vi.fn() } } } }, () => store.get(input.id))
 
-    expect(batch).toHaveBeenCalled()
+    expect(batch).toHaveBeenCalledTimes(1)
     expect(set).toHaveBeenCalledWith({ database: expect.objectContaining({ calls: batch.mock.calls.length }) })
+  })
+
+  it("skips SELECT 1 AS vitehub_probe on native D1 bindings during cold start", async () => {
+    const preparedSql: string[] = []
+    const batch = vi.fn(async (statements: Array<{ sql: string }>) => statements.map(() => ({ results: [] })))
+    const d1 = {
+      batch,
+      prepare: (sqlText: string) => {
+        preparedSql.push(sqlText)
+        return { bind: () => ({ sql: sqlText }) }
+      },
+    }
+    const all = vi.fn(async () => [])
+    useDatabase.mockReturnValue({ db: { $client: d1, all, batch: vi.fn() } })
+    const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
+    const store = createDatabaseAgentInvocationStore({ maxAge: false, maxRecords: false })
+
+    await expect(store.get(input.id)).resolves.toBeUndefined()
+    expect(preparedSql.some(sqlText => sqlText.includes("vitehub_probe"))).toBe(false)
+    expect(batch).toHaveBeenCalledTimes(1)
+    expect(all).toHaveBeenCalledTimes(1)
   })
 
   it("detects Postgres databases via Drizzle entity kinds without importing drizzle-orm/pg-core", async () => {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ask, cliproxy, cloudflare, defineAiGateway, typesafe, vercel } from "../src/index.ts"
 import { askAiGateway } from "../src/internal.ts"
+import { prepareJevQuestions } from "../src/jev.ts"
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -293,6 +294,34 @@ describe("gateway.ask()", () => {
     mutableQuestions.flag = ask.if("Is it spam?")
     await typesafe({ apiKey: "ts-key", fetch }).ask("state", mutableQuestions)
     expect(sentPrompts).toEqual(["Is it urgent?", "Is it spam?"])
+  })
+
+  it("caches prepared questions in a WeakMap with frozen outputs and invalidates on nested mutations", () => {
+    const criteria = { groceries: "Food shops.", rent: "Housing." }
+    const questions = {
+      category: ask.choice("Which category fits?", criteria),
+      urgent: ask.if("Is it urgent?"),
+    }
+    const first = prepareJevQuestions(questions)
+    const second = prepareJevQuestions(questions)
+    expect(second).toBe(first)
+    expect(Object.isFrozen(first)).toBe(true)
+    expect(Object.isFrozen(first[0])).toBe(true)
+    expect(Object.isFrozen(first[0]!.advocaat)).toBe(true)
+    expect(Object.isFrozen(first[0]!.wire)).toBe(true)
+    expect(Object.isFrozen(questions)).toBe(false)
+    expect(Object.isFrozen(questions.urgent)).toBe(false)
+
+    criteria.groceries = "Supermarkets."
+    const afterCriteriaMutation = prepareJevQuestions(questions)
+    expect(afterCriteriaMutation).not.toBe(first)
+    expect(afterCriteriaMutation[0]!.wire).toMatchObject({ criteria: { groceries: "Supermarkets.", rent: "Housing." } })
+
+    const mutable = questions as Record<string, ReturnType<typeof ask.if> | typeof questions.category>
+    mutable.extra = ask.if("Extra check?")
+    const afterKeyAdd = prepareJevQuestions(questions)
+    expect(afterKeyAdd).not.toBe(afterCriteriaMutation)
+    expect(afterKeyAdd.map(item => item.name)).toEqual(["category", "urgent", "extra"])
   })
 
   it("records request usage even when response validation rejects a missing answer", async () => {

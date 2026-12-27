@@ -203,7 +203,9 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
         const identity = isRuntimeRecord(client) ? client : runtimeDatabase
         const probed = adapters.get(identity)
         if (probed) return probed
-        for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
+        if (!d1Client(client)) {
+          for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
+        }
         const adapter = adapters.get(identity) ?? invocationDatabase(runtimeDatabase)
         adapters.set(identity, adapter)
         return adapter

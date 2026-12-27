@@ -589,7 +589,7 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   /** Persist resolved run metadata while this journal owns the execution claim. */
   setRunMetadata(run: AgentRunMetadata): Promise<boolean>
   /** Registers this run and checks durable cancellation before setup or dispatch consumes {@link abortSignal}. */
-  watchCancellation(driver: AgentInvocationCancellationDriver): Promise<void>
+  watchCancellation(driver: AgentInvocationCancellationDriver, options?: { deferPoll?: boolean }): Promise<void>
 }
 
 
@@ -2234,6 +2234,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       let unregisterCancellation: (() => void) | undefined
       let cancellationPolling: ReturnType<typeof setInterval> | undefined
       let cancellationRegistration: Promise<void> | undefined
+      let cancellationInitialChecked = false
       const requestCancellation = (reason: unknown = createAgentInvocationCancellationError(recordId)) => {
         if (!cancellation.signal.aborted) cancellation.abort(reason)
       }
@@ -2405,7 +2406,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           }
         }
         if (claim === false && driverDispatched && !finished) requestCancellation()
-        if (ownsRecord) {
+        if (ownsRecord && !(attempt === 1 && createdNew && !bindOptions.deferClaim)) {
           const latest = await boundedStore(() => store.getSummary(recordId))
           if (latest && latest !== storeOperationTimedOut) {
             readCancellationRequest(latest)
@@ -3090,19 +3091,23 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             timestamp: new Date().toISOString(),
           })
         },
-        async watchCancellation(driver) {
+        async watchCancellation(driver, watchOptions) {
           if (finished || finishing) return
-          if (unregisterCancellation) {
-            await cancellationRegistration
-            await pollCancellationRequest()
-            return
+          if (!unregisterCancellation) {
+            cancellationDriver = driver
+            unregisterCancellation = registerAgentInvocationCancellation(store, recordId, { abort: requestCancellation, driver: () => driverDispatched ? driver : undefined, ownerId: cancellationOwnerId })
+            cancellationPolling = setInterval(() => { void pollCancellationRequest().catch(() => undefined) }, CLAIM_RENEW_INTERVAL_MS)
+            unrefTimer(cancellationPolling)
+            if (watchOptions?.deferPoll) { cancellationRegistration = Promise.resolve(); return }
           }
-          cancellationDriver = driver
-          unregisterCancellation = registerAgentInvocationCancellation(store, recordId, { abort: requestCancellation, driver: () => driverDispatched ? driver : undefined, ownerId: cancellationOwnerId })
-          cancellationPolling = setInterval(() => { void pollCancellationRequest().catch(() => undefined) }, CLAIM_RENEW_INTERVAL_MS)
-          unrefTimer(cancellationPolling)
-          cancellationRegistration = pollCancellationRequest(true)
-          await cancellationRegistration
+          else {
+            await cancellationRegistration
+            if (watchOptions?.deferPoll) return
+          }
+          const initial = !cancellationInitialChecked
+          const poll = pollCancellationRequest(initial)
+          if (initial) cancellationRegistration = poll.then(() => { cancellationInitialChecked = true })
+          await (initial ? cancellationRegistration : poll)
         },
       }
     },
