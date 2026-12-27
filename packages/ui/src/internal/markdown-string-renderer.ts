@@ -3,7 +3,7 @@
  */
 import { Markdown as ComarkMarkdown, type MarkdownProps } from "@comark/vue";
 import { plugins } from "comark-ui/vue/plugins";
-import { defineComponent, h, shallowRef, type PropType } from "vue";
+import { computed, defineComponent, h, shallowRef, type PropType } from "vue";
 import { loadKatex, markdownPlugins, markdownPresetOptions, mathView, type Katex } from "./markdown-string-core.ts";
 
 const presetPlugins = plugins(markdownPresetOptions);
@@ -36,16 +36,16 @@ export const MarkdownStringRenderer = defineComponent({
     value: { default: "", type: String },
   },
   setup(props, { attrs }) {
-    return () => {
-      const resolvedComponents: NonNullable<MarkdownProps["components"]> = { math: AgentMath, ...props.components };
-      return h(ComarkMarkdown, {
-        ...attrs,
-        components: resolvedComponents,
-        options: { ...props.options, registerDefaultPlugins: false },
-        plugins: markdownPlugins(presetPlugins, props.plugins),
-        streaming: props.streaming,
-        value: props.value,
-      });
-    };
+    const resolvedComponents = computed<NonNullable<MarkdownProps["components"]>>(() => ({ math: AgentMath, ...props.components }));
+    const resolvedOptions = computed(() => ({ ...props.options, registerDefaultPlugins: false }));
+    const resolvedPlugins = computed(() => markdownPlugins(presetPlugins, props.plugins));
+    return () => h(ComarkMarkdown, {
+      ...attrs,
+      components: resolvedComponents.value,
+      options: resolvedOptions.value,
+      plugins: resolvedPlugins.value,
+      streaming: props.streaming,
+      value: props.value,
+    });
   },
 });
