@@ -7,7 +7,7 @@ import { collectTriggerLabels } from "./invocations/trigger-labels.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { arrayBufferByteLength, isAggregateErrorValue, isArray, isArrayBufferView, isDateValue, isRegExpValue, reflectedMapEntries, reflectedSetValues } from "./internal/intrinsic-values.ts"
-import { appendObservationBatch } from "./invocations/observation-batch.ts"
+import { appendObservationBatch, createObservationBatchIndex, insertObservation, type ObservationBatchIndex } from "./invocations/observation-batch.ts"
 import {
   AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE,
   APPENDED_OBSERVATION_ATTRIBUTE,
@@ -1419,13 +1419,6 @@ export function applyAgentInvocationStoreUpdateWithBudget(
   return applyStoreUpdate(record, input, budgetState)
 }
 
-interface ObservationBatchIndex {
-  capabilityIds: string[]
-  identities: Set<string | undefined>
-  sequences: Set<number>
-  owned?: TraceEventLogEntry[]
-}
-
 function applyStoreUpdate(
   record: AgentInvocationRecord,
   input: AgentInvocationStoreUpdateInput,
@@ -1441,13 +1434,7 @@ function applyStoreUpdate(
     const budget = batch.length > 1 && budgetState?.bytes === undefined && !record.observationsTruncated
       ? { bytes: serializedObservationsByteLength(record.observations) }
       : budgetState
-    let lookup: ObservationBatchIndex | undefined = batch.length >= 32 && budget?.bytes !== undefined
-      ? {
-          capabilityIds: invocationCapabilityIds(record),
-          identities: new Set(record.observations.map(observationIdentity)),
-          sequences: new Set(record.observations.map(event => event.sequence)),
-        }
-      : undefined
+    let lookup = batch.length >= 32 && budget?.bytes !== undefined ? createObservationBatchIndex(record) : undefined
     let updated = record
     for (let index = 0; index < batch.length; index++) {
       const observation = batch[index]!
@@ -1459,7 +1446,6 @@ function applyStoreUpdate(
         undefined,
         lookup,
       )
-      // Retention can replace or drop events. Leave all subsequent updates to the ordinary path.
       if (budget?.bytes === undefined) lookup = undefined
     }
     return updated
@@ -1557,23 +1543,7 @@ function applyStoreUpdate(
   const previousCount = record.observations.length
   const observations = incoming
     ? previousCount < limits.maxCount
-      ? (() => {
-          const insertAt = previousCount > 0 && record.observations.at(-1)!.sequence <= incoming.sequence
-            ? -1
-            : record.observations.findIndex(candidate => candidate.sequence > incoming.sequence)
-          if (batchIndex) {
-            // Only this batch can see intermediate records. Never mutate the caller's array.
-            const owned = batchIndex.owned ??= [...record.observations]
-            if (insertAt < 0) owned.push(incoming)
-            else owned.splice(insertAt, 0, incoming)
-            batchIndex.identities.add(observationIdentity(incoming))
-            batchIndex.sequences.add(incoming.sequence)
-            return owned
-          }
-          return insertAt < 0
-            ? [...record.observations, incoming]
-            : [...record.observations.slice(0, insertAt), incoming, ...record.observations.slice(insertAt)]
-        })()
+      ? insertObservation(record.observations, incoming, batchIndex)
       : (() => {
           const outcomes = retainedPriorityOutcomes([...record.observations, incoming], limits.maxCount)
           if (outcomes.length === 0) outcomes.push(record.observations.at(-1)!)
