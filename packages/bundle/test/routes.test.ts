@@ -245,6 +245,48 @@ describe("route report", () => {
     ])
   })
 
+  it("deduplicates overlapping startup and page CSS as startup and handles empty routes", () => {
+    const entry = `${root}/entry.js`
+    const page = `${root}/app/pages/overlap.vue`
+    const report = collectEnvironmentReport({
+      "_nuxt/entry.js": chunk("_nuxt/entry.js", "e".repeat(100), [entry], { entry: true, css: ["_nuxt/shared.css", "_nuxt/missing.css"] }),
+      "_nuxt/overlap.js": chunk("_nuxt/overlap.js", "p".repeat(40), [page], { css: ["_nuxt/shared.css", "_nuxt/page.css", "_nuxt/page.css"] }),
+      "_nuxt/shared.css": { type: "asset", fileName: "_nuxt/shared.css", source: "body{color:red}" },
+      "_nuxt/page.css": { type: "asset", fileName: "_nuxt/page.css", source: ".page{display:block}" },
+    }, {
+      build: "b",
+      environment: "client",
+      side: "client",
+      root,
+      outDir: `${root}/.nuxt/dist/client`,
+      getModuleInfo: noGraph(entry),
+      routes: [
+        { path: "/overlap", files: [page] },
+        { path: "/empty", files: [] },
+      ],
+    })
+    const routes = createBundleReport([report])!.client!.routes!
+    const overlap = routes.find(route => route.path === "/overlap")!
+    const empty = routes.find(route => route.path === "/empty")!
+
+    expect(overlap.bytes).toBe(140)
+    expect(overlap.pageBytes).toBe(40)
+    expect(overlap.cssBytes).toBe(35)
+    expect(overlap.files.filter(file => file.file.endsWith(".css"))).toEqual([
+      { file: "_nuxt/page.css", bytes: 20, gzip: expect.any(Number), startup: false },
+      { file: "_nuxt/shared.css", bytes: 15, gzip: expect.any(Number), startup: true },
+    ])
+
+    expect(empty.components).toEqual([])
+    expect(empty.bytes).toBe(100)
+    expect(empty.pageBytes).toBe(0)
+    expect(empty.cssBytes).toBe(15)
+    expect(empty.files.map(file => [file.file, file.startup])).toEqual([
+      ["_nuxt/entry.js", true],
+      ["_nuxt/shared.css", true],
+    ])
+  })
+
   it("explains a concrete path through its dynamic route and lists the modules that the route adds", () => {
     const explanation = explainBundleRoute([clientReport()], "/docs/kv")!
     expect(explanation.route.path).toBe("/docs/:slug()")

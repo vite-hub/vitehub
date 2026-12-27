@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs"
+import { chmod } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
@@ -422,6 +423,30 @@ describe("update across 0.11", () => {
     for (const flags of [[], ["--preview", sha]]) {
       const result = await runSetup<SetupUpdatePlan>(["update", "--dry-run", "--json", ...flags], root, {}, registry({ "vite-hub": "0.10.1" }))
       expect(result.json.breakingChanges).toEqual([])
+    }
+  })
+
+  it("reports unreadable and malformed files without aborting the impact scan", async () => {
+    const root = await createProject({
+      "package.json": manifest,
+      "good.ts": source,
+      "malformed.ts": 'import { checkRateLimit } from "vite-hub/rate-limit"\nconst = [',
+      "unreadable.ts": source,
+    })
+    const unreadable = join(root, "unreadable.ts")
+    await chmod(unreadable, 0o000)
+    try {
+      const result = await runSetup<SetupUpdatePlan>(["update", "--dry-run", "--json"], root, {}, registry(latest))
+
+      expect(result.exitCode, result.stderr).toBe(0)
+      expect(result.json.breakingChanges).toEqual(expect.arrayContaining([
+        expect.objectContaining({ path: "good.ts", line: 3, fixable: false }),
+        expect.objectContaining({ path: "malformed.ts", line: 1, fixable: false, message: expect.stringContaining("Could not parse") }),
+        expect.objectContaining({ path: "unreadable.ts", line: 1, fixable: false, message: expect.stringContaining("Could not read") }),
+      ]))
+    }
+    finally {
+      await chmod(unreadable, 0o644)
     }
   })
 })

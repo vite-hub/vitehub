@@ -369,6 +369,49 @@ describe("hubCms()", () => {
     await expect(hubCms().vitehub.workspaces({ projectRoot: root, root }))
       .rejects.toThrow("Choose one with store: { database: \"audit\" }.")
   })
+
+  it("memoizes resolved plans across hooks and invalidates on watcher change", async () => {
+    const root = await project(storeContent)
+    const plugin = hubCms()
+    const plugins = [
+      { name: "@vite-hub/workspace/vite" },
+      { name: "@vite-hub/database/vite" },
+      blobPlugin({ store: {} }),
+    ]
+    await plugin.vitehub.workspaces({ plugins, projectRoot: root, root })
+    await plugin.vitehub.databases({ plugins, projectRoot: root, root, rootDir: root })
+    await (plugin.configResolved as (config: ResolvedConfig) => Promise<void>)(resolvedConfig(root, plugins))
+
+    const listeners = new Map<string, Array<(file: string) => void>>()
+    let restarted = 0
+    let resolveRestart: (() => void) | undefined
+    const restartDone = new Promise<void>((resolve) => { resolveRestart = resolve })
+    const server = {
+      config: { logger: { error: () => {} }, plugins, root },
+      restart: async () => {
+        restarted++
+        resolveRestart?.()
+      },
+      watcher: {
+        on(event: string, listener: (file: string) => void) {
+          const list = listeners.get(event) ?? []
+          list.push(listener)
+          listeners.set(event, list)
+        },
+      },
+    }
+    ;(plugin.configureServer as (srv: unknown) => void)(server)
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    const updated = "import { defineContent } from 'vite-hub/content'\nexport default defineContent({ collections: {}, store: { workspace: 'docs' } })\n"
+    await writeProjectFile(root, "server/content.ts", updated)
+    for (const listener of listeners.get("change") ?? []) listener(join(root, "server/content.ts"))
+    await restartDone
+
+    expect(restarted).toBe(1)
+    const refreshed = await plugin.api.resolvePlan({ database: undefined, projectRoot: root })
+    expect(refreshed?.workspace).toBe("docs")
+  })
 })
 
 describe("the GitHub store", () => {

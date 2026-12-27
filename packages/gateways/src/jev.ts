@@ -2,6 +2,7 @@ import { gatewayDiagnostics } from "./diagnostics.ts"
 
 import type { AskAnswers, AskChoiceCriteria, AskChoiceQuestion, AskEntry, AskQuestion, AskQuestions } from "./ask.ts"
 import type { AiGatewayAskError, AiGatewayAskResult, AiGatewayUsage } from "./types.ts"
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { isObject } from "@vite-hub/internal/object"
 
 type Advocaat = typeof import("advocaat")
@@ -29,6 +30,7 @@ export interface JevRequestContext {
 
 const textEncoder = new TextEncoder()
 const jevBatchConcurrency = 5
+const jevObserveConcurrency = 16
 let advocaatPromise: Promise<Advocaat> | undefined
 
 function loadAdvocaat(): Promise<Advocaat> {
@@ -246,6 +248,12 @@ function jevAnswerValue(answer: unknown): unknown {
   return undefined
 }
 
+function isErrorValue(value: unknown): value is Error {
+  const nativeIsError: unknown = Reflect.get(Error, "isError")
+  if (typeof nativeIsError === "function") return Boolean(nativeIsError(value))
+  return isObject(value) && typeof value.name === "string" && typeof value.message === "string"
+}
+
 async function observeJevBatch(
   observe: JevRequestContext["observe"],
   options: { model?: string, provider: string },
@@ -282,13 +290,11 @@ async function observeJevBatch(
     "vitehub.activity.kind": "tool",
   })
   if (observe) {
-    for (const name of names) {
-      await emit({
-        attributes: { ...questionAttributes(name), "tool.hasInput": true, "tool.input": batch[name] },
-        name: "agent.tool.start",
-        type: "run",
-      })
-    }
+    await mapWithLimit(names, jevObserveConcurrency, name => emit({
+      attributes: { ...questionAttributes(name), "tool.hasInput": true, "tool.input": Object.hasOwn(batch, name) ? batch[name] : undefined },
+      name: "agent.tool.start",
+      type: "run",
+    }))
   }
   return {
     async answered(name: string, answer: unknown, model: string | undefined) {
@@ -317,23 +323,25 @@ async function observeJevBatch(
       const message = error instanceof Error ? error.message : String(error)
       const status = isObject(error) && Number.isInteger(error.providerStatus) ? error.providerStatus : errorStatus(error)
       const requestId = errorRequestId(error)
+      const unsettled: string[] = []
       for (const name of names) {
         if (settled.has(name)) continue
         settled.add(name)
-        await emit({
-          attributes: {
-            ...questionAttributes(name),
-            "error.message": message,
-            ...(error instanceof Error ? { "error.name": error.name } : {}),
-            ...(status !== undefined ? { "error.status": status } : {}),
-            ...(requestId ? { "error.requestId": requestId } : {}),
-            "tool.durationMs": Date.now() - startedAt,
-            "tool.error": message,
-          },
-          name: "agent.tool.error",
-          type: "error",
-        })
+        unsettled.push(name)
       }
+      await mapWithLimit(unsettled, jevObserveConcurrency, name => emit({
+        attributes: {
+          ...questionAttributes(name),
+          "error.message": message,
+          ...(isErrorValue(error) ? { "error.name": error.name } : {}),
+          ...(status !== undefined ? { "error.status": status } : {}),
+          ...(requestId ? { "error.requestId": requestId } : {}),
+          "tool.durationMs": Date.now() - startedAt,
+          "tool.error": message,
+        },
+        name: "agent.tool.error",
+        type: "error",
+      }))
     },
     async usage(response: JevResponse) {
       if (!observe || !response.usage) return
@@ -669,7 +677,9 @@ export async function askJev<const Q extends AskQuestions>(context: JevRequestCo
           ? { ...scoreAnswer, legend: Object.fromEntries(question.criteria.map((level, levelIndex) => [String(levelIndex), level])) }
           : answer
         answers.push([name, resolved])
-        await observed.answered(name, resolved, response.model)
+      }
+      if (context.observe) {
+        await mapWithLimit(answers, jevObserveConcurrency, ([name, resolved]) => observed.answered(name, resolved, response.model))
       }
       return { answers, ok: true }
     }

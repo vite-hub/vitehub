@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs"
-import { mkdir, writeFile } from "node:fs/promises"
+import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -1003,5 +1003,24 @@ describe("vitehub remove", () => {
     expect(forced.json.uninstall).toEqual({ devPackages: [], packages: [] })
     expect(pm.calls).toEqual([["pnpm", "add", "@vite-hub/schedule"]])
     expect(await readText(root, file)).toBe(edited)
+  })
+
+  it("skips unreadable files and handles malformed syntax while scanning imports", async () => {
+    const root = await pnpmProject(`{ host: "node", kv: true }`, { "@vite-hub/kv": "1.0.0" }, {
+      "src/malformed.ts": 'import { useKV } from "vite-hub/kv"\nexport const broken = (((\n',
+      "src/unreadable.ts": 'import { useKV } from "vite-hub/kv"\n',
+    })
+    const unreadable = join(root, "src/unreadable.ts")
+    await chmod(unreadable, 0o000)
+    try {
+      const refused = await remove(["kv", "--dry-run"], root)
+
+      expect(refused.exitCode).toBe(3)
+      expect(refused.json.error?.code).toBe("SETUP_FEATURE_IN_USE")
+      expect(refused.json.references).toEqual([{ feature: "kv", file: "src/malformed.ts", line: 1, module: "vite-hub/kv" }])
+    }
+    finally {
+      await chmod(unreadable, 0o644)
+    }
   })
 })

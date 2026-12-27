@@ -382,4 +382,49 @@ describe("gateway.ask()", () => {
       usage: { inputTokens: 55, outputTokens: 0, totalTokens: 55 },
     })
   })
+
+  it("observes batch events concurrently with per-event error isolation and preserves answer key order", async () => {
+    const items = Array.from({ length: 24 }, (_, index) => `q${index}`)
+    const batchQuestions = ask.each(items, {
+      key: item => item,
+      question: item => ask.if(`Evaluate ${item}?`),
+    })
+    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { questions: Record<string, unknown> }
+      return Response.json({
+        answers: Object.fromEntries(Object.keys(body.questions).map((name, index) => [name, { type: "noul", noul: index % 2 === 0 ? 0.9 : 0.1 }])),
+        model: "jev-test",
+        usage: { input_tokens: 100, output_tokens: 24 },
+      })
+    })
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    let active = 0
+    let maxActive = 0
+    const seen: string[] = []
+    const observe = vi.fn(async (event: { attributes: Record<string, unknown>, name: string }) => {
+      active++
+      maxActive = Math.max(maxActive, active)
+      const key = String(event.attributes["ask.key"] ?? "usage")
+      const delay = key === "q0" ? 25 : 2
+      await new Promise(resolve => setTimeout(resolve, delay))
+      active--
+      if (key === "q3" || key === "q17") throw new Error(`observer failed for ${key}`)
+      seen.push(`${event.name}:${key}`)
+    })
+    try {
+      const [error, answers] = await askAiGateway(typesafe({ apiKey: "ts-key", fetch }), "state", batchQuestions, { observe })
+      expect(error).toBeUndefined()
+      expect(Object.keys(answers!)).toEqual(items)
+      expect(answers!.q0).toBe(true)
+      expect(answers!.q1).toBe(false)
+      expect(maxActive).toBeGreaterThan(1)
+      expect(maxActive).toBeLessThanOrEqual(16)
+      expect(seen.filter(entry => entry.startsWith("agent.tool.start:"))).toHaveLength(22)
+      expect(seen.filter(entry => entry.startsWith("agent.tool.finish:"))).toHaveLength(22)
+      expect(warn).toHaveBeenCalledTimes(4)
+    }
+    finally {
+      warn.mockRestore()
+    }
+  })
 })
