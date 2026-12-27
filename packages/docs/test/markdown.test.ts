@@ -367,17 +367,6 @@ describe("docs examples", () => {
   })
 
   it("parses the preview with the page's own plugins", async () => {
-    const replaceCode = {
-      name: "replace-code",
-      post(state: { tree: { nodes: ComarkNode[] } }) {
-        if (state.tree.nodes[0]?.[0] === "pre") state.tree.nodes = [["p", {}, "Replacement text"]]
-      },
-    }
-    const custom = { ...options, plugins: [replaceCode] }
-    const named = '::example{name="ButtonExample"}\n::'
-    const sections = docsSearchSections("/docs/example", "Example", (await createDocsSearchParser(custom)(named)).nodes)
-    expect(sections).toEqual(docsSearchSections("/docs/example", "Example", (await createDocsParser(custom)(named)).nodes))
-    expect(JSON.stringify(sections)).toContain("Replacement text")
     const withPlugin = createDocsParser({
       plugins: [{ name: "shout", post: (state) => { state.tree.nodes.push(["p", {}, "added"]) } }],
     })
@@ -500,6 +489,17 @@ describe("docs examples", () => {
     ].join("\n")
     expect(docsSearchSections("/docs/parity", "Parity", (await fast(doc)).nodes))
       .toEqual(docsSearchSections("/docs/parity", "Parity", (await full(doc)).nodes))
+    const replaceCode = {
+      name: "replace-code",
+      post(state: { tree: { nodes: ComarkNode[] } }) {
+        if (state.tree.nodes[0]?.[0] === "pre") state.tree.nodes = [["p", {}, "Replacement text"]]
+      },
+    }
+    const custom = { ...options, plugins: [replaceCode] }
+    const named = '::example{name="ButtonExample"}\n::'
+    const sections = docsSearchSections("/docs/example", "Example", (await createDocsSearchParser(custom)(named)).nodes)
+    expect(sections).toEqual(docsSearchSections("/docs/example", "Example", (await createDocsParser(custom)(named)).nodes))
+    expect(JSON.stringify(sections)).toContain("Replacement text")
     const withPlugin = { plugins: [{ name: "custom-note", post: (state: { tree: { nodes: ComarkNode[] } }) => { state.tree.nodes.push(["p", {}, "Custom plugin text."]) } }] }
     expect(docsSearchSections("/docs/plugin", "Plugin", (await createDocsSearchParser(withPlugin)("## Intro\n\nBody.\n")).nodes))
       .toEqual(docsSearchSections("/docs/plugin", "Plugin", (await createDocsParser(withPlugin)("## Intro\n\nBody.\n")).nodes))

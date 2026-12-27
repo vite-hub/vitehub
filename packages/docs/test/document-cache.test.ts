@@ -51,6 +51,16 @@ function patchField<T extends object, K extends keyof T>(target: T, key: K, valu
   onTestFinished(() => { target[key] = original })
 }
 
+it("shares a pending search source read with a later page request", async () => {
+  const { page } = await kvContext()
+  const { readDocsPageSource, readDocsPage } = await import("../src/runtime/content.ts")
+  const source = readDocsPageSource(page)
+  const document = readDocsPage(page)
+  expect(await source).toBeTruthy()
+  expect(await document).toBeTruthy()
+  expect(getItem.mock.calls.filter(([file]) => file === page.file)).toHaveLength(1)
+})
+
 it("parses each page once for concurrent page and search requests", async () => {
   const server = await app()
   const page = () =>

@@ -15,7 +15,7 @@ import type { DocsPage } from "../types.ts"
 
 type ContentSource = Extract<NonNullable<Parameters<typeof defineContent>[0]>["sources"], object>[string]
 
-const rawSourceCache = new Map<string, string>()
+const rawSourceCache = new Map<string, Promise<string | null>>()
 const pendingPages = new Map<string, Promise<DocsDocument | null>>()
 const parsedPages = new Map<string, DocsDocument>()
 
@@ -196,9 +196,17 @@ export async function readDocsPageSource(page: Pick<DocsPage, "file" | "source">
   const cacheKey = `${base}\0${page.file}`
   const cached = rawSourceCache.get(cacheKey)
   if (cached !== undefined) return cached
-  const markdown = await readDocsFile(base, page.file)
-  if (markdown !== null && !import.meta.dev && !import.meta.prerender) rawSourceCache.set(cacheKey, markdown)
-  return markdown
+  const load = readDocsFile(base, page.file)
+  if (import.meta.dev || import.meta.prerender) return load
+  rawSourceCache.set(cacheKey, load)
+  let markdown: string | null = null
+  try {
+    markdown = await load
+    return markdown
+  }
+  finally {
+    if (markdown === null && rawSourceCache.get(cacheKey) === load) rawSourceCache.delete(cacheKey)
+  }
 }
 
 /**

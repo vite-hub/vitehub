@@ -38,7 +38,7 @@ export function createSearchHandler(dev: boolean): SearchHandler {
       ? await cached
       : await (async () => {
         const markdown = await readDocsPageSource(page)
-        return markdown === null ? null : await parseDocsSearchDocument(markdown)
+        return markdown === null ? null : await (getCachedDocsPage(page) ?? parseDocsSearchDocument(markdown))
       })()
     if (!document) return []
     const records = docsSearchSections(page.path, page.sourceTitle, document.nodes)
