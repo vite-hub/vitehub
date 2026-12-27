@@ -273,4 +273,17 @@ describe("migrate", () => {
     expect(await readText(directory, "nuxt.config.ts")).not.toContain("nuxt-safe-runtime-config")
     expect(JSON.parse(await readText(directory, "package.json"))).toEqual({ dependencies: {} })
   })
+
+  it("still runs detectAfterEdits codemods when a single earlier codemod triggers them", async () => {
+    const directory = await app("single-then-after-edits", {
+      "package.json": '{"dependencies":{"nuxt":"^4.7.0","@nuxthub/core":"^0.10.0"}}\n',
+      "nuxt.config.ts": "export default defineNuxtConfig({ modules: ['@nuxthub/core'], hub: { kv: true } })\n",
+      "server/api/ping.ts": "export default defineEventHandler(async () => await useQueue().send('k'))\n",
+      "public/big.bin": "not-copied-asset\n",
+    })
+    const migration = await runMigration({ cwd: directory, dryRun: true })
+    expect(migration.steps.map(step => step.codemod.name)).toContain("nuxthub")
+    expect(migration.steps.map(step => step.codemod.name)).toContain("nuxt-server-imports")
+    expect((await readdir(directory)).filter(entry => entry.startsWith(scratchFolder))).toEqual([])
+  })
 })

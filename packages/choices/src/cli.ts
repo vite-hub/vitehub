@@ -73,17 +73,36 @@ async function findSourceFiles(directory: string, found: string[] = []): Promise
 
 /** Finds the files that name `defineChoices()`, then loads each one to read its exports. There is no registry. */
 export async function listChoices(rootDir: string): Promise<ListedFile[]> {
+  const paths = (await findSourceFiles(rootDir)).sort()
+  const matched = (await Promise.all(paths.map(async path => definesChoices.test(await readFile(path, "utf8")) ? path : undefined)))
+    .filter((path): path is string => path !== undefined)
+  if (!matched.length) return []
   const listed: ListedFile[] = []
-  for (const path of (await findSourceFiles(rootDir)).sort()) {
-    if (!definesChoices.test(await readFile(path, "utf8"))) continue
-    const file = relative(rootDir, path)
-    try {
-      const choices = choicesOf(await loadModule(path, rootDir)).map(({ export: name, name: label }) => ({ export: name, name: label }))
-      if (choices.length) listed.push({ choices, file })
+  const { createServer, createServerModuleRunner } = await import("vite")
+  const server = await createServer({
+    appType: "custom",
+    configFile: false,
+    logLevel: "silent",
+    optimizeDeps: { noDiscovery: true },
+    root: rootDir,
+    server: { hmr: false, middlewareMode: true, ws: false },
+  })
+  try {
+    const runner = createServerModuleRunner(server.environments.ssr, { hmr: false })
+    for (const path of matched) {
+      const file = relative(rootDir, path)
+      try {
+        const module = await runner.import<Record<string, unknown>>(path)
+        const choices = choicesOf(module).map(({ export: name, name: label }) => ({ export: name, name: label }))
+        if (choices.length) listed.push({ choices, file })
+      }
+      catch (error) {
+        listed.push({ choices: [], error: error instanceof Error ? error.message : String(error), file })
+      }
     }
-    catch (error) {
-      listed.push({ choices: [], error: error instanceof Error ? error.message : String(error), file })
-    }
+  }
+  finally {
+    await server.close()
   }
   return listed
 }
