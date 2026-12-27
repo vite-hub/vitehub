@@ -1,6 +1,5 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -15,9 +14,9 @@ import { hubAgent } from "../src/vite.ts"
 import type { InlineConfig, ViteDevServer, WebSocketServer } from "vite"
 import type { EmulatedModelSeed } from "../src/test/emulate-models.ts"
 import type { AgentModelsEmulateSeed, AgentModelsOptions, AgentOptions } from "../src/types.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const names = ["VITEHUB_MODELS", "VITEHUB_EMULATE_URL", devModelFallbackUrlEnv] as const
-const roots: string[] = []
 const servers: ViteDevServer[] = []
 
 beforeEach(() => {
@@ -28,7 +27,6 @@ beforeEach(() => {
 
 afterEach(async () => {
   for (const server of servers.splice(0)) await server.close()
-  for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true })
   vi.doUnmock("@emulators/ai")
   vi.doUnmock("../src/internal/ai-emulator.ts")
   vi.resetModules()
@@ -61,8 +59,7 @@ async function workerEnv(root: string, wrangler: Wrangler, wranglerEnv?: string)
 }
 
 async function app(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-model-emulation-vite-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-model-emulation-vite-")
   return root
 }
 

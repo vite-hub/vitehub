@@ -1,9 +1,10 @@
+import { isLoopbackHostname } from "@vite-hub/internal/loopback"
+
 import { runtimeErrorDiagnostics } from "./error-diagnostics.ts"
 import { configuredConsoleOrigin, hostedConsoleOrigin, parseConsoleOrigin } from "./hosted-console-origin.ts"
 
 export { configuredConsoleOrigin, hostedConsoleOrigin, parseConsoleOrigin }
 
-const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"])
 const pathBase = "https://console.invalid"
 
 /**
@@ -41,7 +42,7 @@ export function normalizeConsoleProjectUrl(projectUrl: string): string | undefin
     return undefined
   }
   if (url.username || url.password) return undefined
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopbackHosts.has(url.hostname))) return undefined
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopbackHostname(url.hostname))) return undefined
   const mount = url.pathname.search(/\/_vitehub(?=\/|$)/)
   const base = (mount === -1 ? url.pathname : url.pathname.slice(0, mount)).replace(/\/+$/, "")
   return `${url.origin}${base}`

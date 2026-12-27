@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, lt, max, ne, sql } from "drizzle-orm"
+import { and, asc, eq, gt, lt, max, sql } from "drizzle-orm"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { standardIssuePath } from "@vite-hub/internal/standard-schema"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
@@ -10,6 +10,7 @@ import { compressedJsonResponse } from "./compress.ts"
 import { syncChanges, syncMutations, syncState } from "./database.ts"
 import { describeSyncTable, isSyncDefinition, syncTableVersion } from "./define.ts"
 import { syncErrors } from "./errors.ts"
+import { liveChanges } from "./live-changes.ts"
 import { liveResponse, wakeLiveStreams } from "./live.ts"
 import { syncPushBytes, syncPushLimit } from "./protocol.ts"
 import { allows, column, decode, mergeSubset, readSubset, readWhere, rowInScope, scopeSql } from "./scope.ts"
@@ -311,22 +312,28 @@ function pullPart(scoped: Scoped, held: Held): Part<SyncPullResponse | undefined
   if (held.paged && held.after !== undefined) return snapshotPagePart(scoped, cursor, held.after)
   const keyColumn = column(scoped.table, key)
   const where = scopeSql(scoped.table, scope.values)
+  const used = new Set(Object.values(scoped.table.columns).map(target => target.name))
+  const alias = (base: string) => {
+    let candidate = `vitehub_sync_${base}`
+    while (used.has(candidate)) candidate = `_${candidate}`
+    return candidate
+  }
   return part([
     floorQuery(db, name),
     headQuery(db, name),
-    db.select({ seq: syncChanges.seq, key: syncChanges.key, op: syncChanges.op, row: syncChanges.row, current: keyColumn })
+    db.select({
+      seq: sql<number>`${syncChanges.seq}`.as(alias("seq")),
+      key: sql<string>`${syncChanges.key}`.as(alias("key")),
+      op: sql<"put" | "delete" | "move">`${syncChanges.op}`.as(alias("op")),
+      row: sql<string | null>`${syncChanges.row}`.as(alias("row")),
+      putRow: rowColumns(scoped.table),
+    })
       .from(syncChanges)
       .leftJoin(table, and(eq(keyColumn, syncChanges.key), where))
       .where(and(eq(syncChanges.tableName, name), gt(syncChanges.seq, cursor)))
       .orderBy(asc(syncChanges.seq))
       .limit(pageSize + 1),
-    db.select({ row: rowColumns(scoped.table), seq: sql<number>`${syncChanges.seq}`.as("vitehub_sync_seq") })
-      .from(table)
-      .innerJoin(syncChanges, and(eq(syncChanges.tableName, name), eq(syncChanges.key, keyColumn)))
-      .where(and(gt(syncChanges.seq, cursor), eq(syncChanges.op, "put"), where))
-      .orderBy(asc(syncChanges.seq))
-      .limit(pageSize),
-  ], ([state, last, page, puts]) => {
+  ], ([state, last, page]) => {
     const lowest = state[0]?.floor ?? 0
     const highest = Math.max(last[0]?.seq ?? 0, lowest)
     if (cursor < lowest || cursor > highest) return undefined
@@ -334,15 +341,19 @@ function pullPart(scoped: Scoped, held: Held): Part<SyncPullResponse | undefined
     const changes = page.slice(0, pageSize)
     const next = changes.at(-1)?.seq ?? cursor
     const deleted = new Set<SyncKey>()
-    for (const change of changes) {
-      if (change.op !== "put" && change.current === null && change.row !== null && rowInScope(parseRow(change.row), stored)) deleted.add(change.key)
-    }
     const rows = new Map<SyncKey, Record<string, unknown>>()
-    for (const put of puts) {
-      if (put.seq > next) continue
-      const rowKey = String(put.row[key])
-      rows.delete(rowKey)
-      rows.set(rowKey, put.row)
+    for (const change of changes) {
+      const current: Record<string, unknown> | null = change.putRow
+      if (change.op === "put") {
+        if (current !== null) {
+          const rowKey = Object.hasOwn(current, key) ? String(current[key]) : change.key
+          rows.delete(rowKey)
+          rows.set(rowKey, current)
+        }
+      }
+      else if (current === null && change.row !== null && rowInScope(parseRow(change.row), stored)) {
+        deleted.add(change.key)
+      }
     }
     return {
       key,
@@ -798,7 +809,7 @@ async function compact(scoped: Scoped): Promise<void> {
   const { db, name, now } = scoped
   spend(scoped)
   const table = scoped.table.name
-  const removable = and(eq(syncChanges.tableName, table), ne(syncChanges.op, "put"), lt(syncChanges.createdAt, now - exitRetention))
+  const removable = and(eq(syncChanges.tableName, table), sql`${syncChanges.op} <> 'put'`, lt(syncChanges.createdAt, now - exitRetention))
   await db.batch([
     db.delete(syncMutations).where(and(eq(syncMutations.name, name), lt(syncMutations.createdAt, now - mutationRetention))),
     db.run(sql`INSERT INTO ${syncState} (${sql.identifier("table_name")}, ${sql.identifier("floor")}) SELECT ${table}, max(${syncChanges.seq}) FROM ${syncChanges} WHERE ${removable} GROUP BY ${syncChanges.tableName} ON CONFLICT (${sql.identifier("table_name")}) DO UPDATE SET ${sql.identifier("floor")} = max(${sql.identifier("floor")}, excluded.${sql.identifier("floor")})`),
@@ -964,11 +975,12 @@ export async function handleSyncLiveRequest(request: Request, services: SyncLive
   let seen = 0
   let calls = 0
   const budget = services.live?.calls ?? 40
+  const interval = services.live?.interval ?? 1000
   return liveResponse({
     key: services.db,
     tables: [...new Set(entries.map(entry => entry.scoped.table.name))],
     signal: request.signal,
-    interval: services.live?.interval ?? 1000,
+    interval,
     seconds: services.live?.seconds ?? 25,
     async check(first) {
       if (!entries.length) return { events: refusals, end: true }
@@ -980,9 +992,8 @@ export async function handleSyncLiveRequest(request: Request, services: SyncLive
         seen = head?.seq ?? 0
       }
       else {
-        const changed = await db.select({ table: syncChanges.tableName, seq: max(syncChanges.seq) }).from(syncChanges).where(gt(syncChanges.seq, seen)).groupBy(syncChanges.tableName)
-        const tables = new Set(changed.map(change => change.table))
-        for (const change of changed) seen = Math.max(seen, change.seq ?? 0)
+        const { tables, cursor } = await liveChanges(db, seen, interval)
+        seen = cursor
         due = entries.filter(entry => entry.more || tables.has(entry.scoped.table.name))
       }
       const events: SyncLiveEvent<true>[] = first ? [...refusals, { type: "open" }] : []

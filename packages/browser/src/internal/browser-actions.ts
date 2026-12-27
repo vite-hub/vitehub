@@ -3,6 +3,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { browserProviderError, toBrowserError } from "../errors.ts"
 import { browserRunErrors } from "../run-errors.ts"
+import { decodeBase64 } from "./base64.ts"
 import { readPageAction } from "./page-actions.ts"
 import { withBrowserTimeout } from "./timeout.ts"
 
@@ -155,13 +156,13 @@ function actionError(action: BrowserAction, data: { cause?: unknown, status?: nu
 }
 
 const base64DataUrl = /^data:image\/[\w.+-]+;base64,/
+const utf8Decoder = new TextDecoder()
 
 function decodeDataUrl(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
-  const text = new TextDecoder().decode(bytes.subarray(0, 64))
+  const text = utf8Decoder.decode(bytes.subarray(0, 64))
   const prefix = base64DataUrl.exec(text)?.[0]
   if (!prefix) return bytes
-  const binary = atob(new TextDecoder().decode(bytes.subarray(prefix.length)))
-  return Uint8Array.from(binary, char => char.charCodeAt(0))
+  return decodeBase64(utf8Decoder.decode(bytes.subarray(prefix.length)))
 }
 
 function isJsonResponse(response: Response): boolean {

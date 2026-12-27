@@ -48,7 +48,7 @@ import { forgetPackageChecks } from "../src/internal/optional-owners.ts"
 
 const h3RuntimeRoot = dirname(fileURLToPath(import.meta.resolve("h3/package.json")))
 const kvCacheDriver = kvStorageDriver
-const viteHubPackages = /(?:^|[\\/]node_modules[\\/])(?:vite-hub|@vite-hub[\\/][^\\/]+)(?:[\\/](?!(?:.*[\\/])?node_modules[\\/])|$)/
+const viteHubPackages = /(?:^|[\\/]node_modules[\\/])(?:vite-hub|@vite-hub[\\/](?!ui(?:[\\/]|$))[^\\/]+)(?:[\\/](?!(?:.*[\\/])?node_modules[\\/])|$)/
 
 const tmp = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-test-"))
 afterAll(async () => await rm(tmp, { force: true, recursive: true }))
@@ -361,6 +361,16 @@ async function tempDirectory(prefix: string): Promise<string> {
   const directory = await mkdtemp(prefix)
   onTestFinished(() => rm(directory, { force: true, recursive: true }))
   return directory
+}
+
+async function appWithKit() {
+  const rootDir = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-ui-styles-"))
+  const kit = resolve(rootDir, "node_modules/@vite-hub/kit")
+  await mkdir(resolve(kit, "dist/styles"), { recursive: true })
+  const files = ["tokens.css", "default.css", "default.scoped.css"]
+  await writeFile(resolve(kit, "package.json"), JSON.stringify({ name: "@vite-hub/kit", exports: Object.fromEntries(files.map(name => [`./styles/${name}`, `./dist/styles/${name}`])) }))
+  for (const name of files) await writeFile(resolve(kit, "dist/styles", name), "")
+  return { kit, rootDir }
 }
 
 async function writeNuxtAgentDefinition() {
@@ -953,14 +963,24 @@ describe("ViteHub Nuxt integration", () => {
   it("gives the vite-hub/ui parts their runtime, icons, and auto-imports without Nuxt UI", async () => {
     const { componentsExtendHooks, nuxt, runIconHook, runModulesDoneHook } = await setUpNuxt({ console: false, env: false, host: "node" })
     await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
+    nuxt.options.build.transpile.push("vite-hub")
     runModulesDoneHook()
+    const transpiles = (path: string) => nuxt.options.build.transpile.some(entry =>
+      typeof entry === "string" ? path.includes(entry) : entry.test(path),
+    )
+    expect(transpiles("vite-hub/nuxt")).toBe(true)
+    expect(transpiles("@vite-hub/ui")).toBe(false)
+    expect(transpiles("/app/node_modules/vite-hub/dist/nuxt.js")).toBe(true)
+    expect(transpiles("/app/node_modules/vite-hub/node_modules/@vite-hub/ui/dist/index.js")).toBe(false)
+    expect(transpiles("/app/node_modules/vite-hub/node_modules/libsql/index.js")).toBe(false)
     const runtime = nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))
     expect(runtime).toHaveLength(1)
-    expect(nuxt.options.build.transpile.filter(entry => entry === "@vite-hub/ui")).toEqual(["@vite-hub/ui"])
+    expect(nuxt.options.build.transpile).not.toContain("@vite-hub/ui")
+    expect(nuxt.options.build.transpile.filter(entry => typeof entry === "string" && entry.endsWith("/ui/dist/runtime"))).toHaveLength(1)
     const components: Array<{ pascalName: string, filePath: string, export?: string }> = []
     for (const hook of componentsExtendHooks) await hook(components)
     expect(components.filter(component => component.pascalName === "Chat")).toEqual([
-      expect.objectContaining({ export: "Chat", filePath: expect.stringMatching(/\/ui\/dist\/index\.js$/) }),
+      expect.objectContaining({ export: "Chat", filePath: expect.stringMatching(/\/ui\/dist\/parts\/components\/chat\.js$/) }),
     ])
     expect([...runIconHook()].sort()).toEqual([...viteHubUIIcons].sort())
     expect(viteHubUIIcons).toEqual(expect.arrayContaining(["lucide:arrow-left", "lucide:check", "lucide:pencil", "lucide:trash-2", "lucide:x"]))
@@ -970,12 +990,7 @@ describe("ViteHub Nuxt integration", () => {
     ["without Nuxt UI", [], "default.css"],
     ["next to Nuxt UI", [{ meta: { name: "@nuxt/ui" } }], "default.scoped.css"],
   ])("loads the kit styles and the ViteHub UI core styles of an app with @vite-hub/kit %s", async (_, installedModules, family) => {
-    const rootDir = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-ui-styles-"))
-    const kit = resolve(rootDir, "node_modules/@vite-hub/kit")
-    await mkdir(resolve(kit, "dist/styles"), { recursive: true })
-    const files = ["tokens.css", "default.css", "default.scoped.css"]
-    await writeFile(resolve(kit, "package.json"), JSON.stringify({ name: "@vite-hub/kit", exports: Object.fromEntries(files.map(name => [`./styles/${name}`, `./dist/styles/${name}`])) }))
-    for (const name of files) await writeFile(resolve(kit, "dist/styles", name), "")
+    const { kit, rootDir } = await appWithKit()
     const { nuxt, runModulesDoneHook } = createNuxt()
     Object.assign(nuxt.options, { rootDir, buildDir: resolve(rootDir, ".nuxt"), css: ["~/assets/main.css"], _installedModules: installedModules })
     await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
@@ -989,6 +1004,47 @@ describe("ViteHub Nuxt integration", () => {
       expect.stringMatching(/^@import ".+\/ui\/dist\/styles\/core\.css";$/),
       "",
     ])
+  })
+
+  it("loads the kit styles of an app with @vite-hub/kit and without @vite-hub/ui", async () => {
+    const hooks = registerHooks({
+      resolve(specifier, context, nextResolve) {
+        if (specifier === "@vite-hub/ui" || specifier.startsWith("@vite-hub/ui/")) throw new Error(`Cannot find package '${specifier}'`)
+        return nextResolve(specifier, context)
+      },
+    })
+    forgetPackageChecks()
+    onTestFinished(() => {
+      hooks.deregister()
+      forgetPackageChecks()
+    })
+    const { kit, rootDir } = await appWithKit()
+    const { nuxt, runModulesDoneHook } = createNuxt()
+    Object.assign(nuxt.options, { rootDir, buildDir: resolve(rootDir, ".nuxt") })
+    await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
+    runModulesDoneHook()
+    const styles = resolve(rootDir, ".nuxt/vitehub/ui.css")
+    expect(Reflect.get(nuxt.options, "css")).toEqual([styles])
+    expect((await readFile(styles, "utf8")).split("\n")).toEqual([
+      "@layer theme, base, kit, comark, components, utilities;",
+      `@import ${JSON.stringify(resolve(kit, "dist/styles/tokens.css"))} layer(theme);`,
+      `@import ${JSON.stringify(resolve(kit, "dist/styles/default.css"))} layer(kit);`,
+      "",
+    ])
+  })
+
+  it("adds no UI plugin, components or styles to an app with @vite-hub/kit and ui: false", async () => {
+    const { rootDir } = await appWithKit()
+    const { componentsExtendHooks, nuxt, runModulesDoneHook } = createNuxt()
+    Object.assign(nuxt.options, { rootDir, buildDir: resolve(rootDir, ".nuxt"), css: ["~/assets/main.css"] })
+    await viteHubNuxtModule({ console: false, env: false, host: "node", ui: false }, nuxt)
+    runModulesDoneHook()
+    expect(Reflect.get(nuxt.options, "css")).toEqual(["~/assets/main.css"])
+    expect(nuxt.options.plugins.filter(plugin => String(typeof plugin === "string" ? plugin : plugin.src).endsWith("/ui/dist/runtime/nuxt-plugin.js"))).toHaveLength(0)
+    const components: Array<{ pascalName: string, filePath: string }> = []
+    for (const hook of componentsExtendHooks) await hook(components)
+    expect(components.filter(component => component.pascalName === "Chat")).toEqual([])
+    await expect(readFile(resolve(rootDir, ".nuxt/vitehub/ui.css"), "utf8")).rejects.toThrow()
   })
 
   it("adds no styles when the app did not install @vite-hub/kit", async () => {
@@ -1070,15 +1126,15 @@ describe("ViteHub Nuxt integration", () => {
 
   it.each([false, true])("bundles facade, owner, and generated imports through Nitro runtime aliases (dev: %s)", async (dev) => {
     const { nuxt, runNitroConfigHook } = createNuxt(dev)
-    const noExternals = ["existing-inline"]
+    const noExternals = ["existing-inline", "@vite-hub/ui"]
     const nitroConfig: { noExternals: unknown } = { noExternals }
 
     await viteHubNuxtModule({ host: "node", blob: true, kv: true, database: true }, nuxt)
     await runNitroConfigHook(nitroConfig)
     await runNitroConfigHook(nitroConfig)
 
-    expect(nitroConfig.noExternals).toEqual(["existing-inline", viteHubPackages, `${tmp}/vitehub-nuxt/.vitehub`, h3RuntimeRoot])
-    expect(noExternals).toEqual(["existing-inline"])
+    expect(nitroConfig.noExternals).toEqual(["existing-inline", "@vite-hub/ui", viteHubPackages, `${tmp}/vitehub-nuxt/.vitehub`, h3RuntimeRoot])
+    expect(noExternals).toEqual(["existing-inline", "@vite-hub/ui"])
   })
 
   it("bundles only ViteHub's packages when the project folder name contains vite-hub", async () => {
@@ -1097,6 +1153,8 @@ describe("ViteHub Nuxt integration", () => {
     expect(matches("/app/node_modules/vite-hub/dist/nuxt.mjs")).toBe(true)
     expect(matches("vite-hub/database")).toBe(true)
     expect(matches("@vite-hub/kv")).toBe(true)
+    expect(matches("@vite-hub/ui")).toBe(false)
+    expect(matches("/app/node_modules/@vite-hub/ui/dist/index.js")).toBe(false)
     expect(matches("/tmp/vite-hub-shop/node_modules/.pnpm/libsql@0.5.29/node_modules/libsql/index.js")).toBe(false)
     expect(matches("/app/node_modules/vite-hub/node_modules/libsql/index.js")).toBe(false)
     expect(matches("/app/node_modules/@vite-hub/database/node_modules/@libsql/client/lib-esm/node.js")).toBe(false)
@@ -1114,6 +1172,9 @@ describe("ViteHub Nuxt integration", () => {
     }
     await symlink(frameworkRoot, resolve(nodeModules, "vite-hub"), "junction")
     await symlink(authRoot, resolve(nodeModules, "@vite-hub/auth"), "junction")
+    const uiRoot = resolve(tmp, "linked-ui")
+    await mkdir(uiRoot, { recursive: true })
+    await symlink(uiRoot, resolve(nodeModules, "@vite-hub/ui"), "junction")
     await symlink(installedRoot, resolve(nodeModules, "@vite-hub/kv"), "junction")
     const nitroConfig: Record<string, unknown> = {}
     await viteHubNuxtModule({ console: false }, nuxt)
@@ -3106,11 +3167,34 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     await expect(runNitroConfigHook(nitroOptions(nuxt))).rejects.toMatchObject({ code: "RATE_LIMIT_MEMORY_STRICT_UNSUPPORTED" })
   })
 
+  it("keeps the dev server installers intact when tests load Nuxt in build mode", async () => {
+    const root = resolve(tmp, "vitehub-nuxt/.vitehub")
+    const load = async (dev: boolean) => {
+      const rateLimit = hubRateLimit()
+      mocks.vitehub.mockReturnValue([rateLimit, hubBlob({ driver: "fs" })])
+      const { nuxt, runNitroConfigHook } = await setUpNuxt({ console: false, env: false, host: "cloudflare" }, dev)
+      const config = nitroOptions(nuxt)
+      await runNitroConfigHook(config)
+      if (dev) await resolveConfig({ ...nuxt.options.vite, configFile: false, plugins: [rateLimit], root: nuxt.options.rootDir }, "serve")
+      return config
+    }
+    await load(true)
+    const paths = ["rate-limit/plugin.ts", "blob/plugin.ts", "blob/middleware.ts", "blob/runtime.mjs"]
+    const readDev = () => Promise.all(paths.map(file => readFile(resolve(root, "nitro", file), "utf8")))
+    const before = await readDev()
+    expect(before[0]).toContain('"driver":"memory"')
+    const build = await load(false)
+    const installer = resolve(root, "nuxt-build/nitro/rate-limit/plugin.ts")
+    expect(build).toHaveProperty("plugins", expect.arrayContaining([installer, resolve(root, "nuxt-build/nitro/blob/plugin.ts")]))
+    await expect(readFile(installer, "utf8")).resolves.toContain('"driver":"durable-object"')
+    expect(await readDev()).toEqual(before)
+  })
+
   it("refreshes the Rate Limit installer and manifest on a Cloudflare Nitro-only rebuild", async () => {
     const root = `${tmp}/vitehub-nuxt`
     const definition = resolve(root, "custom-server/rate-limit.ts")
     const extra = resolve(root, "extra-server/api/uploads.post.ts")
-    const installer = resolve(root, ".vitehub/nitro/rate-limit/plugin.ts")
+    const installer = resolve(root, ".vitehub/nuxt-build/nitro/rate-limit/plugin.ts")
     const manifest = resolve(root, ".vitehub/rate-limit/manifest.json")
     const policy = (window: string) => `import { requireRateLimit } from "vite-hub/rate-limit"\nrequireRateLimit(event, "uploads", { limit: 25, window: "${window}" })\n`
     await mkdir(resolve(definition, ".."), { recursive: true })
@@ -3262,7 +3346,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     expect(generated).toContain(`installConsoleDefinitions("${tmp}/vitehub-nuxt", {"schedules":{"kind":"record-table","records":[{"cells":{"manual":"Enabled","schedule":"daily","timing":"0 9 * * *"},"fields":[{"label":"Kind","value":"Static schedule"},{"label":"Cron","value":"0 9 * * *"},{"label":"Time zone","value":"UTC"},{"label":"Manual","value":"Enabled"},{"label":"File","value":"custom-server/schedules/daily.ts"},{"label":"Source","value":"server-schedules"},`)
     expect(generated).toContain(`{ readScheduleConsoleRecords: vitehubConsoleRuntimeReader0 }`)
     expect(generated).toMatch(/import\("[^"]*[\\/]schedule[\\/](?:src|dist)[\\/]runtime[\\/]console\.(?:ts|js)"\)/)
-    expect(generated).toContain(`{ "schedules": vitehubConsoleRuntimeReader0 }`)
+    expect(generated).toContain(`{ "schedules": async () => { const { readScheduleConsoleRecords: vitehubConsoleRuntimeReader0 }`)
     expect(generated).not.toContain("The Console must not evaluate")
     expect(generated).not.toContain("installConsoleInvocations")
   })
@@ -3414,9 +3498,9 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(config.noExternals).toEqual(expect.arrayContaining([viteHubPackages]))
     expect(await readFile(registry, "utf8")).toContain(`registry["mail"] = () => import(${JSON.stringify(definition)})`)
     expect(config.handlers).toEqual(expect.arrayContaining([
-      { handler, method: "post", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections" },
-      { handler, method: "get", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections/connect/**" },
-      { handler, method: "get", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections/callback" },
+      { handler, lazy: true, method: "post", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections" },
+      { handler, lazy: true, method: "get", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections/connect/**" },
+      { handler, lazy: true, method: "get", meta: { vitehubOwnAccess: true }, route: "/_vitehub/connections/callback" },
     ]))
     const output = await build({
       alias: config.alias as Record<string, string>,
@@ -3899,13 +3983,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       expect.objectContaining({
         nitro: expect.objectContaining({ preset: "cloudflare_module" }),
         resolve: {
-          alias: [
-            { find: "shiki/wasm", replacement: expect.stringMatching(/\/@shikijs\/engine-oniguruma\/dist\/wasm-inlined\.mjs$/) },
-            { find: "~", replacement: `${tmp}/vitehub-nuxt/app` },
-            { find: "#vitehub/env/public", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/public.mjs` },
-            { find: "#vitehub/env/server", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/server.mjs` },
-            { find: "#vitehub/env/description", replacement: `${tmp}/vitehub-nuxt/.vitehub/env/description.mjs` },
-          ],
+          alias: {
+            "~": `${tmp}/vitehub-nuxt/app`,
+            "#vitehub/env/public": `${tmp}/vitehub-nuxt/.vitehub/env/public.mjs`,
+            "#vitehub/env/server": `${tmp}/vitehub-nuxt/.vitehub/env/server.mjs`,
+            "#vitehub/env/description": `${tmp}/vitehub-nuxt/.vitehub/env/description.mjs`,
+          },
         },
         root: `${tmp}/vitehub-nuxt`,
       }),
@@ -4788,6 +4871,35 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ])
   })
 
+  it("auto-imports Quotas only with server/quotas.ts and the Database, and restarts the dev server when the file comes or goes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-quotas-"))
+    await mkdir(resolve(root, "server"))
+    const setup = async (options: Parameters<typeof viteHubNuxtModule>[0]) => {
+      const app = serverAutoImports(createNuxt(true))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node", ...options }, app.nuxt)
+      const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, quotas: config.imports.imports.filter(entry => entry.from === "vite-hub/quotas").map(entry => entry.name) }
+    }
+    const definition = resolve(root, "server/quotas.ts")
+
+    const withoutDefinition = await setup({ database: true })
+    expect(withoutDefinition.quotas).toEqual([])
+    await withoutDefinition.app.runBuilderWatchHook(resolve(root, "server/api/todos.ts"), "add")
+    expect(withoutDefinition.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await writeFile(definition, "export default defineQuotas({ limits: { runs: 10 } })\n")
+    await withoutDefinition.app.runBuilderWatchHook(definition, "add")
+    expect(withoutDefinition.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    expect((await setup({ database: false })).quotas).toEqual([])
+    const withDefinition = await setup({ database: true })
+    expect(withDefinition.quotas).toEqual(["defineQuotas", "quotas"])
+    await rm(definition)
+    await withDefinition.app.runBuilderWatchHook(definition, "unlink")
+    expect(withDefinition.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+  })
+
   it("auto-imports Source and the server helpers of enabled features", async () => {
     const kvOnly = serverAutoImports(createNuxt())
     await viteHubNuxtModule({ env: false, kv: true, host: "node" }, kvOnly.nuxt)
@@ -4818,6 +4930,62 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       ...["defineQueue", "useQueue"].map(name => ({ from: "vite-hub/queue", name, priority: -1 })),
       { from: "vite-hub/source", name: "useSource", priority: -1 },
     ])
+  })
+
+  it("auto-imports payments only when the app has server/payments.ts, and restarts the dev server when the file comes or goes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-payments-"))
+    await mkdir(resolve(root, "server"))
+    const setup = async (dev: boolean) => {
+      const app = serverAutoImports(createNuxt(dev))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node" }, app.nuxt)
+      const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, payments: config.imports.imports.filter(entry => entry.name === "payments") }
+    }
+    const entry = resolve(root, "server/payments.ts")
+
+    const withoutEntry = await setup(true)
+    expect(withoutEntry.payments).toEqual([])
+    await withoutEntry.app.runBuilderWatchHook(resolve(root, "server/api/todos.ts"), "add")
+    expect(withoutEntry.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await writeFile(entry, "export default definePayments({ provider: stripe(), onPaid() {} })\n")
+    await withoutEntry.app.runBuilderWatchHook(entry, "add")
+    expect(withoutEntry.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    const withEntry = await setup(true)
+    expect(withEntry.payments).toEqual([expect.objectContaining({ from: "vite-hub/payments", name: "payments" })])
+    await rm(entry)
+    await withEntry.app.runBuilderWatchHook(entry, "unlink")
+    expect(withEntry.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+  })
+
+  it("auto-imports useSearch only when the app has an index in server/search/, and restarts the dev server when it comes or goes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-search-"))
+    await mkdir(resolve(root, "server/search"), { recursive: true })
+    const setup = async () => {
+      const app = serverAutoImports(createNuxt(true))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ env: false, host: "node" }, app.nuxt)
+      const config: { imports: { imports: { from: string, name: string }[] } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, search: config.imports.imports.filter(entry => entry.from === "vite-hub/search") }
+    }
+    const index = resolve(root, "server/search/posts.ts")
+
+    const withoutIndex = await setup()
+    expect(withoutIndex.search).toEqual([])
+    await withoutIndex.app.runBuilderWatchHook(resolve(root, "server/api/posts.ts"), "add")
+    expect(withoutIndex.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await writeFile(index, "export default defineSearch({ fields: ['title'], rows: () => [] })\n")
+    await withoutIndex.app.runBuilderWatchHook(index, "add")
+    expect(withoutIndex.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    const withIndex = await setup()
+    expect(withIndex.search).toEqual([expect.objectContaining({ from: "vite-hub/search", name: "useSearch" })])
+    await rm(index)
+    await withIndex.app.runBuilderWatchHook(index, "unlink")
+    expect(withIndex.app.nuxt.callHook).toHaveBeenCalledWith("restart")
   })
 
   it.each([
@@ -5289,6 +5457,29 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     })
   })
 
+  it("auto-imports the Flags server helpers only with server/flags.ts, and restarts the dev server when the file comes", async () => {
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-flags-"))
+    const setup = async (dev: boolean) => {
+      const app = serverAutoImports(createNuxt(dev))
+      Object.assign(app.nuxt.options, { rootDir: root, serverDir: resolve(root, "server") })
+      await viteHubNuxtModule({ host: "node" }, app.nuxt)
+      const config: { imports: { imports: Array<{ from: string, name: string }> } } = { imports: { imports: [] } }
+      await app.runNitroConfigHook(config)
+      return { app, flags: config.imports.imports.filter(entry => entry.from === "vite-hub/flags").map(entry => entry.name) }
+    }
+
+    const development = await setup(true)
+    expect(development.flags).toEqual([])
+    await development.app.runBuilderWatchHook(resolve(root, "server/api/todos.ts"), "add")
+    expect(development.app.nuxt.callHook).not.toHaveBeenCalledWith("restart")
+    await mkdir(resolve(root, "server"), { recursive: true })
+    await writeFile(resolve(root, "server/flags.ts"), "export default {}\n")
+    await development.app.runBuilderWatchHook(resolve(root, "server/flags.ts"), "add")
+    expect(development.app.nuxt.callHook).toHaveBeenCalledWith("restart")
+
+    expect((await setup(false)).flags).toEqual(["setFlagChoice", "useFlags"])
+  })
+
   it("restarts the dev server when a Sync definition comes or goes, also before server/sync/ exists", async () => {
     const root = await tempDirectory(resolve(tmpdir(), "vitehub-nuxt-sync-restart-"))
     const development = createNuxt(true)
@@ -5567,13 +5758,14 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   it("keeps H3 2 for ViteHub modules while leaving application H3 imports to Nuxt", async () => {
     const fixture = await setUpNuxt({ host: "node" }, false)
     const config = await fixture.resolveNitroConfig()
-    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: (id: string, importer: string) => string | undefined }> }).plugins
+    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: ((id: string, importer: string) => string | undefined) | { handler: (id: string, importer: string) => string | undefined } }> }).plugins
     const resolver = plugins.find(plugin => plugin.name === "vite-hub/nitro-h3")!
+    const resolveId = typeof resolver.resolveId === "function" ? resolver.resolveId : resolver.resolveId?.handler
     for (const importer of [fileURLToPath(import.meta.resolve("@vite-hub/auth")), `${tmp}/vitehub-nuxt/.vitehub/nitro/workspace/plugin.ts`, `${tmp}/vitehub-nuxt/.nuxt/vitehub/runtime.mjs`, fileURLToPath(new URL("../src/nuxt.ts", import.meta.url))]) {
-      expect(resolver.resolveId?.("h3", importer)).toBe(fileURLToPath(import.meta.resolve("h3")))
+      expect(resolveId?.("h3", importer)).toBe(fileURLToPath(import.meta.resolve("h3")))
     }
-    expect(resolver.resolveId?.("h3", "/app/server/api/example.ts")).toBeUndefined()
-    expect(resolver.resolveId?.("other", "/app/node_modules/vite-hub/dist/nuxt.js")).toBeUndefined()
+    expect(resolveId?.("h3", "/app/server/api/example.ts")).toBeUndefined()
+    expect(resolveId?.("other", "/app/node_modules/vite-hub/dist/nuxt.js")).toBeUndefined()
   })
 
   it("leaves H3 to the host for a ViteHub Nuxt module whose handlers use the host's Nitro", async () => {
@@ -5584,9 +5776,10 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await writeSource(importer, "")
     const fixture = await setUpNuxt({ host: "node" }, false)
     const config = await fixture.resolveNitroConfig()
-    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: (id: string, importer: string) => string | undefined }> }).plugins
+    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: ((id: string, importer: string) => string | undefined) | { handler: (id: string, importer: string) => string | undefined } }> }).plugins
     const resolver = plugins.find(plugin => plugin.name === "vite-hub/nitro-h3")!
-    expect(resolver.resolveId?.("h3", importer)).toBeUndefined()
+    const resolveId = typeof resolver.resolveId === "function" ? resolver.resolveId : resolver.resolveId?.handler
+    expect(resolveId?.("h3", importer)).toBeUndefined()
   })
 
   it.each([
@@ -5611,10 +5804,11 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     await writeSource(importer, "")
     const fixture = await setUpNuxt({ host: "node" }, false)
     const config = await fixture.resolveNitroConfig()
-    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: (id: string, importer: string) => string | undefined }> }).plugins
+    const plugins = (config.rollupConfig as { plugins: Array<{ name: string, resolveId?: ((id: string, importer: string) => string | undefined) | { handler: (id: string, importer: string) => string | undefined } }> }).plugins
     const resolver = plugins.find(plugin => plugin.name === "vite-hub/nitro-h3")!
+    const resolveId = typeof resolver.resolveId === "function" ? resolver.resolveId : resolver.resolveId?.handler
     for (const path of [importer, importer.replaceAll("/", "\\")]) {
-      expect(resolver.resolveId?.("h3", path)).toBe(owned ? fileURLToPath(import.meta.resolve("h3")) : undefined)
+      expect(resolveId?.("h3", path)).toBe(owned ? fileURLToPath(import.meta.resolve("h3")) : undefined)
     }
   })
 
@@ -5754,13 +5948,15 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
   expect(handler).toMatch(/cloudflare-assets\.mjs$/);
     expect(instance.options.handlers[0]?.handler).toBe("application.mjs");
     expect(await readFile(handler, "utf8")).toContain('from "nitro"');
+    const manifest = resolve(root, "public-assets.mjs");
+    await writeSource(manifest, 'export const hasAsset = id => ["/guide/index.html"].includes(id)');
     const bundle = await build({
       entryPoints: [handler],
       bundle: true,
       write: false,
       platform: "node",
       format: "esm",
-      alias: { nitro: fileURLToPath(import.meta.resolve("h3")) },
+      alias: { nitro: fileURLToPath(import.meta.resolve("h3")), "#nitro/virtual/public-assets": manifest },
     });
     const { default: serve } = await import(
       `data:text/javascript;base64,${Buffer.from(bundle.outputFiles![0]!.text).toString("base64")}`
@@ -5779,5 +5975,202 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(
       JSON.parse(await readFile(resolve(root, ".wrangler/deploy/config.json"), "utf8")),
     ).toEqual({ configPath: "../../docs/dist/server/wrangler.json" });
+  });
+
+  it("drops the Cloudflare assets middleware in build:before when run_worker_first is not enabled", async () => {
+    mocks.vitehub.mockReturnValue([]);
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-assets-skip-"));
+    for (const [name, manifest] of Object.entries({
+      nuxt: { name: "nuxt", dependencies: { "@nuxt/nitro-server": "5.0.0" } },
+      "@nuxt/nitro-server": { name: "@nuxt/nitro-server", dependencies: { nitro: "3.0.0" } },
+      nitro: { name: "nitro", version: "3.0.0" },
+    })) {
+      await writeSource(
+        resolve(root, "node_modules", name, "package.json"),
+        JSON.stringify(manifest),
+      );
+    }
+    await mkdir(resolve(root, "app"));
+    await writeFile(resolve(root, "wrangler.jsonc"), '{ "name": "fixture" }');
+    const fixture = createNuxt();
+    Object.assign(fixture.nuxt.options, {
+      rootDir: resolve(root, "app"),
+      buildDir: resolve(root, "app/.nuxt"),
+      serverDir: resolve(root, "app/server"),
+    });
+    await viteHubNuxtModule({ host: "cloudflare", console: false }, fixture.nuxt);
+    const callbacks = new Map<string, () => Promise<void>>();
+    const sync = vi.fn();
+    const instance = {
+      options: {
+        handlers: [{ handler: "application.mjs", route: "/**", middleware: true }],
+        output: { serverDir: resolve(root, "app/dist/server") },
+        rootDir: resolve(root, "app"),
+      },
+      routing: { sync },
+      hooks: {
+        hook: (name: string, callback: () => Promise<void>) => {
+          callbacks.set(name, callback);
+        },
+      },
+    };
+    await fixture.runNitroConfigHook(instance.options);
+    for (const hook of fixture.nitroInitHooks) hook(instance);
+    await callbacks.get("build:before")!();
+    expect(instance.options.handlers).toEqual([{ handler: "application.mjs", route: "/**", middleware: true }]);
+    expect(sync).toHaveBeenCalledOnce();
+  });
+
+  it("scopes the Cloudflare assets middleware to run_worker_first patterns and skips internal ViteHub routes", async () => {
+    mocks.vitehub.mockReturnValue([]);
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-assets-scoped-"));
+    for (const [name, manifest] of Object.entries({
+      nuxt: { name: "nuxt", dependencies: { "@nuxt/nitro-server": "5.0.0" } },
+      "@nuxt/nitro-server": { name: "@nuxt/nitro-server", dependencies: { nitro: "3.0.0" } },
+      nitro: { name: "nitro", version: "3.0.0" },
+    })) {
+      await writeSource(
+        resolve(root, "node_modules", name, "package.json"),
+        JSON.stringify(manifest),
+      );
+    }
+    await mkdir(resolve(root, "docs"));
+    await writeFile(
+      resolve(root, "wrangler.jsonc"),
+      JSON.stringify({ name: "fixture", assets: { run_worker_first: ["/", "/docs/*", "!/_nuxt/*", "!/docs/private/*"] } }),
+    );
+    const fixture = createNuxt();
+    Object.assign(fixture.nuxt.options, {
+      rootDir: resolve(root, "docs"),
+      buildDir: resolve(root, "docs/.nuxt"),
+      serverDir: resolve(root, "docs/server"),
+    });
+    await viteHubNuxtModule({ host: "cloudflare", console: false }, fixture.nuxt);
+    const callbacks = new Map<string, () => Promise<void>>();
+    const instance = {
+      options: {
+        handlers: [{ handler: "application.mjs", route: "/**", middleware: true }],
+        output: { serverDir: resolve(root, "docs/dist/server") },
+        rootDir: resolve(root, "docs"),
+      },
+      hooks: {
+        hook: (name: string, callback: () => Promise<void>) => {
+          callbacks.set(name, callback);
+        },
+      },
+    };
+    await fixture.runNitroConfigHook(instance.options);
+    for (const hook of fixture.nitroInitHooks) hook(instance);
+    await callbacks.get("build:before")!();
+    const handler = instance.options.handlers.at(-1)!.handler;
+    expect(handler).toMatch(/cloudflare-assets\.mjs$/);
+    const manifest = resolve(root, "public-assets.mjs");
+    await writeSource(manifest, 'export const hasAsset = id => ["/index.html", "/docs/guide.html", "/docs/private/secret", "/api/hits"].includes(id)');
+    const bundle = await build({
+      entryPoints: [handler],
+      bundle: true,
+      write: false,
+      platform: "node",
+      format: "esm",
+      alias: { nitro: fileURLToPath(import.meta.resolve("h3")), "#nitro/virtual/public-assets": manifest },
+    });
+    const { default: serve } = await import(
+      `data:text/javascript;base64,${Buffer.from(bundle.outputFiles![0]!.text).toString("base64")}`
+    );
+    const fetch = vi.fn(async () => new Response("static page"));
+    const call = (url: string) => {
+      const request = new Request(url);
+      Object.assign(request, { runtime: { cloudflare: { env: { ASSETS: { fetch } } } } });
+      return serve({ req: request });
+    };
+    expect(await (await call("https://docs.test/")).text()).toBe("static page");
+    expect(await (await call("https://docs.test/docs/guide?tab=1")).text()).toBe("static page");
+    expect(await (await call("https://docs.test/docs/guide/index")).text()).toBe("static page");
+    expect(await (await call("https://docs.test/docs/guide/index.html")).text()).toBe("static page");
+    expect(fetch).toHaveBeenCalledTimes(4);
+    fetch.mockClear();
+    expect(await call("https://docs.test/api/hits")).toBeUndefined();
+    expect(await call("https://docs.test/_vitehub/blob/x.jpg")).toBeUndefined();
+    expect(await call("https://docs.test/_nuxt/entry.js")).toBeUndefined();
+    expect(await call("https://docs.test/docs/private/secret")).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["auto-trailing-slash", "drop-trailing-slash", "none"])("checks redirect assets with html_handling %s", async (htmlHandling) => {
+    mocks.vitehub.mockReturnValue([]);
+    const root = await tempDirectory(resolve(tmpdir(), "vitehub-assets-redirects-"));
+    for (const [name, manifest] of Object.entries({
+      nuxt: { name: "nuxt", dependencies: { "@nuxt/nitro-server": "5.0.0" } },
+      "@nuxt/nitro-server": { name: "@nuxt/nitro-server", dependencies: { nitro: "3.0.0" } },
+      nitro: { name: "nitro", version: "3.0.0" },
+    })) {
+      await writeSource(
+        resolve(root, "node_modules", name, "package.json"),
+        JSON.stringify(manifest),
+      );
+    }
+    await mkdir(resolve(root, "app"));
+    const fixture = createNuxt();
+    Object.assign(fixture.nuxt.options, {
+      rootDir: resolve(root, "app"),
+      buildDir: resolve(root, "app/.nuxt"),
+      serverDir: resolve(root, "app/server"),
+    });
+    await viteHubNuxtModule({ host: "cloudflare", console: false, redirects: { host: "example.com" } }, fixture.nuxt);
+    const callbacks = new Map<string, () => Promise<void>>();
+    const instance = {
+      options: {
+        baseURL: "/",
+        cloudflare: { wrangler: { assets: { html_handling: htmlHandling } } },
+        publicAssets: [{ baseURL: "/_nuxt", fallthrough: false }],
+        handlers: [] as Array<{ handler: string, route: string, middleware?: boolean }>,
+        output: { serverDir: resolve(root, "app/dist/server") },
+        rootDir: resolve(root, "app"),
+      },
+      hooks: {
+        hook: (name: string, callback: () => Promise<void>) => {
+          callbacks.set(name, callback);
+        },
+      },
+    };
+    await fixture.runNitroConfigHook(instance.options);
+    for (const hook of fixture.nitroInitHooks) hook(instance);
+    await callbacks.get("build:before")!();
+    const handler = instance.options.handlers.at(-1)!.handler;
+    expect(handler).toMatch(/cloudflare-assets\.mjs$/);
+    const manifest = resolve(root, "public-assets.mjs");
+    await writeSource(manifest, 'export const hasAsset = id => ["/guide/index.html", "/_nuxt/app.js", "/_vitehub/blob/x.jpg"].includes(id)');
+    const bundle = await build({
+      entryPoints: [handler],
+      bundle: true,
+      write: false,
+      platform: "node",
+      format: "esm",
+      alias: { nitro: fileURLToPath(import.meta.resolve("h3")), "#nitro/virtual/public-assets": manifest },
+    });
+    const { default: serve } = await import(
+      `data:text/javascript;base64,${Buffer.from(bundle.outputFiles![0]!.text).toString("base64")}`
+    );
+    const fetch = vi.fn(async () => new Response("static"));
+    const call = (url: string) => {
+      const request = new Request(url);
+      Object.assign(request, { runtime: { cloudflare: { env: { ASSETS: { fetch } } } } });
+      return serve({ req: request });
+    };
+    if (htmlHandling === "none") {
+      expect(await call("https://example.com/guide")).toBeUndefined();
+      expect(await (await call("https://example.com/guide/index.html")).text()).toBe("static");
+    }
+    else {
+      const path = htmlHandling === "drop-trailing-slash" ? "/guide.html" : "/guide";
+      expect(await (await call(`https://example.com${path}`)).text()).toBe("static");
+    }
+    expect(fetch).toHaveBeenCalledOnce();
+    fetch.mockClear();
+    fetch.mockResolvedValue(new Response("<html>SPA</html>"));
+    expect(await call("https://example.com/api/name")).toBeUndefined();
+    expect(await call("https://example.com/_nuxt/app.js")).toBeUndefined();
+    expect(await call("https://example.com/_vitehub/blob/x.jpg")).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
   });
 })

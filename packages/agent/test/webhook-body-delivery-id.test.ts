@@ -1,8 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { installChannelsConsoleHost } from "../src/channels-console-host.ts"
 import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
@@ -11,17 +8,11 @@ import { defineAgent } from "../src/index.ts"
 import { agentChannelOperations } from "../src/operations.ts"
 import { createAgentRuntimeContext } from "../src/runtime/context.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { resolveAgentTriggerInvocation } from "../src/trigger-runtime.ts"
 import type { AgentTriggerRunInvokeResult, ResolvedAgentRuntimeContext } from "../src/types.ts"
+import { tempLibsqlState } from "./support/libsql-state-g.ts"
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex")
-
-const cleanups: Array<() => Promise<void> | void> = []
-
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
-})
 
 describe("webhook deliveryId default", () => {
   function agentWith(result: AgentTriggerRunInvokeResult) {
@@ -70,8 +61,7 @@ describe("webhook deliveryId default", () => {
 
 describe("webhook route without deliveryId", () => {
   async function setup(rehydrate: boolean) {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-body-delivery-id-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await tempLibsqlState("vitehub-webhook-body-delivery-id-")
     const runIds: Array<string | undefined> = []
     const run = vi.fn((context: { run?: { runId?: string } }) => {
       runIds.push(context.run?.runId)
@@ -97,11 +87,7 @@ describe("webhook route without deliveryId", () => {
     })
     const handler = createChannelWebhookRouteHandler(agent as never)
     const stop = handler.resume({ agentName: "review", webhookState: state })
-    cleanups.push(async () => {
-      stop()
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    })
+    onTestFinished(() => stop())
     const send = async (payload: string, providerDeliveryId: string) => await (await handler(new Request("https://example.com/api/github/webhook", {
       body: payload,
       headers: { "content-type": "application/json", "x-github-delivery": providerDeliveryId, "x-github-event": "pull_request" },

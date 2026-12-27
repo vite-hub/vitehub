@@ -158,7 +158,7 @@
         },
         {
           "name": "surfaces",
-          "type": "AgentSessionSurface[] | undefined",
+          "type": "AgentSessionSurface<Component>[] | undefined",
           "required": false,
           "default": "[]"
         },
@@ -1371,7 +1371,6 @@
       ],
       "events": [],
       "slots": [
-        "*",
         "actions",
         "composer",
         "default",
@@ -2303,7 +2302,10 @@
         "comment-composer-extra",
         "comment-composer-mention",
         "comment-composer-mention-empty",
+        "comment-composer-mention-kind",
+        "comment-composer-mention-label",
         "comment-composer-mention-name",
+        "comment-composer-mention-username",
         "comment-composer-mentions",
         "comment-composer-status",
         "prompt-input-attachments"
@@ -2324,6 +2326,8 @@
         "data-variant"
       ],
       "types": [
+        "CommentComposerProps",
+        "CommentComposerEmits",
         "CommentComposerSlots"
       ]
     },
@@ -2336,7 +2340,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         }
       ],
@@ -2513,7 +2517,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         },
         {
@@ -2775,6 +2779,8 @@
         "data-view"
       ],
       "types": [
+        "CommentPanelProps",
+        "CommentPanelEmits",
         "CommentPanelSlots"
       ]
     },
@@ -2969,6 +2975,7 @@
         "data-size"
       ],
       "types": [
+        "CommentReplyProps",
         "CommentReplySlots"
       ]
     },
@@ -3253,6 +3260,8 @@
         "data-status"
       ],
       "types": [
+        "CommentThreadProps",
+        "CommentThreadEmits",
         "CommentThreadSlots"
       ]
     },
@@ -3265,7 +3274,7 @@
       "props": [
         {
           "name": "comments",
-          "type": "s | undefined",
+          "type": "n | undefined",
           "required": false
         },
         {
@@ -4265,7 +4274,7 @@
         },
         {
           "name": "field",
-          "type": "((field: ComponentField) => VNodeChild) | undefined",
+          "type": "((field: K) => VNodeChild) | undefined",
           "required": false
         },
         {
@@ -5127,6 +5136,110 @@
       ]
     },
     {
+      "name": "LineChart",
+      "entries": [
+        "."
+      ],
+      "source": "registry/line-chart/LineChart.vue",
+      "props": [
+        {
+          "name": "bands",
+          "type": "readonly LineChartBand[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "description",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "format",
+          "type": "((value: number) => string) | undefined",
+          "required": false,
+          "default": "value.toLocaleString(\"en\")"
+        },
+        {
+          "name": "formatX",
+          "type": "((x: number) => string) | undefined",
+          "required": false,
+          "default": "x.toLocaleString(\"en\")"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "legend",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "markers",
+          "type": "readonly LineChartMarker[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "max",
+          "type": "number | undefined",
+          "required": false
+        },
+        {
+          "name": "series",
+          "type": "readonly LineChartSeries[]",
+          "required": true
+        },
+        {
+          "name": "ticks",
+          "type": "readonly LineChartTick[] | undefined",
+          "required": false,
+          "default": "[]"
+        }
+      ],
+      "events": [],
+      "slots": [
+        "tooltip"
+      ],
+      "dataSlots": [
+        "line-chart",
+        "line-chart-band",
+        "line-chart-crosshair",
+        "line-chart-cursor",
+        "line-chart-description",
+        "line-chart-dot",
+        "line-chart-fade",
+        "line-chart-grid",
+        "line-chart-key",
+        "line-chart-label",
+        "line-chart-labels",
+        "line-chart-legend",
+        "line-chart-line",
+        "line-chart-plot",
+        "line-chart-tick",
+        "line-chart-ticks",
+        "line-chart-tooltip",
+        "line-chart-tooltip-row",
+        "line-chart-tooltip-title",
+        "line-chart-tooltip-value",
+        "line-chart-values"
+      ],
+      "rootDataSlots": [
+        "line-chart"
+      ],
+      "dataAttributes": [
+        "data-dashed",
+        "data-end",
+        "data-side",
+        "data-tone"
+      ],
+      "types": [
+        "LineChartProps",
+        "LineChartSlots"
+      ]
+    },
+    {
       "name": "Markdown",
       "entries": [
         "."
@@ -5207,7 +5320,7 @@
         },
         {
           "name": "field",
-          "type": "((field: ComponentField) => VNodeChild) | undefined",
+          "type": "((field: K) => VNodeChild) | undefined",
           "required": false
         },
         {
@@ -5880,6 +5993,37 @@
       ]
     },
     {
+      "name": "PagePill",
+      "entries": [
+        "."
+      ],
+      "source": "src/components/page-pill.ts",
+      "props": [
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "events": [],
+      "slots": [
+        "default",
+        "tab"
+      ],
+      "dataSlots": [
+        "page-pill",
+        "page-pill-tab"
+      ],
+      "rootDataSlots": [
+        "page-pill"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PagePillProps",
+        "PagePillSlots"
+      ]
+    },
+    {
       "name": "PatchDiff",
       "entries": [
         "."
@@ -6221,6 +6365,11 @@
           "name": "open",
           "type": "boolean | undefined",
           "required": false
+        },
+        {
+          "name": "pinned",
+          "type": "boolean | undefined",
+          "required": false
         }
       ],
       "events": [
@@ -6244,7 +6393,8 @@
         "data-dismissed",
         "data-expanded",
         "data-motion-panel",
-        "data-open"
+        "data-open",
+        "data-pinned"
       ],
       "types": [
         "PrimitiveRailProps",
@@ -6639,7 +6789,14 @@
         "."
       ],
       "source": "registry/prompt-input/PromptInputSubmit.vue",
-      "props": [],
+      "props": [
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        }
+      ],
       "events": [],
       "slots": [
         "default"
@@ -7994,7 +8151,7 @@
         },
         {
           "name": "surfaces",
-          "type": "WorkbenchSurface[] | undefined",
+          "type": "WorkbenchSurface<Component>[] | undefined",
           "required": false,
           "default": "[]"
         }

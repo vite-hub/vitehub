@@ -2,7 +2,8 @@ import { relative, resolve } from "node:path"
 
 import { hasObjectOption } from "@vite-hub/internal/build/scan-module"
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { findDefinitionActivations, hasDefinitionFiles } from "@vite-hub/internal/definition-catalog"
+import { findDefinitionActivations } from "@vite-hub/internal/build/suffix-definitions"
+import { hasDefinitionFiles } from "@vite-hub/internal/definition-catalog"
 import { type FeatureConfigKey, featureConfigKeys, featureDiscovery, features } from "@vite-hub/internal/features"
 
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"

@@ -371,6 +371,25 @@ async function postOtlp(
   }
 }
 
+/** Encodes spans as an OTLP/JSON `ExportTraceServiceRequest`. */
+export async function otlpTracesRequest(spans: readonly OpenTelemetrySpanView[], resource: OtlpResourceAttributes): Promise<{ resourceSpans: object[] }> {
+  const budget: OtlpEncodingBudget = { binaryBytesRemaining: maxOtlpBinaryBytes }
+  const fallbackEndTime = spans[0]?.endTime || new Date().toISOString()
+  const [resourceAttributes, encodedSpans] = await Promise.all([
+    otlpAttributes(resource, budget),
+    Promise.all(spans.map(span => otlpSpan(span, fallbackEndTime, budget))),
+  ])
+  return {
+    resourceSpans: [{
+      resource: { attributes: resourceAttributes },
+      scopeSpans: [{
+        scope: { name: "vitehub.agent" },
+        spans: encodedSpans,
+      }],
+    }],
+  }
+}
+
 export function otlpHttpJson<TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig>(
   options: OtlpHttpJsonOptions<TRuntimeConfig>,
 ): AgentTelemetry<TRuntimeConfig> {
@@ -405,19 +424,6 @@ export function otlpHttpJson<TRuntimeConfig extends AgentRuntimeConfig = AgentRu
       }), "rejectedLogRecords")
       return
     }
-    const fallbackEndTime = context.spans[0]?.endTime || new Date().toISOString()
-    const [resourceAttributes, spans] = await Promise.all([
-      otlpAttributes(resource, budget),
-      Promise.all(context.spans.map(span => otlpSpan(span, fallbackEndTime, budget))),
-    ])
-    await postOtlp(otlpSignalEndpoint(options.endpoint, "traces"), headers, JSON.stringify({
-      resourceSpans: [{
-        resource: { attributes: resourceAttributes },
-        scopeSpans: [{
-          scope: { name: "vitehub.agent" },
-          spans,
-        }],
-      }],
-    }), "rejectedSpans")
+    await postOtlp(otlpSignalEndpoint(options.endpoint, "traces"), headers, JSON.stringify(await otlpTracesRequest(context.spans, resource)), "rejectedSpans")
   }
 }

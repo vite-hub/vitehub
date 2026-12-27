@@ -9,7 +9,7 @@
 import type { ForgeProvider } from "@vite-hub/forge"
 import { forgeErrorStatus } from "@vite-hub/internal/forge"
 import { createHash } from "node:crypto"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import {
   defineCapability,
   trustGitHubPullRequestWorkspaceCapability,

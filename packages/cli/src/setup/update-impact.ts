@@ -26,7 +26,7 @@ const packageNames = ["vite-hub", ...modules.map(module => `@vite-hub/${module}`
 
 export type AffectedPackages = Map<string, Map<string, boolean>>
 
-export async function crossesRelease(root: string, name: string, specifier: string | undefined, target: string | undefined): Promise<boolean> {
+export async function crossesRelease(root: string, name: string, specifier: string | undefined, target: string | undefined, installedVersions?: Map<string, string | null>): Promise<boolean> {
   if (!packageNames.includes(name) || !specifier || !target || semver.lt(target, version)) return false
   const range = semver.validRange(specifier)
   const tag = specifier === "latest" || specifier === "next"
@@ -36,9 +36,18 @@ export async function crossesRelease(root: string, name: string, specifier: stri
   const require = createRequire(join(root, "package.json"))
   for (const folder of require.resolve.paths(name) ?? []) {
     const file = join(folder, name, "package.json")
-    if (!existsSync(file)) continue
-    const installed: unknown = JSON.parse(await readFile(file, "utf8")).version
-    if (typeof installed === "string" && semver.valid(installed) && (tag || (range && semver.satisfies(installed, range)))) {
+    let installed: string | null | undefined = installedVersions?.get(file)
+    if (installed === undefined) {
+      if (!existsSync(file)) {
+        installedVersions?.set(file, null)
+        continue
+      }
+      const parsed: unknown = JSON.parse(await readFile(file, "utf8")).version
+      installed = typeof parsed === "string" ? parsed : ""
+      installedVersions?.set(file, installed)
+    }
+    if (installed === null) continue
+    if (installed && semver.valid(installed) && (tag || (range && semver.satisfies(installed, range)))) {
       return semver.lt(installed, version)
     }
     break

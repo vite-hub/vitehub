@@ -111,6 +111,7 @@ describe("public package export contracts", () => {
       "node-import",
       "provider-specific",
       "static-asset",
+      "svelte-source",
     ]))
   })
 
@@ -130,6 +131,7 @@ describe("public package export contracts", () => {
       ["@vite-hub/ui/vite", "vite"],
       ["@vite-hub/workflow/vite", "vite"],
       ["vite-hub", "vite"],
+      ["vite-hub/analytics", "@vite-hub/analytics"],
       ["vite-hub/blob", "@vite-hub/blob"],
       ["vite-hub/browser", "@vite-hub/browser"],
       ["vite-hub/choices/testing", "@vite-hub/choices"],
@@ -147,6 +149,7 @@ describe("public package export contracts", () => {
       ["vite-hub/markdown-template", "@vite-hub/markdown-template"],
       ["vite-hub/mcp/eval", "@ai-sdk/mcp"],
       ["vite-hub/nuxt", "vite"],
+      ["vite-hub/web-push", "@vite-hub/web-push"],
       ["vite-hub/queue", "@vite-hub/queue"],
       ["vite-hub/rate-limit/drivers/kv", "@vite-hub/rate-limit"],
       ["vite-hub/sandbox/task", "@vite-hub/sandbox"],
@@ -237,11 +240,14 @@ describe("public package export contracts", () => {
     const lazyPeerExports = new Map<string, string>([
       ["@vite-hub/agent", "@vite-hub/workflow"],
       ["@vite-hub/agent/server/internal", "@vite-hub/workflow"],
+      ["@vite-hub/analytics/drivers/kv", "@vite-hub/kv"],
+      ["@vite-hub/analytics/vite", "vite"],
       ["@vite-hub/blob/vite", "vite"],
       ["@vite-hub/browser/controllers/playwright", "playwright-core"],
       ["@vite-hub/browser/vite", "vite"],
       ["@vite-hub/compress/vite", "vite"],
       ["@vite-hub/kv/vite", "vite"],
+      ["@vite-hub/web-push/vite", "vite"],
       ["@vite-hub/queue/vite", "vite"],
       ["@vite-hub/realtime/vite", "vite"],
       ["@vite-hub/sandbox/task/vite", "vite"],

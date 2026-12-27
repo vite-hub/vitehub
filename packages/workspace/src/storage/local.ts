@@ -17,6 +17,7 @@ import { compareWorkspacePaths, contentStreamChunks, contentToBytes, isExcludedW
 import { deepFreeze } from "./freeze.ts"
 import { provideWorkspaceStoreTarget } from "./target.ts"
 import { replaceStorePath, replacementRecoveryError, type WorkspaceReplacement } from "./replacement.ts"
+import { diffSnapshots } from "./utils.ts"
 
 import type {
   DiffOptions,
@@ -26,7 +27,6 @@ import type {
   MkdirOptions,
   RmOptions,
   SnapshotOptions,
-  WorkspaceDiff,
   WorkspaceEntry,
   WorkspaceFile,
   WorkspaceSnapshot,
@@ -1282,9 +1282,28 @@ class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   async glob(pattern: string | string[], options: GlobOptions = {}): Promise<WorkspaceEntry[]> {
-    const { cwd, matches } = createWorkspaceGlobMatcher(pattern, options)
-    const entries = await this.list(cwd, { recursive: true })
+    const { cwd, root, matches } = createWorkspaceGlobMatcher(pattern, options)
+    const prefix = await this.#globListPrefix(cwd, root)
+    if (prefix === undefined) return []
+    const entries = await this.list(prefix, { recursive: true })
     return entries.filter(entry => entry.type === "file" && matches(entry.path))
+  }
+
+  async #globListPrefix(from: string, to: string): Promise<string | undefined> {
+    if (to === from) return from
+    await this.#assertPathComponents(from)
+    if (this.#ignoreGit && isExcludedWorkspacePath(to, await gitIgnoredWorkspacePaths(this.root))) return undefined
+    let current = resolveInside(this.root, from)
+    for (const name of to.slice(from ? from.length + 1 : 0).split("/")) {
+      const dirents = await readdir(current, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") return []
+        throw error
+      })
+      if (!dirents.some(dirent => dirent.name === name && dirent.isDirectory())) return undefined
+      if (current !== this.root && dirents.some(dirent => isGitMetadataName(dirent.name))) return from
+      current = join(current, name)
+    }
+    return to
   }
 
   async stat(path: string): Promise<WorkspaceStat | undefined> {
@@ -1446,21 +1465,8 @@ class LocalWorkspaceStore implements WorkspaceStore {
     return snapshot
   }
 
-  async diff(options: DiffOptions = {}): Promise<WorkspaceDiff> {
-    const from = options.from || this.#baseline
-    const to = await this.#createSnapshot()
-    const entries: WorkspaceDiff["entries"] = []
-    const keys = new Set([...Object.keys(from?.entries || {}), ...Object.keys(to.entries)])
-    for (const path of [...keys].sort()) {
-      const before = from && Object.hasOwn(from.entries, path) ? from.entries[path] : undefined
-      const after = Object.hasOwn(to.entries, path) ? to.entries[path] : undefined
-      if (!before && after) entries.push({ path, type: "added", after })
-      else if (before && !after) entries.push({ path, type: "removed", before })
-      else if (before && after && (before.digest !== after.digest || before.type !== after.type || before.size !== after.size || JSON.stringify(before.metadata) !== JSON.stringify(after.metadata))) {
-        entries.push({ path, type: "modified", before, after })
-      }
-    }
-    return { from: from?.id, to: to.id, entries }
+  async diff(options: DiffOptions = {}) {
+    return diffSnapshots(options.from || this.#baseline, await this.#createSnapshot(), { compareMissingDigests: true })
   }
 
   async getMeta(key: string): Promise<unknown> {

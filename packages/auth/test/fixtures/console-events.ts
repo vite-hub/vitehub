@@ -7,6 +7,7 @@ import { createAuthConsole } from "../../src/console-runtime.ts";
 import { writeSignUpMode } from "../../src/sign-up-mode.ts";
 import { eventDatabase } from "../event-helpers.ts";
 import { defineFixedAuth } from "../fixed-auth.ts"
+import { authRequest, cookieHeader } from "../support/http.ts";
 
 type AuthDefinitionPlugins = NonNullable<Parameters<typeof defineAuth>[0]>["plugins"];
 
@@ -38,19 +39,11 @@ export async function consoleEventsFixture(options: {
     const auth = getAuthForDefinition(definition);
     await writeSignUpMode(await auth.$context, "open");
     const request = (path: string, body: object, cookie = "") =>
-      auth.handler(
-        new Request(`${origin}/api/auth/${path}`, {
-          method: "POST",
-          headers: {
-            origin,
-            cookie,
-            "content-type": "application/json",
-            "x-forwarded-for": "192.0.2.42",
-            "user-agent": "private-user-agent",
-          },
-          body: JSON.stringify(body),
-        }),
-      );
+      auth.handler(authRequest(origin, path, body, {
+        cookie,
+        "x-forwarded-for": "192.0.2.42",
+        "user-agent": "private-user-agent",
+      }));
     const signup = async (name: string, email: string) => {
       const response = await request("sign-up/email", {
         name,
@@ -62,10 +55,7 @@ export async function consoleEventsFixture(options: {
       return {
         id: value.user.id,
         token: value.token,
-        cookie: response.headers
-          .getSetCookie()
-          .map((cookie) => cookie.split(";")[0])
-          .join("; "),
+        cookie: cookieHeader(response),
       };
     };
     const operator = await signup("Operator", "operator@example.com");

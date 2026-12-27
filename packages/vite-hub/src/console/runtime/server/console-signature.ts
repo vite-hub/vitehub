@@ -1,5 +1,5 @@
 import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
-import { consoleBodySha256, consoleContentRoute, consoleContentStateBytes, consoleSignatureHeader, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
+import { consoleBodySha256, consoleContentRoute, consoleContentStateBytes, consolePublicKeyPrefix, consoleSignatureHeader, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 import { operationRpcBase, operationRpcPath } from "@vite-hub/internal/operations"
 import { resolvePublicUrl } from "@vite-hub/runtime"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -33,8 +33,30 @@ function logSetupFailure(code: ConsoleSignatureCode, message: string): void {
 }
 
 /** The host environment of this request: the Cloudflare `env`, then `process.env` for the names it does not set. */
-export function consoleRequestEnv(event: Request | ConsoleRequestEvent): Record<string, unknown> {
-  return { ...globalThis.process?.env, ...getStandardContext(event).runtime?.cloudflare?.env }
+export function consoleRequestEnv(event: Request | ConsoleRequestEvent): Readonly<Record<string, unknown>> {
+  const processEnv = globalThis.process?.env
+  const cloudflareEnv = getStandardContext(event).runtime?.cloudflare?.env
+  if (!cloudflareEnv) return processEnv ?? {}
+  if (!processEnv) return cloudflareEnv
+  return { ...processEnv, ...cloudflareEnv }
+}
+
+/** Reads only `VITEHUB_CONSOLE_KEY_*` bindings from `process.env` and Cloudflare `env` without cloning the full env. */
+export function readConsoleRequestPublicKeys(event: Request | ConsoleRequestEvent): ReturnType<typeof readConsolePublicKeys> {
+  const keyEnv: Record<string, unknown> = {}
+  const procEnv = globalThis.process?.env
+  if (procEnv) {
+    for (const name in procEnv) {
+      if (name.startsWith(consolePublicKeyPrefix) && Object.hasOwn(procEnv, name)) keyEnv[name] = procEnv[name]
+    }
+  }
+  const cfEnv = getStandardContext(event).runtime?.cloudflare?.env
+  if (cfEnv) {
+    for (const name in cfEnv) {
+      if (name.startsWith(consolePublicKeyPrefix) && Object.hasOwn(cfEnv, name)) keyEnv[name] = cfEnv[name]
+    }
+  }
+  return readConsolePublicKeys(keyEnv)
 }
 
 /**
@@ -42,7 +64,7 @@ export function consoleRequestEnv(event: Request | ConsoleRequestEvent): Record<
  * malformed key counts as a key: the check then answers `CONSOLE_KEY_MALFORMED`.
  */
 export function consoleKeysMissing(event: ConsoleRequestEvent): boolean {
-  const keys = readConsolePublicKeys(consoleRequestEnv(event))
+  const keys = readConsoleRequestPublicKeys(event)
   return !(keys instanceof Map) && keys.code === "CONSOLE_KEY_NOT_CONFIGURED"
 }
 
@@ -59,7 +81,7 @@ export function consoleKeysMissing(event: ConsoleRequestEvent): boolean {
  * Only Content room access can opt in to a signed WebSocket handshake or a bounded document save.
  */
 export async function checkConsoleSignature(request: Request, event: ConsoleRequestEvent, contentRoom = false): Promise<ConsoleSignatureCheck> {
-  const keys = readConsolePublicKeys(consoleRequestEnv(event))
+  const keys = readConsoleRequestPublicKeys(event)
   if (!(keys instanceof Map)) {
     logSetupFailure(keys.code, keys.message)
     return { ok: false, response: consoleSignatureRejection(keys.status, keys.code, keys.message) }

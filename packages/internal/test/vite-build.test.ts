@@ -83,6 +83,8 @@ describe("Vite provider builds", () => {
     expect(loading.load("/app/node_modules/@vite-hub/agent/dist/server/registry.js", "nitro")).toBeUndefined()
     process.env.NITRO_DEV_RUNNER = "node-process"
     expect(loading.configureEnvironment("nitro", { command: "serve" })).toBe(true)
+    process.env.NITRO_DEV_RUNNER = "self"
+    expect(loading.configureEnvironment("nitro", { command: "serve" }), "The self runner is Node in the Vite process.").toBe(true)
 
     const instance = { options: { devServer: { runner: "miniflare" } } }
     loading.nitro.setup(instance)

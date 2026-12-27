@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { inspectCapabilities } from "@vite-hub/runtime/capabilities"
 
@@ -50,6 +50,28 @@ describe("useShell", () => {
     expect(write.capabilities.write).toBe(true)
     await expect(write.exec("echo b > b.md")).resolves.toMatchObject([undefined, { exitCode: 0 }])
     await expect(workspace.readFile("b.md")).resolves.toBe("b\n")
+  })
+
+  it("reads live directories for globs without scanning the Workspace after writes", async () => {
+    const workspace = new MemoryWorkspace({ "out/old.md": "old" })
+    const list = vi.spyOn(workspace, "list")
+    const shell = useShell({ workspace: workspaceHandle(workspace), mode: "write" })
+    const command = "mkdir out/sub && echo a > out/a.md && echo b >> out/a.md && cp out/a.md out/b.md && mv out/b.md out/c.md && rm out/old.md && echo out/*.md && cat out/c.md"
+    await expect(shell.exec(command)).resolves.toMatchObject([undefined, { exitCode: 0, stdout: "out/a.md out/c.md\na\nb\n" }])
+    await workspace.writeFile("out/external.md", "external")
+    await expect(shell.exec("echo out/*.md")).resolves.toMatchObject([undefined, { stdout: "out/a.md out/c.md out/external.md\n" }])
+    expect(list.mock.calls.some(([, options]) => options?.recursive)).toBe(false)
+    await shell.close()
+  })
+
+  it("reports failed writes and keeps failed paths out of globs", async () => {
+    const workspace = new MemoryWorkspace({ "old.md": "old" })
+    vi.spyOn(workspace, "writeFile").mockRejectedValueOnce(new Error("write denied"))
+    const shell = useShell({ workspace: workspaceHandle(workspace), mode: "write" })
+    const [error] = await shell.exec("echo a > new.md")
+    expect(error?.message).toContain("write denied")
+    await expect(shell.exec("echo *.md")).resolves.toMatchObject([undefined, { stdout: "old.md\n" }])
+    await shell.close()
   })
 
   it("keeps a non-zero exit and a policy denial as an observation", async () => {

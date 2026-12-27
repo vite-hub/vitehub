@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { detectChangedPullRequests, probeChangedSnapshots } from "../src/babysitter/inbox/snapshot-sync.ts";
-import { openInbox, sampleGraphqlPullRequest, samplePullRequest } from "./support/inbox.ts";
+import { openInbox, openPullRequestsReply, sampleGraphqlPullRequest, samplePullRequest } from "./support/inbox.ts";
 
 const repository = "acme/app";
 const head = "a".repeat(40);
@@ -54,18 +54,17 @@ describe("Babysitter snapshot housekeeping", () => {
   });
 
   it("caps repository concurrency in detectChangedPullRequests", async () => {
-    const repos = Array.from({ length: 8 }, (_, index) => `acme/r-${index + 1}`);
+    const repos = Array.from({ length: 8 }, (_, index) => `owner-${index + 1}/app`);
     const inbox = openInbox({ repositories: repos, clock: () => 200_000 });
     let active = 0;
     let peak = 0;
     const seen = new Set<string>();
-    const graphql = (repo: string) => async () => {
+    const graphql = () => async (_query: string, variables: Record<string, string | number | null>) => {
       active++;
       peak = Math.max(peak, active);
-      seen.add(repo);
       await new Promise(resolve => setTimeout(resolve, 15));
       active--;
-      return { data: { repository: { pullRequests: { nodes: [sampleGraphqlPullRequest(repo, 1)], pageInfo: { hasNextPage: false, endCursor: null } } } } };
+      return openPullRequestsReply(variables as Record<string, string | null>, repo => { seen.add(repo); return { nodes: [sampleGraphqlPullRequest(repo, 1)] }; });
     };
     await detectChangedPullRequests(inbox, graphql, repos, 200_000);
     expect(seen.size).toBe(8);

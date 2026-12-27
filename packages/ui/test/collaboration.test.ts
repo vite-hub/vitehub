@@ -20,11 +20,25 @@ describe("AvatarStack", () => {
     const items = wrapper.findAll('[data-slot="avatar-stack-item"]');
     expect(items.map(item => item.attributes("title"))).toEqual(["Ana Ruiz", "Ben"]);
     expect(items[0]!.text()).toBe("AR");
-    expect(items[1]!.find('[data-slot="avatar-stack-image"]').attributes("src")).toBe("https://example.com/ben.png");
+    expect(items[1]!.find('[data-slot="avatar-stack-image"] img').attributes("src")).toBe("https://example.com/ben.png");
     const count = wrapper.get('[data-slot="avatar-stack-count"]');
     expect(count.text()).toBe("+2");
     expect(count.attributes("title")).toBe("Cleo, Dev");
     expect(wrapper.get('[data-slot="avatar-stack"]').attributes("aria-label")).toBe("4 people: Ana Ruiz, Ben, Cleo, Dev");
+  });
+
+  it("tries the supplied photo, then the account, then initials and retries a changed photo", async () => {
+    const person = { ...people[0]!, image: "/ana.png", user: "ana" };
+    const image = ref(person.image);
+    const wrapper = mount(() => h(AvatarStack, { people: [{ ...person, image: image.value }], size: "lg" }));
+    expect(wrapper.get("img").attributes("src")).toBe("/ana.png");
+    await wrapper.get("img").trigger("error");
+    expect(wrapper.get("img").attributes("src")).toBe("https://github.com/ana.png?size=80");
+    await wrapper.get("img").trigger("error");
+    expect(wrapper.text()).toBe("AR");
+    image.value = "/new.png";
+    await nextTick();
+    expect(wrapper.get("img").attributes("src")).toBe("/new.png");
   });
 
   it("shows everyone with max null, and no count when everyone fits", () => {

@@ -1,3 +1,4 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { redactInspectionText } from "@vite-hub/internal/inspect"
 
 import { workspaceConflict, type WorkspaceErrorCode } from "../core/errors.ts"
@@ -75,9 +76,12 @@ function describeFile(entry: WorkspaceEntry): WorkspaceHistoryFile {
   return result
 }
 
+const historyReadConcurrency = 16
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+
 function encodeContent(bytes: Uint8Array): Pick<WorkspaceHistoryContent, "content" | "encoding"> {
   try {
-    return { content: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), encoding: "utf8" }
+    return { content: utf8Decoder.decode(bytes), encoding: "utf8" }
   }
   catch {
     let binary = ""
@@ -187,12 +191,6 @@ async function filesOf(view: WorkspaceRevisionView): Promise<Map<string, Workspa
   return files
 }
 
-async function sameBytes(left: WorkspaceRevisionView, right: WorkspaceRevisionView, path: string, leftEntry: WorkspaceEntry, rightEntry: WorkspaceEntry): Promise<boolean> {
-  if (leftEntry.digest !== undefined && rightEntry.digest !== undefined) return leftEntry.digest === rightEntry.digest
-  const [a, b] = await Promise.all([left.readFile(path, { encoding: "binary" }), right.readFile(path, { encoding: "binary" })])
-  return a.length === b.length && a.every((byte, index) => byte === b[index])
-}
-
 async function readContent(view: WorkspaceRevisionView, path: string): Promise<Pick<WorkspaceHistoryContent, "content" | "encoding">> {
   return encodeContent(await view.readFile(path, { encoding: "binary" }))
 }
@@ -215,18 +213,66 @@ async function listChanges(workspace: string, history: WorkspaceHistoryReader, r
   if (head?.id === since) return result
   const headView = head ? await history.open(head.id) : undefined
   const baseView = since === null ? undefined : await openOrMissing(history, since)
-  const headFiles = headView ? await filesOf(headView) : new Map<string, WorkspaceEntry>()
-  const baseFiles = baseView ? await filesOf(baseView) : new Map<string, WorkspaceEntry>()
+  const [headFiles, baseFiles] = await Promise.all([
+    headView ? filesOf(headView) : Promise.resolve(new Map<string, WorkspaceEntry>()),
+    baseView ? filesOf(baseView) : Promise.resolve(new Map<string, WorkspaceEntry>()),
+  ])
   const withContent = request.content !== false
+  const candidates: string[] = []
+  const headPreload: string[] = []
+  const basePreload: string[] = []
   for (const path of [...new Set([...headFiles.keys(), ...baseFiles.keys()])].sort()) {
     const now = headFiles.get(path)
     const before = baseFiles.get(path)
-    if (now && before && await sameBytes(baseView!, headView!, path, before, now)) continue
-    const file: WorkspaceChangedFile = { path, ...(now ? {} : { deleted: true }) }
-    if (withContent && now) file.head = await readContent(headView!, path)
-    if (withContent && before) file.base = await readContent(baseView!, path)
-    result.files.push(file)
+    if (now && before && now.digest !== undefined && before.digest !== undefined) {
+      if (now.digest === before.digest) continue
+      candidates.push(path)
+      if (withContent) {
+        headPreload.push(path)
+        basePreload.push(path)
+      }
+      continue
+    }
+    candidates.push(path)
+    if (now && before) {
+      headPreload.push(path)
+      basePreload.push(path)
+    }
+    else if (withContent && now) headPreload.push(path)
+    else if (withContent && before) basePreload.push(path)
   }
+  await Promise.all([
+    headView && headPreload.length ? headView.preload?.(headPreload) : undefined,
+    baseView && basePreload.length ? baseView.preload?.(basePreload) : undefined,
+  ])
+  const changed = await mapWithLimit(candidates, historyReadConcurrency, async (path): Promise<WorkspaceChangedFile | undefined> => {
+    const now = headFiles.get(path)
+    const before = baseFiles.get(path)
+    if (now && before && (now.digest === undefined || before.digest === undefined)) {
+      const [baseBytes, headBytes] = await Promise.all([
+        baseView!.readFile(path, { encoding: "binary" }),
+        headView!.readFile(path, { encoding: "binary" }),
+      ])
+      if (baseBytes.length === headBytes.length && baseBytes.every((byte, index) => byte === headBytes[index])) return undefined
+      const file: WorkspaceChangedFile = { path }
+      if (withContent) {
+        file.head = encodeContent(headBytes)
+        file.base = encodeContent(baseBytes)
+      }
+      return file
+    }
+    const file: WorkspaceChangedFile = { path, ...(now ? {} : { deleted: true }) }
+    if (withContent) {
+      const [headContent, baseContent] = await Promise.all([
+        now ? readContent(headView!, path) : undefined,
+        before ? readContent(baseView!, path) : undefined,
+      ])
+      if (headContent) file.head = headContent
+      if (baseContent) file.base = baseContent
+    }
+    return file
+  })
+  for (const file of changed) if (file) result.files.push(file)
   return result
 }
 
@@ -276,12 +322,20 @@ async function commitChanges(workspace: string, request: WorkspaceCommitInput, c
       message: request.message ?? `Push ${Object.keys(put).length + remove.length} files`,
       metadata: { ...callerMetadata(context), ...(request.lease === "override" ? { lease: "override" } : {}) },
     })
-    const view = await history.open(revision.id)
+    const putEntries = Object.entries(put)
     const normalized: NonNullable<WorkspaceCommitResult["normalized"]> = {}
-    for (const [path, file] of Object.entries(put)) {
-      const submitted = encodeContent(contentToBytes(file.content))
-      const committed = await readContent(view, normalizeHistoryPath(path))
-      if (committed.content !== submitted.content || committed.encoding !== submitted.encoding) normalized[path] = committed
+    if (putEntries.length) {
+      const view = await history.open(revision.id)
+      const normalizedPaths = putEntries.map(([path]) => normalizeHistoryPath(path))
+      await view.preload?.(normalizedPaths)
+      const checked = await mapWithLimit(putEntries, historyReadConcurrency, async ([path, file], index) => {
+        const submitted = encodeContent(contentToBytes(file.content))
+        const committed = await readContent(view, normalizedPaths[index]!)
+        return committed.content !== submitted.content || committed.encoding !== submitted.encoding
+          ? [path, committed] as const
+          : undefined
+      })
+      for (const entry of checked) if (entry) normalized[entry[0]] = entry[1]
     }
     return { workspace, revision: describeRevision(revision), ...(Object.keys(normalized).length ? { normalized } : {}) }
   }
@@ -299,10 +353,33 @@ async function listStale(workspace: string, history: WorkspaceHistoryReader, ref
   const view = await history.open(head.id)
   const paths = new Set((await view.list("", { recursive: true })).filter(entry => entry.type === "file").map(entry => entry.path))
   const files = new Map<string, Uint8Array>()
-  for (const path of paths) if (derivedExtensions.test(path)) files.set(path, await view.readFile(path, { encoding: "binary" }))
-  for (const [path, bytes] of files) {
-    const source = readDerivedFrom(path, bytes)?.path
-    if (source && !files.has(source) && paths.has(source)) files.set(source, await view.readFile(source, { encoding: "binary" }))
+  const candidatePaths = [...paths].filter(path => derivedExtensions.test(path))
+  if (candidatePaths.length) {
+    await view.preload?.(candidatePaths)
+    const contents = await mapWithLimit(candidatePaths, historyReadConcurrency, async path => await view.readFile(path, { encoding: "binary" }))
+    for (let index = 0; index < candidatePaths.length; index++) files.set(candidatePaths[index]!, contents[index]!)
+  }
+  let toInspect: Array<readonly [string, Uint8Array]> = [...files.entries()]
+  while (toInspect.length) {
+    const missingSources: string[] = []
+    const queued = new Set<string>()
+    for (const [path, bytes] of toInspect) {
+      const source = readDerivedFrom(path, bytes)?.path
+      if (source && !files.has(source) && paths.has(source) && !queued.has(source)) {
+        queued.add(source)
+        missingSources.push(source)
+      }
+    }
+    if (!missingSources.length) break
+    await view.preload?.(missingSources)
+    const contents = await mapWithLimit(missingSources, historyReadConcurrency, async path => await view.readFile(path, { encoding: "binary" }))
+    toInspect = []
+    for (let index = 0; index < missingSources.length; index++) {
+      const source = missingSources[index]!
+      const bytes = contents[index]!
+      files.set(source, bytes)
+      toInspect.push([source, bytes] as const)
+    }
   }
   return { workspace, ref, head: head.id, stale: staleDerivedFiles(files) }
 }

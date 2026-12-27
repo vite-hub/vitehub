@@ -51,10 +51,20 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Fix the error in the module or in a module that it imports, and make the export hold defineOperation() results. The CLI loads the module with Vite outside the server build, so import server-only modules, such as Nitro virtual modules, inside `run`.",
       why: ({ export: name, module, plugin, reason }: { export?: unknown, module?: unknown, plugin?: unknown, reason?: unknown }) => `The CLI could not read the operations of ${String(plugin)} from the \`${String(name)}\` export of ${String(module)}, so their commands are missing. ${String(reason)}`,
     },
+    CLI_PLUGIN_OUT_NOT_EMPTY: {
+      fix: "Pass an --out directory that is missing or empty, or empty this one first.",
+      why: ({ directory }: { directory: string }) => `${directory} is not empty, so \`vitehub plugin emit\` does not write the package there.`,
+    },
+    CLI_PLUGIN_SOURCE_UNAVAILABLE: {
+      fix: "Pass a plugin directory, a `.tar.gz` file or URL, or the origin of an app that answers `/.well-known/agent-plugin/` with `servePlugin()` from `vite-hub/agent-plugins`.",
+      why: ({ problem, url }: { problem: string, url: string }) => `The CLI could not read the plugin package at ${url}. ${problem}`,
+    },
     CLI_R0001: { ...dynamicError, fix: "Install `nuxt` in the project, such as with `pnpm add nuxt`, then run the command again." },
     CLI_R0002: { ...dynamicError, fix: "Install `@vite-hub/cli` again, such as with `pnpm add -D @vite-hub/cli`." },
     CLI_R0003: {
-      fix: "Run the command with --help to see its input.",
+      fix: ({ current, newer }: { current?: string, newer?: string }) => newer === undefined
+        ? "Run the command with --help to see its input."
+        : `Run the command with --help to see its input. This is ViteHub v${current}, and v${newer} is on npm. If the docs show this input, run that release by its version, such as \`pnpm create vitehub@${newer}\`: pnpm holds a release back for its first day, so \`@latest\` can run the one before.`,
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CLI_R0005: {
@@ -161,7 +171,9 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     SETUP_INIT_TEMPLATE_MISSING: {
       fix: ({ source }: { source?: unknown, template?: unknown, version?: unknown }) => `Update the CLI with \`pnpm create vitehub@latest\` and run the command again. To download the newest template without the CLI, run \`pnpm dlx giget@latest ${String(source).replace(/#.*$/u, "")}\`. Nothing was written.`,
-      why: ({ template, version }: { source?: unknown, template?: unknown, version?: unknown }) => `The ${String(template)} template is not in ViteHub v${String(version)}. Release v${String(version)} has no complete template with that name.`,
+      why: ({ source, template, version }: { source?: unknown, template?: unknown, version?: unknown }) => version === undefined
+        ? `The ${String(template)} template downloaded from ${String(source)} has no package.json or README.md.`
+        : `The ${String(template)} template is not in ViteHub v${String(version)}. Release v${String(version)} has no complete template with that name.`,
     },
     SETUP_UNINSTALL_FAILED: {
       fix: ({ configWritten }: { configWritten?: unknown }) => `Run the uninstall command by hand to see the error. ${configWritten === false ? "ViteHub kept the config unchanged; starter files may already be deleted. Plan the removal again after fixing the uninstall." : "ViteHub already changed the config and deleted the starter files."}`,
@@ -226,7 +238,9 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_DEPLOY_HOST_UNSUPPORTED: {
       fix: ({ host }: { host?: unknown }) => host === "node"
         ? "Run the Node server yourself. A production build writes `.output/Dockerfile` by default. Run `docker build -t <name> .output`, then start the container with `docker run` as shown in the Dockerfile. Or run `node .output/server/index.mjs` directly. Then run `vitehub apps link <url>` with the public URL to link the app in the Console. To use `vitehub deploy` instead, set `host` in vitehub() to cloudflare, vercel, netlify, or deno."
-        : "Run `vitehub deploy --host <host>` with your intended provider: cloudflare, vercel, netlify, or deno.",
+        : host === "aws-lambda"
+          ? "Zip the contents of .output/server and deploy the archive to AWS Lambda with handler index.handler."
+          : "Run `vitehub deploy --host <host>` with your intended provider: cloudflare, vercel, netlify, or deno.",
       why: ({ host }: { host?: unknown }) => host === "unknown"
         ? "`vitehub deploy` could not determine the host from the project config."
         : `\`vitehub deploy\` has no upload for the ${String(host)} host.`,

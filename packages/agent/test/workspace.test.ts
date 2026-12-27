@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile as writeLocalFile } from "node:fs/promise
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { noExecutionAuthority, unknownExecutionAuthority, ViteHubError } from "@vite-hub/runtime"
 
 import type { ReadonlyWorkspaceFacade, WritableWorkspaceFacade, WorkspaceSourceInput } from "@vite-hub/workspace"
@@ -1393,30 +1393,26 @@ describe("defineAgent workspace option", () => {
     processWithBuiltins.getBuiltinModule = () => undefined
     readFile.mockResolvedValueOnce("Use materialized workspace instructions.\n")
 
-    try {
-      const agent = withExplicitWorkspaceName(defineAgent({
-        workspace: {
-          sourceRootDir: "/runtime/server/agents/support",
-          sources: {
-            __vitehubAgentInstructions: {
-              materialize: "build",
-              mount: "",
-              path: "instructions.md",
-              workspacePath: "AGENTS.md",
-            },
+    onTestFinished(() => { processWithBuiltins.getBuiltinModule = getBuiltinModule })
+    const agent = withExplicitWorkspaceName(defineAgent({
+      workspace: {
+        sourceRootDir: "/runtime/server/agents/support",
+        sources: {
+          __vitehubAgentInstructions: {
+            materialize: "build",
+            mount: "",
+            path: "instructions.md",
+            workspacePath: "AGENTS.md",
           },
         },
-        driver: { model: {} as never },
-      }), { workspace: "docs" })
+      },
+      driver: { model: {} as never },
+    }), { workspace: "docs" })
 
-      await agent.run!(context())
+    await agent.run!(context())
 
-      expect(readFile).toHaveBeenCalledWith("AGENTS.md")
-      expect(agentSettings.at(-1)?.instructions).toBe("Use materialized workspace instructions.")
-    }
-    finally {
-      processWithBuiltins.getBuiltinModule = getBuiltinModule
-    }
+    expect(readFile).toHaveBeenCalledWith("AGENTS.md")
+    expect(agentSettings.at(-1)?.instructions).toBe("Use materialized workspace instructions.")
   })
 
   it("keeps explicit model instructions ahead of colocated instructions.md", async () => {
@@ -1704,6 +1700,24 @@ describe("defineAgent workspace option", () => {
     expectFallbackPrompt("client.py:7")
   })
 
+  it("keeps the exact JSON prefix of each tool result when a stream aborts", async () => {
+    const outputs = [
+      "x".repeat(3998) + "😀end",
+      "x".repeat(3998) + "\uD800end",
+      "\"\n\\".repeat(2000),
+      { toJSON: () => ({ text: "y".repeat(5000) }) },
+    ]
+    agentStream.mockResolvedValueOnce(fullStreamOf(
+      ...outputs.map((output, index) => ({ output, toolCallId: String(index), type: "tool-output-available" })),
+      { type: "abort" },
+    ))
+
+    await collectStreamEvents(docsModelAgent())
+
+    const expected = outputs.map(output => JSON.stringify(output).slice(0, 4000)).join("\n\n---\n\n")
+    expectFallbackPrompt(`Workspace tool results:\n${expected}`)
+  })
+
   it("synthesizes streamed answers when tool loops finish with tool calls after pre-tool text", async () => {
     agentStream.mockResolvedValueOnce(fullStreamOf(
       { id: "msg-1", text: "I will inspect the workspace first.", type: "text-delta" },
@@ -1923,9 +1937,10 @@ describe("defineAgent workspace option", () => {
 
   it("preserves stream result methods when wrapping workspace fallback streams", async () => {
     class StreamResult {
+      usage = Promise.resolve({ inputTokens: 7, outputTokens: 3 })
       fullStream = (async function* () {
         yield toolOutputAvailable("client.py:7: posthog_client = Posthog()")
-        yield { finishReason: "stop", type: "finish" }
+        yield { finishReason: "stop", type: "finish", totalUsage: { inputTokens: 7, outputTokens: 3 } }
       })()
 
       toUIMessageStream() {
@@ -1937,14 +1952,20 @@ describe("defineAgent workspace option", () => {
             if (typeof part === "object" && part !== null && (part as { type?: unknown }).type === "text-delta" && typeof (part as { id?: unknown }).id !== "string") {
               throw new Error("AI SDK text deltas require an id")
             }
-            controller.enqueue(part)
+            controller.enqueue(part && typeof part === "object" && "type" in part && part.type === "finish" ? { type: "finish" } : part)
           },
         }))
       }
     }
     agentStream.mockResolvedValueOnce(new StreamResult())
 
-    const agent = docsModelAgent()
+    generateText.mockResolvedValueOnce({ text: "fallback answer", totalUsage: { inputTokens: 4, outputTokens: 2 } })
+    const finished = vi.fn()
+    const agent = withExplicitWorkspaceName(defineAgent({
+      workspace: {},
+      driver: { model: {} as never },
+      hooks: { "agent:finish": (event) => { finished(event.invocation.usage) } },
+    }), { workspace: "docs" })
 
     const stream = await streamAgentInline(agent, context(), { messages: [] }, { output: "ui-message-stream" }) as ReadableStream<unknown>
     const messages: unknown[] = []
@@ -1955,6 +1976,7 @@ describe("defineAgent workspace option", () => {
       messages.push(value)
     }
 
+    expect(finished.mock.calls[0]?.[0]?.usage).toMatchObject({ inputTokens: 11, outputTokens: 5 })
     expect(messages).toContainEqual({ id: "workspace-fallback", text: "fallback answer", type: "text-delta" })
   })
 
@@ -2290,8 +2312,6 @@ describe("defineAgent workspace option", () => {
     const settings = agentSettings.at(-1)!
     expect(settings).toMatchObject({
       onStepEnd,
-      onToolExecutionEnd,
-      onToolExecutionStart,
       runtimeContext: expect.objectContaining({
         input: expect.objectContaining({ messages: [] }),
         run: { runId: "run_123" },
@@ -2305,8 +2325,8 @@ describe("defineAgent workspace option", () => {
     await (settings.onToolExecutionEnd as (event: unknown) => Promise<void>)({ durationMs: 12, toolName: "shell" })
 
     expect(onStepEnd).toHaveBeenCalledWith({ stepNumber: 1 })
-    expect(onToolExecutionStart).toHaveBeenCalledWith({ toolName: "shell" })
-    expect(onToolExecutionEnd).toHaveBeenCalledWith({ durationMs: 12, toolName: "shell" })
+    expect(onToolExecutionStart).toHaveBeenCalledExactlyOnceWith({ toolName: "shell" })
+    expect(onToolExecutionEnd).toHaveBeenCalledExactlyOnceWith({ durationMs: 12, toolName: "shell" })
     expect((settings.runtimeContext as { run?: unknown }).run).toEqual({ runId: "run_123" })
   })
 
@@ -3142,13 +3162,9 @@ describe("defineAgent workspace option", () => {
       workspace: { sources: { docs: { name: "docs" } as never } },
     }), { workspace: "support" })
 
-    try {
-      const metadata = await resolveAgentInspectionMetadata(agent, { resolveSources: false })
-      expect(metadata.instructions).toEqual(["Dynamic system instructions resolver configured."])
-    }
-    finally {
-      cwd.mockRestore()
-    }
+    onTestFinished(() => { cwd.mockRestore() })
+    const metadata = await resolveAgentInspectionMetadata(agent, { resolveSources: false })
+    expect(metadata.instructions).toEqual(["Dynamic system instructions resolver configured."])
   })
 
   it("uses embedded colocated instructions without host filesystem access", async () => {
@@ -3158,14 +3174,10 @@ describe("defineAgent workspace option", () => {
       workspace: {},
     }), { workspace: "support" }), "/unavailable", "Use embedded instructions.\n")
 
-    try {
-      await expect(resolveAgentInspectionMetadata(agent, { resolveSources: false })).resolves.toMatchObject({
-        instructions: ["Use embedded instructions."],
-      })
-    }
-    finally {
-      getBuiltinModule.mockRestore()
-    }
+    onTestFinished(() => { getBuiltinModule.mockRestore() })
+    await expect(resolveAgentInspectionMetadata(agent, { resolveSources: false })).resolves.toMatchObject({
+      instructions: ["Use embedded instructions."],
+    })
   })
 
   it("resolves dynamic model metadata for Agent inspection", async () => {
@@ -3727,6 +3739,9 @@ Report unexpected failures and wasted work, then continue the task.
 
   it("marks listed lazy source files as materialized when stored metadata is present", async () => {
     list.mockResolvedValue([
+      { path: "docs/guides/start.md", type: "file" },
+      { path: "docs/guides", type: "directory" },
+      { path: "docs/guides/end.md", type: "file" },
       { mtime: 1710000000000, path: "docs/guides/start.md", size: 128, type: "file" },
     ])
     const agent = withExplicitWorkspaceName(defineAgent({
@@ -3746,6 +3761,9 @@ Report unexpected failures and wasted work, then continue the task.
       files: [{
         children: [{
           children: [{
+            kind: "file",
+            path: "docs/guides/end.md",
+          }, {
             kind: "file",
             materialized: true,
             materializedAt: "2024-03-09T16:00:00.000Z",

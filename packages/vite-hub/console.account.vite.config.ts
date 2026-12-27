@@ -3,7 +3,7 @@ import ui from "@vite-hub/ui/vite";
 import vue from "@vitejs/plugin-vue";
 import { renameSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { bundledLanguagesInfo } from "shiki/langs";
 import { defineConfig } from "vite";
 
@@ -45,6 +45,32 @@ export const bundledLanguages = Object.fromEntries(${JSON.stringify(names)}.map(
 }));
 export const createHighlighter = createBundledHighlighter({ engine: createJavaScriptRegexEngine, langs: bundledLanguages, themes: {} });
 `,
+    },
+  };
+}
+
+const pierreThemesId = "\0vitehub-console-pierre-themes:";
+
+function consolePierreThemes(): Plugin {
+  const variants = ["dark", "light"].flatMap(scheme => ["", "-soft", "-vibrant", "-protanopia-deuteranopia", "-tritanopia"].map(suffix => `pierre-${scheme}${suffix}`));
+  return {
+    name: "vitehub-console-pierre-themes",
+    enforce: "pre",
+    resolveId: {
+      filter: { id: /^@pierre\/(?:theming\/themes|highlights\/themes\/loader)$/ },
+      async handler(id, importer) {
+        const resolved = await this.resolve(id, importer, { skipSelf: true });
+        if (resolved) return pierreThemesId + resolved.id;
+      },
+    },
+    load: {
+      filter: { id: /^\0vitehub-console-pierre-themes:/ },
+      handler(id) {
+        const dir = dirname(id.slice(pierreThemesId.length));
+        if (id.endsWith("loader.js")) return `export const themes = {${variants.map(name => `${JSON.stringify(name)}: () => import(${JSON.stringify(resolve(dir, `${name}.js`))})`).join(", ")}};`;
+        return `export { pierreThemes, pierreThemes as themes } from ${JSON.stringify(resolve(dir, "collections/pierre.js"))};
+export { createTheme } from ${JSON.stringify(resolve(dir, "modules/createTheme.js"))};`;
+      },
     },
   };
 }
@@ -94,6 +120,7 @@ const consoleConfig = (local: boolean, outDir: string) => defineConfig({
       },
     },
     consoleShiki(),
+    consolePierreThemes(),
     vue(),
     tailwindcss(),
     consoleIcons(),

@@ -9,7 +9,7 @@ import { mountTest } from "./support/dom.ts";
 
 const shiki = vi.hoisted(() => ({ failures: 1 }));
 
-vi.mock("shiki/core", async (importOriginal) => {
+vi.mock("@shikijs/core", async (importOriginal) => {
   if (shiki.failures > 0) {
     shiki.failures--;
     throw new Error("transient Shiki import failure");

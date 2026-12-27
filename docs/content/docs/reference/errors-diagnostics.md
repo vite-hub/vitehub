@@ -382,9 +382,16 @@ Follow the `docs` link on a diagnostic (such as [`QUEUE_DISABLED`](/docs/queue/d
 Nitro answers an unhandled request error with a sanitized body. H3 logs only that sanitized error, and Cloudflare Workers drop its message and cause. ViteHub adds a Nitro plugin that logs the real thrown error:
 
 ```txt
-[vitehub] Unhandled error in POST /api/sync { message, stack, status, code, cause: { message, status, ... } }
+[vitehub] Unhandled error in POST /api/sync
+[SYNC_FAILED] The sync with Gmail failed.
+├▶ fix: Connect the Gmail account again.
+╰▶ see: https://example.com/docs/sync_failed
+status: 502
+    at syncInbox (server/api/sync.post.ts:12:11)
+Caused by: Gmail token refresh failed
+status: 401
 ```
 
-The log follows the `cause` chain and keeps `status`, `code`, `fix`, and `requestId`. It skips errors that a route throws on purpose with a status below 500, such as a 401. The plugin suppresses the `[request error]` log from Nitro's development fallback. H3 still logs errors, and app error handlers can log on their own. With `vitehub({ observability })` on, evlog records request errors instead of this plugin. The handler for a [thrown ViteHub error](#throw-an-error-from-a-route) runs in both cases.
+The log is plain text: the code, why, fix, and docs of the error, its `status` and `requestId`, its stack frames, and one `Caused by:` line for each error in the `cause` chain. It skips errors that a route throws on purpose with a status below 500, such as a 401. The plugin suppresses the `[request error]` log from Nitro's development fallback. H3 still logs errors, and app error handlers can log on their own. With `vitehub({ observability })` on, evlog records request errors instead of this plugin. The handler for a [thrown ViteHub error](#throw-an-error-from-a-route) runs in both cases.
 
 Keep secrets out of production diagnostics; put runtime secrets in Server Env and Secret Env. See [Troubleshooting](/docs/development/troubleshooting), [Runtime events](/docs/reference/events), and [Verification](/docs/development/verification).

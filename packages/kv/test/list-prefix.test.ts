@@ -1,37 +1,17 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { createCloudflareKVStorage } from "../src/runtime/cloudflare-kv.ts"
-import { createHostedKVStorage } from "../src/runtime/hosted-storage.ts"
 import type { RuntimeStorage } from "../src/runtime/hosted-storage.ts"
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
-})
+import { createCloudflareNamespace, fsLiteStore } from "./fixtures/setup.ts"
 
 const factories = {
   async hosted() {
-    const base = await mkdtemp(join(tmpdir(), "vitehub-kv-prefix-"))
-    tempDirs.push(base)
-    return createHostedKVStorage({ store: { driver: "fs-lite", base } })
+    return (await fsLiteStore("vitehub-kv-prefix-")).storage
   },
   async cloudflare() {
-    const values = new Map<string, string>()
-    const binding = {
-      delete: async (key: string) => { values.delete(key) },
-      get: async (key: string) => values.get(key) ?? null,
-      put: async (key: string, value: string) => { values.set(key, value) },
-      list: async ({ prefix = "" }: { prefix?: string }) => ({
-        keys: [...values.keys()].filter(key => key.startsWith(prefix)).map(name => ({ name })),
-        list_complete: true,
-      }),
-    }
-    return createCloudflareKVStorage({ binding }) as RuntimeStorage
+    const storage = createCloudflareKVStorage({ binding: createCloudflareNamespace() }) as RuntimeStorage
+    onTestFinished(() => storage.dispose())
+    return storage
   },
 }
 

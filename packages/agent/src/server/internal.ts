@@ -80,3 +80,5 @@ export function agentGeneratedRuntimeError(code: AgentGeneratedRuntimeErrorCode,
   return agentDiagnostics[code]({ message })
 }
 export { agentChannelNames, namedChannelHosts, registerAgentChannels } from "../internal/named-channels.ts"
+export { registerAgentUserData } from "../invocations/user-data.ts"
+export { clearAgentWorkspaceDefinitions } from "./workspace-reset.ts"

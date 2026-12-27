@@ -3,7 +3,7 @@ import { APIError } from "better-auth/api"
 import { decryptOAuthToken } from "better-auth/oauth2"
 import { adminRoleGrant } from "./admins.ts"
 import { checkGitHubOrgMember } from "./github.ts"
-import { authCloudflareEnv } from "./request.ts"
+import { authEnvValue } from "./request.ts"
 
 import type { Result, ResultError, ViteHubContext } from "@vite-hub/runtime"
 import type { Account, AuthContext, BetterAuthOptions, BetterAuthPlugin, User } from "better-auth"
@@ -72,8 +72,7 @@ function parseEntry(entry: string): MemberEntry {
 
 /** The entries of `VITEHUB_MEMBERS`, separated by commas. An unset or empty variable lets everyone in. */
 export function readMembers(event?: ViteHubContext): MemberEntry[] {
-  const env: Record<string, unknown> = { ...globalThis.process?.env, ...authCloudflareEnv(event) }
-  const value = env[membersVariable]
+  const value = authEnvValue(membersVariable, event)
   if (typeof value !== "string") return []
   return value.split(",").map(entry => entry.trim()).filter(Boolean).map(parseEntry)
 }

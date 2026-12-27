@@ -178,7 +178,7 @@ export interface CommentsDefinition {
   people?: CommentsPeople
   /**
    * Whether `user` may mention `person` in a thread. Suggestions leave out the people it refuses, and a message that
-   * mentions one fails. Default: `person` may read the thread.
+   * mentions one fails. Suggestions can check up to five people at once. Default: `person` may read the thread.
    */
   canMention?: (context: CommentsCanMentionContext) => boolean | Promise<boolean>
   /**

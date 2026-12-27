@@ -192,6 +192,8 @@ export default defineConfig({
 
 This connection is a default. A Definition can still set its own `connection.url` or `connection.authToken`, which win for that database.
 
+Netlify needs the same setup. A Netlify Function keeps no local SQLite file either, so a Netlify build of a SQLite Database without a remote libSQL URL, D1 over HTTP, or Postgres fails with [`DATABASE_MISSING_HOSTED_CONNECTION`](/docs/database/diagnostics/database_missing_hosted_connection). An app that turns on `database` and never uses the default Database still builds.
+
 ## Host output
 
 Nitro writes all host output. The Database package finds Definitions, generates the Drizzle runtime and schema files, and adds host bindings to the Nitro config. Your code names a database by `default` or its name, never by a provider binding.

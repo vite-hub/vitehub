@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { cliproxy, google } from "@vite-hub/gateways"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
@@ -10,6 +9,7 @@ import { agentWithSkills, antigravityDriver, defineAgent } from "../src/index.ts
 import { runAgentForTest } from "../src/test.ts"
 import { inspectAgentProvider } from "../src/provider-agent.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
+import { tempDir } from "./support/temp.ts"
 import type { AgentProviderCredentialContext } from "../src/types.ts"
 
 const inspectionContext = (): AgentProviderCredentialContext => ({
@@ -18,7 +18,7 @@ const inspectionContext = (): AgentProviderCredentialContext => ({
 })
 
 it.skipIf(process.platform === "win32")("finds the host installation with a private Antigravity Home", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agy-local-"))
+  const root = await tempDir("vitehub-agy-local-")
   try {
     vi.stubEnv("HOME", root)
     vi.stubEnv("PATH", "/usr/bin:/bin")
@@ -33,32 +33,26 @@ it.skipIf(process.platform === "win32")("finds the host installation with a priv
   }
   finally {
     vi.unstubAllEnvs()
-    await rm(root, { force: true, recursive: true })
   }
 })
 
 it.skipIf(process.platform === "win32")("checks the executable and requirements through the configured Antigravity launcher", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agy-probe-"))
-  try {
-    const binaryPath = join(root, "agy")
-    await writeFile(binaryPath, '#!/bin/sh\n[ "$1" = --version ] && [ "$GEMINI_API_KEY" = local-probe-key ]\n', { mode: 0o700 })
-    const options = {
-      provider: "antigravity" as const,
-      gateway: google({ apiKey: "local-probe-key" }),
-      launch: ({ command }: { command: string }) => ({ command }),
-      providerSettings: { binaryPath },
-      requirements: ["sh", "vitehub-missing-transport-tool"],
-    }
-    expect(await inspectAgentProvider(options, inspectionContext())).toMatchObject({ installed: true, missingCommands: ["vitehub-missing-transport-tool"] })
-    expect(await inspectAgentProvider({ ...options, requirements: [], providerSettings: { binaryPath: join(root, "missing-agy") } }, inspectionContext())).toMatchObject({ installed: false, readiness: "unavailable" })
+  const root = await tempDir("vitehub-agy-probe-")
+  const binaryPath = join(root, "agy")
+  await writeFile(binaryPath, '#!/bin/sh\n[ "$1" = --version ] && [ "$GEMINI_API_KEY" = local-probe-key ]\n', { mode: 0o700 })
+  const options = {
+    provider: "antigravity" as const,
+    gateway: google({ apiKey: "local-probe-key" }),
+    launch: ({ command }: { command: string }) => ({ command }),
+    providerSettings: { binaryPath },
+    requirements: ["sh", "vitehub-missing-transport-tool"],
   }
-  finally {
-    await rm(root, { force: true, recursive: true })
-  }
+  expect(await inspectAgentProvider(options, inspectionContext())).toMatchObject({ installed: true, missingCommands: ["vitehub-missing-transport-tool"] })
+  expect(await inspectAgentProvider({ ...options, requirements: [], providerSettings: { binaryPath: join(root, "missing-agy") } }, inspectionContext())).toMatchObject({ installed: false, readiness: "unavailable" })
 })
 
 it.each([undefined, "https://proxy.example"])("forwards the Google key and inherited Skills through Antigravity SSH and redacts failures (proxy %s)", async baseURL => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agy-ssh-"))
+  const root = await tempDir("vitehub-agy-ssh-")
   const hostKeyFile = join(root, "host")
   const identityFile = join(root, "identity")
   const binaryPath = join(root, "agy")
@@ -109,6 +103,5 @@ exit 5
   }
   finally {
     vi.unstubAllEnvs()
-    await rm(root, { force: true, recursive: true })
   }
 }, 60_000)

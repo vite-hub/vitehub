@@ -8,7 +8,13 @@ icon: i-lucide-copy
 
 An Agent preset is a ready Agent Definition with defaults, instructions, and behavior. You pick a preset, add your model and credentials, and set your project options.
 
-Import presets from `vite-hub/presets/<name>`, provided by `@vite-hub/presets`. They use ViteHub primitives such as Channels, Capabilities, and process hosts.
+Import presets from `vite-hub/presets/<name>`. They use ViteHub primitives such as Channels, Capabilities, and process hosts.
+
+Install the package next to `vite-hub`. Without it, the import fails.
+
+```bash [Terminal]
+pnpm add @vite-hub/presets @vite-hub/agent
+```
 
 ## Choose a preset
 

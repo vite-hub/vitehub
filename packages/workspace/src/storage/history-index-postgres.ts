@@ -198,7 +198,7 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
 
     async objectKey(workspace, digest) {
       const [object] = await db.select({ key: objects.digest }).from(objects)
-        .where(and(eq(objects.workspace, workspace), gte(objects.size, 0), eq(digestOf, digest))).limit(1)
+        .where(and(eq(objects.workspace, workspace), sql`${objects.size} >= 0`, eq(digestOf, digest))).limit(1)
       return object?.key
     },
 
@@ -218,8 +218,11 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
 
     async objectKeys(workspace, digests) {
       if (!digests.length) return []
-      const rows = await db.select({ key: objects.digest }).from(objects)
-        .where(and(eq(objects.workspace, workspace), gte(objects.size, 0), sql`${digestOf} in ${textValues(digests)}`))
+      const rows: Array<{ key: string }> = []
+      for (let offset = 0; offset < digests.length; offset += 500) {
+        rows.push(...await db.select({ key: objects.digest }).from(objects)
+          .where(and(eq(objects.workspace, workspace), sql`${objects.size} >= 0`, inArray(digestOf, digests.slice(offset, offset + 500)))))
+      }
       return rows.map(row => [row.key.slice(0, 64), row.key])
     },
 
@@ -237,7 +240,7 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
         const uploaded = [...new Set(keys)]
         if (uploaded.length) {
           const ready = await tx.select({ key: objects.digest }).from(objects)
-            .where(and(eq(objects.workspace, workspace), sql`${objects.digest} in ${textValues(uploaded)}`, gte(objects.size, 0)))
+            .where(and(eq(objects.workspace, workspace), sql`${objects.digest} = any(array${textValues(uploaded)})`, gte(objects.size, 0)))
           if (ready.length !== uploaded.length) return false
         }
         await tx.insert(refs).values({ workspace, ref: revision.ref }).onConflictDoNothing()
@@ -268,8 +271,8 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
         if (!removed) return false
         await tx.update(objects).set({ size: -1 }).where(and(
           eq(objects.workspace, workspace),
-          gte(objects.size, 0),
-          sql`${digestOf} in ${manifestDigests(and(eq(revisions.workspace, workspace), eq(revisions.ref, ref)))}`,
+          sql`${objects.size} >= 0`,
+          sql`${digestOf} = any(array${manifestDigests(and(eq(revisions.workspace, workspace), eq(revisions.ref, ref)))})`,
           sql`${digestOf} not in ${manifestDigests(and(eq(revisions.workspace, workspace), ne(revisions.ref, ref), eq(revisions.committed, true)))}`,
         ))
         await tx.delete(revisions).where(and(eq(revisions.workspace, workspace), eq(revisions.ref, ref)))
@@ -284,7 +287,7 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
 
     async dropMarkedObjects(workspace, keys) {
       if (!keys.length) return
-      await db.delete(objects).where(and(eq(objects.workspace, workspace), sql`${objects.digest} in ${textValues(keys)}`, lt(objects.size, 0)))
+      await db.delete(objects).where(and(eq(objects.workspace, workspace), sql`${objects.digest} = any(array${textValues(keys)})`, lt(objects.size, 0)))
     },
 
     async tombstone(workspace) {

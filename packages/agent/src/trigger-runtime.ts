@@ -9,6 +9,7 @@ import { agentHttpError, type AgentHttpError, withHttpStatus } from "./http-erro
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import { runInvocationReference } from "./invocations.ts"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
+import { readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
 
 import type {
   AgentCallbackContext,
@@ -48,7 +49,7 @@ import { agentDefinitionEnvIdentity } from "./internal/agent-definition-identity
 import { agentEnvIdentity } from "./internal/env-identity.ts"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { WorkspaceName } from "@vite-hub/workspace"
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 import { createAgentChannelState, pullAgentChannel } from "./internal/channel-state.ts"
 import type { AgentChannelStateCommit } from "./internal/channel-state.ts"
 import type { ReplayChannelResult } from "./channel-replay.ts"
@@ -141,6 +142,20 @@ async function queueAgentChannelItems<TRuntimeConfig extends AgentRuntimeConfig>
   return await admit(context as ResolvedAgentRuntimeContext, items, options)
 }
 
+const agentChannelInvocations = Symbol("vitehub.agent.channelInvocations")
+
+export interface AgentChannelTriggerInvocations {
+  agentName?: string
+  invocations: NonNullable<AgentInput["invocations"]>
+}
+
+export function readAgentChannelInvocations<TRuntimeConfig extends AgentRuntimeConfig>(
+  context: AgentChannelTriggerContext<TRuntimeConfig>,
+): AgentChannelTriggerInvocations | undefined {
+  // SAFETY: Only resolveAgentTriggers() attaches this private symbol with the Agent's invocation store and name.
+  return (context as AgentChannelTriggerContext<TRuntimeConfig> & { [agentChannelInvocations]?: AgentChannelTriggerInvocations })[agentChannelInvocations]
+}
+
 async function dispatchAgentChannelItems<TRuntimeConfig extends AgentRuntimeConfig>(
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
   context: ResolvedAgentRuntimeContext<TRuntimeConfig>,
@@ -179,12 +194,88 @@ function normalizeChannelWebhookRegistrations<TRuntimeConfig extends AgentRuntim
   }))
 }
 
-function capabilityWebhookTriggerForChannel<TRuntimeConfig extends AgentRuntimeConfig>(
-  triggers: Record<string, ResolvedAgentTriggerDefinition<TRuntimeConfig>>,
+function capabilityWebhookTriggerForChannel<
+  TRuntimeConfig extends AgentRuntimeConfig,
+  TTrigger extends { webhooks?: AgentWebhookRegistrationDefinition<TRuntimeConfig>[] },
+>(
+  triggers: Record<string, TTrigger>,
   channelId: string,
   kind: string,
-) {
+): TTrigger | undefined {
   return triggers[`${channelId}.webhook`] || (kind !== channelId ? triggers[`${kind}.webhook`] : undefined)
+}
+
+export interface AgentWebhookTriggerMatch<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+> {
+  registration: AgentWebhookRegistrationDefinition<TRuntimeConfig>
+  trigger: {
+    channelId?: string
+    definition: unknown
+    id: string
+    name: string
+    source: "capability" | "channel"
+    webhooks?: AgentWebhookRegistrationDefinition<TRuntimeConfig>[]
+  }
+}
+
+/** Resolve declared webhook registrations of an Agent without binding invocation callbacks or channel state. */
+export function resolveAgentWebhookRegistrations<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>> | AgentInput<ResolvedAgentRuntimeContext<TRuntimeConfig>>,
+): AgentWebhookTriggerMatch<TRuntimeConfig>[] {
+  // SAFETY: ResolvedAgentRuntimeContext extends AgentRuntimeContext; reading declared capabilities and channels does not invoke callbacks.
+  const input = agent as AgentInput<AgentRuntimeContext<TRuntimeConfig>>
+  // SAFETY: Declared capability definitions on an Agent Definition satisfy normalizeCapabilities' static list parameter.
+  const rawCapabilities = agentCapabilityOptions(input) as Parameters<typeof normalizeCapabilities>[0]
+  // SAFETY: normalizeCapabilities preserves the capability definitions of TRuntimeConfig when flattening static lists.
+  const capabilities = normalizeCapabilities(rawCapabilities) as AgentCapabilityDefinition<TRuntimeConfig>[]
+  const triggers: Record<string, AgentWebhookTriggerMatch<TRuntimeConfig>["trigger"]> = {}
+  for (const capability of capabilities) {
+    for (const [name, trigger] of Object.entries(capability.triggers || {})) {
+      const id = `${capability.id}.${name}` as const
+      triggers[id] = {
+        definition: trigger,
+        id,
+        name,
+        source: "capability",
+        webhooks: trigger.webhooks,
+      }
+    }
+  }
+  for (const [channelId, channel] of Object.entries(agentChannelOptions(input))) {
+    const channelWebhooks = normalizeChannelWebhookRegistrations(channelId, channel.kind, channel.webhooks)
+    const capabilityWebhookTrigger = capabilityWebhookTriggerForChannel(triggers, channelId, channel.kind)
+    if (capabilityWebhookTrigger && channelWebhooks?.length) {
+      capabilityWebhookTrigger.webhooks = [
+        ...(capabilityWebhookTrigger.webhooks || []),
+        ...channelWebhooks,
+      ]
+    }
+    for (const [name, trigger] of Object.entries(channel.triggers || {})) {
+      assertTriggerName(name, `Channel "${channelId}"`)
+      const id = `${channelId}.${name}` as const
+      if (triggers[id]) {
+        throw agentDiagnostics.AGENT_R0870({ message: `[vitehub] Duplicate Agent trigger "${id}" from Channel "${channelId}".` })
+      }
+      triggers[id] = {
+        channelId,
+        definition: trigger,
+        id,
+        name,
+        source: "channel",
+        webhooks: trigger.webhooks || channelWebhooks,
+      }
+    }
+  }
+  const matches: AgentWebhookTriggerMatch<TRuntimeConfig>[] = []
+  for (const trigger of Object.values(triggers)) {
+    for (const registration of trigger.webhooks || []) {
+      matches.push({ registration, trigger })
+    }
+  }
+  return matches
 }
 
 interface AgentTriggerResolutionOptions {
@@ -217,10 +308,6 @@ async function bindAgentTriggerCallbacks<TContext>(
     }
     const target: unknown = typeof task.agent === "function" && !hasAgentDefinition(task.agent) ? await task.agent() : task.agent
     const agent: unknown = !hasAgentDefinition(target) && isRuntimeRecord(target) && "default" in target ? target.default : target
-    const agentName: unknown = isRuntimeRecord(agent) ? agent.name : undefined
-    if (task.agent !== undefined && !(hasAgentDefinition(agent) && typeof agentName === "string" && agentName.trim())) {
-      throw agentDiagnostics.AGENT_TASK_AGENT_NAME_MISSING({ task: name, triggerId: id })
-    }
     if (task.run !== undefined && typeof task.run !== "function") throw agentDiagnostics.AGENT_TRIGGER_TASK_INVALID({ task: name, triggerId: id, problem: "run must be a function." })
     if (task.prepare !== undefined && typeof task.prepare !== "function") throw agentDiagnostics.AGENT_TRIGGER_TASK_INVALID({ task: name, triggerId: id, problem: "prepare must be a function." })
     if (task.failed !== undefined && typeof task.failed !== "function") throw agentDiagnostics.AGENT_TRIGGER_TASK_INVALID({ task: name, triggerId: id, problem: "failed must be a function." })
@@ -231,7 +318,7 @@ async function bindAgentTriggerCallbacks<TContext>(
       run?: (context: TContext, invocation: AgentTriggerAcceptedInvocation) => MaybePromise<unknown>
     }
     tasks[name] = {
-      // SAFETY: The Agent and its stable name were validated above after resolving a lazy task target.
+      // SAFETY: agentTriggerTask checks the resolved Agent and its name when a delivery selects the task.
       ...(agent ? { agent: agent as AgentInput } : {}),
       ...(failed ? { failed } : {}),
       ...(taskPrepare ? { prepare: (invocation: AgentTriggerAcceptedInvocation) => taskPrepare(context, invocation) } : {}),
@@ -308,6 +395,7 @@ export async function resolveAgentTriggers<
         agentCapabilities: channelCapabilities,
         agentName: agent.name || runtimeContext.agentIdentity?.name,
         channel,
+        ...(agent.invocations ? { [agentChannelInvocations]: { agentName: agentInvocationName(agent, context), invocations: agent.invocations } } : {}),
         ...(envIdentity ? { [agentEnvIdentity]: envIdentity } : {}),
         ...(queuedInvocation ? { queuedInvocation } : {}),
         ...(triggerState ? { channelState: triggerState } : {}),
@@ -666,6 +754,7 @@ export function agentTriggerTask<CALL_OPTIONS = unknown>(
 ): ResolvedAgentTriggerTask<CALL_OPTIONS> {
   const task = typeof name === "string" && trigger.tasks && Object.hasOwn(trigger.tasks, name) ? trigger.tasks[name] : undefined
   if (!task) throw agentDiagnostics.AGENT_TRIGGER_TASK_UNKNOWN({ task: String(name), triggerId: trigger.id })
+  if (!task.run && !taskAgentName(task.agent)) throw agentDiagnostics.AGENT_TASK_AGENT_NAME_MISSING({ task: String(name), triggerId: trigger.id })
   return task
 }
 
@@ -702,10 +791,17 @@ export async function prepareAgentTriggerInvocation<
   return { response: isResponse(output) ? output : new Response(null, { status: 204 }), trigger: invocation.trigger }
 }
 
+function taskAgentName(agent: unknown): string | undefined {
+  if (!hasAgentDefinition(agent)) return undefined
+  const name: unknown = Reflect.get(agent, "name")
+  return typeof name === "string" && name.trim() ? name : readDiscoveredAgentName(agent)
+}
+
 /** The host identity of a task Agent. Its Invocations belong to that Agent, not to the Agent that owns the trigger. */
 export function taskAgentIdentity(agent: AgentInput): { name: string } {
-  if (typeof agent.name !== "string" || !agent.name.trim()) throw agentDiagnostics.AGENT_TASK_AGENT_NAME_MISSING({})
-  return { name: agent.name }
+  const name = taskAgentName(agent)
+  if (!name) throw agentDiagnostics.AGENT_TASK_AGENT_NAME_MISSING({})
+  return { name }
 }
 
 function withTaskAgentIdentity<TContext extends object>(context: TContext, agent: AgentInput | undefined): TContext {

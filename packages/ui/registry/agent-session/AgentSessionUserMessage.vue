@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { isLongMessage } from "./core.ts";
 
 defineOptions({ name: "AgentSessionUserMessage" });
 const { text } = defineProps<{ text: string }>();
 
-const FOLD_LINES = 14;
-const FOLD_CHARACTERS = 900;
 const expanded = ref(false);
-const long = computed(() => text.length > FOLD_CHARACTERS || text.split("\n").length > FOLD_LINES);
+const long = computed(() => isLongMessage(text));
 const folded = computed(() => long.value && !expanded.value);
 </script>
 

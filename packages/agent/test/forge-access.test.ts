@@ -1,7 +1,4 @@
 import { execFile } from "node:child_process"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { promisify } from "node:util"
 
 import { describe, expect, it, vi } from "vitest"
@@ -11,6 +8,7 @@ import { defineCapability } from "../src/capability-runtime.ts"
 import { defineAgent } from "../src/index.ts"
 import { runAgentInline, streamAgentInline } from "../src/internal/agent-run.ts"
 import { forgeAccessKey, forgeGitEnvironment, readForgeAccess } from "../src/internal/forge-access.ts"
+import { tempDir } from "./support/temp.ts"
 import type { AgentCallbackContext, AgentRuntimeContext } from "../src/types.ts"
 
 function runtime(): AgentRuntimeContext {
@@ -130,17 +128,12 @@ describe("Agent forge access", () => {
       GIT_COMMITTER_EMAIL: identity.email,
     })
 
-    const repository = await mkdtemp(join(tmpdir(), "vitehub-forge-identity-"))
-    try {
-      const ambient = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== "EMAIL"))
-      const git = async (...args: string[]) => (await promisify(execFile)("git", args, { cwd: repository, env: { ...ambient, ...env } })).stdout.trim()
-      await git("init", "-q")
-      await git("commit", "--allow-empty", "-qm", "fix")
-      expect(await git("log", "-1", "--format=%an <%ae>|%cn <%ce>")).toBe(`${identity.login} <${identity.email}>|${identity.login} <${identity.email}>`)
-    }
-    finally {
-      await rm(repository, { force: true, recursive: true })
-    }
+    const repository = await tempDir("vitehub-forge-identity-")
+    const ambient = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== "EMAIL"))
+    const git = async (...args: string[]) => (await promisify(execFile)("git", args, { cwd: repository, env: { ...ambient, ...env } })).stdout.trim()
+    await git("init", "-q")
+    await git("commit", "--allow-empty", "-qm", "fix")
+    expect(await git("log", "-1", "--format=%an <%ae>|%cn <%ce>")).toBe(`${identity.login} <${identity.email}>|${identity.login} <${identity.email}>`)
   })
 
   it("commits as the identity that the github() Channel App resolves", async () => {

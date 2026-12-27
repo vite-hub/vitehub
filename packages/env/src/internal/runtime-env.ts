@@ -33,6 +33,16 @@ export function runtimeEnv(event?: Request | ViteHubContext): RuntimeEnv {
   return { ...processEnv(), ...cloudflareEnv(event), ...getViteHubTestMode()?.env }
 }
 
+/** Reads one host variable in the same precedence order as `runtimeEnv(event)` without cloning env records. */
+export function readRuntimeEnvValue(name: string, event?: Request | ViteHubContext): unknown {
+  const testEnv = getViteHubTestMode()?.env
+  if (testEnv && Object.hasOwn(testEnv, name)) return testEnv[name]
+  const cfEnv = cloudflareEnv(event)
+  if (cfEnv && Object.hasOwn(cfEnv, name)) return cfEnv[name]
+  const host = processEnv()
+  return Object.hasOwn(host, name) ? host[name] : undefined
+}
+
 /**
  * A request event: an H3 event, another event with Standard Context, or a web `Request`. An H3 event matches `{ req }`
  * even when the app does not load the types that add `~standard` to it.

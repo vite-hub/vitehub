@@ -77,6 +77,37 @@ describe("codemods CLI", () => {
     expect(await cli(["nuxt-safe-runtime-config", "--force"])).toMatchObject({ code: 1, stderr: expect.stringContaining("Unknown option --force.") })
   })
 
+  it("reports unknown codemod names when given two positional arguments", async () => {
+    const directory = await app("unknown-codemod", { "package.json": "{}\n" })
+    const result = await cli(["nuxthb", directory])
+    expect(result.code).toBe(1)
+    expect(result.stderr).toContain("nuxthb")
+    expect(result.stderr).not.toContain("Too many arguments")
+  })
+
+  it("supports --version and -v", async () => {
+    for (const flag of ["--version", "-v"]) {
+      const result = await cli([flag])
+      expect(result.code).toBe(0)
+      expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/)
+      expect(result.stderr).toBe("")
+    }
+  })
+
+  it("accepts a directory path after --", async () => {
+    const directory = await app("dash-dir", { "package.json": "{}\n" })
+    const result = await cli(["--dry-run", "--", directory])
+    expect(result.code).toBe(0)
+    expect(result.stderr).toBe("")
+  })
+
+  it("reports a clear error when given a file path instead of a directory", async () => {
+    const directory = await app("file-target", { "package.json": "{}\n" })
+    const file = join(directory, "package.json")
+    expect(await cli([file])).toMatchObject({ code: 1, stderr: expect.stringContaining("not a directory") })
+    expect(await cli(["nuxt-safe-runtime-config", file])).toMatchObject({ code: 1, stderr: expect.stringContaining("not a directory") })
+  })
+
   it("writes nothing in a dry run and prints the diff and the report", async () => {
     const input = join(fixturesDir, "env-schema/input")
     const before = await readText(input, "nuxt.config.ts")

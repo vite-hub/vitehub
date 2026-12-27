@@ -1,5 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { UserConfig } from "vite"
@@ -8,16 +7,14 @@ import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { ignored } from "@vite-hub/channels"
 import { defineAgent } from "../src/index.ts"
 import { createChannelWebhookRouteHandler, createAgentWebhookWarmup } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { agentRuntimeModule } from "../src/vite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
+import { tempLibsqlState } from "./support/libsql-state-g.ts"
 
 const hostedAgentRoot = join(import.meta.dirname, "../../../fixtures/tutorials/agents")
-const cleanups: Array<() => Promise<void> | void> = []
-
 afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
 function deferred() {
@@ -39,19 +36,9 @@ function hookAgent(secret: () => string) {
   })
 }
 
-async function libsqlState() {
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-webhook-warm-"))
-  const state = createLibsqlAgentState({ url: `file:${join(dir, "state.sqlite")}` })
-  cleanups.push(async () => {
-    await state.disconnect()
-    await rm(dir, { force: true, recursive: true })
-  })
-  return state
-}
-
 describe("webhook handler warm()", () => {
   it("resolves secrets and connects webhook State with its backend ID before the first delivery", async () => {
-    const state = await libsqlState()
+    const state = await tempLibsqlState("vitehub-webhook-warm-")
     const connect = vi.spyOn(state, "connect")
     const secret = vi.fn(() => "secret")
     const handler = createChannelWebhookRouteHandler(hookAgent(secret) as never)
@@ -64,7 +51,7 @@ describe("webhook handler warm()", () => {
   })
 
   it("rejects with the error the first delivery would get", async () => {
-    const state = await libsqlState()
+    const state = await tempLibsqlState("vitehub-webhook-warm-")
     const handler = createChannelWebhookRouteHandler(hookAgent(() => {
       throw new Error("secret store is down")
     }) as never)
@@ -134,8 +121,7 @@ describe("createAgentWebhookWarmup()", () => {
 
 async function generate(options: Record<string, unknown>) {
   const { hubAgent } = await import("../src/vite.ts")
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-ready-route-"))
-  cleanups.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-agent-ready-route-")
   await mkdir(join(root, "server", "agents"), { recursive: true })
   await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
   const plugin = hubAgent({ providers: { state: { driver: "libsql", url: "file:agent-state.sqlite" } }, ...options })

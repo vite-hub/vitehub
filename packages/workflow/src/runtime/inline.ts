@@ -1,16 +1,16 @@
 import { resolveWaitUntil } from "@vite-hub/internal/runtime/cloudflare-env"
 import { inlineWorkflowCapabilities } from "../capabilities.ts"
-import { deserializeResponse, isSerializedResponse } from "@vite-hub/runtime/internal/response"
+import { tryDeserializeResponse } from "@vite-hub/runtime/internal/response"
 
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 
 import { getWorkflowDevRecorder } from "./dev-recorder.ts"
-import { resolveDispatchObserver, toWorkflowRunSummary } from "./driver.ts"
+import { resolveDispatchObserver } from "./driver.ts"
 import { runSerializedWorkflowHandler, runWithWorkflowRetries, waitInMemory } from "./execute.ts"
 import { emitWorkflowFailed } from "./run-failed.ts"
 import { toWorkflowRunError } from "./run-error.ts"
 
-import type { WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus } from "../types.ts"
+import type { WorkflowDefinition, WorkflowDriver, WorkflowEvent, WorkflowProviderStep, WorkflowRun, WorkflowRunList, WorkflowRunStatus, WorkflowRunSummary } from "../types.ts"
 import type { WorkflowDriverListOptions, WorkflowDriverStartRequest, WorkflowDriverTarget, WorkflowRuntimeDriver } from "./driver.ts"
 
 const finishedRunLimit = 1024
@@ -89,34 +89,42 @@ function listRuns(driver: WorkflowDriver, name: string, { cursor, limit, status 
   if (Number.isNaN(before)) throw workflowErrorDiagnostics.WORKFLOW_LIST_OPTIONS_INVALID({ option: "cursor", value: JSON.stringify(cursor) })
   const matches = [...runs.values()]
     .filter(run => run.name === name && run.order < before)
-    .map(run => ({ order: run.order, run: toRun(run, driver) }))
-    .filter(({ run }) => status === undefined || run.status === status)
+    .filter(run => status === undefined || runStatus(run) === status)
     .sort((left, right) => right.order - left.order)
   const page = matches.slice(0, limit)
   return {
     cursor: matches.length > limit ? String(page.at(-1)!.order) : null,
-    items: page.map(({ run }) => toWorkflowRunSummary(run)),
+    items: page.map(run => toSummary(run, driver)),
   }
 }
 
 function toResult(value: unknown): unknown {
-  return isSerializedResponse(value) ? deserializeResponse(value) : value
+  return tryDeserializeResponse(value) ?? value
 }
 
-function toRun(run: InlineRun, driver: WorkflowDriver): WorkflowRun {
-  const status = run.paused && !finished.has(run.status) ? "paused" : run.status
+function runStatus(run: InlineRun): WorkflowRunStatus {
+  return run.paused && !finished.has(run.status) ? "paused" : run.status
+}
+
+function toSummary(run: InlineRun, driver: WorkflowDriver): WorkflowRunSummary {
   return {
     ...(run.completedAt ? { completedAt: run.completedAt } : {}),
     createdAt: run.createdAt,
-    ...(run.status === "failed" ? { error: toWorkflowRunError(run.error) } : {}),
     driver,
     id: run.id,
-    metadata: { mode: "inline" },
     name: run.name,
+    ...(run.startedAt ? { startedAt: run.startedAt } : {}),
+    status: runStatus(run),
+  }
+}
+
+function toRun(run: InlineRun, driver: WorkflowDriver): WorkflowRun {
+  return {
+    ...toSummary(run, driver),
+    ...(run.status === "failed" ? { error: toWorkflowRunError(run.error) } : {}),
+    metadata: { mode: "inline" },
     payload: run.payload,
     ...(run.status === "completed" ? { result: toResult(run.result) } : {}),
-    ...(run.startedAt ? { startedAt: run.startedAt } : {}),
-    status,
   }
 }
 

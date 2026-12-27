@@ -2,7 +2,8 @@ import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { appendAuthEvent, createDatabaseAuthEventStore } from "../src/events.ts"
-import { eventDatabase, recordSignUp } from "./event-helpers.ts"
+import { recordSignUp } from "./event-helpers.ts"
+import { managedEventDatabase } from "./support/http.ts"
 
 import type { AuthEvent } from "../src/events.ts"
 
@@ -17,7 +18,7 @@ it("saves auth.event with the type and user id only, after the store recorded it
 })
 
 function transactionStore() {
-  const { db, sqlite } = eventDatabase()
+  const { db, sqlite } = managedEventDatabase()
   const tx = { execute: db.all }
   const database = {
     ...tx,
@@ -37,9 +38,8 @@ function transactionStore() {
   return { database, sqlite, tx, store: createDatabaseAuthEventStore({ db: database }) }
 }
 
-it("joins the audit transaction only for a newly inserted auth event", async ({ onTestFinished }) => {
+it("joins the audit transaction only for a newly inserted auth event", async () => {
   const { database, sqlite, store, tx } = transactionStore()
-  onTestFinished(() => sqlite.close())
   const emitted: unknown[] = []
   installHubEventEmitter({
     listens: name => name === "auth.event",
@@ -53,9 +53,8 @@ it("joins the audit transaction only for a newly inserted auth event", async ({ 
   expect(emitted).toEqual([{ data: { type: "user.signed_up", user: "user-1" }, options: { key: first!.id, database, transaction: tx }, open: true }])
 })
 
-it("keeps the audit row on a delivery rollback and reports only the failing step", async ({ onTestFinished }) => {
+it("keeps the audit row on a delivery rollback and reports only the failing step", async () => {
   const { database, sqlite, store } = transactionStore()
-  onTestFinished(() => sqlite.close())
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
   const callbacks: string[] = []
   const attempts: unknown[] = []

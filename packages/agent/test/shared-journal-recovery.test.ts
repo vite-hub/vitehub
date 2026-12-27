@@ -128,7 +128,7 @@ function orderTurn(modelId = "vitehub-inline-chat-step-test", oversized = false)
   return { charge, chargeStarted, lookup, model, prompts, tools }
 }
 
-async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prompts: string[], options: { blockFirstRun?: boolean; leaseMs?: number; order?: ReturnType<typeof orderTurn>; stepLog?: boolean; storeTimeoutMs?: number; workflow?: boolean } = {}) {
+async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prompts: string[], options: { blockFirstRun?: boolean; failOpen?: boolean; leaseMs?: number; order?: ReturnType<typeof orderTurn>; stepLog?: boolean; storeTimeoutMs?: number; workflow?: boolean } = {}) {
   const state = createLibsqlAgentState({ url: files.state })
   const store = createLibsqlAgentInvocationStore({ url: files.journal })
   let stopped: Promise<void> | undefined
@@ -137,6 +137,7 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
     ...Object.fromEntries(Object.entries(store).map(([name, operation]) => [name, (...args: unknown[]) => stopped ? stopped.then(() => Reflect.apply(operation, store, args)) : Reflect.apply(operation, store, args)])) as typeof store,
     claim: (...[id, claimId, leaseMs, claimOptions]: Parameters<typeof store.claim>) => stopped ? stopped.then(() => false) : store.claim(id, claimId, options.leaseMs ?? leaseMs, claimOptions),
     getClaimToken: async () => undefined,
+    ...(options.failOpen ? { open: async () => { throw new Error("Store unavailable") } } : {}),
   }
   const adapter = telegramAdapter()
   const agent = defineAgent({
@@ -714,6 +715,17 @@ describe("step log of an inline Chat turn", () => {
     expect(JSON.stringify(await turns())).toContain("AGENT_INVOCATION_DRIVER_INTERRUPTED")
     expect(deployed.prompts).toEqual([])
     for (const turn of await turns()) expect(await restarted.store.getSteps(turn.id)).toEqual([])
+  })
+
+  it("runs the turn without a step log when the store does not open", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const order = orderTurn()
+    const process = await startProcess(await sharedFiles(), [], { failOpen: true, order, stepLog: true })
+    const putStep = vi.spyOn(process.store, "putStep")
+    await process.say(2102, "charge the order")
+    await vi.waitFor(() => expect(order.charge).toHaveBeenCalledOnce(), { timeout: 5_000 })
+    expect(putStep).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("runs without a step log"))
   })
 
   it("starts the turn again in the next process without a step log", async () => {

@@ -8,7 +8,7 @@
  */
 import { parseDuration, type Duration } from "@vite-hub/runtime"
 import type { WorkspaceName } from "@vite-hub/workspace"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { channelDeliveryHandlers } from "../internal/channel-delivery-handlers.ts"
 import { createSimulatedChatAdapter, isChannelSimulated } from "../internal/channel-simulation.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
@@ -125,7 +125,7 @@ export function channelAdapter<
   if (typeof kind !== "string" || !kind.trim()) {
     throw agentDiagnostics.AGENT_R0371({ message: "[vitehub] channelAdapter() requires a non-empty Channel kind." })
   }
-  const options = isChannelSimulated(kind) ? simulatedChannelOptions(kind, definitionOptions) : definitionOptions
+  const options = import.meta.dev !== false && isChannelSimulated(kind) ? simulatedChannelOptions(kind, definitionOptions) : definitionOptions
   if (options.instructions !== undefined && (typeof options.instructions !== "string" || !options.instructions.trim())) {
     throw agentDiagnostics.AGENT_R0557({ message: `[vitehub] Channel "${kind}" instructions must be a non-empty string.` })
   }

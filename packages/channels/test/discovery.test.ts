@@ -155,3 +155,13 @@ describe("readKnownChannelAdapter", () => {
     expect(await read(`${imports}const other = { adapter: fallback }\nexport default { 'adapter': bluesky({ connection: 'feed' }) }`)).toBe("bluesky")
   })
 })
+
+describe("suffix files of a framework", () => {
+  it("leaves a route file that ends in .channel.ts to its framework", async () => {
+    const root = await tempDir()
+    await touch(root, "app/routes/alerts.channel.ts", "export async function action() {\n  return Response.json({ ok: true })\n}\n")
+    await touch(root, "src/incidents.channel.ts")
+
+    expect(discoverChannelDefinitions({ rootDir: root }).map(definition => definition.name)).toEqual(["incidents"])
+  })
+})

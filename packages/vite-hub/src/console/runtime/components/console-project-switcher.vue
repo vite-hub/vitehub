@@ -442,7 +442,7 @@ const label = computed(() => props.app
               </div>
               <p v-else-if="!panel" class="vitehub-switcher__empty" role="status">Loading apps…</p>
               <div v-else-if="!apps.length" class="vitehub-switcher__empty">
-                <p>{{ query.trim() ? `No app matches “${query.trim()}”.` : `${teamName} has no apps yet.` }}</p>
+                <p :data-export-omit="query.trim() ? true : undefined">{{ query.trim() ? `No app matches “${query.trim()}”.` : `${teamName} has no apps yet.` }}</p>
                 <Button v-if="manage && !query.trim()" data-variant="outline" data-size="sm" @click="linkApp">
                   <Icon name="i-lucide-plus" class="size-4 shrink-0" aria-hidden="true" />
                   Link app

@@ -1,23 +1,16 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { github } from "@vite-hub/channels/adapters"
 import { defineAgent } from "../src/index.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
-import { createLibsqlAgentState } from "../src/state/sqlite.ts"
-
-const cleanups: Array<() => Promise<void>> = []
+import { tempLibsqlState } from "./support/libsql-state-g.ts"
 
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
   vi.restoreAllMocks()
 })
 
 async function setup(online: boolean) {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-github-metadata-"))
-  const state = createLibsqlAgentState({ url: `file:${join(directory, "state.sqlite")}` })
+  const state = await tempLibsqlState("vitehub-github-metadata-")
   const cause = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" })
   const fetcher = vi.fn(async (url: string | URL | Request) => {
     if (!online) throw new TypeError("fetch failed", { cause })
@@ -45,11 +38,7 @@ async function setup(online: boolean) {
   const handler = createChannelWebhookRouteHandler(agent as never)
   const routeOptions = { agentName: "metadata", webhookState: state }
   const stop = handler.resume(routeOptions)
-  cleanups.push(async () => {
-    await stop()
-    await state.disconnect()
-    await rm(directory, { force: true, recursive: true })
-  })
+  onTestFinished(() => stop())
   const send = () => handler(new Request("https://example.com/api/github/webhook", {
     body: JSON.stringify({
       action: "opened",

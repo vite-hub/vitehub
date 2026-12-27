@@ -211,7 +211,8 @@ export default defineEval({
 `capabilities` gets the Capabilities of the Agent and returns the list for the
 variant. When the Agent resolves its Capabilities for each Invocation, the
 function gets the resolved list. `reasoningEffort` sets the AI SDK `reasoning`
-call setting of a model-backed Driver, and `reasoningEffort` of a Codex Driver.
+call setting of a model-backed Driver, and `reasoningEffort` of a
+Codex or Claude Code Driver.
 If the model-backed Driver sets a native reasoning option that can take
 precedence, such as `providerOptions.openai.reasoningEffort`, the variant fails
 with `AGENT_EVAL_VARIANT_REASONING_CONFLICT`. Remove the named option from

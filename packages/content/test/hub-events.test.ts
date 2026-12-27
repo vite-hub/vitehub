@@ -1,18 +1,9 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { createClient } from "@libsql/client"
-import { sql } from "drizzle-orm"
-import { drizzle } from "drizzle-orm/libsql"
 import * as v from "valibot"
 import { afterEach, expect, it } from "vitest"
 
 import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
-import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
-import { registerWorkspace } from "@vite-hub/workspace/test"
 
-import { createDriver } from "../../blob/src/drivers/fs.ts"
-import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDrizzleSqliteAdapter } from "../../database/src/runtime/drizzle-adapter.ts"
 import { createEvents, installEventListeners, installEventsSeam, on } from "../../database/src/runtime/events.ts"
 import { createLibsqlDrizzle } from "../../database/src/runtime/libsql-drizzle.ts"
@@ -20,8 +11,8 @@ import { createOutbox } from "../../database/src/runtime/outbox.ts"
 import { documents } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
 import { publishedDocuments } from "../src/publish-event.ts"
+import { historyWorkspace } from "./history-workspace.ts"
 
-const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
 const emitted: { name: string, data: unknown }[] = []
 
@@ -32,21 +23,18 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function setup(tenants?: true) {
+async function contentOptions() {
   installHubEventEmitter({
     listens: () => true,
     emit: async (name, data) => { emitted.push({ name, data }) },
     stage: async () => ({ statements: [] }),
   })
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-events-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
-  const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
-  cleanup.push(() => client.close())
-  const database = drizzle({ client })
-  for (const statement of migration.split(";").filter(statement => statement.trim())) await database.run(sql.raw(statement))
-  const blob = createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") }))
-  registerWorkspace("events-site", { store: createBlobDatabaseWorkspaceStore({ blob, database, workspace: "events-site" }) })
-  const content = defineContent({ workspace: "events-site", ...(tenants ? { tenants } : {}), collections: { posts: documents({ path: "posts/**/*.md", fields: { title: v.string() } }) }, logger: false })
+  const workspace = await historyWorkspace(cleanup)
+  return { workspace, collections: { posts: documents({ path: "posts/**/*.md", fields: { title: v.string() } }) }, logger: false } as const
+}
+
+async function setup() {
+  const content = defineContent(await contentOptions())
   cleanup.push(() => content.dispose())
   return content
 }
@@ -88,7 +76,8 @@ it("emits content.publish once for each published document and nothing for a dra
 })
 
 it("names the tenant, collection, and id of each document a tenant publishes", async () => {
-  const content = await setup(true)
+  const content = defineContent({ ...await contentOptions(), tenants: true })
+  cleanup.push(() => content.dispose())
   await content.tenant("acme").collection("posts").save("nested/first", { data: { title: "In acme" }, body: "x\n" })
   await content.tenant("acme").publish()
   expect(emitted).toEqual([{ name: "content.publish", data: { path: "posts/nested/first.md", tenant: "acme", collection: "posts", id: "nested/first" } }])

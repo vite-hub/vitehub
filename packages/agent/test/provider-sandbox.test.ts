@@ -2,11 +2,10 @@ import { fixtureSession, type OpenFixtureOptions } from "./fixtures/harness-sess
 import { execFile, spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { promisify } from "node:util"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 const relayServers = vi.hoisted(() => [] as import("node:net").Server[])
 vi.mock("node:net", async (importOriginal) => {
@@ -58,9 +57,9 @@ import { defineAgent, type AgentSandboxDefinition, type AgentRuntimeConfig, code
 import { resolveAgentHealth } from "../src/health.ts"
 import { sandboxSharesHostNetwork, providerSandboxEnvironment, startProviderSandboxRelay, type ProviderSandboxSession } from "../src/internal/provider-sandbox.ts"
 import { createProviderAgentAdapter } from "../src/provider-agent.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const execFileAsync = promisify(execFile)
-const roots: string[] = []
 
 afterEach(async () => {
   await Promise.all(relayServers.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve()))))
@@ -68,7 +67,6 @@ afterEach(async () => {
   vi.unstubAllEnvs()
   sandboxCloseFailure.error = undefined
   openedSandboxSession.current = undefined
-  await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
 
 interface PullRequestOptions {
@@ -165,9 +163,7 @@ async function runLauncher(path: string, args: string[], options: { cwd: string,
 }
 
 async function temporaryRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-sandbox-"))
-  roots.push(root)
-  return root
+  return tempDir("vitehub-agent-sandbox-")
 }
 
 async function gitRepository(root: string) {
@@ -725,7 +721,7 @@ describe("Agent Sandbox provider execution", () => {
     const { first, repository } = await gitRepository(root)
     const secret = "private-home-credential"
     const sourceRoot = await mkdtemp(join(process.cwd(), ".sandbox-home-test-"))
-    roots.push(sourceRoot)
+    onTestFinished(() => rm(sourceRoot, { force: true, recursive: true }))
     const sourcePath = join(sourceRoot, "credentials")
     await writeFile(sourcePath, secret)
     const file = source === "from" ? { from: relative(process.cwd(), sourcePath) } : { contents: async () => secret }

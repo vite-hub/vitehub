@@ -81,6 +81,8 @@ export type ChannelPullOutcome = Result<ChannelPullResult, ChannelReceiveErrorCo
 
 /** What an adapter's `firehose()` takes for one connection. */
 export interface ChannelFirehoseConnectOptions {
+  /** Unix time in milliseconds when this run started. It stays the same across reconnects. */
+  startedAt?: number
   /** The record collections to read, such as `"app.bsky.feed.post"`. */
   collections: readonly string[]
   /** Start after this cursor. Without it, start at the live tail. */
@@ -523,9 +525,10 @@ export interface ChannelClient<TSendOptions = never, TMessage = string, TEvent =
    */
   pull: (options?: ChannelPullOptions) => Promise<ChannelPullOutcome>
   /**
-   * Reads the adapter's live event stream until `signal` aborts, for a Daemon. It gives batches to `onEvents` and keeps
-   * the cursor of each batch after the handler resolves, in the store of `pull()`. When the connection drops, it
-   * reconnects with backoff from the kept cursor, so no handled event comes again. Without a `firehose()` on the
+   * Reads the adapter's live event stream until `signal` aborts, for a Daemon. It gives batches to `onEvents` and advances
+   * the in-memory cursor after each successful batch. It saves progress every 30 seconds and before reconnecting
+   * or stopping. Make handlers safe to replay because a crash can repeat batches since the last checkpoint.
+   * It reconnects with backoff when the connection drops. Without a `firehose()` on the
    * adapter, it returns `CHANNEL_OPERATION_UNSUPPORTED`.
    *
    * ```ts

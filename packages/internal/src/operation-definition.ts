@@ -76,7 +76,7 @@ export interface OperationApp {
    */
   event?: unknown
   /**
-   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, and `content.restore`
+   * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, `content.restore`, `content.revert`, and `content.rebase`
    * only when the developer allowed it. Defaults to false, so a model cannot take over a document that a person is editing.
    */
   overrideLeases?: boolean
@@ -122,6 +122,11 @@ export interface OperationFields<Input> {
    * when `console.invoke` is on, which is the default in development and off in a production build.
    */
   invoke?: true
+  /**
+   * The operation does a part of its work in each call. While work remains, its output has `next`. The CLI and a Console
+   * action with `resume` call it again with the input `cursor` set to `next` until the output has no `next`.
+   */
+  resume?: true
 }
 
 type WhocallsFields<Input, Output, Accepts> = Omit<WhocallsDefinition<OperationApp, Input, Output, Accepts>, "allow" | "input" | "name" | "output">
@@ -203,7 +208,7 @@ export const defaultRequestBytes: number = 64 * 1_024
 const consoleCommandNames: readonly string[] = ["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access", "trash"]
 
 /** The top-level setup commands of the CLI, such as `vitehub status`. They run before the project config loads. */
-export const setupCommandNames: readonly string[] = ["init", "add", "remove", "status", "catalog", "link", "unlink", "deploy", "deployments", "drain", "login", "logout", "update", ...consoleCommandNames]
+export const setupCommandNames: readonly string[] = ["init", "add", "remove", "status", "catalog", "link", "unlink", "deploy", "deployments", "plugin", "drain", "login", "logout", "update", ...consoleCommandNames]
 
 /** CLI namespaces owned by built-in commands. */
 export const reservedOperationNamespaces: readonly string[] = ["inspect", "provision", "seed", ...setupCommandNames]
@@ -211,9 +216,22 @@ export const reservedOperationNamespaces: readonly string[] = ["inspect", "provi
 /** The flags that every generated CLI command reads itself: the global flags of whocalls `createCli`. */
 export const reservedOperationFlags: readonly string[] = ["color", "format", "full", "help", "input", "json", "max-chars", "no-input", "non-interactive", "quiet", "read-only", "timeout", "verbose", "version", "yes"]
 
+const reservedOperationFlagSet: ReadonlySet<string> = new Set(reservedOperationFlags)
+const valibotObjectSchemaTypes: ReadonlySet<string> = new Set(["object", "strict_object", "loose_object", "object_with_rest"])
+
 function withJsonSchema<Accepts, Value>(schema: StandardSchemaV1<Accepts, Value>): StandardSchemaV1<Accepts, Value> & StandardJSONSchemaV1<Accepts, Value> {
   // SAFETY: `withValibotJsonSchema` adds Standard JSON Schema to a valibot schema, and whocalls rejects any other schema without it.
   return withValibotJsonSchema(schema) as StandardSchemaV1<Accepts, Value> & StandardJSONSchemaV1<Accepts, Value>
+}
+
+export function operationInputKeys(schema: StandardSchemaV1): string[] {
+  const standard = schema["~standard"]
+  if (standard.vendor === "valibot" && Reflect.get(schema, "kind") === "schema" && valibotObjectSchemaTypes.has(String(Reflect.get(schema, "type")))) {
+    const entries = Reflect.get(schema, "entries")
+    if (isObject(entries)) return Object.keys(entries)
+  }
+  const properties = standardJsonSchema(schema, "input")?.properties
+  return isObject(properties) ? Object.keys(properties) : []
 }
 
 function flagName(key: string): string {
@@ -237,10 +255,14 @@ export function defineOperation<Input, Output, Accepts>(definition: OperationIni
   checkFields(name, definition)
   const { output, ...rest } = definition
   const input = withJsonSchema(definition.input)
-  const properties = standardJsonSchema(input, "input")?.properties
-  const clashes = isObject(properties) && definition.exclude?.cli === undefined ? Object.keys(properties).filter(key => flags.includes(flagName(key))) : []
-  if (clashes.length) {
-    throw invalidDefinition(name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it or set \`exclude.cli\`.`)
+  if (definition.exclude?.cli === undefined) {
+    const keys = operationInputKeys(input)
+    const clashes = flags === reservedOperationFlags
+      ? keys.filter(key => reservedOperationFlagSet.has(flagName(key)))
+      : keys.filter(key => flags.includes(flagName(key)))
+    if (clashes.length) {
+      throw invalidDefinition(name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it or set \`exclude.cli\`.`)
+    }
   }
   const operation = defineWhocallsOperation<OperationApp>()({ ...rest, name: name ?? "", input, ...(output ? { output: withJsonSchema(output) } : {}) })
   if (name === undefined) return { ...operation, name: undefined }

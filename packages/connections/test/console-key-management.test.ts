@@ -1,11 +1,12 @@
 import { createConsoleKeyPair, signConsoleRequest } from "@vite-hub/internal/console-signature"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { runConnectionsCli } from "../src/cli.ts"
 import { createConnectionsHandler } from "../src/http.ts"
 import { createTestRuntime } from "./helpers.ts"
+import { createCliHarness, createTestHandler } from "./support/http.ts"
 
 const url = "https://app.example.com"
+const endpoint = `${url}/_vitehub/connections`
 let pair: Awaited<ReturnType<typeof createConsoleKeyPair>>
 
 beforeEach(async () => {
@@ -19,15 +20,13 @@ afterEach(() => {
 })
 
 function run(command: string, args: string[], env: Record<string, string>, actor: Parameters<typeof createConnectionsHandler>[0]["actor"] = "console-key") {
-  const handler = createConnectionsHandler({ actor, runtime: () => createTestRuntime().runtime })
-  const output = { stderr: "", stdout: "" }
-  const context = {
-    env,
-    stderr: { write: (chunk: string | Uint8Array) => (output.stderr += String(chunk)) },
-    stdout: { write: (chunk: string | Uint8Array) => (output.stdout += String(chunk)) },
-  }
-  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => handler.fetch(new Request(input, init)))
-  return { fetch, output, done: runConnectionsCli(command, [...args, "--url", url], context, { fetch }) }
+  const cli = createCliHarness({ actor, env, runtime: () => createTestRuntime().runtime, url })
+  return { output: cli.output, done: cli.run(command, args) }
+}
+
+async function signedPost(body: string, options: { requestOrigin?: string, signedBody?: string } = {}) {
+  const headers = await signConsoleRequest({ body: options.signedBody ?? body, caller: { via: "cli" }, key: { name: "CI", privateKey: pair.privateKey }, method: "POST", url: endpoint })
+  return new Request(`${options.requestOrigin ?? url}/_vitehub/connections`, { body, headers: { ...headers, "content-type": "application/json", origin: url }, method: "POST" })
 }
 
 describe("management with a Console key", () => {
@@ -38,31 +37,24 @@ describe("management with a Console key", () => {
   })
 
   it("parses the verified bytes of a request at the 64 KiB limit", async () => {
-    const handler = createConnectionsHandler({ actor: "console-key", runtime: () => createTestRuntime().runtime })
-    const endpoint = `${url}/_vitehub/connections`
+    const { handler } = createTestHandler({ actor: "console-key" })
     const body = JSON.stringify({ action: "list" }).padEnd(64 * 1024, " ")
-    const headers = await signConsoleRequest({ body, caller: { via: "cli" }, key: { name: "CI", privateKey: pair.privateKey }, method: "POST", url: endpoint })
-    const response = await handler.fetch(new Request(endpoint, { body, headers: { ...headers, "content-type": "application/json", origin: url }, method: "POST" }))
+    const response = await handler.fetch(await signedPost(body))
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ connections: [{ name: "mail" }] })
   })
 
   it("uses the configured Agent origin for a Node request behind a proxy", async () => {
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", { agents: { bot: url, other: "https://other.example.com" } })
-    const handler = createConnectionsHandler({ actor: "console-key", agentName: "bot", runtime: () => createTestRuntime().runtime })
-    const body = JSON.stringify({ action: "list" })
-    const headers = await signConsoleRequest({ body, caller: { via: "cli" }, key: { name: "CI", privateKey: pair.privateKey }, method: "POST", url: `${url}/_vitehub/connections` })
-    const request = Object.assign(new Request("http://internal:3000/_vitehub/connections", { body, headers: { ...headers, "content-type": "application/json", origin: url }, method: "POST" }), { runtime: { node: {} } })
+    const { handler } = createTestHandler({ actor: "console-key", agentName: "bot" })
+    const request = Object.assign(await signedPost(JSON.stringify({ action: "list" }), { requestOrigin: "http://internal:3000" }), { runtime: { node: {} } })
     expect((await handler.fetch(request)).status).toBe(200)
   })
 
   it("requires a configured origin for signed Node requests", async () => {
     vi.stubGlobal("__VITEHUB_PUBLIC_URL__", {})
-    const handler = createConnectionsHandler({ actor: "console-key", agentName: "bot", runtime: () => createTestRuntime().runtime })
-    const endpoint = `${url}/_vitehub/connections`
-    const body = JSON.stringify({ action: "list" })
-    const headers = await signConsoleRequest({ body, caller: { via: "cli" }, key: { name: "CI", privateKey: pair.privateKey }, method: "POST", url: endpoint })
-    const request = Object.assign(new Request(endpoint, { body, headers: { ...headers, "content-type": "application/json", origin: url }, method: "POST" }), { runtime: { node: {} } })
+    const { handler } = createTestHandler({ actor: "console-key", agentName: "bot" })
+    const request = Object.assign(await signedPost(JSON.stringify({ action: "list" })), { runtime: { node: {} } })
     const response = await handler.fetch(request)
     expect(response.status).toBe(500)
     expect(await response.json()).toMatchObject({ error: { code: "CONSOLE_SIGNATURE_ORIGIN" } })
@@ -89,10 +81,8 @@ describe("management with a Console key", () => {
   })
 
   it("rejects a body that is not the signed body", async () => {
-    const handler = createConnectionsHandler({ actor: "console-key", runtime: () => createTestRuntime().runtime })
-    const endpoint = `${url}/_vitehub/connections`
-    const headers = await signConsoleRequest({ body: JSON.stringify({ action: "list" }), caller: { via: "cli" }, key: { name: "CI", privateKey: pair.privateKey }, method: "POST", url: endpoint })
-    const response = await handler.fetch(new Request(endpoint, { body: JSON.stringify({ action: "revoke", name: "mail" }), headers: { ...headers, "content-type": "application/json", origin: url }, method: "POST" }))
+    const { handler } = createTestHandler({ actor: "console-key" })
+    const response = await handler.fetch(await signedPost(JSON.stringify({ action: "revoke", name: "mail" }), { signedBody: JSON.stringify({ action: "list" }) }))
     expect(response.status).toBe(401)
     expect(await response.json()).toMatchObject({ error: { code: "CONSOLE_SIGNATURE_BODY" } })
   })

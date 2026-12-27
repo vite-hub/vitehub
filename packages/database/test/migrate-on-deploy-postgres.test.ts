@@ -54,6 +54,13 @@ describe("migrateOnDeploy for Postgres", () => {
     }))
   })
 
+  it("stops before migrating when only a different Postgres server is configured for Supabase", async () => {
+    const config = await postgresProject({ dialect: "postgresql", driver: "supabase" })
+    await expect(migratePostgresOnDeploy(config, { VITEHUB_MIGRATE_ON_DEPLOY: "1", PGHOST: "localhost" })).rejects.toMatchObject({
+      code: "DATABASE_MIGRATE_ON_DEPLOY_URL_MISSING",
+    })
+  })
+
   it("migrates only in a deploy build", async () => {
     const config = await postgresProject()
     await expect(migratePostgresOnDeploy(config, {})).resolves.toBeUndefined()
@@ -71,7 +78,7 @@ describe("migrateOnDeploy for Postgres", () => {
     })
   })
 
-  it.skipIf(!url)("applies the pending migrations once to the URL database, not PGDATABASE", async () => {
+  it.skipIf(!url).each(["connection.url", "supabase"])("applies pending migrations once to the %s database even with PGDATABASE set", async (source) => {
     const admin = postgres(url!, { max: 1, onnotice: () => {} })
     const name = `vitehub_mod_${randomUUID().replaceAll("-", "")}`
     const fallbackName = `${name}_fallback`
@@ -82,8 +89,10 @@ describe("migrateOnDeploy for Postgres", () => {
       const fallbackUrl = await createDatabase(admin, fallbackName)
       sql = postgres(targetUrl, { max: 1, onnotice: () => {} })
       fallback = postgres(fallbackUrl, { max: 1, onnotice: () => {} })
-      const config = await postgresProject({ dialect: "postgresql", connection: { url: targetUrl } })
-      const env = { VITEHUB_MIGRATE_ON_DEPLOY: "1", PGDATABASE: fallbackName }
+      const config = await postgresProject(source === "supabase"
+        ? { dialect: "postgresql", driver: "supabase" }
+        : { dialect: "postgresql", connection: { url: targetUrl } })
+      const env = { VITEHUB_MIGRATE_ON_DEPLOY: "1", PGDATABASE: fallbackName, SUPABASE_DB_URL: source === "supabase" ? targetUrl : fallbackUrl }
       const log = vi.fn()
       await migratePostgresOnDeploy(config, env, log)
       expect(await sql`select count(*)::int as count from deploy_notes`).toEqual([{ count: 0 }])

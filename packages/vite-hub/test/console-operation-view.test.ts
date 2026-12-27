@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { parseConsoleContributedSection, parseConsoleSectionContent } from "../src/console/runtime/definitions.ts"
-import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationItems, operationLink, operationSecondary, operationStatus, operationTime, operationValue } from "../src/console/runtime/client/operation-view.ts"
+import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationItems, operationLink, operationSecondary, operationStatus, operationTime, operationValue, runOperationAction } from "../src/console/runtime/client/operation-view.ts"
 import { consoleCommentsTransport, consoleCommentSubjectLabel, isConsoleCommentThread, readConsoleCommentSession } from "../src/console/runtime/client/comment-thread.ts"
 import { consoleProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { ConsoleRequestError, requestConsoleOperation } from "../src/console/runtime/client/request.ts"
@@ -202,6 +202,28 @@ describe("operation view", () => {
     const failure = await requestConsoleOperation("fixtures.list", { fail: true }).catch(error => error)
     expect(failure).toBeInstanceOf(ConsoleRequestError)
     expect(failure).toMatchObject({ code: "COMMENTS_R0006", fix: "Add authorize.", status: 403 })
+  })
+})
+
+describe("an action with resume", () => {
+  it("calls the operation again with cursor set to next until the result has no next", async () => {
+    setConsoleProject({ origin: "", base: "" })
+    const inputs: unknown[] = []
+    vi.stubGlobal("fetch", operationRpcFetch(async (url: string, init?: RequestInit) => {
+      const input = Object(operationRpcRequest(url, init?.body).input)
+      inputs.push(input)
+      const cursor = Number(Reflect.get(input, "cursor") ?? 0)
+      return Response.json({ ok: true, value: cursor < 2 ? { done: cursor, next: cursor + 1 } : { done: cursor } })
+    }))
+    const call = { input: { index: "posts" }, operation: "search-index.rebuild" }
+    const action = { input: { index: "name" }, label: "Rebuild", operation: "search-index.rebuild" }
+    const view = parseConsoleContributedSection(describeViteHubConsoleSection({ ...section, view: { ...section.view, actions: [{ ...action, resume: true }, action] } }))?.view
+    expect(view?.kind === "operation-view" && view.actions?.map(entry => entry.resume)).toEqual([true, undefined])
+    expect(await runOperationAction(call, { ...action, resume: true })).toEqual({ done: 2 })
+    expect(inputs).toEqual([{ index: "posts" }, { cursor: 1, index: "posts" }, { cursor: 2, index: "posts" }])
+    inputs.length = 0
+    expect(await runOperationAction(call, action)).toEqual({ done: 0, next: 1 })
+    expect(inputs).toEqual([{ index: "posts" }])
   })
 })
 

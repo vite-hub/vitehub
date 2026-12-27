@@ -1,11 +1,11 @@
-import { createServer } from "node:http"
-import type { IncomingMessage, ServerResponse } from "node:http"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import type { ServerResponse } from "node:http"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { bluesky } from "../src/bluesky.ts"
 import { defineConnection } from "../src/definition.ts"
 import { createConnectionsRuntime } from "../src/runtime.ts"
 import { createStore } from "./helpers.ts"
+import { startHttpServer } from "./support/fs.ts"
 
 import type { ConnectionsRuntime } from "../src/runtime.ts"
 import type { ConnectionStore } from "../src/store.ts"
@@ -23,14 +23,13 @@ interface Hit {
 }
 
 interface Listener {
-  close: () => Promise<void>
   hits: Hit[]
   origin: string
 }
 
 async function listen(route: (hit: Hit, response: ServerResponse) => void | Promise<void>): Promise<Listener> {
   const hits: Hit[] = []
-  const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
+  const { origin } = await startHttpServer(async (request, response) => {
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(Buffer.from(chunk))
     const hit: Hit = {
@@ -43,10 +42,7 @@ async function listen(route: (hit: Hit, response: ServerResponse) => void | Prom
     hits.push(hit)
     await route(hit, response)
   })
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
-  if (!address || typeof address === "string") throw new Error("no port")
-  return { close: () => new Promise(resolve => server.close(() => resolve())), hits, origin: `http://127.0.0.1:${address.port}` }
+  return { hits, origin }
 }
 
 function json(response: ServerResponse, status: number, body: unknown): void {
@@ -113,10 +109,6 @@ describe("bluesky()", () => {
     evil = await listen((_hit, response) => json(response, 200, {}))
     pds = await fakePds(clock, evil)
     store = createStore()
-  })
-
-  afterEach(async () => {
-    await Promise.all([pds.close(), evil.close()])
   })
 
   it("signs in with the app password and inspects the DID and handle without secrets", async () => {

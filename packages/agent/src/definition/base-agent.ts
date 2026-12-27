@@ -24,7 +24,7 @@ import {
   baseAgentCapabilitiesResolver,
   resolveStaticCapabilityTools,
 } from "../capability-runtime.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { prepareAgentTools } from "../tool-runtime.ts"
 import { withAgentToolJsonSchema } from "../tool-schema.ts"
 import type {
@@ -232,16 +232,24 @@ export function defineBaseAgent<
       ? async context => (await import("../internal/chatgpt-model.ts")).chatgptLanguageModel(modelGateway, String(driver.model), context)
       : driver.model
     : undefined
+  let modelAdapter: Promise<AgentAdapter<CALL_OPTIONS>> | undefined
   let providerAdapter: Promise<AgentAdapter<CALL_OPTIONS>> | undefined
   const resolveBaseAgent: BaseAgentResolver<TRuntimeConfig, CALL_OPTIONS> = async (context) => {
     const resolvedAdapter = driver.kind === "model"
-      // SAFETY: Model driver fields satisfy createAiSdkAdapter and return an adapter for CALL_OPTIONS.
-      ? (await import("../ai-sdk.ts")).createAiSdkAdapter({
-          execution: driver.execution,
-          gateway: driver.gateway,
-          instructions: driver.instructions,
-          model: driver.model,
-        } as never) as AgentAdapter<CALL_OPTIONS>
+      ? await (modelAdapter ??= import("../ai-sdk.ts").then(({ createAiSdkAdapter }) => {
+          // SAFETY: Model driver fields satisfy AiSdkAdapterOptions when creating the AI SDK adapter.
+          const adapterOptions = {
+            execution: driver.execution,
+            gateway: driver.gateway,
+            instructions: driver.instructions,
+            model: driver.model,
+          } as Parameters<typeof createAiSdkAdapter>[0]
+          // SAFETY: createAiSdkAdapter returns the model-backed AgentAdapter for CALL_OPTIONS.
+          return createAiSdkAdapter(adapterOptions) as AgentAdapter<CALL_OPTIONS>
+        }).catch((error: unknown) => {
+          modelAdapter = undefined
+          throw error
+        }))
       : driver.kind === "provider"
           ? await (providerAdapter ??= driver.runtime().then(module => module.createProviderAgentAdapter<CALL_OPTIONS, TRuntimeConfig>({
             sandbox,
@@ -255,6 +263,7 @@ export function defineBaseAgent<
             gateway: driver.gateway,
             instructions: driver.instructions,
             isolated: driver.isolated,
+            plugins: driver.plugins,
             onFallback: driver.onFallback,
             launch: driver.launch,
             model: driver.model,

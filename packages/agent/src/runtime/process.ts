@@ -239,9 +239,10 @@ async function readCgroupResources(signal: AbortSignal): Promise<(Omit<ProcessRe
   if (relative === undefined) return
   const mountinfo = await readOptionalCgroupFile("/proc/self/mountinfo", signal)
   if (mountinfo === undefined) return
+  const cgroupMounts = mountinfo.split("\n").filter(line => line.includes("cgroup2")).join("\n")
   const roots: { path: string, rootCandidate: boolean }[] = []
   for (let member = relative; ; member = posix.dirname(member)) {
-    const root = resolveLinuxCgroupV2Path(mountinfo, member)
+    const root = resolveLinuxCgroupV2Path(cgroupMounts, member)
     if (root === undefined) break
     roots.push({ path: root, rootCandidate: member === "/" })
     if (member === "/") break

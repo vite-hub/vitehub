@@ -7,6 +7,7 @@ import { promisify } from 'node:util'
 import { recordProviderCheckout } from '@vite-hub/agent'
 import { invariantError } from '@vite-hub/internal/invariant'
 import { presetsErrorDiagnostics } from '../error-diagnostics.ts'
+import { removeTrees } from '../internal/remove-tree.ts'
 
 const exec = promisify(execFile)
 
@@ -292,7 +293,7 @@ export async function preparePersistentGitHubPullRequestWorkspace(
     if (reason) {
       await rm(join(metadata, 'vitehub-install.json'), { force: true })
       const entries = (await readdir(destination)).filter(entry => entry !== '.git')
-      await Promise.all(entries.map(entry => rm(join(destination, entry), { recursive: true, force: true, maxRetries: 3 })))
+      await removeTrees(entries.map(entry => join(destination, entry)))
       await git(destination, ['reset', '--hard', '--quiet', expected])
     }
     assertProviderCheckout(await git(destination, ['rev-parse', 'HEAD']) === expected && JSON.stringify(await remoteUrls(destination)) === JSON.stringify(remotes))

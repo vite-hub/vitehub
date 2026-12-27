@@ -28,7 +28,7 @@ export function kv(options: KVCapabilityOptions = {}): AgentCapabilityDefinition
 }
 
 function normalizeKVKey(key: string): string {
-  return (key.split("?")[0] || "").replace(/[/\\]/g, ":").replace(/:+/g, ":").replace(/^:|:$/g, "")
+  return key.replace(/[/\\]/g, ":").replace(/:+/g, ":").replace(/^:|:$/g, "")
 }
 
 function hasDotSegment(key: string): boolean {
@@ -38,13 +38,13 @@ function hasDotSegment(key: string): boolean {
 function kvScope(prefix: string | undefined): string | undefined {
   if (prefix === undefined) return
   const scope = typeof prefix === "string" ? normalizeKVKey(prefix.trim()) : ""
-  if (!scope || hasDotSegment(scope)) throw agentDiagnostics.AGENT_STORAGE_PREFIX_INVALID({ capability: "kv", prefix })
+  if (!scope || scope.includes("?") || hasDotSegment(scope)) throw agentDiagnostics.AGENT_STORAGE_PREFIX_INVALID({ capability: "kv", prefix })
   return scope
 }
 
 function inKVScope(key: string, scope: string): boolean {
   const normalized = normalizeKVKey(key)
-  return normalized.startsWith(`${scope}:`) && !hasDotSegment(normalized)
+  return !key.includes("?") && normalized.startsWith(`${scope}:`) && !hasDotSegment(normalized)
 }
 
 function scopedKVKey(key: string, scope: string | undefined, label: string): string {

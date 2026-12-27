@@ -1,19 +1,14 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
-import { chmod, lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, expect, it } from "vitest"
+import { expect, it, onTestFinished } from "vitest"
 import { assertTrustedBrowserCache } from "../src/internal/browser-cache.ts"
-
-const roots: string[] = []
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
+import { tempDir } from "./support/temp.ts"
 
 async function fixture() {
-  const parent = await mkdtemp(join(tmpdir(), "vh-cache-trust-"))
-  roots.push(parent)
+  const parent = await tempDir("vh-cache-trust-")
   const root = join(parent, "cache")
   await mkdir(root, { mode: 0o700 })
   await writeFile(join(root, "cli"), "executable", { mode: 0o755 })
@@ -61,7 +56,7 @@ it("rejects cache roots and command links pointing outside the cache", async () 
 
 it.skipIf(process.getuid?.() !== 0)("prevents another OS user from injecting a command after claiming a missing root", async () => {
   const root = join(tmpdir(), `vh-cache-claim-${crypto.randomUUID()}`)
-  roots.push(root)
+  onTestFinished(() => rm(root, { force: true, recursive: true }))
   await assertTrustedBrowserCache(root)
   const { stdout } = await promisify(execFile)(process.execPath, ["-e", `
     const fs = require('node:fs');

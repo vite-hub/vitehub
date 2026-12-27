@@ -4,7 +4,7 @@ definePageMeta({ layout: "docs" });
 useSeoMeta({
   title: "Templates",
   ogTitle: "Templates",
-  description: "Start a ViteHub application from a published GitHub template. Each template links to its source and the first file to open.",
+  description: "Start a ViteHub app from a template with one command. Each template gives the command, a prompt for your coding agent, and the first file to open.",
 });
 </script>
 

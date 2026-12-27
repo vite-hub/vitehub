@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import { expectTypeOf, test } from "vitest";
+import { cloneVNode, type VNode } from "vue";
 import {
   CodeView,
   FileView,
@@ -19,6 +20,7 @@ import {
   type TraceStepView,
 } from "../src/index.ts";
 import type { ViteHubUIMessage, ViteHubUISession } from "../src/index.ts";
+import type { MarkerSlots } from "../src/components/marker.ts";
 
 const file: FileContents = { contents: "export const ready = true\n", name: "ready.ts" };
 const fileDiff = getSingularPatch(`--- a/ready.ts
@@ -66,4 +68,10 @@ test("types the motion option of createViteHubUI", () => {
   expectTypeOf<MotionPressMode>().toEqualTypeOf<"buttons" | "opt-in" | "all">();
   // @ts-expect-error A press mode is one of the three names.
   createViteHubUI({ motion: { press: "links" } });
+});
+
+test("the Vue Marker render slot receives its content as a VNode", () => {
+  const slots: MarkerSlots = { render: ({ children }) => cloneVNode(children) };
+  expectTypeOf(slots).toEqualTypeOf<MarkerSlots>();
+  expectTypeOf<Parameters<NonNullable<MarkerSlots["render"]>>[0]["children"]>().toEqualTypeOf<VNode>();
 });

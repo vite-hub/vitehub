@@ -42,8 +42,8 @@ build and run `pnpm vitehub inspect output` (see
 [Inspect Definitions and Provider Output](/docs/cli/inspect#inspect-definitions-and-provider-output)).
 
 A build also fails when the host cannot give a feature you turned on. For
-example, `queue: true` fails on `netlify` and `deno`, and
-`rateLimit: true` fails on `netlify` and `deno`. Turn the feature off
+example, `queue: true` fails on `deno`, and `rateLimit: true` fails on
+`netlify` and `deno`. Turn the feature off
 or set a provider in its package. The
 [support matrix](/docs/hosts/support-matrix) lists providers per host.
 

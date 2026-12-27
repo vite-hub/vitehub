@@ -37,6 +37,8 @@ describe("defineSchedule", () => {
     expect(() => defineSchedule({ cron: " 0 9 * * *", run: () => {} })).toThrow(/cron string/)
     expect(() => defineSchedule({ cron: "0 9 * * *", run: "run" as never })).toThrow(/requires a `run` function/)
     expect(() => defineSchedule({ cron: "0 9 * * *", run: () => {}, id: "daily" } as never)).toThrow(/does not support the "id" option/)
+    const input = { run: () => {}, "": true, typo: true }
+    expect(() => defineSchedule(input)).toThrow(/does not support the "" option/)
     expect(() => defineSchedule({ allowRuntimeSchedules: true, cron: "0 9 * * *", run: () => {} } as never)).toThrow(/does not support the "allowRuntimeSchedules" option/)
   })
 
@@ -53,5 +55,11 @@ describe("defineSchedule", () => {
       expect(() => defineSchedule({ cron: "0 8 * * *", run: () => {}, timeZone } as never)).toThrow(/timeZone must be an IANA time zone/)
     }
     expect(() => defineSchedule({ cron: "0 8 * * *", timeZone: "PST", run: () => {} })).toThrow(/timeZone must be an IANA time zone/)
+  })
+
+  it("rejects fields and options inherited from a prototype", () => {
+    expect(() => defineSchedule(Object.create({ cron: "0 9 * * *", run: () => "inherited" }))).toThrow(/expects an object with `run`/)
+    const inheritedOption = Object.assign(Object.create({ manual: true }), { cron: "0 9 * * *", run: () => "ok" })
+    expect(() => defineSchedule(inheritedOption)).toThrow(/inherited.*manual|does not support.*manual/)
   })
 })

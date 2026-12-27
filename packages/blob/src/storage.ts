@@ -17,7 +17,7 @@ import { byteRangeBounds } from "./internal/byte-range.ts"
 import type { Result } from "@vite-hub/runtime"
 
 import type { BlobCapabilities } from "./capabilities.ts"
-import type { BlobDeletePrefixOptions, BlobDeletePrefixResult, BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobErrorCode, BlobGetOptions, BlobListOptions, BlobMultipartUpload, BlobObject, BlobPutOptions, BlobServeResponseOptions, BlobSignOptions, BlobStorage } from "./types.ts"
+import type { BlobDeletePrefixOptions, BlobDeletePrefixResult, BlobDriverAdapter, BlobDriverMultipartUpload, BlobDriverPutCondition, BlobDriverStream, BlobErrorCode, BlobGetOptions, BlobListOptions, BlobMultipartUpload, BlobObject, BlobPutOptions, BlobServeResponseOptions, BlobSignOptions, BlobStorage } from "./types.ts"
 import type { BlobImagesOptions, BlobImageTransformer } from "./media/types.ts"
 import { blobErrorDiagnostics, blobErrors } from "./error-diagnostics.ts"
 import { blobDriverCapabilities } from "./internal/driver-capabilities.ts"
@@ -26,12 +26,12 @@ import { checkBlobReadSize, readBlobBytes } from "./internal/bounded-read.ts"
 import { matchesETag, parseByteRange, selectByteRange } from "./internal/serve-request.ts"
 import { edgeCacheKey, keepInEdgeCache, matchEdgeCache } from "./internal/edge-cache.ts"
 import isBlob from "./internal/is-blob.ts"
-import { readDerivedHeader } from "./internal/derived-header.ts"
+import { fitsDerivedStreamHeader, readDerivedHeader, readDerivedStreamHeader } from "./internal/derived-header.ts"
 import { withHostPathnameLimits } from "./internal/host-limits.ts"
 import { emitBlobUpload } from "./internal/upload-event.ts"
 import { assertValidPathname, checkBlobPath, checkPathname, decodePathname, isInternalPath, isReservedPath, pathnameIssue, resolvedParts } from "./internal/pathname.ts"
 import { blobSizeToBytes } from "./internal/size.ts"
-import { createBlobMedia } from "./media/records.ts"
+import { createBlobMedia, type MediaVariantPlan } from "./media/records.ts"
 import { resolveBlobImages } from "./media/transformers.ts"
 
 const maxPartNumber = 10_000
@@ -148,23 +148,39 @@ async function hashBlob(body: Blob): Promise<string> {
 }
 
 const deleteBatchSize = 100
+const derivedRootPrefix = `${vitehubOwnedPrefix}derived/`
 
 async function derivedCachePrefix(pathname: string): Promise<string> {
-  return `${vitehubOwnedPrefix}derived/${await hashCacheKey(pathname)}/`
+  return `${derivedRootPrefix}${await hashCacheKey(pathname)}/`
+}
+
+function parseDerivedMetadata(text: string, fingerprint: string): { fingerprint: string, type: string } | undefined {
+  try {
+    return parse(object({ fingerprint: literal(fingerprint), type: string() }), JSON.parse(text))
+  }
+  catch {
+    return undefined
+  }
 }
 
 async function readDerived(cache: Blob | null, fingerprint: string): Promise<Blob | null> {
   if (!cache) return null
   const header = await readDerivedHeader(cache)
   if (!header) return null
-  try {
-    const metadata = parse(object({ fingerprint: literal(fingerprint), type: string() }),
-      JSON.parse(header.text))
-    return cache.slice(header.bodyOffset, cache.size, metadata.type)
-  }
-  catch {
+  const metadata = parseDerivedMetadata(header.text, fingerprint)
+  return metadata ? cache.slice(header.bodyOffset, cache.size, metadata.type) : null
+}
+
+async function readDerivedStream(read: BlobDriverStream, fingerprint: string): Promise<{ body: ReadableStream<Uint8Array>, size: number, type: string } | null> {
+  const header = await readDerivedStreamHeader(read.body)
+  if (!header) return null
+  const metadata = parseDerivedMetadata(header.text, fingerprint)
+  const size = read.object.size - header.bodyOffset
+  if (!metadata || !Number.isSafeInteger(size) || size < 0) {
+    await header.body.cancel()
     return null
   }
+  return { body: header.body, size, type: metadata.type }
 }
 
 const knownContentTypes = new Map<string, string>([
@@ -248,6 +264,16 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     if (isInternalPath(normalizedPathname)) return [undefined, null]
     return blobResult(op, store, () => load(normalizedPathname))
   }
+  async function hasDerivedObjects(): Promise<boolean> {
+    try {
+      const page = await driver.list({ prefix: derivedRootPrefix, limit: 1 })
+      return page.items.length > 0 || Boolean(page.cursor)
+    }
+    catch (error) {
+      logCacheFailure("derived-cache-cleanup", "Blob derived cache cleanup failed", error, () => console.error("[vitehub/blob] Derived cache cleanup failed", error))
+      return false
+    }
+  }
   async function clearDerived(pathname: string) {
     try {
       const paths = await listPrefixPaths(await derivedCachePrefix(canonical(pathname)))
@@ -264,10 +290,12 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     const reservedPrefix = resolvedParts(normalizedPrefix).length > 1 && isReservedPath(normalizedPrefix)
     return blobResult("delete", store, async () => {
       const paths = await listPrefixPaths(normalizedPrefix, path => !isInternalPath(path) && (reservedPrefix || !isReservedPath(path)))
+      if (!paths.length) return { deleted: 0 }
+      const checkDerived = paths.length === 1 || await hasDerivedObjects()
       for (let index = 0; index < paths.length; index += deleteBatchSize) {
         const batch = paths.slice(index, index + deleteBatchSize)
         await driver.delete(batch)
-        await Promise.all(batch.map(clearDerived))
+        if (checkDerived) await Promise.all(batch.map(clearDerived))
       }
       return { deleted: paths.length }
     })
@@ -284,7 +312,10 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     }
     return blobResult("delete", store, async () => {
       await driver.delete(normalizedPathnames)
-      await Promise.all(normalizedPathnames.map(clearDerived))
+      if (!normalizedPathnames.length) return
+      if (normalizedPathnames.length === 1 || await hasDerivedObjects()) {
+        await Promise.all(normalizedPathnames.map(clearDerived))
+      }
     })
   }
   const media = createBlobMedia({
@@ -481,12 +512,12 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       throw blobErrorDiagnostics.BLOB_STORE_HANDLE_NESTED({ message: "Named Blob stores are only available from the @vite-hub/blob runtime export." })
     },
   }
-  async function serveRequest(request: Request, normalizedPath: string, options: BlobServeResponseOptions): Promise<Result<Response, BlobErrorCode>> {
+  async function serveRequest(request: Request, normalizedPath: string, options: BlobServeResponseOptions, attempt = 0): Promise<Result<Response, BlobErrorCode>> {
     if (options.variant && !options.transform) {
       const [error, plan] = await blobResult("serve", store, () => media.planVariant(normalizedPath, options.variant!))
       if (error) return [error, undefined]
       if (plan) {
-        const result = await serveObject(request, plan.source, { ...options, transform: plan.transform })
+        const result = await serveObject(request, plan.source, { ...options, transform: plan.transform }, plan, () => serveRequest(request, normalizedPath, options, attempt + 1), attempt)
         const cause = result[0]?.cause
         if (!(plan.fallbackOnPhotonRejection && cause instanceof Error && "code" in cause && cause.code === "BLOB_IMAGE_INPUT_UNSUPPORTED")) return result
       }
@@ -521,8 +552,8 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     const policy = new Headers(options.headers).get("Content-Security-Policy")
     headers.set("Content-Security-Policy", policy ? `${policy}, sandbox` : "sandbox")
   }
-  async function serveObject(request: Request, normalizedPath: string, options: BlobServeResponseOptions): Promise<Result<Response, BlobErrorCode>> {
-    for (let attempt = 0; attempt < 3; attempt++) {
+  async function serveObject(request: Request, normalizedPath: string, options: BlobServeResponseOptions, plan?: MediaVariantPlan, replan?: () => Promise<Result<Response, BlobErrorCode>>, start = 0): Promise<Result<Response, BlobErrorCode>> {
+    for (let attempt = start; attempt < 3; attempt++) {
       const [error, payload] = await blobResult("serve", store, async () => {
         if (!options.transform && driver.getStream && request.method === "GET") {
           const requested = parseByteRange(request.headers.get("range"))
@@ -567,11 +598,12 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
             headers.set("Content-Length", String(range.end - range.start + 1))
             return new Response(read.body, { headers, status: 206 })
           }
-          headers.set("Content-Length", String(object.size))
+          headers.set("Content-Length", String(read.object.size))
           return new Response(read.body, { headers })
         }
 
-        const meta = await driver.head(normalizedPath)
+        const planned = attempt === start ? plan : undefined
+        const meta = planned?.object ?? await driver.head(normalizedPath)
         if (!meta) {
           await clearDerived(normalizedPath)
           return
@@ -580,13 +612,19 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
         let etag = meta.etag ? `"${await hashCacheKey([meta.etag, meta.contentType])}"` : undefined
         let sourceVersion = meta.etag
         let cachePath: string | undefined
-        let originalBody: Blob | null | undefined
+        let originalBody: Blob | null | undefined = planned?.sourceBody
         if (options.transform) {
           const sourcePath = canonical(normalizedPath)
           if (!sourceVersion) {
-            originalBody = await driver.get(normalizedPath)
-            if (!originalBody) return
-            sourceVersion = await hashBlob(originalBody)
+            if (originalBody && planned?.sourceHash) {
+              sourceVersion = planned.sourceHash
+            }
+            else {
+              originalBody = await driver.get(normalizedPath)
+              if (!originalBody) return
+              sourceVersion = await hashBlob(originalBody)
+              if (planned?.sourceHash && planned.sourceHash !== sourceVersion) return false
+            }
           }
           const fingerprint = await hashCacheKey([
             sourcePath, sourceVersion, meta.contentType, options.transform.key,
@@ -595,10 +633,21 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           cachePath = `${await derivedCachePrefix(sourcePath)}${await hashCacheKey(options.transform.key)}`
         }
 
+        async function plannedSourceChanged() {
+          if (!planned?.sourceBody) return false
+          if (meta?.etag) {
+            const snapshot = await driver.head(normalizedPath, { fresh: true })
+            return snapshot?.etag !== meta.etag || snapshot?.contentType !== meta.contentType
+          }
+          const current = await driver.get(normalizedPath)
+          return !current || await hashBlob(current) !== sourceVersion
+        }
+
         const headers = responseHeaders(options, normalizedPath)
         if (etag) headers.set("ETag", etag)
         if (!options.transform) sandboxActiveContent(headers, options, meta.contentType || guessContentType(normalizedPath))
         if (["GET", "HEAD"].includes(request.method) && matchesETag(request.headers.get("if-none-match"), etag)) {
+          if (await plannedSourceChanged()) return false
           if (options.transform) sandboxActiveContent(headers, options)
           return notModified(headers)
         }
@@ -612,16 +661,58 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           return new Response(null, { headers })
         }
 
-        const cached = cachePath
-          ? await driver.get(cachePath).catch((error) => {
+        let hadCached = false
+        let body: Blob | null = null
+        const getStream = driver.getStream
+        if (cachePath && getStream && options.transform && fitsDerivedStreamHeader(options.transform.key, etag!)) {
+          const cachedStream = await (async () => {
+            try {
+              const read = await getStream.call(driver, cachePath)
+              if (!read) return null
+              hadCached = true
+              return await readDerivedStream(read, etag!)
+            }
+            catch (error) {
+              logCacheFailure("transform-cache-read", "Blob transform cache read failed", error, () => console.error("[vitehub/blob] Transform cache read failed", error), request)
+              return null
+            }
+          })()
+          if (cachedStream) {
+            try {
+              if (await plannedSourceChanged()) {
+                await cachedStream.body.cancel()
+                return false
+              }
+              const contentType = cachedStream.type || "application/octet-stream"
+              headers.set("X-Content-Type-Options", "nosniff")
+              headers.set("Content-Length", String(cachedStream.size))
+              headers.set("Content-Type", contentType)
+              sandboxActiveContent(headers, options, contentType)
+            }
+            catch (error) {
+              await cachedStream.body.cancel()
+              throw error
+            }
+            if (request.method === "HEAD") {
+              await cachedStream.body.cancel()
+              return new Response(null, { headers })
+            }
+            return new Response(cachedStream.body, { headers })
+          }
+        }
+        else if (cachePath) {
+          const cached = await driver.get(cachePath).catch((error) => {
             logCacheFailure("transform-cache-read", "Blob transform cache read failed", error, () => console.error("[vitehub/blob] Transform cache read failed", error), request)
             return null
           })
-          : null
-        let body = cachePath
-          ? await readDerived(cached, etag!)
-          : await driver.get(normalizedPath)
+          hadCached = Boolean(cached)
+          body = await readDerived(cached, etag!)
+        }
+        else {
+          body = await driver.get(normalizedPath)
+        }
         const transform = options.transform
+        if (body && transform && await plannedSourceChanged()) return false
         if (body && !transform) {
           const snapshot = await driver.head(normalizedPath)
           if (!snapshot) return
@@ -644,9 +735,10 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
               const sameVersion = meta.etag
                 ? current?.etag === meta.etag
                 : currentBody && await hashBlob(currentBody) === sourceVersion
+              if (planned?.sourceBody && (!sameVersion || current?.contentType !== meta.contentType)) return false as const
               if (current && current.contentType === meta.contentType && sameVersion) {
                 try {
-                  if (cached) await driver.delete([key])
+                  if (hadCached) await driver.delete([key])
                   await driver.put(key, new Blob([
                     JSON.stringify({ fingerprint: etag, key: transform.key, type: derived.type }), "\n", derived,
                   ]), {
@@ -692,7 +784,10 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
         return new Response(request.method === "HEAD" ? null : body.stream(), { headers, status })
       })
       if (error) return [error, undefined]
-      if (payload === false) continue
+      if (payload === false) {
+        if (replan && attempt < 2) return replan()
+        continue
+      }
       return payload === undefined
         ? [blobError("BLOB_NOT_FOUND", "serve", store), undefined]
         : [undefined, payload]

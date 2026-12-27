@@ -1,7 +1,6 @@
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
-import { is, sql, type SQL } from "drizzle-orm"
-import { PgAsyncDatabase } from "drizzle-orm/pg-core/async/db"
+import { entityKindsOf, sql, type SQL } from "drizzle-orm"
 import type { SQLiteAsyncRaw } from "drizzle-orm/sqlite-core"
 import { useDatabase } from "@vite-hub/database"
 import { trackD1Database } from "@vite-hub/database/runtime/request-stats"
@@ -139,8 +138,12 @@ function invocationDatabase(database: RuntimeDatabase): InvocationDatabase {
   }
 }
 
+function isPgAsyncDatabase(database: unknown): boolean {
+  return entityKindsOf(database)?.has("PgAsyncDatabase") ?? false
+}
+
 function postgresClient(database: RuntimeDatabase, name: string) {
-  return is(database, PgAsyncDatabase) ? agentInvocationPostgresClient(database.$client, name) : undefined
+  return isPgAsyncDatabase(database) ? agentInvocationPostgresClient(database.$client, name) : undefined
 }
 
 function runtimeDatabase(name: string): RuntimeDatabase {
@@ -155,7 +158,7 @@ function runtimeDatabase(name: string): RuntimeDatabase {
 export function databaseChatStreamSql(name = "default"): ChatStreamSql {
   const database = runtimeDatabase(name)
   const postgres = postgresClient(database, name)
-  if (postgres) return cachedChatStreamSql(postgres, () => postgresChatStreamSql(postgres))
+  if (postgres) return postgresChatStreamSql(postgres)
   const client = database.$client
   const all = database.all.bind(database)
   return cachedChatStreamSql(isRuntimeRecord(client) ? client : database, () => ({
@@ -168,7 +171,7 @@ export function databaseChatStreamSql(name = "default"): ChatStreamSql {
  * Agent Invocation store backed by a ViteHub Database. On SQLite, libSQL, and D1 it creates its table on first use.
  * On Postgres it uses the tables of `postgresAgentInvocationTables()`, which the Database migrations create.
  */
-export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocationStoreOptions = {}): AgentInvocationStore {
+export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocationStoreOptions = {}): Required<AgentInvocationStore> {
   const { database: name = "default", ...storeOptions } = options
   d1AgentInvocationRetention(storeOptions)
   const adapters = new WeakMap<object, InvocationDatabase>()
@@ -196,14 +199,13 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
       ...storeOptions,
       async database() {
         const runtimeDatabase = runtime()
-        for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
         const client = runtimeDatabase.$client
         const identity = isRuntimeRecord(client) ? client : runtimeDatabase
-        let adapter = adapters.get(identity)
-        if (!adapter) {
-          adapter = invocationDatabase(runtimeDatabase)
-          adapters.set(identity, adapter)
-        }
+        const probed = adapters.get(identity)
+        if (probed) return probed
+        for (const rows of await runBatch(runtimeDatabase, [sql`SELECT 1 AS vitehub_probe`])) statementResult(rows)
+        const adapter = adapters.get(identity) ?? invocationDatabase(runtimeDatabase)
+        adapters.set(identity, adapter)
         return adapter
       },
     })

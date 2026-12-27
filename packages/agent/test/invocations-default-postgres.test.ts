@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -19,6 +18,7 @@ import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 
 import type { Durability, DurabilityContext } from "@vite-hub/runtime/durability"
 import type { AgentInvocations } from "../src/invocations.ts"
+import { tempDirSync } from "./support/temp-dir-g.ts"
 
 const createDevPostgresDatabase = withDevPglite(createPostgresDatabase)
 const useDatabase = vi.fn()
@@ -101,38 +101,32 @@ function context(env: Record<string, string | undefined>, reports: readonly Dura
 describe("default Agent journal on a Postgres default Database", () => {
   let projectRoot: string
   beforeEach(() => {
-    projectRoot = mkdtempSync(join(tmpdir(), "vitehub-agent-default-postgres-"))
+    projectRoot = tempDirSync("vitehub-agent-default-postgres-")
     useDatabase.mockReset()
   })
   afterEach(() => {
     for (const key of globalKeys) Reflect.deleteProperty(globalThis, key)
-    rmSync(projectRoot, { force: true, recursive: true })
   })
 
   it("stores Invocations in a PGlite default Database, not in the local file", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-default-pglite-"))
+    const dataDir = tempDirSync("vitehub-agent-default-pglite-")
+    const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
+    const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+    const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
+    for (const statement of await journalMigration()) await client.exec(statement)
     try {
-      const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-      const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
-      const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
-      for (const statement of await journalMigration()) await client.exec(statement)
-      try {
-        await nodeServer(db, projectRoot)
-        const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
-        const explicit = createDatabaseAgentInvocationStore({ maxAge: false, maxRecords: false })
-        const updatedAt = "2020-01-01T00:00:00.000Z"
-        await explicit.create({ agentName: "explicit", createdAt: updatedAt, id: "keep", observations: [], status: "completed", traceId: "keep", updatedAt })
-        await shareDefaultJournal({ a: db, b: db }, projectRoot)
-        await expect(explicit.get("keep")).resolves.toMatchObject({ id: "keep" })
-        const { resolveDefaultAgentInvocationsLocation } = await import("../src/invocations/default-core.ts")
-        await expect(resolveDefaultAgentInvocationsLocation({ database: { name: "default", store: vi.fn() }, env: {}, projectRoot })).resolves.toEqual({ url: "database:default" })
-      }
-      finally {
-        await client.close()
-      }
+      await nodeServer(db, projectRoot)
+      const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
+      const explicit = createDatabaseAgentInvocationStore({ maxAge: false, maxRecords: false })
+      const updatedAt = "2020-01-01T00:00:00.000Z"
+      await explicit.create({ agentName: "explicit", createdAt: updatedAt, id: "keep", observations: [], status: "completed", traceId: "keep", updatedAt })
+      await shareDefaultJournal({ a: db, b: db }, projectRoot)
+      await expect(explicit.get("keep")).resolves.toMatchObject({ id: "keep" })
+      const { resolveDefaultAgentInvocationsLocation } = await import("../src/invocations/default-core.ts")
+      await expect(resolveDefaultAgentInvocationsLocation({ database: { name: "default", store: vi.fn() }, env: {}, projectRoot })).resolves.toEqual({ url: "database:default" })
     }
     finally {
-      rmSync(dataDir, { force: true, recursive: true })
+      await client.close()
     }
   }, 30_000)
 
@@ -149,40 +143,35 @@ describe("default Agent journal on a Postgres default Database", () => {
       agentName: "billing", createdAt: "2026-11-01T10:02:00.000Z", error: { message: "card declined" }, id: "inv-file-failed", observations: [], status: "failed", traceId: "trace-2", updatedAt: "2026-11-01T10:03:00.000Z",
     })
     journalClient.close()
-    const dataDir = mkdtempSync(join(tmpdir(), "vitehub-agent-default-pglite-"))
+    const dataDir = tempDirSync("vitehub-agent-default-pglite-")
     const ids = (result: { invocations: ReadonlyArray<{ id: string }> }) => result.invocations.map(invocation => invocation.id)
+    const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
+    const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
+    const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
+    for (const statement of await journalMigration()) await client.exec(statement)
     try {
-      const definition = defineDatabase({ dialect: "postgresql", driver: "pglite", schema: {} })
-      const db = createDevPostgresDatabase(definition, { binding: "DB" }, { dataDir, migrationsDir: join(dataDir, "migrations") })
-      const client = db.$client as { exec: (sql: string) => Promise<unknown>, close: () => Promise<void> }
-      for (const statement of await journalMigration()) await client.exec(statement)
+      const upgradedWithoutPin = await nodeServer(db, projectRoot)
+      expect(ids(await upgradedWithoutPin.invocations.list())).toEqual([])
+      vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "file:.vitehub/data/agent-invocations.sqlite")
       try {
-        const upgradedWithoutPin = await nodeServer(db, projectRoot)
-        expect(ids(await upgradedWithoutPin.invocations.list())).toEqual([])
-        vi.stubEnv("VITEHUB_AGENT_INVOCATIONS_DATABASE_URL", "file:.vitehub/data/agent-invocations.sqlite")
-        try {
-          const pinnedByEnv = await nodeServer(db, projectRoot)
-          expect(ids(await pinnedByEnv.invocations.list())).toEqual(["inv-file-failed", "inv-file-completed"])
-        }
-        finally {
-          vi.unstubAllEnvs()
-        }
-        const pinnedByConfig = await nodeServer(db, projectRoot, { databaseUrl: "file:.vitehub/data/agent-invocations.sqlite" })
-        expect(ids(await pinnedByConfig.invocations.list())).toEqual(["inv-file-failed", "inv-file-completed"])
-        await expect(pinnedByConfig.invocations.get("inv-file-completed")).resolves.toMatchObject({
-          agentName: "support",
-          observations: [expect.objectContaining({ name: "agent.tool.call" })],
-          status: "completed",
-        })
-        await expect(pinnedByConfig.invocations.get("inv-file-failed")).resolves.toMatchObject({ error: { message: "card declined" }, status: "failed" })
-        expect(ids(await (await nodeServer(db, projectRoot)).invocations.list())).toEqual([])
+        const pinnedByEnv = await nodeServer(db, projectRoot)
+        expect(ids(await pinnedByEnv.invocations.list())).toEqual(["inv-file-failed", "inv-file-completed"])
       }
       finally {
-        await client.close()
+        vi.unstubAllEnvs()
       }
+      const pinnedByConfig = await nodeServer(db, projectRoot, { databaseUrl: "file:.vitehub/data/agent-invocations.sqlite" })
+      expect(ids(await pinnedByConfig.invocations.list())).toEqual(["inv-file-failed", "inv-file-completed"])
+      await expect(pinnedByConfig.invocations.get("inv-file-completed")).resolves.toMatchObject({
+        agentName: "support",
+        observations: [expect.objectContaining({ name: "agent.tool.call" })],
+        status: "completed",
+      })
+      await expect(pinnedByConfig.invocations.get("inv-file-failed")).resolves.toMatchObject({ error: { message: "card declined" }, status: "failed" })
+      expect(ids(await (await nodeServer(db, projectRoot)).invocations.list())).toEqual([])
     }
     finally {
-      rmSync(dataDir, { force: true, recursive: true })
+      await client.close()
     }
   }, 30_000)
 

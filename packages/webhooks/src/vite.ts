@@ -11,7 +11,7 @@ import { listFlatDefinitions, writeFileIfChangedSync } from "@vite-hub/internal/
 import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { isPlainObject } from "@vite-hub/internal/object"
 
-import { isRunFailedEvent, resolveWebhooksRetention } from "./define.ts"
+import { isExclusiveFailureEvent, resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
 import { webhooksQueueName } from "./queue-name.ts"
 import { webhookEndpointsTableNames, webhooksTableNames } from "./table-names.ts"
@@ -90,9 +90,9 @@ export function readWebhookEventNames(source: string, file?: string): string[] {
   return value.filter((name): name is string => typeof name === "string")
 }
 
-/** Whether a webhook file listens to an event of `vite-hub/events`, that is, one that is not a failed run. */
+/** Whether a webhook file listens to an event of `vite-hub/events`, including names shared with failure alerts. */
 export function webhooksListenToEvents(webhooks: readonly DiscoveredWebhook[]): boolean {
-  return webhooks.some(webhook => readWebhookEventNames(readFileSync(webhook.file, "utf8"), webhook.file).some(name => !isRunFailedEvent(name)))
+  return webhooks.some(webhook => readWebhookEventNames(readFileSync(webhook.file, "utf8"), webhook.file).some(name => !isExclusiveFailureEvent(name)))
 }
 
 /**

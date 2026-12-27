@@ -163,6 +163,11 @@ html:where(.vh-docs).dark .shiki span {
   font-size: 0.875rem;
 }
 
+/* comark-ui puts each Markdown table in a div. The div scrolls sideways, so a wide table does not make the page wider on a phone. */
+.docs-content div:is([data-width], [data-fit]):has(> table) {
+  overflow-x: auto;
+}
+
 /* Long identifiers in prose break instead of widening the page on narrow phones. */
 .docs-content :where(p, li) > code {
   max-width: 100%;

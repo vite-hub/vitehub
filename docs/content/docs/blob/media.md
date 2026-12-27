@@ -141,7 +141,7 @@ The serve route reads variant parameters from the query string. Without them, it
 | `w` | Width in pixels. | Source width. |
 | `h` | Height in pixels. | From the width and aspect. |
 | `fit` | `inside` scales to fit the box. `cover` fills it and crops around the focal point. | `cover` when both `w` and `h` are set, otherwise `inside`. |
-| `fmt` | `webp`, `avif`, `jpeg`, `png` | `webp` |
+| `fmt` | `webp`, `avif`, `jpeg`, `png` | `webp`. [Photon](#photon-on-workers-and-node) returns `jpeg` for a JPEG source. |
 | `q` | Quality from 1 to 100. PNG stays lossless. | `blob.images.quality`, 75 |
 | `crop` | A crop name of the record. Unknown names serve the uncropped image. | None |
 
@@ -269,6 +269,7 @@ Photon reads JPEG, PNG, WebP, and GIF. It turns JPEG images upright from their E
 | `fmt=jpeg` | JPEG at the requested quality. Use it for photos. |
 | `fmt=png` | PNG without loss. |
 | `fmt=webp` | WebP without loss. `q` does nothing, and a photo is often several times larger than its JPEG. |
+| No `fmt` | JPEG for a JPEG source, WebP without loss for the others. |
 | `fmt=avif` | Photon cannot write AVIF. Explicit `photon` fails with `BLOB_IMAGE_INPUT_UNSUPPORTED`; `auto` serves the original. |
 
 `responsiveImage()` requests WebP unless you pass `format`, so pass `format: 'jpeg'` for photos.
@@ -381,7 +382,7 @@ export async function cover(pathname: string) {
 
 Render one `<source>` for each entry in `sources`, in order, followed by `<img>` with the attributes in `img`, inside a `<picture>`. Pass a second argument to `mediaPicture(record, url)` if the store has no URL.
 
-Set `images.screens` for the whole project or call `media.update(pathname, { screens: { phone: 480, desktop: 1920 }, quality: 80 })` for one file. Use one to eight distinct whole widths from 1 to 10000. Output sizes snap to `images.sizes`. A crop with the same name supplies that screen's framing or replacement. Quality accepts 1 to 100 with Sharp and Cloudflare Images. Photon writes lossless WebP, so the Console hides the quality control. If a screen uses AVIF or exceeds Photon’s input limits, it serves the selected file unchanged. Other screens can still use WebP. Pass `null` for either setting to restore the project default.
+Set `images.screens` for the whole project or call `media.update(pathname, { screens: { phone: 480, desktop: 1920 }, quality: 80 })` for one file. Use one to eight distinct whole widths from 1 to 10000. Output sizes snap to `images.sizes`. A crop with the same name supplies that screen's framing or replacement. Quality accepts 1 to 100 with Sharp and Cloudflare Images. With Photon, JPEG files become JPEG at `images.quality` and other files become lossless WebP, so the Console hides the quality control. If a screen uses AVIF or exceeds Photon’s input limits, it serves the selected file unchanged. Other screens can still use WebP. Pass `null` for either setting to restore the project default.
 
 ## Responsive images
 

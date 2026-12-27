@@ -6,7 +6,7 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { isRuntimeObject } from "../internal/runtime-type.ts"
 import { getViteHubErrorShape } from "@vite-hub/runtime"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import type { AgentCapabilityMode } from "../types.ts"
 import type { WorkspaceDefinition } from "@vite-hub/workspace"
 

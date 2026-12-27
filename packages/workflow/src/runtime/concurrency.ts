@@ -22,12 +22,27 @@ export function resetInlineWorkflowConcurrency(): void {
   inlinePlaces.clear()
 }
 
-async function takeInlinePlace(name: string, limit: number): Promise<() => void> {
+async function takeInlinePlace(name: string, limit: number, signal?: AbortSignal): Promise<() => void> {
+  signal?.throwIfAborted()
   let places = inlinePlaces.get(name)
   if (!places) inlinePlaces.set(name, places = { active: 0, waiting: [] })
   const state = places
   if (state.active < limit) state.active++
-  else await new Promise<void>(resolve => state.waiting.push(resolve))
+  else {
+    await new Promise<void>((resolve, reject) => {
+      const wake = () => {
+        signal?.removeEventListener("abort", onAbort)
+        resolve()
+      }
+      const onAbort = () => {
+        const index = state.waiting.indexOf(wake)
+        if (index !== -1) state.waiting.splice(index, 1)
+        reject(signal?.reason)
+      }
+      state.waiting.push(wake)
+      signal?.addEventListener("abort", onAbort, { once: true })
+    })
+  }
   let released = false
   return () => {
     if (released) return
@@ -63,7 +78,7 @@ export async function runInWorkflowPlace<TResult>(
 
   const { slots, step } = context
   if (!slots) {
-    const release = await takeInlinePlace(context.name, limit)
+    const release = await takeInlinePlace(context.name, limit, context.signal)
     try {
       context.signal?.throwIfAborted()
       return await run()

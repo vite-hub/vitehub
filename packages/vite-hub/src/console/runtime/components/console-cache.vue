@@ -341,6 +341,7 @@ onBeforeUnmount(() => {
             variant="naked"
             class="flex-1 py-16"
             :icon="prefix ? 'i-lucide-search' : 'i-vitehub-cache'"
+            :data-export-omit="prefix ? true : undefined"
             :title="prefix ? `No entries start with “${prefix}”` : 'The cache is empty'"
             :description="prefix ? undefined : 'Entries show here when a cached function or handler runs.'"
             :actions="prefix ? [{ label: 'Clear prefix', variant: 'ghost', onClick: clearPrefix }] : undefined"

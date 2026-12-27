@@ -49,7 +49,7 @@ pnpm vitehub database export --remote --database analytics --output backups/anal
 | --- | --- |
 | Local SQLite, or native D1 without `--remote` | Reads the file in one read transaction. |
 | Remote libSQL | Reads `connection.url` in one read transaction. |
-| Native D1 with `--remote`, or `cloudflare.http: true` | Calls the D1 export API with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. For native D1 with a remote libSQL URL, uses libSQL instead. |
+| Native D1 with `--remote`, or `cloudflare.http: true` | Calls the D1 export API with `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. The export API refuses virtual tables, so when a migration creates one, such as the FTS5 table of [Search](/docs/search), ViteHub reads each table with the D1 query API. That dump is not one snapshot: stop writes during the export. For native D1 with a remote libSQL URL, uses libSQL instead. |
 | Object-form `cloudflare.http` | Reads the tables through the proxy. |
 | Postgres | Runs `pg_dump` from `PATH`, with the password in `PGPASSWORD`. |
 

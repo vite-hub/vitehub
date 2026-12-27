@@ -15,6 +15,16 @@ export interface CDPBrowserConnection {
 
 export const cloudflareBrowserTerminated: unique symbol = Symbol("vitehub.browser.cloudflare.terminated")
 
+const cloudflareTerminators = new WeakMap<CDPClient, () => Promise<void>>()
+
+export function registerCloudflareTerminator(client: CDPClient, terminate: () => Promise<void>): void {
+  cloudflareTerminators.set(client, terminate)
+}
+
+export function getCloudflareTerminator(client: CDPClient): (() => Promise<void>) | undefined {
+  return cloudflareTerminators.get(client)
+}
+
 interface CloudflareBrowserBindingConnectionBase {
   [cloudflareBrowserTerminated]?: boolean
   binding: unknown

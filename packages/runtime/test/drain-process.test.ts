@@ -1,41 +1,32 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { isProcessRunning, signalProcess } from "../src/internal/drain-process.ts"
 
+function stubKillError(code: string, message: string): Error {
+  const error = Object.assign(new Error(message), { code })
+  const spy = vi.spyOn(process, "kill").mockImplementation(() => { throw error })
+  onTestFinished(() => { spy.mockRestore() })
+  return error
+}
+
 describe("isProcessRunning", () => {
-  afterEach(() => vi.restoreAllMocks())
-
   it("treats EPERM from kill(pid, 0) as a live process", () => {
-    vi.spyOn(process, "kill").mockImplementation(() => {
-      const error = Object.assign(new Error("operation not permitted"), { code: "EPERM" })
-      throw error
-    })
-
+    stubKillError("EPERM", "operation not permitted")
     expect(isProcessRunning(4242)).toBe(true)
   })
 
   it("treats ESRCH from kill(pid, 0) as an exited process", () => {
-    vi.spyOn(process, "kill").mockImplementation(() => {
-      const error = Object.assign(new Error("no such process"), { code: "ESRCH" })
-      throw error
-    })
-
+    stubKillError("ESRCH", "no such process")
     expect(isProcessRunning(4242)).toBe(false)
   })
 
   it("continues status polling when signal delivery is denied", () => {
-    vi.spyOn(process, "kill").mockImplementation(() => {
-      const error = Object.assign(new Error("operation not permitted"), { code: "EPERM" })
-      throw error
-    })
-
+    stubKillError("EPERM", "operation not permitted")
     expect(signalProcess(4242)).toBe("permission-denied")
   })
 
   it("rethrows signal failures other than EPERM", () => {
-    const error = Object.assign(new Error("no such process"), { code: "ESRCH" })
-    vi.spyOn(process, "kill").mockImplementation(() => { throw error })
-
+    const error = stubKillError("ESRCH", "no such process")
     expect(() => signalProcess(4242)).toThrow(error)
   })
 })

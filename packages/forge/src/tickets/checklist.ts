@@ -32,7 +32,7 @@ export function mapTasks(body: string, each: (task: TicketChecklistItem) => bool
       if (marker?.[1]![0] === fenced[0] && marker[1]!.length >= fenced.length && !marker[2]!.trim()) fenced = undefined
       return line
     }
-    if (marker) {
+    if (marker && (marker[1]![0] !== "`" || !marker[2]!.includes("`"))) {
       fenced = marker[1]
       return line
     }

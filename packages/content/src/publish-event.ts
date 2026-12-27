@@ -7,6 +7,7 @@
 import { emitCommittedHubEvent, hasHubEventListeners } from "@vite-hub/runtime/internal/hub-events"
 
 import type { ContentPublishedDocument, ContentPublishResult, ContentRef } from "./collections-runtime.ts"
+import type { ContentBaseReader } from "./overlay.ts"
 
 export async function publishedDocuments(listeners: ReadonlyArray<(collections: string[]) => Promise<void> | void>, { documents, revision }: ContentPublishResult, pathFor: (document: ContentPublishedDocument) => string, tenant: string | null): Promise<void> {
   if (!revision) return
@@ -66,6 +67,17 @@ export function createContentEvents(tenant: string | null): ContentEvents {
       draftListeners.clear()
       publishedListeners.clear()
       publishListeners.length = 0
+    },
+  }
+}
+
+/** The events of a tenant whose documents merge the base: a base publish changes both of its refs. */
+export function withBasePublishes(events: ContentEvents, base: Pick<ContentBaseReader, "onPublish">): ContentEvents {
+  return {
+    ...events,
+    onChange(ref, listener) {
+      const stops = [events.onChange(ref, listener), base.onPublish(listener)]
+      return () => { for (const stop of stops) stop() }
     },
   }
 }

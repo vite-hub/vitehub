@@ -1,3 +1,4 @@
+import { shellQuote } from "@vite-hub/internal/shell-quote"
 import packageJson from "../../package.json" with { type: "json" }
 import { detectNuxtModule, readDependencies } from "../shared/detect.ts"
 import { readNuxtConfig } from "../shared/nuxt-config.ts"
@@ -59,7 +60,7 @@ function dataFollowUps(run: string, input: { database?: DatabasePlan, migrations
   }
   if (input.kv) {
     const base = input.cloudflare ? `.vitehub/data/kv-cloudflare/${input.kvBinding}` : ".vitehub/data/kv"
-    const path = `'${base.replaceAll("'", "'\\''")}'`
+    const path = shellQuote(base)
     const copy = [
       'const fs=require("node:fs"), path=require("node:path"), dest=process.argv[1]; fs.mkdirSync(dest,{recursive:true});',
       String.raw`for(const entry of fs.readdirSync(".data/kv",{recursive:true,withFileTypes:true})){if(!entry.isFile()||/^\.unstorage-tmp-[\da-z-]+$/.test(entry.name))continue;`,

@@ -1,28 +1,4 @@
-import type { ComputedRef, MaybeRefOrGetter, Ref } from "vue";
-
 export type InlineEditStatus = "idle" | "saving" | "saved" | "invalid" | "error";
-
-export interface UseInlineEditOptions {
-  value: MaybeRefOrGetter<string>;
-  save?: (value: string) => unknown;
-  validate?: (value: string) => string | false | null | undefined;
-  autosave?: MaybeRefOrGetter<number | boolean | undefined>;
-  trim?: MaybeRefOrGetter<boolean | undefined>;
-  required?: MaybeRefOrGetter<boolean | undefined>;
-  errorLabel?: MaybeRefOrGetter<string | undefined>;
-  onSaved?: (value: string) => void;
-  onError?: (error: unknown) => void;
-}
-
-export interface UseInlineEditReturn {
-  draft: Ref<string>;
-  value: Readonly<Ref<string>>;
-  status: Readonly<Ref<InlineEditStatus>>;
-  error: Readonly<Ref<string | undefined>>;
-  dirty: ComputedRef<boolean>;
-  commit: () => Promise<boolean>;
-  cancel: () => void;
-}
 
 export interface InlineEditProps {
   modelValue?: string;
@@ -34,8 +10,8 @@ export interface InlineEditProps {
   disabled?: boolean;
   readonly?: boolean;
   maxlength?: number;
-  save?: UseInlineEditOptions["save"];
-  validate?: UseInlineEditOptions["validate"];
+  save?: (value: string) => unknown;
+  validate?: (value: string) => string | false | null | undefined;
   autosave?: number | boolean;
   keepSpaces?: boolean;
   required?: boolean;

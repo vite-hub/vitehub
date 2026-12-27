@@ -38,6 +38,7 @@ icon: i-lucide-newspaper
 - [GitHub store](/docs/cms/configure#github-store): commits drafts to `vitehub/content` and publishes to `main`.
 - [Pull request publishing](/docs/cms/configure#pull-request-mode): set `publish: 'pr'` for review before publication.
 - [Editor roles](/docs/cms/access): control who can edit and publish with `cmsContentAuthorize` and Better Auth `admin()`.
+- [Tenants](/docs/cms/tenants): separate content and roles by site.
 
 ## Limits
 

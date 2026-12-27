@@ -13,13 +13,14 @@ import type { hubSource } from "@vite-hub/source/vite"
 import { vitehub } from "../src/index.ts"
 import { findPlugin, maybePlugin, runConfigHook, runPluginHook, tempDir } from "./support/temp-dir.ts"
 
-const hosts: ViteHubHost[] = ["cloudflare", "deno", "netlify", "node", "vercel"]
+const hosts: ViteHubHost[] = ["aws-lambda", "cloudflare", "deno", "netlify", "node", "vercel"]
 
 const checks: Partial<Record<FeatureId, { code: string, at: "vitehub" | "config" }>> = {
   email: { at: "config", code: "VITE_HUB_R0089" },
   queue: { at: "config", code: "INTERNAL_R0002" },
   rateLimit: { at: "config", code: "INTERNAL_R0002" },
   sandbox: { at: "config", code: "INTERNAL_R0002" },
+  schedule: { at: "config", code: "VITE_HUB_R0137" },
 }
 
 const ownerChecked: FeatureId[] = ["daemon", "realtime", "webhooks"]
@@ -176,8 +177,8 @@ describe("feature catalog host checks", () => {
     }
   })
 
-  it("names the S3 bucket option and how to disable Blob on Deno", () => {
-    expect(() => build("deno", { blob: true })).toThrow(expect.objectContaining({
+  it.each(["aws-lambda", "deno"] as const)("names the S3 bucket option and how to disable Blob on %s", (host) => {
+    expect(() => build(host, { blob: true })).toThrow(expect.objectContaining({
       code: "INTERNAL_R0002",
       fix: expect.stringMatching(/Set `blob: \{ driver: "s3", bucket: "my-bucket" \}`.*or set `blob: false`/),
     }))

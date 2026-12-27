@@ -150,6 +150,10 @@ describe("useSchedule(name).start()", () => {
     expect((await useSchedule("daily").start({ at: new Date() }))[0]?.code).toBe("SCHEDULE_NOT_STARTABLE")
     // @ts-expect-error at and cron are exclusive.
     expect((await useSchedule("reminder").start({ at: new Date(), cron: "* * * * *" }))[0]?.why).toMatch(/not both/)
+    const options = { cron: "0 9 * * *", "": true, typo: true }
+    expect((await useSchedule("reminder").start(options))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
+    // @ts-expect-error A JSON object is not a cron expression.
+    expect((await useSchedule("reminder").start({ cron: { toString: false } }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
     expect((await useSchedule("reminder").start({ cron: "* * *" }))[0]?.code).toBe("SCHEDULE_INVALID_OPTIONS")
     expect((await useSchedule("reminder").start({ cron: "0 9 * * *", timeZone: "+01:00" }))[0]?.why).toMatch(/IANA/)
     expect((await useSchedule("reminder").start({ at: "2026-11-08T09:00:00" }))[0]?.why).toMatch(/time zone/)
@@ -304,25 +308,40 @@ describe("a cron Schedule across Workflow windows", () => {
 
   it("parses the cron expression once across a full 6-hour timer window", () => {
     const createdAt = "2026-07-14T00:00:00.000Z"
+    const expression = "*/7 * * * *"
     const timer = {
       createdAt,
-      cron: "*/5 * * * *",
+      cron: expression,
       id: "sched_window_cache",
       name: "reminder",
       timeZone: "UTC",
       window: windowOf(Date.parse(createdAt)) + 1,
     }
-    const originalSet = WeakMap.prototype.set
+    const originalSet = Map.prototype.set
     onTestFinished(() => {
-      WeakMap.prototype.set = originalSet
+      Map.prototype.set = originalSet
     })
     let cacheWrites = 0
-    WeakMap.prototype.set = function (key, value) {
-      if (key && typeof key === "object" && "id" in key && key.id === timer.id) cacheWrites++
+    Map.prototype.set = function (key, value) {
+      if (key === expression) cacheWrites++
       return originalSet.call(this, key, value)
     }
     const occurrences = scheduleTimerOccurrences(timer)
-    expect(occurrences).toHaveLength(72)
+    expect(occurrences).toHaveLength(54)
+    expect(scheduleTimerOccurrences({ ...timer, id: "sched_window_cache_2" })).toEqual(occurrences)
     expect(cacheWrites).toBe(1)
+  })
+
+  it("queries only live Workflow statuses when listing started Schedules", async () => {
+    installReminder()
+    vi.useFakeTimers({ now: new Date("2026-11-08T08:00:00Z") })
+    const [, first] = await useSchedule("reminder").start({ at: "2026-11-08T08:05:00Z" })
+    await advanceTo("2026-11-08T08:06:00Z")
+    const [, active] = await useSchedule("reminder").start({ at: "2026-11-08T10:00:00Z" })
+
+    const [, page] = await useSchedule("reminder").list()
+    expect(page?.items.map(item => item.id)).toEqual([active!.id])
+    expect(page?.items.some(item => item.id === first!.id)).toBe(false)
+    await useSchedule("reminder").cancel(active!.id)
   })
 })

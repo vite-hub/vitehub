@@ -1,45 +1,22 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 import { agentEnvAccess } from "../../env/test/agent-access.ts"
 
 import { apiKey, isValidApiKeyProvider } from "../src/api-key.ts"
-import { runConnectionsCli } from "../src/cli.ts"
 import { defineConnection } from "../src/definition.ts"
-import { createConnectionsHandler } from "../src/http.ts"
-import { createConnectionsRuntime } from "../src/runtime.ts"
-import { createStore } from "./helpers.ts"
+import { createTestRuntime } from "./helpers.ts"
+import { createCliHarness, createTestHandler, postAction } from "./support/http.ts"
+import { API_ITEMS_URL, apiKeyRuntime } from "./support/runtime.ts"
 
 import type { ConnectionApiKeyProvider, ConnectionDefinition } from "../src/types.ts"
 
 const KEY = "sk_live_secret_key_1"
-
-interface Call {
-  body?: string
-  headers: Headers
-  method: string
-  redirect?: RequestInit["redirect"]
-  url: string
-}
 
 interface ItemsApi {
   "items.list": { method: "GET", body: never, params: object, response: { items: string[] } }
   "items.create": { method: "POST", body: { name: string }, params: object, response: { id: string } }
 }
 
-function harness(provider: ConnectionApiKeyProvider = apiKey({ origins: ["https://api.example.com"] }), access?: ConnectionDefinition["access"]) {
-  const calls: Call[] = []
-  const routes = new Map<string, () => Response>()
-  const fetcher: typeof fetch = async (input, init) => {
-    const url = input instanceof Request ? input.url : input.toString()
-    calls.push({ ...(init?.body ? { body: String(init.body) } : {}), headers: new Headers(init?.headers), method: init?.method ?? "GET", redirect: init?.redirect, url })
-    const route = routes.get(url)
-    if (route) return route()
-    return Response.json({ items: ["a"] })
-  }
-  const definition = defineConnection({ provider, ...(access ? { access } : {}) })
-  const store = createStore()
-  const runtime = createConnectionsRuntime({ definitions: { executor: definition }, fetch: fetcher, store })
-  return { calls, routes, runtime, store }
-}
+const harness = (provider?: ConnectionApiKeyProvider, access?: ConnectionDefinition["access"]) => apiKeyRuntime(provider, { access })
 
 describe("apiKey()", () => {
   it("returns false for malformed validator input", () => {
@@ -47,12 +24,9 @@ describe("apiKey()", () => {
     expect(isValidApiKeyProvider({ header: "authorization", origins: null as never })).toBe(false)
     expect(isValidApiKeyProvider({ header: "authorization", origins: Array.from({ length: 1 }) })).toBe(false)
     Array.prototype[0] = "https://api.example.com"
-    try {
-      expect(isValidApiKeyProvider({ header: "authorization", origins: Array.from({ length: 1 }) })).toBe(false)
-    }
-    finally {
-      delete Array.prototype[0]
-    }
+    onTestFinished(() => { delete Array.prototype[0] })
+    expect(isValidApiKeyProvider({ header: "authorization", origins: Array.from({ length: 1 }) })).toBe(false)
+    delete Array.prototype[0]
     const overriddenEvery = ["http://api.example.com"]
     Object.defineProperty(overriddenEvery, "every", { value: () => true })
     expect(isValidApiKeyProvider({ header: "authorization", origins: overriddenEvery })).toBe(false)
@@ -118,7 +92,7 @@ describe("API key Connections", () => {
     expect(connection).toMatchObject({ credential: "api-key", status: "connected" })
     expect(JSON.stringify(connection)).not.toContain(KEY)
 
-    const response = await test.runtime.client("executor", {}).fetch("https://api.example.com/items", { headers: { "X-Api-Key": "caller-value", authorization: "Bearer caller" } })
+    const response = await test.runtime.client("executor", {}).fetch(API_ITEMS_URL, { headers: { "X-Api-Key": "caller-value", authorization: "Bearer caller" } })
     expect(response.status).toBe(200)
     expect(test.calls.at(-1)!.headers.get("x-api-key")).toBe(KEY)
     expect(test.calls.at(-1)!.headers.get("authorization")).toBeNull()
@@ -173,8 +147,8 @@ describe("API key Connections", () => {
   it("does not refresh or quarantine a key that the provider rejects", async () => {
     const test = harness()
     await test.runtime.setKey({ actor: "user:owner", key: KEY, name: "executor" })
-    test.routes.set("https://api.example.com/items", () => new Response(null, { status: 401 }))
-    expect((await test.runtime.client("executor", {}).fetch("https://api.example.com/items")).status).toBe(401)
+    test.routes.set(API_ITEMS_URL, () => new Response(null, { status: 401 }))
+    expect((await test.runtime.client("executor", {}).fetch(API_ITEMS_URL)).status).toBe(401)
     expect(test.calls).toHaveLength(1)
     expect((await test.runtime.inspect("executor")).status).toBe("connected")
   })
@@ -227,7 +201,6 @@ describe("API key Connections", () => {
   it("keeps OAuth and API key flows separate", async () => {
     const test = harness()
     await expect(test.runtime.authorize({ actor: "user:owner", name: "executor", redirectUri: "http://127.0.0.1:8976/callback" })).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONNECTED" })
-    const { createTestRuntime } = await import("./helpers.ts")
     await expect(createTestRuntime().runtime.setKey({ actor: "user:owner", key: KEY, name: "mail" })).rejects.toMatchObject({ code: "CONNECTIONS_INVALID_REQUEST" })
   })
 
@@ -236,7 +209,7 @@ describe("API key Connections", () => {
     await test.runtime.setKey({ actor: "user:owner", key: KEY, name: "executor" })
     expect(await test.runtime.revoke({ actor: "user:owner", name: "executor" })).toMatchObject({ status: "revoked" })
     expect(test.calls).toHaveLength(0)
-    await expect(test.runtime.client("executor", {}).fetch("https://api.example.com/items")).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONNECTED" })
+    await expect(test.runtime.client("executor", {}).fetch(API_ITEMS_URL)).rejects.toMatchObject({ code: "CONNECTIONS_NOT_CONNECTED" })
     expect(await test.runtime.setKey({ actor: "user:owner", key: KEY, name: "executor" })).toMatchObject({ status: "connected" })
   })
 
@@ -244,12 +217,12 @@ describe("API key Connections", () => {
     const test = harness(apiKey({ origins: ["https://api.example.com"] }), { "agent:support": { read: true, write: ["fetch"] } })
     await test.runtime.setKey({ actor: "user:owner", key: KEY, name: "executor" })
     const agent = test.runtime.client("executor", { access: agentEnvAccess({ name: "support" }) })
-    const error = await agent.fetch("https://api.example.com/items", { body: "{}", method: "POST" }).catch((cause: unknown) => cause)
+    const error = await agent.fetch(API_ITEMS_URL, { body: "{}", method: "POST" }).catch((cause: unknown) => cause)
     expect(error).toMatchObject({ code: "CONNECTIONS_APPROVAL_REQUIRED" })
-    await expect(test.runtime.client("executor", { actor: "server" }).fetch("https://api.example.com/items")).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
+    await expect(test.runtime.client("executor", { actor: "server" }).fetch(API_ITEMS_URL)).rejects.toMatchObject({ code: "CONNECTIONS_DENIED" })
     const [approval] = (await test.runtime.approvals({ name: "executor", status: "pending" })).approvals
     expect(await test.runtime.approve({ actor: "user:owner", id: approval!.id })).toMatchObject({ approval: { status: "executed" }, result: { status: 200 } })
-    expect(test.calls.at(-1)).toMatchObject({ body: "{}", method: "POST", url: "https://api.example.com/items" })
+    expect(test.calls.at(-1)).toMatchObject({ body: "{}", method: "POST", url: API_ITEMS_URL })
     expect(test.calls.at(-1)!.headers.get("authorization")).toBe(`Bearer ${KEY}`)
   })
 
@@ -257,7 +230,7 @@ describe("API key Connections", () => {
     const test = harness(apiKey({ origins: ["https://api.example.com"] }), { server: { read: true, write: ["fetch"] } })
     await test.runtime.setKey({ actor: "user:owner", key: KEY, name: "executor" })
     const effects: unknown[] = []
-    const response = await test.runtime.client("executor", { dryRun: true, onEffect: effect => effects.push(effect) }).fetch("https://api.example.com/items", { method: "DELETE" })
+    const response = await test.runtime.client("executor", { dryRun: true, onEffect: effect => effects.push(effect) }).fetch(API_ITEMS_URL, { method: "DELETE" })
     expect(response.status).toBe(204)
     expect(effects).toEqual([expect.objectContaining({ kind: "fetch", skipped: "dry-run" })])
     expect(test.calls).toHaveLength(0)
@@ -265,32 +238,15 @@ describe("API key Connections", () => {
 })
 
 describe("API key management", () => {
-  const origin = "http://localhost:5173"
-
   function cli(test = harness(), stdin: AsyncIterable<string> & { isTTY?: boolean } = (async function* () { yield `${KEY}\n` })()) {
-    const handler = createConnectionsHandler({ actor: () => "user:ada", runtime: () => test.runtime })
-    const requests: RequestInit[] = []
-    const output = { stderr: "", stdout: "" }
-    const context = {
-      env: {},
-      stderr: { write: (chunk: string | Uint8Array) => (output.stderr += String(chunk)) },
-      stdout: { write: (chunk: string | Uint8Array) => (output.stdout += String(chunk)) },
-    }
-    const fetcher: typeof fetch = async (input, init) => {
-      requests.push(init ?? {})
-      return await handler.fetch(new Request(input, init))
-    }
-    return { output, requests, run: (args: string[]) => runConnectionsCli("set-key", args.includes("--url") ? args : [...args, "--url", origin], context, { fetch: fetcher, stdin }) }
+    const runner = createCliHarness({ actor: () => "user:ada", runtime: test.runtime, stdin })
+    return { output: runner.output, requests: runner.requests, run: (args: string[]) => runner.run("set-key", args) }
   }
 
   it("sets the key through the management route", async () => {
     const test = harness()
-    const handler = createConnectionsHandler({ actor: () => "user:ada", runtime: () => test.runtime })
-    const response = await handler.fetch(new Request(`${origin}/_vitehub/connections`, {
-      body: JSON.stringify({ action: "set-key", key: KEY, name: "executor" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
+    const { handler } = createTestHandler({ actor: () => "user:ada", runtime: () => test.runtime })
+    const response = await handler.fetch(postAction({ action: "set-key", key: KEY, name: "executor" }))
     expect(response.status).toBe(200)
     const body = await response.text()
     expect(JSON.parse(body)).toMatchObject({ connection: { credential: "api-key", status: "connected" } })

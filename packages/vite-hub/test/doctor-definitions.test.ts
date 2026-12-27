@@ -41,6 +41,16 @@ describe("vitehub/known-definition-names", () => {
     })).toEqual(["VHUB0013", "VHUB0013", "VHUB0013"])
   })
 
+  it.each(["vue", "react", "svelte"])("reports an Agent name that no Definition has in the %s client", async (framework) => {
+    expect(await projectCodes(knownDefinitionNames, {
+      "server/agents/support.ts": 'import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({})\n',
+      "src/chat.ts": [
+        `import { useAgent } from "vite-hub/agent/${framework}"`,
+        'export const agents = [useAgent("support"), useAgent("suport")]',
+      ].join("\n"),
+    })).toEqual(["VHUB0013"])
+  })
+
   it("accepts discovered names, dynamic names, and kinds without files", async () => {
     expect(await projectCodes(knownDefinitionNames, {
       ...definitions,

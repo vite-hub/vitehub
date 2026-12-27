@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest"
 import { agentEnvAccess } from "../../env/test/agent-access.ts"
 
 import { defineConnection } from "../src/definition.ts"
-import { connect, createTestRuntime, testProvider } from "./helpers.ts"
+import { testProvider } from "./helpers.ts"
+import { rejection } from "./support/fs.ts"
+import { connectMail, MAIL_LABELS_URL } from "./support/runtime.ts"
 
 import type { MailApi } from "./helpers.ts"
 import type { ConnectionAccessPreset, ConnectionAccessRule, ConnectionActionPattern, ConnectionOAuthDefinition } from "../src/types.ts"
@@ -18,20 +20,9 @@ function mcpConnection(access: Record<string, ConnectionAccessRule<ConnectionAct
   }) as ConnectionOAuthDefinition
 }
 
-async function rejection(promise: Promise<unknown>): Promise<unknown> {
-  try {
-    await promise
-  }
-  catch (error) {
-    return error
-  }
-  throw new Error("Expected the call to fail.")
-}
-
 describe("the mcp access preset", () => {
   it("allows every method on the mcp endpoint without an approval", async () => {
-    const test = createTestRuntime(mcpConnection({ "agent:bot": "mcp" }))
-    await connect(test)
+    const test = await connectMail(mcpConnection({ "agent:bot": "mcp" }))
     const client = test.runtime.client("mail", { access: agentEnvAccess({ name: "bot" }) })
     for (const method of ["POST", "GET", "DELETE"]) {
       const response = await client.fetch(`${MCP}/`, { method, ...(method === "POST" ? { body: "{}" } : {}) })
@@ -42,20 +33,18 @@ describe("the mcp access preset", () => {
   })
 
   it("denies every request that is not for the mcp endpoint", async () => {
-    const test = createTestRuntime(mcpConnection({ "agent:bot": "mcp" }))
-    await connect(test)
+    const test = await connectMail(mcpConnection({ "agent:bot": "mcp" }))
     const calls = test.provider.calls.length
     const client = test.runtime.client("mail", { access: agentEnvAccess({ name: "bot" }) })
     expect(await rejection(client.call("mail.labels.list", { userId: "me" }))).toMatchObject({ code: "CONNECTIONS_DENIED" })
     expect(await rejection(client.call("mail.messages.modify", { id: "m1", userId: "me" }))).toMatchObject({ code: "CONNECTIONS_DENIED" })
-    expect(await rejection(client.fetch("https://mail.example.com/mail/v1/users/me/labels"))).toMatchObject({ code: "CONNECTIONS_DENIED" })
+    expect(await rejection(client.fetch(MAIL_LABELS_URL))).toMatchObject({ code: "CONNECTIONS_DENIED" })
     expect(await rejection(client.fetch("https://mail.example.com/mcp-admin", { body: "{}", method: "POST" }))).toMatchObject({ code: "CONNECTIONS_DENIED" })
     expect(test.provider.calls).toHaveLength(calls)
   })
 
   it("follows extends and applies only to the actor that it names", async () => {
-    const test = createTestRuntime(mcpConnection({ "agent:bot": "mcp", "server": { read: true } }))
-    await connect(test)
+    const test = await connectMail(mcpConnection({ "agent:bot": "mcp", "server": { read: true } }))
     const child = test.runtime.client("mail", { access: agentEnvAccess({ name: "bot-dev" }, {}, ["bot"]) })
     expect((await child.fetch(MCP, { body: "{}", method: "POST" })).status).toBe(200)
     const server = test.runtime.client("mail", {})

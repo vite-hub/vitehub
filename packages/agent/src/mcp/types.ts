@@ -9,6 +9,8 @@ import type { MCPClientConfig as AiSdkMcpClientConfig } from "@ai-sdk/mcp"
 
 export interface McpClient {
   close: () => MaybePromise<void>
+  /** Instructions that the server returns when the client connects. */
+  instructions?: string
   serverInfo?: unknown
   tools: () => MaybePromise<Record<string, unknown>>
 }

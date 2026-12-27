@@ -1,6 +1,5 @@
 import { installStandaloneOperationRpc, publishStandaloneOperationServer } from "@vite-hub/internal/operations-vite"
 import { ownModule } from "@vite-hub/internal/build/paths"
-import * as v from "valibot"
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, rename, rm, stat } from "node:fs/promises"
 import { createRequire } from "node:module"
@@ -184,6 +183,9 @@ function isDriverModulePath(driver: unknown): driver is EmailDriverModulePath {
 }
 
 const driverModuleExtensions = ["", ".ts", ".mts", ".js", ".mjs"]
+const moduleExtension = import.meta.url.endsWith(".ts") ? "ts" : "js"
+const ownEmailFile = (relativePath: string) => fileURLToPath(new URL(`${relativePath}.${moduleExtension}`, import.meta.url))
+const isErrnoCode = (error: unknown, ...codes: string[]) => isRecord(error) && typeof error.code === "string" && codes.includes(error.code)
 
 async function resolveDriverModule(driver: EmailDriverModulePath, projectRoot: string): Promise<string> {
   const file = resolve(projectRoot, driver)
@@ -192,7 +194,7 @@ async function resolveDriverModule(driver: EmailDriverModulePath, projectRoot: s
       if ((await stat(`${file}${extension}`)).isFile()) return `${file}${extension}`
     }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+      if (!isErrnoCode(error, "ENOENT")) throw error
     }
   }
   throw emailErrorDiagnostics.EMAIL_DRIVER_MODULE_NOT_FOUND({ driver, file })
@@ -204,7 +206,7 @@ async function assertNodemailerInstalled(entry: string): Promise<void> {
       if ((await stat(resolve(directory, "node_modules", "nodemailer", "package.json"))).isFile()) return
     }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTDIR") throw error
+      if (!isErrnoCode(error, "ENOENT", "ENOTDIR")) throw error
     }
     if (dirname(directory) === directory) throw emailErrorDiagnostics.EMAIL_SMTP_NODEMAILER_MISSING()
   }
@@ -219,18 +221,12 @@ function resolveDriverImport(driver: string): string {
   if (driver !== "resend" && driver !== "posthog" && driver !== "smtp" && driver !== "cloudflare" && driver !== "log") {
     throw emailErrorDiagnostics.EMAIL_UNKNOWN_DRIVER({ driver: JSON.stringify(driver) ?? String(driver) })
   }
-  const extension = import.meta.url.endsWith(".ts") ? "ts" : "js"
-  return fileURLToPath(new URL(`./drivers/${driver}.${extension}`, import.meta.url))
-}
-
-function resolveMarkdownImport(): string {
-  const extension = import.meta.url.endsWith(".ts") ? "ts" : "js"
-  return fileURLToPath(new URL(`./markdown.${extension}`, import.meta.url))
+  return ownEmailFile(`./drivers/${driver}`)
 }
 
 function renderEmailTemplateModule(source: string): string {
   return [
-    `import { renderEmailMarkdown } from ${JSON.stringify(resolveMarkdownImport())}`,
+    `import { renderEmailMarkdown } from ${JSON.stringify(ownEmailFile("./markdown"))}`,
     `const template = ${JSON.stringify(source)}`,
     "export default (data) => renderEmailMarkdown(template, { data })",
     "",
@@ -246,16 +242,11 @@ function renderEmailPreviewModule(preview: { templates: ReadonlyArray<{ file: st
           `const vueTemplates = {${vueTemplates.map(({ name }) => ` ${JSON.stringify(name)}: () => import(${JSON.stringify(`./templates/${emailTemplateFileName(name)}.mjs`)}),`).join("")} }`,
           "export const renderEmailTemplate = async (source, data, name) => Object.hasOwn(vueTemplates, name)",
           "  ? (await vueTemplates[name]()).default(data)",
-          `  : (await import(${JSON.stringify(resolveMarkdownImport())})).renderEmailMarkdown(source, { data })`,
+          `  : (await import(${JSON.stringify(ownEmailFile("./markdown"))})).renderEmailMarkdown(source, { data })`,
         ]
       : ["export const renderEmailTemplate = undefined"]),
     "",
   ].join("\n")
-}
-
-function resolveOutboxImport(): string {
-  const extension = import.meta.url.endsWith(".ts") ? "ts" : "js"
-  return fileURLToPath(new URL(`./runtime/outbox.${extension}`, import.meta.url))
 }
 
 interface ResolvedEmailOutboxOptions {
@@ -268,7 +259,7 @@ function resolveOutboxOptions(value: unknown): ResolvedEmailOutboxOptions | unde
     throw emailErrorDiagnostics.EMAIL_INVALID_OUTBOX({ problem: "type" })
   }
   const limit = value?.limit ?? 50
-  if (!v.is(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000)), limit)) {
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 1000) {
     throw emailErrorDiagnostics.EMAIL_INVALID_OUTBOX({ problem: "limit" })
   }
   return { limit }
@@ -276,7 +267,7 @@ function resolveOutboxOptions(value: unknown): ResolvedEmailOutboxOptions | unde
 
 function resolveRemote(value: unknown): boolean {
   if (value === undefined) return false
-  if (!v.is(v.boolean(), value)) throw emailErrorDiagnostics.EMAIL_INVALID_REMOTE()
+  if (typeof value !== "boolean") throw emailErrorDiagnostics.EMAIL_INVALID_REMOTE()
   return value
 }
 
@@ -502,7 +493,7 @@ async function materializeEmailTemplates(templates: EmailTemplate[], outputRoot:
     replaced = true
   }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+    if (!isErrnoCode(error, "ENOENT")) throw error
   }
   try {
     await rename(stagingRoot, outputRoot)
@@ -640,9 +631,9 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
     },
     nitro: nitroModule,
     vitehub: {
-      operations: [{ export: "emailOperations", load: async () => (await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./operations.ts" : "./operations.js")).emailOperations, module: operationsModule }],
+      operations: [{ export: "emailOperations", load: async () => (await import(/* @vite-ignore */ `./operations.${moduleExtension}`)).emailOperations, module: operationsModule }],
       cli: async () => {
-        const { createEmailCliContributor } = await import(/* @vite-ignore */ import.meta.url.endsWith(".ts") ? "./cli.ts" : "./cli.js")
+        const { createEmailCliContributor } = await import(/* @vite-ignore */ `./cli.${moduleExtension}`)
         return createEmailCliContributor({ templateRoots: () => templatesRoots, vue: vueBuildOptions })
       },
       providerOutput: {
@@ -722,7 +713,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       const generate = async () => {
         const entry = generated.handler.replace(/\.mjs$/, ".entry.mjs")
         const dev = command === "serve"
-          ? { outbox: outbox && { ...outbox, import: resolveOutboxImport(), runtimeId: outboxRuntimeId }, remote: deliverInDev }
+          ? { outbox: outbox && { ...outbox, import: ownEmailFile("./runtime/outbox"), runtimeId: outboxRuntimeId }, remote: deliverInDev }
           : undefined
         const previewImport = `./${relative(dirname(entry), previewRegistryPath()).replaceAll("\\", "/")}`
         const appCompiledDriverImport = isDriverModulePath(driverSource)
@@ -835,7 +826,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
                 return extension === ".vue" ? resolveEmailTemplateModulePath(materializedRoot, id) : `/@fs/${file}?email-template`
               }
               catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+                if (!isErrnoCode(error, "ENOENT")) throw error
               }
             }
           }

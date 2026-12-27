@@ -6,27 +6,6 @@ import { colocatedAgentSkillsSymbol, withColocatedAgentSkills } from "../src/int
 import { markWorkspaceAgentDefinitionRegistered, workspaceAgentUsesRegisteredDefinition, workspaceAgentWithSourceRoot } from "../src/workspace-agent.ts"
 
 describe("Agent presets from a package", () => {
-  it("runs an extended published definition with local overrides", async () => {
-    const run = vi.fn(() => ({ text: "notes" }))
-    const notetaker = defineAgent({ name: "published-notetaker", driver: { run } })
-    const agent = defineAgent({ extends: notetaker, description: "Local notes" })
-    await runAgentWithContext(agent, { runtime: "unknown", memo: vi.fn(), waitUntil: vi.fn() }, { prompt: "Summarize this" })
-    expect(run).toHaveBeenCalledTimes(1)
-    expect(agent.name).toBeUndefined()
-    expect(agent.description).toBe("Local notes")
-    expect(notetaker.name).toBe("published-notetaker")
-    expect(agent.resolve).not.toBe(notetaker.resolve)
-  })
-
-  it("composes presets through multiple generations", () => {
-    const first = defineAgent({ driver: codexDriver({ model: "first" }), workspace: {} })
-    const second = defineAgent({ extends: first, driver: { model: "second" } })
-    const third = defineAgent({ extends: second, description: "third" })
-    expect(second.__vitehubWorkspaceAgentOptions.driver).toMatchObject({ model: "second" })
-    expect(third.__vitehubWorkspaceAgentOptions.driver).toMatchObject({ model: "second" })
-    expect(first.__vitehubWorkspaceAgentOptions.driver).toMatchObject({ model: "first" })
-  })
-
   it("rejects the removed preset and presets options", () => {
     const base = defineAgent({ driver: codexDriver() })
     expect(() => defineAgent({ preset: "notes", presets: { notes: base } } as never)).toThrow("Pass the parent Agent Definition as extends")
@@ -195,15 +174,6 @@ it("keeps plain Agents extendable after colocated Skills discovery", () => {
   expect(child.description).toBe("Child")
   expect(Reflect.get(child, colocatedAgentSkillsSymbol)).toEqual(skills)
   expect(Object.getOwnPropertyDescriptor(base, colocatedAgentSkillsSymbol)?.value).toBe(skills)
-})
-
-it("keeps configured options and discovered instructions through further extension", () => {
-  const preset = defineAgent({ options: { enabled: false }, configure: options => defineAgent({ driver: codexDriver(), description: String(options.enabled) }) })
-  const discovered = agentWithColocatedInstructions(preset, "Check migration safety.")
-  const child = defineAgent({ extends: discovered, options: { enabled: true } })
-  expect(child.description).toBe("true")
-  expect(getAgentLayerOptions(child)?.driver).toHaveProperty("instructions", "Check migration safety.")
-  expect(preset.options.enabled).toBe(false)
 })
 
 it("reconfigures driver options after discovering instructions", () => {

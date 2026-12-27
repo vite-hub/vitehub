@@ -5,6 +5,7 @@ import { createApp, nextTick } from "vue"
 
 import { useConsoleProjects } from "../src/console/runtime/client/project-session"
 import ConsoleAccountSettings from "../src/console/runtime/components/console-account-settings.vue"
+import { stubOperationFetch } from "./support/operation-rpc.ts"
 
 const window: Window = Reflect.get(globalThis, "window")
 const { document, Event } = window
@@ -33,7 +34,7 @@ function mount() {
   let resolveRename!: (response: Response) => void
   const rename = new Promise<Response>((resolve) => { resolveRename = resolve })
   const send = vi.fn(() => rename)
-  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => path === "/api/operations/account.update" && init?.method === "POST"
+  stubOperationFetch((path: string, init?: RequestInit) => path === "/api/operations/account.update" && init?.method === "POST"
     ? send()
     : Promise.resolve(new Response(null, { status: 503 })))
   const root = render()
@@ -64,7 +65,7 @@ afterEach(() => {
 
 it("opens the API keys link from the CLI approval page", async () => {
   window.history.replaceState(null, "", "/settings#vitehub-settings-api-keys")
-  vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }))
+  stubOperationFetch(async () => new Response(null, { status: 503 }))
   expect(render().querySelector("h2")?.textContent).toBe("API keys")
 })
 

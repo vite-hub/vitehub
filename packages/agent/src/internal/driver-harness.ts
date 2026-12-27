@@ -8,13 +8,17 @@ import { codexLaunchArgsEnv, providerHarnessProfile, type ProviderHarness } from
 
 type DriverHarness = Harness<HarnessLaunch, HarnessInspection>
 
+export function driverCommand(settings: Record<string, unknown>) {
+  const command = settings.binaryPath ?? settings.commandPath
+  return typeof command === "string" && command.trim() ? command : undefined
+}
+
 function launch(driver: ProviderHarness, { settings, environment }: HarnessLaunch) {
   const { home } = providerHarnessProfile(driver)
-  const { binaryPath, commandPath, homePath, launchArgs } = settings
-  const command = binaryPath ?? commandPath
+  const { homePath, launchArgs } = settings
   const override = driver === "codex" ? environment[codexLaunchArgsEnv]?.trim() : undefined
   return {
-    command: typeof command === "string" && command.trim() ? command : undefined,
+    command: driverCommand(settings),
     args: parseCodexArgs(override || (typeof launchArgs === "string" ? launchArgs : "")).tokens,
     environment: home && typeof homePath === "string" && homePath.trim() ? { ...environment, [home.env]: homePath } : environment,
   }

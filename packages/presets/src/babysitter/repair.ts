@@ -21,6 +21,7 @@ export function repairCapability(operations: GitHubPullRequestOperations, autoMe
   /** Charges one refresh against the pass and returns a refund for a retryable failure. Throws when none are left. */
   admitRefresh?(): () => void;
   runRepair?<T>(execute: () => Promise<T>): Promise<T>;
+  reviewCommit?(): Promise<unknown>;
   readState?(): Promise<unknown>;
   readFeedback?(input: unknown): Promise<unknown>;
 }) {
@@ -44,6 +45,12 @@ export function repairCapability(operations: GitHubPullRequestOperations, autoMe
   return defineCapability({
     id: "babysitter.github",
     tools: context => ({
+      ...(workspace?.reviewCommit ? { reviewCommit: {
+        name: "reviewCommit",
+        description: "Ask the host reviewer to check the current commit against the assigned PR base. Returns private findings.",
+        inputSchema: noArguments,
+        execute: workspace.reviewCommit,
+      } } : {}),
       ...(readState ? { readRepairState: {
         name: "readRepairState",
         description: "Read the assigned PR head/base, verified publication, installation result and current claim from the host. This reads local state, not GitHub polling.",

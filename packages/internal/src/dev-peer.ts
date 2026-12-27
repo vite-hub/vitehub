@@ -1,3 +1,5 @@
+import { isLocalHostname } from "./loopback.ts"
+
 /** The request header that carries the evidence from the front process to the worker. */
 export const viteHubDevPeerHeader = "x-vitehub-dev-peer"
 
@@ -198,7 +200,7 @@ export function isViteHubLoopbackHost(host: string | undefined): boolean {
     name = new URL(`http://${host}`).hostname
   }
   catch { return false }
-  return name === "localhost" || name.endsWith(".localhost") || name === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(name)
+  return isLocalHostname(name)
 }
 
 function takeSignableRequest(node: DevPeerNodeRequest): { method: string, path: string } | undefined {

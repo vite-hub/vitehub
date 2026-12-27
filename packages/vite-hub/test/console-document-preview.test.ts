@@ -265,7 +265,7 @@ describe("Console document preview renders", () => {
 })
 
 interface PageElement { textContent: string | null, click(): void, dispatchEvent(event: unknown): boolean, scrollIntoView(options?: object): void }
-interface PageDocument { querySelector(selector: string): PageElement | null, defaultView: unknown }
+interface PageDocument { querySelector(selector: string): PageElement | null, querySelectorAll(selector: string): ArrayLike<PageElement>, defaultView: unknown }
 
 async function openPage(wrapper: ReturnType<typeof setup>["wrapper"], html: string): Promise<PageDocument> {
   const element = wrapper.get("iframe").element
@@ -303,6 +303,20 @@ describe("Console document preview links body blocks", () => {
     unmarked.state.block = { path: "4", text: ["Title"] }
     await flushPromises()
     expect(fallback).toHaveBeenCalledWith({ block: "center" })
+  })
+
+  it("skips repeated field text and tries the next line", async () => {
+    rects()
+    const { wrapper, state } = setup([Promise.resolve(tokenOf("one"))])
+    await flushPromises()
+    const page = await openPage(wrapper, '<p data-content-field="posts:hello#a">Continue</p><p data-content-field="posts:hello#b"> CONTINUE </p><p data-content-field="posts:hello#title">Title</p>')
+    const scrolls = Array.from(page.querySelectorAll("p"), item => vi.spyOn(item, "scrollIntoView").mockImplementation(() => {}))
+    state.block = { text: ["Continue"] }
+    await flushPromises()
+    for (const scroll of scrolls) expect(scroll).not.toHaveBeenCalled()
+    state.block = { text: ["Continue", "Title"] }
+    await flushPromises()
+    expect(scrolls[2]).toHaveBeenCalledWith({ block: "center" })
   })
 
   it("tells the editor which block the pointer is over, and which block a click lands on", async () => {

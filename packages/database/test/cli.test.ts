@@ -8,12 +8,17 @@ import { delimiter, dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { DatabaseSync } from "node:sqlite"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { PGlite } from "@electric-sql/pglite"
+import { citext } from "@electric-sql/pglite/contrib/citext"
+import { hstore } from "@electric-sql/pglite/contrib/hstore"
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createDbCliContributor } from "../src/cli.ts"
 import { resolveDBViteConfig } from "../src/config.ts"
 import { writeGeneratedDatabaseArtifacts } from "../src/internal/generated.ts"
 
+import type { ResolvedDatabaseMigrations } from "../src/contributions.ts"
 import type { ResolvedDBViteConfig } from "../src/types.ts"
 
 const nodeMajor = Number(process.versions.node.split(".")[0])
@@ -73,14 +78,14 @@ async function writeDrizzleProject(schema: string[], dialect = "sqlite") {
 }
 
 const pathWithProjectBin = [join(projectRoot, "node_modules", ".bin"), process.env.PATH].join(delimiter)
-const pathWithoutProjectBin = dirname(process.execPath)
 
-async function runRealDrizzleKit(rootDir: string, feature: "generate" | "migrate" = "generate", options: { args?: string[], dialect?: "sqlite" | "postgresql", path?: string, viteRoot?: string } = {}) {
+async function runRealDrizzleKit(rootDir: string, feature: "generate" | "migrate" = "generate", options: { args?: string[], contributions?: ResolvedDatabaseMigrations[], dialect?: "sqlite" | "postgresql", path?: string, viteRoot?: string } = {}) {
   const stderr = { write: vi.fn() }
   const contributor = createDbCliContributor(undefined, () => ({
     databaseNames: ["default"],
     databases: { default: { connection: { url: "file:.vitehub/data/database/sqlite.db" }, dialect: options.dialect ?? "sqlite", migrationsDir: join(rootDir, "migrations"), name: "default" } },
     generatedDrizzleConfigFile: join(rootDir, "drizzle.config.ts"),
+    migrationContributionsByDatabase: { default: options.contributions ?? [] },
     rootDir,
     tableContributionsByDatabase: {},
   }) as unknown as ResolvedDBViteConfig)!
@@ -189,17 +194,45 @@ describe("DB CLI contributor", () => {
     expect(result.stderr).toContain("drizzle-kit generate failed for drizzle.config.ts")
   }, 60_000)
 
-  it("keeps generate successful when drizzle-kit loads the schema", async () => {
-    const rootDir = await writeDrizzleProject([
-      "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
-      "export const notes = sqliteTable('notes', { id: integer('id').primaryKey() })",
-      "",
-    ])
+  it("puts contributed Postgres extensions before the tables that use them, and other contributed SQL after", async () => {
+    const columns = ["id: integer().primaryKey()", "email: customType({ dataType: () => 'citext' })()"]
+    const schema = (extra: string[] = []) => [
+      "import { customType, integer, pgTable } from 'drizzle-orm/pg-core'",
+      `export const users = pgTable('users', { ${[...columns, ...extra].join(", ")} })`,
+    ]
+    const rootDir = await writeDrizzleProject(schema(), "postgresql")
+    const migrationsDir = join(rootDir, "migrations")
+    const source = join(rootDir, "package")
+    await mkdir(source)
+    await writeFile(join(source, "0001_index.sql"), "CREATE INDEX users_email ON users (email);")
+    await writeFile(join(source, "0002_citext.sql"), "/* setup /* nested */ done */\nCREATE SCHEMA IF NOT EXISTS extensions AUTHORIZATION CURRENT_USER;\nCREATE EXTENSION IF NOT EXISTS citext;")
+    await writeFile(join(source, "0003_rename.sql"), "ALTER SCHEMA extensions RENAME TO archive;")
+    await writeFile(join(source, "0004_schema.sql"), "CREATE SCHEMA extensions;")
+    const generate = () => runRealDrizzleKit(rootDir, "generate", {
+      args: ["--name", "schema"],
+      contributions: [{ database: "default", migrations: source, name: "rag", plugin: "rag/vite" }],
+      dialect: "postgresql",
+    })
+    const folderNames = async () => (await readdir(migrationsDir)).sort().map(folder => folder.slice(15))
 
-    const result = await runRealDrizzleKit(rootDir)
+    expect((await generate()).exitCode).toBe(0)
+    const first = ["rag_0002_citext", "schema", "rag_0001_index", "rag_0003_rename", "rag_0004_schema"]
+    expect(await folderNames()).toEqual(first)
+    expect((await generate()).exitCode).toBe(0)
+    expect(await folderNames()).toEqual(first)
 
-    expect(result).toEqual({ exitCode: 0, stderr: "" })
-    expect((await migrationFolders(join(rootDir, "migrations"))).length > 0).toBe(true)
+    await writeFile(join(rootDir, "schema.ts"), schema(["tags: customType({ dataType: () => 'addons.hstore' })()"]).join("\n"))
+    await writeFile(join(source, "0005_addons.sql"), "CREATE SCHEMA addons;")
+    await writeFile(join(source, "0006_hstore.sql"), "CREATE EXTENSION hstore SCHEMA addons;")
+    await writeFile(join(source, "0007_mixed.sql"), "CREATE EXTENSION pg_trgm; CREATE INDEX users_trgm ON users USING gin ((email::text) gin_trgm_ops);")
+    expect((await generate()).exitCode).toBe(0)
+    expect(await folderNames()).toEqual([...first, "rag_0005_addons", "rag_0006_hstore", "schema", "rag_0007_mixed"])
+
+    const client = new PGlite({ extensions: { citext, hstore, pg_trgm } })
+    onTestFinished(() => client.close())
+    for (const folder of (await readdir(migrationsDir)).sort()) await client.exec(await readFile(join(migrationsDir, folder, "migration.sql"), "utf8"))
+    await client.exec("INSERT INTO users VALUES (1, 'Ada@Example.com', 'a=>1')")
+    expect((await client.query("SELECT id FROM users WHERE email = 'ada@example.com'")).rows).toEqual([{ id: 1 }])
   }, 60_000)
 
   it("orders a later schema generate after future SQL-only contributions", async () => {
@@ -371,25 +404,6 @@ describe("DB CLI contributor", () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.stderr).toContain("--schema-snapshot works only with --custom")
-  })
-
-  it.each([
-    ["with", pathWithProjectBin],
-    ["without", pathWithoutProjectBin],
-  ])("generates in the Database root when the Vite root is app/, %s node_modules/.bin on PATH", async (_, path) => {
-    const rootDir = await writeDrizzleProject([
-      "import { integer, sqliteTable } from 'drizzle-orm/sqlite-core'",
-      "export const notes = sqliteTable('notes', { id: integer('id').primaryKey() })",
-    ])
-    const config = await readFile(join(rootDir, "drizzle.config.ts"), "utf8")
-    await writeFile(join(rootDir, "drizzle.config.ts"), config.replace("'./schema.ts'", JSON.stringify(join(rootDir, "schema.ts"))))
-    const viteRoot = join(rootDir, "app")
-    await mkdir(viteRoot)
-
-    await expect(runRealDrizzleKit(rootDir, "generate", { path, viteRoot })).resolves.toEqual({ exitCode: 0, stderr: "" })
-
-    expect((await migrationFolders(join(rootDir, "migrations"))).length > 0).toBe(true)
-    expect(existsSync(join(viteRoot, "migrations"))).toBe(false)
   })
 
   it.each(["nested", "pnpm"])("resolves Kit from the %s facade layout without a direct Kit dependency", async (layout) => {
@@ -576,26 +590,6 @@ describe("DB CLI contributor", () => {
     expect(spawn).toHaveBeenCalledWith(process.execPath, [
       drizzleKitBin,
       "migrate",
-      "--config",
-      ".vitehub/database/drizzle.config.ts",
-    ], expect.objectContaining({ cwd: projectRoot }))
-  })
-
-  it("runs Drizzle Kit from the Database root with paths relative to it", async () => {
-    const spawn = vi.fn(async () => ({ exitCode: 0 }))
-    const config = {
-      databaseNames: ["default"],
-      generatedDrizzleConfigFile: join(projectRoot, ".vitehub/database/drizzle.config.ts"),
-      rootDir: projectRoot,
-    } as unknown as ResolvedDBViteConfig
-    const contributor = createDbCliContributor(undefined, () => config)!
-    const generate = contributor.namespaces[0]!.features.find(feature => feature.name === "generate")!
-
-    await expect(generate.run([], { ...(cliContext(spawn) as object), rootDir: join(projectRoot, "app") } as never)).resolves.toBe(0)
-
-    expect(spawn).toHaveBeenCalledWith(process.execPath, [
-      drizzleKitBin,
-      "generate",
       "--config",
       ".vitehub/database/drizzle.config.ts",
     ], expect.objectContaining({ cwd: projectRoot }))

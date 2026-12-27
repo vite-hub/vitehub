@@ -11,6 +11,17 @@ const webhookInboxMaxAttempts = 3
 const webhookInboxOwnerTtlMs = 30_000
 const webhookInboxIndexBucketMs = 3_600_000
 const webhookInboxDuplicateWaitMs = 2_000
+const webhookInboxGetManyBatchSize = 100
+
+async function getManyInboxValues(state: WebhookStateAdapter, keys: readonly string[]): Promise<unknown[]> {
+  if (!keys.length) return []
+  if (state.getMany) return await state.getMany(keys)
+  const values: unknown[] = []
+  for (let start = 0; start < keys.length; start += webhookInboxGetManyBatchSize) {
+    values.push(...await Promise.all(keys.slice(start, start + webhookInboxGetManyBatchSize).map(key => state.get(key))))
+  }
+  return values
+}
 
 const deferredWebhookAdmissions = new Set<Promise<void>>()
 const activeWebhookInboxLocks = new Set<string>()
@@ -316,21 +327,32 @@ export async function replayWebhookInbox(
   for (const { keyPrefix, state } of scopes) states.set(keyPrefix, state)
   for (const [keyPrefix, state] of states) {
     const indexedAttempts = new Map<string, number>()
-    const lastBucket = webhookInboxIndexBucket(Date.now()) + 1
-    for (let bucket = webhookInboxIndexBucket(Date.now() - webhookInboxRetentionMs) - 1; bucket <= lastBucket; bucket++) {
-      for (const indexed of await state.getList(webhookInboxIndexKey(keyPrefix, bucket))) {
+    const now = Date.now()
+    const firstBucket = webhookInboxIndexBucket(now - webhookInboxRetentionMs) - 1
+    const lastBucket = webhookInboxIndexBucket(now) + 1
+    const buckets: number[] = []
+    for (let bucket = firstBucket; bucket <= lastBucket; bucket++) buckets.push(bucket)
+    const bucketLists = await Promise.all(buckets.map(bucket => state.getList(webhookInboxIndexKey(keyPrefix, bucket))))
+    for (const list of bucketLists) {
+      for (const indexed of list) {
         if (!isRecord(indexed) || typeof indexed.id !== "string") continue
         indexedAttempts.set(indexed.id, Math.max(indexedAttempts.get(indexed.id) ?? 0, typeof indexed.attempts === "number" ? indexed.attempts : 0))
       }
     }
-    for (const [id, indexed] of indexedAttempts) {
-      const key = webhookInboxKey(keyPrefix, id)
-      const stored = await state.get(key)
+    const entries = [...indexedAttempts.entries()]
+    const keys = entries.map(([id]) => webhookInboxKey(keyPrefix, id))
+    const storedValues = await getManyInboxValues(state, keys)
+    const candidates: { indexed: number, key: string }[] = []
+    for (let index = 0; index < entries.length; index++) {
+      const stored = storedValues[index]
       if (!isStoredWebhookInboxEntry(stored)) continue
+      candidates.push({ indexed: entries[index]![1], key: keys[index]! })
+    }
+    for (const { indexed, key } of candidates) {
+      const [stored, owner] = await getManyInboxValues(state, [key, `${key}:owner`])
+      if (!isStoredWebhookInboxEntry(stored) || (isRecord(owner) && owner.settled === true)) continue
       const attempts = Math.max(stored.attempts, indexed)
       const fields = { attempts, deliveryScope: keyPrefix, inboxId: stored.id }
-      const owner = await state.get(`${key}:owner`)
-      if (isRecord(owner) && owner.settled === true) continue
       if (attempts >= webhookInboxMaxAttempts) {
         logWebhookInbox("inbox.dropped", fields)
         await state.delete(key)

@@ -39,3 +39,18 @@ describe("data loss in one run of pending migrations (#3269)", () => {
     }), propertyRuns())
   })
 })
+
+it("distinguishes PostgreSQL column expressions from copies of older rows (#7651)", () => {
+  const column = fc.constantFrom("id", '"id("', '"as"', '"a)b"')
+  const definition = fc.constantFrom(
+    "integer GENERATED ALWAYS AS IDENTITY, stamp bigint DEFAULT extract(epoch FROM now())",
+    "bigint DEFAULT CAST(extract(epoch FROM now()) AS bigint)",
+  )
+  fc.assert(fc.property(column, definition, fc.boolean(), (name, type, copy) => {
+    const body = copy ? `(${name}) AS SELECT id FROM legacy` : `(${name} ${type})`
+    const statements = [`CREATE TABLE notes ${body};`, "DROP TABLE notes;"]
+    const dataLoss = findDataLoss(statements, new Map(), undefined, "postgresql")
+    const [migration] = withoutNewTableDataLoss([{ statements, dataLoss }], "postgresql")
+    expect(migration!.dataLoss).toHaveLength(copy ? 1 : 0)
+  }), propertyRuns())
+})

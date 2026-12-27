@@ -106,6 +106,9 @@
   ],
   "exclude": [
     "dist",
-    "node_modules"
+    "node_modules",
+    "frameworks",
+    "src/react.ts",
+    "src/svelte.svelte.ts"
   ]
 }

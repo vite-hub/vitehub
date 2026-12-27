@@ -29,7 +29,7 @@ export function commentsApiCan(
   if (action === "resolve") return allowed.resolve
   const own = (entry: CommentMessage) => !user.guest && !entry.author.guest && entry.author.id === user.id
   if (!message || page?.change === false) return false
-  if (action === "edit") return own(message)
+  if (action === "edit") return own(message) && allowed.comment
   const owns = thread.messages[0]?.id === message.id ? thread.messages.every(own) : own(message)
   return owns ? allowed.comment : allowed.delete === true && !user.guest
 }

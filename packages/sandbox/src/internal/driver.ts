@@ -10,6 +10,7 @@ import {
 } from "../capabilities.ts"
 import { sandboxErrors } from "../errors.ts"
 import { defaultContainerImage } from "./container.ts"
+import { hostProcessFlags } from "./driver-capabilities.ts"
 import { sandboxSettingNames } from "./network-policy.ts"
 import { getSandboxDriver } from "./state.ts"
 
@@ -43,24 +44,16 @@ const builtInCapabilities: Readonly<Record<SandboxDriverName, SandboxCapabilitie
 
 function undeclaredCapabilities(name: string): SandboxCapabilities {
   const missing = `The custom driver "${name}" does not declare it.`
-  return defineDriverCapabilities(name, {
-    execStdin: true,
-    spawn: true,
-    ports: true,
-    rename: true,
-    hostCwd: true,
-    homeState: true,
-    resources: false,
-    networkPolicy: false,
-    credentials: false,
-    fetch: true,
-    status: true,
-    extend: false,
-    networkPolicyUpdate: false,
-    pty: false,
-    resume: false,
-    snapshot: false,
-  }, { resources: missing, networkPolicy: missing, credentials: missing, extend: missing, networkPolicyUpdate: missing, pty: missing, resume: missing, snapshot: missing })
+  return defineDriverCapabilities(name, { execStdin: true, ...hostProcessFlags }, {
+    resources: missing,
+    networkPolicy: missing,
+    credentials: missing,
+    extend: missing,
+    networkPolicyUpdate: missing,
+    pty: missing,
+    resume: missing,
+    snapshot: missing,
+  })
 }
 
 function isNamespace(value: unknown): value is CloudflareDurableObjectNamespace {

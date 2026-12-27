@@ -2,20 +2,25 @@ import { createDatabaseEnvStore } from "@vite-hub/env/database"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/d1"
 import { SQLiteDialect } from "drizzle-orm/sqlite-core"
-import { Miniflare } from "miniflare"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { createDatabaseConnectionStore } from "../src/store.ts"
 import { createTestRuntime, mailConnection } from "./helpers.ts"
+import { activityEvent, createD1Worker, recordSqlitePrunes } from "./support/store.ts"
+
 import type { EnvDatabase } from "@vite-hub/env/database"
+import type { Miniflare } from "miniflare"
 import type { ConnectionStore } from "../src/store.ts"
+
+const encryptionKeys = [new Uint8Array(32).fill(3)]
+const gmailEvent = (id: string, ageMs = 0) => activityEvent({ ageMs, id, key: "connection/gmail", operationId: id })
 
 describe("Connections store on D1", () => {
   let worker: Miniflare
   let store: ConnectionStore
   beforeAll(async () => {
-    worker = new Miniflare({ compatibilityDate: "2026-07-14", d1Databases: ["DB"], modules: true, script: "export default { fetch() { return new Response('test') } }" })
-    store = createDatabaseConnectionStore({ db: drizzle(await worker.getD1Database("DB")), encryptionKeys: [new Uint8Array(32).fill(3)] })
+    worker = createD1Worker()
+    store = createDatabaseConnectionStore({ db: drizzle(await worker.getD1Database("DB")), encryptionKeys })
   })
   afterAll(async () => { await worker?.dispose() })
 
@@ -55,13 +60,12 @@ describe("Connections store on D1", () => {
 
   it("prunes activity with one D1 DELETE", async () => {
     const db = drizzle(await worker.getD1Database("DB"))
-    const retained = createDatabaseConnectionStore({ activityRetention: { maxAge: "1m", maxRecords: 2 }, db, encryptionKeys: [new Uint8Array(32).fill(3)] })
-    const other = createDatabaseEnvStore({ db, encryptionKeys: [new Uint8Array(32).fill(3)], namespace: "default" })
-    const event = (id: string, age = 0) => ({ action: "use" as const, actor: { id: "agent", kind: "agent" as const }, id, key: "connection/gmail", operationId: id, outcome: "succeeded" as const, timestamp: new Date(Date.now() - age).toISOString() })
-    await other.access.append(event("other-old", 120_000))
-    await store.access.append(event("old", 120_000))
-    for (const id of ["one", "two", "three"]) await store.access.append(event(id))
-    await retained.access.append(event("four"))
+    const retained = createDatabaseConnectionStore({ activityRetention: { maxAge: "1m", maxRecords: 2 }, db, encryptionKeys })
+    const other = createDatabaseEnvStore({ db, encryptionKeys, namespace: "default" })
+    await other.access.append(gmailEvent("other-old", 120_000))
+    await store.access.append(gmailEvent("old", 120_000))
+    for (const id of ["one", "two", "three"]) await store.access.append(gmailEvent(id))
+    await retained.access.append(gmailEvent("four"))
     const rows = await db.all<{ id: string, namespace: string }>(sql`SELECT id, namespace FROM vitehub_env_activity ORDER BY sequence`)
     expect(rows).toEqual([{ id: "other-old", namespace: "default" }, { id: "three", namespace: "connections" }, { id: "four", namespace: "connections" }])
   })
@@ -69,12 +73,11 @@ describe("Connections store on D1", () => {
   it("prunes old activity past a malformed payload on D1", async () => {
     const db = drizzle(await worker.getD1Database("DB"))
     await db.run(sql`DELETE FROM vitehub_env_activity`)
-    const retained = createDatabaseConnectionStore({ activityRetention: { maxAge: "1m", maxRecords: 10 }, db, encryptionKeys: [new Uint8Array(32).fill(3)] })
-    const event = (id: string, age = 0) => ({ action: "use" as const, actor: { id: "agent", kind: "agent" as const }, id, key: "connection/gmail", operationId: id, outcome: "succeeded" as const, timestamp: new Date(Date.now() - age).toISOString() })
-    await store.access.append(event("old", 120_000))
-    await store.access.append(event("broken"))
+    const retained = createDatabaseConnectionStore({ activityRetention: { maxAge: "1m", maxRecords: 10 }, db, encryptionKeys })
+    await store.access.append(gmailEvent("old", 120_000))
+    await store.access.append(gmailEvent("broken"))
     await db.run(sql`UPDATE vitehub_env_activity SET payload = '{' WHERE id = 'broken'`)
-    await retained.access.append(event("current"))
+    await retained.access.append(gmailEvent("current"))
     const rows = await db.all<{ id: string }>(sql`SELECT id FROM vitehub_env_activity ORDER BY sequence`)
     expect(rows.map(row => row.id)).toEqual(["broken", "current"])
     const indexes = await db.all<{ name: string }>(sql`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'vitehub_env_activity' AND sql IS NOT NULL ORDER BY name`)
@@ -83,23 +86,40 @@ describe("Connections store on D1", () => {
 
   it("finds the events to prune through the Connections indexes on D1", async () => {
     const d1 = await worker.getD1Database("DB")
-    const db = drizzle(d1)
-    const prunes: Array<{ params: unknown[], sql: string }> = []
-    const recording: EnvDatabase = {
-      all: query => db.all(query),
-      run(query) {
-        const built = new SQLiteDialect().sqlToQuery(query)
-        if (built.sql.startsWith("DELETE FROM vitehub_env_activity")) prunes.push(built)
-        return db.run(query)
-      },
-    }
-    await createDatabaseConnectionStore({ db: recording, encryptionKeys: [new Uint8Array(32).fill(3)] }).access.append({ action: "use", actor: { id: "agent", kind: "agent" }, id: "planned", key: "connection/gmail", operationId: "planned", outcome: "succeeded", timestamp: new Date().toISOString() })
+    const { prunes, recording } = recordSqlitePrunes(drizzle(d1))
+    const random = vi.spyOn(Math, "random").mockReturnValue(0)
+    onTestFinished(() => random.mockRestore())
+    await createDatabaseConnectionStore({ db: recording, encryptionKeys }).access.append(gmailEvent("planned"))
     expect(prunes).toHaveLength(1)
     const plan = await d1.prepare(`EXPLAIN QUERY PLAN ${prunes[0]!.sql}`).bind(...prunes[0]!.params).all<{ detail: string }>()
     const details = plan.results.map(row => row.detail)
     expect(details.some(detail => detail.includes("vitehub_connections_activity_sequence"))).toBe(true)
     expect(details.some(detail => detail.includes("vitehub_connections_activity_time"))).toBe(true)
     expect(details.filter(detail => /^SCAN vitehub_env_activity\b/.test(detail))).toEqual([])
+  })
+
+  it("reads no kept activity on an event that skips the maxRecords cutoff", async () => {
+    const d1 = await worker.getD1Database("DB")
+    const db = drizzle(d1)
+    await createDatabaseConnectionStore({ db, encryptionKeys }).access.append(gmailEvent("creates-tables"))
+    await d1.prepare(`WITH RECURSIVE seed(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM seed WHERE i < 10000)
+      INSERT INTO vitehub_env_activity (namespace, key, id, payload) SELECT 'connections', 'connection/gmail', 'seed-' || i, json_object('timestamp', ?) FROM seed`).bind(new Date().toISOString()).run()
+    const rowsRead: number[] = []
+    const recording: EnvDatabase = {
+      all: query => db.all(query),
+      async run(query) {
+        const result: unknown = await db.run(query)
+        if (new SQLiteDialect().sqlToQuery(query).sql.startsWith("DELETE FROM vitehub_env_activity")) rowsRead.push(metaCount(result, "rows_read"))
+        return result
+      },
+    }
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5)
+    onTestFinished(() => random.mockRestore())
+    await createDatabaseConnectionStore({ db: recording, encryptionKeys }).access.append(gmailEvent("skips-cutoff"))
+    expect(rowsRead).toHaveLength(1)
+    expect(rowsRead[0]).toBeGreaterThanOrEqual(0)
+    expect(rowsRead[0]).toBeLessThan(10)
+    await db.run(sql`DELETE FROM vitehub_env_activity`)
   })
 
   it("adds no index writes to the activity of other namespaces", async () => {
@@ -109,13 +129,13 @@ describe("Connections store on D1", () => {
       all: query => db.all(query),
       async run(query) {
         const result: unknown = await db.run(query)
-        if (new SQLiteDialect().sqlToQuery(query).sql.startsWith("INSERT INTO vitehub_env_activity")) rowsWritten.push(writtenRows(result))
+        if (new SQLiteDialect().sqlToQuery(query).sql.startsWith("INSERT INTO vitehub_env_activity")) rowsWritten.push(metaCount(result, "rows_written"))
         return result
       },
     }
-    const other = createDatabaseEnvStore({ db: recording, encryptionKeys: [new Uint8Array(32).fill(3)], namespace: "project:production" })
-    const event = (id: string) => ({ action: "use" as const, actor: { id: "agent", kind: "agent" as const }, id, key: "API_TOKEN", operationId: id, outcome: "succeeded" as const, timestamp: new Date().toISOString() })
-    await createDatabaseConnectionStore({ db, encryptionKeys: [new Uint8Array(32).fill(3)] }).access.append(event("connections-event"))
+    const other = createDatabaseEnvStore({ db: recording, encryptionKeys, namespace: "project:production" })
+    const event = (id: string) => activityEvent({ id, key: "API_TOKEN", operationId: id })
+    await createDatabaseConnectionStore({ db, encryptionKeys }).access.append(event("connections-event"))
     await other.access.append(event("with-connections-indexes"))
     await db.run(sql`DROP INDEX vitehub_connections_activity_sequence`)
     await db.run(sql`DROP INDEX vitehub_connections_activity_time`)
@@ -125,8 +145,10 @@ describe("Connections store on D1", () => {
   })
 })
 
-function writtenRows(result: unknown): number {
+function metaCount(result: unknown, name: "rows_read" | "rows_written"): number {
   if (typeof result !== "object" || result === null || !("meta" in result)) return -1
   const meta: unknown = result.meta
-  return typeof meta === "object" && meta !== null && "rows_written" in meta && typeof meta.rows_written === "number" ? meta.rows_written : -1
+  if (typeof meta !== "object" || meta === null || !(name in meta)) return -1
+  const value: unknown = Reflect.get(meta, name)
+  return typeof value === "number" ? value : -1
 }

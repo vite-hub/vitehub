@@ -118,6 +118,28 @@ The commands above use the docs address. To let the agent work on your apps too,
 
 The account address answers `401` with OAuth metadata, so your client opens the Console in your browser once. Sign in with GitHub or a passkey and allow the client. `https://console.vitehub.dev/mcp` serves the same docs tools as the docs address, without sign-in.
 
+### Connect without a browser
+
+A scheduled job or a CI run cannot open a sign-in page. Give it a Console API key as the bearer token instead:
+
+1. Make a key for only the app that the agent works on: `vitehub keys create nightly-agent --project-ids <id>`. Without `--project-ids`, the key reaches every app of the team.
+2. Put the key in the environment of the agent, such as `VITEHUB_CONSOLE_TOKEN`. Do not write it in a file that you commit.
+3. Send it in the `Authorization` header. In Claude Code, set the server in `.mcp.json`:
+
+   ```json [.mcp.json]
+   {
+     "mcpServers": {
+       "vitehub": {
+         "type": "http",
+         "url": "https://console.vitehub.dev/mcp/account",
+         "headers": { "Authorization": "Bearer ${VITEHUB_CONSOLE_TOKEN}" }
+       }
+     }
+   }
+   ```
+
+The agent acts as the person who made the key, on the team and the apps of the key. It gets no more than the same key gets [from the CLI](/docs/console/account/keys). An unknown, revoked, or expired key answers `401`.
+
 ::note
 Your app serves no MCP server for the Console. To give your own users one, see [MCP server](/docs/mcp).
 ::
@@ -281,6 +303,12 @@ The MCP and the CLI share an operation catalog, but listing an operation is not 
 
 For open comment threads, read them with `comments.threads` and resolve handled threads in one `run_operation` call to `comments.resolve` (`{ threads: [{ threadId, reply }] }`); see [Resolve what you handled](/docs/comments/operations/server-api#resolve-what-you-handled).
 
+### Agents in the browser
+
+A browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), such as Chrome with `chrome://flags/#enable-webmcp-testing` on, lets its Agent call tools that a page registers. The Console page registers each read operation of the open app as one tool with the same name, such as `kv.list` or `logs.list`. The operations your app adds with `defineOperation()` are there too.
+
+There is nothing to set up. The tools run as the person who is signed in to the page, with the same access, and they change when you open another app. Write and destructive operations, and operations with `exclude.mcp`, are not registered. In a browser without WebMCP, the page loads no code for it.
+
 ### Scopes of the account MCP
 
 The account address asks for OAuth scopes only for tools that change teams or keys. Reads, apps, env, and site access need none:
@@ -290,7 +318,7 @@ The account address asks for OAuth scopes only for tools that change teams or ke
 | `teams:write` | Creating, updating, archiving, or leaving a team, managing members and invitations, moving an app to another team, and restoring a team from Trash |
 | `keys:write` | Creating and revoking an API key, and revoking an MCP connection |
 
-The consent screen lists the requested scopes, and the MCP client hides tools whose scope is missing from an older grant. `whoami` returns `scopes.granted` and `scopes.missing` (with the tools each unlocks); reconnect the client and approve the scopes to add them.
+The consent screen lists the requested scopes, and the MCP client hides tools whose scope is missing from an older grant. `whoami` returns `scopes.granted` and `scopes.missing` (with the tools each unlocks); reconnect the client and approve the scopes to add them. An API key has no scopes: the limits of the key apply, and `whoami` returns `key` instead of `scopes`.
 
 ### A Console older than the CLI
 

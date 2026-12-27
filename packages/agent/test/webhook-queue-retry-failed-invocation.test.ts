@@ -1,5 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
@@ -16,6 +14,7 @@ import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 
 import type { RunFailedEvent } from "@vite-hub/runtime/internal/run-failed"
 import type { AgentInvocationRecord, AgentInvocationStore } from "../src/server.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const scope = "webhook:review:github:github:"
 const runId = "delivery-transient-failure"
@@ -32,7 +31,7 @@ const stores: [string, StoreFactory][] = [
 ]
 
 async function setup(store: StoreFactory, failures = 1) {
-  const stateDir = await mkdtemp(join(tmpdir(), "vitehub-webhook-retry-failed-invocation-"))
+  const stateDir = await tempDir("vitehub-webhook-retry-failed-invocation-")
   const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
   const cleanup: (() => void)[] = []
   const invocations = defineAgentInvocations({ store: store(stateDir, close => { cleanup.push(close) }) })
@@ -63,7 +62,6 @@ async function setup(store: StoreFactory, failures = 1) {
       await stop()
       await state.disconnect()
       for (const close of cleanup) close()
-      await rm(stateDir, { force: true, recursive: true })
     },
   }
 }

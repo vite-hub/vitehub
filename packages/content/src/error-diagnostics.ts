@@ -144,7 +144,7 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0060: {
-      fix: "Fix the file that the finding names so it parses, then run `vitehub content check` again.",
+      fix: "Fix the file that the message names so it parses. Run `vitehub content check` to check for more parse errors.",
       why: ({ message }: { message?: unknown }) => message === undefined ? "" : String(message),
     },
     CONTENT_R0061: {
@@ -215,6 +215,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_AUTHORIZE_INVALID: {
       fix: "Set `defineContent({ authorize })` to `\"console\"` or a function that gets `{ user, action }` and returns true to allow.",
       why: () => "[vitehub] defineContent({ authorize }) must be \"console\" or a function.",
+    },
+    CONTENT_BASE_REVISION_UNKNOWN: {
+      fix: "Use a revision returned by the tenant's head() or list().",
+      why: () => "[vitehub] The base revision is missing from published Content history.",
     },
     CONTENT_CACHE_KEY_UNKNOWN: {
       why: ({ key }: { key: string }) => `Unknown content cache key ${JSON.stringify(key)}.`,
@@ -347,6 +351,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_OVERRIDES_TENANTS_REQUIRED: {
       fix: "Add `tenants` to `defineContent()`, or remove `tenants: \"override\"` from the collection.",
       why: ({ name }: { name: string }) => `[vitehub] Content collection ${JSON.stringify(name)} has tenants: "override", but defineContent() has no tenants to override it.`,
+    },
+    CONTENT_OVERRIDE_BASE_MISSING: {
+      fix: "Revert or rebase only a document that the published base content has. A document that only the tenant has is its own: remove it or save it instead.",
+      why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] The published base content has no document ${JSON.stringify(`${collection}/${id}`)} to revert or rebase to.`,
+    },
+    CONTENT_OVERRIDE_HIDDEN: {
+      fix: "Revert the document to show the base document again, then edit it.",
+      why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] This tenant hides the base document ${JSON.stringify(`${collection}/${id}`)}, so it has no override to rebase.`,
     },
     CONTENT_PAGE_URL_MISSING: {
       fix: "Give the collection a page `url` in `defineContent()`, such as `url: \"/blog/:id\"`. When the call has no request origin, such as from an Agent, also set `defineContent({ seo: { site } })`.",
@@ -534,6 +546,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Use the Blob + Database store, which keeps each tenant in its own Workspace partition. Or remove `tenants` from `defineContent()`.",
       why: () => "[vitehub] defineContent({ tenants }) needs a store with Workspace partitions. The GitHub store keeps all content in one repository.",
     },
+    CONTENT_TENANTS_UNDEFINED: {
+      fix: "Add `tenants` to `defineContent()` to keep content per tenant. Or call it without a tenant, on the base content.",
+      why: () => "[vitehub] A Content call asked for a tenant, but defineContent() has no `tenants`.",
+    },
     CONTENT_TENANT_ID_INVALID: {
       fix: "Pass a tenant id of 1 to 63 lower-case letters, digits, dots, and dashes that starts and ends with a letter or digit, such as `acme` or `acme.example-1`.",
       why: ({ id }: { id: unknown }) => `[vitehub] Content tenant id ${typeof id === "string" ? JSON.stringify(id) : `of type ${typeof id}`} is not valid.`,
@@ -543,8 +559,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ grant, request }: { grant: string | null, request: string | null }) => `[vitehub] A Content preview grant, link, or live room of ${grant === null ? "the base content" : `tenant ${JSON.stringify(grant)}`} was used on ${request === null ? "the base content" : `tenant ${JSON.stringify(request)}`}.`,
     },
     CONTENT_TENANT_REQUIRED: {
-      fix: "Call it inside a request, which `tenants.resolve` gives a tenant, or wrap it in `content.tenants.run(request, callback)`. Outside a request, such as in a Schedule or a Queue job, use `content.tenant(id)` or `content.base`.",
-      why: () => "[vitehub] A top-level Content document call ran outside a request, so Content has no tenant for it. With defineContent({ tenants: { resolve } }), top-level document calls use the tenant of the request.",
+      fix: "Name the tenant of the call: `(await content.forRequest(request)).list()` in a request, or `content.tenant(id).list()` and `content.base.list()` anywhere, such as in a Schedule, a Queue job, or a cached function. `forRequest()` needs `defineContent({ tenants: { resolve } })`.",
+      why: ({ member }: { member?: string }) => member === undefined
+        ? "[vitehub] A Content read ran without a tenant. With defineContent({ tenants }), each read names its tenant, and Content never falls back to the base content."
+        : `[vitehub] content.${member} does not exist with defineContent({ tenants }): each read names its tenant, and Content never falls back to the base content.`,
     },
     CONTENT_TRASH_UNSUPPORTED: {
       fix: "Use the Blob + Database Store for the Workspace that the message names. On the GitHub store, find a removed document in `revisions()` and restore it with `restore(id, revision)`.",

@@ -2,6 +2,7 @@ import { getActiveCloudflareBinding, getActiveCloudflareRequestScope } from "@vi
 import { withReplicas } from "drizzle-orm/pg-core/async/db"
 
 import { resolveConfigValue } from "../config-value.ts"
+import { schemaDatabaseKey } from "./after-commit.ts"
 import { databaseCapabilitiesKey, pgliteDatabaseCapabilities, postgresDatabaseCapabilities } from "./capabilities.ts"
 import { runPostgresBatch } from "./postgres-batch.ts"
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
@@ -35,10 +36,11 @@ export interface PostgresDriverClient<TRelations extends AnyRelations> {
 
 /**
  * Opens a client of one Postgres driver: postgres.js or node-postgres. Without `url`, the driver reads the PG*
- * environment variables. Without `max`, the driver opens at most 10 connections.
+ * environment variables. Without `max`, the driver opens at most 10 connections. `supabase` marks the primary of a
+ * `driver: "supabase"` Definition.
  */
 export type PostgresDriverConnect = <TRelations extends AnyRelations>(
-  options: { max?: number, relations: TRelations, url?: string },
+  options: { max?: number, relations: TRelations, supabase?: boolean, url?: string },
 ) => PostgresDriverClient<TRelations>
 
 interface PostgresInstance<TRelations extends AnyRelations> {
@@ -67,6 +69,21 @@ type OpenClient = Pick<PostgresDriverClient<AnyRelations>, "end">
 
 const sharedClients = new Set<OpenClient>()
 const closingClients = new WeakMap<OpenClient, Promise<void>>()
+const emptyReplicas: string[] = []
+const boundMethods = new WeakMap<object, Map<PropertyKey, { bound: unknown, raw: unknown }>>()
+
+function bindMethod<TInstance extends PostgresDrizzle<AnyRelations>>(instance: TInstance, property: PropertyKey, value: { bind(thisArg: TInstance): unknown }): unknown {
+  let cache = boundMethods.get(instance)
+  if (!cache) {
+    cache = new Map()
+    boundMethods.set(instance, cache)
+  }
+  const entry = cache.get(property)
+  if (entry?.raw === value) return entry.bound
+  const bound = value.bind(instance)
+  cache.set(property, { bound, raw: value })
+  return bound
+}
 
 function endSharedClient(client: OpenClient): Promise<void> {
   let closing = closingClients.get(client)
@@ -120,15 +137,34 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
 ): RuntimePostgresDatabase<TSchema, TRelations> {
   const bindingName = definition.cloudflare?.binding?.trim() || defaults.binding
   const requestInstances = new WeakMap<object, PostgresInstance<TRelations>>()
+  const schemaIdentities = new Map<string, object>()
   let sharedInstance: PostgresInstance<TRelations> | undefined
   let warnedHyperdriveReplicas = false
   const { relations } = definition
+  const configuredReplicas = definition.connection?.replicas
+  const rawUrl = definition.connection?.url ?? defaults.url
+
+  function schemaIdentity(key: string): object {
+    let identity = schemaIdentities.get(key)
+    if (!identity) {
+      identity = {}
+      schemaIdentities.set(key, identity)
+    }
+    return identity
+  }
 
   function resolveReplicas(): string[] {
-    return (definition.connection?.replicas ?? []).map(replica => resolveConfigValue(replica)?.trim()).filter((url): url is string => !!url)
+    if (!configuredReplicas?.length) return emptyReplicas
+    const urls: string[] = []
+    for (const replica of configuredReplicas) {
+      const url = resolveConfigValue(replica)?.trim()
+      if (url) urls.push(url)
+    }
+    return urls
   }
 
   function missingConnection(requestScoped: boolean) {
+    if (definition.driver === "supabase") return databaseErrorDiagnostics.DATABASE_MISSING_CONNECTION({ database: definition.name, needs: "`SUPABASE_DB_URL` or `connection.url`" })
     const needs = requestScoped
       ? `the Cloudflare Hyperdrive binding "${bindingName}" or \`connection.url\``
       : `the Cloudflare Hyperdrive binding "${bindingName}", \`connection.url\`, or PG* environment variables such as \`PGHOST\``
@@ -142,22 +178,22 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
         warnedHyperdriveReplicas = true
         console.warn(`[vitehub] Database "${definition.name}" uses the Hyperdrive binding "${bindingName}", which has one origin, so it ignores \`connection.replicas\`. \`db.$replica\` queries the Hyperdrive origin.`)
       }
-      return { key: hyperdriveUrl, replicas: [], url: hyperdriveUrl }
+      return { key: hyperdriveUrl, replicas: emptyReplicas, url: hyperdriveUrl }
     }
     const replicas = resolveReplicas()
-    const replicaKey = replicas.length ? `\n${replicas.join("\n")}` : ""
-    const url = resolveConfigValue(definition.connection?.url ?? defaults.url)?.trim()
-    if (url) return { key: `${url}${replicaKey}`, replicas, url }
-    const envKey = requestScoped ? undefined : readPostgresEnvKey()
-    if (envKey) return { key: `${envKey}${replicaKey}`, replicas }
+    const url = resolveConfigValue(rawUrl)?.trim()
+    if (url) return { key: replicas.length ? `${url}\n${replicas.join("\n")}` : url, replicas, url }
+    const envKey = requestScoped || definition.driver === "supabase" ? undefined : readPostgresEnvKey()
+    if (envKey) return { key: replicas.length ? `${envKey}\n${replicas.join("\n")}` : envKey, replicas }
   }
 
   function createInstance(connection: PostgresConnection, requestScoped: boolean): PostgresInstance<TRelations> {
     const max = requestScoped ? 5 : definition.connection?.max
     const options = { relations, ...max === undefined ? {} : { max } }
-    const primary = connect<TRelations>({ ...options, ...connection.url ? { url: connection.url } : {} })
+    const primary = connect<TRelations>({ ...options, ...connection.url ? { url: connection.url } : {}, ...definition.driver === "supabase" && { supabase: true } })
     const replicas = connection.replicas.map(url => connect<TRelations>({ ...options, url }))
     for (const { db, transactionQueryOptions } of [primary, ...replicas]) trackPostgresTransactionScopes(db, transactionQueryOptions)
+    Object.defineProperty(primary.db, schemaDatabaseKey, { configurable: true, value: schemaIdentity(connection.key) })
     const [first, ...rest] = replicas.map(replica => replica.db)
     const db = first ? keepOwnClient(withReplicas(primary.db, [first, ...rest]), Reflect.get(primary.db, "$client")) : primary.db
     addPostgresQuery(db, primary.db, primary.transactionQueryOptions)
@@ -167,6 +203,10 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
   function getDb() {
     if (local?.always()) return local.get()
     const scope = getActiveCloudflareRequestScope()
+    if (!scope && sharedInstance && !configuredReplicas?.length && !getActiveCloudflareBinding<unknown>(bindingName)) {
+      const url = resolveConfigValue(rawUrl)?.trim()
+      if (url && sharedInstance.key === url) return sharedInstance.db
+    }
     const connection = resolveConnection(Boolean(scope))
     if (!connection) {
       if (local?.fallback) return local.get()
@@ -188,25 +228,28 @@ export function createDriverPostgresDatabase<TSchema extends Record<string, unkn
     return sharedInstance.db
   }
 
+  const readConnectionUrl = () => {
+    if (local?.always()) throw databaseErrorDiagnostics.DATABASE_CONNECTION_URL_ON_PGLITE({ database: definition.name })
+    const connection = resolveConnection(false)
+    if (!connection) throw missingConnection(false)
+    return connection.url
+  }
+  const runBatch = async (queries: readonly BatchItem<"pg">[]) => await runPostgresBatch(getDb(), queries)
+
   // SAFETY: Every property read forwards to the Drizzle database for the active request or process.
   return new Proxy({} as RuntimePostgresDatabase<TSchema, TRelations>, {
     get(_, property) {
-      if (property === postgresConnectionUrl) return () => {
-        if (local?.always()) throw databaseErrorDiagnostics.DATABASE_CONNECTION_URL_ON_PGLITE({ database: definition.name })
-        const connection = resolveConnection(false)
-        if (!connection) throw missingConnection(false)
-        return connection.url
-      }
+      if (property === postgresConnectionUrl) return readConnectionUrl
       if (property === "then") return
       if (property === databaseCapabilitiesKey) {
         const onPglite = local && (local.always() || (local.fallback && !resolveConnection(Boolean(getActiveCloudflareRequestScope()))))
         return onPglite ? pgliteDatabaseCapabilities : postgresDatabaseCapabilities
       }
-      if (property === "batch") return async (queries: readonly BatchItem<"pg">[]) => await runPostgresBatch(getDb(), queries)
+      if (property === "batch") return runBatch
       const instance = getDb()
       if (property === "$replica" && !Reflect.has(instance, "$replica")) return instance
       const value: unknown = Reflect.get(instance, property)
-      return typeof value === "function" && !Object.hasOwn(instance, property) ? value.bind(instance) : value
+      return typeof value === "function" && !Object.hasOwn(instance, property) ? bindMethod(instance, property, value) : value
     },
     getPrototypeOf: () => Object.getPrototypeOf(getDb()),
   })

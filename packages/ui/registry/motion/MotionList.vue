@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { createMotionList, type MotionList } from "@vite-hub/ui/motion";
-import { type ComponentPublicInstance, Fragment, h, onBeforeUnmount, onBeforeUpdate, onUpdated, useSlots } from "vue";
+import { type ComponentPublicInstance, Fragment, h, onBeforeUnmount, onBeforeUpdate, onUpdated, useSlots, type VNode } from "vue";
 import { elementOf } from "./element.ts";
 import type { MotionListProps, MotionListSlots } from "./types.ts";
 
 defineOptions({ inheritAttrs: false });
 const { origin, target } = defineProps<MotionListProps>();
-defineSlots<MotionListSlots>();
+defineSlots<MotionListSlots<VNode>>();
 const slots = useSlots();
 
 let root: HTMLElement | undefined;

@@ -1,5 +1,3 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -13,19 +11,16 @@ vi.mock("@libsql/client", async importOriginal => {
 })
 
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
-
-const tempDirs: string[] = []
+import { tempDir } from "./support/temp-dir-g.ts"
 
 afterEach(async () => {
   vi.restoreAllMocks()
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
 it("keeps Agent State in a local file with SQLite WASM in a WebContainer", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {})
   vi.mocked(createClient).mockClear()
-  const dir = await mkdtemp(join(tmpdir(), "vitehub-agent-state-wasm-"))
-  tempDirs.push(dir)
+  const dir = await tempDir("vitehub-agent-state-wasm-")
   const path = join(dir, ".vitehub", "data", "agent-state.sqlite")
   const first = createLibsqlAgentState({ url: `file:${path}` })
   const second = createLibsqlAgentState({ url: pathToFileURL(path).href.replace(/^file:/, "FILE:") })

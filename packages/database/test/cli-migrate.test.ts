@@ -1079,7 +1079,12 @@ describe("vitehub database migrate", () => {
   }, 120_000)
 
   it("applies a column drop on a new Postgres database when the same run created the table, and refuses it on a database that has the column", async () => {
-    const init = "CREATE TABLE \"account\" (\n\t\"id\" serial PRIMARY KEY,\n\t\"issuer\" text\n);\n"
+    const init = `
+      CREATE TABLE "account" ("id" serial PRIMARY KEY, "issuer" text);
+      CREATE TABLE "rate_limit" ("last_request" bigint DEFAULT (extract(epoch from now()) * 1000) NOT NULL);
+      CREATE INDEX "issuer_idx" ON "account" ("issuer");
+      ALTER INDEX "issuer_idx" RENAME TO "account_issuer_idx";
+    `
     const dropIssuer = "ALTER TABLE \"account\" DROP COLUMN \"issuer\";"
     const accountColumns = "select column_name from information_schema.columns where table_name = 'account' order by ordinal_position"
 

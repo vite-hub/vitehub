@@ -147,6 +147,8 @@ The parts render ui-sdk components, not Nuxt UI components. They do not use comp
 
 `tokens.css` is global, not scoped. It sets the shadcn/ui names and the `--ui-*` text, background, border, and status tokens on `:root`, so Nuxt UI's colors take the ViteHub values on the whole page. Only the component rules of the kit family stay inside the scope root.
 
+If only one lazy page uses the parts, set `vitehub: { ui: false }` in `nuxt.config.ts`. This skips the global UI plugin, component auto-imports, and styles. For the support page above, add `import { Chat } from '@vite-hub/ui'` to its `<script setup>` block. Keep the layer order line first in the app stylesheet. Move the tokens and scoped kit imports into the page’s `<style>` block and import `@vite-hub/ui/styles/core.css` there in place of the global `vite-hub/ui/styles.css` import.
+
 Put no Nuxt UI component inside a scope root. Write the layer order line first, or the kit styles win over the utility classes. A dialog, menu, or tooltip of a part stays inside its scope root.
 
 ## Icons

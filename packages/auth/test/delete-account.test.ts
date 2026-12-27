@@ -1,5 +1,8 @@
 import { registerViteHubUserData } from "@vite-hub/internal/runtime/user-data"
 import { apiKey } from "@better-auth/api-key"
+import { defineAgent, runAgent } from "@vite-hub/agent"
+import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
+import { registerAgentUserData } from "@vite-hub/agent/server/internal"
 import { memoryAdapter } from "better-auth/adapters/memory"
 import { APIError } from "better-auth/api"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -8,7 +11,9 @@ import { defineAuth } from "../src/definition.ts"
 import { createAuth } from "../src/internal/server.ts"
 import { stateless } from "../src/presets.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { cookieHeader, memoryTables } from "./support/http.ts"
 
+import type { AgentInvoker } from "@vite-hub/agent"
 import type { BetterAuthPlugin } from "better-auth"
 import type { AuthDefinition, AuthDeleteAccountOptions } from "../src/index.ts"
 
@@ -35,7 +40,7 @@ const notes: BetterAuthPlugin = {
 }
 
 async function signedUp(deleteAccount?: true | AuthDeleteAccountOptions) {
-  const tables: Record<string, Record<string, unknown>[]> = { account: [], apikey: [], emailNote: [], note: [], session: [], user: [], verification: [] }
+  const tables = memoryTables({ extra: { apikey: [], emailNote: [], note: [] } })
   const definition = defineFixedAuth({
     baseURL: origin,
     database: memoryAdapter(tables),
@@ -47,7 +52,7 @@ async function signedUp(deleteAccount?: true | AuthDeleteAccountOptions) {
   host.definition = definition
   const auth = createAuth(definition)
   const signUp = await auth.api.signUpEmail({ body: account, returnHeaders: true })
-  const headers = new Headers({ cookie: signUp.headers.getSetCookie().map(value => value.split(";")[0]).join("; ") })
+  const headers = new Headers({ cookie: cookieHeader(signUp) })
   const deleteAccountRequest = () => auth.api.deleteUser({ body: { password: account.password }, headers })
   const signIn = () => auth.api.signInEmail({ body: { email: account.email, password: account.password } }).then(() => true, () => false)
   return { auth, deleteAccount: deleteAccountRequest, signIn, tables, userId: signUp.response.user.id }
@@ -83,6 +88,23 @@ describe("deleteAccount", () => {
     expect(tables.emailNote!.map(row => row.id)).toEqual(["email-2"])
     expect(tables.apikey!.map(row => row.id)).toEqual(["organization-key", "other-user-key"])
     expect(otherApp).not.toHaveBeenCalled()
+    expect(await signIn()).toBe(false)
+  })
+
+  it("deletes the Agent Invocations of the user and keeps those of another user", async () => {
+    const { auth, deleteAccount, signIn, userId } = await signedUp(true)
+    const other = await auth.api.signUpEmail({ body: { email: "grace@example.com", name: "Grace", password: account.password } })
+    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    let invoker: AgentInvoker = { id: userId, kind: "authUser" }
+    const agent = defineAgent({ driver: { run: () => "done" }, invocations, invoker: { resolve: () => invoker }, runtime: false })
+    await runAgent(agent, { prompt: "Hello" })
+    invoker = { id: other.user.id, kind: "authUser" }
+    await runAgent(agent, { prompt: "Hello" })
+    registerAgentUserData(host.app, { assistant: () => agent })
+
+    await expect(deleteAccount()).resolves.toMatchObject({ success: true })
+    const { invocations: records } = await invocations.list({ limit: 10 })
+    expect(records.map(record => record.authUserId)).toEqual([other.user.id])
     expect(await signIn()).toBe(false)
   })
 

@@ -262,8 +262,9 @@ describe("Process Schedule Runtime", () => {
       await controller.close()
     }
 
-    expect(getMany.mock.calls.map(([ids]) => ids.length)).toEqual([16, 16, 16, 12, 16, 16, 16, 12])
-    expect(new Set(getMany.mock.calls.flatMap(([ids]) => ids)).size).toBe(120)
+    const recoveryCalls = getMany.mock.calls.filter(([ids]) => ids.length > 0 && ids.every(id => id.includes("/schedule-runs/")))
+    expect(recoveryCalls.map(([ids]) => ids.length)).toEqual([16, 16, 16, 12, 16, 16, 16, 12])
+    expect(new Set(recoveryCalls.flatMap(([ids]) => ids)).size).toBe(120)
     expect(keys).not.toHaveBeenCalled()
   })
 })
@@ -439,6 +440,27 @@ describe("Process Schedule Wake Driver", () => {
 
     expect(wake).toHaveBeenCalledTimes(1)
     await expect(driver.reconcile([record("later")])).rejects.toThrow("is closed")
+  })
+
+  it.each([
+    "0000-01-01T00:00:59.999Z",
+    "0099-07-11T09:00:20.123Z",
+    "1969-12-31T23:59:59.999Z",
+    "2026-07-11T09:00:20.123Z",
+  ])("preserves the calendar year when rounding %s to a due minute", async (timestamp) => {
+    const now = new Date(timestamp)
+    const wake = vi.fn(async () => {})
+    const reportError = vi.fn()
+    const driver = createProcessWakeDriver({ catchUp: "0s", now: () => now }, { reportError, wake })
+    onTestFinished(() => driver.close())
+    await driver.reconcile([record("every-minute")])
+    await vi.waitFor(() => expect(wake).toHaveBeenCalledOnce())
+    expect(wake).toHaveBeenCalledWith({
+      scheduleId: "every-minute",
+      scheduledAt: new Date(timestamp.replace(/:\d{2}\.\d{3}Z$/, ":00.000Z")),
+    })
+    expect(reportError).not.toHaveBeenCalled()
+    expect(now.toISOString()).toBe(timestamp)
   })
 
   it("does not keep the host process alive solely for polling", async () => {

@@ -30,6 +30,8 @@ export interface AppMcpServerConfig {
     url: string
     fetch: (input: string | URL | Request, init?: RequestInit) => Promise<Response>
   }
+  /** Connect with MCP `2026-07-28` discovery, which the app MCP server always answers. */
+  protocolVersionDiscovery: true
   tools?: readonly string[]
 }
 
@@ -90,6 +92,7 @@ export function appMcp(options: AppMcpOptions = {}): (context: AppMcpContext) =>
         url: new URL(handler.route, origin).href,
         fetch: async (input, init) => await handler.serveInProcess(new H3Event(inProcessRequest(input, init, context)), await appMcpCaller(context)),
       },
+      protocolVersionDiscovery: true,
       ...(options.tools ? { tools: options.tools } : {}),
     }
   }

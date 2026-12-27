@@ -1,24 +1,21 @@
-import { lstat, mkdir, mkdtemp, readFile, rm, rmdir, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { lstat, mkdir, readFile, rmdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
+import { tempDir } from "./support/temp.ts"
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>()
   return { ...actual, rmdir: vi.fn(actual.rmdir) }
 })
 
-const roots: string[] = []
 afterEach(async () => {
   vi.clearAllMocks()
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
 async function localRoot() {
-  const root = await mkdtemp(join(tmpdir(), "empty-directory-removal-"))
-  roots.push(root)
+  const root = await tempDir("empty-directory-removal-")
   return root
 }
 

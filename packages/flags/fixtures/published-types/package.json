@@ -1,0 +1,14 @@
+{
+  "name": "flags-published-types-consumer",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vite-hub/flags": "file:./vite-hub-flags-0.0.1.tgz",
+    "drizzle-orm": "1.0.0-rc.6",
+    "vite": "^8.3.8",
+    "vue": "^3.5.46"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2"
+  }
+}

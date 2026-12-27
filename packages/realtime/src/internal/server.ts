@@ -1,3 +1,4 @@
+import { isObject, isRecord } from "@vite-hub/internal/object"
 import { isWorkspaceConflict, normalizeSafeWorkspacePath } from "@vite-hub/workspace/internal/files"
 import { HTTPError, defineEventHandler, defineWebSocketHandler } from "nitro/h3"
 import * as decoding from "lib0/decoding"
@@ -90,7 +91,8 @@ import {
   routePrefix,
   toDurableRequestReply,
 } from "../request.ts"
-import type { DurableSocket, DurableSockets, LocalNotify, LocalRequestOptions, RealtimeRoomRequestResult } from "../request.ts"
+import { createRoomTargets, durableDocumentTag, durableTagsForRoom, liveSocketMs, pendingDurableSocketTags } from "./room-targets.ts"
+import type { DurableSockets, LocalNotify, LocalRequestOptions, RealtimeRoomRequestResult } from "../request.ts"
 import { hasNativeCloudflareSql } from "../cloudflare-sql.ts"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
@@ -138,7 +140,6 @@ const maxSaveRetryMs = 60_000
 const holdIntervalMs = 60_000
 const messageSync = 0
 const keepalivePing = new TextEncoder().encode(realtimeKeepalivePing)
-const liveSocketMs = 45_000
 
 export const realtimePersistenceDefaults = Object.freeze({ debounce: 2_000, maxWait: 10_000 })
 
@@ -163,18 +164,19 @@ const codecReadBackIssue: RealtimeIssue = {
   message: "The editor cannot read back the Markdown that it saved. Some content can change when the document opens again.",
 }
 
-export function encodeSyncUpdate(update: Uint8Array): Uint8Array {
+function encodeSync(write: (encoder: encoding.Encoder) => void): Uint8Array {
   const encoder = encoding.createEncoder()
   encoding.writeVarUint(encoder, messageSync)
-  syncProtocol.writeUpdate(encoder, update)
+  write(encoder)
   return encoding.toUint8Array(encoder)
 }
 
+export function encodeSyncUpdate(update: Uint8Array): Uint8Array {
+  return encodeSync(encoder => syncProtocol.writeUpdate(encoder, update))
+}
+
 export function encodeSyncStep1(document: Y.Doc): Uint8Array {
-  const encoder = encoding.createEncoder()
-  encoding.writeVarUint(encoder, messageSync)
-  syncProtocol.writeSyncStep1(encoder, document)
-  return encoding.toUint8Array(encoder)
+  return encodeSync(encoder => syncProtocol.writeSyncStep1(encoder, document))
 }
 
 export function encodeAwarenessState(awareness: awarenessProtocol.Awareness, clients: number[]): Uint8Array {
@@ -277,11 +279,31 @@ function applySyncMessage(data: Uint8Array, target: Y.Doc, origin: unknown): Uin
   return encoding.length(encoder) > 1 ? encoding.toUint8Array(encoder) : undefined
 }
 
+function withTempDoc<T>(state: Uint8Array, run: (doc: Y.Doc) => T): T {
+  const doc = new Y.Doc()
+  try {
+    Y.applyUpdate(doc, state)
+    return run(doc)
+  }
+  finally {
+    doc.destroy()
+  }
+}
+
+async function withTempDocAsync<T>(state: Uint8Array, run: (doc: Y.Doc) => Promise<T>): Promise<T> {
+  const doc = new Y.Doc()
+  try {
+    Y.applyUpdate(doc, state)
+    return await run(doc)
+  }
+  finally {
+    doc.destroy()
+  }
+}
+
 function applySyncMessageToCopy(data: Uint8Array, document: Y.Doc, origin: unknown, options: RealtimeSyncOptions): Uint8Array | undefined {
   const apply = (target: Y.Doc) => applySyncMessage(data, target, origin)
-  const candidate = new Y.Doc()
-  try {
-    Y.applyUpdate(candidate, Y.encodeStateAsUpdate(document))
+  const applied = withTempDoc(Y.encodeStateAsUpdate(document), (candidate) => {
     const before = Y.snapshot(candidate)
     const pendingDeletes = candidate.store.pendingDs
     const pendingStructs = candidate.store.pendingStructs?.update
@@ -307,13 +329,11 @@ function applySyncMessageToCopy(data: Uint8Array, document: Y.Doc, origin: unkno
     }
     if (pendingStructs || pendingDeletes) {
       if (integratedUpdates.length) Y.applyUpdate(document, Y.mergeUpdates(integratedUpdates), origin)
-      return
+      return true
     }
-  }
-  finally {
-    candidate.destroy()
-  }
-  return apply(document)
+    return false
+  })
+  return applied ? undefined : apply(document)
 }
 
 export function assertRealtimeRoomStateQuota(document: Y.Doc, maxStateBytes = maxRoomStateBytes): void {
@@ -516,7 +536,8 @@ function guardStatus(guard: DocumentGuard): { error: string | null, issues: Real
 
 function documentTables(sql: RealtimeRoomSql): void {
   sql.exec("CREATE TABLE IF NOT EXISTS vitehub_realtime_documents (room_key TEXT PRIMARY KEY, epoch TEXT NOT NULL, digest TEXT, dirty INTEGER NOT NULL, update_blob BLOB NOT NULL, editor_version TEXT)")
-  sql.exec("CREATE TABLE IF NOT EXISTS vitehub_realtime_document_updates (sequence INTEGER PRIMARY KEY AUTOINCREMENT, room_key TEXT NOT NULL, update_blob BLOB NOT NULL, client_update INTEGER NOT NULL DEFAULT 1)")
+  sql.exec("CREATE TABLE IF NOT EXISTS vitehub_realtime_document_updates (sequence INTEGER PRIMARY KEY, room_key TEXT NOT NULL, update_blob BLOB NOT NULL, client_update INTEGER NOT NULL DEFAULT 1)")
+  sql.exec("CREATE INDEX IF NOT EXISTS vitehub_realtime_document_updates_room_seq ON vitehub_realtime_document_updates (room_key, sequence)")
 }
 
 function parseRoomPath(url: string): { definitionName: string, documentId: string, searchParams: URLSearchParams, workspaceEvents: boolean } {
@@ -559,17 +580,13 @@ function text(value: unknown): string | undefined {
 }
 
 function toRealtimeUser(value: unknown): RealtimeUser | null {
-  if (!value || !(value instanceof Object) || !("id" in value)) return null
+  if (!isObject(value) || !("id" in value)) return null
   const id = text(value.id)
   if (!id) return null
-  const user: RealtimeUser = { id }
   const name = "name" in value ? text(value.name) : undefined
   const email = "email" in value ? text(value.email) : undefined
   const image = "image" in value ? text(value.image) : undefined
-  if (name) user.name = name
-  if (email) user.email = email
-  if (image) user.image = image
-  return user
+  return { id, ...(name ? { name } : {}), ...(email ? { email } : {}), ...(image ? { image } : {}) }
 }
 
 function requestIdentity<User extends { id: string }>(
@@ -616,17 +633,22 @@ function redactRealtimePath(event: H3Event): void {
   requestLog(event)?.set({ path: `${routePrefix}:definition/:room` })
 }
 
+async function readAuthUser(request: Request, event: H3Event, allowMissingAuth: boolean) {
+  let auth
+  try {
+    auth = await (await import("@vite-hub/auth/internal/server")).assertAuthOrigin(request, event)
+  }
+  catch (error) {
+    if (allowMissingAuth && errorCode(error) === "AUTH_R0005") return null
+    throw refusal("origin", new HTTPError({ status: 403 }), error)
+  }
+  const session = await refusing("session", () => auth.api.getSession({ headers: request.headers }))
+  return session?.user
+}
+
 async function identify(request: Request, event: H3Event, definitionName: string, definition: RealtimeDefinition) {
   if (definition.authorize === true && !definition.identify) {
-    let auth
-    try {
-      auth = await (await import("@vite-hub/auth/internal/server")).assertAuthOrigin(request, event)
-    }
-    catch (error) {
-      throw refusal("origin", new HTTPError({ status: 403 }), error)
-    }
-    const session = await refusing("session", () => auth.api.getSession({ headers: request.headers }))
-    return requestIdentity(definition, session?.user)
+    return requestIdentity(definition, await readAuthUser(request, event, false))
   }
   const origin = request.headers.get("origin")
   const foreign = !!origin && origin !== applicationRequestOrigin(request)
@@ -643,16 +665,7 @@ async function identify(request: Request, event: H3Event, definitionName: string
     ? readsCallbackSession
     : definition.document === false && definition.scope === "user"
   if (!readsSession) return requestIdentity(definition, null)
-  let auth
-  try {
-    auth = await (await import("@vite-hub/auth/internal/server")).assertAuthOrigin(request, event)
-  }
-  catch (error) {
-    if (!foreign && errorCode(error) === "AUTH_R0005") return requestIdentity(definition, null)
-    throw refusal("origin", new HTTPError({ status: 403 }), error)
-  }
-  const session = await refusing("session", () => auth.api.getSession({ headers: request.headers }))
-  return requestIdentity(definition, session?.user)
+  return requestIdentity(definition, await readAuthUser(request, event, !foreign))
 }
 
 function errorMessage(error: unknown): string {
@@ -696,6 +709,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
   let pendingBus: Promise<RealtimeBus | undefined> | undefined
   const openRooms = new Map<string, Room>()
+  const initializedSql = new WeakSet<RealtimeRoomSql>()
   const remoteOwners = new Map<string, object>()
   const repairRequestedAt = new WeakMap<Room, number>()
   const syncing = new WeakSet<Room>()
@@ -713,7 +727,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       bus.onClose(announceDeparture)
       const syncTimer = setInterval(() => {
         for (const room of openRooms.values()) {
-          if (room.peers.size || (room.kind === "document" && room.dirty)) requestSync(room)
+          if (room.kind === "document" && (room.peers.size || room.dirty)) requestSync(room, false)
         }
       }, 10_000)
       syncTimer.unref?.()
@@ -753,23 +767,26 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     })
   }
 
-  function requestSync(room: Room): void {
+  function requestSync(room: Room, includeAwareness = true): void {
     if (!room.bus) return
     if (room.kind !== "document") {
-      publish(room, "sync", new Uint8Array())
+      if (includeAwareness) publish(room, "sync", new Uint8Array())
       return
     }
     if (room.destroyed || syncing.has(room)) return
+    const type: RealtimeBusMessageType = includeAwareness ? "sync" : "sync-doc"
     if (!room.peers.size && !room.dirty) {
-      publish(room, "sync", Y.encodeStateVector(room.document))
+      publish(room, type, Y.encodeStateVector(room.document))
       return
     }
     syncing.add(room)
     enqueue(room, async () => {
-      const record = await room.bus?.readRoom(room.key)
+      const epoch = room.bus?.readRoomEpoch
+        ? await room.bus.readRoomEpoch(room.key)
+        : (await room.bus?.readRoom(room.key))?.epoch
       if (room.destroyed) return
-      if (record && record.epoch !== room.epoch) await reseedRoom(room, "source-changed", undefined, false, true)
-      if (!room.destroyed) publish(room, "sync", Y.encodeStateVector(room.document))
+      if (epoch !== undefined && epoch !== room.epoch) await reseedRoom(room, "source-changed", undefined, false, true)
+      if (!room.destroyed) publish(room, type, Y.encodeStateVector(room.document))
     }).catch((error: unknown) => {
       logRealtime("error", "Realtime could not repair a shared room.", { ...roomFields(room), failed: "bus-repair" }, error)
     }).finally(() => syncing.delete(room))
@@ -827,7 +844,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       return
     }
     if (message.epoch !== roomEpoch(room)) {
-      if (message.type === "sync") requestSync(room)
+      if (message.type === "sync" || message.type === "sync-doc") requestSync(room)
       return
     }
     switch (message.type) {
@@ -837,7 +854,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
           if ((room.document.store.pendingStructs || room.document.store.pendingDs)
             && Date.now() - (repairRequestedAt.get(room) ?? -Infinity) >= 1_000) {
             repairRequestedAt.set(room, Date.now())
-            requestSync(room)
+            requestSync(room, false)
           }
         }
         return
@@ -867,13 +884,16 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         for (const peer of room.peers) peer.send(frame)
         return
       }
-      case "sync": {
+      case "sync":
+      case "sync-doc": {
         if (room.kind === "document") {
           const missing = Y.encodeStateAsUpdate(room.document, message.data)
           if (missing.byteLength > emptyUpdateBytes) publish(room, "update", missing)
         }
-        const clients = localAwarenessClients(room)
-        if (clients.length) publish(room, "awareness", awarenessProtocol.encodeAwarenessUpdate(room.awareness, clients))
+        if (message.type === "sync") {
+          const clients = localAwarenessClients(room)
+          if (clients.length) publish(room, "awareness", awarenessProtocol.encodeAwarenessUpdate(room.awareness, clients))
+        }
         return
       }
     }
@@ -997,10 +1017,8 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     return openRoom(key, sql, async () => {
       const bus = await sharedBus()
       const document = new Y.Doc()
-      const awareness = new awarenessProtocol.Awareness(document)
-      awareness.setLocalState(null)
       const room: EventsRoom = {
-        awareness,
+        awareness: createAwareness(document),
         awarenessOwners: createRealtimeAwarenessOwners(),
         bus,
         channel: `vitehub:realtime:${key}`,
@@ -1024,9 +1042,10 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   }
 
   function roomPeer(room: RoomBase, origin: unknown): WebSocketPeer | undefined {
-    for (const peer of room.peers) {
-      if (peer === origin) return peer
-    }
+    if (typeof origin !== "object" || origin === null) return undefined
+    // SAFETY: Set<WebSocketPeer>.has checks reference identity, so membership narrows origin to WebSocketPeer.
+    const candidate = origin as WebSocketPeer
+    return room.peers.has(candidate) ? candidate : undefined
   }
 
   function listen(room: DocumentRoom, document: Y.Doc): void {
@@ -1094,9 +1113,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
   async function recoverSharedRecord(bus: RealtimeBus, key: string, editor: RealtimeEditor, loaded: RealtimeLoadedDocument, record: RealtimeRoomRecord): Promise<RealtimeRoomRecord> {
     if (!record.pending || loaded.digest === record.digest) return record
-    const submitted = new Y.Doc()
-    try {
-      Y.applyUpdate(submitted, record.state)
+    return await withTempDocAsync(record.state, async (submitted) => {
       const snapshot = await readRealtimeYDoc(editor, submitted)
       if (keepRealtimeFinalNewline(snapshot.body, loaded.body.endsWith("\n")) !== loaded.body
         || !realtimeJsonEqual(snapshot.fields, loadedFields(loaded))) return record
@@ -1104,8 +1121,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       const recovered = { ...record, digest: loaded.digest, state: Y.encodeStateAsUpdate(submitted), pending: false }
       await writeSharedRecord(bus, key, recovered)
       return recovered
-    }
-    finally { submitted.destroy() }
+    })
   }
 
   async function adoptSharedRecord(room: DocumentRoom, bus: RealtimeBus): Promise<boolean> {
@@ -1119,10 +1135,8 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     }
     const unwritten = room.unwrittenRecord
     if (unwritten) {
-      const saved = new Y.Doc()
-      try {
-        Y.applyUpdate(saved, unwritten.state)
-        if (record.pending && unwritten.epoch === record.epoch && containsRealtimeState(saved, record.state)) {
+      await withTempDocAsync(unwritten.state, async (saved) => {
+        if (record!.pending && unwritten.epoch === record!.epoch && containsRealtimeState(saved, record!.state)) {
           const loaded = await room.resolved.adapter.load(room.context)
           if (loaded.digest === unwritten.digest) {
             await writeSharedRecord(bus, room.key, unwritten)
@@ -1130,8 +1144,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
           }
         }
         room.unwrittenRecord = undefined
-      }
-      finally { saved.destroy() }
+      })
     }
     if (record.pending) {
       const loaded = await room.resolved.adapter.load(room.context)
@@ -1147,17 +1160,16 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       }
     }
     room.pendingRecovery = undefined
-    const sameStored = record.digest === room.digest && !record.pending
-    const saved = new Y.Doc()
-    try {
-      Y.applyUpdate(saved, record.state)
-      const stored = record.pending && pendingLoaded
+    const adopted = record
+    const sameStored = adopted.digest === room.digest && !adopted.pending
+    return await withTempDocAsync(adopted.state, async (saved) => {
+      const stored = adopted.pending && pendingLoaded
         ? { body: pendingLoaded.body, fields: loadedFields(pendingLoaded) }
         : await readRealtimeYDoc(room.editor, saved)
-      if (room.destroyed || room.epoch !== record.epoch) return false
-      Y.applyUpdate(room.document, record.state, busOrigin)
-      room.digest = record.digest
-      if (readRealtimeStatus(room.document).digest !== record.digest) writeRealtimeStatus(room.document, { digest: record.digest }, serverOrigin)
+      if (room.destroyed || room.epoch !== adopted.epoch) return false
+      Y.applyUpdate(room.document, adopted.state, busOrigin)
+      room.digest = adopted.digest
+      if (readRealtimeStatus(room.document).digest !== adopted.digest) writeRealtimeStatus(room.document, { digest: adopted.digest }, serverOrigin)
       if (sameStored) return true
       room.guard = {
         clean: { body: keepRealtimeFinalNewline(stored.body, room.guard.finalNewline), fields: stored.fields },
@@ -1166,12 +1178,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         readOnly: false,
         stored: stored.body,
       }
-      if (record.pending) markDirty(room, undefined)
+      if (adopted.pending) markDirty(room, undefined)
       return true
-    }
-    finally {
-      saved.destroy()
-    }
+    })
   }
 
   async function seedDocument(editor: RealtimeEditor, loaded: RealtimeLoadedDocument, guard: DocumentGuard): Promise<Y.Doc> {
@@ -1197,8 +1206,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
             const loaded = await resolved.adapter.load(context)
             return { loaded, guard: await verifyDocument(editor, loaded), shared: undefined }
           })()
-      if (sql) {
+      if (sql && !initializedSql.has(sql)) {
         documentTables(sql)
+        initializedSql.add(sql)
       }
       const stored = sql?.exec("SELECT epoch, digest, dirty, update_blob, editor_version FROM vitehub_realtime_documents WHERE room_key = ?", key).toArray()[0]
       const storedDigest = text(stored?.digest) ?? null
@@ -1313,12 +1323,38 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     if (room.persistedUpdates >= durableUpdateCompactionInterval) persistRoom(room)
   }
 
+  function clearIdleTimer(room: DocumentRoom): void {
+    if (room.idleTimer) clearTimeout(room.idleTimer)
+    room.idleTimer = undefined
+  }
+
+  function clearHoldTimer(room: DocumentRoom): void {
+    if (room.holdTimer) clearInterval(room.holdTimer)
+    room.holdTimer = undefined
+  }
+
+  function scheduleRetrySave(room: DocumentRoom): void {
+    const persistence = room.resolved.persistence
+    if (!persistence) return
+    room.retryDelay = Math.min(Math.max(persistence.debounce, room.retryDelay * 2), maxSaveRetryMs)
+    scheduleSave(room, room.retryDelay)
+  }
+
+  async function reseedOnConflict<T>(room: DocumentRoom, message: string, write: () => Promise<T>): Promise<T> {
+    try {
+      return await write()
+    }
+    catch (error) {
+      if (!isRealtimeDocumentConflict(error) && !isWorkspaceConflict(error)) throw error
+      await reseedRoom(room, "source-changed")
+      throw new HTTPError({ status: 409, message, data: { code: realtimeSourceChangedCode } })
+    }
+  }
+
   function destroyRoom(room: Room): void {
     if (room.kind === "document") {
-      if (room.idleTimer) clearTimeout(room.idleTimer)
-      room.idleTimer = undefined
-      if (room.holdTimer) clearInterval(room.holdTimer)
-      room.holdTimer = undefined
+      clearIdleTimer(room)
+      clearHoldTimer(room)
       room.destroyed = true
     }
     room.awareness.destroy()
@@ -1342,7 +1378,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     }
     if (room.operations > 0 || room.destroyed || room.held) return
     if (room.sql) {
-      persistRoom(room)
+      if (room.persistedUpdates > 0 || room.dirty) persistRoom(room)
       destroyRoom(room)
       return
     }
@@ -1414,8 +1450,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   }
 
   function releaseHold(room: DocumentRoom): void {
-    if (room.holdTimer) clearInterval(room.holdTimer)
-    room.holdTimer = undefined
+    clearHoldTimer(room)
     if (room.dirty && room.resolved.persistence) saveInBackground(room, "leave")
     enqueue(room, async () => {
       if (room.writers.size > 0 || !room.held) return
@@ -1502,8 +1537,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     room.editors.clear()
     room.firstDirtyAt = undefined
     room.retryDelay = 0
-    if (room.idleTimer) clearTimeout(room.idleTimer)
-    room.idleTimer = undefined
+    clearIdleTimer(room)
     replaceDocument(room, next)
     previous.awareness.destroy()
     previous.document.destroy()
@@ -1516,9 +1550,11 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       terminalPeers.add(peer)
       clearHeldUpdates(peer)
       peer.unsubscribe(room.channel)
+      invalidatePeer(peer.id)
       peer.send(reset)
       peer.close(realtimeResetCloseCode, "The realtime document was re-seeded.")
     }
+    notifyRoomChanged(room.key)
     return true
   }
 
@@ -1548,10 +1584,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       })
     }
     catch (error) {
-      if (room.dirty && room.resolved.persistence && !room.idleTimer) {
-        room.retryDelay = Math.min(Math.max(room.resolved.persistence.debounce, room.retryDelay * 2), maxSaveRetryMs)
-        scheduleSave(room, room.retryDelay)
-      }
+      if (room.dirty && !room.idleTimer) scheduleRetrySave(room)
       throw error
     }
   }
@@ -1574,116 +1607,90 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       const status = readRealtimeStatus(room.document)
       return { ...status, document: await readRealtimeYDoc(editor, room.document) }
     }
-    if (room.idleTimer) clearTimeout(room.idleTimer)
-    room.idleTimer = undefined
+    clearIdleTimer(room)
     room.firstDirtyAt = undefined
     const revision = room.revision
     const editors = [...room.editors.values()]
     const user = editors.at(-1)
-    const submitted = new Y.Doc()
-    Y.applyUpdate(submitted, Y.encodeStateAsUpdate(room.document))
-    const finishSave = () => {
-      room.retryDelay = 0
-      if (room.revision === revision) {
-        room.dirty = false
-        room.editors.clear()
-      }
-      else scheduleSave(room)
-      persistRoom(room)
-    }
     try {
-      let checked
-      try {
-        checked = await parseCheckedRealtimeYDoc(editor, submitted)
-      }
-      catch {
-        throw new HTTPError({ status: 422, message: invalidDocumentMessage, data: { code: realtimeInvalidDocumentCode } })
-      }
-      const { clean, stored } = room.guard
-      const written = { body: await editor.toMarkdown(checked.content, stored), fields: checked.fields }
-      const document = { body: keepRealtimeFinalNewline(written.body, room.guard.finalNewline), fields: structuredClone(written.fields) }
-      if (room.digest !== null && (document.body === clean.body || document.body === stored) && realtimeJsonEqual(document.fields, clean.fields)) {
-        const beforeStatus = Y.encodeStateVector(submitted)
-        writeRealtimeStatus(submitted, { digest: room.digest, error: null }, serverOrigin)
-        if (onStored) await onStored(room.digest, Y.encodeStateAsUpdate(submitted))
-        const statusDelta = Y.encodeStateAsUpdate(submitted, beforeStatus)
-        if (statusDelta.byteLength > 0) Y.applyUpdate(room.document, statusDelta, serverOrigin)
-        finishSave()
-        return { ...readRealtimeStatus(room.document), document }
-      }
-      const readsBack = await checked.readsBack(written.body)
-      if (onSubmitting) await onSubmitting(Y.encodeStateAsUpdate(submitted))
-      let result
-      try {
-        result = await adapter.save(room.context, document, { editors, ifDigest: room.digest, reason, user })
-      }
-      catch (error) {
-        if (!isRealtimeDocumentConflict(error) && !isWorkspaceConflict(error)) throw error
-        await reseedRoom(room, "source-changed")
-        throw new HTTPError({
-          status: 409,
-          message: "The stored document changed outside this realtime room. The room was re-seeded.",
-          data: { code: realtimeSourceChangedCode },
-        })
-      }
-      room.digest = result.digest
-      const storedBody = result.stored?.body ?? document.body
-      room.guard = {
-        clean: { body: storedBody, fields: result.stored?.fields ?? document.fields },
-        finalNewline: storedBody.endsWith("\n"),
-        issues: [],
-        readOnly: false,
-        stored: storedBody,
-      }
-      if (result.stored) {
-        const update = await diffRealtimeYDoc(editor, submitted, result.stored, written)
-        if (update.byteLength > 0) {
-          Y.applyUpdate(room.document, update, serverOrigin)
-          Y.applyUpdate(submitted, update, serverOrigin)
+      return await withTempDocAsync(Y.encodeStateAsUpdate(room.document), async (submitted) => {
+        const commitStatus = async (digest: string | null, statusPatch: Parameters<typeof writeRealtimeStatus>[1]) => {
+          const beforeStatus = Y.encodeStateVector(submitted)
+          writeRealtimeStatus(submitted, statusPatch, serverOrigin)
+          if (onStored) await onStored(digest, Y.encodeStateAsUpdate(submitted))
+          const statusDelta = Y.encodeStateAsUpdate(submitted, beforeStatus)
+          if (statusDelta.byteLength > 0) Y.applyUpdate(room.document, statusDelta, serverOrigin)
+          room.retryDelay = 0
+          if (room.revision === revision) {
+            room.dirty = false
+            room.editors.clear()
+          }
+          else scheduleSave(room)
+          persistRoom(room)
         }
-      }
-      const status = {
-        digest: result.digest,
-        error: null,
-        issues: readsBack ? result.issues ?? [] : [...result.issues ?? [], codecReadBackIssue],
-        savedAt: new Date(),
-        savedBy: user ?? null,
-      }
-      const beforeStatus = Y.encodeStateVector(submitted)
-      writeRealtimeStatus(submitted, status, serverOrigin)
-      if (onStored) await onStored(result.digest, Y.encodeStateAsUpdate(submitted))
-      const statusDelta = Y.encodeStateAsUpdate(submitted, beforeStatus)
-      if (statusDelta.byteLength > 0) Y.applyUpdate(room.document, statusDelta, serverOrigin)
-      finishSave()
-      return { ...status, document: { ...document, ...result.stored, fields: result.stored?.fields ?? document.fields } }
+        let checked
+        try {
+          checked = await parseCheckedRealtimeYDoc(editor, submitted)
+        }
+        catch {
+          throw new HTTPError({ status: 422, message: invalidDocumentMessage, data: { code: realtimeInvalidDocumentCode } })
+        }
+        const { clean, stored } = room.guard
+        const written = { body: await editor.toMarkdown(checked.content, stored), fields: checked.fields }
+        const document = { body: keepRealtimeFinalNewline(written.body, room.guard.finalNewline), fields: structuredClone(written.fields) }
+        if (room.digest !== null && (document.body === clean.body || document.body === stored) && realtimeJsonEqual(document.fields, clean.fields)) {
+          await commitStatus(room.digest, { digest: room.digest, error: null })
+          return { ...readRealtimeStatus(room.document), document }
+        }
+        const readsBack = await checked.readsBack(written.body)
+        if (onSubmitting) await onSubmitting(Y.encodeStateAsUpdate(submitted))
+        const result = await reseedOnConflict(room, "The stored document changed outside this realtime room. The room was re-seeded.", () =>
+          adapter.save(room.context, document, { editors, ifDigest: room.digest, reason, user }))
+        room.digest = result.digest
+        const storedBody = result.stored?.body ?? document.body
+        room.guard = {
+          clean: { body: storedBody, fields: result.stored?.fields ?? document.fields },
+          finalNewline: storedBody.endsWith("\n"),
+          issues: [],
+          readOnly: false,
+          stored: storedBody,
+        }
+        if (result.stored) {
+          const update = await diffRealtimeYDoc(editor, submitted, result.stored, written)
+          if (update.byteLength > 0) {
+            Y.applyUpdate(room.document, update, serverOrigin)
+            Y.applyUpdate(submitted, update, serverOrigin)
+          }
+        }
+        const status = {
+          digest: result.digest,
+          error: null,
+          issues: readsBack ? result.issues ?? [] : [...result.issues ?? [], codecReadBackIssue],
+          savedAt: new Date(),
+          savedBy: user ?? null,
+        }
+        await commitStatus(result.digest, status)
+        return { ...status, document: { ...document, ...result.stored, fields: result.stored?.fields ?? document.fields } }
+      })
     }
     catch (error) {
       if (room.destroyed || !room.dirty) throw error
       writeRealtimeStatus(room.document, { error: errorMessage(error) }, serverOrigin)
       if (persistence) {
-        room.retryDelay = Math.min(Math.max(persistence.debounce, room.retryDelay * 2), maxSaveRetryMs)
         room.firstDirtyAt = undefined
-        scheduleSave(room, room.retryDelay)
+        scheduleRetrySave(room)
       }
       throw error
-    }
-    finally {
-      submitted.destroy()
     }
   }
 
   function refreshFields(room: DocumentRoom, fields: Record<string, RealtimeFieldValue>): void {
     const map = room.document.getMap(realtimeDocumentLayout.fields)
     if (holdsFields(map, fields)) return
-    const candidate = new Y.Doc()
-    try {
-      Y.applyUpdate(candidate, Y.encodeStateAsUpdate(room.document))
+    withTempDoc(Y.encodeStateAsUpdate(room.document), (candidate) => {
       candidate.transact(() => writeRealtimeFields(candidate.getMap(realtimeDocumentLayout.fields), fields))
       assertRealtimeRoomStateQuota(candidate)
-    }
-    finally {
-      candidate.destroy()
-    }
+    })
     room.document.transact(() => writeRealtimeFields(map, fields), serverOrigin)
     room.guard = { ...room.guard, clean: { ...room.guard.clean, fields } }
     persistRoom(room)
@@ -1725,45 +1732,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
   const pendingRequests = new Map<string, { peer: string, settle: (result: RealtimeRoomRequestResult) => void }>()
   const peerSeen = new Map<string, number>()
+  const upgradeRooms = new WeakMap<object, string>()
 
-  function durableSocketSeen(socket: DurableSocket, state: Record<string, unknown>, durable: DurableSockets, now: number): number {
-    const pinged = durable.getWebSocketAutoResponseTimestamp?.(socket)?.getTime() ?? 0
-    const counted = typeof state.s === "number" ? state.s : 0
-    const messaged = typeof state.i === "string" ? peerSeen.get(state.i) ?? 0 : 0
-    if (pinged || counted || messaged) return Math.max(pinged, counted, messaged)
-    socket.serializeAttachment?.({ ...state, s: now })
-    return now
-  }
-
-  type RoomTarget = { id: string, send: (frame: Uint8Array) => void, seen: () => number, close: (code: number, reason: string) => void }
-
-  function durableTargets(keys: readonly string[], durable: DurableSockets): RoomTarget[] {
-    const channels = new Set(keys.map(key => `vitehub:realtime:${key}`))
-    return durable.getWebSockets().flatMap((socket) => {
-      const state = socket.deserializeAttachment()
-      if (!state || typeof state !== "object" || !("i" in state) || typeof state.i !== "string" || !("t" in state)) return []
-      const topics = state.t
-      if (!(topics instanceof Set) || ![...topics].some(topic => channels.has(topic))) return []
-      return [{
-        id: state.i,
-        send: (frame: Uint8Array) => socket.send(frame),
-        seen: () => durableSocketSeen(socket, { ...state }, durable, Date.now()),
-        close: (code: number, reason: string) => socket.close(code, reason),
-      }]
-    })
-  }
-
-  function requestTargets(key: string, durable: DurableSockets | undefined): RoomTarget[] {
-    if (durable) return durableTargets([key], durable)
-    const room = openRooms.get(key)
-    if (!room) return []
-    return [...room.peers].map(peer => ({
-      id: peer.id,
-      send: (frame: Uint8Array) => peer.send(frame),
-      seen: () => peerSeen.get(peer.id) ?? 0,
-      close: (code: number, reason: string) => peer.close(code, reason),
-    }))
-  }
+  const { connectedUsers, durableTargets, invalidatePeer, invalidateSocketScan, notifyRoomChanged, requestTargets, waitForRoomChange } = createRoomTargets(openRooms, peerSeen)
 
   async function requestRoom(definitionName: string, documentId: string, body: unknown, ask: LocalRequestOptions, durable?: DurableSockets): Promise<RealtimeRoomRequestResult> {
     let definition: RealtimeDefinition
@@ -1781,7 +1752,8 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const deadline = Date.now() + ask.wait
     let targets = requestTargets(key, durable)
     while (targets.length !== 1 && Date.now() < deadline && !ask.signal?.aborted) {
-      await new Promise(resolve => setTimeout(resolve, 50))
+      const remaining = deadline - Date.now()
+      await waitForRoomChange(key, durable && targets.length > 1 ? Math.min(50, remaining) : remaining, ask.signal)
       targets = requestTargets(key, durable)
     }
     if (ask.signal?.aborted) return roomRequestError("REALTIME_ROOM_ABORTED")
@@ -1816,7 +1788,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const since = Date.now() - liveSocketMs
     return requestTargets(realtimeRoomKey(definitionName, documentId, roomScope(definition, user ?? null)), durable).filter(target => target.seen() > since).length
   }
-  localConnectionCounters().add(new WeakRef(countRoom))
+
+  const connections = { count: countRoom, users: connectedUsers }
+  localConnectionCounters().add(new WeakRef(connections))
 
   async function targetKeys(definitionName: string, documentId: string, user: Parameters<LocalNotify>[3]): Promise<string[]> {
     const definition = await getDefinition(definitionName).catch(() => undefined)
@@ -1828,49 +1802,53 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     return users.map(recipient => realtimeRoomKey(definitionName, documentId, roomScope(definition, recipient)))
   }
 
-  async function closeRoom(definitionName: string, documentId: string, user: Parameters<LocalNotify>[3], durable?: DurableSockets): Promise<number> {
+  async function forEachTarget(
+    definitionName: string,
+    documentId: string,
+    user: Parameters<LocalNotify>[3],
+    durable: DurableSockets | undefined,
+    visit: (target: ReturnType<typeof requestTargets>[number]) => void,
+  ): Promise<{ count: number, keys: string[] }> {
     const keys = await targetKeys(definitionName, documentId, user)
-    if (keys.length === 0) return 0
-    const targets = durable ? durableTargets(keys, durable) : keys.flatMap(key => requestTargets(key, undefined))
-    let closed = 0
+    if (keys.length === 0) return { count: 0, keys }
+    const targets = durable ? durableTargets(keys, durable, durableDocumentTag(definitionName, documentId)) : keys.flatMap(key => requestTargets(key, undefined))
+    let count = 0
     for (const target of targets) {
       try {
-        target.close(realtimeRoomClosedCode, "The server closed this room.")
-        closed++
+        visit(target)
+        count++
       }
       catch {
-        // The socket closed already, so there is nothing left to close.
+        // Skip closed or disconnected peers and continue with the remaining targets.
       }
     }
-    return closed
+    return { count, keys }
+  }
+
+  async function closeRoom(definitionName: string, documentId: string, user: Parameters<LocalNotify>[3], durable?: DurableSockets): Promise<number> {
+    return (await forEachTarget(definitionName, documentId, user, durable, target => target.close(realtimeRoomClosedCode, "The server closed this room."))).count
   }
   localClosers().add(new WeakRef(closeRoom))
 
   async function notifyRoom(definitionName: string, documentId: string, body: unknown, user: Parameters<LocalNotify>[3], durable?: DurableSockets): Promise<number> {
-    const keys = await targetKeys(definitionName, documentId, user)
-    if (keys.length === 0) return 0
     const frame = encodeRealtimeRequestFrame({ kind: "notice", body })
-    const targets = durable ? durableTargets(keys, durable) : keys.flatMap(key => requestTargets(key, undefined))
-    let delivered = 0
-    for (const target of targets) {
-      try {
-        target.send(frame)
-        delivered++
-      }
-      catch {
-        // Skip closed or disconnected peers and continue delivering to others.
-      }
+    const { count, keys } = await forEachTarget(definitionName, documentId, user, durable, target => target.send(frame))
+    if (durable || keys.length === 0) return count
+    let bus: RealtimeBus | undefined
+    try {
+      bus = await sharedBus()
     }
-    if (durable) return delivered
-    for (const key of keys) {
-      try {
-        await (await sharedBus())?.publish({ type: "frame", room: key, epoch: eventsEpoch, data: frame })
-      }
-      catch (error) {
+    catch (error) {
+      logRealtime("warn", "Realtime could not send a notice to the other instances.", { ...realtimeRoomFields(keys[0]!, true), failed: "bus-publish" }, error, { privateRoom: true })
+      return count
+    }
+    if (!bus) return count
+    await Promise.all(keys.map(key =>
+      bus.publish({ type: "frame", room: key, epoch: eventsEpoch, data: frame }).catch((error: unknown) => {
         logRealtime("warn", "Realtime could not send a notice to the other instances.", { ...realtimeRoomFields(key, true), failed: "bus-publish" }, error, { privateRoom: true })
-      }
-    }
-    return delivered
+      }),
+    ))
+    return count
   }
   localNotifiers().add(new WeakRef(notifyRoom))
 
@@ -1907,6 +1885,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     },
     close(peer) {
       peerSeen.delete(peer.id)
+      invalidatePeer(peer.id)
     },
   })
 
@@ -1920,25 +1899,15 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const { adapter, definition } = room.resolved
     const configured = definition.history?.checkpoint
     const saved = (await saveRoom(room, "request", true))!
-    if (!saved.digest) throw realtimeErrorDiagnostics.REALTIME_MISSING_DIGEST({ operation: "checkpoint" })
-    let snapshot
-    try {
-      snapshot = await adapter.checkpoint!(room.context, {
-        digest: saved.digest,
+    const { digest } = saved
+    if (!digest) throw realtimeErrorDiagnostics.REALTIME_MISSING_DIGEST({ operation: "checkpoint" })
+    const snapshot = await reseedOnConflict(room, "The stored document changed while checkpointing. The room was re-seeded.", () =>
+      adapter.checkpoint!(room.context, {
+        digest,
         message: configured === true ? undefined : configured?.message,
         user: user ?? undefined,
-      })
-    }
-    catch (error) {
-      if (!isRealtimeDocumentConflict(error) && !isWorkspaceConflict(error)) throw error
-      await reseedRoom(room, "source-changed")
-      throw new HTTPError({
-        status: 409,
-        message: "The stored document changed while checkpointing. The room was re-seeded.",
-        data: { code: realtimeSourceChangedCode },
-      })
-    }
-    return { ...saved, digest: saved.digest, snapshot }
+      }))
+    return { ...saved, digest, snapshot }
   }
 
   const requestFields = new WeakMap<H3Event, { fields: RealtimeLogFields, privateRoom: boolean }>()
@@ -2032,6 +2001,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       : request.resolved
         ? getDocumentRoom(request.definitionName, request.documentId, request.resolved, resolveRealtimeRoomSql(event))
         : getEventsRoom(realtimeRoomKey(request.definitionName, request.documentId, request.scope), false, resolveRealtimeRoomSql(event)))
+    if (room.peers.size === 0 && memoryRoomKeys.has(room.key)) inactiveMemoryRoomKeys.add(room.key)
     const fields = request.fields
 
     function publishClaim(client: number) {
@@ -2051,6 +2021,19 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const clientId = request.searchParams.get("clientId")
     const awarenessClient = clientId !== null && /^\d+$/.test(clientId) && Number.isSafeInteger(Number(clientId)) ? Number(clientId) : undefined
 
+    function broadcastAwareness(peer: WebSocketPeer, clients: readonly number[]) {
+      const known = knownAwarenessClients(room.awareness, clients)
+      if (!known.length) return
+      const update = awarenessProtocol.encodeAwarenessUpdate(room.awareness, known)
+      peer.publish(room.channel, encodeAwareness(update))
+      publish(room, "awareness", update)
+    }
+
+    function sendCurrentAwareness(peer: WebSocketPeer) {
+      const clients = [...room.awareness.getStates().keys()]
+      if (clients.length) peer.send(encodeAwarenessState(room.awareness, clients))
+    }
+
     function leave(peer: WebSocketPeer) {
       peerSeen.delete(peer.id)
       settleRequestsOf(peer)
@@ -2063,16 +2046,13 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       const clients = room.awarenessOwners.release(peer)
       if (clients.length) {
         awarenessProtocol.removeAwarenessStates(room.awareness, clients, peer)
-        const known = knownAwarenessClients(room.awareness, clients)
-        if (known.length) {
-          const update = awarenessProtocol.encodeAwarenessUpdate(room.awareness, known)
-          peer.publish(room.channel, encodeAwareness(update))
-          publish(room, "awareness", update)
-        }
+        broadcastAwareness(peer, clients)
         room.awareness = compactRealtimeAwareness(room.awareness)
         watchAwareness(room)
       }
       peer.unsubscribe(room.channel)
+      invalidatePeer(peer.id)
+      notifyRoomChanged(room.key)
       if (room.kind === "document" && room.writers.delete(peer) && room.held) {
         if (room.writers.size === 0) releaseHold(room)
         else holdRoom(room)
@@ -2151,15 +2131,26 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         closePeer(peer, error instanceof AwarenessOwnershipConflict ? 4500 : 4400, "Invalid awareness update.")
         return
       }
-      const known = knownAwarenessClients(room.awareness, clients)
-      if (!known.length) return
-      const update = awarenessProtocol.encodeAwarenessUpdate(room.awareness, known)
-      peer.publish(room.channel, encodeAwareness(update))
-      publish(room, "awareness", update)
+      broadcastAwareness(peer, clients)
     }
 
     return {
+      upgrade(upgradeRequest) {
+        upgradeRooms.set(upgradeRequest, room.key)
+        pendingDurableSocketTags().set(
+          upgradeRequest,
+          durableTagsForRoom(room.key, request.scope !== undefined ? { definitionName: request.definitionName, documentId: request.documentId } : undefined),
+        )
+      },
       open(peer) {
+        const upgradeRoom = upgradeRooms.get(peer.request)
+        upgradeRooms.delete(peer.request)
+        if (upgradeRoom !== undefined && upgradeRoom !== room.key) {
+          pendingDurableSocketTags().delete(peer.request)
+          peer.close(1013, "The realtime room changed. Connect again.")
+          releaseRoom(room)
+          return
+        }
         if (openRooms.get(room.key) !== room) {
           peer.close(1013, "The realtime room closed. Connect again.")
           return
@@ -2174,8 +2165,12 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
           if (request.user) room.peerUsers.set(peer, request.user)
         }
         room.peers.add(peer)
+        inactiveMemoryRoomKeys.delete(room.key)
         peerSeen.set(peer.id, Date.now())
         peer.subscribe(room.channel)
+        if (pendingDurableSocketTags().delete(peer.request)) invalidateSocketScan()
+        invalidatePeer(peer.id)
+        notifyRoomChanged(room.key)
         if (awarenessClient !== undefined && room.awarenessOwners.claim(room.awareness, peer, awarenessClient, identity)) {
           publishClaim(awarenessClient)
         }
@@ -2190,8 +2185,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
           }
         }
         peer.send(encodeSyncStep1(room.document))
-        const clients = [...room.awareness.getStates().keys()]
-        if (clients.length) peer.send(encodeAwarenessState(room.awareness, clients))
+        sendCurrentAwareness(peer)
       },
       message(peer, message: WebSocketMessage) {
         peerSeen.set(peer.id, Date.now())
@@ -2256,8 +2250,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
           const previous = peerAwarenessQueryAt.get(peer)
           if (previous !== undefined && now - previous < awarenessQueryIntervalMs) return
           peerAwarenessQueryAt.set(peer, now)
-          const clients = [...room.awareness.getStates().keys()]
-          if (clients.length) peer.send(encodeAwarenessState(room.awareness, clients))
+          sendCurrentAwareness(peer)
           return
         }
         if (messageType === messageAwareness) {
@@ -2334,43 +2327,43 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   const handler = defineEventHandler(async (event) => {
     const forwarded = await forwardToCloudflareDurableObject(event)
     if (forwarded) return forwarded
-    const internalCall = event.req.headers.has(internalRefreshHeader) || event.req.headers.has(internalRequestHeader)
-    if (internalCall && resolveRealtimeRoomSql(event) && !isInternalRoomCall(event.req)) {
+    const sql = resolveRealtimeRoomSql(event)
+    const internalRefresh = event.req.headers.has(internalRefreshHeader)
+    const internalRequest = event.req.headers.has(internalRequestHeader)
+    if (sql && (internalRefresh || internalRequest)) {
       redactRealtimePath(event)
-      return new Response(null, { status: 403 })
-    }
-    if (event.req.headers.has(internalRefreshHeader) && resolveRealtimeRoomSql(event)) {
-      redactRealtimePath(event)
-      const { definitionName, documentId } = parseRoomPath(event.req.url)
-      return { reseeded: await refreshOpenRoom(definitionName, documentId) }
-    }
-    if (event.req.headers.has(internalRequestHeader) && resolveRealtimeRoomSql(event)) {
-      redactRealtimePath(event)
+      if (!isInternalRoomCall(event.req)) return new Response(null, { status: 403 })
       const { definitionName, documentId, searchParams } = parseRoomPath(event.req.url)
+      if (internalRefresh) return { reseeded: await refreshOpenRoom(definitionName, documentId) }
       const input: unknown = await event.req.json().catch(() => undefined)
-      const field = (name: string) => input && typeof input === "object" && name in input ? (input as Record<string, unknown>)[name] : undefined
+      const field = (name: string) => isRecord(input) && name in input ? input[name] : undefined
       const timeout = field("timeout")
       const wait = field("wait")
       const user = field("user")
+      const singleUser = typeof user === "string" || user === null ? user : undefined
       const context = resolveCloudflare(event)?.context
-      const recipient = () => user === undefined || typeof user === "string" || user === null || (Array.isArray(user) && user.every(value => typeof value === "string" || value === null)) ? user : []
+      const durable = isDurableSockets(context) ? context : undefined
+      const recipient = () => singleUser !== undefined ? singleUser : user === undefined ? undefined : Array.isArray(user) && user.every(value => typeof value === "string" || value === null) ? user : []
       if (searchParams.has("notice")) {
-        return { ok: true, delivered: await notifyRoom(definitionName, documentId, field("body"), recipient(), isDurableSockets(context) ? context : undefined) }
+        return { ok: true, delivered: await notifyRoom(definitionName, documentId, field("body"), recipient(), durable) }
       }
       if (searchParams.has("close")) {
-        return { closed: await closeRoom(definitionName, documentId, recipient(), isDurableSockets(context) ? context : undefined) }
+        return { closed: await closeRoom(definitionName, documentId, recipient(), durable) }
+      }
+      if (searchParams.has("connectedUsers")) {
+        return { users: connections.users(definitionName, documentId, singleUser, durable) }
       }
       if (searchParams.has("connections")) {
-        return { connections: await countRoom(definitionName, documentId, typeof user === "string" || user === null ? user : undefined, isDurableSockets(context) ? context : undefined) }
+        return { connections: await connections.count(definitionName, documentId, singleUser, durable) }
       }
       if (searchParams.has("people")) {
-        return { people: await roomPeople(definitionName, documentId, typeof user === "string" || user === null ? user : undefined) }
+        return { people: await roomPeople(definitionName, documentId, singleUser) }
       }
       return toDurableRequestReply(await requestRoom(definitionName, documentId, field("body"), {
         timeout: typeof timeout === "number" && timeout > 0 ? timeout : defaultRequestTimeout,
         wait: typeof wait === "number" && wait >= 0 ? wait : defaultRequestWait,
-        ...(typeof user === "string" || user === null ? { user } : {}),
-      }, isDurableSockets(context) ? context : undefined))
+        ...(singleUser !== undefined ? { user: singleUser } : {}),
+      }, durable))
     }
     if (event.req.method === "GET" && isBareRequest(event.req)) {
       redactRealtimePath(event)

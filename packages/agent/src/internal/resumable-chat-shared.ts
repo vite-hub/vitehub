@@ -1,7 +1,8 @@
 import { invariant } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { bytesToBase64 } from "./base64.ts"
+import { bytesToBase64 } from "@vite-hub/internal/base64"
+import { fromBase64 } from "./base64.ts"
 import { chatStreamSqlSource } from "./chat-stream-sql.ts"
 import { agentChatSubmissionIdHeader } from "./routes.ts"
 
@@ -94,13 +95,6 @@ function streamRow(row: Record<string, unknown>): StreamRow {
     status: Number(row.status),
     statusText: text(row.status_text),
   }
-}
-
-function fromBase64(value: string): Uint8Array {
-  const binary = atob(value)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
-  return bytes
 }
 
 function concat(parts: readonly Uint8Array[]): Uint8Array {
@@ -248,13 +242,14 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
     }
 
     async function flushOnce(): Promise<void> {
-      const batch: Uint8Array[] = []
+      let count = 0
       let size = 0
-      while (pending.length && size + pending[0]!.length <= chunkRowBytes) {
-        const part = pending.shift()!
-        batch.push(part)
+      for (const part of pending) {
+        if (size + part.length > chunkRowBytes) break
         size += part.length
+        count++
       }
+      const batch = pending.splice(0, count)
       position++
       const rows = await query(`INSERT INTO ${chunks} (stream, position, data) SELECT sequence, ?, ? FROM ${streams} WHERE sequence = ? AND state = 'open'${dialect === "postgres" ? " FOR UPDATE" : ""} RETURNING position`, [position, bytesToBase64(concat(batch)), sequence])
       if (!rows.length) await checkOwnership()

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { onShutdown } from "@vite-hub/runtime/internal/shutdown"
 
 import { describeOpenWorkflowStorage, detachOpenWorkflowRuntimes, getOpenWorkflowRuntime, registerOpenWorkflowDefinition, setOpenWorkflowDatabaseUrl, setOpenWorkflowImporter } from "./openworkflow.ts"
@@ -56,9 +57,92 @@ async function prepareOpenWorkflowWorker(options: CreateOpenWorkflowWorkerOption
   }
 }
 
+function newOpenWorkflowWorker({ concurrency, runtime }: Awaited<ReturnType<typeof prepareOpenWorkflowWorker>>): OpenWorkflowWorker {
+  const source = runtime.client.newWorker({ concurrency })
+  const worker: OpenWorkflowWorker = Object.create(source)
+  let wake: (() => void) | undefined
+  let stopping: Promise<void> | undefined
+  let wakeQueued = false
+  let lastTick: Promise<unknown> = Promise.resolve()
+
+  const claims: Promise<unknown>[] = []
+  const claimKey = "claimAndProcessWorkflowRunInBackground"
+  const claim: unknown = Reflect.get(source, claimKey)
+  if (typeof claim === "function") {
+    Object.defineProperty(worker, claimKey, {
+      value(workerId: string) {
+        const pending: Promise<unknown> = Reflect.apply(claim, worker, [workerId])
+        claims.push(pending)
+        return pending
+      },
+    })
+  }
+
+  async function tick(): Promise<number> {
+    try {
+      return await source.tick.call(worker)
+    }
+    catch (error) {
+      await Promise.allSettled(claims)
+      throw error
+    }
+    finally {
+      claims.length = 0
+    }
+  }
+
+  function queueWake(): void {
+    if (!wake || wakeQueued) return
+    wakeQueued = true
+    lastTick = lastTick.then(() => {
+      wakeQueued = false
+      return wake ? tick() : 0
+    }).catch(() => {})
+  }
+
+  worker.tick = () => {
+    const claimed = lastTick.then(() => stopping ? 0 : tick())
+    lastTick = claimed.catch(() => {})
+    return claimed
+  }
+  worker.start = async () => {
+    if (stopping) await stopping
+    wake ??= AsyncLocalStorage.bind(queueWake)
+    runtime.wakeWorkers.add(wake)
+    try {
+      await source.start.call(worker)
+    }
+    catch (error) {
+      unregisterWake()
+      throw error
+    }
+  }
+  function unregisterWake(): void {
+    if (wake) runtime.wakeWorkers.delete(wake)
+    wake = undefined
+  }
+  worker.stop = () => {
+    unregisterWake()
+    stopping ??= lastTick.then(() => source.stop.call(worker)).finally(() => {
+      stopping = undefined
+    })
+    return stopping
+  }
+
+  const active: unknown = Reflect.get(source, "activeExecutions")
+  if (active instanceof Set) {
+    const free = active.delete.bind(active)
+    active.delete = (execution) => {
+      const freed = free(execution)
+      wake?.()
+      return freed
+    }
+  }
+  return worker
+}
+
 export async function createOpenWorkflowWorker(options: CreateOpenWorkflowWorkerOptions = {}): Promise<OpenWorkflowWorker> {
-  const { concurrency, runtime } = await prepareOpenWorkflowWorker(options)
-  return runtime.client.newWorker({ concurrency })
+  return newOpenWorkflowWorker(await prepareOpenWorkflowWorker(options))
 }
 
 export async function startOpenWorkflowWorker(options: StartOpenWorkflowWorkerOptions = {}): Promise<OpenWorkflowWorker> {
@@ -129,8 +213,7 @@ export async function startOpenWorkflowWorker(options: StartOpenWorkflowWorkerOp
 
   const stop = (): Promise<void> => {
     removeListeners()
-    stopTask ??= Promise.resolve()
-      .then(() => originalStop())
+    stopTask ??= originalStop()
       .catch((cause) => {
         throw createWorkflowError({
           cause,
@@ -295,11 +378,11 @@ export function installOpenWorkflow(app: OpenWorkflowWorkerApp, options: Install
   let started: Promise<boolean> = Promise.resolve(false)
   const release = async (): Promise<void> => {
     closing.abort()
-    await started
+    if (!worker) await started
     if (!worker) return
     const current = worker
     worker = undefined
-    stopped = Promise.resolve().then(() => current.stop()).catch(report)
+    stopped = current.stop().catch(report)
   }
   const finished = () => stopped
   const previous = replaceActiveInstall({ detachRuntimes: detachOpenWorkflowRuntimes, finished, release })
@@ -320,9 +403,9 @@ export function installOpenWorkflow(app: OpenWorkflowWorkerApp, options: Install
     if (closing.signal.aborted || config.worker === false) return false
     for (let attempt = 1; !closing.signal.aborted; attempt++) {
       try {
-        const { concurrency, runtime } = await prepareOpenWorkflowWorker({ config })
+        const prepared = await prepareOpenWorkflowWorker({ config })
         if (closing.signal.aborted) return false
-        const next = runtime.client.newWorker({ concurrency })
+        const next = newOpenWorkflowWorker(prepared)
         await next.start()
         worker = next
         return true

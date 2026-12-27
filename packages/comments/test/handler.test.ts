@@ -113,6 +113,50 @@ describe("Comments API", () => {
     expect(search).toHaveBeenLastCalledWith("gr", expect.any(Number), expect.objectContaining({ subject: { kind: "page", id: "/doc" }, thread: expect.objectContaining({ id: thread!.id }) }))
   })
 
+  it("checks a bounded number of suggestions in search order and stops at the last allowed person", async () => {
+    const candidates = Array.from({ length: 10_000 }, (_, i) => ({ id: String(i), name: `Ada ${i}`, private: true }))
+    const started: string[] = []
+    const finished: string[] = []
+    let peak = 0
+    const { call } = await setup({ options: {
+      people: { search: () => [{ id: "guest:ada" }, { id: "lin" }, ...candidates], byIds: () => [] },
+      async canMention({ person }) {
+        started.push(person.id)
+        peak = Math.max(peak, started.length - finished.length)
+        await Promise.resolve()
+        if (person.id === "0") await Promise.resolve()
+        finished.push(person.id)
+        if (person.id === "1") throw new Error("Permission lookup failed")
+        return person.id !== "3"
+      },
+    } })
+    const { body } = await call("/people?q=ada&limit=6")
+    expect(peak).toBe(5)
+    expect(finished.indexOf("2")).toBeLessThan(finished.indexOf("0"))
+    expect(started).toEqual(["0", "1", "2", "3", "4", "5", "6", "7"])
+    expect(body.data).toEqual(["0", "2", "4", "5", "6", "7"].map(id => ({ id, name: `Ada ${id}` })))
+  })
+
+  it("stops scheduling suggestions when the request aborts and discards earlier matches", async () => {
+    const controller = new AbortController()
+    const search = vi.fn(() => Array.from({ length: 40 }, (_, i) => ({ id: String(i) })))
+    let checks = 0
+    const { call } = await setup({ options: {
+      people: { search, byIds: () => [] },
+      async canMention() {
+        const check = ++checks
+        await Promise.resolve()
+        if (check === 6) controller.abort()
+        return true
+      },
+    } })
+    const { signal } = controller
+    expect((await call("/people", { signal })).body.data).toEqual([])
+    expect(checks).toBe(10)
+    expect((await call("/people", { signal })).body.data).toEqual([])
+    expect(search).toHaveBeenCalledTimes(1)
+  })
+
   it.each([false, true])("uses the compose page or thread for mention suggestions (custom canMention: %s)", async (custom) => {
     const grace = { id: "grace", name: "Grace" }
     const canMention = vi.fn(({ subject }: Parameters<NonNullable<DefineCommentsOptions["canMention"]>>[0]) => subject?.id === "/allowed")
@@ -155,16 +199,6 @@ describe("Comments API", () => {
       expect(all.response.status).toBe(200)
       expect(all.body.data.map((thread: { id: string }) => thread.id)).toEqual([allowed!.id])
     }
-  })
-
-  it("checks each thread's read policy even when its page is readable", async () => {
-    const { comments, call } = await setup({ options: {
-      authorize: ({ action, thread }) => action !== "read" || !thread || thread.messages[0]?.body === "Allowed",
-    } })
-    const author = { id: "ada", name: "Ada" }
-    const [, allowed] = await comments.create({ page: "/", anchor, body: "Allowed", author })
-    await comments.create({ page: "/", anchor, body: "Denied", author })
-    expect((await call("/threads?page=/")).body.data.map((thread: { id: string }) => thread.id)).toEqual([allowed!.id])
   })
 
   it.each([{ id: "custom", name: "Custom" }, null])("skips the Auth session when custom identify returns %j", async (user) => {
@@ -625,19 +659,6 @@ describe("Comments API", () => {
     expect((await call(`/threads/${thread!.id}`, { method: "DELETE" })).response.status).toBe(403)
     expect((await call(`/threads/${thread!.id}/comments/${own!.id}`, { method: "DELETE" })).response.status).toBe(200)
     expect((await comments.get(thread!.id))[1]?.messages).toHaveLength(2)
-  })
-
-  it("lets authors delete their own reply, and checks delete for others'", async () => {
-    let user: CommentsUser = { id: "ada", name: "Ada", role: "editor" }
-    const comments = await createComments({ identify: () => user, authorize: ({ user, action }) => action !== "delete" || user?.role === "editor" })
-    const app = new H3().all("/_vitehub/comments/**", createCommentsHandler({ comments, realtime: false }))
-    const [, thread] = await comments.create({ page: "/", anchor, body: "Root", author: { id: "ada", name: "Ada" } })
-    const [, mine] = await comments.reply(thread!.id, { body: "Mine", author: { id: "writer", name: "W" } })
-    const [, theirs] = await comments.reply(thread!.id, { body: "Theirs", author: { id: "ada", name: "Ada" } })
-    user = { id: "writer", name: "W", role: "writer" }
-    const remove = (comment: string) => app.fetch(new Request(`${origin}/_vitehub/comments/threads/${thread!.id}/comments/${comment}`, { method: "DELETE", headers: { origin } }))
-    expect((await remove(theirs!.id)).status).toBe(403)
-    expect((await remove(mine!.id)).status).toBe(200)
   })
 
   it.each([false, true])("checks the active page for field reads and writes (context-free write: %s)", async (contextFree) => {

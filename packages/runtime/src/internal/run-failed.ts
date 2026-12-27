@@ -4,15 +4,20 @@ export interface RunFailedError {
   code?: string
 }
 
-/** A run that ended in failure: no retry is left. Agent, Workflow, and Schedule emit it, and Webhooks sends it. */
+/**
+ * A run that ended in failure: no retry is left. Agent, Workflow, Schedule, Queue, and Payments emit it, and Webhooks
+ * sends it.
+ */
 export type RunFailedEvent =
   | { event: "invocation.failed", agent: string | null, invocationId: string, error: RunFailedError, failedAt: string }
   | { event: "workflow.failed", workflow: string, runId: string, error: RunFailedError, failedAt: string }
   | { event: "schedule.failed", schedule: string, runId: string, error: RunFailedError, failedAt: string }
+  | { event: "queue.failed", queue: string, jobId: string, error: RunFailedError, failedAt: string }
+  | { event: "payment.failed", order: string, error: RunFailedError, failedAt: string }
 
 export type RunFailedEventName = RunFailedEvent["event"]
 
-export const runFailedEventNames: readonly RunFailedEventName[] = ["invocation.failed", "schedule.failed", "workflow.failed"]
+export const runFailedEventNames: readonly RunFailedEventName[] = ["invocation.failed", "payment.failed", "queue.failed", "schedule.failed", "workflow.failed"]
 
 export type RunFailedListener = (event: RunFailedEvent) => unknown
 

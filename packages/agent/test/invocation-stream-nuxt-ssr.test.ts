@@ -1,7 +1,6 @@
 import { once } from "node:events"
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { createServer as createHttpServer } from "node:http"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -13,6 +12,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { agentInvocationStreamHeader, agentInvocationStreamHeaderValue, agentInvocationStreamRoute } from "../src/invocation-stream.ts"
 import { devModuleRunners } from "../src/vite/dev-module-runners.ts"
 import { hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 const cleanups: Array<() => Promise<void>> = []
 
@@ -27,8 +27,7 @@ export default defineAgent({ name, driver: { model: "openai/gpt-5.1" } })
 `
 
 it("discovers Agents when the ssr environment cannot run modules, and reloads an edited Agent import", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-nuxt-ssr-"))
-  cleanups.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-agent-dev-nuxt-ssr-")
   const nameFile = join(root, "shared/name.ts")
   await mkdir(join(root, "server/agents"), { recursive: true })
   await mkdir(join(root, "shared"), { recursive: true })
@@ -78,8 +77,7 @@ it("discovers Agents when the ssr environment cannot run modules, and reloads an
 }, 30_000)
 
 it("refreshes the Workspace registry in the nitro environment, and releases the module runner on close", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-agent-dev-nuxt-workspace-"))
-  cleanups.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-agent-dev-nuxt-workspace-")
   await mkdir(join(root, "server/agents"), { recursive: true })
   await mkdir(join(root, "server/workspaces"), { recursive: true })
   await mkdir(join(root, "node_modules/@vite-hub"), { recursive: true })

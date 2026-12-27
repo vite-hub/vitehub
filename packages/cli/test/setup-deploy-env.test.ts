@@ -287,13 +287,14 @@ describe("vitehub deploy checks Server Env", () => {
 
     expect(pushed.exitCode, pushed.stderr).toBe(0)
     const calls = await replaced.calls()
-    expect(calls.map(call => [...call.argv.slice(0, 3), call.stdin])).toEqual([
-      ["env", "ls", "--environment", ""],
+    const summary = calls.map(call => [...call.argv.slice(0, 3), call.stdin])
+    expect(summary[0]).toEqual(["env", "ls", "--environment", ""])
+    expect(summary.slice(1, -1).sort((a, b) => String(a[2]).localeCompare(String(b[2])))).toEqual([
       ["env", "add", "API_KEY", canary],
       ["env", "add", "SENTRY_DSN", "https://sentry.example"],
-      ["deploy", "--prebuilt", "--yes", ""],
     ])
-    expect(calls[1]!.argv).toContain("--sensitive")
+    expect(summary.at(-1)).toEqual(["deploy", "--prebuilt", "--yes", ""])
+    expect(calls.find(call => call.argv[2] === "API_KEY")!.argv).toContain("--sensitive")
     expect(pushed.json.env).toMatchObject({ pushed: ["API_KEY", "SENTRY_DSN"], stage: "production" })
     expect(pushed.stderr).toContain("Setting API_KEY on vercel from .env.production, replaced.")
     expectNoLeak(calls, pushed.stdout + pushed.stderr, [...tokens, canary])
@@ -384,7 +385,7 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
     const value = call.secretsFile?.values?.VITEHUB_SECRET ?? ""
     expect(Buffer.from(value, "base64")).toHaveLength(32)
     expect(result.json.env).toMatchObject({ generated: ["VITEHUB_SECRET"], pushed: ["VITEHUB_SECRET"] })
-    expect(result.stderr).toContain("Generated VITEHUB_SECRET, saved it in .env.production.local, and set it on cloudflare.")
+    expect(result.stderr).toContain("Generated VITEHUB_SECRET and saved it in .env.production.local. Setting it on cloudflare with the new version.")
     expectNoLeak(await hosts.calls(), result.stdout + result.stderr, [value])
     expect(JSON.stringify(result.json)).not.toContain(value)
     expect((await hosts.state()).secrets.VITEHUB_SECRET).toBe(value)
@@ -588,6 +589,15 @@ VITEHUB_SECRET=encrypted:BMVu6gxTAq7ZigF6OBa/OVUquNfCeDVa3DMuUeuiX8lhpJrI2+Bm+jg
     expect(result.exitCode, JSON.stringify(result.json)).toBe(0)
     expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["project", "inspect"], ["project", "add"], ["env", "ls"], ["deploy", "--prebuilt"]])
     expect(result.json.env?.pushed).toEqual([])
+  })
+
+  it("creates the Vercel project when the Vercel CLI answers an agent in JSON", async () => {
+    const root = await project("vercel", [apiKey], { files: { ".env.production": `API_KEY=${canary}\n` }, linked: false })
+    const hosts = await fakeHosts()
+    await seedHostState(hosts.env, { vercelAgent: true })
+    const result = await loginDeploy(root, hosts.env)
+    expect(result.exitCode, JSON.stringify(result.json)).toBe(0)
+    expect((await hosts.calls()).map(call => call.argv.slice(0, 2))).toEqual([["project", "inspect"], ["project", "add"], ["env", "ls"], ["env", "add"], ["deploy", "--prebuilt"]])
   })
 
   it("uses the same Vercel project and scope as a matching folder link without an explicit team", async () => {

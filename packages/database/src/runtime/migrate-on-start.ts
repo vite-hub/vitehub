@@ -1,3 +1,4 @@
+import { isSupabaseTransactionPooler } from "@vite-hub/internal/supabase"
 import { getViteHubTestMode } from "@vite-hub/runtime/internal/test-mode"
 
 import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
@@ -6,6 +7,7 @@ import { hubMigrationIdentitiesTable, hubMigrationsTable, ledgerUpgradeProblem, 
 import { quoteIdentifier, splitSqlStatements, withoutNewTableDataLoss } from "../internal/migration-sql.ts"
 import { createPostgresLedger, defaultLedgerSchema, findPostgresLedger, postgresLedgerTable, sqlString } from "../internal/postgres-ledger.ts"
 import { matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
+import { protectSupabaseTables } from "../internal/supabase-tables.ts"
 import { isFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
 
 import type { D1Ledger } from "../internal/d1-ledger.ts"
@@ -37,6 +39,27 @@ export interface StartD1Migrations {
   files: Array<{ dataLoss: DataLossStatement[], name: string, sql: string, statements: string[], tag: string }>
 }
 
+/** Status-only metadata for a migration in a build that cannot apply migrations (`ShippedMigrations.unsupported`). */
+export type ShippedStatusMigration = Pick<StartMigration, "hash" | "name" | "when">
+
+/** Status-only metadata for D1 migrations in a build that cannot apply migrations (`ShippedMigrations.unsupported`). */
+export interface ShippedStatusD1Migrations {
+  files: Array<Pick<StartD1Migrations["files"][number], "name" | "tag">>
+}
+
+/** Status-only metadata for a database in a build that cannot apply migrations (`ShippedMigrations.unsupported`). */
+export interface ShippedStatusDatabase {
+  d1?: ShippedStatusD1Migrations
+  dialect: "postgresql" | "sqlite"
+  migrations: ShippedStatusMigration[]
+  migrationsSchema?: string
+  sqliteHistory?: { files: NamedMigration[], table?: string }
+}
+
+type LibsqlLedgerDatabase = Pick<StartMigrationDatabase, "db" | "name" | "sqliteHistory"> & {
+  migrations: readonly ShippedStatusMigration[]
+}
+
 export interface StartMigrationDatabase {
   /** Set for a D1 HTTP database, which uses Wrangler's migrations table instead of Drizzle's. */
   d1?: StartD1Migrations
@@ -48,6 +71,8 @@ export interface StartMigrationDatabase {
   migrationsSchema?: string
   name: string
   sqliteHistory?: { files: NamedMigration[], table?: string }
+  /** Set for `driver: "supabase"`: the Data API must not serve the tables that the migrations create. */
+  supabase?: boolean
 }
 
 /** `migrateOnStart.backup` as the build resolves it. */
@@ -96,7 +121,7 @@ function isLibsqlClient(value: unknown): value is LibsqlMigrationClient {
     && typeof Reflect.get(value, "protocol") === "string"
 }
 
-async function readLedger(client: LibsqlMigrationClient, databases: readonly StartMigrationDatabase[]) {
+async function readLedger(client: LibsqlMigrationClient, databases: readonly LibsqlLedgerDatabase[]) {
   const entries = databases.map(database => database.migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when })))
   const migrations = entries.flat()
   const tablesByDatabase = databases.map(database => recordedLedgerTables(database.sqliteHistory?.table))
@@ -145,7 +170,7 @@ async function readLedger(client: LibsqlMigrationClient, databases: readonly Sta
   return { applied, hashes, upgrade }
 }
 
-export async function readLibsqlApplied(database: StartMigrationDatabase): Promise<Set<string> | undefined> {
+export async function readLibsqlApplied(database: LibsqlLedgerDatabase): Promise<Set<string> | undefined> {
   const client: unknown = Reflect.get(Object(database.db), "$client")
   if (isLibsqlClient(client)) return (await readLedger(client, [database])).applied
 }
@@ -290,9 +315,15 @@ export async function migrateOnStart(databases: StartMigrationDatabase[], option
   })
 }
 
-export function postgresTarget(database: StartMigrationDatabase): PostgresTarget {
+function lacksReservableSession(client: PostgresMigrationClient): boolean {
+  // SAFETY: postgres.js exposes its parsed options, where host and port are lists. Another client has no such lists, and the optional reads below return undefined.
+  const { host, port } = (Reflect.get(client, "options") ?? {}) as { host?: string[], port?: number[] }
+  return isSupabaseTransactionPooler(`postgres://${host?.[0]}:${port?.[0]}`)
+}
+
+export function postgresTarget<T extends Pick<StartMigrationDatabase, "db" | "name">>(database: T): { client: PostgresMigrationClient, createSchema?: boolean, database: T, key?: string } {
   const value: unknown = Reflect.get(Object(database.db), "$client")
-  if (isPostgresClient(value)) return { client: value, database }
+  if (isPostgresClient(value)) return { client: lacksReservableSession(value) ? { begin: value.begin, unsafe: value.unsafe } : value, database }
   if (isDrizzlePostgresPool(value)) return { client: toDrizzlePostgresMigrationClient(value), database }
   if (isNodePostgresPool(value)) return { client: toPostgresMigrationClient(value), database }
   if (isPgliteClient(value)) return { client: toPgliteMigrationClient(value), createSchema: true, database, key: pgliteKey(value) }
@@ -355,15 +386,28 @@ async function applyD1({ batches, client, database, ledger }: D1StartPlan, log: 
   )
 }
 
+type ShippedDatabaseProblem = { fix?: string, problem: string }
+
+/** A database entry inside `ShippedMigrations`, with full DDL when applying is supported or status metadata only when `unsupported` is set. */
+export type ShippedDatabaseMigrations = Pick<StartMigrationDatabase, "d1" | "dialect" | "migrations" | "migrationsSchema" | "sqliteHistory" | "supabase"> | ShippedStatusDatabase
+
 /** The migrations that a server build ships, by Database name. The build writes them, so the server needs no migrations folder. */
-export interface ShippedMigrations {
-  allowDataLoss: DataLossApproval
-  backup?: MigrationBackup
-  /** A Database without migrations is not listed. `problem` says why the build could not read its migrations. */
-  databases: Record<string, Pick<StartMigrationDatabase, "d1" | "dialect" | "migrations" | "migrationsSchema" | "sqliteHistory"> | { fix?: string, problem: string }>
-  /** Why this build cannot apply migrations in the server process. */
-  unsupported?: string
-}
+export type ShippedMigrations =
+  | {
+    allowDataLoss: DataLossApproval
+    backup?: MigrationBackup
+    /** A Database without migrations is not listed. `problem` says why the build could not read its migrations. */
+    databases: Record<string, Pick<StartMigrationDatabase, "d1" | "dialect" | "migrations" | "migrationsSchema" | "sqliteHistory" | "supabase"> | ShippedDatabaseProblem>
+    unsupported?: undefined
+  }
+  | {
+    allowDataLoss: DataLossApproval
+    backup?: MigrationBackup
+    /** A Database without migrations is not listed. `problem` says why the build could not read its migrations. */
+    databases: Record<string, ShippedStatusDatabase | ShippedDatabaseProblem>
+    /** Why this build cannot apply migrations in the server process. */
+    unsupported: string
+  }
 
 export interface EnsureMigrationsContext {
   /** The internal Database registry of the app. */
@@ -390,7 +434,7 @@ export function ensureDatabaseMigrations(context: EnsureMigrationsContext, names
   const missing = [...new Set(selected.filter(name => !runs.has(name)))]
   if (missing.length) {
     const run = lastRun.then(() => context.load()).then(async (shipped) => {
-      if (shipped.unsupported) throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ problem: shipped.unsupported })
+      if (shipped.unsupported !== undefined) throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ problem: shipped.unsupported })
       const test = getViteHubTestMode()
       const d1Owners = d1OwnersByRegistry.get(context.databases) ?? new Map<string, string>()
       d1OwnersByRegistry.set(context.databases, d1Owners)
@@ -461,7 +505,8 @@ export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsCon
     warn(error instanceof Error ? error.message : String(error), typeof fix === "string" ? fix : undefined)
   }
   try {
-    const { allowDataLoss, backup, databases, unsupported } = await context.load()
+    const shipped = await context.load()
+    const { databases } = shipped
     let includesPostgresServer = false
     const local = names.filter((name) => {
       if (!Object.hasOwn(context.databases, name) || !Object.hasOwn(databases, name)) return false
@@ -484,7 +529,7 @@ export async function ensureLocalDatabaseMigrations(context: EnsureMigrationsCon
         return false
       }
     })
-    if (local.length) await ensureDatabaseMigrations({ databases: context.databases, load: async () => ({ allowDataLoss, backup: includesPostgresServer ? backup : undefined, databases, unsupported }) }, local)
+    if (local.length) await ensureDatabaseMigrations({ databases: context.databases, load: async () => ({ ...shipped, backup: includesPostgresServer ? shipped.backup : undefined }) }, local)
   }
   catch (error) {
     warnError(error)
@@ -786,7 +831,7 @@ export async function findMisplacedMigrations(sql: PostgresMigrationSql, { migra
 export interface PostgresTarget {
   client: PostgresMigrationClient
   createSchema?: boolean
-  database: Pick<StartMigrationDatabase, "migrations" | "migrationsSchema" | "name">
+  database: Pick<StartMigrationDatabase, "migrations" | "migrationsSchema" | "name" | "supabase">
   /**
    * Names the database without asking the server. Each PGlite client is its own database, and two of them can report
    * the same name and start time, so PGlite targets set it.
@@ -946,6 +991,10 @@ async function pollPostgresLock(group: PostgresTarget[], log: (message: string) 
   }
 }
 
+function isSupabaseGroup(group: PostgresTarget[]): boolean {
+  return group.some(({ database }) => database.supabase)
+}
+
 async function withPostgresLock(group: PostgresTarget[], log: (message: string) => void, run: (sql: PostgresMigrationSql) => Promise<void>) {
   await pollPostgresLock(group, log, async () => {
     let locked = false
@@ -955,6 +1004,10 @@ async function withPostgresLock(group: PostgresTarget[], log: (message: string) 
       if (!locked) return
       await sql.unsafe("set local lock_timeout = '5s'")
       await sql.unsafe("set local client_min_messages = warning")
+      if (isSupabaseGroup(group)) {
+        await sql.unsafe(protectSupabaseTables)
+        await sql.unsafe("set local vitehub.protect = 'on'")
+      }
       await run(sql)
     })
     return locked
@@ -967,31 +1020,33 @@ async function withPostgresLocks(groups: PostgresTarget[][], log: (message: stri
 }
 
 async function withPostgresSessionLocks(groups: PostgresTarget[][], log: (message: string) => void, run: (sessions: PostgresMigrationSession[]) => Promise<void>) {
-  const sessions: Array<{ locked: boolean, session: PostgresMigrationSession }> = []
+  const sessions: Array<{ locked: boolean, session: PostgresMigrationSession, supabase: boolean }> = []
   try {
     for (const group of groups) {
       const { client, database } = group[0]!
       if (!client.reserve) {
-        throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "A pending migration runs outside a transaction (`-- vitehub:no-transaction`), and its client cannot keep one connection for the run. Use postgres.js, node-postgres, or PGlite." })
+        throw databaseErrorDiagnostics.DATABASE_MIGRATE_ON_START_UNSUPPORTED({ database: database.name, problem: "A pending migration runs outside a transaction (`-- vitehub:no-transaction`), and its client cannot keep one connection for the run. Use postgres.js, node-postgres, or PGlite. On Supabase, use a session connection (port 5432) or run `vitehub database migrate`." })
       }
-      const held = { locked: false, session: await client.reserve() }
+      const held = { locked: false, session: await client.reserve(), supabase: isSupabaseGroup(group) }
       sessions.push(held)
       await pollPostgresLock(group, log, async () => {
         const [lock] = Array.from(await held.session.unsafe("select pg_try_advisory_lock(hashtext($1)) as locked", [postgresMigrationLock]))
         return held.locked = lock?.locked === true
       })
       await held.session.unsafe("set client_min_messages = warning")
+      if (held.supabase) await held.session.unsafe("set vitehub.protect = 'on'")
     }
     await run(sessions.map(({ session }) => session))
   }
   finally {
-    for (const { locked, session } of sessions.reverse()) {
+    for (const { locked, session, supabase } of sessions.reverse()) {
       let failure: Error | undefined
       try {
         if (locked) {
           await rollbackOpenTransaction(session)
           try {
             await session.unsafe("reset client_min_messages")
+            if (supabase) await session.unsafe("reset vitehub.protect")
           }
           finally {
             await session.unsafe("select pg_advisory_unlock(hashtext($1))", [postgresMigrationLock])

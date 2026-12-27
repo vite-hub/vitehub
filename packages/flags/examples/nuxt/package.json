@@ -1,0 +1,26 @@
+{
+  "name": "@vite-hub/flags-example-nuxt",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt build",
+    "dev": "nuxt dev",
+    "e2e": "node ./e2e.mjs",
+    "vitehub": "node ./vitehub.mjs"
+  },
+  "dependencies": {
+    "@better-auth/drizzle-adapter": "^1.7.29",
+    "@vite-hub/auth": "workspace:*",
+    "@vite-hub/database": "workspace:*",
+    "@vite-hub/flags": "workspace:*",
+    "better-auth": "^1.7.29",
+    "drizzle-orm": "1.0.0-rc.6",
+    "nitro": "^3.0.261103-rc",
+    "nuxt": "^4.7.0",
+    "vite-hub": "workspace:*",
+    "vue": "^3.5.46"
+  },
+  "devDependencies": {
+    "@vite-hub/cli": "workspace:*"
+  }
+}

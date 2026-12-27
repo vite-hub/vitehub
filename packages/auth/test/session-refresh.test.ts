@@ -7,15 +7,15 @@ import { getAuthenticationSession } from "../src/session.ts"
 
 import type { AuthDefinition, AuthSessionRefresh } from "../src/index.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
+import { authRequest, cookieHeader, memoryTables, signUpRequest } from "./support/http.ts"
+import type { MemoryRow } from "./support/http.ts"
 
 const origin = "http://localhost:3000"
 const secret = "vitehub-session-refresh-test-secret-2f8a9c1e7b"
 const day = 24 * 60 * 60 * 1000
 
-interface MemoryRow { [key: string]: unknown }
-
 function createStoredAuth(onRefresh: AuthSessionRefresh, updateAge = 0) {
-  const db: Record<string, MemoryRow[]> = { account: [], session: [], user: [], verification: [] }
+  const db = memoryTables()
   const definition = defineFixedAuth({
     emailAndPassword: { enabled: true },
     database: memoryAdapter(db),
@@ -29,25 +29,14 @@ function createStoredAuth(onRefresh: AuthSessionRefresh, updateAge = 0) {
   return { db, definition }
 }
 
-function cookieHeader(response: Response): string {
-  return response.headers.getSetCookie()
-    .map(cookie => cookie.split(";")[0])
-    .filter(pair => !pair?.endsWith("="))
-    .join("; ")
-}
-
 async function signUp(definition: AuthDefinition): Promise<string> {
-  const response = await handleAuthRequest(definition, new Request(`${origin}/api/auth/sign-up/email`, {
-    body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "passwordpassword" }),
-    headers: { "content-type": "application/json", origin },
-    method: "POST",
-  }))
+  const response = await handleAuthRequest(definition, signUpRequest(origin))
   expect(response.status).toBe(200)
   return cookieHeader(response)
 }
 
 function request(definition: AuthDefinition, path: string, cookie: string): Promise<Response> {
-  return handleAuthRequest(definition, new Request(`${origin}/api/auth/${path}`, { headers: { cookie } }))
+  return handleAuthRequest(definition, authRequest(origin, path, undefined, { cookie }))
 }
 
 function getSession(definition: AuthDefinition, cookie: string): Promise<Response> {
@@ -163,11 +152,7 @@ describe("session.onRefresh with a database", () => {
     const onRefresh = vi.fn<AuthSessionRefresh>(({ refresh }) => refresh())
     const { definition, db } = createStoredAuth(onRefresh, 24 * 60 * 60)
     const cookie = await signUp(definition)
-    const response = await handleAuthRequest(definition, new Request(`${origin}/api/auth/update-session`, {
-      body: JSON.stringify({ plan: "team" }),
-      headers: { "content-type": "application/json", cookie, origin },
-      method: "POST",
-    }))
+    const response = await handleAuthRequest(definition, authRequest(origin, "update-session", { plan: "team" }, { cookie }))
 
     expect(response.status).toBe(200)
 
@@ -217,13 +202,9 @@ describe("session.onRefresh without a database", () => {
       secret,
       session: { cookieCache: { enabled: true, maxAge: 300, refreshCache: { updateAge: 300 }, strategy: "jwe" } },
     })
-    const signUp = await auth.handler(new Request(`${origin}/api/auth/sign-up/email`, {
-      body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "passwordpassword" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
+    const signUp = await auth.handler(signUpRequest(origin))
 
-    const response = await auth.handler(new Request(`${origin}/api/auth/get-session`, { headers: { cookie: cookieHeader(signUp) } }))
+    const response = await auth.handler(authRequest(origin, "get-session", undefined, { cookie: cookieHeader(signUp) }))
 
     expect(response.status).toBe(200)
     expect(response.headers.getSetCookie().some(value => value.startsWith("better-auth.session_data="))).toBe(true)

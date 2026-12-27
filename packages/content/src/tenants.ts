@@ -1,5 +1,5 @@
 /*
- * Tenants of Content: `content.tenant(id)`, `content.base`, and `content.tenants`.
+ * Tenants of Content: the document operations behind `content.tenant(id)` and `content.base`, and `content.tenants`.
  *
  * A tenant is the Workspace partition of the Content Workspace with the same string, so each tenant has its own files,
  * refs, history, schedules, and Blob objects, and its session rows use the key `<workspace>:<tenant>`. This module
@@ -11,15 +11,20 @@
  * change listeners no longer hear writes made through the runtime that replaced it. `close` runs for a runtime that
  * leaves the map, to dispose what only the map uses, such as its Comark hubs.
  */
+import { contentSchedulesRef } from "./defaults.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentMissingReferences, contentReferences, contentUsedIn } from "./reference.ts"
+import { contentTags } from "./tags.ts"
 
 import type { ContentCollectionsRuntime, ContentPublishOptions, ContentRef, ContentResolveOptions, ContentRevisionsOptions } from "./collections-types.ts"
-import type { ContentAction, ContentAuthorize, ContentAuthorizeContext, ContentCanContext, ContentTenantRuntime } from "./index.ts"
+import type { ContentAction, ContentAuthorize, ContentAuthorizeContext, ContentCanContext, ContentDocumentsRuntime } from "./index.ts"
 import type { ContentMissingReferencesOptions, ContentReferencesOptions } from "./reference.ts"
-import type { ContentPublishDueOptions, ContentScheduleOptions, ContentSchedulesOptions, ContentUnscheduleOptions } from "./schedules.ts"
+import type { ContentPublishDueOptions, ContentPublishDueResult, ContentScheduleOptions, ContentSchedulesOptions, ContentUnscheduleOptions } from "./schedules.ts"
 import type { ContentSessions } from "./sessions.ts"
 import type { ContentPurgeTrashOptions } from "./trash.ts"
+
+/** The document operations of the base content or of one tenant. `tenant` is the tenant id, or null for the base content. */
+export type ContentDocumentOperations = Pick<ContentDocumentsRuntime, "canRenderDraft" | "checkDocuments" | "collections" | "head" | "onChange" | "collection" | "publish" | "supportsScheduling" | "resolve" | "schedule" | "schedules" | "unschedule" | "publishDue" | "tags" | "trash" | "purgeTrash" | "revisions" | "references" | "usedIn" | "missingReferences" | "sessions" | "can"> & { readonly tenant: string | null }
 
 /** `content.tenants`: the tenants of the Content Workspace. */
 export interface ContentTenants {
@@ -27,13 +32,6 @@ export interface ContentTenants {
   list(): Promise<string[]>
   /** Delete the documents, history, and schedules of a tenant. A removed tenant id cannot be used again. */
   remove(id: string): Promise<void>
-  /**
-   * Run `callback` with the tenant that `defineContent({ tenants: { resolve } })` gives `request`. The top-level
-   * document calls of `content` inside it use that tenant. Without `resolve`, it only runs `callback`.
-   */
-  run<TResult>(request: Request, callback: () => TResult | Promise<TResult>): Promise<TResult>
-  /** The tenant of the current request: null for the base content, undefined outside a request. Null without `resolve`. */
-  current(): string | null | undefined
 }
 
 const tenantRuntimesLimit = 64
@@ -47,7 +45,7 @@ export function parseContentTenantId(id: unknown): string {
 }
 
 /** The document operations of one documents runtime, the base content (`tenant: null`) or one tenant. */
-export function contentDocumentOperations<TCollection extends string>(documents: () => ContentCollectionsRuntime, tenant: string | null, policy: ContentAuthorize<TCollection> | undefined, authorizeDraftRender: ((caller: Pick<ContentAuthorizeContext, "user" | "actor" | "tenant">) => boolean | Promise<boolean>) | undefined): ContentTenantRuntime {
+export function contentDocumentOperations<TCollection extends string>(documents: () => ContentCollectionsRuntime, tenant: string | null, policy: ContentAuthorize<TCollection> | undefined, authorizeDraftRender: ((caller: Pick<ContentAuthorizeContext, "user" | "actor" | "tenant">) => boolean | Promise<boolean>) | undefined): ContentDocumentOperations {
   const collections = () => [...documents().collections.values()]
   const operations = {
     tenant,
@@ -73,6 +71,7 @@ export function contentDocumentOperations<TCollection extends string>(documents:
     schedules: (options?: ContentSchedulesOptions) => documents().schedules(options),
     unschedule: (id: string, options?: ContentUnscheduleOptions) => documents().unschedule(id, options),
     publishDue: (options?: ContentPublishDueOptions) => documents().publishDue(options),
+    tags: (collection: string, id?: string) => tenant !== null && documents().overrides(collection) ? [...contentTags(tenant, collection, id), ...contentTags(null, collection, id)] : contentTags(tenant, collection, id),
     trash: () => documents().trash(),
     purgeTrash: (options: ContentPurgeTrashOptions) => documents().purgeTrash(options),
     revisions: (collectionOrOptions?: string | ContentRevisionsOptions, id?: string | ContentRevisionsOptions, options?: ContentRevisionsOptions) => {
@@ -110,11 +109,11 @@ export function contentDocumentOperations<TCollection extends string>(documents:
     },
   }
   // SAFETY: collection() returns the runtime of the definition with that name, whose fields type its documents.
-  return operations as ContentTenantRuntime
+  return operations as ContentDocumentOperations
 }
 
 /** `content.tenant(id)` and `content.tenants` over the Content Workspace. `open` builds the runtime of one tenant. */
-export function createContentTenants<TRuntime>(partitions: () => ContentCollectionsRuntime["partitions"], open: (tenant: string) => TRuntime, requests: Pick<ContentTenants, "run" | "current">, close: (runtime: TRuntime) => Promise<void>): { tenant(id: string): TRuntime, opened(): Iterable<TRuntime>, tenants: ContentTenants } {
+export function createContentTenants<TRuntime>(partitions: () => ContentCollectionsRuntime["partitions"], open: (tenant: string) => TRuntime, close: (runtime: TRuntime) => Promise<void>): { tenant(id: string): TRuntime, opened(): Iterable<TRuntime>, tenants: ContentTenants } {
   const runtimes = new Map<string, TRuntime>()
   return {
     tenant(id) {
@@ -132,8 +131,6 @@ export function createContentTenants<TRuntime>(partitions: () => ContentCollecti
     },
     opened: () => runtimes.values(),
     tenants: {
-      run: requests.run,
-      current: requests.current,
       list: async () => await partitions().list(),
       async remove(id) {
         const tenant = parseContentTenantId(id)
@@ -143,5 +140,30 @@ export function createContentTenants<TRuntime>(partitions: () => ContentCollecti
         if (removed !== undefined) await close(removed)
       },
     },
+  }
+}
+
+/**
+ * `content.publishDue()` of an app with `tenants`: it runs the due schedules of the base content and of every tenant that
+ * has a `schedules` ref, one after the other, so one Schedule Definition publishes for all sites. A tenant that throws does
+ * not stop the others; the errors are thrown together after the sweep.
+ */
+export function contentPublishDueSweep(base: ContentDocumentOperations, tenant: (id: string) => ContentDocumentOperations, partitions: () => ContentCollectionsRuntime["partitions"]): ContentDocumentOperations["publishDue"] {
+  return async (options) => {
+    const swept: ContentPublishDueResult = { published: [], failed: [] }
+    const errors: unknown[] = []
+    for (const id of [null, ...await partitions().list({ ref: contentSchedulesRef })]) {
+      try {
+        const result = await (id === null ? base : tenant(id)).publishDue(options)
+        swept.published.push(...id === null ? result.published : result.published.map(entry => ({ ...entry, tenant: id })))
+        swept.failed.push(...id === null ? result.failed : result.failed.map(schedule => ({ ...schedule, tenant: id })))
+      }
+      catch (error) {
+        errors.push(error)
+      }
+    }
+    if (errors.length === 1) throw errors[0]
+    if (errors.length) throw new AggregateError(errors, `[vitehub] ${errors.length} Content tenants could not run their schedules. They stay pending for the next run.`)
+    return swept
   }
 }

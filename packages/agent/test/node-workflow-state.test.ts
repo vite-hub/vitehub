@@ -1,28 +1,27 @@
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, rename, rm, stat, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, rename, stat, symlink, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { build } from "esbuild"
 import { resolveConfig } from "vite"
 import { expect, it } from "vitest"
 import { hubAgent } from "../src/vite.ts"
+import { tempDir } from "./support/temp-dir-g.ts"
 
 it("restores persisted Channel delivery from the default SQLite file after relocating the Node startup registry", async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-node-workflow-state-"))
+  const root = await tempDir("vitehub-node-workflow-state-")
   const source = resolve(import.meta.dirname, "../src")
-  try {
-    await symlink(resolve(import.meta.dirname, "../node_modules"), join(root, "node_modules"), "dir")
-    await writeFile(join(root, "package.json"), '{"type":"module"}')
-    const plugin = hubAgent()
-    await resolveConfig({ root, configFile: false, plugins: [plugin] }, "build")
-    const registryFile = join(root, ".vitehub/nitro/workflow/build-registry.mjs")
-    await mkdir(join(root, ".vitehub/nitro/workflow"), { recursive: true })
-    const registry = await plugin.vitehub?.agent?.transformWorkflowRegistry("export default {}\n", registryFile)
-    if (!registry) throw new Error("Expected Agent registry transform")
-    await writeFile(registryFile, registry)
-    const entry = join(root, "worker.ts")
-    await writeFile(entry, `
+  await symlink(resolve(import.meta.dirname, "../node_modules"), join(root, "node_modules"), "dir")
+  await writeFile(join(root, "package.json"), '{"type":"module"}')
+  const plugin = hubAgent()
+  await resolveConfig({ root, configFile: false, plugins: [plugin] }, "build")
+  const registryFile = join(root, ".vitehub/nitro/workflow/build-registry.mjs")
+  await mkdir(join(root, ".vitehub/nitro/workflow"), { recursive: true })
+  const registry = await plugin.vitehub?.agent?.transformWorkflowRegistry("export default {}\n", registryFile)
+  if (!registry) throw new Error("Expected Agent registry transform")
+  await writeFile(registryFile, registry)
+  const entry = join(root, "worker.ts")
+  await writeFile(entry, `
 import assert from 'node:assert/strict'
 import ${JSON.stringify(registryFile)}
 import { createLibsqlAgentState } from ${JSON.stringify(join(source, "state.ts"))}
@@ -43,41 +42,38 @@ if (process.argv[2] === 'admit') {
 await state.disconnect()
 process.exit(0)
 `)
-    const outfile = join(root, "build", "worker.mjs")
-    await build({
-      entryPoints: [entry], outfile, bundle: true, platform: "node", format: "esm",
-      plugins: [{
-        name: "resolve-external-packages",
-        setup(build) {
-          build.onResolve({ filter: /[/\\]dist[/\\]/ }, (args) => {
-            const dist = resolve(source, "../dist")
-            if (args.path.startsWith(`${dist}/`)) {
-              return { path: args.path.replace(dist, source).replace(/\.js$/, ".ts") }
-            }
+  const outfile = join(root, "build", "worker.mjs")
+  await build({
+    entryPoints: [entry], outfile, bundle: true, platform: "node", format: "esm",
+    plugins: [{
+      name: "resolve-external-packages",
+      setup(build) {
+        build.onResolve({ filter: /[/\\]dist[/\\]/ }, (args) => {
+          const dist = resolve(source, "../dist")
+          if (args.path.startsWith(`${dist}/`)) {
+            return { path: args.path.replace(dist, source).replace(/\.js$/, ".ts") }
+          }
+        })
+        build.onResolve({ filter: /^[^./]/ }, async (args) => {
+          if (args.pluginData?.resolved) return
+          const resolved = await build.resolve(args.path, {
+            resolveDir: args.resolveDir,
+            kind: args.kind,
+            pluginData: { resolved: true },
           })
-          build.onResolve({ filter: /^[^./]/ }, async (args) => {
-            if (args.pluginData?.resolved) return
-            const resolved = await build.resolve(args.path, {
-              resolveDir: args.resolveDir,
-              kind: args.kind,
-              pluginData: { resolved: true },
-            })
-            return { ...resolved, external: !/\.[cm]?tsx?$/.test(resolved.path) }
-          })
-        },
-      }],
-    })
-    const deployed = join(root, "deployed")
-    const deployedWorker = join(deployed, "worker.mjs")
-    await mkdir(deployed)
-    await rename(outfile, deployedWorker)
-    const execute = promisify(execFile)
-    await execute(process.execPath, [deployedWorker, "admit"], { cwd: deployed })
-    await execute(process.execPath, [deployedWorker, "restore"], { cwd: deployed })
-    expect((await stat(join(deployed, ".vitehub/data/agent-state.sqlite"))).isFile()).toBe(true)
-    await expect(stat(join(root, ".vitehub/data/agent-state.sqlite"))).rejects.toMatchObject({ code: "ENOENT" })
-    expect(registry).toContain("setAgentChannelDeliveryWorkflowStateResolver")
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+          return { ...resolved, external: !/\.[cm]?tsx?$/.test(resolved.path) }
+        })
+      },
+    }],
+  })
+  const deployed = join(root, "deployed")
+  const deployedWorker = join(deployed, "worker.mjs")
+  await mkdir(deployed)
+  await rename(outfile, deployedWorker)
+  const execute = promisify(execFile)
+  await execute(process.execPath, [deployedWorker, "admit"], { cwd: deployed })
+  await execute(process.execPath, [deployedWorker, "restore"], { cwd: deployed })
+  expect((await stat(join(deployed, ".vitehub/data/agent-state.sqlite"))).isFile()).toBe(true)
+  await expect(stat(join(root, ".vitehub/data/agent-state.sqlite"))).rejects.toMatchObject({ code: "ENOENT" })
+  expect(registry).toContain("setAgentChannelDeliveryWorkflowStateResolver")
 }, 60_000)

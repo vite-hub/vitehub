@@ -6,6 +6,7 @@
 import { mergeConfig } from "vite"
 
 import { withPrintedDiagnostics } from "./hook-errors.ts"
+import { guardFrameworkPlugins } from "./internal/framework-entry.ts"
 import { hasCliHost, hasNitroConfigFile, nitroConfigRoot, withNitroConfigHost } from "./nitro-config-host.ts"
 import { isNitroOrderPlugin, nitroOrderPlugins } from "./nitro-order.ts"
 import { assertViteHubOptions } from "./option-checks.ts"
@@ -85,6 +86,7 @@ export function withNitroHostPlugins(options: ViteHubOptions): PluginOption[] {
             const resolved = await withNitroConfigHost(options, nitroConfigRoot(config), env)
             plugins = (await flatten(viteHubPlugins(resolved, false))).filter(plugin => !isNitroOrderPlugin(plugin) && applies(plugin, config, env))
             plugins = orders.flatMap(enforce => plugins.filter(plugin => plugin.enforce === enforce))
+            guardFrameworkPlugins(plugins)
             config.plugins = [...config.plugins ?? [], ...plugins]
           }
           for (const plugin of plugins) {

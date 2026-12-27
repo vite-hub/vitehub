@@ -13,7 +13,7 @@ import { listCommandFiles } from "./file-listing.ts";
 import { openRemoteSandbox, remoteSandboxPlan, resolveRemoteEnvironment } from "./remote.ts";
 import { markBuiltInSandboxRuntime } from "./runtime.ts";
 import { collectProcessWithInput, failureMessage, resolveRealPathWithShell, type RuntimeProcess, type RuntimeSession } from "./session.ts";
-import { shellQuote } from "./shell-quote.ts";
+import { shellQuote } from "@vite-hub/internal/shell-quote";
 import { credentialPlaceholder, type SandboxCredential, type SandboxNetworkPolicy, type SandboxSettings } from "./network-policy.ts";
 
 /**
@@ -640,14 +640,19 @@ function createContainerSession(state: {
   return {
     defaultWorkingDirectory: sandboxWorkspace,
     id: state.id,
+    supportsListExclude: true,
     destroy,
     async existsFile({ abortSignal, path: input }) {
       const path = sandboxPath(input);
       return (await run({ abortSignal, command: `test -e ${shellQuote(path)} || test -L ${shellQuote(path)}` })).exitCode === 0;
     },
-    async listFiles({ abortSignal, path: input, recursive }) {
+    async listFiles({ abortSignal, exclude, path: input, recursive }) {
       const path = sandboxPath(input);
-      return await listCommandFiles(run, { abortSignal, path, recursive }, result => sandboxErrorDiagnostics.SANDBOX_R0163({ message: `[vitehub] Container Sandbox could not list ${path}: ${result.stderr.trim()}` }));
+      return await listCommandFiles(
+        run,
+        { abortSignal, exclude: exclude?.map(sandboxPath), path, recursive },
+        result => sandboxErrorDiagnostics.SANDBOX_R0163({ message: `[vitehub] Container Sandbox could not list ${path}: ${result.stderr.trim()}` }),
+      );
     },
     async makeDirectory({ abortSignal, path: input, recursive }) {
       const path = sandboxPath(input);

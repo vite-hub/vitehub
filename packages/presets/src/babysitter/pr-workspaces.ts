@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
+import { renameSync } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, rename, rm, statfs, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { mapWithLimit } from "@vite-hub/internal/concurrency";
 import { invariantError } from "@vite-hub/internal/invariant";
+import { installStoreActivity } from "../github/install.ts";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
+import { removeTree } from "../internal/remove-tree.ts";
 
 const exec = promisify(execFile);
 
@@ -16,12 +20,18 @@ export interface BabysitterWarmWorkspaces {
    * same base branch, release and model, after a pass that pushed or recorded a wait. Defaults to `false`.
    */
   resumeThreads?: boolean;
-  /** Disk the kept workspaces may use, in GiB. Least recently used entries go first. Defaults to 60. */
+  /**
+   * Disk the kept workspaces may use, in GiB. Least recently used entries go first. Defaults to 60.
+   * A quarter of it also bounds the shared install store: over that, the whole store is removed
+   * between installs and the next installs refill it.
+   */
   budgetGb?: number;
   /** Days without a pass after which a PR's workspace is removed. Defaults to 7. */
   idleDays?: number;
   /** Free space, in percent of the filesystem, below which least recently used entries go. Defaults to 15. */
   minFreePercent?: number;
+  /** Free space in GiB. Replaces the default 15% reserve. When both are set, keep the larger reserve. */
+  minFreeGb?: number;
   /** Minutes between sweeps of terminal, idle and over-budget entries. `0` sweeps only at startup. Defaults to 60. */
   sweepMinutes?: number;
 }
@@ -75,22 +85,23 @@ export interface PullRequestWorkspaces {
   /** Locks the PR's entry for one pass. A pass that ends without `record()` leaves a failed record. */
   acquire(repository: string, number: number, signal?: AbortSignal): Promise<PullRequestWorkspaceEntry>;
   /** Removes terminal, unknown and idle entries, then least recently used ones while over budget or low on disk. */
-  sweep(status: (repository: string, number: number) => Promise<PullRequestWorkspaceStatus>): Promise<{ removed: { name: string; reason: string }[]; keptBytes: number; kept: number }>;
+  sweep(status: (repository: string, number: number) => Promise<PullRequestWorkspaceStatus>): Promise<{ removed: { name: string; reason: string }[]; keptBytes: number; kept: number; store?: { bytes: number; measured: boolean; removed: boolean } }>;
 }
 
 const GiB = 1024 ** 3;
 const DAY = 24 * 60 * 60_000;
 const sweepInspectConcurrency = 8;
 const sweepIoConcurrency = 4;
+const storeMeasureMs = 15 * 60_000;
 
 /** Validates `warmWorkspaces`. */
 export function validWarmWorkspaces(value: unknown): value is boolean | BabysitterWarmWorkspaces {
   if (hasRuntimeType(value, "boolean")) return true;
   if (!isRuntimeRecord(value)) return false;
   const nonNegative = (key: string) => value[key] === undefined || (hasRuntimeType(value[key], "number") && Number.isFinite(value[key]) && value[key] >= 0);
-  return Object.keys(value).every(key => ["resumeThreads", "budgetGb", "idleDays", "minFreePercent", "sweepMinutes"].includes(key))
+  return Object.keys(value).every(key => ["resumeThreads", "budgetGb", "idleDays", "minFreeGb", "minFreePercent", "sweepMinutes"].includes(key))
     && (value.resumeThreads === undefined || hasRuntimeType(value.resumeThreads, "boolean"))
-    && ["budgetGb", "idleDays", "minFreePercent", "sweepMinutes"].every(nonNegative)
+    && ["budgetGb", "idleDays", "minFreeGb", "minFreePercent", "sweepMinutes"].every(nonNegative)
     && (value.minFreePercent === undefined || (value.minFreePercent as number) <= 100);
 }
 
@@ -107,7 +118,8 @@ const entryPattern = /^[\w.-]+\+[\w.-]+\+\d+$/;
  * head this pass starts from (its own push or an unchanged head). Preparation still resets a dirty tree.
  */
 export function workspaceDecision(previous: PullRequestWorkspaceRecord | undefined, head: string, existed: boolean = previous !== undefined): { reuse: boolean; reason: string } {
-  if (!previous) return { reuse: false, reason: existed ? "missing-metadata" : "cold" };
+  if (!existed) return { reuse: false, reason: "cold" };
+  if (!previous) return { reuse: false, reason: "missing-metadata" };
   if (previous.ok !== true) return { reuse: false, reason: "failed-pass" };
   if (previous.head !== head) return { reuse: false, reason: "foreign-head" };
   return { reuse: true, reason: "warm" };
@@ -163,27 +175,6 @@ function freshBytes(record: StoredRecord): number | undefined {
     : undefined;
 }
 
-async function runBounded<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
-  if (!items.length) return;
-  let index = 0;
-  let failed = false;
-  const worker = async () => {
-    while (!failed && index < items.length) {
-      const current = items[index++]!;
-      try {
-        await work(current);
-      } catch (error) {
-        failed = true;
-        throw error;
-      }
-    }
-  };
-  const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker));
-  for (const result of settled) {
-    if (result.status === "rejected") throw result.reason;
-  }
-}
-
 /**
  * One persistent workspace per open PR under `root`. Each entry holds the trusted host clone
  * (`checkout/`), the provider workspace (`work/`), `state.json` with what the last pass left, and a
@@ -197,15 +188,54 @@ export function createPullRequestWorkspaces(options: {
    * record names, so the workspaces delete every other session they see: on each record and on each removal.
    */
   deleteSession?: (repository: string, number: number, session: string) => Promise<void>;
+  /** The shared install store (`installGitHubPullRequestWorkspace`'s `store`). Must be on the filesystem of `root`. */
+  store?: string;
 } & BabysitterWarmWorkspaces): PullRequestWorkspaces {
   const root = resolve(options.root);
   const now = options.now ?? Date.now;
   const budgetBytes = (options.budgetGb ?? 60) * GiB;
   const idleMs = (options.idleDays ?? 7) * DAY;
-  const minFreeRatio = (options.minFreePercent ?? 15) / 100;
+  const minFreeRatio = (options.minFreePercent ?? (options.minFreeGb === undefined ? 15 : 0)) / 100;
+  const minFreeBytes = (options.minFreeGb ?? 0) * GiB;
   const mutexes = new Map<string, Promise<void>>();
   const held = new Set<string>();
   let sweeping: ReturnType<PullRequestWorkspaces["sweep"]> | undefined;
+  const storeBoundBytes = budgetBytes / 4;
+  let storeSeen: { bytes: number; finished: number; at: number } | undefined;
+
+  /**
+   * Keeps the shared install store under a quarter of the workspace budget. The size comes from one
+   * `du` walk, repeated only when an install has finished since the last walk and 15 minutes have
+   * passed. A store is also dropped without a walk when the disk has less free space than the bound
+   * itself, because installs can add more than the bound between two walks. A store to drop is renamed
+   * into the trash while no install uses it, then deleted. The check and the rename run without an await
+   * between them, so no install starts in between. The next installs fill it again.
+   */
+  const sweepStore = async (store: string) => {
+    const activity = installStoreActivity(store);
+    const exists = Boolean(await lstat(store).catch(() => undefined));
+    let measured = false;
+    const lowDisk = exists && await statfs(store).then(info => info.bavail * info.bsize < storeBoundBytes, () => false);
+    if (!exists) storeSeen = { bytes: 0, finished: activity.finished, at: now() };
+    else if (lowDisk) storeSeen ??= { bytes: 0, finished: activity.finished, at: now() };
+    else if (!storeSeen || (storeSeen.finished !== activity.finished && now() - storeSeen.at >= storeMeasureMs)) {
+      const finished = activity.finished;
+      storeSeen = { bytes: await diskUsage(store), finished, at: now() };
+      measured = true;
+    }
+    let removed = false;
+    if (exists && (lowDisk || storeSeen!.bytes > storeBoundBytes)) {
+      await mkdir(root, { recursive: true });
+      if (installStoreActivity(store).running === 0) {
+        const trash = join(root, `.trash-store-${randomUUID()}`);
+        renameSync(store, trash);
+        removed = true;
+        storeSeen = { bytes: 0, finished: installStoreActivity(store).finished, at: now() };
+        await removeTree(trash);
+      }
+    }
+    return { bytes: storeSeen!.bytes, measured, removed };
+  };
 
   const lockMutex = async (name: string) => {
     const previous = mutexes.get(name) ?? Promise.resolve();
@@ -294,7 +324,6 @@ export function createPullRequestWorkspaces(options: {
     await rename(directory, trash);
     return trash;
   };
-  const deleteTrash = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 3 });
 
   return {
     root,
@@ -312,7 +341,6 @@ export function createPullRequestWorkspaces(options: {
         const previous = stored && stored.repository.toLowerCase() === repository.toLowerCase() && stored.number === number ? stored : undefined;
         if (previous) await writeRecord(directory, { ...previous, ok: false, resumable: false });
         await mkdir(checkout, { recursive: true });
-        await mkdir(work, { recursive: true });
         let released = false;
         return {
           checkout,
@@ -355,7 +383,8 @@ export function createPullRequestWorkspaces(options: {
           if (record?.session) await options.deleteSession?.(record.repository, record.number, record.session);
         };
         const isLowDisk = async () =>
-          minFreeRatio > 0 && await statfs(root).then(info => info.blocks > 0 && info.bavail / info.blocks < minFreeRatio, () => false);
+          (minFreeRatio > 0 || minFreeBytes > 0) && await statfs(root).then(info =>
+            info.bavail * info.bsize < minFreeBytes || info.bavail < info.blocks * minFreeRatio, () => false);
         const trashEntry = async ({ name, usedAt }: SweepCandidate) => {
           const release = await tryLock(name);
           if (!release) return { locked: true as const };
@@ -378,7 +407,7 @@ export function createPullRequestWorkspaces(options: {
             if (!result.trash) { entry.dropped = true; continue; }
             entry.evicted = true;
             removed.push({ name: entry.name, reason: "low-disk" });
-            await deleteTrash(result.trash);
+            await removeTree(result.trash);
             await deleteSession(result.record);
           }
           return false;
@@ -401,7 +430,7 @@ export function createPullRequestWorkspaces(options: {
           return { usedAt, reason };
         };
         try {
-          await runBounded(names, sweepInspectConcurrency, async (name) => {
+          await mapWithLimit(names, sweepInspectConcurrency, async (name) => {
             if (await hasActiveLock(name)) return;
             const directory = join(root, name);
             const record = await readRecord(directory);
@@ -438,8 +467,8 @@ export function createPullRequestWorkspaces(options: {
             }
           });
         } finally {
-          await runBounded(staleTrash, sweepIoConcurrency, path => deleteTrash(path).catch(() => undefined));
-          await runBounded(pendingTrash, sweepIoConcurrency, deleteTrash);
+          await mapWithLimit(staleTrash, sweepIoConcurrency, path => removeTree(path).catch(() => undefined));
+          await mapWithLimit(pendingTrash, sweepIoConcurrency, removeTree);
         }
         candidates.sort((left, right) => left.usedAt - right.usedAt);
         const checkedNotLowDisk = await evictLowDisk(candidates);
@@ -456,7 +485,7 @@ export function createPullRequestWorkspaces(options: {
           }
           if (!batch.length) break;
           measuredAny = true;
-          await runBounded(batch, sweepIoConcurrency, async (entry) => {
+          await mapWithLimit(batch, sweepIoConcurrency, async (entry) => {
             const release = await tryLock(entry.name);
             if (!release) { entry.dropped = true; return; }
             try {
@@ -495,7 +524,7 @@ export function createPullRequestWorkspaces(options: {
               await deleteSession(result.record);
             }
           } finally {
-            await runBounded(budgetTrash, sweepIoConcurrency, deleteTrash);
+            await mapWithLimit(budgetTrash, sweepIoConcurrency, removeTree);
           }
         }
         if (!checkedNotLowDisk || measuredAny || budgetTrash.length > 0) await evictLowDisk(surviving);
@@ -506,7 +535,7 @@ export function createPullRequestWorkspaces(options: {
           keptBytes += entry.bytes ?? 0;
           kept++;
         }
-        return { removed, keptBytes, kept };
+        return { removed, keptBytes, kept, ...(options.store ? { store: await sweepStore(options.store) } : {}) };
       })().finally(() => { sweeping = undefined; });
       return await sweeping;
     },

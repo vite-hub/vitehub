@@ -6,18 +6,20 @@ import {
   type AgentSessionSurface,
   AgentSessionTitle,
 } from "@vite-hub/ui";
-import { computed, type FunctionalComponent, h, ref, watch } from "vue";
+import { computed, defineAsyncComponent, type FunctionalComponent, h, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { consoleConnectionLocation } from "../console-route";
 import ConsoleAlert from "./console-alert.vue";
 import ConsoleIcon from "./console-icon.vue";
 import { AgentInvocation, invocationActivities, type AgentInvocationView } from "./invocation";
-import ConsolePageChanges from "./console-page-changes.vue";
 import ConsoleSessionCopyLink from "./console-session-copy-link.vue";
-import ConsoleSessionInspector from "./console-session-inspector.vue";
 import ConsoleSessionLoading from "./console-session-loading.vue";
+import { inspectorView } from "./invocation/session-views";
 import ConsoleState from "./console-state.vue";
 import { invocationBrand, invocationBrandMark, invocationModelMaker, invocationModelName } from "./invocation/internal/invocation-brand";
+
+const ConsolePageChanges = defineAsyncComponent({ ...inspectorView, loader: () => import("./console-page-changes.vue") });
+const ConsoleSessionInspector = defineAsyncComponent({ ...inspectorView, loader: () => import("./console-session-inspector.vue") });
 
 type SurfaceId = "workspace" | "diff" | "trace" | "capabilities" | "details";
 

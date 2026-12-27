@@ -96,6 +96,10 @@ export {
   inputCommands,
 } from "./input-commands.ts"
 export {
+  quotas,
+  type QuotasOptions,
+} from "./quotas.ts"
+export {
   rateLimit,
 } from "./rate-limit.ts"
 export {
@@ -187,6 +191,19 @@ export {
 export {
   otlp,
 } from "./otlp.ts"
+export {
+  agentPlugins,
+  getPluginReports,
+  pluginArchive,
+} from "./plugins.ts"
+export type {
+  AgentPluginOptions,
+  AgentPluginReport,
+  AgentPluginsCapabilityOptions,
+  AgentPluginSource,
+  PluginArchiveSource,
+  PluginComponentSwitches,
+} from "./plugins.ts"
 export type {
   OtlpCapabilityOptions,
 } from "./otlp.ts"

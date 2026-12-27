@@ -18,7 +18,6 @@ import { getConsoleAgentDefinition, installConsoleAgentDefinitions } from "../sr
 import { vitehub } from "../src/index.ts"
 import { runConfigHook, tempDir, writeFiles } from "./support/temp-dir.ts"
 
-import type { AgentInvocationStore } from "@vite-hub/agent/server"
 import type { Plugin } from "vite"
 
 const libsqlModule = ownModule(import.meta.url, "internal/agent-invocations-libsql")
@@ -44,7 +43,7 @@ async function recordedAgents(agent: { invocations?: unknown }): Promise<string[
 
 function databaseModule() {
   const store = createMemoryAgentInvocationStore()
-  const createDatabaseAgentInvocationStore = vi.fn((_options?: { database?: string }): AgentInvocationStore => store)
+  const createDatabaseAgentInvocationStore = vi.fn((_options?: { database?: string }) => store)
   return { createDatabaseAgentInvocationStore, load: vi.fn(async () => ({ createDatabaseAgentInvocationStore })) }
 }
 
@@ -313,7 +312,7 @@ describe("vitehub({ agent: { invocations } })", () => {
   it("renders only the configured parts", () => {
     expect(renderAgentInvocationsNitroPlugin({ database: true })).toContain(`installAgentInvocations({ database: () => import("vite-hub/agent/invocations/database") })`)
     expect(renderAgentInvocationsNitroPlugin({ database: false, default: "memory" })).toContain(`installAgentInvocations({ default: "memory" })`)
-    expect(renderAgentInvocationsNitroPlugin({ database: false, default: "memory" })).toContain(`import { installAgentInvocations } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/agent/invocations/app")))}`)
+    expect(renderAgentInvocationsNitroPlugin({ database: false, default: "memory" })).toContain(`import { installAgentInvocations } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/agent/invocations/install")))}`)
   })
 
   it("adds the plugin for every app with Agents, unless the app turns journals off", () => {

@@ -540,17 +540,19 @@ describe("Agent Invocation Vue composables", () => {
     expect(calls).toHaveLength(5);
   });
 
-  it.each(["summaries", "details", "combined"])("reconciles triggering-person changes using %s", async (mode) => {
+  it.each(["summaries", "details", "combined"])("reconciles Agent and triggering-person changes using %s", async (mode) => {
     const invocation = (id: string, triggeredBy: unknown = "Alice") => ({
       ...record(id),
+      agentName: "demo",
       annotations: { triggeredBy },
     });
     let refreshed = false;
-    const retained = ["changed", "matching", "removed", "invalid", "case-changed"];
+    const retained = ["changed", "matching", "removed", "invalid", "case-changed", "renamed"];
     const updates = [
+      { ...invocation("renamed"), agentName: "writer" },
       invocation("changed", "Bob"),
       invocation("matching", " Alice "),
-      { ...record("removed"), annotations: {} },
+      { ...invocation("removed"), annotations: {} },
       invocation("invalid", 42),
       invocation("case-changed", "alice"),
     ];
@@ -565,7 +567,7 @@ describe("Agent Invocation Vue composables", () => {
     const scope = effectScope();
     const resource = scope.run(() => useAgentInvocations({
       immediate: false,
-      query: { triggeredBy: " Alice ", ...(mode === "combined" ? { status: "running", search: "trace" } : {}) },
+      query: { agent: "demo", triggeredBy: " Alice ", ...(mode === "combined" ? { status: "running", search: "trace" } : {}) },
       request,
       ...(mode !== "details" ? { requestSummaries } : {}),
     }))!;

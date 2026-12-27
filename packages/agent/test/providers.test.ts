@@ -325,6 +325,7 @@ async function stubNetlifyAgentRuntime(root: string) {
     "export const withDiscoveredAgentName = agent => agent",
     "export const withDeclaredAgentWorkspace = agent => agent",
     "export const resetPublicUrlAgentNames = () => {}",
+    "export const clearAgentWorkspaceDefinitions = () => {}",
     "export const workspaceAgentOwnsWorkspaceDefinition = () => false",
     "export const workspaceDefinitionFromOptions = () => undefined",
     "export const setAgentWorkspaceDefinitions = () => {}",
@@ -685,6 +686,7 @@ describe("agent Vite plugin", () => {
     const generatedHttpRoute = join(generatedRoot, "agent", "http-route.ts")
     const generatedQueue = join(generatedRoot, "agent", "webhook-queue-plugin.ts")
     const generatedEvalConfig = join(generatedRoot, "agent", "evalite.config.ts")
+    const generatedUserData = join(generatedRoot, "agent", "user-data-plugin.mjs")
     const evalFile = join(root, "support.eval.ts")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await mkdir(join(root, "server", "lib"), { recursive: true })
@@ -712,12 +714,12 @@ describe("agent Vite plugin", () => {
           { handler: join(generatedRoot, "agent", "ready-route.ts"), route: "/_vitehub/ready" },
           { handler: generatedHttpRoute, route: "/_vitehub/agents/:agent/chat" },
           { handler: generatedHttpRoute, route: "/_vitehub/agents/:agent/webhooks/:webhook" },
-          { handler: join(generatedRoot, "agent", "declared-webhook-route.ts"), middleware: true, route: "/**" },
         ],
-        plugins: [generatedQueue],
+        plugins: [generatedUserData, generatedQueue],
       },
     })
     await configResolved(privateConfig)
+    await expect(readFile(generatedUserData, "utf8")).resolves.toContain("registerAgentUserData(nitroApp, registry)")
 
     await expect(readFile(generatedHttpRoute, "utf8")).resolves.toContain('export { default } from "./chat-webhook-route"')
     await expect(readFile(generatedRoute, "utf8")).resolves.toContain("server/agents/support.ts")
@@ -736,11 +738,18 @@ describe("agent Vite plugin", () => {
     await installStubPackages(root, ["@vite-hub/database/runtime/registry"])
     const withDatabase = { ...privateConfig, nitro: {}, plugins: [{ name: "nitro:main" }, { name: "@vite-hub/database/vite" }] }
     await (memoryPlugin.config as typeof config)(withDatabase, { command: "build", mode: "production" })
-    expect(withDatabase).toMatchObject({ nitro: { plugins: [generatedQueue] } })
+    expect(withDatabase).toMatchObject({ nitro: { plugins: [generatedUserData, generatedQueue] } })
     await memoryConfigResolved({ ...withDatabase, resolve: { alias: [] } })
     await expect(readFile(generatedQueue, "utf8")).resolves.toContain("resumeWebhookQueues(waitUntil, recoverInterruptedBefore, agentRecoveryLeases())")
     await expect(readFile(generatedQueue, "utf8")).resolves.not.toContain("warmWebhookRoutes")
     await expect(readFile(generatedRoute, "utf8")).resolves.toContain("const queueOpens = false")
+
+    await rm(join(root, "server", "agents", "support.ts"))
+    const inlineOnly = { ...withDatabase, nitro: {} }
+    await (memoryPlugin.config as typeof config)(inlineOnly, { command: "build", mode: "production" })
+    expect(inlineOnly.nitro).toMatchObject({ plugins: expect.arrayContaining([generatedUserData]) })
+    await memoryConfigResolved({ ...inlineOnly, resolve: { alias: [] } })
+    await expect(readFile(generatedUserData, "utf8")).resolves.toContain("registerAgentUserData(nitroApp, registry)")
   })
 
   it.each([false, true])("keeps the Deno cron import pointed at project-owned Schedule output (explicit root: %s)", async (explicitRoot) => {
@@ -1659,8 +1668,90 @@ describe("agent Vite plugin", () => {
         route: "/_vitehub/agents/:agent/chat",
       },
       webhook,
-      { handler: join(hostedAgentRoot, ".vitehub/agent/declared-webhook-route.ts"), lazy: true, middleware: true, route: "/**" },
     ])
+  })
+
+  it("omits workspace dependency runtime loaders when workspaceDependencyRuntimeImports is empty", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-empty-ws-"))
+    onTestFinished(() => rm(root, { force: true, recursive: true }))
+    await mkdir(join(root, "server", "agents"), { recursive: true })
+    await writeFile(join(root, "server", "agents", "support.ts"), "import { defineAgent } from '@vite-hub/agent'\nexport default defineAgent({ runtime: false, driver: { run: () => 'ok' } })\n", "utf8")
+
+    const plugin = hubAgent({ workspaceDependencyRuntimeImports: {} } as never)
+    const configResolvedHook: unknown = plugin.configResolved
+    await (configResolvedHook as (config: Record<string, unknown>) => Promise<void>)({
+      command: "build",
+      plugins: [],
+      resolve: { alias: [] },
+      root,
+    })
+
+    const route = await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")
+    expect(route).not.toContain("setWorkspaceDependencyRuntimeLoaders")
+    expect(route).not.toContain("internal/workspace/runtime")
+  })
+
+  it("keeps production webhook middleware for a re-exported named Channel", async () => {
+    const root = await tempRoot("vitehub-agent-named-hook-")
+    await mkdir(join(root, "server/agents"), { recursive: true })
+    await mkdir(join(root, "server/channels"), { recursive: true })
+    await writeFile(join(root, "server/agents/support.ts"), "import { defineAgent } from 'vite-hub/agent'\nexport default defineAgent({ channels: ['hooks'], driver: { run: () => 'ok' } })")
+    await writeFile(join(root, "server/channels/hooks.ts"), "export { default } from '../hooks'")
+    await writeFile(join(root, "server/hooks.ts"), "import { defineChannel } from '@vite-hub/channels'\nimport { webhook } from '@vite-hub/channels/adapters'\nexport default defineChannel({ adapter: webhook({ path: '/hooks/support', secret: false }), on: { webhook: () => undefined } })")
+    const result = await resolveAgentViteConfig(hubAgent(), { root })
+    expect(result).toMatchObject({
+      nitro: {
+        handlers: expect.arrayContaining([expect.objectContaining({
+          handler: join(root, ".vitehub/agent/declared-webhook-route.ts"),
+          middleware: true,
+          route: "/**",
+        })]),
+      },
+    })
+  })
+
+  it("registers global declared-webhook-route middleware only when an alias or declared webhook path exists", async () => {
+    const labellerRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-labeller-mw-"))
+    onTestFinished(() => rm(labellerRoot, { force: true, recursive: true }))
+    await mkdir(join(labellerRoot, "server", "agents"), { recursive: true })
+    await writeFile(
+      join(labellerRoot, "server", "agents", "labeller.ts"),
+      "import { defineAgent } from 'vite-hub/agent'\nimport { labeller } from 'vite-hub/presets/labeller'\nexport default defineAgent({ extends: labeller, runtime: false, options: {} })\n",
+      "utf8",
+    )
+
+    const plainResult = await resolveAgentViteConfig(hubAgent(), { root: labellerRoot })
+    const plainHandlers = (plainResult as { nitro?: { handlers?: Array<{ handler?: string, middleware?: boolean, route?: string }> } } | undefined)?.nitro?.handlers ?? []
+    expect(plainHandlers.some(handler => handler.handler?.endsWith("declared-webhook-route.ts"))).toBe(false)
+
+    const aliasResult = await resolveAgentViteConfig(
+      hubAgent({ routes: { aliases: { "/api/custom/webhook": { agent: "labeller", webhook: "gmail" } } } }),
+      { root: labellerRoot },
+    )
+    const aliasHandlers = (aliasResult as { nitro?: { handlers?: Array<{ handler?: string, middleware?: boolean, route?: string }> } } | undefined)?.nitro?.handlers ?? []
+    expect(aliasHandlers).toContainEqual({
+      handler: join(labellerRoot, ".vitehub/agent/declared-webhook-route.ts"),
+      lazy: true,
+      middleware: true,
+      route: "/**",
+    })
+
+    const declaredRoot = await mkdtemp(join(tmpdir(), "vitehub-agent-declared-mw-"))
+    onTestFinished(() => rm(declaredRoot, { force: true, recursive: true }))
+    await mkdir(join(declaredRoot, "server", "agents"), { recursive: true })
+    await writeFile(
+      join(declaredRoot, "server", "agents", "custom.ts"),
+      "import { defineAgent } from '@vite-hub/agent'\nimport { channelAdapter } from '@vite-hub/agent/channels'\nexport default defineAgent({ runtime: false, driver: { run: () => 'ok' }, channels: { hook: channelAdapter('hook', { webhooks: { path: '/api/hook' } }) } })\n",
+      "utf8",
+    )
+    const declaredResult = await resolveAgentViteConfig(hubAgent(), { root: declaredRoot })
+    const declaredHandlers = (declaredResult as { nitro?: { handlers?: Array<{ handler?: string, middleware?: boolean, route?: string }> } } | undefined)?.nitro?.handlers ?? []
+    expect(declaredHandlers).toContainEqual({
+      handler: join(declaredRoot, ".vitehub/agent/declared-webhook-route.ts"),
+      lazy: true,
+      middleware: true,
+      route: "/**",
+    })
   })
 
   it("registers an opt-in custom inspection route with Nitro", async () => {
@@ -1885,6 +1976,13 @@ describe("agent Vite plugin", () => {
     expect(result).toMatchObject({ nitro: { handlers: expect.arrayContaining([
       { handler: join(hostedAgentRoot, ".vitehub/agent/http-route.ts"), lazy: true, route: "/api/github/webhook" },
     ]) } })
+  })
+
+  it("lets a webhook alias sit next to the framework host's pass-through, not next to an application catch-all", async () => {
+    const plugin = hubAgent({ routes: { aliases: { "/api/hook": { agent: "support", webhook: "github" } } } })
+    const resolve = (handler: string) => resolveAgentViteConfig(plugin, { [VITEHUB_NITRO_CONFIG_CONTEXT]: true, root: hostedAgentRoot, nitro: { handlers: [{ route: "/**", handler }] } }, { command: "serve", mode: "development" })
+    await expect(resolve(join(hostedAgentRoot, ".vitehub/framework/pass.ts"))).resolves.toMatchObject({ nitro: { handlers: expect.arrayContaining([expect.objectContaining({ route: "/api/hook" })]) } })
+    await expect(resolve("/app/catch-all.ts")).rejects.toThrow("webhook alias route conflicts")
   })
 
   it.each(["webhook alias", "readiness", "inspection"] as const)("reserves the dev invocation route against %s collisions", async (kind) => {
@@ -2439,7 +2537,7 @@ describe("agent Vite plugin", () => {
     expect(result.nitro.handlers.filter((handler: unknown) => handler === middleware)).toHaveLength(1)
     expect(result.nitro.modules.filter((module: unknown) => module === "existing")).toHaveLength(1)
     expect(result.nitro.noExternals.filter((entry: unknown) => entry === "existing")).toHaveLength(1)
-    expect(result.nitro.plugins).toEqual(["/app/plugin.ts"])
+    expect(result.nitro.plugins).toEqual(["/app/plugin.ts", expect.stringMatching(/agent\/user-data-plugin\.mjs$/)])
   })
 
   it.each([undefined, "/app/pkce-worker-shim.ts"])("preserves the configured Nitro pkce alias %s with the Worker fallback", async (pkceAlias) => {
@@ -2889,7 +2987,7 @@ export default defineAgent({
     expect(webhookRoute).toContain("  if (!queueOpens && !recoverySweep) return async () => undefined")
   })
 
-  it("warns when a Vercel or Netlify build has no Agent State URL", async () => {
+  it("warns when a serverless build has no Agent State URL", async () => {
     const build = async (host: string, env: string | undefined) => {
       vi.stubEnv("VITEHUB_AGENT_STATE_URL", env)
       const root = await mkdtemp(join(tmpdir(), `vitehub-agent-${host}-state-warning-`))
@@ -2907,6 +3005,7 @@ export default defineAgent({
       }
     }
 
+    expect(await build("aws-lambda", undefined)).toEqual([expect.stringContaining("AWS Lambda build")])
     expect(await build("vercel", undefined)).toEqual([expect.stringContaining("VITEHUB_AGENT_STATE_URL is not visible to this Vercel build")])
     const netlify = await build("netlify", "")
     expect(netlify).toEqual([expect.stringContaining("If the deployed function also lacks it, Agent State fails with AGENT_R0893")])
@@ -2930,7 +3029,7 @@ export default defineAgent({
     expect(webhookRoute).toContain("state: viteHubChatStateResolver")
   })
 
-  it("rejects explicit file state on deployed ephemeral hosts", async () => {
+  it.each(["netlify", "aws-lambda"])("rejects explicit file state on %s", async (host) => {
     const root = await tempRoot("vitehub-agent-ephemeral-file-state-")
     await mkdir(join(root, "server", "agents"), { recursive: true })
     await writeFile(join(root, "server", "agents", "support.ts"), "export default {}", "utf8")
@@ -2944,11 +3043,11 @@ export default defineAgent({
         {} as never,
         {
           command: "build",
-          vitehub: { host: "netlify" },
+          vitehub: { host },
           root,
         } as never,
       ),
-    ).rejects.toThrow("Agent state cannot use a file: URL on netlify")
+    ).rejects.toThrow(`Agent state cannot use a file: URL on ${host}`)
   })
 
   it("rejects file state for an explicit ephemeral runtime without hosting metadata", async () => {
@@ -7825,6 +7924,54 @@ describe("server helpers", () => {
     expect(deliveries.every((delivery) => delivery.provider === "github")).toBe(true)
     expect(new Set(deliveries.map((delivery) => delivery.sourceId))).toHaveLength(2)
     expect(deliveries.flatMap((delivery) => delivery.events).filter((event) => event.type === "duplicate")).toHaveLength(0)
+  })
+
+  it("finishes a queued GitHub delivery before AWS Lambda returns", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "review")
+    const state = await createChannelState()
+    let completed = 0
+    const agent = githubWebhookAgent(async () => {
+      await new Promise(resolve => setTimeout(resolve, 25))
+      completed++
+      return "accepted"
+    })
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    for (const id of [1, 2]) {
+      const response = await handler(pullRequestWebhook(`lambda-queue-${id}`), "github", { agentName: "review", webhookState: state })
+      await expect(response.json()).resolves.toMatchObject({ accepted: true })
+      expect(completed).toBe(id)
+    }
+  })
+
+  it("keeps the accepted GitHub response when a background run fails on AWS Lambda", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "support")
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    onTestFinished(() => log.mockRestore())
+    const agent = githubDeliveryAgent(async () => { throw new Error("delivery failed") }, false)
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    const response = await handler(pullRequestWebhook("lambda-failure"), "github")
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ accepted: true, ok: true })
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("webhook"), expect.any(Error))
+  })
+
+  it("finishes a slow GitHub delivery before AWS Lambda returns without waitUntil", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "support")
+    let completed = false
+    const agent = githubDeliveryAgent(async () => {
+      await new Promise(resolve => setTimeout(resolve, 25))
+      completed = true
+      return "accepted"
+    }, false)
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    const response = await handler(new Request("https://example.com/_vitehub/agents/support/webhooks/github", {
+      body: JSON.stringify({ action: "opened" }),
+      headers: { "content-type": "application/json", "x-github-delivery": "delivery-lambda", "x-github-event": "pull_request" },
+      method: "POST",
+    }), "github")
+
+    expect(response.status).toBe(200)
+    expect(completed).toBe(true)
   })
 
   it("acks slow GitHub channel webhooks before the background run completes", async () => {
@@ -18193,7 +18340,7 @@ describe("server helpers", () => {
     expect(runs).toEqual([["remember BROWSER-HISTORY"], ["what marker did I ask you to remember?"]])
   })
 
-  it.each(["local bytes", "local buffer", "foreign bytes", "foreign buffer", "foreign subarray", "foreign prototype blob", "spoofed blob", "shadowed local bytes", "shadowed foreign bytes", "tagged local bytes", "tagged foreign bytes", "prototype-tagged foreign bytes", "throwing-tag foreign bytes"])("exports Channel history attachment %s", async (kind) => {
+  it.each(["base64", "wrapped base64 URL", "invalid padding", "local bytes", "local buffer", "foreign bytes", "foreign buffer", "foreign subarray", "foreign prototype blob", "spoofed blob", "shadowed local bytes", "shadowed foreign bytes", "tagged local bytes", "tagged foreign bytes", "prototype-tagged foreign bytes", "throwing-tag foreign bytes"])("exports Channel history attachment %s", async (kind) => {
     let data: unknown = kind === "local bytes"
       ? new Uint8Array([1, 2, 3])
       : kind === "local buffer"
@@ -18218,6 +18365,9 @@ describe("server helpers", () => {
               : kind === "foreign subarray"
                 ? "new Uint8Array([9, 1, 2, 3, 9]).subarray(1, 4)"
                 : "new Uint8Array([1, 2, 3]).buffer")
+    if (kind === "base64") data = "AQID"
+    if (kind === "wrapped base64 URL") data = "data:application/octet-stream;base64,AQ\nID"
+    if (kind === "invalid padding") data = "AQID=="
     if (kind.startsWith("shadowed")) {
       data = kind === "shadowed local bytes"
         ? new Uint8Array([9, 1, 2, 3, 9]).subarray(1, 4)
@@ -18277,7 +18427,7 @@ describe("server helpers", () => {
     }), "telegram")
     expect(response.status).toBe(200)
     expect(tagReads).toBe(0)
-    if (kind === "spoofed blob") {
+    if (kind === "spoofed blob" || kind === "invalid padding") {
       const history = await response.json()
       expect(history).toMatchObject({ messages: [{ attachments: [{ name: "bytes.bin", unavailable: true }] }] })
       expect(history).toMatchObject({ messages: [{ attachments: [expect.not.objectContaining({ data: expect.anything() })] }] })
@@ -19372,6 +19522,20 @@ describe("server helpers", () => {
     expect(consoleError).not.toHaveBeenCalled()
   })
 
+  it("sends a deferred chat reply before AWS Lambda returns", async () => {
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "support")
+    const adapter = createTestChatAdapter({ deferMessageProcessing: true })
+    const agent = defineAgent({
+      capabilities: [telegramChat(adapter)],
+      driver: { run: async () => "ok" },
+    })
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    const response = await handler(telegramUpdateRequest(49, { messageId: 14 }), "telegram")
+
+    expect(response.status).toBe(200)
+    expect(adapter.editMessage).toHaveBeenCalledWith("telegram:456", "sent-1", { markdown: "ok" })
+  })
+
   it("flushes deferred non-streaming chat webhook work before returning", async () => {
     const adapter = createTestChatAdapter({ deferMessageProcessing: true })
     adapter.startTyping.mockImplementation(() => new Promise(() => {}))
@@ -19508,14 +19672,16 @@ describe("server helpers", () => {
 
   it("lets access() reject app-specific chat invokers", async () => {
     const state = await createChannelState()
-    let eventAppends = 0
+    let rejectedAppends = 0
     const failingRejectionState = new Proxy(state, {
       get(target, property, receiver) {
         if (property !== "appendToList") return Reflect.get(target, property, receiver)
         return async (...args: Parameters<typeof state.appendToList>) => {
-          if (String(args[0]).includes("transcripts:")) return await state.appendToList(...args)
-          eventAppends += 1
-          if (eventAppends > 2) throw new Error("journal unavailable")
+          const [key, event] = args
+          if (key.endsWith(":events") && typeof event === "object" && event !== null && "type" in event && event.type === "rejected") {
+            rejectedAppends += 1
+            throw new Error("journal unavailable")
+          }
           return await state.appendToList(...args)
         }
       },
@@ -19553,7 +19719,7 @@ describe("server helpers", () => {
 
     expect(response.status).toBe(200)
     await expect(response.json()).resolves.toEqual({ ok: true })
-    expect(eventAppends).toBe(3)
+    expect(rejectedAppends).toBe(1)
     expect(run).not.toHaveBeenCalled()
     expect(adapter.postMessage).not.toHaveBeenCalled()
   })

@@ -1,0 +1,7 @@
+{
+  "rawErrors": {},
+  "codesWithoutFix": [],
+  "invariants": {
+    "packages/blob/src/runtime/state.ts": 1
+  }
+}

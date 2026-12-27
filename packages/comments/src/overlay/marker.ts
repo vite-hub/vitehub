@@ -2,6 +2,7 @@
 import { commentInk, markerTips } from "../ink.ts"
 import type { MarkerStroke, MarkerTip } from "../ink.ts"
 
+export const markerAvailable = true
 export { markerColors, markerTips } from "../ink.ts"
 export type { MarkerBox, MarkerColor, MarkerStroke, MarkerTip } from "../ink.ts"
 export const { markerPath, markerBox, strokePath, labelBox, labelInk, drawInk } = commentInk

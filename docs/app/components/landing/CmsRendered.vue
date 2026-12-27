@@ -2,7 +2,7 @@
 import { MarkdownDocument } from "@comark/vue";
 import { createMarkdownParser } from "comark";
 import { safeParse } from "markshape";
-import { comark, type ComarkNode } from "markshape/comark";
+import { comark, type Element } from "markshape/comark";
 import { Nodes } from "markshape/vue";
 import type { Component } from "vue";
 import { Changelog, Features, Pricing } from "./cms-blocks";
@@ -25,7 +25,7 @@ async function read(text: string) {
   return nodes.map((node) => {
     if (Array.isArray(node) && node[0] !== null && Object.hasOwn(blocks, node[0])) {
       const [schema, component] = blocks[node[0] as keyof typeof blocks];
-      const result = safeParse(schema, reader.from(node as ComarkNode));
+      const result = safeParse(schema, reader.from(node as Element));
       if (result.success) {
         const { body = [], ...props } = result.output;
         return { component: component as Component, body, props };

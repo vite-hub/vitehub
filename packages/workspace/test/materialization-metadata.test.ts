@@ -1,12 +1,12 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { rm } from "node:fs/promises"
 import { join } from "node:path"
 
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 
 import { sha256 } from "../src/core/path.ts"
 import { normalizeWorkspaceSources } from "../src/sources/config.ts"
 import { hasCurrentSourceSnapshot, hasFreshSourceSnapshot, materializeWorkspaceSources, readCurrentSourceSnapshot, sourceSnapshotMetaKey } from "../src/sources/materialization.ts"
+import type { WorkspaceStore } from "../src/core/types.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import { provideWorkspaceStoreTarget } from "../src/storage/target.ts"
@@ -15,11 +15,21 @@ import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution.ts"
 import { readWorkspaceSourceMaterializationStatus } from "../src/source-metadata.ts"
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
+import { createMemoryStore, tempDir } from "./support/store.ts"
+
+async function markLegacySnapshot(store: WorkspaceStore, name: string, source: ReturnType<typeof normalizeWorkspaceSources>[number], overrides: Record<string, unknown> = {}) {
+  const configHash = await sha256({
+    cache: source.cache, key: source.key, materialize: source.materialize,
+    mountPath: source.mountPath, source: source.source.fingerprint,
+  })
+  const snapshotKey = sourceSnapshotMetaKey(name, source.key)
+  const snapshot = await store.getMeta!(snapshotKey) as Record<string, unknown>
+  await store.setMeta!(snapshotKey, { ...snapshot, configHash, ...overrides })
+  return { configHash, snapshotKey }
+}
 
 it.each(["lazy", "direct", "inspection"] as const)("validates durable ownership content before %s cache reuse", async (mode) => {
-  const store = createMemoryWorkspaceStore()
-  const write = store.writeFile.bind(store)
-  store.writeFile = (path, file) => write(path, { ...file, metadata: undefined })
+  const store = createMemoryStore({ dropMetadata: true })
   const getItem = vi.fn(async (key: string) => ({ key, content: "generated" }))
   const definition = {
     name: `durable-cache-${mode}`,
@@ -47,7 +57,7 @@ it.each(["lazy", "direct", "inspection"] as const)("validates durable ownership 
 })
 
 it.each(["sidecar", "tree"])("keeps cached Source paths read-only after losing the metadata %s", async (missing) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-missing-sidecar-"))
+  const root = await tempDir("vitehub-missing-sidecar-")
   const getItem = vi.fn(async (key: string) => ({ key, content: "original" }))
   const definition = {
     name: "missing-sidecar",
@@ -61,28 +71,23 @@ it.each(["sidecar", "tree"])("keeps cached Source paths read-only after losing t
       },
     },
   }
-  try {
-    await materializeWorkspaceSources(definition, createLocalWorkspaceStore(root))
-    const metadataRoot = join(root, ".vitehub", "file-metadata")
-    await rm(missing === "tree" ? metadataRoot : join(metadataRoot, "docs/file.txt/metadata.json"), { recursive: true })
-    const restarted = createLocalWorkspaceStore(root)
-    const view = createWorkspaceSourceView(definition, restarted)
-    await expect(view.writeFile("docs/file.txt", "overwrite")).rejects.toThrow("read-only")
-    await expect(view.rm("docs/file.txt")).rejects.toThrow("read-only")
-    await expect(view.rm("docs", { recursive: true })).rejects.toMatchObject({
-      code: "WORKSPACE_SOURCE_READ_ONLY",
-      details: { path: "docs", source: "docs" },
-    })
-    await expect(view.mkdir("docs/file.txt")).rejects.toThrow("read-only")
-    await expect(view.writeFile("docs/generated.txt", "allowed")).resolves.toBe("docs/generated.txt")
-    await expect(restarted.readFile("docs/file.txt")).resolves.toMatchObject({ content: new TextEncoder().encode("original") })
-    expect(getItem).toHaveBeenCalledTimes(1)
-    const withoutSource = createWorkspaceSourceView({ ...definition, sources: {} }, restarted)
-    await expect(withoutSource.writeFile("docs/file.txt", "released")).resolves.toBe("docs/file.txt")
-  }
-  finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  await materializeWorkspaceSources(definition, createLocalWorkspaceStore(root))
+  const metadataRoot = join(root, ".vitehub", "file-metadata")
+  await rm(missing === "tree" ? metadataRoot : join(metadataRoot, "docs/file.txt/metadata.json"), { recursive: true })
+  const restarted = createLocalWorkspaceStore(root)
+  const view = createWorkspaceSourceView(definition, restarted)
+  await expect(view.writeFile("docs/file.txt", "overwrite")).rejects.toThrow("read-only")
+  await expect(view.rm("docs/file.txt")).rejects.toThrow("read-only")
+  await expect(view.rm("docs", { recursive: true })).rejects.toMatchObject({
+    code: "WORKSPACE_SOURCE_READ_ONLY",
+    details: { path: "docs", source: "docs" },
+  })
+  await expect(view.mkdir("docs/file.txt")).rejects.toThrow("read-only")
+  await expect(view.writeFile("docs/generated.txt", "allowed")).resolves.toBe("docs/generated.txt")
+  await expect(restarted.readFile("docs/file.txt")).resolves.toMatchObject({ content: new TextEncoder().encode("original") })
+  expect(getItem).toHaveBeenCalledTimes(1)
+  const withoutSource = createWorkspaceSourceView({ ...definition, sources: {} }, restarted)
+  await expect(withoutSource.writeFile("docs/file.txt", "released")).resolves.toBe("docs/file.txt")
 })
 
 it.each([
@@ -91,7 +96,7 @@ it.each([
   { overlay: false, legacy: true },
   { overlay: true, legacy: true },
 ])("preserves local snapshot identity with overlay $overlay and legacy $legacy", async ({ overlay, legacy }) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-metadata-facade-"))
+  const root = await tempDir("vitehub-metadata-facade-")
   const getItem = vi.fn(async (key: string) => ({ key, content: "original" }))
   const definition = {
     name: `metadata-facade-${crypto.randomUUID()}`,
@@ -107,44 +112,33 @@ it.each([
     },
   }
   registerWorkspace(definition.name, { store: definition.store, sources: definition.sources })
-  try {
-    const store = createLocalWorkspaceStore(root)
-    await materializeWorkspaceSources(definition, store)
-    const source = normalizeWorkspaceSources(definition.sources)[0]!
-    if (legacy) {
-      const snapshotKey = sourceSnapshotMetaKey(definition.name, source.key)
-      const snapshot = await store.getMeta!(snapshotKey) as Record<string, unknown>
-      const configHash = await sha256({
-        cache: source.cache, key: source.key, materialize: source.materialize,
-        mountPath: source.mountPath, source: source.source.fingerprint,
-      })
-      await store.setMeta!(snapshotKey, { ...snapshot, configHash })
-      await rm(join(root, ".vitehub", "file-metadata"), { recursive: true, force: true })
-    }
-    const facade = useWorkspaceFacade(definition.name)
-    const workspace = overlay ? (await createWorkspaceSourceResolutionFacade(facade, definition, {
-      overlay,
-      invocation: {
-        context: {
-          entries: () => new Map<string, unknown>().entries(),
-          get: () => undefined,
-          has: () => false,
-          toJSON: () => ({}),
-        },
+  onTestFinished(() => resetWorkspaceRegistry())
+  const store = createLocalWorkspaceStore(root)
+  await materializeWorkspaceSources(definition, store)
+  const source = normalizeWorkspaceSources(definition.sources)[0]!
+  if (legacy) {
+    await markLegacySnapshot(store, definition.name, source)
+    await rm(join(root, ".vitehub", "file-metadata"), { recursive: true, force: true })
+  }
+  const facade = useWorkspaceFacade(definition.name)
+  const workspace = overlay ? (await createWorkspaceSourceResolutionFacade(facade, definition, {
+    overlay,
+    invocation: {
+      context: {
+        entries: () => new Map<string, unknown>().entries(),
+        get: () => undefined,
+        has: () => false,
+        toJSON: () => ({}),
       },
-    })).workspace : facade
-    const status = await readWorkspaceSourceMaterializationStatus(workspace, source)
-    if (legacy) expect(status).toBeUndefined()
-    else expect(status).toMatchObject({ status: "ready" })
-    await workspace.fs.materializeSources!()
-    if (legacy) expect(getItem.mock.calls.length).toBeGreaterThan(1)
-    else expect(getItem).toHaveBeenCalledTimes(1)
-    await expect(workspace.fs.stat("file.txt")).resolves.toMatchObject({ metadata: { source: "docs" } })
-  }
-  finally {
-    resetWorkspaceRegistry()
-    await rm(root, { recursive: true, force: true })
-  }
+    },
+  })).workspace : facade
+  const status = await readWorkspaceSourceMaterializationStatus(workspace, source)
+  if (legacy) expect(status).toBeUndefined()
+  else expect(status).toMatchObject({ status: "ready" })
+  await workspace.fs.materializeSources!()
+  if (legacy) expect(getItem.mock.calls.length).toBeGreaterThan(1)
+  else expect(getItem).toHaveBeenCalledTimes(1)
+  await expect(workspace.fs.stat("file.txt")).resolves.toMatchObject({ metadata: { source: "docs" } })
 })
 
 it.each(["cloudflare-artifacts", "vercel-blob", "github"])("preserves legacy %s snapshots when the upstream source is unavailable", async (provider) => {
@@ -166,13 +160,7 @@ it.each(["cloudflare-artifacts", "vercel-blob", "github"])("preserves legacy %s 
   }
   await materializeWorkspaceSources(definition, store)
   const source = normalizeWorkspaceSources(definition.sources)[0]!
-  const configHash = await sha256({
-    cache: source.cache, key: source.key, materialize: source.materialize,
-    mountPath: source.mountPath, source: source.source.fingerprint,
-  })
-  const snapshotKey = sourceSnapshotMetaKey(definition.name, source.key)
-  const snapshot = await store.getMeta!(snapshotKey) as Record<string, unknown>
-  await store.setMeta!(snapshotKey, { ...snapshot, configHash })
+  const { configHash } = await markLegacySnapshot(store, definition.name, source)
   getKeys.mockRejectedValue(new Error("Source unavailable"))
   getItem.mockRejectedValue(new Error("Source unavailable"))
 
@@ -187,119 +175,89 @@ it.each(["cloudflare-artifacts", "vercel-blob", "github"])("preserves legacy %s 
 })
 
 it.each([3600, 0])("restores legacy materialization ownership with cache maxAge %i", async (maxAge) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-metadata-migration-"))
+  const root = await tempDir("vitehub-metadata-migration-")
   const sidecars = join(root, ".vitehub", "file-metadata")
-  try {
-    const getItem = vi.fn(async (key: string) => ({ key, content: "original", mediaType: "text/plain" }))
-    const definition = {
-      name: "legacy-metadata",
-      sources: {
-        docs: {
-          cache: { maxAge },
-          mount: { path: "" },
-          materialize: "startup" as const,
-          async getKeys() { return ["file.txt"] },
-          async getMeta() { return { etag: "unchanged" } },
-          getItem,
-        },
+  const getItem = vi.fn(async (key: string) => ({ key, content: "original", mediaType: "text/plain" }))
+  const definition = {
+    name: "legacy-metadata",
+    sources: {
+      docs: {
+        cache: { maxAge },
+        mount: { path: "" },
+        materialize: "startup" as const,
+        async getKeys() { return ["file.txt"] },
+        async getMeta() { return { etag: "unchanged" } },
+        getItem,
       },
-    }
-    const store = createLocalWorkspaceStore(root)
-    await materializeWorkspaceSources(definition, store)
-    expect(getItem).toHaveBeenCalledTimes(1)
-
-    const source = normalizeWorkspaceSources(definition.sources)[0]!
-    const configHash = await sha256({
-      cache: source.cache, key: source.key, materialize: source.materialize,
-      mountPath: source.mountPath, source: source.source.fingerprint,
-    })
-    const snapshotKey = sourceSnapshotMetaKey(definition.name, source.key)
-    const snapshot = await store.getMeta!(snapshotKey) as Record<string, unknown>
-    await store.setMeta!(snapshotKey, {
-      ...snapshot, configHash,
-      materializedAt: new Date(Date.now() - 1000).toISOString(),
-    })
-    await rm(sidecars, { recursive: true, force: true })
-
-    const restarted = createLocalWorkspaceStore(root)
-    await expect(restarted.readFile("file.txt")).resolves.toMatchObject({ metadata: undefined })
-    const result = await materializeWorkspaceSources(definition, restarted)
-    expect(result.sources[0]?.status).toBe("ready")
-    expect(getItem).toHaveBeenCalledTimes(2)
-    await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
-      content: new TextEncoder().encode("original"), mediaType: "text/plain",
-      metadata: { source: "docs", sourcePath: "file.txt" },
-    })
-    await materializeWorkspaceSources(definition, createLocalWorkspaceStore(root))
-    expect(getItem).toHaveBeenCalledTimes(2)
+    },
   }
-  finally {
-    await Promise.all([root, sidecars]
-      .map(path => rm(path, { recursive: true, force: true })))
-  }
+  const store = createLocalWorkspaceStore(root)
+  await materializeWorkspaceSources(definition, store)
+  expect(getItem).toHaveBeenCalledTimes(1)
+
+  const source = normalizeWorkspaceSources(definition.sources)[0]!
+  await markLegacySnapshot(store, definition.name, source, { materializedAt: new Date(Date.now() - 1000).toISOString() })
+  await rm(sidecars, { recursive: true, force: true })
+
+  const restarted = createLocalWorkspaceStore(root)
+  await expect(restarted.readFile("file.txt")).resolves.toMatchObject({ metadata: undefined })
+  const result = await materializeWorkspaceSources(definition, restarted)
+  expect(result.sources[0]?.status).toBe("ready")
+  expect(getItem).toHaveBeenCalledTimes(2)
+  await expect(createLocalWorkspaceStore(root).readFile("file.txt")).resolves.toMatchObject({
+    content: new TextEncoder().encode("original"), mediaType: "text/plain",
+    metadata: { source: "docs", sourcePath: "file.txt" },
+  })
+  await materializeWorkspaceSources(definition, createLocalWorkspaceStore(root))
+  expect(getItem).toHaveBeenCalledTimes(2)
 })
 
 it.each([3600, 0])("converges scoped legacy materialization ownership with cache maxAge %i", async (maxAge) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-metadata-migration-"))
+  const root = await tempDir("vitehub-metadata-migration-")
   const sidecars = join(root, ".vitehub", "file-metadata")
-  try {
-    const getItem = vi.fn(async (key: string) => ({ key, content: "original", mediaType: "text/plain" }))
-    const definition = {
-      name: "legacy-metadata",
-      sources: {
-        docs: {
-          cache: { maxAge },
-          mount: { path: "" },
-          materialize: "startup" as const,
-          async getKeys() { return ["docs/file.txt", "other.txt"] },
-          async getMeta() { return { etag: "unchanged" } },
-          getItem,
-        },
+  const getItem = vi.fn(async (key: string) => ({ key, content: "original", mediaType: "text/plain" }))
+  const definition = {
+    name: "legacy-metadata",
+    sources: {
+      docs: {
+        cache: { maxAge },
+        mount: { path: "" },
+        materialize: "startup" as const,
+        async getKeys() { return ["docs/file.txt", "other.txt"] },
+        async getMeta() { return { etag: "unchanged" } },
+        getItem,
       },
-    }
-    const store = createLocalWorkspaceStore(root)
-    await materializeWorkspaceSources(definition, store)
-    expect(getItem).toHaveBeenCalledTimes(2)
-
-    const source = normalizeWorkspaceSources(definition.sources)[0]!
-    const configHash = await sha256({
-      cache: source.cache, key: source.key, materialize: source.materialize,
-      mountPath: source.mountPath, source: source.source.fingerprint,
-    })
-    const snapshotKey = sourceSnapshotMetaKey(definition.name, source.key)
-    const snapshot = await store.getMeta!(snapshotKey) as Record<string, unknown>
-    await store.setMeta!(snapshotKey, {
-      ...snapshot, configHash,
-      materializedAt: new Date(Date.now() - 1000).toISOString(),
-    })
-    await rm(sidecars, { recursive: true, force: true })
-
-    const restarted = createLocalWorkspaceStore(root)
-    await expect(restarted.readFile("docs/file.txt")).resolves.toMatchObject({ metadata: undefined })
-    const result = await materializeWorkspaceSources(definition, restarted, { path: "docs" })
-    expect(result.sources[0]?.status).toBe("ready")
-    expect(getItem).toHaveBeenCalledTimes(3)
-    await expect(createLocalWorkspaceStore(root).readFile("docs/file.txt")).resolves.toMatchObject({
-      content: new TextEncoder().encode("original"), mediaType: "text/plain",
-      metadata: { source: "docs", sourcePath: "docs/file.txt" },
-    })
-    await expect(createLocalWorkspaceStore(root).getMeta!(snapshotKey)).resolves.toMatchObject({ status: "updating" })
-    await materializeWorkspaceSources(definition, createLocalWorkspaceStore(root), { path: "docs" })
-    expect(getItem).toHaveBeenCalledTimes(3)
-    await expect(restarted.readFile("other.txt")).resolves.toMatchObject({ metadata: undefined })
-    await materializeWorkspaceSources(definition, createLocalWorkspaceStore(root))
-    expect(getItem).toHaveBeenCalledTimes(4)
-    await expect(restarted.readFile("other.txt")).resolves.toMatchObject({ metadata: { source: "docs" } })
-    await expect(createLocalWorkspaceStore(root).getMeta!(snapshotKey)).resolves.toMatchObject({ status: "ready", files: 2 })
+    },
   }
-  finally {
-    await Promise.all([root, sidecars]
-      .map(path => rm(path, { recursive: true, force: true })))
-  }
+  const store = createLocalWorkspaceStore(root)
+  await materializeWorkspaceSources(definition, store)
+  expect(getItem).toHaveBeenCalledTimes(2)
+
+  const source = normalizeWorkspaceSources(definition.sources)[0]!
+  const { snapshotKey } = await markLegacySnapshot(store, definition.name, source, { materializedAt: new Date(Date.now() - 1000).toISOString() })
+  await rm(sidecars, { recursive: true, force: true })
+
+  const restarted = createLocalWorkspaceStore(root)
+  await expect(restarted.readFile("docs/file.txt")).resolves.toMatchObject({ metadata: undefined })
+  const result = await materializeWorkspaceSources(definition, restarted, { path: "docs" })
+  expect(result.sources[0]?.status).toBe("ready")
+  expect(getItem).toHaveBeenCalledTimes(3)
+  await expect(createLocalWorkspaceStore(root).readFile("docs/file.txt")).resolves.toMatchObject({
+    content: new TextEncoder().encode("original"), mediaType: "text/plain",
+    metadata: { source: "docs", sourcePath: "docs/file.txt" },
+  })
+  await expect(createLocalWorkspaceStore(root).getMeta!(snapshotKey)).resolves.toMatchObject({ status: "updating" })
+  await materializeWorkspaceSources(definition, createLocalWorkspaceStore(root), { path: "docs" })
+  expect(getItem).toHaveBeenCalledTimes(3)
+  await expect(restarted.readFile("other.txt")).resolves.toMatchObject({ metadata: undefined })
+  await materializeWorkspaceSources(definition, createLocalWorkspaceStore(root))
+  expect(getItem).toHaveBeenCalledTimes(4)
+  await expect(restarted.readFile("other.txt")).resolves.toMatchObject({ metadata: { source: "docs" } })
+  await expect(createLocalWorkspaceStore(root).getMeta!(snapshotKey)).resolves.toMatchObject({ status: "ready", files: 2 })
 })
 
 it.each(["enumeration", "item"])("preserves unowned legacy files after failed %s and restart", async (failure) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-migration-retry-"))
+  const root = await tempDir("vitehub-migration-retry-")
   let unavailable = false
   let keys = ["kept.txt", "removed.txt"]
   const getItem = vi.fn(async (key: string) => {
@@ -321,48 +279,37 @@ it.each(["enumeration", "item"])("preserves unowned legacy files after failed %s
       },
     },
   }
-  try {
-    const store = createLocalWorkspaceStore(root)
-    await materializeWorkspaceSources(definition, store)
-    const source = normalizeWorkspaceSources(definition.sources)[0]!
-    const configHash = await sha256({
-      cache: source.cache, key: source.key, materialize: source.materialize,
-      mountPath: source.mountPath, source: source.source.fingerprint,
-    })
-    const snapshotKey = sourceSnapshotMetaKey(definition.name, source.key)
-    const snapshot = await store.getMeta!(snapshotKey) as Record<string, unknown>
-    await store.setMeta!(snapshotKey, { ...snapshot, configHash })
-    await rm(join(root, ".vitehub/file-metadata"), { recursive: true })
-    for (const path of keys) await store.setMeta!(`workspace-file-owner:${encodeURIComponent(path)}`, undefined)
-    unavailable = true
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const restarted = createLocalWorkspaceStore(root)
-      const result = await materializeWorkspaceSources(definition, restarted)
-      expect(result.sources[0]?.status).toBe("error")
-      await expect(readCurrentSourceSnapshot(restarted, definition.name, source)).resolves.toMatchObject({
-        items: {
-          "kept.txt": { migrationPending: true },
-          "removed.txt": { migrationPending: true },
-        },
-      })
-      const view = createWorkspaceSourceView(definition, restarted)
-      await expect(view.writeFile("kept.txt", "overwrite")).rejects.toThrow("read-only")
-      await expect(view.rm("removed.txt")).rejects.toThrow("read-only")
-    }
-    unavailable = false
-    keys = ["kept.txt"]
+  const store = createLocalWorkspaceStore(root)
+  await materializeWorkspaceSources(definition, store)
+  const source = normalizeWorkspaceSources(definition.sources)[0]!
+  await markLegacySnapshot(store, definition.name, source)
+  await rm(join(root, ".vitehub/file-metadata"), { recursive: true })
+  for (const path of keys) await store.setMeta!(`workspace-file-owner:${encodeURIComponent(path)}`, undefined)
+  unavailable = true
+  for (let attempt = 0; attempt < 2; attempt++) {
     const restarted = createLocalWorkspaceStore(root)
     const result = await materializeWorkspaceSources(definition, restarted)
-    expect(result.sources[0]?.status).toBe("ready")
-    await expect(restarted.readFile("kept.txt")).resolves.toMatchObject({ metadata: { source: "docs" } })
-    await expect(restarted.readFile("removed.txt")).resolves.toMatchObject({ content: new TextEncoder().encode("original") })
-    const ready = await readCurrentSourceSnapshot(restarted, definition.name, source)
-    expect(ready?.items?.["kept.txt"]).not.toHaveProperty("migrationPending")
-    expect(ready?.items).not.toHaveProperty("removed.txt")
+    expect(result.sources[0]?.status).toBe("error")
+    await expect(readCurrentSourceSnapshot(restarted, definition.name, source)).resolves.toMatchObject({
+      items: {
+        "kept.txt": { migrationPending: true },
+        "removed.txt": { migrationPending: true },
+      },
+    })
+    const view = createWorkspaceSourceView(definition, restarted)
+    await expect(view.writeFile("kept.txt", "overwrite")).rejects.toThrow("read-only")
+    await expect(view.rm("removed.txt")).rejects.toThrow("read-only")
   }
-  finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  unavailable = false
+  keys = ["kept.txt"]
+  const restarted = createLocalWorkspaceStore(root)
+  const result = await materializeWorkspaceSources(definition, restarted)
+  expect(result.sources[0]?.status).toBe("ready")
+  await expect(restarted.readFile("kept.txt")).resolves.toMatchObject({ metadata: { source: "docs" } })
+  await expect(restarted.readFile("removed.txt")).resolves.toMatchObject({ content: new TextEncoder().encode("original") })
+  const ready = await readCurrentSourceSnapshot(restarted, definition.name, source)
+  expect(ready?.items?.["kept.txt"]).not.toHaveProperty("migrationPending")
+  expect(ready?.items).not.toHaveProperty("removed.txt")
 })
 
 it("refreshes keyed items after another Workspace replaces their content", async () => {

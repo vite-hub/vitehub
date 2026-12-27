@@ -1,3 +1,4 @@
+import { sourceConflictPaths } from "../capability-runtime.ts"
 import { isRuntimeRecord } from "./runtime-type.ts"
 
 import type { AgentCapabilityWorkspaceContribution } from "../types.ts"
@@ -12,8 +13,8 @@ const fileLimit = 64
 const byteLimit = 1024 * 1024
 
 export interface McpSkillFile {
-  content: string
-  mediaType: string
+  content: string | Uint8Array
+  mediaType?: string
   path: string
 }
 
@@ -132,7 +133,8 @@ export async function readMcpSkills(client: object, signal?: AbortSignal): Promi
 }
 
 async function occupiedPaths(definition: WorkspaceDefinition | undefined, bundledSkills: Record<string, WorkspaceSourceInput> | undefined): Promise<string[]> {
-  const { normalizeWorkspaceSourceMetadata } = await import("@vite-hub/workspace/runtime")
+  const runtime = await import("@vite-hub/workspace/runtime")
+  const { normalizeWorkspaceSourceMetadata } = runtime
   const paths: string[] = []
   for (const [key, source] of [...Object.entries(definition?.sources ?? {}), ...Object.entries(bundledSkills ?? {})]) {
     let metadata: ReturnType<typeof normalizeWorkspaceSourceMetadata>
@@ -145,7 +147,7 @@ async function occupiedPaths(definition: WorkspaceDefinition | undefined, bundle
     if (metadata.requestOnly) continue
     paths.push(...(metadata.probeKeys?.length
       ? metadata.probeKeys.map(path => [metadata.mountPath, path].filter(Boolean).join("/"))
-      : [metadata.mountPath]))
+      : await sourceConflictPaths({ ...metadata, requestOnly: false }, definition ?? { name: "workspace" }, runtime)))
   }
   return paths
 }
@@ -159,12 +161,14 @@ function pathsOverlap(left: string, right: string): boolean {
  * Workspace Sources for the Skills discovered on each server, at `.agents/skills/<name>/<path>`.
  * A Skill directory that one of the Agent's own Sources already occupies is left out, so the
  * Agent's own Skill wins. Servers are in configured order, and the first server that serves a name wins.
+ * `owner` starts each Source key: `agentPlugins()` installs the Skills of its plugins through this function too.
  */
 export async function mcpSkillsWorkspaceContribution(
   servers: ReadonlyArray<{ server: string, skills: readonly McpSkill[] }>,
   definition: WorkspaceDefinition | undefined,
   materializationPaths: readonly string[] = [],
   bundledSkills?: Record<string, WorkspaceSourceInput>,
+  owner = "mcp.skills",
 ): Promise<AgentCapabilityWorkspaceContribution | undefined> {
   const occupied = [...await occupiedPaths(definition, bundledSkills), ...materializationPaths.filter(path => path !== mcpSkillsRoot)]
   const taken = new Set<string>()
@@ -176,7 +180,7 @@ export async function mcpSkillsWorkspaceContribution(
       taken.add(skill.name)
       for (const file of skill.files) {
         const workspacePath = `${directory}/${file.path}`
-        sources[`mcp.skills.${server}:${workspacePath}`] = { content: file.content, mediaType: file.mediaType, workspacePath }
+        sources[`${owner}.${server}:${workspacePath}`] = { content: file.content, ...(file.mediaType ? { mediaType: file.mediaType } : {}), workspacePath }
       }
     }
   }

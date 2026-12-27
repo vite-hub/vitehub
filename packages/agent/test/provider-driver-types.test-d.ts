@@ -86,6 +86,9 @@ describe("provider Agent Driver types", () => {
     // @ts-expect-error Credential projection is currently Codex-specific.
     claudeCodeDriver({ credentials: () => "{}" })
     codexDriver({ reasoningEffort: "ultra" })
+    claudeCodeDriver({ reasoningEffort: "max" })
+    // @ts-expect-error Claude Code ignores an effort that it does not know.
+    claudeCodeDriver({ reasoningEffort: "ultra" })
   })
 
   it("preserves structured output inference while invocation input evidences its options", () => {

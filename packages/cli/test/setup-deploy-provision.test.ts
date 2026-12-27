@@ -308,6 +308,20 @@ describe("vitehub deploy provisions the host", () => {
     expect(await readJson(root, ".vitehub/provision.json")).toEqual({ cloudflare: { d1: { DB: "d1-1" } } })
   })
 
+  it("creates nothing when package.json has no build script", async () => {
+    const root = await builtProject("cloudflare", { "package.json": JSON.stringify({ name: "my-app", packageManager: "pnpm@10.0.0", type: "module" }) })
+    const hosts = await fakeHosts(cloudflareEnv)
+    const events: string[] = []
+    const d1 = fakeD1(events)
+    const result = await runSetup<DeployJson>(["deploy", "--yes", "--json"], root, hosts.env, { provisionSteps: () => [d1.step], spawn: fakeBuild(root, events) })
+
+    expect(result.json.error?.code).toBe("SETUP_DEPLOY_BUILD_FAILED")
+    expect(events).toEqual([])
+    expect(d1.databases.size).toBe(0)
+    expect(existsSync(join(root, ".vitehub/provision.json"))).toBe(false)
+    expect(await hosts.calls()).toEqual([])
+  })
+
   it("creates nothing on the second deploy", async () => {
     const root = await builtProject("cloudflare")
     const hosts = await fakeHosts(cloudflareEnv)

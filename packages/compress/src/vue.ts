@@ -111,11 +111,13 @@ function routePath(route: UrlStateRoute): string {
   return ""
 }
 
+function stripHash(hash: string | undefined): string {
+  return hash?.startsWith("#") ? hash.slice(1) : hash ?? ""
+}
+
 function readHashParam(hash: string | undefined, key: string): string | undefined {
-  if (!hash) return undefined
-  const raw = hash.startsWith("#") ? hash.slice(1) : hash
-  if (!raw) return undefined
-  return new URLSearchParams(raw).get(key) ?? undefined
+  const raw = stripHash(hash)
+  return raw ? new URLSearchParams(raw).get(key) ?? undefined : undefined
 }
 
 function readQueryParam(query: Record<string, unknown> | undefined, key: string): string | undefined {
@@ -163,8 +165,7 @@ function readRawFromLocation(key: string, useHash: boolean): string | undefined 
 }
 
 function updateHashString(currentHash: string | undefined, key: string, encoded: string | undefined): string {
-  const raw = currentHash ? (currentHash.startsWith("#") ? currentHash.slice(1) : currentHash) : ""
-  const params = new URLSearchParams(raw)
+  const params = new URLSearchParams(stripHash(currentHash))
   if (encoded === undefined) params.delete(key)
   else params.set(key, encoded)
   const serialized = params.toString()
@@ -374,12 +375,7 @@ export function useUrlState<T>(key: string, initial: T, options?: UseUrlStateOpt
     const currentUrl = `${location.pathname}${location.search}${location.hash}`
     syncedJson = currentJson
     if (nextUrl === currentUrl) return
-    if (mode === "push") {
-      history.pushState(history.state, "", nextUrl)
-    }
-    else {
-      history.replaceState(history.state, "", nextUrl)
-    }
+    history[mode === "push" ? "pushState" : "replaceState"](history.state, "", nextUrl)
   }
 
   watch(

@@ -16,8 +16,46 @@ function remove(args: string[], root: string, spawn?: ViteHubCliSpawn) {
   return runSetup<RemoveResult>(["remove", ...args, "--json"], root, {}, { spawn })
 }
 
+function removeYes(args: string[], root: string, spawn?: ViteHubCliSpawn) {
+  return remove([...args, "--yes"], root, spawn)
+}
+
 function add(args: string[], root: string, spawn?: ViteHubCliSpawn) {
   return runSetup<SetupAddPlan & { error?: SetupError }>(["add", ...args, "--yes", "--json"], root, {}, { spawn })
+}
+
+function pnpmProject(config: string, dependencies: Record<string, string>, files: Record<string, string> = {}, devDependencies?: Record<string, string>) {
+  return createProject({
+    "package.json": JSON.stringify({ ...(Object.keys(dependencies).length > 0 ? { dependencies } : {}), ...(devDependencies ? { devDependencies } : {}), name: "app", packageManager: "pnpm@10.0.0" }),
+    "vite.config.ts": viteConfig(config),
+    ...files,
+  })
+}
+
+async function expectInUseThenForcedKeep(
+  root: string,
+  feature: string,
+  expectedReferences: Array<{ feature: string, file: string, line?: number, module?: string }>,
+  fileToKeep: string,
+  expectedContent: string,
+) {
+  const original = await snapshot(root)
+  const pm = fakePackageManager(root)
+
+  const refused = await removeYes([feature], root, pm.spawn)
+  expect(refused.exitCode).toBe(3)
+  expect(refused.json.error?.code).toBe("SETUP_FEATURE_IN_USE")
+  expect(refused.json.references).toEqual(expectedReferences)
+  expect(await snapshot(root)).toEqual(original)
+  expect(pm.calls).toEqual([])
+
+  const forced = await removeYes([feature, "--force"], root, pm.spawn)
+  expect(forced.exitCode, JSON.stringify(forced.json.error)).toBe(0)
+  expect(forced.json.uninstall).toEqual({ devPackages: [], packages: [] })
+  expect(forced.json.references).toEqual(expectedReferences)
+  expect(pm.calls).toEqual([])
+  expect(await readText(root, fileToKeep)).toBe(expectedContent)
+  expect(await readText(root, "package.json")).toBe(original["package.json"])
 }
 
 async function enabled(root: string, id: string): Promise<string | undefined> {
@@ -310,10 +348,7 @@ describe("vitehub remove", () => {
   })
 
   it("keeps the packages that another enabled feature declares", async () => {
-    const root = await createProject({
-      "package.json": JSON.stringify({ dependencies: { "@vite-hub/database": "1.0.0", "drizzle-orm": "1.0.0" }, name: "app", packageManager: "pnpm@10.0.0" }),
-      "vite.config.ts": viteConfig(`{ host: "cloudflare", database: true, connections: true }`),
-    })
+    const root = await pnpmProject(`{ host: "cloudflare", database: true, connections: true }`, { "@vite-hub/database": "1.0.0", "drizzle-orm": "1.0.0" })
 
     const { exitCode, json } = await remove(["connections", "--dry-run"], root)
 
@@ -615,13 +650,15 @@ describe("vitehub remove", () => {
   })
 
   it("keeps the Console's Agent packages when removing Database", async () => {
-    const root = await createProject({
-      "package.json": JSON.stringify({ dependencies: { "@libsql/client": "1.0.0", "@vite-hub/database": "1.0.0", "drizzle-orm": "1.0.0" }, devDependencies: { "drizzle-kit": "1.0.0" }, name: "app", packageManager: "pnpm@10.0.0" }),
-      "vite.config.ts": viteConfig(`{ host: "cloudflare", agent: true, console: { auth: false }, database: true }`),
-    })
+    const root = await pnpmProject(
+      `{ host: "cloudflare", agent: true, console: { auth: false }, database: true }`,
+      { "@libsql/client": "1.0.0", "@vite-hub/database": "1.0.0", "drizzle-orm": "1.0.0" },
+      {},
+      { "drizzle-kit": "1.0.0" },
+    )
     const pm = fakePackageManager(root)
 
-    const { exitCode, json } = await remove(["database", "--yes"], root, pm.spawn)
+    const { exitCode, json } = await removeYes(["database"], root, pm.spawn)
 
     expect(exitCode, JSON.stringify(json.error)).toBe(0)
     expect(json.uninstall).toMatchObject({ devPackages: ["drizzle-kit"], packages: ["@vite-hub/database"] })
@@ -629,27 +666,15 @@ describe("vitehub remove", () => {
   })
 
   it("refuses while app code imports the feature, with file and line", async () => {
-    const root = await createProject({
-      "package.json": JSON.stringify({ dependencies: { "@vite-hub/realtime": "1.0.0" }, name: "app", packageManager: "pnpm@10.0.0" }),
-      "server/api/doc.get.ts": `import { defineHandler } from "nitro/h3"\n\nimport { useRealtime } from "vite-hub/realtime"\n\nexport default defineHandler(() => useRealtime("docs"))\n`,
+    const docSource = `import { defineHandler } from "nitro/h3"\n\nimport { useRealtime } from "vite-hub/realtime"\n\nexport default defineHandler(() => useRealtime("docs"))\n`
+    const root = await pnpmProject(`{ host: "cloudflare", realtime: true }`, { "@vite-hub/realtime": "1.0.0" }, {
+      "server/api/doc.get.ts": docSource,
       "src/client.ts": `export const load = () => import("@vite-hub/realtime/client")\n`,
-      "vite.config.ts": viteConfig(`{ host: "cloudflare", realtime: true }`),
     })
-
-    const refused = await remove(["realtime", "--yes"], root)
-
-    expect(refused.exitCode).toBe(3)
-    expect(refused.json.error?.code).toBe("SETUP_FEATURE_IN_USE")
-    expect(refused.json.references).toEqual([
+    await expectInUseThenForcedKeep(root, "realtime", [
       { feature: "realtime", file: "server/api/doc.get.ts", line: 3, module: "vite-hub/realtime" },
       { feature: "realtime", file: "src/client.ts", line: 1, module: "@vite-hub/realtime/client" },
-    ])
-
-    const forced = await remove(["realtime", "--yes", "--force"], root)
-
-    expect(forced.exitCode, JSON.stringify(forced.json.error)).toBe(0)
-    expect(forced.json.uninstall).toEqual({ devPackages: [], packages: [] })
-    expect(forced.json.references).toHaveLength(2)
+    ], "server/api/doc.get.ts", docSource)
   })
 
   it.each([
@@ -668,40 +693,18 @@ describe("vitehub remove", () => {
     ["src/schedule-template.ts", 'const load = () => import(`@vite-hub/schedule/vite`)\n', "@vite-hub/schedule/vite"],
     ["src/schedule-template-facade.ts", 'const load = () => import(`vite-hub/schedule`)\n', "vite-hub/schedule"],
   ])("keeps packages used by a source file: %s", async (path, content, module) => {
-    const root = await createProject({
-      "package.json": JSON.stringify({ dependencies: { "@vite-hub/schedule": "1.0.0" }, name: "app", packageManager: "pnpm@10.0.0" }),
-      [path]: content,
-      "vite.config.ts": viteConfig(`{ host: "cloudflare", schedule: true }`),
-    })
-    const original = await snapshot(root)
-    const pm = fakePackageManager(root)
-
-    const refused = await remove(["schedule", "--yes"], root, pm.spawn)
-
-    expect(refused.exitCode).toBe(3)
-    expect(refused.json.error?.code).toBe("SETUP_FEATURE_IN_USE")
-    expect(refused.json.references).toEqual([{ feature: "schedule", file: path, line: 1, module }])
-    expect(await snapshot(root)).toEqual(original)
-
-    const forced = await remove(["schedule", "--yes", "--force"], root, pm.spawn)
-
-    expect(forced.exitCode, JSON.stringify(forced.json.error)).toBe(0)
-    expect(forced.json.uninstall).toEqual({ devPackages: [], packages: [] })
-    expect(pm.calls).toEqual([])
-    expect(await readText(root, path)).toBe(content)
-    expect(await readText(root, "package.json")).toBe(original["package.json"])
+    const root = await pnpmProject(`{ host: "cloudflare", schedule: true }`, { "@vite-hub/schedule": "1.0.0" }, { [path]: content })
+    await expectInUseThenForcedKeep(root, "schedule", [{ feature: "schedule", file: path, line: 1, module }], path, content)
   })
 
   it("ignores generated declaration files when scanning package uses", async () => {
-    const root = await createProject({
+    const root = await pnpmProject(`{ host: "cloudflare", schedule: true }`, { "@vite-hub/schedule": "1.0.0" }, {
       ".nuxt/types/schedule.d.ts": 'export * from "@vite-hub/schedule"\n',
       "node_modules/@vite-hub/schedule/index.d.ts": 'export * from "@vite-hub/schedule"\n',
-      "package.json": JSON.stringify({ dependencies: { "@vite-hub/schedule": "1.0.0" }, name: "app", packageManager: "pnpm@10.0.0" }),
-      "vite.config.ts": viteConfig(`{ host: "cloudflare", schedule: true }`),
     })
     const pm = fakePackageManager(root)
 
-    const { exitCode, json } = await remove(["schedule", "--yes"], root, pm.spawn)
+    const { exitCode, json } = await removeYes(["schedule"], root, pm.spawn)
 
     expect(exitCode, JSON.stringify(json.error)).toBe(0)
     expect(json.references).toEqual([])
@@ -716,24 +719,9 @@ describe("vitehub remove", () => {
     'import(`@vite-hub/realtime/client`)',
     'import(/* @vite-ignore */ `@vite-hub/realtime/client`)',
   ])("keeps dependencies used by a static import specifier: %s", async (expression) => {
-    const root = await createProject({
-      "package.json": JSON.stringify({ dependencies: { "@vite-hub/realtime": "1.0.0" }, name: "app", packageManager: "pnpm@10.0.0" }),
-      "src/client.ts": `export const load = () => ${expression}\n`,
-      "vite.config.ts": viteConfig(`{ host: "cloudflare", realtime: true }`),
-    })
-    const before = await snapshot(root)
-
-    const refused = await remove(["realtime", "--yes"], root)
-
-    expect(refused.exitCode).toBe(3)
-    expect(refused.json.error?.code).toBe("SETUP_FEATURE_IN_USE")
-    expect(refused.json.references).toEqual([{ feature: "realtime", file: "src/client.ts", line: 1, module: "@vite-hub/realtime/client" }])
-    expect(await snapshot(root)).toEqual(before)
-
-    const forced = await remove(["realtime", "--yes", "--force"], root)
-
-    expect(forced.exitCode, JSON.stringify(forced.json.error)).toBe(0)
-    expect(forced.json.uninstall).toEqual({ devPackages: [], packages: [] })
+    const content = `export const load = () => ${expression}\n`
+    const root = await pnpmProject(`{ host: "cloudflare", realtime: true }`, { "@vite-hub/realtime": "1.0.0" }, { "src/client.ts": content })
+    await expectInUseThenForcedKeep(root, "realtime", [{ feature: "realtime", file: "src/client.ts", line: 1, module: "@vite-hub/realtime/client" }], "src/client.ts", content)
   })
 
   it("writes false for a feature that is on by default", async () => {
@@ -964,13 +952,10 @@ describe("vitehub remove", () => {
   })
 
   it("uninstalls an unused runtime package declared in devDependencies", async () => {
-    const root = await createProject({
-      "package.json": JSON.stringify({ devDependencies: { "@vite-hub/realtime": "1.0.0" }, name: "app", packageManager: "pnpm@10.0.0" }),
-      "vite.config.ts": viteConfig(`{ host: "cloudflare", realtime: true }`),
-    })
+    const root = await pnpmProject(`{ host: "cloudflare", realtime: true }`, {}, {}, { "@vite-hub/realtime": "1.0.0" })
     const pm = fakePackageManager(root)
 
-    const { exitCode, json } = await remove(["realtime", "--yes"], root, pm.spawn)
+    const { exitCode, json } = await removeYes(["realtime"], root, pm.spawn)
 
     expect(exitCode, JSON.stringify(json.error)).toBe(0)
     expect(json.uninstall).toEqual({ command: "pnpm remove @vite-hub/realtime", devPackages: [], packages: ["@vite-hub/realtime"] })
@@ -985,41 +970,17 @@ describe("vitehub remove", () => {
     { file: "src/page.md", content: 'import { connect } from "vite-hub/realtime/client"\n' },
     { file: "index.html", content: '<script type="module">\nimport { connect } from "vite-hub/realtime/client"\n</script>\n' },
   ])("preserves the feature and owner package used in $file", async ({ file, content }) => {
-    const root = await createProject({
-      "package.json": JSON.stringify({ dependencies: { "@vite-hub/realtime": "1.0.0" }, name: "app", packageManager: "pnpm@10.0.0" }),
-      [file]: content,
-      "vite.config.ts": viteConfig(`{ host: "cloudflare", realtime: true }`),
-    })
-    const before = await snapshot(root)
-    const pm = fakePackageManager(root)
-
-    const refused = await remove(["realtime", "--yes"], root, pm.spawn)
-
-    expect(refused.exitCode).toBe(3)
-    expect(refused.json.error?.code).toBe("SETUP_FEATURE_IN_USE")
-    expect(refused.json.references).toEqual([{ feature: "realtime", file, line: content.startsWith("import") ? 1 : 2, module: "vite-hub/realtime/client" }])
-    expect(await snapshot(root)).toEqual(before)
-    expect(pm.calls).toEqual([])
-
-    const forced = await remove(["realtime", "--yes", "--force"], root, pm.spawn)
-
-    expect(forced.exitCode, JSON.stringify(forced.json.error)).toBe(0)
-    expect(forced.json.uninstall).toEqual({ devPackages: [], packages: [] })
-    expect(forced.json.references).toEqual(refused.json.references)
-    expect(pm.calls).toEqual([])
-    expect(await readText(root, file)).toBe(content)
-    expect(await readJson(root, "package.json")).toMatchObject({ dependencies: { "@vite-hub/realtime": "1.0.0" } })
+    const root = await pnpmProject(`{ host: "cloudflare", realtime: true }`, { "@vite-hub/realtime": "1.0.0" }, { [file]: content })
+    await expectInUseThenForcedKeep(root, "realtime", [{ feature: "realtime", file, line: content.startsWith("import") ? 1 : 2, module: "vite-hub/realtime/client" }], file, content)
   })
 
   it.each(["vite-hub/realtime", "vite-hub/realtime/client"])("keeps the owner package when only a retained facade imports it: %s", async (specifier) => {
-    const root = await createProject({
-      "package.json": JSON.stringify({ dependencies: { "@vite-hub/realtime": "1.0.0" }, name: "app", packageManager: "pnpm@10.0.0" }),
+    const root = await pnpmProject(`{ host: "cloudflare", realtime: true }`, { "@vite-hub/realtime": "1.0.0" }, {
       "src/client.ts": `export const load = () => import(${JSON.stringify(specifier)})\n`,
-      "vite.config.ts": viteConfig(`{ host: "cloudflare", realtime: true }`),
     })
     const pm = fakePackageManager(root)
 
-    const forced = await remove(["realtime", "--yes", "--force"], root, pm.spawn)
+    const forced = await removeYes(["realtime", "--force"], root, pm.spawn)
 
     expect(forced.exitCode, JSON.stringify(forced.json.error)).toBe(0)
     expect(forced.json.uninstall).toEqual({ devPackages: [], packages: [] })

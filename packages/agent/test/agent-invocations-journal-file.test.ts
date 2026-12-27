@@ -1,5 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, mkdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { createClient } from "@libsql/client"
@@ -7,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { runAgentInvocationsCli } from "../src/internal/agent-invocations-cli.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
+import { tempDir } from "./support/temp.ts"
 
 import type { AgentInvocationStoreCreateInput } from "../src/invocations.ts"
 
@@ -21,16 +21,13 @@ function stream() {
   }
 }
 
-const directories: string[] = []
 afterEach(async () => {
   vi.doUnmock("node:sqlite")
   vi.resetModules()
-  await Promise.all(directories.splice(0).map(directory => rm(directory, { force: true, recursive: true })))
 })
 
 async function temporaryDirectory() {
-  const directory = await mkdtemp(join(tmpdir(), "vitehub-invocation-journal-file-"))
-  directories.push(directory)
+  const directory = await tempDir("vitehub-invocation-journal-file-")
   return directory
 }
 

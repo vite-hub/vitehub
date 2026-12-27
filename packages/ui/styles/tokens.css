@@ -26,4 +26,6 @@
   --vh-info: var(--vh-ui-info, var(--ui-info, var(--vh-highlighted)));
   --vh-success: var(--vh-ui-success, var(--ui-success, var(--vh-highlighted)));
   --vh-warning: var(--vh-ui-warning, var(--ui-warning, var(--vh-highlighted)));
+  --vh-popover: var(--vh-ui-popover, var(--popover, var(--vh-bg)));
+  --vh-shadow-popover: var(--vh-ui-shadow-popover, var(--shadow-popover, 0 0 0 1px var(--vh-border), 0 8px 24px -8px rgb(0 0 0 / 20%)));
 }

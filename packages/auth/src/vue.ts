@@ -2,37 +2,35 @@ import abilities from "#vitehub/auth/abilities"
 import { computed, defineComponent, effectScope, getCurrentInstance, getCurrentScope, inject, onScopeDispose, onServerPrefetch, provide, shallowRef, watch } from "vue"
 
 import { checkAbility } from "./ability-check.ts"
+import { abilityRefusal } from "./internal/ability-client.ts"
 import { applyAuthClientExtensions } from "./client-extension.ts"
 import { AbilityError } from "./ability-error.ts"
 import { resolveAuthMountPath } from "./application-path.ts"
+import { createLazyAuthClient as createLazyClient, loadLazyAuthClient, ON_LOAD, OPTIONS } from "./internal/lazy-client.ts"
+import { clearAtom, isPendingWithoutData, pendingState, sessionSignalOf, wakeWhenSessionCanChange } from "./internal/session-wake.ts"
+import { signOutOf } from "./internal/sign-out.ts"
 import { authNuxtBridge as bridge } from "./nuxt-bridge.ts"
 
 import type { BetterAuthClientOptions, SessionQueryParams } from "better-auth"
-import type { inferAdditionalFields } from "better-auth/client/plugins"
 import type { createAuthClient as createBetterAuthClient, BetterFetchError, VueAuthClient } from "better-auth/vue"
 import type { ComputedRef, DeepReadonly, EffectScope, InjectionKey, Ref, VNode } from "vue"
 import type { AbilityArgs, AbilityName, AbilityRefusal } from "./abilities.ts"
-import type { AbilityCheckRefusal } from "./ability-check.ts"
-import type { AuthDefinition, AuthFor } from "./types.ts"
+import type { RegisteredAuthClientOptions } from "./internal/registered-client.ts"
+import type { SessionQuery, SessionState, StoreClient } from "./internal/session-wake.ts"
 import type { AuthNuxtApp } from "./nuxt-bridge.ts"
 
 export type { VueAuthClient } from "better-auth/vue"
-export { extendAuthClient } from "./client-extension.ts"
+export { defineAuthClient, extendAuthClient } from "./client-extension.ts"
+export { onSignOut } from "./internal/sign-out.ts"
 export type { AuthClientExtension, AuthClientExtensionOptions, ExtendedAuthClientOptions } from "./client-extension.ts"
 export type { RequestFetch } from "./nuxt-bridge.ts"
 export { setDefaultAuthBasePath, setNuxtAppResolver, setNuxtErrorFactory, setRequestFetchResolver, setSessionSeedResolver, setSignOutHandler } from "./nuxt-bridge.ts"
 
-const LOAD = Symbol.for("vitehub.auth.client.load")
-const ON_LOAD = Symbol.for("vitehub.auth.client.on-load")
-const OPTIONS = Symbol.for("vitehub.auth.client.options")
-
 type Callable = (...args: unknown[]) => unknown
-type SessionQuery = { query?: SessionQueryParams }
-type SessionState = { data: unknown, error: unknown, isPending: boolean, isRefetching: boolean, refetch: (query?: SessionQuery) => Promise<unknown> }
 
 const authClientKey: InjectionKey<AuthClientLike> = Symbol("vitehub.auth.client")
 
-type AuthClientLike = Pick<VueAuthClient<{}>, "$fetch" | "getSession"> & {
+type AuthClientLike = Pick<VueAuthClient<{}>, "$fetch" | "$store" | "getSession"> & {
   $Infer: { Session: { session: object, user: object } }
   signIn: unknown
   signOut: unknown
@@ -41,10 +39,6 @@ type AuthClientLike = Pick<VueAuthClient<{}>, "$fetch" | "getSession"> & {
 }
 
 type NuxtApp = AuthNuxtApp
-
-const signOutListeners = new Set<() => unknown>()
-
-const pendingState = <Refetch>(refetch: Refetch) => ({ data: null, error: null, isPending: true, isRefetching: false, refetch })
 
 /**
  * Better Auth's Vue client with the same options, types, and calls, which loads `better-auth/vue` the first time it is
@@ -66,93 +60,35 @@ function withDefaultBasePath<Option extends BetterAuthClientOptions>(options: Op
 }
 
 function createLazyAuthClient<Option extends BetterAuthClientOptions>(resolveOptions: () => Option | undefined | Promise<Option | undefined>, knownOptions: () => Option | undefined = () => undefined): VueAuthClient<Option> {
-  let loaded: Promise<VueAuthClient<Option>> | undefined
-  let betterAuth: VueAuthClient<Option> | undefined
-  const onLoad = new Set<(client: VueAuthClient<Option>) => void>()
-  const load = () => (loaded ??= Promise.all([import("better-auth/vue"), resolveOptions()]).then(([module, options]) => {
-    betterAuth = module.createAuthClient(options)
-    for (const run of onLoad) run(betterAuth)
-    onLoad.clear()
-    return betterAuth
-  }).catch((error: unknown) => {
-    loaded = undefined
-    throw error
-  }))
-  const whenLoaded = (run: (client: VueAuthClient<Option>) => void) => {
-    if (betterAuth) run(betterAuth)
-    else onLoad.add(run)
-  }
-  const requestClients = new WeakMap<object, Promise<VueAuthClient<Option>>>()
-
-  function loadForCall(): Promise<VueAuthClient<Option>> {
-    const request = "window" in globalThis ? undefined : bridge.requestFetchResolver?.()
-    if (!request) return load()
-    let client = requestClients.get(request.request)
-    if (!client) {
-      client = Promise.all([import("better-auth/vue"), resolveOptions()]).then(([module, options]) => {
-        if (options?.baseURL || options?.fetchOptions?.customFetchImpl) return load()
-        // SAFETY: the same options with the origin and the fetch of the request, which change no type of the client.
-        const requestOptions = { ...options, baseURL: request.origin, fetchOptions: { ...options?.fetchOptions, customFetchImpl: request.fetch } } as Option
-        return module.createAuthClient(requestOptions)
-      }).catch((error: unknown) => {
-        requestClients.delete(request.request)
-        throw error
+  return createLazyClient<VueAuthClient<Option>, Option>({
+    importClient: () => import("better-auth/vue"),
+    resolveOptions,
+    knownOptions,
+    request: () => bridge.requestFetchResolver?.(),
+    hook: ({ client, load }, name, args) => {
+      if (name === "useSession" && typeof args[0] !== "function") return sessionStore(client).state
+      const scope = getCurrentScope()
+      const nuxtApp = bridge.nuxtAppResolver?.() || getCurrentInstance()?.appContext.config.globalProperties.$nuxt as NuxtApp | undefined
+      // SAFETY: `name` is one of the client's `use*` hooks.
+      const real = (client: VueAuthClient<Option>) => (Reflect.get(client, name) as Callable)(...args)
+      if (typeof args[0] === "function") return load().then(client => runIn(scope, () => nuxtApp ? nuxtApp.runWithContext(() => real(client)) : real(client)))
+      const refetch = async (...query: unknown[]) => {
+        await load()
+        const current = state.value as { refetch?: Callable }
+        return current === initial ? undefined : current.refetch?.(...query)
+      }
+      const initial = pendingState(refetch)
+      const state = shallowRef<unknown>(initial)
+      if (!("window" in globalThis)) return state
+      void load().then((loaded) => {
+        if (scope && !scope.active) return
+        runIn(scope, () => watch(real(loaded) as Ref<unknown>, (value) => {
+          state.value = value
+        }, { immediate: true }))
       })
-      requestClients.set(request.request, client)
-    }
-    return client
-  }
-
-  function hook(name: string, args: unknown[]) {
-    if (name === "useSession" && typeof args[0] !== "function") return sessionStore(client).state
-    const scope = getCurrentScope()
-    const nuxtApp = bridge.nuxtAppResolver?.() || getCurrentInstance()?.appContext.config.globalProperties.$nuxt as NuxtApp | undefined
-    // SAFETY: `name` is one of the client's `use*` hooks.
-    const real = (client: VueAuthClient<Option>) => (Reflect.get(client, name) as Callable)(...args)
-    if (typeof args[0] === "function") return load().then(client => runIn(scope, () => nuxtApp ? nuxtApp.runWithContext(() => real(client)) : real(client)))
-    const refetch = async (...query: unknown[]) => {
-      await load()
-      const current = state.value as { refetch?: Callable }
-      return current === initial ? undefined : current.refetch?.(...query)
-    }
-    const initial = pendingState(refetch)
-    const state = shallowRef<unknown>(initial)
-    if (!("window" in globalThis)) return state
-    void load().then((loaded) => {
-      if (scope && !scope.active) return
-      runIn(scope, () => watch(real(loaded) as Ref<unknown>, (value) => {
-        state.value = value
-      }, { immediate: true }))
-    })
-    return state
-  }
-
-  function call(path: string[]): unknown {
-    return new Proxy(function () {}, {
-      get(_, key) {
-        if (key === LOAD && !path.length) return loadForCall
-        if (key === ON_LOAD && !path.length) return whenLoaded
-        if (key === OPTIONS && !path.length) return knownOptions()
-        if (typeof key !== "string" || key === "then" || key === "catch" || key === "finally") return undefined
-        if (!path.length && /^use[A-Z]/.test(key)) return (...args: unknown[]) => hook(key, args)
-        return call([...path, key])
-      },
-      async apply(_, __, args) {
-        const client = await loadForCall()
-        // SAFETY: Better Auth's client resolves every path to a callable endpoint, as it does for its own calls.
-        const target = path.reduce<unknown>((node, key) => Reflect.get(Object(node), key), client) as Callable
-        return target(...args)
-      },
-    })
-  }
-
-  // SAFETY: the proxy answers every member of Better Auth's Vue client: calls through `apply`, hooks through `hook`.
-  const client = call([]) as VueAuthClient<Option>
-  return client
-}
-
-function isPendingWithoutData(value: unknown): boolean {
-  return typeof value === "object" && value !== null && Reflect.get(value, "isPending") === true && !Reflect.get(value, "data")
+      return state
+    },
+  })
 }
 
 function runIn<T>(scope: EffectScope | undefined, run: () => T): T | undefined {
@@ -164,7 +100,7 @@ interface SessionStore {
   read: (query?: SessionQuery) => Promise<unknown>
   seed: (read: boolean) => void
   serverRead: () => Promise<unknown> | undefined
-  clear: (loaded: object) => void
+  clear: (loaded: StoreClient) => void
   hold: (scope: EffectScope | undefined) => void
   scope: EffectScope
   userSession?: unknown
@@ -173,7 +109,7 @@ interface SessionStore {
 const browserOwner = {}
 const stores = new WeakMap<object, WeakMap<object, SessionStore>>()
 
-function sessionStore(client: object): SessionStore {
+function sessionStore(client: StoreClient): SessionStore {
   const browser = "window" in globalThis
   const app = browser ? undefined : bridge.nuxtAppResolver?.()
   const instance = getCurrentInstance()
@@ -191,7 +127,7 @@ function sessionStore(client: object): SessionStore {
   return store
 }
 
-function createSessionStore(client: object, app: NuxtApp | undefined, initialRead: boolean): SessionStore {
+function createSessionStore(client: StoreClient, app: NuxtApp | undefined, initialRead: boolean): SessionStore {
   const browser = "window" in globalThis
   const scope = effectScope(true)
   const settled = (data: unknown): SessionState => ({ data, error: null, isPending: false, isRefetching: false, refetch })
@@ -236,7 +172,7 @@ function createSessionStore(client: object, app: NuxtApp | undefined, initialRea
     return shared
   }
 
-  function connect(loaded: object): Readonly<Ref<SessionState>> {
+  function connect(loaded: StoreClient): Readonly<Ref<SessionState>> {
     if (atom) return atom
     stopWaking?.()
     stopWaking = undefined
@@ -261,8 +197,8 @@ function createSessionStore(client: object, app: NuxtApp | undefined, initialRea
     return atom
   }
 
-  function followSignal(loaded: object): void {
-    const signal = storeAtom<SessionSignal>(loaded, "$sessionSignal")
+  function followSignal(loaded: StoreClient): void {
+    const signal = sessionSignalOf(loaded)
     if (!signal) {
       connect(loaded)
       return
@@ -320,7 +256,7 @@ function createSessionStore(client: object, app: NuxtApp | undefined, initialRea
     return reading ??= share(fetchSession())
   }
 
-  function clear(loaded: object): void {
+  function clear(loaded: StoreClient): void {
     generation++
     reading = undefined
     clearAtom(loaded)
@@ -329,7 +265,7 @@ function createSessionStore(client: object, app: NuxtApp | undefined, initialRea
 
   seed(initialRead)
   if (browser) {
-    const whenLoaded = Reflect.get(client, ON_LOAD) as ((run: (loaded: object) => void) => void) | undefined
+    const whenLoaded = Reflect.get(client, ON_LOAD) as ((run: (loaded: StoreClient) => void) => void) | undefined
     if (whenLoaded) whenLoaded(connect)
     else if (seeded && !state.value.isPending) followSignal(client)
     if (!seeded || state.value.isPending) void follow()
@@ -337,123 +273,20 @@ function createSessionStore(client: object, app: NuxtApp | undefined, initialRea
   return { state, read, seed, serverRead, clear, hold, scope }
 }
 
-type SessionAtom = { get(): object, set(value: object): void }
-type SessionSignal = { listen(listener: () => void): () => void }
-
-function storeAtom<Atom>(loaded: object, name: string): Atom | undefined {
-  const value: unknown = Reflect.get(Object(Reflect.get(Object(Reflect.get(loaded, "$store")), "atoms")), name)
-  // SAFETY: an object in Better Auth's `$store.atoms` is a nanostores atom.
-  return typeof value === "object" && value !== null ? value as Atom : undefined
-}
-
-function clearAtom(loaded: object): void {
-  const session = storeAtom<SessionAtom>(loaded, "session")
-  session?.set({ ...session.get(), data: null, error: null, isPending: false, isRefetching: false })
-}
-
-type BrowserGlobals = { window?: EventTarget, document?: EventTarget & { visibilityState?: string }, navigator?: { onLine?: boolean } }
-
-const maxTimerDelay = 2 ** 31 - 1
-
-const sessionChannelKey = "better-auth.message"
-
-function wakeWhenSessionCanChange(options: BetterAuthClientOptions["sessionOptions"], seed: unknown, wake: () => void): () => void {
-  const stops: Array<() => void> = []
-  const { document: page, navigator, window } = globalThis as BrowserGlobals
-  const wakeOnline = () => {
-    if (navigator?.onLine === false && options?.refetchWhenOffline !== true) return
-    wake()
-  }
-  const listen = (target: EventTarget | undefined, type: string, when: (event: Event) => boolean = () => true) => {
-    if (typeof target?.addEventListener !== "function") return
-    const listener = (event: Event) => when(event) && wakeOnline()
-    target.addEventListener(type, listener)
-    stops.push(() => target.removeEventListener(type, listener))
-  }
-  if (options?.refetchOnWindowFocus !== false) listen(page, "visibilitychange", () => page?.visibilityState === "visible")
-  listen(window, "online")
-  listen(window, "storage", event => Reflect.get(event, "key") === sessionChannelKey)
-  const session: unknown = typeof seed === "object" && seed !== null ? Reflect.get(seed, "session") : undefined
-  const expiresAt: unknown = typeof session === "object" && session !== null ? Reflect.get(session, "expiresAt") : undefined
-  const times: number[] = []
-  if (expiresAt instanceof Date || typeof expiresAt === "string" || typeof expiresAt === "number") times.push(new Date(expiresAt).getTime())
-  if (session && options?.refetchInterval && options.refetchInterval > 0) times.push(Date.now() + options.refetchInterval * 1000)
-  const at = Math.min(...times.filter(Number.isFinite))
-  if (Number.isFinite(at)) {
-    const timer = setTimeout(wakeOnline, Math.min(Math.max(at - Date.now(), 0), maxTimerDelay))
-    stops.push(() => clearTimeout(timer))
-  }
-  return () => {
-    for (const stop of stops) stop()
-  }
-}
-
 /**
  * Better Auth's own Vue client behind one that `createAuthClient()` returned, once it has loaded. During Nuxt server
  * rendering, it is the client of the current request.
  */
 export async function loadAuthClient<Client extends AuthClientLike>(client: Client): Promise<Client> {
-  const load = Reflect.get(client, LOAD) as (() => Promise<Client>) | undefined
-  return load ? await load() : client
+  return loadLazyAuthClient(client)
 }
-
-/**
- * The options of the app's Auth client, such as Better Auth's client plugins. Export them from `app/auth.client.ts` in
- * a Nuxt app, or from `auth.client.ts` in the Vite root, and the default client, `useUserSession()`, and the Nuxt page
- * guard use them.
- */
-export function defineAuthClient<Option extends BetterAuthClientOptions>(options: Option): Option {
-  return options
-}
-
-declare global {
-  namespace ViteHub {
-    interface AuthRegistry {}
-  }
-}
-
-type RegisteredClientOptions<TRegistry> = TRegistry extends { client: infer TOptions }
-  ? 0 extends 1 & TOptions ? {} : TOptions extends BetterAuthClientOptions ? TOptions : {}
-  : {}
-
-type ServerPluginTableFields<TSchema, TTable extends "session" | "user"> = TSchema extends { [Key in TTable]: { fields: infer TFields extends Record<string, unknown> } }
-  ? TFields
-  : {}
-
-type ServerPluginSessionEndpoints<TEndpoints> = {
-  [Key in keyof TEndpoints as TEndpoints[Key] extends { options: { metadata: { CUSTOM_SESSION: boolean } } } ? Key : never]: TEndpoints[Key]
-}
-
-type ServerPluginFields<TPlugin> = TPlugin extends { id: infer Id extends string, schema?: infer Schema, endpoints?: infer Endpoints }
-  ? {
-      id: Id
-      $InferServerPlugin: {
-        endpoints: ServerPluginSessionEndpoints<Endpoints>
-        schema: { session: { fields: ServerPluginTableFields<Schema, "session"> }, user: { fields: ServerPluginTableFields<Schema, "user"> } }
-      }
-    }
-  : never
-
-type ServerFieldsClientOptions<TAuth extends { options: { plugins?: readonly unknown[] } }> = {
-  plugins: Array<ReturnType<typeof inferAdditionalFields<TAuth>> | ServerPluginFields<NonNullable<TAuth["options"]["plugins"]>[number]>>
-}
-
-type ClientOptionsPlugins<TOptions> = TOptions extends { plugins?: infer TPlugins } ? TPlugins extends readonly (infer TPlugin)[] ? TPlugin : never : never
-
-type RegisteredServerFieldsPlugins<TRegistry> = TRegistry extends { definition: infer TDefinition extends AuthDefinition }
-  ? 0 extends 1 & TDefinition ? never : ServerFieldsClientOptions<AuthFor<TDefinition>>["plugins"][number]
-  : never
 
 /**
  * The type of the default client: Better Auth's Vue client with the options of the app's `auth.client.ts`. Generated
  * declarations also register the app's Auth Definition, so `user` and `session` have the fields that the Definition
  * and its plugins add. Without them, it has the plain Better Auth fields.
  */
-export type RegisteredAuthClient<TRegistry = ViteHub.AuthRegistry> = ServerFieldsClient<
-  Omit<RegisteredClientOptions<TRegistry>, "plugins"> & {
-    plugins: Array<ClientOptionsPlugins<RegisteredClientOptions<TRegistry>> | RegisteredServerFieldsPlugins<TRegistry>>
-  }
->
+export type RegisteredAuthClient<TRegistry = ViteHub.AuthRegistry> = ServerFieldsClient<RegisteredAuthClientOptions<TRegistry>>
 
 type ServerFieldsClient<TOptions> = TOptions extends BetterAuthClientOptions ? VueAuthClient<TOptions> : VueAuthClient<{}>
 
@@ -569,7 +402,7 @@ function createUserSession<Client extends AuthClientLike>(client: Client, store:
     refresh,
     session: computed(() => state.value.data?.session ?? null),
     signIn: client.signIn,
-    signOut: (options, ...fetchOptions) => signOut(client, store, options, fetchOptions) as SignOutResult<Client>,
+    signOut: (options, ...fetchOptions) => signOutOf(client, store.clear, options, fetchOptions) as SignOutResult<Client>,
     signUp: client.signUp,
     async stopImpersonating() {
       await client.$fetch("/admin/stop-impersonating", { method: "POST", body: {}, throw: true })
@@ -577,63 +410,6 @@ function createUserSession<Client extends AuthClientLike>(client: Client, store:
     },
     user: computed(() => state.value.data?.user ?? null),
   }
-}
-
-/**
- * Calls `listener` in the browser after each `signOut()` of `useUserSession()`, once the server ended the session and
- * before the next page opens. `signOut()` waits for it. Use it to forget data of the person, such as `clearSync()`.
- * Returns a function that stops it.
- */
-export function onSignOut(listener: () => unknown): () => void {
-  signOutListeners.add(listener)
-  return () => {
-    signOutListeners.delete(listener)
-  }
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null ? { ...value } : {}
-}
-
-async function signOut(client: AuthClientLike, store: SessionStore, options: { redirectTo?: string, disableRedirect?: boolean } = {}, fetchOptions: unknown[] = []): Promise<unknown> {
-  const { redirectTo, fetchOptions: argumentFetchOptions, ...betterAuthOptions } = options as typeof options & { fetchOptions?: unknown }
-  const callerFetchOptions: Record<string, unknown> = { ...record(fetchOptions[0]), ...record(argumentFetchOptions) }
-  const callerSuccess = callerFetchOptions.onSuccess
-  let succeeded: { context: unknown } | undefined
-  const merged = {
-    ...callerFetchOptions,
-    body: { ...record(callerFetchOptions.body), disableRedirect: true },
-    onSuccess(context: unknown) {
-      succeeded = { context }
-    },
-  }
-  // SAFETY: every Better Auth client has `signOut()`, which answers with a promise.
-  const result = await (client.signOut as (...args: unknown[]) => Promise<unknown>)({ ...betterAuthOptions, disableRedirect: true, fetchOptions: merged })
-  const answer = typeof result === "object" && result !== null && "data" in result && "error" in result ? result : { data: result, error: null }
-  if (answer.error) return result
-  if (!("window" in globalThis)) {
-    if (typeof callerSuccess === "function" && succeeded) await callerSuccess(succeeded.context)
-    return result
-  }
-  store.clear(await loadAuthClient(client as VueAuthClient<{}>))
-  const settled = await Promise.allSettled([...signOutListeners].map(async listener => listener()))
-  for (const failure of settled) {
-    if (failure.status === "rejected") console.error("[vitehub] An onSignOut() listener failed.", failure.reason)
-  }
-  if (typeof callerSuccess === "function" && succeeded) await callerSuccess(succeeded.context)
-  const location = (globalThis as { location?: { assign(url: string): void } }).location
-  const data: unknown = answer.data
-  if (!options.disableRedirect && typeof data === "object" && data !== null) {
-    const providerPage: unknown = Reflect.get(data, "url")
-    if (typeof providerPage === "string" && /^https?:\/\//i.test(providerPage)) {
-      location?.assign(providerPage)
-      Reflect.set(data, "redirect", true)
-      return result
-    }
-  }
-  if (bridge.signOutHandler) await bridge.signOutHandler(redirectTo)
-  else if (redirectTo) location?.assign(redirectTo)
-  return result
 }
 
 /** What `useAbility()` returns. */
@@ -657,11 +433,6 @@ export interface Ability {
 }
 
 type AbilitySessionState = { isPending: boolean, data: { user: object } | null }
-
-function abilityRefusal(state: AbilitySessionState, name: string, args: unknown[]): AbilityCheckRefusal | null | undefined {
-  if (state.isPending) return undefined
-  return checkAbility(abilities, state.data?.user ?? null, name, args)
-}
 
 async function authorizedUser(client: Pick<typeof authClient, "getSession">, state: Readonly<Ref<AbilitySessionState>>): Promise<object | null> {
   const known = !state.value.isPending

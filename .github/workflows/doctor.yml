@@ -1,0 +1,34 @@
+name: doctor
+
+# Pull requests run doctor in ci.yml. This run shows whether main itself passes the strict scan. It is not a job of the
+# main ci run, because pushes replace that run before most of its jobs start.
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: doctor-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The Babysitter compares checks by name, so the name matches the pull request job.
+  doctor:
+    name: doctor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - name: Build the vite-hub Doctor rules
+        run: vp run --cache -t vite-hub#build
+      - name: Check strict findings against the baseline
+        run: vp run doctor:strict --format agent

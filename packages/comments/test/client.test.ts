@@ -21,6 +21,31 @@ function setup() {
   return { client, store }
 }
 
+async function startClient(options: Parameters<typeof createCommentsClient>[0]) {
+  const client = createCommentsClient(options)
+  onTestFinished(client.start())
+  await vi.waitFor(() => expect(client.status).toBe("ready"))
+  return client
+}
+
+function captureTransport(store: ReturnType<typeof createMemoryTransport>) {
+  const listeners: Array<(event: { type: "thread", thread: CommentThread }) => void> = []
+  return {
+    listeners,
+    transport: { ...store, subscribe: (listener: (event: { type: "thread", thread: CommentThread }) => void) => { listeners.push(listener); return () => undefined } },
+  }
+}
+
+async function seedMany(options?: { now?: () => number, updatedAt?: (index: number) => number }) {
+  const updatedAt = options?.updatedAt ?? (index => 1_000 + index)
+  const sample = await createMemoryTransport({ user: ana }).create({ subject, anchor, body: "First" })
+  const seeded = Array.from({ length: 201 }, (_, i) => ({ ...sample, id: `thread-${i}`, n: i + 1, updatedAt: updatedAt(i) }))
+  const store = createMemoryTransport({ user: ana, ...(options?.now ? { now: options.now, threads: seeded } : {}) })
+  return { seeded, store }
+}
+
+const threadIds = (client: ReturnType<typeof createCommentsClient>) => client.threads.map(thread => thread.id)
+
 afterEach(() => vi.restoreAllMocks())
 
 describe("createCommentsClient", () => {
@@ -246,15 +271,12 @@ describe("createCommentsClient", () => {
   it("refreshes on window focus when the transport cannot push", async () => {
     const store = createMemoryTransport({ user: ana })
     const { subscribe: _subscribe, ...pull } = store
-    const client = createCommentsClient({ transport: pull, query: {} })
-    const stop = client.start()
-    await vi.waitFor(() => expect(client.status).toBe("ready"))
+    const client = await startClient({ transport: pull, query: {} })
 
     await store.create({ subject, anchor, body: "Elsewhere" })
     expect(client.threads).toHaveLength(0)
     window.dispatchEvent(new Event("focus"))
     await vi.waitFor(() => expect(client.threads).toHaveLength(1))
-    stop()
   })
 
   describe("races", () => {
@@ -268,12 +290,11 @@ describe("createCommentsClient", () => {
             threads => new Promise<CommentThread[]>(resolve => pending.push({ answer: () => resolve(threads) })),
           ),
       }
-      return { pending, store, transport }
+      return { client: createCommentsClient({ transport }), pending, store }
     }
 
     it("keeps a thread that was created while the list was on its way", async () => {
-      const { pending, transport } = slowList()
-      const client = createCommentsClient({ transport })
+      const { client, pending } = slowList()
       const loading = client.refresh()
       await vi.waitFor(() => expect(pending).toHaveLength(1))
 
@@ -281,13 +302,12 @@ describe("createCommentsClient", () => {
       pending[0]!.answer()
       await loading
 
-      expect(client.threads.map(thread => thread.id)).toEqual([created.id])
+      expect(threadIds(client)).toEqual([created.id])
     })
 
     it("does not bring back a thread that was deleted while the list was on its way", async () => {
-      const { pending, store, transport } = slowList()
+      const { client, pending, store } = slowList()
       const old = await store.create({ subject, anchor, body: "Old" })
-      const client = createCommentsClient({ transport })
       const loading = client.refresh()
       await vi.waitFor(() => expect(pending).toHaveLength(1))
       pending[0]!.answer()
@@ -303,9 +323,8 @@ describe("createCommentsClient", () => {
     })
 
     it("keeps the local thread when the list holds an older copy", async () => {
-      const { pending, store, transport } = slowList()
+      const { client, pending, store } = slowList()
       const thread = await store.create({ subject, anchor, body: "First" })
-      const client = createCommentsClient({ transport })
       const loading = client.refresh()
       await vi.waitFor(() => expect(pending).toHaveLength(1))
 
@@ -317,31 +336,25 @@ describe("createCommentsClient", () => {
     })
 
     it("applies an event that arrives while start() is still listing, and ignores an older one", async () => {
-      const { pending, store, transport } = slowList()
-      const client = createCommentsClient({ transport })
-      const stop = client.start()
+      const { client, pending, store } = slowList()
+      onTestFinished(client.start())
       await vi.waitFor(() => expect(pending).toHaveLength(1))
 
       const theirs = await store.as(ben).create({ subject, anchor, body: "While listing" })
-      expect(client.threads.map(thread => thread.id)).toEqual([theirs.id])
+      expect(threadIds(client)).toEqual([theirs.id])
 
       pending[0]!.answer()
       await vi.waitFor(() => expect(client.status).toBe("ready"))
-      expect(client.threads.map(thread => thread.id)).toEqual([theirs.id])
+      expect(threadIds(client)).toEqual([theirs.id])
 
       const newer = await store.as(ben).reply({ threadId: theirs.id, body: "Newer" })
       expect(client.threads[0]!.messages).toHaveLength(2)
       const stale: CommentThread = { ...newer, messages: newer.messages.slice(0, 1), updatedAt: newer.updatedAt - 1000 }
-      const listeners: Array<(event: { type: "thread", thread: CommentThread }) => void> = []
-      const pushing = createCommentsClient({
-        transport: { ...store, subscribe: listener => { listeners.push(listener); return () => undefined } },
-      })
-      pushing.start()
-      await vi.waitFor(() => expect(pushing.status).toBe("ready"))
+      const { listeners, transport } = captureTransport(store)
+      const pushing = await startClient({ transport })
       listeners[0]!({ type: "thread", thread: newer })
       listeners[0]!({ type: "thread", thread: stale })
       expect(pushing.threads[0]!.messages).toHaveLength(2)
-      stop()
     })
 
     it.each(["reply", "edit"] as const)("orders same-millisecond %s mutations when the first response is delayed", async action => {
@@ -399,8 +412,7 @@ describe("createCommentsClient", () => {
 
     it("keeps a local reply when a pending list has the same timestamp", async () => {
       vi.spyOn(Date, "now").mockReturnValue(1000)
-      const { pending, transport } = slowList()
-      const client = createCommentsClient({ transport })
+      const { client, pending } = slowList()
       const thread = await client.create({ subject, anchor, body: "First" })
       const loading = client.refresh()
       await vi.waitFor(() => expect(pending).toHaveLength(1))
@@ -414,13 +426,8 @@ describe("createCommentsClient", () => {
       vi.spyOn(Date, "now").mockReturnValue(1000)
       const store = createMemoryTransport({ user: ana })
       const old = await store.create({ subject, anchor, body: "First" })
-      const listeners: Array<(event: { type: "thread", thread: CommentThread }) => void> = []
-      const client = createCommentsClient({ transport: {
-        ...store,
-        subscribe: listener => { listeners.push(listener); return () => undefined },
-      } })
-      const stop = client.start()
-      await vi.waitFor(() => expect(client.status).toBe("ready"))
+      const { listeners, transport } = captureTransport(store)
+      const client = await startClient({ transport })
       await client.reply({ threadId: old.id, body: "Second" })
       listeners[0]!({ type: "thread", thread: old })
       expect(client.threads[0]!.messages).toHaveLength(2)
@@ -429,22 +436,18 @@ describe("createCommentsClient", () => {
       const remote = await store.as(ben).reply({ threadId: old.id, body: "Third" })
       listeners[0]!({ type: "thread", thread: remote })
       await vi.waitFor(() => expect(client.threads[0]!.messages).toHaveLength(3))
-      stop()
     })
 
     it("lists again once after the transport reconnects", async () => {
       const store = createMemoryTransport({ user: ana })
       const list = vi.spyOn(store, "list")
-      const client = createCommentsClient({ transport: store })
-      const stop = client.start()
-      await vi.waitFor(() => expect(client.status).toBe("ready"))
+      const client = await startClient({ transport: store })
       expect(list).toHaveBeenCalledTimes(1)
 
       await store.create({ subject, anchor, body: "Missed while offline" })
       store.reconnect()
       await vi.waitFor(() => expect(client.threads).toHaveLength(1))
       expect(list).toHaveBeenCalledTimes(2)
-      stop()
     })
   })
 })
@@ -452,23 +455,20 @@ describe("createCommentsClient", () => {
 describe("query reconciliation", () => {
   it("keeps pushed threads within the subject kind and revision query", async () => {
     const store = createMemoryTransport({ user: ana })
-    const client = createCommentsClient({ transport: store, user: ana, query: { subjectKind: "page", revision: { lte: 2 } } })
-    const stop = client.start()
-    onTestFinished(() => stop())
-    await vi.waitFor(() => expect(client.status).toBe("ready"))
+    const client = await startClient({ transport: store, user: ana, query: { subjectKind: "page", revision: { lte: 2 } } })
     const included = await store.create({ subject, anchor, body: "Included", revision: 2 })
     const older = await store.create({ subject, anchor, body: "Older", revision: 0 })
     await store.create({ subject, anchor, body: "Too new", revision: 3 })
     await store.create({ subject, anchor, body: "No revision" })
     await store.create({ subject: { kind: "content", id: "about" }, anchor, body: "Other kind", revision: 1 })
-    expect(client.threads.map(thread => thread.id)).toEqual([included.id, older.id])
+    expect(threadIds(client)).toEqual([included.id, older.id])
     expect((await store.list(client.query)).map(thread => thread.id)).toEqual([included.id, older.id])
     await client.refresh()
-    expect(client.threads.map(thread => thread.id)).toEqual([included.id, older.id])
+    expect(threadIds(client)).toEqual([included.id, older.id])
     client.query = { subjectKind: "page", revision: { lte: 0 } }
-    expect(client.threads.map(thread => thread.id)).toEqual([older.id])
+    expect(threadIds(client)).toEqual([older.id])
     await store.reply({ threadId: included.id, body: "Still excluded" })
-    expect(client.threads.map(thread => thread.id)).toEqual([older.id])
+    expect(threadIds(client)).toEqual([older.id])
   })
 
   it.each(["mine", "mentions"] as const)("preserves listed %s membership when mutation reconciliation fails", async filter => {
@@ -476,7 +476,7 @@ describe("query reconciliation", () => {
     const thread = await store.create({ subject, anchor, body: "Here @Ana", mentions: [ana.id] })
     const client = createCommentsClient({ transport: store, query: { [filter]: true } })
     await client.refresh()
-    expect(client.threads.map(item => item.id)).toEqual([thread.id])
+    expect(threadIds(client)).toEqual([thread.id])
 
     const failure = new Error("offline")
     for (const mutate of [client.resolve, client.reopen]) {
@@ -511,17 +511,14 @@ describe("query reconciliation", () => {
   it.each([{ mine: true }, { mentions: true }])("uses transport membership for %j without a client user", async query => {
     const store = createMemoryTransport({ user: ana })
     const matching = await store.create({ subject, anchor, body: "Here @Ana", mentions: [ana.id] })
-    const client = createCommentsClient({ transport: store, query })
-    const stop = client.start()
-    onTestFinished(() => stop())
-    await vi.waitFor(() => expect(client.status).toBe("ready"))
+    const client = await startClient({ transport: store, query })
     const list = deferred<CommentThread[]>()
     store.list = () => list.promise
     await store.as(ben).create({ subject, anchor, body: "Someone else's comment" })
-    expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
+    expect(threadIds(client)).toEqual([matching.id])
     list.resolve([matching])
     await vi.waitFor(() => expect(client.status).toBe("ready"))
-    expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
+    expect(threadIds(client)).toEqual([matching.id])
   })
 
   it.each([
@@ -533,10 +530,7 @@ describe("query reconciliation", () => {
   ])("keeps pushed and local changes within %j", async query => {
     let now = 1_000
     const store = createMemoryTransport({ user: ana, now: () => ++now })
-    const client = createCommentsClient({ transport: store, user: ana, query })
-    const stop = client.start()
-    onTestFinished(() => stop())
-    await vi.waitFor(() => expect(client.status).toBe("ready"))
+    const client = await startClient({ transport: store, user: ana, query })
     const other = store.as(ben)
     const elsewhere = await other.create({ subject: { kind: "page", id: "/about" }, anchor, body: "Elsewhere" })
     await other.resolve({ threadId: elsewhere.id })
@@ -544,20 +538,18 @@ describe("query reconciliation", () => {
     await other.reply({ threadId: elsewhere.id, body: "Still elsewhere" })
     expect(client.threads).toEqual([])
     const matching = await client.create({ subject, anchor, body: "Here @Ana", mentions: [ana.id] })
-    expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
+    expect(threadIds(client)).toEqual([matching.id])
     await client.resolve({ threadId: matching.id })
     await client.edit({ threadId: matching.id, messageId: matching.messages[0]!.id, body: "Here", mentions: [] })
-    expect(client.threads.map(thread => thread.id)).toEqual(query.status || query.mentions ? [] : [matching.id])
+    expect(threadIds(client)).toEqual(query.status || query.mentions ? [] : [matching.id])
     await client.reopen({ threadId: matching.id })
     await client.edit({ threadId: matching.id, messageId: matching.messages[0]!.id, body: "Here @Ana", mentions: [ana.id] })
-    expect(client.threads.map(thread => thread.id)).toEqual([matching.id])
+    expect(threadIds(client)).toEqual([matching.id])
   })
 })
 
 it("loads every page before marking the cache ready", async () => {
-  const store = createMemoryTransport({ user: ana })
-  const sample = await store.create({ subject, anchor, body: "First" })
-  const all = Array.from({ length: 201 }, (_, i) => ({ ...sample, id: `thread-${i}`, n: i + 1, updatedAt: 201 - i }))
+  const { seeded: all, store } = await seedMany({ updatedAt: i => 201 - i })
   const list = vi.fn(async (query: Parameters<typeof store.list>[0]) => {
     const start = query.before ? all.findIndex(thread => thread.id === query.before?.id) + 1 : 0
     return all.slice(start, start + (query.limit ?? 200))
@@ -571,9 +563,7 @@ it("loads every page before marking the cache ready", async () => {
 })
 
 it.each(["reply below", "reply above", "delete above", "resolve above"] as const)("reconciles a %s the cursor between refresh pages", async mutation => {
-  const sample = await createMemoryTransport({ user: ana }).create({ subject, anchor, body: "First" })
-  const seeded = Array.from({ length: 201 }, (_, i) => ({ ...sample, id: `thread-${i}`, n: i + 1, updatedAt: 1_000 + i }))
-  const store = createMemoryTransport({ user: ana, threads: seeded, now: () => 10_000 })
+  const { seeded, store } = await seedMany({ now: () => 10_000 })
   const target = mutation === "reply below" ? seeded[0]! : seeded.at(-1)!
   let pendingMutation = false
   const list = vi.fn(async (query: Parameters<typeof store.list>[0]) => {
@@ -595,9 +585,7 @@ it.each(["reply below", "reply above", "delete above", "resolve above"] as const
 })
 
 it("bounds refresh retries and preserves the cache while pages keep changing", async () => {
-  const sample = await createMemoryTransport({ user: ana }).create({ subject, anchor, body: "First" })
-  const seeded = Array.from({ length: 201 }, (_, i) => ({ ...sample, id: `thread-${i}`, n: i + 1, updatedAt: 1_000 + i }))
-  const store = createMemoryTransport({ user: ana, threads: seeded, now: () => 10_000 })
+  const { store } = await seedMany({ now: () => 10_000 })
   let changing = false
   const list = vi.fn(async (query: Parameters<typeof store.list>[0]) => {
     if (query.before && changing) {

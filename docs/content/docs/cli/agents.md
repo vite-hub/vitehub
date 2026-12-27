@@ -122,6 +122,19 @@ Each command posts to `/_vitehub/rpc/<operation>` under `--url` and [signs](/doc
 
 The Console has no status filter, so `list --status` reads pages until it has `--limit` matches (default 50). `tail` asks only for observations after the last one it printed. Cancel outcomes and exit statuses are the same as in development.
 
+### Read traces and import them
+
+`traces` lists and reads runs from the Console journal, including runs imported from other tools. Each result has one summary line, such as `support ran 7.3s, 6 model calls, 5 tool calls, 5.4K tokens, 0 errors`.
+
+```bash [Terminal]
+pnpm vitehub agent traces list --url https://app.example.com --origin otlp --status failed --limit 10
+pnpm vitehub agent traces get otlp_0123 --url https://app.example.com
+pnpm vitehub agent traces spans otlp_0123 --kind tool --url https://app.example.com
+pnpm vitehub agent traces import capture.jsonl --url https://app.example.com
+```
+
+`list` takes `--agent`, `--session`, `--origin native|otlp`, `--status`, `--limit` (default 20, at most 50) and `--cursor`. `spans` takes `--kind` and `--limit` (default 100, at most 200). `get` and `spans` leave out prompts and tool arguments unless you pass `--content` and the telemetry content policy kept them. `import` sends a JSON Lines file of OTLP JSON payloads, one request per line, and prints how many runs and spans it added. Running it twice adds nothing. `--json` prints the result.
+
 ## Talk to an Agent during development
 
 Start the dev server, then attach the Agent Dev Loop from another terminal. Pass a message, `--prompt`, or `-p` for one invocation, or neither for an interactive session.

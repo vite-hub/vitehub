@@ -8,20 +8,18 @@ import { defineFixedAuth } from "./fixed-auth.ts"
 
 import type { ForwardAuthOptions, ForwardAuthRefusal, ForwardedIdentity } from "../src/forward.ts"
 import type { AuthDefinition, AuthEvent, AuthEventStore } from "../src/index.ts"
-import { openSignUpRow } from "./open-sign-ups.ts"
+import { authRequest, cookieHeader as cookiePairs, memoryTables, signUpRequest } from "./support/http.ts"
 
 const origin = "http://localhost:3000"
 const secret = "vitehub-forward-auth-test-secret-8e3f1a6c2d"
 const header = "x-auth-request-access-token"
-
-interface MemoryRow { [key: string]: unknown }
 
 const ada: ForwardedIdentity = { providerId: "github", accountId: "1", email: "ada@example.com", name: "Ada", emailVerified: true, accessToken: "gho_ada" }
 const grace: ForwardedIdentity = { providerId: "github", accountId: "2", email: "grace@example.com", name: "Grace", emailVerified: true, accessToken: "gho_grace" }
 const tokens: Record<string, ForwardedIdentity> = { gho_ada: ada, gho_grace: grace }
 
 function createForwardAuth(verify: ForwardAuthOptions["verify"] = ({ value }) => tokens[value] ?? null, options: Record<string, unknown> = {}, onRefused?: ForwardAuthOptions["onRefused"]) {
-  const db: Record<string, MemoryRow[]> = { account: [], session: [], user: [], verification: [openSignUpRow()] }
+  const db = memoryTables({ openSignUps: true })
   const events: AuthEvent[] = []
   const store: AuthEventStore = {
     append: async (event) => { events.push(event) },
@@ -39,23 +37,12 @@ function createForwardAuth(verify: ForwardAuthOptions["verify"] = ({ value }) =>
   return { db, definition, events }
 }
 
-function cookiePairs(response: Response): string {
-  return response.headers.getSetCookie()
-    .map(cookie => cookie.split(";")[0])
-    .filter(pair => !pair?.endsWith("="))
-    .join("; ")
-}
-
 function getSession(definition: AuthDefinition, headers: Record<string, string>): Promise<Response> {
-  return handleAuthRequest(definition, new Request(`${origin}/api/auth/get-session`, { headers }))
+  return handleAuthRequest(definition, authRequest(origin, "get-session", undefined, headers))
 }
 
 function post(definition: AuthDefinition, path: string, body: object, headers: Record<string, string> = {}): Promise<Response> {
-  return handleAuthRequest(definition, new Request(`${origin}/api/auth/${path}`, {
-    body: JSON.stringify(body),
-    headers: { "content-type": "application/json", origin, ...headers },
-    method: "POST",
-  }))
+  return handleAuthRequest(definition, authRequest(origin, path, body, headers))
 }
 
 function guarded(definition: AuthDefinition) {
@@ -206,11 +193,7 @@ describe("forwardAuth()", () => {
 
   it("does not link an existing user by an email that the identity does not prove", async () => {
     const { db, definition } = createForwardAuth(({ value }) => value === "gho_unverified" ? { ...ada, emailVerified: false } : null)
-    const signUp = await handleAuthRequest(definition, new Request(`${origin}/api/auth/sign-up/email`, {
-      body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "passwordpassword" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
+    const signUp = await handleAuthRequest(definition, signUpRequest(origin))
     expect(signUp.status).toBe(200)
 
     expect(await (await getSession(definition, { [header]: "gho_unverified" })).json()).toBeNull()
@@ -220,11 +203,7 @@ describe("forwardAuth()", () => {
   it("tells `onRefused` why Better Auth refused a proven identity", async () => {
     const refusals: ForwardAuthRefusal[] = []
     const { definition, events } = createForwardAuth(({ value }) => value === "gho_unverified" ? { ...ada, emailVerified: false } : null, {}, (refusal) => { refusals.push(refusal) })
-    await handleAuthRequest(definition, new Request(`${origin}/api/auth/sign-up/email`, {
-      body: JSON.stringify({ email: "ada@example.com", name: "Ada", password: "passwordpassword" }),
-      headers: { "content-type": "application/json", origin },
-      method: "POST",
-    }))
+    await handleAuthRequest(definition, signUpRequest(origin))
 
     expect(await (await getSession(definition, { [header]: "gho_unverified" })).json()).toBeNull()
 

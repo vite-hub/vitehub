@@ -49,7 +49,7 @@ Without a `store`, development uses Local. In production:
 
 - Cloudflare uses Memory. The build prints the notice [`WORKSPACE_STORE_IN_WORKER_MEMORY`](/docs/workspace/diagnostics/workspace_store_in_worker_memory), because the files that the app writes are lost when the Worker isolate stops. Set `store: { driver: 'memory' }` to keep Memory without the notice.
 - Other hosts use Vercel Blob when `BLOB_STORE_ID` or `BLOB_READ_WRITE_TOKEN` exists at build time.
-- Without them at build time, Vercel uses Memory. On the other hosts, Workspace Definitions without `root` check the same variables at runtime and use Local when they are missing. A Workspace created only in code needs `store: { driver: 'vercel' }` to use Vercel Blob.
+- Without them at build time, Vercel uses Memory, and the build prints the same notice [`WORKSPACE_STORE_IN_WORKER_MEMORY`](/docs/workspace/diagnostics/workspace_store_in_worker_memory), because the files that the app writes are lost when the Vercel Function instance stops. Connect a Vercel Blob store, or set `store: { driver: 'vercel' }` or `store: { driver: 'github' }`. Set `store: { driver: 'memory' }` to keep Memory without the notice. On the other hosts, Workspace Definitions without `root` check the same variables at runtime and use Local when they are missing. A Workspace created only in code needs `store: { driver: 'vercel' }` to use Vercel Blob.
 
 You must select Cloudflare Artifacts or GitHub yourself.
 

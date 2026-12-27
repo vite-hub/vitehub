@@ -19,7 +19,7 @@ export type NitroAgentOptions = {
   serverDirs?: string[]
 }
 
-type AgentDefinitionTransform = (code: string, id: string, options: NitroAgentOptions & {
+export type AgentDefinitionTransform = (code: string, id: string, options: NitroAgentOptions & {
   resolve?: (specifier: string, importer: string) => Promise<string | undefined>
 }) => Promise<{ code: string, map: Rollup.SourceMapInput } | undefined>
 

@@ -1,22 +1,40 @@
+import { abortable } from "@vite-hub/internal/abort"
+
 import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
 import { providerApis } from "./catalog.ts"
+import { isFederatedProvider } from "./federated.ts"
 
 import type { RequestScheduler } from "./requests.ts"
-import type { ConnectionDefinition } from "./types.ts"
+import type { ConnectionDefinition, ConnectionFederatedProvider } from "./types.ts"
+
+type SendRequest = Awaited<ReturnType<ConnectionFederatedProvider["connect"]>>
 
 const MAX_REDIRECTS = 5
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
 export type StartProviderAttempt = (start: () => Promise<Response>, signal: RequestInit["signal"]) => Promise<Response>
 
+interface ParsedMcpEndpoint {
+  origin: string
+  pathname: string
+}
+
+function parseMcpEndpoint(endpoint: string): ParsedMcpEndpoint {
+  const parsed = new URL(endpoint)
+  return { origin: parsed.origin, pathname: parsed.pathname.replace(/\/+$/, "") }
+}
+
+function matchesParsedMcp(declared: ParsedMcpEndpoint | undefined, url: string | URL): boolean {
+  if (!declared) return false
+  const target = url instanceof URL ? url : new URL(url)
+  return target.origin === declared.origin && target.pathname.replace(/\/+$/, "") === declared.pathname
+}
+
 /** Whether `url` is the provider's `mcp` endpoint. Trailing slashes and the query do not count. */
 export function isMcpEndpoint(endpoint: string | undefined, url: string): boolean {
-  if (!endpoint) return false
-  const declared = new URL(endpoint)
-  const target = new URL(url)
-  return target.origin === declared.origin && target.pathname.replace(/\/+$/, "") === declared.pathname.replace(/\/+$/, "")
+  return endpoint ? matchesParsedMcp(parseMcpEndpoint(endpoint), url) : false
 }
 
 /** Own credential destinations and headers for both catalog and raw requests. */
@@ -24,36 +42,55 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
   const provider = definition.provider
   const header = isApiKeyProvider(provider) ? provider.header : "authorization"
   const policy = provider.requests ? scheduler.resolve(name, provider.requests) : undefined
+  const mcpEndpoint = provider.mcp ? parseMcpEndpoint(provider.mcp) : undefined
+  const allowedOrigins = new Set<string>(Object.values(providerApis(definition)).map(catalog => new URL(catalog.rootUrl).origin))
+  if (isApiKeyProvider(provider) || isFederatedProvider(provider)) {
+    for (const origin of provider.origins) allowedOrigins.add(origin)
+  }
+  if (mcpEndpoint) allowedOrigins.add(mcpEndpoint.origin)
 
   function prepare(url: string | URL, input?: RequestInit["headers"]): Record<string, string> {
-    const origin = new URL(url).origin
-    const origins = Object.values(providerApis(definition)).map(catalog => new URL(catalog.rootUrl).origin)
-    if (isApiKeyProvider(provider)) origins.push(...provider.origins)
-    if (provider.mcp) origins.push(new URL(provider.mcp).origin)
-    if (!origins.includes(origin)) {
+    const { origin, username, password } = url instanceof URL ? url : new URL(url)
+    if (username || password) {
+      const cause = connectionsErrorDiagnostics.CONNECTIONS_INVALID_URL_CREDENTIALS()
+      throw Object.assign(new TypeError(cause.message, { cause }), { code: cause.code })
+    }
+    if (!allowedOrigins.has(origin)) {
       throw connectionsErrorDiagnostics.CONNECTIONS_ORIGIN_NOT_ALLOWED({ connection: name, origin })
     }
     const headers = new Headers(input)
     headers.delete("authorization")
     headers.delete(header)
     headers.delete("set-cookie")
+    if (isFederatedProvider(provider)) {
+      headers.delete("x-amz-content-sha256")
+      headers.delete("x-amz-date")
+      headers.delete("x-amz-security-token")
+    }
     return Object.fromEntries(headers)
   }
 
-  async function send(url: string, token: { accessToken: string, tokenType: string }, init: RequestInit & { json?: boolean }, startAttempt?: StartProviderAttempt): Promise<Response> {
-    const headers = new Headers({ accept: "application/json", ...prepare(url, init.headers) })
-    const scheme = isApiKeyProvider(provider) ? provider.scheme : token.tokenType === "bearer" ? "Bearer" : token.tokenType
-    headers.set(header, scheme ? `${scheme} ${token.accessToken}` : token.accessToken)
-    const { json, ...requestInit } = init
+  async function send(url: string, token: { accessToken: string, tokenType: string } | undefined, init: RequestInit & { json?: boolean, prepared?: boolean }, startAttempt?: StartProviderAttempt): Promise<Response> {
+    const { json, prepared, ...requestInit } = init
+    const headers = new Headers(prepared ? requestInit.headers : prepare(url, requestInit.headers))
+    if (!headers.has("accept")) headers.set("accept", "application/json")
+    if (token) {
+      const scheme = isApiKeyProvider(provider) ? provider.scheme : token.tokenType === "bearer" ? "Bearer" : token.tokenType
+      headers.set(header, scheme ? `${scheme} ${token.accessToken}` : token.accessToken)
+    }
     if (json && init.body !== undefined && !headers.has("content-type")) headers.set("content-type", "application/json")
     const authenticated = { ...requestInit, headers }
-    const dispatchAttempt = (attempt: RequestInit) => isApiKeyProvider(provider) || isBlueskyProvider(provider)
-      ? sendKey(url, attempt)
-      : isMcpEndpoint(provider.mcp, url) ? sendMcp(url, attempt) : request(url, attempt)
-    const dispatch = startAttempt
-      ? (attempt: RequestInit) => startAttempt(() => dispatchAttempt(attempt), attempt.signal)
-      : dispatchAttempt
-    return await (policy && !isMcpEndpoint(provider.mcp, url) ? scheduler.send(policy, authenticated, dispatch) : dispatch(authenticated))
+    const isMcp = matchesParsedMcp(mcpEndpoint, url)
+    const dispatch = async (attempt: RequestInit) => {
+      const signed = isFederatedProvider(provider)
+        ? await abortable(attempt.signal ?? undefined, "The provider request was aborted.", () => provider.connect(request))
+        : undefined
+      const start = () => signed || isApiKeyProvider(provider) || isBlueskyProvider(provider)
+        ? sendKey(url, attempt, signed)
+        : isMcp ? sendMcp(url, attempt) : request(url, attempt)
+      return await (startAttempt ? startAttempt(start, attempt.signal) : start())
+    }
+    return await (policy && !isMcp ? scheduler.send(policy, authenticated, dispatch) : dispatch(authenticated))
   }
 
   async function sendMcp(url: string, init: RequestInit): Promise<Response> {
@@ -65,7 +102,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
       const location = response.headers.get("location")
       if (!REDIRECT_STATUSES.has(response.status) || !location || hop === MAX_REDIRECTS) return response
       const next = new URL(location, target)
-      if (!isMcpEndpoint(provider.mcp, next.toString())) return response
+      if (!matchesParsedMcp(mcpEndpoint, next)) return response
       await response.body?.cancel().catch(() => undefined)
       const method = (current.method ?? "GET").toUpperCase()
       if ((response.status === 303 && method !== "GET" && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {
@@ -78,8 +115,8 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
     }
   }
 
-  async function sendKey(url: string, init: RequestInit): Promise<Response> {
-    if (init.redirect && init.redirect !== "follow") return await request(url, init)
+  async function sendKey(url: string, init: RequestInit, sendOwn: SendRequest = request): Promise<Response> {
+    if (init.redirect && init.redirect !== "follow") return await sendOwn(url, init)
     const origin = new URL(url).origin
     let target = new URL(url)
     let current = init
@@ -91,7 +128,7 @@ export function createConnectionTransport(name: string, definition: ConnectionDe
         headers.delete(header)
         for (const credentialHeader of ["authorization", "cookie", "proxy-authorization", "set-cookie"]) headers.delete(credentialHeader)
       }
-      const response = await request(target.toString(), { ...current, headers, redirect: "manual" })
+      const response = await (crossed ? request : sendOwn)(target.toString(), { ...current, headers, redirect: "manual" })
       const location = response.headers.get("location")
       if (!REDIRECT_STATUSES.has(response.status) || !location || hop === MAX_REDIRECTS) return response
       await response.body?.cancel().catch(() => undefined)

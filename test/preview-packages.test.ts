@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
+import { parseDocument } from "yaml"
 
 import { previewVersion, writePreviewManifests } from "../.github/scripts/preview-packages.mjs"
 
@@ -79,9 +80,15 @@ describe("preview package manifests", () => {
     expect(() => previewVersion("0123abc")).toThrow("Expected a full commit SHA")
   })
 
-  it("lets a running main publish finish when main moves", async () => {
-    const workflow = await readFile(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8")
-    expect(workflow).toContain("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}")
+  it("lets main and release uploads finish and queues both release events by head SHA", async () => {
+    const workflow = parseDocument(await readFile(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8"))
+    const concurrency = ["jobs", "publish-preview", "concurrency"]
+    expect(workflow.getIn([...concurrency, "group"])).toBe(
+      "pkg-pr-new-${{ startsWith(github.head_ref || github.ref_name, 'release/v') && (github.event.pull_request.head.sha || github.sha) || github.ref }}",
+    )
+    expect(workflow.getIn([...concurrency, "cancel-in-progress"])).toBe(
+      "${{ github.ref != 'refs/heads/main' && !startsWith(github.head_ref || github.ref_name, 'release/v') }}",
+    )
   })
 
   it("runs between the fresh build and the preview publish", async () => {

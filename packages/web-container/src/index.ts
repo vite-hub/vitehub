@@ -285,7 +285,8 @@ function wrapProcess(spawned: WebContainerRuntimeProcess, signal?: AbortSignal):
   }, { highWaterMark: outputLimit, size: chunk => chunk.length })
   const collected = spawned.output.pipeTo(new WritableStream<string>({
     write(chunk) {
-      captured = (captured + chunk).slice(-outputLimit)
+      captured += chunk
+      if (captured.length >= outputLimit + 1024) captured = captured.slice(-outputLimit)
       const available = outputController.desiredSize ?? 0
       if (!outputCancelled && available > 0 && chunk.length > 0) outputController.enqueue(chunk.slice(0, available))
     },
@@ -303,7 +304,7 @@ function wrapProcess(spawned: WebContainerRuntimeProcess, signal?: AbortSignal):
     async text() {
       await exit
       await collected
-      return captured
+      return captured.slice(-outputLimit)
     },
     async write(input) {
       const writer = spawned.input.getWriter()
@@ -362,8 +363,7 @@ export interface FetchSnapshotOptions {
  */
 export async function fetchSnapshot(urls: readonly string[], options: FetchSnapshotOptions = {}): Promise<Uint8Array> {
   const { cache: cacheName, sha256 } = options
-  const storage: unknown = Reflect.get(globalThis, "caches")
-  const cache = cacheName && isCacheStorage(storage) ? await storage.open(cacheName).catch(() => undefined) : undefined
+  const cache = cacheName ? await openSnapshotCache(cacheName).catch(() => undefined) : undefined
   const parts = await Promise.all(urls.map(async (url) => {
     const cached = cache && await readCachedPart(cache, url).catch(() => undefined)
     if (cached) return { url, blob: cached, downloaded: false }
@@ -391,14 +391,37 @@ export async function fetchSnapshot(urls: readonly string[], options: FetchSnaps
   return data
 }
 
+async function inflateBuffer(buffer: ArrayBuffer): Promise<Uint8Array> {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(buffer))
+      controller.close()
+    },
+  })
+  return new Uint8Array(await new Response(stream.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
+}
+
 async function inflateSnapshot(parts: Blob[], url: string, sha256?: string): Promise<Uint8Array> {
   const joined = new Blob(parts)
-  if (sha256) {
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await joined.arrayBuffer()))
-    const hex = [...digest].map(byte => byte.toString(16).padStart(2, "0")).join("")
-    if (hex !== sha256.toLowerCase()) throw webContainerErrorDiagnostics.WEB_CONTAINER_SNAPSHOT_DAMAGED({ detail: `The snapshot has SHA-256 ${hex}, not ${sha256}.`, url })
+  if (!sha256) {
+    return new Uint8Array(await new Response(joined.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
   }
-  return new Uint8Array(await new Response(joined.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
+  const buffer = await joined.arrayBuffer()
+  const [digestResult, inflatedResult] = await Promise.allSettled([
+    crypto.subtle.digest("SHA-256", buffer),
+    inflateBuffer(buffer),
+  ])
+  if (digestResult.status === "rejected") throw digestResult.reason
+  const digest = new Uint8Array(digestResult.value)
+  const hex = [...digest].map(byte => byte.toString(16).padStart(2, "0")).join("")
+  if (hex !== sha256.toLowerCase()) throw webContainerErrorDiagnostics.WEB_CONTAINER_SNAPSHOT_DAMAGED({ detail: `The snapshot has SHA-256 ${hex}, not ${sha256}.`, url })
+  if (inflatedResult.status === "rejected") throw inflatedResult.reason
+  return inflatedResult.value
+}
+
+async function openSnapshotCache(name: string): Promise<SnapshotCache | undefined> {
+  const storage: unknown = Reflect.get(globalThis, "caches")
+  return isCacheStorage(storage) ? storage.open(name) : undefined
 }
 
 async function readCachedPart(cache: SnapshotCache, url: string): Promise<Blob | undefined> {
@@ -435,17 +458,23 @@ async function replaceCachedPartsAfterLoad(name: string, cache: SnapshotCache, p
       if (stale.length) await Promise.all(stale.map(async request => await cache.delete(request).catch(() => false)))
       return
     }
+    const candidates = await Promise.all(normalized.map(async (part) => {
+      if (!part.downloaded && (existingUrls ? existingUrls.has(part.requestUrl) : await hasCachedPart(cache, part.url))) return undefined
+      return part
+    }))
+    const toStore = candidates.filter((part): part is (typeof normalized)[number] => part !== undefined)
     let stored = true
     let wrote = false
-    for (const part of normalized) {
-      if (!part.downloaded && (existingUrls ? existingUrls.has(part.requestUrl) : await hasCachedPart(cache, part.url))) continue
-      try {
-        await cache.put(part.url, new Response(part.blob))
-        wrote = true
-      }
-      catch {
-        stored = false
-      }
+    if (toStore.length) {
+      await Promise.all(toStore.map(async (part) => {
+        try {
+          await cache.put(part.url, new Response(part.blob))
+          wrote = true
+        }
+        catch {
+          stored = false
+        }
+      }))
     }
     if (!stored) return
     const keys = wrote || !existingKeys ? await cache.keys() : existingKeys

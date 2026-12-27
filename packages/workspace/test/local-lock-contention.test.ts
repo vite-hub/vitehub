@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto"
-import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
-import { afterEach, expect, it, vi } from "vitest"
+import { expect, it, vi } from "vitest"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
+import { tempDir } from "./support/store.ts"
 
 const failedGateRemovals = new Map<string, number>()
 const gateAttempts = new Map<string, number>()
@@ -85,15 +85,16 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, default: { ...actual, mkdir, open, readFile, lstat, rm, stat }, mkdir, open, readFile, lstat, rm, stat }
 })
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
+function pause() {
+  let entered!: () => void
+  let resume!: () => void
+  const reached = new Promise<void>((resolve) => { entered = resolve })
+  const resumed = new Promise<void>((resolve) => { resume = resolve })
+  return { hold: { entered, resume: resumed }, resume, reached }
+}
 
 async function storeWithFiles(count: number) {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-lock-contention-"))
-  roots.push(root)
+  const root = await tempDir("vitehub-lock-contention-")
   const store = createLocalWorkspaceStore(root)
   const paths = Array.from({ length: count }, (_, index) => `docs/guide/page-${index}.md`)
   for (const path of paths) await store.writeFile(path, { path, content: path })
@@ -104,10 +105,8 @@ async function storeWithFiles(count: number) {
 it.skipIf(process.platform === "win32")("retries writer intent when its parent disappears during permission setup", async () => {
   const { gate, paths, store } = await storeWithFiles(1)
   const intents = gate(paths[0]!).replace(/\.gate$/, ".writers")
-  let entered!: () => void, resume!: () => void
-  const reached = new Promise<void>((resolve) => { entered = resolve })
-  const resumed = new Promise<void>((resolve) => { resume = resolve })
-  pausedStats.set(intents, { entered, resume: resumed })
+  const { hold, resume, reached } = pause()
+  pausedStats.set(intents, hold)
   const writing = store.writeFile(paths[0]!, { path: paths[0]!, content: "updated" })
   try {
     await reached
@@ -141,12 +140,9 @@ it.each(["probe", "gate release"])("rejects admission delayed past its deadline 
   const { gate, paths, root, store } = await storeWithFiles(1)
   const started = Date.now()
   const clock = vi.spyOn(Date, "now").mockReturnValue(started)
-  let entered!: () => void
-  let resume!: () => void
-  const paused = new Promise<void>((resolve) => { entered = resolve })
-  const resumed = new Promise<void>((resolve) => { resume = resolve })
+  const { hold, resume, reached: paused } = pause()
   const pauses = stage === "probe" ? pausedProbes : pausedGateRemovals
-  pauses.set(gate("docs"), { entered, resume: resumed })
+  pauses.set(gate("docs"), hold)
   let result: Promise<unknown> | undefined
   try {
     result = store.readFile(paths[0]!).catch(error => error as Error)
@@ -176,12 +172,9 @@ it("reports shared heartbeat failure to every reader after its protected I/O set
   const readers: Promise<unknown>[] = []
   try {
     for (const path of paths) {
-      let entered!: () => void
-      let resume!: () => void
-      const reading = new Promise<void>((resolve) => { entered = resolve })
-      const resumed = new Promise<void>((resolve) => { resume = resolve })
+      const { hold, resume, reached: reading } = pause()
       resumes.push(resume)
-      pausedReads.set(join(root, path), { entered, resume: resumed })
+      pausedReads.set(join(root, path), hold)
       readers.push(store.readFile(path).catch(error => error as Error))
       await reading
     }
@@ -206,15 +199,12 @@ it("reports shared heartbeat failure to every reader after its protected I/O set
 it("times out readers behind an open local writer and recovers after release", async () => {
   const { paths, store } = await storeWithFiles(1)
   const path = paths[0]!
-  let entered!: () => void
-  let resume!: () => void
-  const writing = new Promise<void>((resolve) => { entered = resolve })
-  const resumed = new Promise<void>((resolve) => { resume = resolve })
+  const { hold, resume, reached: writing } = pause()
   const writer = store.writeFileStream!(path, {
     path,
     content: (async function* () {
-      entered()
-      await resumed
+      hold.entered()
+      await hold.resume
       yield new TextEncoder().encode("updated")
     })(),
   })
@@ -251,12 +241,9 @@ it.each(["alone", "younger succeeds", "younger expires"])("preserves each reader
   const readers: Promise<unknown>[] = []
   const resumes: (() => void)[] = []
   const pausedReader = async () => {
-    let entered!: () => void
-    let resume!: () => void
-    const probed = new Promise<void>((resolve) => { entered = resolve })
-    const continued = new Promise<void>((resolve) => { resume = resolve })
+    const { hold, resume, reached: probed } = pause()
     resumes.push(resume)
-    pausedProbes.set(writerGate, { entered, resume: continued })
+    pausedProbes.set(writerGate, hold)
     const result = store.readFile(paths[0]!).catch(error => error as Error)
     readers.push(result)
     await probed
@@ -328,11 +315,8 @@ it("shares one directory read registration across parallel reads", async () => {
 
 it("lets a cross-process writer drain a shared lease before later reads", async () => {
   const { gate, paths, root, store } = await storeWithFiles(2)
-  let entered!: () => void
-  let resume!: () => void
-  const reading = new Promise<void>((resolve) => { entered = resolve })
-  const resumed = new Promise<void>((resolve) => { resume = resolve })
-  pausedReads.set(join(root, paths[0]!), { entered, resume: resumed })
+  const { hold, resume, reached: reading } = pause()
+  pausedReads.set(join(root, paths[0]!), hold)
   const first = store.readFile(paths[0]!)
   await reading
 
@@ -360,20 +344,14 @@ it("lets a cross-process writer drain a shared lease before later reads", async 
 
 it("does not attach a reader when a writer takes the gate after its probe", async () => {
   const { gate, paths, root, store } = await storeWithFiles(2)
-  let entered!: () => void
-  let resume!: () => void
-  const reading = new Promise<void>((resolve) => { entered = resolve })
-  const resumed = new Promise<void>((resolve) => { resume = resolve })
-  pausedReads.set(join(root, paths[0]!), { entered, resume: resumed })
+  const { hold, resume, reached: reading } = pause()
+  pausedReads.set(join(root, paths[0]!), hold)
   const first = store.readFile(paths[0]!)
   await reading
 
-  let probed!: () => void
-  let continueProbe!: () => void
-  const probe = new Promise<void>((resolve) => { probed = resolve })
-  const continued = new Promise<void>((resolve) => { continueProbe = resolve })
+  const { hold: probeHold, resume: continueProbe, reached: probe } = pause()
   const writerGate = gate("docs")
-  pausedProbes.set(writerGate, { entered: probed, resume: continued })
+  pausedProbes.set(writerGate, probeHold)
   let completed = false
   const later = store.readFile(paths[1]!).then(file => { completed = true; return file })
   await probe
@@ -399,11 +377,8 @@ it("does not attach a reader when a writer takes the gate after its probe", asyn
 
 it("rolls back shared reader admission when gate cleanup fails", async () => {
   const { gate, paths, root, store } = await storeWithFiles(2)
-  let entered!: () => void
-  let resume!: () => void
-  const reading = new Promise<void>((resolve) => { entered = resolve })
-  const resumed = new Promise<void>((resolve) => { resume = resolve })
-  pausedReads.set(join(root, paths[0]!), { entered, resume: resumed })
+  const { hold, resume, reached: reading } = pause()
+  pausedReads.set(join(root, paths[0]!), hold)
   const first = store.readFile(paths[0]!)
   await reading
   const admissionGate = gate("docs")
@@ -446,11 +421,8 @@ it("lets a writer pass continuous shared reads in the same process", async () =>
 it("keeps the original read deadline when a writer races admission", async () => {
   const { gate, paths, store } = await storeWithFiles(1)
   const writerGate = gate("docs")
-  let probed!: () => void
-  let continueProbe!: () => void
-  const probe = new Promise<void>((resolve) => { probed = resolve })
-  const continued = new Promise<void>((resolve) => { continueProbe = resolve })
-  pausedProbes.set(writerGate, { entered: probed, resume: continued })
+  const { hold, resume: continueProbe, reached: probe } = pause()
+  pausedProbes.set(writerGate, hold)
   const started = Date.now()
   const reading = store.readFile(paths[0]!).then(() => undefined, error => error as Error)
   await probe

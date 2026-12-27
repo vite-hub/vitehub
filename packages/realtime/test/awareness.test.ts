@@ -14,17 +14,6 @@ function roomAwareness() {
   return room
 }
 
-function update(clients: number[], state: unknown = { cursor: 1 }, clock = 1): Uint8Array {
-  const encoder = encoding.createEncoder()
-  encoding.writeVarUint(encoder, clients.length)
-  for (const client of clients) {
-    encoding.writeVarUint(encoder, client)
-    encoding.writeVarUint(encoder, clock)
-    encoding.writeVarString(encoder, JSON.stringify(state))
-  }
-  return encoding.toUint8Array(encoder)
-}
-
 function entriesUpdate(entries: Array<[number, number, string]>): Uint8Array {
   const encoder = encoding.createEncoder()
   encoding.writeVarUint(encoder, entries.length)
@@ -36,6 +25,19 @@ function entriesUpdate(entries: Array<[number, number, string]>): Uint8Array {
   return encoding.toUint8Array(encoder)
 }
 
+function update(clients: number[], state: unknown = { cursor: 1 }, clock = 1): Uint8Array {
+  const encoded = JSON.stringify(state)
+  return entriesUpdate(clients.map(client => [client, clock, encoded]))
+}
+
+function awarenessSetup(options?: Parameters<typeof createRealtimeAwarenessOwners>[0]) {
+  return { first: {}, owners: createRealtimeAwarenessOwners(options), peer: {}, remote: {}, room: roomAwareness(), second: {} }
+}
+
+const ada = { color: "#2563EB", id: "ada", name: "Ada" }
+const ben = { color: "#059669", id: "ben", name: "Ben" }
+const max = { color: "#2563EB", id: "user", name: "Max" }
+
 afterEach(() => {
   for (const room of rooms.splice(0)) {
     room.destroy()
@@ -45,12 +47,7 @@ afterEach(() => {
 
 describe("realtime awareness ownership", () => {
   it("checks the authenticated identity on an explicit local handoff", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const remote = {}
-    const moved = {}
-    const ada = { color: "#2563EB", id: "ada", name: "Ada" }
-    const ben = { color: "#059669", id: "ben", name: "Ben" }
+    const { owners, peer: moved, remote, room } = awarenessSetup()
     owners.apply(room, remote, update([1], { user: ada, cursor: 1 }), undefined, true)
     expect(owners.claim(room, {}, 1, ben)).toBe(false)
     expect(owners.claim(room, moved, 1, ada)).toBe(true)
@@ -64,10 +61,7 @@ describe("realtime awareness ownership", () => {
   })
 
   it("lets the socket that claimed a client at open take it back from a remote owner", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const remote = {}
-    const live = {}
+    const { owners, peer: live, remote, room } = awarenessSetup()
     expect(owners.claim(room, live, 1)).toBe(true)
     owners.claim(room, remote, 1, undefined, true)
     expect(owners.applyLocal(room, live, update([1], { cursor: 2 }, 2))).toEqual({ clients: [1], reclaimed: 1 })
@@ -78,20 +72,14 @@ describe("realtime awareness ownership", () => {
   })
 
   it("does not let a socket that did not claim the client at open take it back", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const remote = {}
-    const other = {}
+    const { owners, peer: other, remote, room } = awarenessSetup()
     owners.apply(room, remote, update([1]), undefined, true)
     expect(owners.apply(room, other, update([1], { cursor: 2 }, 2))).toEqual([])
     expect(owners.ownsLocally(1)).toBe(false)
   })
 
   it("does not take a client back after the socket released it", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const remote = {}
-    const live = {}
+    const { owners, peer: live, remote, room } = awarenessSetup()
     owners.claim(room, live, 1)
     owners.release(live)
     owners.claim(room, remote, 1, undefined, true)
@@ -99,10 +87,7 @@ describe("realtime awareness ownership", () => {
   })
 
   it("does not take a client back from another local socket", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const first = {}
-    const second = {}
+    const { first, owners, room, second } = awarenessSetup()
     owners.claim(room, first, 1)
     owners.claim(room, second, 1)
     expect(owners.apply(room, first, update([1], { cursor: 2 }, 2))).toEqual([])
@@ -110,12 +95,7 @@ describe("realtime awareness ownership", () => {
   })
 
   it("keeps a remote owner when the authenticated identity does not match", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const remote = {}
-    const live = {}
-    const ada = { color: "#2563EB", id: "ada", name: "Ada" }
-    const ben = { color: "#059669", id: "ben", name: "Ben" }
+    const { owners, peer: live, remote, room } = awarenessSetup()
     owners.claim(room, live, 1, ada)
     owners.claim(room, remote, 1, undefined, true)
     owners.apply(room, remote, update([1], { user: ben, cursor: 1 }), undefined, true)
@@ -124,10 +104,7 @@ describe("realtime awareness ownership", () => {
   })
 
   it("moves a client between remote owners on a newer clock, and drops a late older update from the old owner", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const old = {}
-    const current = {}
+    const { first: old, owners, room, second: current } = awarenessSetup()
     owners.apply(room, old, update([1], { cursor: 1 }, 1), undefined, true)
     expect(owners.apply(room, current, update([1], { cursor: 2 }, 2), undefined, true)).toEqual([1])
     expect(room.getStates().get(1)).toEqual({ cursor: 2 })
@@ -139,20 +116,14 @@ describe("realtime awareness ownership", () => {
   })
 
   it("does not let a remote update take a client from a remote owner on a null state", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const current = {}
-    const old = {}
+    const { first: current, owners, room, second: old } = awarenessSetup()
     owners.apply(room, current, update([1], { cursor: 1 }, 1), undefined, true)
     expect(owners.apply(room, old, update([1], null, 2), undefined, true)).toEqual([])
     expect(room.getStates().get(1)).toEqual({ cursor: 1 })
   })
 
   it("does not claim an unowned client from a redundant null echo", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const remote = {}
-    const relay = {}
+    const { owners, peer: relay, remote, room } = awarenessSetup()
     owners.apply(room, remote, update([1]), undefined, true)
     owners.apply(room, remote, update([1], null, 2), undefined, true)
     owners.releaseRemote([1])
@@ -164,10 +135,7 @@ describe("realtime awareness ownership", () => {
   it.each([[1], [2, 1], [1, 2]])("rejects every truncated prefix of clients %j without changing ownership", (...clients) => {
     const frame = update(clients)
     for (let length = 0; length < frame.length; length++) {
-      const owners = createRealtimeAwarenessOwners()
-      const room = roomAwareness()
-      const first = {}
-      const second = {}
+      const { first, owners, room, second } = awarenessSetup()
       owners.apply(room, first, update([1]))
       owners.apply(room, second, update([3]))
       const states = [...room.getStates()]
@@ -181,10 +149,7 @@ describe("realtime awareness ownership", () => {
   })
 
   it("checks the input count before filtering foreign clients or decoding missing entries", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const first = {}
-    const second = {}
+    const { first, owners, room, second } = awarenessSetup()
     owners.apply(room, first, update([1]))
     const frame = update(Array.from({ length: 1025 }, () => 1))
 
@@ -197,10 +162,7 @@ describe("realtime awareness ownership", () => {
   })
 
   it("preserves entry order, clocks and states while filtering foreign clients", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const first = {}
-    const second = {}
+    const { first, owners, room, second } = awarenessSetup()
     owners.apply(room, first, update([1]))
     const frame = entriesUpdate([[2, 2, '{"cursor":2}'], [1, 9, "null"], [3, 1, '{"cursor":3}'], [2, 3, '{"cursor":4}']])
 
@@ -212,10 +174,8 @@ describe("realtime awareness ownership", () => {
     expect(owners.release(first)).toEqual([1])
   })
 
-  it.each([undefined, { color: "#2563EB", id: "user", name: "Max" }])("rolls back a malformed later retained state with identity %j", (identity) => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const peer = {}
+  it.each([undefined, max])("rolls back a malformed later retained state with identity %j", (identity) => {
+    const { owners, peer, room } = awarenessSetup()
     owners.apply(room, peer, update([1]))
     const frame = entriesUpdate([[1, 2, '{"cursor":2}'], [2, 1, "{}"], [3, 1, "{"]])
 
@@ -226,9 +186,7 @@ describe("realtime awareness ownership", () => {
   })
 
   it("validates later binary entries before parsing an earlier retained JSON state", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const peer = {}
+    const { owners, peer, room } = awarenessSetup()
     const frame = entriesUpdate([[1, 1, "{"], [2, 1, "{}"]]).slice(0, -1)
 
     expect(() => owners.apply(room, peer, frame)).toThrow("Unexpected end of array")
@@ -238,10 +196,7 @@ describe("realtime awareness ownership", () => {
   })
 
   it("accepts empty frames and ignores the JSON content of foreign states", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const first = {}
-    const second = {}
+    const { first, owners, room, second } = awarenessSetup()
     owners.apply(room, first, update([1]))
 
     expect(owners.apply(room, second, update([]))).toEqual([])
@@ -253,9 +208,7 @@ describe("realtime awareness ownership", () => {
   })
 
   it("keeps a peer's accumulated clients and releases them together", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const peer = {}
+    const { owners, peer, room } = awarenessSetup()
     owners.apply(room, peer, update([1, 2]))
     owners.apply(room, peer, update([2, 3], { cursor: 2 }, 2))
 
@@ -265,9 +218,7 @@ describe("realtime awareness ownership", () => {
   })
 
   it("rolls back failed new claims and preserves previous claims", () => {
-    const owners = createRealtimeAwarenessOwners({ maxStateBytes: 512 })
-    const room = roomAwareness()
-    const peer = {}
+    const { owners, peer, room } = awarenessSetup({ maxStateBytes: 512 })
     owners.apply(room, peer, update([1]))
 
     expect(() => owners.apply(room, peer, update([1, 2], { payload: "x".repeat(1024) }, 2))).toThrow("room quota")
@@ -277,22 +228,17 @@ describe("realtime awareness ownership", () => {
   })
 
   it("binds identity before committing an update and frees malformed claims", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const peer = {}
-    const identity = { color: "#2563EB", id: "user", name: "Max" }
-    owners.apply(room, peer, update([1], { user: { id: "forged" }, cursor: 2 }), identity)
-    expect(room.getStates().get(1)).toEqual({ user: identity, cursor: 2 })
+    const { owners, peer, room } = awarenessSetup()
+    owners.apply(room, peer, update([1], { user: { id: "forged" }, cursor: 2 }), max)
+    expect(room.getStates().get(1)).toEqual({ user: max, cursor: 2 })
 
-    expect(() => owners.apply(room, peer, update([2], "invalid"), identity)).toThrow(expect.objectContaining({ code: "REALTIME_INVALID_AWARENESS" }))
-    expect(owners.apply(room, {}, update([2]), identity)).toEqual([2])
+    expect(() => owners.apply(room, peer, update([2], "invalid"), max)).toThrow(expect.objectContaining({ code: "REALTIME_INVALID_AWARENESS" }))
+    expect(owners.apply(room, {}, update([2]), max)).toEqual([2])
     expect(owners.release(peer)).toEqual([1])
   })
 
   it("enforces the cumulative client quota before reserving another client", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const peer = {}
+    const { owners, peer, room } = awarenessSetup()
     owners.apply(room, peer, update(Array.from({ length: 1024 }, (_, index) => index)))
 
     expect(() => owners.apply(room, peer, update([1024]))).toThrow(expect.objectContaining({ code: "REALTIME_TOO_MANY_AWARENESS_CLIENTS" }))
@@ -301,25 +247,19 @@ describe("realtime awareness ownership", () => {
   })
 
   it.each([false, 0, "invalid", []])("rejects non-object identity state %j and releases its claim", (state) => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const peer = {}
-    const identity = { color: "#2563EB", id: "user", name: "Max" }
+    const { owners, peer, room } = awarenessSetup()
 
-    expect(() => owners.apply(room, peer, update([1], state), identity)).toThrow(expect.objectContaining({ code: "REALTIME_INVALID_AWARENESS" }))
+    expect(() => owners.apply(room, peer, update([1], state), max)).toThrow(expect.objectContaining({ code: "REALTIME_INVALID_AWARENESS" }))
     expect(room.getStates().size).toBe(0)
     expect(owners.release(peer)).toEqual([])
-    expect(owners.apply(room, {}, update([1]), identity)).toEqual([1])
+    expect(owners.apply(room, {}, update([1]), max)).toEqual([1])
   })
 
   it("preserves null identity state used to remove awareness", () => {
-    const owners = createRealtimeAwarenessOwners()
-    const room = roomAwareness()
-    const peer = {}
-    const identity = { color: "#2563EB", id: "user", name: "Max" }
-    owners.apply(room, peer, update([1]), identity)
+    const { owners, peer, room } = awarenessSetup()
+    owners.apply(room, peer, update([1]), max)
 
-    owners.apply(room, peer, update([1], null, 2), identity)
+    owners.apply(room, peer, update([1], null, 2), max)
     expect(room.getStates().has(1)).toBe(false)
     expect(owners.release(peer)).toEqual([1])
   })
@@ -364,16 +304,11 @@ describe("awareness quota", () => {
       const clients = Array.from(new Set(Array.from({ length: 1 + next(3) }, () => 1 + next(40))))
       const remove = next(5) === 0
       const stale = next(7) === 0
-      const encoder = encoding.createEncoder()
-      encoding.writeVarUint(encoder, clients.length)
-      for (const client of clients) {
+      const input = entriesUpdate(clients.map((client) => {
         const clock = stale ? Math.max(0, (clocks.get(client) ?? 0) - 1) : (clocks.get(client) ?? 0) + 1
         if (!stale) clocks.set(client, clock)
-        encoding.writeVarUint(encoder, client)
-        encoding.writeVarUint(encoder, clock)
-        encoding.writeVarString(encoder, JSON.stringify(remove ? null : { note: "n".repeat(next(30)) }))
-      }
-      const input = encoding.toUint8Array(encoder)
+        return [client, clock, JSON.stringify(remove ? null : { note: "n".repeat(next(30)) })]
+      }))
       const candidate = roomAwareness()
       if (twin.getStates().size) awarenessProtocol.applyAwarenessUpdate(candidate, awarenessProtocol.encodeAwarenessUpdate(twin, [...twin.getStates().keys()]), "twin")
       awarenessProtocol.applyAwarenessUpdate(candidate, input, "twin")

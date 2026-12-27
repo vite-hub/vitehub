@@ -1,9 +1,6 @@
 import { createHmac } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from "vitest"
 
 import { createSlackAdapter } from "@chat-adapter/slack"
 import { defineChannel } from "@vite-hub/channels"
@@ -16,6 +13,7 @@ import { readAgentChannelDeliveries } from "../src/internal/channel-delivery.ts"
 import { channelSimulationEnv } from "../src/internal/channel-simulation.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
+import { tempState } from "./support/temp-state.ts"
 
 import type { ChannelEventJob, ChannelHandler } from "@vite-hub/channels"
 
@@ -44,8 +42,7 @@ describe("on handlers of a chat Channel", () => {
   })
 
   it("runs the mention handler once for a Discord mention, with no Agent Definition", { timeout: 20_000 }, async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-on-handlers-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await tempState("vitehub-chat-on-handlers-")
     const mention = vi.fn<ChannelHandler>()
     const run = vi.fn(() => "unexpected reply")
     const channel = defineChannel({ adapter: discord(), on: { mention } })
@@ -57,30 +54,24 @@ describe("on handlers of a chat Channel", () => {
       driver: { run },
     })
     const handler = createChannelWebhookRouteHandler(host)
-    try {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const response = await handler(mentionRequest("check https://example.com"), "discord", { agentName: "channel-discord", state })
-        expect(response.status).toBe(200)
-        await response.text()
-      }
-      expect(run).not.toHaveBeenCalled()
-      expect(mention).toHaveBeenCalledOnce()
-      expect(mention).toHaveBeenCalledWith({
-        name: "mention",
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await handler(mentionRequest("check https://example.com"), "discord", { agentName: "channel-discord", state })
+      expect(response.status).toBe(200)
+      await response.text()
+    }
+    expect(run).not.toHaveBeenCalled()
+    expect(mention).toHaveBeenCalledOnce()
+    expect(mention).toHaveBeenCalledWith({
+      name: "mention",
+      id: "message-1",
+      data: {
+        author: { id: "learner", isBot: false, name: expect.any(String) },
+        direct: true,
         id: "message-1",
-        data: {
-          author: { id: "learner", isBot: false, name: expect.any(String) },
-          direct: true,
-          id: "message-1",
-          text: "check https://example.com",
-          thread: expect.stringMatching(/^discord:learner:/),
-        },
-      }, { channel: "discord" })
-    }
-    finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+        text: "check https://example.com",
+        thread: expect.stringMatching(/^discord:learner:/),
+      },
+    }, { channel: "discord" })
   })
 
   it("types the mention event from the chat adapter", () => {
@@ -88,8 +79,7 @@ describe("on handlers of a chat Channel", () => {
   })
 
   it("runs the mention handler again when the platform sends the message again after a throw", { timeout: 20_000 }, async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-on-handlers-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await tempState("vitehub-chat-on-handlers-")
     const mention = vi.fn<ChannelHandler>().mockRejectedValueOnce(new Error("Discord is down"))
     const channel = defineChannel({ adapter: discord(), on: { mention } })
     setChannelRuntimeRegistry({ discord: async () => channel })
@@ -100,21 +90,14 @@ describe("on handlers of a chat Channel", () => {
       driver: { run: () => "unexpected reply" },
     })
     const handler = createChannelWebhookRouteHandler(host)
-    try {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        await (await handler(mentionRequest("hi", "message-2"), "discord", { agentName: "channel-discord", state })).text()
-      }
-      expect(mention).toHaveBeenCalledTimes(2)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await (await handler(mentionRequest("hi", "message-2"), "discord", { agentName: "channel-discord", state })).text()
     }
-    finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(mention).toHaveBeenCalledTimes(2)
   })
 
   it("retries a throwing mention handler through the Queue", { timeout: 20_000 }, async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "vitehub-chat-on-handlers-"))
-    const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
+    const state = await tempState("vitehub-chat-on-handlers-")
     const mention = vi.fn<ChannelHandler>().mockRejectedValueOnce(new Error("Discord is down"))
     const channel = defineChannel({ adapter: discord(), on: { mention } })
     const jobs: ChannelEventJob[] = []
@@ -126,22 +109,16 @@ describe("on handlers of a chat Channel", () => {
       driver: { run: () => "unexpected reply" },
     })
     const handler = createChannelWebhookRouteHandler(host)
-    try {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const response = await handler(mentionRequest("hi", "message-3"), "discord", { agentName: "channel-discord", state })
-        expect(response.status).toBe(200)
-        await response.text()
-      }
-      expect(jobs).toHaveLength(1)
-      expect(mention).not.toHaveBeenCalled()
-      await expect(runChannelEvent(jobs[0]!)).rejects.toThrow("Discord is down")
-      await runChannelEvent(jobs[0]!)
-      expect(mention).toHaveBeenCalledTimes(2)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await handler(mentionRequest("hi", "message-3"), "discord", { agentName: "channel-discord", state })
+      expect(response.status).toBe(200)
+      await response.text()
     }
-    finally {
-      await state.disconnect()
-      await rm(stateDir, { force: true, recursive: true })
-    }
+    expect(jobs).toHaveLength(1)
+    expect(mention).not.toHaveBeenCalled()
+    await expect(runChannelEvent(jobs[0]!)).rejects.toThrow("Discord is down")
+    await runChannelEvent(jobs[0]!)
+    expect(mention).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -166,6 +143,7 @@ function slackRequest(id: number, addressed: boolean, retry = false, eventId = `
 
 async function slackFixture(mention: ChannelHandler<ChatMention>) {
   const state = createLibsqlAgentState({ url: "file::memory:" })
+  onTestFinished(() => state.disconnect())
   await state.connect()
   const adapter = createSlackAdapter({ botToken: "xoxb-test", signingSecret })
   Reflect.set(adapter, "_client", {
@@ -197,35 +175,25 @@ describe("Slack chat Channel webhooks", () => {
   it.each([false, true])("runs only the addressed messages in a batch (subscribed: %s)", async (subscribed) => {
     const mention = vi.fn<ChannelHandler<ChatMention>>()
     const { run, send, state } = await slackFixture(mention)
-    try {
-      if (subscribed) await state.subscribe(slackThread)
-      const lock = await state.acquireLock(slackThread, 60_000)
-      if (!lock) throw new Error("Could not acquire the test lock")
-      await send(slackRequest(2, true))
-      await send(slackRequest(3, false))
-      await state.releaseLock(lock)
-      await send(slackRequest(4, false))
-      expect(mention.mock.calls.map(([event]) => event.id)).toEqual(["1700000000.000002"])
-      expect(run).toHaveBeenCalledTimes(subscribed ? 2 : 0)
-    }
-    finally {
-      await state.disconnect()
-    }
+    if (subscribed) await state.subscribe(slackThread)
+    const lock = await state.acquireLock(slackThread, 60_000)
+    if (!lock) throw new Error("Could not acquire the test lock")
+    await send(slackRequest(2, true))
+    await send(slackRequest(3, false))
+    await state.releaseLock(lock)
+    await send(slackRequest(4, false))
+    expect(mention.mock.calls.map(([event]) => event.id)).toEqual(["1700000000.000002"])
+    expect(run).toHaveBeenCalledTimes(subscribed ? 2 : 0)
   })
 
   it("records a failed Result without promising a retry through Slack or the Chat SDK", async () => {
     const mention = vi.fn<ChannelHandler<ChatMention>>().mockReturnValueOnce([new Error("Queue is down"), undefined])
     const { run, send, state } = await slackFixture(mention)
-    try {
-      await send(slackRequest(2, true))
-      expect(await readAgentChannelDeliveries(state)).toContainEqual(expect.objectContaining({ status: "failed" }))
-      await send(slackRequest(2, true, true))
-      await send(slackRequest(2, true, false, "EvRepeat"))
-      expect(mention).toHaveBeenCalledOnce()
-      expect(run).not.toHaveBeenCalled()
-    }
-    finally {
-      await state.disconnect()
-    }
+    await send(slackRequest(2, true))
+    expect(await readAgentChannelDeliveries(state)).toContainEqual(expect.objectContaining({ status: "failed" }))
+    await send(slackRequest(2, true, true))
+    await send(slackRequest(2, true, false, "EvRepeat"))
+    expect(mention).toHaveBeenCalledOnce()
+    expect(run).not.toHaveBeenCalled()
   })
 })

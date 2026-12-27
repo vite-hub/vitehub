@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
            />
           <div v-bind="containerProps" class="min-h-0 flex-1 overflow-auto">
             <!-- The inset keeps the hover fill off the edges; data-focus-inset keeps the focus ring inside the scroller. -->
-            <div v-bind="wrapperProps" class="px-1">
+            <div v-bind="wrapperProps" data-virtual-list class="px-1">
               <button
                 v-for="{ data: entry } in visibleEntries"
                 :key="entry.id"

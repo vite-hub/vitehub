@@ -175,7 +175,9 @@ An expired unresolved lease blocks every token revision. A replacement token can
 
 Custom stores must implement atomic `refreshLeases.claim()` and owner-fenced `refreshLeases.release()`. The lease covers all token mutations. `claim()` returns `acquired`, `busy`, or `expired`; it must never replace an expired unresolved lease, even when the token revision changed. A lost refresh response or failed token write requires reconnecting rather than reusing the old grant. An unconfirmed callback exchange or revoke keeps its lease until the provider outcome is confirmed and the store is repaired. A successful callback exchange stays fenced through account extraction and token/state persistence. Failures during those steps quarantine the current token revision as `reauth_required`.
 
-The default store prunes activity in the `connections` namespace of `vitehub_env_activity` after each event. One `DELETE` drops events older than `maxAge` and events past the newest `maxRecords`. A failed prune logs a warning and does not fail the request. Pass `activityRetention` to `createDatabaseConnectionStore()` to change the limits, or `false` to keep all activity.
+The default store prunes the `connections` namespace of `vitehub_env_activity` only after completed events. It skips `started` events. Each prune deletes at most 500 events. Each store checks `maxAge` on the first completion and then at most once per minute (or once per `maxAge` when shorter).
+
+About 1 in `min(ceil(maxRecords / 100), 125)` completions checks the count independently of the age check. The count can exceed `maxRecords` between checks or while a backlog clears. A `maxRecords` of 100 or fewer applies on every completion. A failed prune logs a warning and does not fail the request. Pass `activityRetention` to `createDatabaseConnectionStore()` to change the limits, or `false` to keep all activity.
 
 A custom Connections store must supply the token revision as the second `bridge.use()` callback argument. Revocation requires a provider `revocationEndpoint` and uses that revision to replace the token with a revoked marker. A provider without that endpoint rejects revocation and keeps the stored grant. The default Env Bridge supplies it. Connections has no standing administrator access to its bridge. For each call, Env gives it a context for one Connection token and one permission.
 
@@ -245,6 +247,24 @@ An approved write that was sent to the provider can have an uncertain outcome af
 A `400 invalid_token` from Google's revocation endpoint counts as confirmed revocation. Any other `4xx` except `408` throws `CONNECTIONS_PROVIDER_FAILED`, keeps the stored credential and Connection state unchanged, and releases the mutation lease so you can revoke or connect again. A `408`, a `5xx`, or a timeout leaves the outcome uncertain, so the lease stays.
 
 After confirmed provider revocation, local recovery reads the current token revision. A persisted revoked marker restores `revoked` state. If the original token remains, recovery marks it `reauth_required` and retains its mutation fence. A newer replacement token is not changed.
+
+## AWS, Azure, and Google Cloud without a stored key
+
+`aws()` from `@vite-hub/connections/aws` and `googleCloud()` from `@vite-hub/connections/google-cloud` call provider APIs as an identity of the host. ViteHub stores no credential for them.
+
+```ts
+import { defineConnection } from "@vite-hub/connections"
+import { aws } from "@vite-hub/connections/aws"
+
+export default defineConnection({
+  provider: aws({ binding: "ORDERS_AWS", origins: ["https://dynamodb.eu-west-1.amazonaws.com"] }),
+  access: { server: { read: true, write: ["fetch"] } },
+})
+```
+
+On Cloudflare, `binding` names a `federated_credentials` binding that you add to the Wrangler config. On Vercel, pass `region` and `roleArn` to `aws()`, or `workloadIdentityProvider` and an optional `serviceAccount` to `googleCloud()`, and ViteHub exchanges the OIDC token of the Function. Inspection shows the Connection as connected. `connect`, `set-key`, and `revoke` fail with `CONNECTIONS_INVALID_REQUEST`, and the message names where to remove the access. Read [AWS and Google Cloud](https://vitehub.dev/docs/connections/aws-google-cloud).
+
+`azure({ origins, tenantId, clientId, scope })` from `@vite-hub/connections/azure` calls an Azure API as a Microsoft Entra app registration in the same way. On Cloudflare, add `binding`, the name of an `oidc_tokens` binding. Read [Azure](https://vitehub.dev/docs/connections/azure).
 
 ## Bluesky app passwords
 
