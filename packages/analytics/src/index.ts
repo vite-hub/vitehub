@@ -79,11 +79,13 @@ function resolveQuery(query: AnalyticsQuery): ResolvedAnalyticsQuery {
   }
 }
 
-function importHmacKey(secret: string): Promise<CryptoKey> {
+function importHmacKey(secret: string) {
   return crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"])
 }
 
-async function hash(key: CryptoKey, value: string): Promise<string> {
+type HmacKey = Awaited<ReturnType<typeof importHmacKey>>
+
+async function hash(key: HmacKey, value: string): Promise<string> {
   const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(value)))
   let hex = ""
   for (let index = 0; index < 16; index++) hex += hexByte[signature[index]!]!
@@ -93,7 +95,7 @@ async function hash(key: CryptoKey, value: string): Promise<string> {
 interface DailySalt {
   dayNumber: number
   secret: Promise<string>
-  key?: Promise<CryptoKey>
+  key?: Promise<HmacKey>
 }
 
 /** An event that the browser sent, with the request that carried it. */
@@ -134,7 +136,7 @@ export function createAnalytics(driver: AnalyticsDriver): AnalyticsInstance {
     return entry
   }
 
-  const keyOf = (entry: DailySalt): Promise<CryptoKey> => {
+  const keyOf = (entry: DailySalt): Promise<HmacKey> => {
     if (entry.key) return entry.key
     const key = entry.secret.then(importHmacKey)
     entry.key = key

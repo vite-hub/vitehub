@@ -117,25 +117,32 @@ export function createDatabaseAnalyticsDriver(database: AnalyticsDatabase | (() 
     }))
   }
 
+  let pendingRetentionCutoff: number | undefined
+
+  const pruneExpired = async (cutoff: number): Promise<void> => {
+    const table = events()
+    const deleted = postgres()
+      ? await db().delete(table).where(sql`ctid = any(array(select ctid from ${table} where ${lt(table.time, cutoff)} limit ${retentionDeleteLimit}))`).returning({ id: table.id })
+      : await db().delete(table).where(inArray(sql`rowid`, db().select({ rowId: sql`rowid` }).from(table).where(lt(table.time, cutoff)).limit(retentionDeleteLimit))).returning({ id: table.id })
+    if (deleted.length === retentionDeleteLimit) {
+      pendingRetentionCutoff = pendingRetentionCutoff === undefined ? cutoff : Math.max(pendingRetentionCutoff, cutoff)
+    }
+    else if (pendingRetentionCutoff !== undefined && cutoff >= pendingRetentionCutoff) {
+      pendingRetentionCutoff = undefined
+    }
+  }
+
   return {
     name: "database",
     write: added => guarded(async () => {
       await db().insert(events()).values(added.map(event => ({ ...event, props: JSON.stringify(event.props) }))).onConflictDoNothing()
+      if (pendingRetentionCutoff !== undefined) await pruneExpired(pendingRetentionCutoff)
     }),
     salt: day => guarded(async () => {
       const created = await db().insert(salts()).values({ day, salt: crypto.randomUUID() }).onConflictDoNothing().returning({ salt: salts().salt })
       if (created[0]) {
         await db().delete(salts()).where(lt(salts().day, day))
-        const table = events()
-        const cutoff = Date.parse(day) - retention
-        if (postgres()) {
-          await db().delete(table).where(sql`ctid = any(array(select ctid from ${table} where ${lt(table.time, cutoff)} limit ${retentionDeleteLimit}))`)
-        }
-        else {
-          const rowId = sql`rowid`
-          const expired = db().select({ rowId }).from(table).where(lt(table.time, cutoff)).limit(retentionDeleteLimit)
-          await db().delete(table).where(inArray(rowId, expired))
-        }
+        await pruneExpired(Date.parse(day) - retention)
         return created[0].salt
       }
       const [row] = await db().select({ salt: salts().salt }).from(salts()).where(eq(salts().day, day))

@@ -243,56 +243,73 @@ describe("database indexes and bounded retention", () => {
     }
   })
 
-  it("bounds daily retention deletes to 1,000 rows per batch on SQLite", async () => {
+  it("bounds daily retention deletes to 1,000 rows per batch and drains across writes and consecutive days on SQLite", async () => {
     const client = createClient({ url: ":memory:" })
     try {
       await client.executeMultiple(analyticsTables.join(";\n"))
       const driver = createDatabaseAnalyticsDriver(drizzle({ client }), { retention: "30d" })
-      const expiredTime = Date.parse("2026-10-01T00:00:00Z")
+      const dayOneExpired = Date.parse("2026-11-21T12:00:00Z")
+      const dayTwoExpired = Date.parse("2026-11-22T12:00:00Z")
       const freshTime = Date.parse("2026-12-20T00:00:00Z")
       const rows = [
-        ...Array.from({ length: 1_250 }, (_, index) => event({ time: expiredTime + index })),
+        ...Array.from({ length: 1_250 }, (_, index) => event({ time: dayOneExpired + index })),
+        ...Array.from({ length: 1_250 }, (_, index) => event({ time: dayTwoExpired + index })),
         ...Array.from({ length: 5 }, (_, index) => event({ time: freshTime + index })),
       ]
       for (let offset = 0; offset < rows.length; offset += 250) await driver.write(rows.slice(offset, offset + 250))
 
       let retentionSql = ""
       let retentionArgs: InArgs = []
+      let deleteCount = 0
       const restore = captureSqliteStatements(client, (text, args) => {
         if (text.toLowerCase().includes('delete from "vitehub_analytics_events"')) {
           retentionSql = text
           retentionArgs = args
+          deleteCount++
         }
       })
       await driver.salt("2026-12-22")
-      restore()
-
       const plan = await client.execute({ sql: `EXPLAIN QUERY PLAN ${retentionSql}`, args: retentionArgs })
       const details = plan.rows.map(row => String(row.detail)).join("\n")
       expect(details).toContain("USING COVERING INDEX vitehub_analytics_events_time")
       expect(details).toContain("USING INTEGER PRIMARY KEY (rowid=?)")
 
-      const afterFirst = await client.execute("SELECT count(*) AS total FROM vitehub_analytics_events")
-      expect(Number(afterFirst.rows[0]?.total)).toBe(255)
+      const afterDayOneSalt = await client.execute("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterDayOneSalt.rows[0]?.total)).toBe(1_505)
+
+      await driver.write([event({ time: freshTime + 100 })])
+      const afterDayOneDrain = await client.execute("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterDayOneDrain.rows[0]?.total)).toBe(1_256)
+
+      const deletesBeforeIdleWrite = deleteCount
+      await driver.write([event({ time: freshTime + 101 })])
+      expect(deleteCount).toBe(deletesBeforeIdleWrite)
 
       await driver.salt("2026-12-23")
-      const afterSecond = await client.execute("SELECT count(*) AS total FROM vitehub_analytics_events")
-      expect(Number(afterSecond.rows[0]?.total)).toBe(5)
+      const afterDayTwoSalt = await client.execute("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterDayTwoSalt.rows[0]?.total)).toBe(257)
+
+      await driver.write([event({ time: freshTime + 102 })])
+      restore()
+      const afterDayTwoDrain = await client.execute("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterDayTwoDrain.rows[0]?.total)).toBe(8)
     }
     finally {
       client.close()
     }
   })
 
-  it("bounds daily retention deletes to 1,000 rows per batch with a Tid Scan on Postgres", async () => {
+  it("bounds daily retention deletes to 1,000 rows per batch with a Tid Scan and drains across writes and consecutive days on Postgres", async () => {
     const client = new PGlite()
     try {
       await client.exec(analyticsPostgresTables.join(";\n"))
       const driver = createDatabaseAnalyticsDriver(drizzlePostgres({ client }), { retention: "30d" })
-      const expiredTime = Date.parse("2026-10-01T00:00:00Z")
+      const dayOneExpired = Date.parse("2026-11-21T12:00:00Z")
+      const dayTwoExpired = Date.parse("2026-11-22T12:00:00Z")
       const freshTime = Date.parse("2026-12-20T00:00:00Z")
       const rows = [
-        ...Array.from({ length: 1_250 }, (_, index) => event({ time: expiredTime + index })),
+        ...Array.from({ length: 1_250 }, (_, index) => event({ time: dayOneExpired + index })),
+        ...Array.from({ length: 1_250 }, (_, index) => event({ time: dayTwoExpired + index })),
         ...Array.from({ length: 2_500 }, (_, index) => event({ time: freshTime + index })),
       ]
       for (let offset = 0; offset < rows.length; offset += 500) await driver.write(rows.slice(offset, offset + 500))
@@ -300,27 +317,41 @@ describe("database indexes and bounded retention", () => {
 
       let retentionSql = ""
       let retentionParams: unknown[] = []
+      let deleteCount = 0
       const original = client.query.bind(client)
       vi.spyOn(client, "query").mockImplementation(async (text, params, options) => {
         if (text.toLowerCase().includes('delete from "vitehub_analytics_events"')) {
           retentionSql = text
           retentionParams = params ?? []
+          deleteCount++
         }
         return original(text, params, options)
       })
       await driver.salt("2026-12-22")
-      vi.restoreAllMocks()
 
-      const explained = await client.query<Record<string, string>>(`EXPLAIN ${retentionSql}`, retentionParams)
+      const explained = await original<Record<string, string>>(`EXPLAIN ${retentionSql}`, retentionParams)
       const plan = explained.rows.map(row => Object.values(row)[0]).join("\n")
       expect(plan).toContain("Tid Scan")
 
-      const afterFirst = await client.query<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
-      expect(Number(afterFirst.rows[0]?.total)).toBe(2_750)
+      const afterDayOneSalt = await original<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterDayOneSalt.rows[0]?.total)).toBe(4_000)
+
+      await driver.write([event({ time: freshTime + 5_000 })])
+      const afterDayOneDrain = await original<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterDayOneDrain.rows[0]?.total)).toBe(3_751)
+
+      const deletesBeforeIdleWrite = deleteCount
+      await driver.write([event({ time: freshTime + 5_001 })])
+      expect(deleteCount).toBe(deletesBeforeIdleWrite)
 
       await driver.salt("2026-12-23")
-      const afterSecond = await client.query<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
-      expect(Number(afterSecond.rows[0]?.total)).toBe(2_500)
+      const afterDayTwoSalt = await original<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterDayTwoSalt.rows[0]?.total)).toBe(2_752)
+
+      await driver.write([event({ time: freshTime + 5_002 })])
+      vi.restoreAllMocks()
+      const afterDayTwoDrain = await client.query<{ total: string }>("SELECT count(*) AS total FROM vitehub_analytics_events")
+      expect(Number(afterDayTwoDrain.rows[0]?.total)).toBe(2_503)
     }
     finally {
       await client.close()
