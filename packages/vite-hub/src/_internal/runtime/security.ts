@@ -114,10 +114,24 @@ function emptyNodeRequest(source: NodeServerRequest): NodeServerRequest {
   return request
 }
 
-function guardNodeRequest(req: NodeServerRequest, res: NodeServerResponse | undefined, limit: number): () => boolean {
+interface NodeBodyGuard {
+  overflowed: () => boolean
+  abort: Promise<never>
+  dispose: () => void
+}
+
+function guardNodeRequest(req: NodeServerRequest, res: NodeServerResponse | undefined, limit: number): NodeBodyGuard {
   let bytes = req.readableLength
   let overflow: HTTPError | undefined
   let emitted = false
+  let readAttempted = false
+  let rejectAbort: ((error: HTTPError) => void) | undefined
+  const abort = new Promise<never>((_resolve, reject) => {
+    rejectAbort = reject
+  })
+  abort.catch(() => {})
+
+  const hasActiveReader = () => readAttempted || req.listenerCount("data") > 0 || req.listenerCount("readable") > 0
 
   const markOverflow = () => {
     if (overflow) return
@@ -133,6 +147,11 @@ function guardNodeRequest(req: NodeServerRequest, res: NodeServerResponse | unde
     if (req.listenerCount("error") > 0) {
       emitted = true
       req.emit("error", overflow)
+      return
+    }
+    if (hasActiveReader()) {
+      emitted = true
+      rejectAbort?.(overflow)
     }
   }
 
@@ -157,11 +176,22 @@ function guardNodeRequest(req: NodeServerRequest, res: NodeServerResponse | unde
 
   const originalRead = req.read
   req.read = function (size?: number) {
+    readAttempted = true
     if (overflow) {
       queueMicrotask(deliver)
       return null
     }
     return Reflect.apply(originalRead, this, size === undefined ? [] : [size])
+  }
+
+  const originalResume = req.resume
+  req.resume = function () {
+    if (!res?.writableEnded) readAttempted = true
+    if (overflow && !res?.writableEnded) {
+      queueMicrotask(deliver)
+      return this
+    }
+    return Reflect.apply(originalResume, this, [])
   }
 
   const scheduleDeliver = (event: string | symbol) => {
@@ -186,7 +216,13 @@ function guardNodeRequest(req: NodeServerRequest, res: NodeServerResponse | unde
 
   Object.assign(req, { on: guardedOn, addListener: guardedOn, prependListener: guardedPrepend })
 
-  return () => emitted
+  return {
+    overflowed: () => emitted,
+    abort,
+    dispose: () => {
+      rejectAbort = undefined
+    },
+  }
 }
 
 /**
@@ -216,7 +252,7 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
       if ("writeHeader" in live) Object.assign(live, { writeHeader: live.writeHead })
     }
     let input = request
-    let nodeOverflow: (() => boolean) | undefined
+    let nodeGuard: NodeBodyGuard | undefined
     if (maxBodySize !== undefined) {
       if (declaredLength(request) > maxBodySize) return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
       if (node) {
@@ -243,7 +279,7 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
           }
         }
         else {
-          nodeOverflow = guardNodeRequest(node.req, live, maxBodySize)
+          nodeGuard = guardNodeRequest(node.req, live, maxBodySize)
         }
       }
       else if (request.body !== null) {
@@ -252,15 +288,25 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
     }
     let response: Response
     try {
-      response = await Reflect.apply(fetch, nitroApp, [input, ...rest])
+      const pending: Promise<Response> = Promise.resolve(Reflect.apply(fetch, nitroApp, [input, ...rest]))
+      if (nodeGuard) {
+        pending.catch(() => {})
+        response = await Promise.race([pending, nodeGuard.abort])
+      }
+      else {
+        response = await pending
+      }
     }
     catch (error) {
-      if (maxBodySize !== undefined && (nodeOverflow?.() || isBodyTooLargeError(error)) && !live?.headersSent) {
+      if (maxBodySize !== undefined && (nodeGuard?.overflowed() || isBodyTooLargeError(error)) && !live?.headersSent) {
         return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
       }
       throw error
     }
-    if (maxBodySize !== undefined && nodeOverflow?.() && !live?.headersSent && (response.status === 413 || response.status === 500)) {
+    finally {
+      nodeGuard?.dispose()
+    }
+    if (maxBodySize !== undefined && nodeGuard?.overflowed() && !live?.headersSent && (response.status === 413 || response.status === 500)) {
       return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
     }
     if (headers.length === 0) return response

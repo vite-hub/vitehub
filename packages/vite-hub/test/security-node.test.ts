@@ -235,4 +235,42 @@ describe("native Node security", () => {
       expect(JSON.parse(large.body)).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
     })
   })
+
+  it("answers 413 for native data/end and resume readers without an error listener while preserving early responses", async () => {
+    const dataEnd = toFetchHandler(async (req: IncomingMessage, res: ServerResponse) => {
+      if (req.url === "/auth") {
+        await new Promise(resolve => setTimeout(resolve, 20))
+        res.writeHead(401)
+        res.end("unauthorized")
+        return
+      }
+      if (req.url === "/delayed") await new Promise(resolve => setTimeout(resolve, 20))
+      if (req.url === "/resume") {
+        req.on("end", () => res.end("drained"))
+        req.resume()
+        return
+      }
+      let size = 0
+      req.on("data", (chunk: Buffer) => { size += chunk.length })
+      req.on("end", () => res.end(JSON.stringify({ size })))
+    })
+    await withServer(dataEnd, { headers: defaults, maxBodySize: 16 }, async (send) => {
+      const small = await send("/", { method: "POST", body: "x".repeat(8), length: false })
+      expect(small.status).toBe(200)
+      expect(JSON.parse(small.body)).toEqual({ size: 8 })
+      expect(small.headers["x-frame-options"]).toBe("SAMEORIGIN")
+
+      for (const path of ["/", "/delayed", "/resume"]) {
+        const large = await send(path, { method: "POST", body: "x".repeat(64), length: false })
+        expect(large.status, path).toBe(413)
+        expect(large.headers["x-frame-options"], path).toBe("SAMEORIGIN")
+        expect(JSON.parse(large.body), path).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
+      }
+
+      const auth = await send("/auth", { method: "POST", body: "x".repeat(64), length: false })
+      expect(auth.status).toBe(401)
+      expect(auth.headers["x-frame-options"]).toBe("SAMEORIGIN")
+      expect(auth.body).toBe("unauthorized")
+    })
+  })
 })
