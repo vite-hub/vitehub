@@ -1,6 +1,9 @@
+import { mapWithLimit } from "@vite-hub/internal/concurrency"
 import { kv } from "@vite-hub/kv"
 import { normalizeKey } from "unstorage"
 import type { Driver, TransactionOptions, WatchCallback, WatchEvent } from "unstorage"
+
+import { kvBatchConcurrency } from "./batch.ts"
 
 import type { Result } from "@vite-hub/runtime"
 
@@ -34,6 +37,10 @@ export default function createKVStorageDriver(options: KVStorageDriverOptions = 
     for (const listener of listeners) listener(event, name)
   }
   const store = () => options.store === undefined ? kv : kv.store(options.store)
+  async function removeItem(name: string) {
+    await unwrap(store().delete(key(name)))
+    notify("remove", name)
+  }
   return {
     name: "vitehub-kv",
     options,
@@ -52,13 +59,13 @@ export default function createKVStorageDriver(options: KVStorageDriverOptions = 
       await unwrap(store().set(key(name), value, typeof opts?.ttl === "number" && opts.ttl > 0 ? { ttl: `${opts.ttl}s` } : undefined))
       notify("update", name)
     },
-    async removeItem(name) {
-      await unwrap(store().delete(key(name)))
-      notify("remove", name)
-    },
+    removeItem,
     async removeItems(names) {
+      if (listeners.size) {
+        await mapWithLimit(names, kvBatchConcurrency, removeItem)
+        return
+      }
       await unwrap(store().setMany(names.map(name => ({ key: key(name), value: undefined }))))
-      for (const name of names) notify("remove", name)
     },
     async getKeys(keyBase) {
       return (await unwrap(store().list({ prefix: below(keyBase) }))).items.map(item => item.key.slice(prefix.length))

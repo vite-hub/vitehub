@@ -35,8 +35,6 @@ describe("KV unstorage driver", () => {
     const get = vi.fn(async (key: string | string[]) => Array.isArray(key)
       ? new Map(key.map(name => [name, sessions.values.get(name) ?? null]))
       : sessions.get(key))
-    const events = vi.fn()
-    const unwatch = await cache.watch(events)
     await runWithActiveCloudflareEnv({ SESSIONS: { ...sessions, get } }, async () => {
       const store = kv.store("sessions")
       const lookup = vi.spyOn(kv, "store").mockReturnValue(store)
@@ -50,14 +48,32 @@ describe("KV unstorage driver", () => {
         expect(writes).toHaveBeenCalledTimes(1)
         expect([...sessions.values.keys()]).toEqual([])
         expect(lookup).toHaveBeenCalledWith("sessions")
-        expect(events.mock.calls).toEqual([["update", "a"], ["update", "b"], ["remove", "a"], ["remove", "b"]])
       }
       finally {
-        await unwatch()
         writes.mockRestore()
         lookup.mockRestore()
       }
     })
+  })
+
+  it("notifies watchers of successful removals even when another key fails", async () => {
+    const namespace = createCloudflareNamespace()
+    const root = createStorage()
+    const driver = createKVStorageDriver()
+    root.mount("cache", driver)
+    const cache = prefixStorage(root, "cache")
+    const events = vi.fn()
+    const unwatch = await cache.watch(events)
+    await runWithActiveCloudflareEnv({ KV: namespace }, async () => {
+      await cache.setItem("a", "value")
+      namespace.delete = async (key) => {
+        if (key === "b") throw new Error("delete failed")
+        namespace.values.delete(key)
+      }
+      await expect(driver.removeItems(["a", "b"])).rejects.toBeDefined()
+      await vi.waitFor(() => expect(events.mock.calls).toEqual([["update", "a"], ["remove", "a"]]))
+    })
+    await unwatch()
   })
 
   it("maps the `kv` mount 1:1 to the default store, with TTL", async () => {
