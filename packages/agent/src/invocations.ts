@@ -2234,7 +2234,6 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       let unregisterCancellation: (() => void) | undefined
       let cancellationPolling: ReturnType<typeof setInterval> | undefined
       let cancellationRegistration: Promise<void> | undefined
-      let cancellationInitialChecked = false
       const requestCancellation = (reason: unknown = createAgentInvocationCancellationError(recordId)) => {
         if (!cancellation.signal.aborted) cancellation.abort(reason)
       }
@@ -3098,16 +3097,14 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             unregisterCancellation = registerAgentInvocationCancellation(store, recordId, { abort: requestCancellation, driver: () => driverDispatched ? driver : undefined, ownerId: cancellationOwnerId })
             cancellationPolling = setInterval(() => { void pollCancellationRequest().catch(() => undefined) }, CLAIM_RENEW_INTERVAL_MS)
             unrefTimer(cancellationPolling)
-            if (watchOptions?.deferPoll) { cancellationRegistration = Promise.resolve(); return }
           }
+          if (watchOptions?.deferPoll) return
+          if (!cancellationRegistration) cancellationRegistration = pollCancellationRequest(true)
           else {
             await cancellationRegistration
-            if (watchOptions?.deferPoll) return
+            return pollCancellationRequest()
           }
-          const initial = !cancellationInitialChecked
-          const poll = pollCancellationRequest(initial)
-          if (initial) cancellationRegistration = poll.then(() => { cancellationInitialChecked = true })
-          await (initial ? cancellationRegistration : poll)
+          await cancellationRegistration
         },
       }
     },

@@ -1,12 +1,13 @@
 import { gatewayDiagnostics } from "./diagnostics.ts"
 
-import type { AskAnswers, AskChanceCriteria, AskChoiceCriteria, AskChoiceQuestion, AskEntry, AskQuestion, AskQuestions } from "./ask.ts"
+import type { AskAnswers, AskChoiceCriteria, AskChoiceQuestion, AskEntry, AskQuestion, AskQuestions } from "./ask.ts"
 import type { AiGatewayAskError, AiGatewayAskResult, AiGatewayUsage } from "./types.ts"
-import type { IfQuestion, Question as JevQuestion, Questions as JevQuestions, SwitchQuestion } from "advocaat"
 import { isObject } from "@vite-hub/internal/object"
 
 type Advocaat = typeof import("advocaat")
-type AdvocaatQuestion = JevQuestion | IfQuestion | SwitchQuestion
+type JevQuestion = import("advocaat").Question
+type JevQuestions = import("advocaat").Questions
+type AdvocaatQuestion = JevQuestion | import("advocaat").IfQuestion | import("advocaat").SwitchQuestion
 type AdvocaatEntry = Parameters<Advocaat["ask"]>[0]
 
 /** One trace event of a Jev request. ViteHub Agents record these in the Invocation trace. */
@@ -436,14 +437,6 @@ function freezeDeep<T>(value: T): T {
   return value
 }
 
-function ownKeyCount(record: AskQuestions | AskChoiceCriteria | NonNullable<AskChanceCriteria>): number {
-  let count = 0
-  for (const key in record) {
-    if (Object.hasOwn(record, key)) count++
-  }
-  return count
-}
-
 function snapshotQuestion(name: string, question: AskQuestion): { cacheable: boolean, frozen: boolean, snapshot: CachedQuestionSnapshot } {
   const instructionsImmutable = isImmutableValue(question.instructions)
   if (!instructionsImmutable) {
@@ -513,10 +506,11 @@ function snapshotQuestion(name: string, question: AskQuestion): { cacheable: boo
 function matchesPreparedCache(questions: AskQuestions, cached: CachedPreparedQuestions): boolean {
   if (cached.frozen) return true
   const { snapshots } = cached
-  if (ownKeyCount(questions) !== snapshots.length) return false
+  const names = Object.keys(questions)
+  if (names.length !== snapshots.length) return false
   for (let index = 0; index < snapshots.length; index++) {
     const snap = snapshots[index]!
-    if (!Object.hasOwn(questions, snap.name)) return false
+    if (names[index] !== snap.name) return false
     const question = questions[snap.name]
     if (question !== snap.question) return false
     if (question.type !== snap.type || !Object.is(question.instructions, snap.instructions)) return false
@@ -535,10 +529,12 @@ function matchesPreparedCache(questions: AskQuestions, cached: CachedPreparedQue
       }
     }
     else {
-      if (!isObject(criteria) || Array.isArray(criteria) || ownKeyCount(criteria) !== entries.length) return false
+      if (!isObject(criteria) || Array.isArray(criteria)) return false
+      const keys = Object.keys(criteria)
+      if (keys.length !== entries.length) return false
       for (let entryIndex = 0; entryIndex < entries.length; entryIndex++) {
         const [key, value] = entries[entryIndex]!
-        if (!Object.hasOwn(criteria, key) || !Object.is(Reflect.get(criteria, key), value)) return false
+        if (keys[entryIndex] !== key || !Object.is(Reflect.get(criteria, key), value)) return false
       }
     }
   }

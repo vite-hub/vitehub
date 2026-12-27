@@ -296,6 +296,21 @@ describe("gateway.ask()", () => {
     expect(sentPrompts).toEqual(["Is it urgent?", "Is it spam?"])
   })
 
+  it("refreshes prepared question and choice order after reinsertion", () => {
+    const criteria = { groceries: "Food shops.", rent: "Housing." }
+    const category = ask.choice("Which category fits?", criteria)
+    const questions = { category, urgent: ask.if("Is it urgent?") }
+    prepareJevQuestions(questions)
+    Reflect.deleteProperty(questions, "category")
+    questions.category = category
+    expect(prepareJevQuestions(questions).map(item => item.name)).toEqual(["urgent", "category"])
+
+    Reflect.deleteProperty(criteria, "groceries")
+    criteria.groceries = "Food shops."
+    const choice = prepareJevQuestions(questions)[1]!.wire
+    expect("criteria" in choice && Object.keys(choice.criteria ?? {})).toEqual(["rent", "groceries"])
+  })
+
   it("caches prepared questions in a WeakMap with frozen outputs and invalidates on nested mutations", () => {
     const criteria = { groceries: "Food shops.", rent: "Housing." }
     const questions = {
