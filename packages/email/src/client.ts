@@ -78,6 +78,11 @@ export function sendError(error: unknown, driver: string): EmailError {
 }
 
 const storedTtl = "1d"
+const defaultSingleBatchConcurrency = 8
+const driverSingleBatchConcurrency = new Map<string, number>([
+  ["resend", 5],
+  ["smtp", 5],
+])
 
 /** The template that `email.send({ template })` rendered a message from. The driver gets it as `context.meta.template`. */
 export const messageTemplates: WeakMap<EmailMessage, string> = new WeakMap()
@@ -243,16 +248,29 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
               }
             }
           }
-          for (const index of single) {
-            checkDeadline()
-            delivering = true
-            try {
-              outcomes[index] = toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal))
+          if (single.length > 0) {
+            const limit = driverSingleBatchConcurrency.get(driver.name) ?? defaultSingleBatchConcurrency
+            let next = 0
+            let abortedError: unknown
+            const worker = async () => {
+              while (!abortedError && next < single.length) {
+                const index = single[next++]!
+                try {
+                  checkDeadline()
+                  delivering = true
+                  outcomes[index] = toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal))
+                }
+                catch (error) {
+                  if (signal?.aborted) {
+                    abortedError ??= error
+                    return
+                  }
+                  outcomes[index] = [sendError(error, driver.name), undefined]
+                }
+              }
             }
-            catch (error) {
-              if (signal?.aborted) throw error
-              outcomes[index] = [sendError(error, driver.name), undefined]
-            }
+            await Promise.all(Array.from({ length: Math.min(limit, single.length) }, worker))
+            if (abortedError) throw abortedError
           }
         })
       }

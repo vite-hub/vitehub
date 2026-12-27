@@ -171,6 +171,31 @@ describe.each([["SQLite", sqliteStore], ["D1", d1Store], ["Postgres", postgresSt
     expect(store.reads).toBe(1)
   })
 
+  it("invalidates request flag cache on setFlagChoice and reflects live kill-switch toggles immediately", async () => {
+    const store = await install({ ada })
+    const request = new Request("https://app.test/", { headers: { "x-user": "ada" } })
+    expect((await useFlags(request)).newEditor).toBe(false)
+    expect((await setFlagChoice(request, "newEditor", true))[0]).toBeUndefined()
+    expect((await useFlags(request)).newEditor).toBe(true)
+    expect(store.reads).toBe(2)
+
+    await setFlagRule("newEditor", { value: false })
+    expect((await useFlags(new Request("https://app.test/", { headers: { "x-user": "ada" } }))).newEditor).toBe(false)
+    await setFlagRule("newEditor", { value: true })
+    expect((await useFlags(new Request("https://app.test/", { headers: { "x-user": "ada" } }))).newEditor).toBe(true)
+    await clearFlagRule("newEditor")
+    expect((await useFlags(new Request("https://app.test/", { headers: { "x-user": "ada" } }))).newEditor).toBe(true)
+  })
+
+  it("evaluates large allowlists and multi-role rules accurately", async () => {
+    await install()
+    const allowlist = Array.from({ length: 500 }, (_, index) => `member_${index}`)
+    await setFlagRule("listLayout", { value: "grid", users: allowlist, roles: ["ops", "admin"] })
+    expect((await useFlags({ user: { id: "member_499" } })).listLayout).toBe("grid")
+    expect((await useFlags({ user: { id: "outsider", role: "viewer, ops" } })).listLayout).toBe("grid")
+    expect((await useFlags({ user: { id: "outsider", role: "viewer" } })).listLayout).toBe("list")
+  })
+
   it("keeps one stored rule and one choice when writes to the same flag overlap", async () => {
     const store = await install()
     const layouts = ["list", "grid", "list", "grid", "grid", "list"] as const
@@ -571,5 +596,15 @@ describe("percent", () => {
     for (const user of ten) expect(twenty.has(user)).toBe(true)
     expect(ten.size / users.length).toBeGreaterThan(0.07)
     expect(ten.size / users.length).toBeLessThan(0.13)
+  })
+
+  it("evicts older entries cleanly when more than 256 distinct rules pass through the LRU cache", async () => {
+    installFlags({ definition, store: await sqliteStore() })
+    for (let index = 0; index < 260; index += 1) {
+      await setFlagRule("newEditor", { value: index % 2 === 0, users: [`lru_user_${index}`] })
+    }
+    expect((await useFlags({ user: { id: "lru_user_259" } })).newEditor).toBe(false)
+    await setFlagRule("newEditor", { value: true, users: ["lru_user_259"] })
+    expect((await useFlags({ user: { id: "lru_user_259" } })).newEditor).toBe(true)
   })
 })

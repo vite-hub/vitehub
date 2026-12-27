@@ -1161,3 +1161,45 @@ describe("toMcpToolResult", () => {
     expect(toMcpToolResult([1, 2])).toEqual({ content: [{ text: "[1,2]", type: "text" }], isError: false })
   })
 })
+
+describe("lazy resolution for large MCP catalogs", () => {
+  it("resolves only the requested tool, prompt, or resource and preserves unknown-item error codes", async () => {
+    const tools: Record<string, McpToolDefinition> = {}
+    for (let index = 0; index < 100; index += 1) {
+      tools[`tool_${index}`] = defineMcpTool({
+        description: `Tool ${index}.`,
+        input: z.object({ n: z.number() }),
+        handler: ({ n }) => ({ index, n }),
+      })
+    }
+    const prompts: Record<string, McpPromptDefinition> = {
+      greet: { description: "Greet.", handler: () => "Hello" },
+    }
+    const resources: Record<string, McpResourceDefinition> = {
+      doc: { uri: "docs://guide", handler: () => "Guide" },
+      item: {
+        uriTemplate: "items://{id}",
+        list: () => [{ uri: "items://1" }],
+        handler: (_uri, { variables }) => `Item ${variables.id}`,
+      },
+    }
+    const handler = createMcpHandler({ name: "large", route: "/mcp", tools, prompts, resources })
+    const call = async (method: string, params?: unknown) => {
+      const response = await handler(event({ id: 1, jsonrpc: "2.0", method, ...(params ? { params } : {}) }))
+      return await response.json() as Answer
+    }
+
+    expect((await call("tools/call", { arguments: { n: 7 }, name: "tool_99" })).result.content).toEqual([{ text: '{"index":99,"n":7}', type: "text" }])
+    expect((await call("tools/call", { name: "missing_tool" })).error?.code).toBe(-32602)
+    expect((await call("prompts/get", { name: "greet" })).result.messages).toEqual([{ content: { text: "Hello", type: "text" }, role: "user" }])
+    expect((await call("prompts/get", { name: "missing_prompt" })).error?.code).toBe(-32602)
+    expect((await call("prompts/get", { name: "" })).error?.code).toBe(-32602)
+    expect((await call("resources/read", { uri: "docs://guide" })).result.contents).toEqual([{ text: "Guide", uri: "docs://guide" }])
+    expect((await call("resources/read", { uri: "items://42" })).result.contents).toEqual([{ text: "Item 42", uri: "items://42" }])
+    expect((await call("resources/read", { uri: "items://missing/extra" })).error?.code).toBe(-32002)
+    expect((await call("resources/list")).result.resources).toEqual([
+      { name: "doc", uri: "docs://guide" },
+      { name: "items://1", uri: "items://1" },
+    ])
+  })
+})

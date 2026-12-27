@@ -284,6 +284,36 @@ describe("createEmail", () => {
     expectTypeOf(error?.toJSON().retryable).toEqualTypeOf<boolean | undefined>()
     expect(error?.toJSON().retryable).toBe(true)
   })
+
+  it("runs single-send batch fallbacks with bounded concurrency and preserves result indices", async () => {
+    let inFlight = 0
+    let maxInFlight = 0
+    const driver: EmailDriver = {
+      name: "concurrent-single",
+      async send(item) {
+        inFlight += 1
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 15))
+        inFlight -= 1
+        if (item.subject === "fail-3") return [emailProviderError("concurrent-single", "PROVIDER", "rejected"), undefined]
+        return [undefined, { at: new Date(), driver: "concurrent-single", id: item.subject }]
+      },
+    }
+    const client = createEmail({ driver })
+    const batch = Array.from({ length: 16 }, (_, index) => ({
+      ...message,
+      subject: index === 3 ? "fail-3" : `msg-${index}`,
+    }))
+
+    const result = await client.sendBatch(batch)
+
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(8)
+    expect(result.created.map(item => [item.index, item.id])).toEqual(
+      batch.flatMap((item, index) => index === 3 ? [] : [[index, item.subject]]),
+    )
+    expect(result.errors).toMatchObject([{ index: 3, error: { code: "EMAIL_PROVIDER_FAILED" } }])
+  })
 })
 
 it("reports a missing configured Email provider", async () => {

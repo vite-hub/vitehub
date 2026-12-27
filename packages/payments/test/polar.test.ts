@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto"
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { polar } from "../src/index.ts"
@@ -59,6 +61,30 @@ it("rejects stale and forged notifications before fetching the Polar order", asy
   expect((await runtime.fetch(notification("order.paid", 301))).status).toBe(400)
   expect((await runtime.fetch(notification("order.paid", 0, "wrong"))).status).toBe(400)
   expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it("accepts up to 32 Polar signature tokens and rejects tampered headers or >32 tokens", async () => {
+  const { runtime, fetcher, current } = await shop()
+  const time = String(Math.floor(Date.now() / 1000))
+  const body = JSON.stringify({ type: "order.paid", data: paid })
+  const valid = createHmac("sha256", "polar_secret").update(`msg.${time}.${body}`).digest("base64")
+  const makeRequest = (signatureHeader: string, requestBody = body) => new Request("https://shop.test/_vitehub/payments/webhook", {
+    method: "POST",
+    body: requestBody,
+    headers: { "webhook-id": "msg", "webhook-timestamp": time, "webhook-signature": signatureHeader },
+  })
+
+  expect((await runtime.fetch(makeRequest("v1,bad1 v1,bad2"))).status).toBe(400)
+  expect((await runtime.fetch(makeRequest(`v1,${valid}`, `${body} `))).status).toBe(400)
+  expect((await runtime.fetch(makeRequest("v2,notv1 v1,"))).status).toBe(400)
+
+  const overCap = [...Array.from({ length: 32 }, (_, index) => `v1,bad${index}`), `v1,${valid}`].join(" ")
+  expect((await runtime.fetch(makeRequest(overCap))).status).toBe(400)
+  expect(fetcher).toHaveBeenCalledOnce()
+
+  current(paid)
+  const atCap = [...Array.from({ length: 31 }, (_, index) => `v1,bad${index}`), `v1,${valid}`].join(" ")
+  expect((await runtime.fetch(makeRequest(atCap))).status).toBe(200)
 })
 
 it("does not deliver a stale paid event after Polar refunded the payment", async () => {
