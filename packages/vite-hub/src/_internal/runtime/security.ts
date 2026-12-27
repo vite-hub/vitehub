@@ -1,6 +1,6 @@
 import { HTTPError } from "nitro/h3"
 import { defineDiagnostics } from "nostics"
-import type { NodeServerRequest, ServerRequest } from "srvx"
+import type { NodeServerRequest, NodeServerResponse, ServerRequest } from "srvx"
 import { limitRequestBody } from "srvx/body-limit"
 
 /** The resolved `vitehub({ security })` options that the generated Nitro plugin passes. */
@@ -85,7 +85,12 @@ export function addSecurityHeaders(response: Response, headers: SecurityPolicy["
   }
 }
 
-function bufferedNodeRequest(source: NodeServerRequest, body: ArrayBuffer | null): NodeServerRequest {
+function isBodyTooLargeError(error: unknown): boolean {
+  if (error instanceof HTTPError && error.status === 413) return true
+  return typeof error === "object" && error !== null && "cause" in error && isBodyTooLargeError(Reflect.get(error, "cause"))
+}
+
+function emptyNodeRequest(source: NodeServerRequest): NodeServerRequest {
   const { IncomingMessage } = process.getBuiltinModule("node:http")
   const request = new IncomingMessage(source.socket)
   request.httpVersion = source.httpVersion
@@ -105,9 +110,83 @@ function bufferedNodeRequest(source: NodeServerRequest, body: ArrayBuffer | null
     })
   }
   request.complete = true
-  if (body) request.push(Buffer.from(body))
   request.push(null)
   return request
+}
+
+function guardNodeRequest(req: NodeServerRequest, res: NodeServerResponse | undefined, limit: number): () => boolean {
+  let bytes = req.readableLength
+  let overflow: HTTPError | undefined
+  let emitted = false
+
+  const markOverflow = () => {
+    if (overflow) return
+    overflow = bodyTooLargeError(limit)
+    req.pause()
+    if (res && !res.headersSent && req.httpVersion !== "2.0") res.setHeader("connection", "close")
+  }
+
+  if (bytes > limit) markOverflow()
+
+  const deliver = () => {
+    if (!overflow || emitted) return
+    if (req.listenerCount("error") > 0) {
+      emitted = true
+      req.emit("error", overflow)
+    }
+  }
+
+  const originalPush = req.push
+  req.push = function (chunk: unknown, encoding?: BufferEncoding) {
+    if (overflow) return false
+    if (res?.writableEnded) return Reflect.apply(originalPush, this, [chunk, encoding])
+    if (chunk !== null && chunk !== undefined) {
+      bytes += typeof chunk === "string"
+        ? Buffer.byteLength(chunk, encoding)
+        : ArrayBuffer.isView(chunk)
+          ? chunk.byteLength
+          : 0
+      if (bytes > limit) {
+        markOverflow()
+        deliver()
+        return false
+      }
+    }
+    return Reflect.apply(originalPush, this, [chunk, encoding])
+  }
+
+  const originalRead = req.read
+  req.read = function (size?: number) {
+    if (overflow) {
+      queueMicrotask(deliver)
+      return null
+    }
+    return Reflect.apply(originalRead, this, size === undefined ? [] : [size])
+  }
+
+  const scheduleDeliver = (event: string | symbol) => {
+    if (overflow && !emitted && (event === "error" || event === "data" || event === "readable")) {
+      queueMicrotask(deliver)
+    }
+  }
+
+  const originalOn = req.on
+  function guardedOn(this: NodeServerRequest, event: string | symbol, listener: (...args: unknown[]) => void) {
+    const result = Reflect.apply(originalOn, this, [event, listener])
+    scheduleDeliver(event)
+    return result
+  }
+
+  const originalPrepend = req.prependListener
+  function guardedPrepend(this: NodeServerRequest, event: string | symbol, listener: (...args: unknown[]) => void) {
+    const result = Reflect.apply(originalPrepend, this, [event, listener])
+    scheduleDeliver(event)
+    return result
+  }
+
+  Object.assign(req, { on: guardedOn, addListener: guardedOn, prependListener: guardedPrepend })
+
+  return () => emitted
 }
 
 /**
@@ -115,8 +194,8 @@ function bufferedNodeRequest(source: NodeServerRequest, body: ArrayBuffer | null
  * every route, middleware, error page, and static file that Nitro serves. A body whose `Content-Length` is over
  * `maxBodySize` gets 413 before any middleware or route runs. A body without `Content-Length` is counted while a route
  * reads it, and the read fails with a 413 `HTTPError` when it passes the limit. On Node, native handlers write to the
- * original response, so it gets the missing headers when it sends them. With `maxBodySize`, the Node body is checked and buffered
- * before dispatch, and native handlers read the buffered body.
+ * original response, so it gets the missing headers when it sends them. With `maxBodySize`, Node request streams are
+ * enforced lazily as chunks arrive without buffering the body ahead of routing or cloning the `Request`.
  */
 export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy): void {
   const fetch = nitroApp.fetch
@@ -137,41 +216,53 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
       if ("writeHeader" in live) Object.assign(live, { writeHeader: live.writeHead })
     }
     let input = request
+    let nodeOverflow: (() => boolean) | undefined
     if (maxBodySize !== undefined) {
       if (declaredLength(request) > maxBodySize) return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
-      if (request.body !== null) input = limitBody(request, maxBodySize)
-      if (node && (input.body !== null || nodeRequestHasBody(node.req))) {
-        let body: ArrayBuffer | null = null
-        try {
-          if (input.body) body = await input.arrayBuffer()
+      if (node) {
+        if ("rawBody" in node.req && Buffer.isBuffer(node.req.rawBody) && node.req.rawBody.byteLength > maxBodySize) {
+          return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
         }
-        catch (error) {
-          if (error instanceof HTTPError && error.status === 413) return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
-          throw error
+        const method = request.method
+        if (method === "GET" || method === "HEAD") {
+          if (nodeRequestHasBody(node.req)) {
+            const req = emptyNodeRequest(node.req)
+            if (live) {
+              const parsed = live.req
+              Object.defineProperty(live, "req", { value: req })
+              live.prependOnceListener("finish", () => Object.defineProperty(live, "req", { value: parsed }))
+            }
+            const runtime = { ...source.runtime, node: { ...node, req } }
+            input = new Proxy(request, {
+              get(target, prop) {
+                if (prop === "runtime") return runtime
+                const value = Reflect.get(target, prop, target)
+                return typeof value === "function" ? value.bind(target) : value
+              },
+            })
+          }
         }
-        const req = bufferedNodeRequest(node.req, body)
-        const res = node.res
-        if (res) {
-          const parsed = res.req
-          Object.defineProperty(res, "req", { value: req })
-          res.prependOnceListener("finish", () => Object.defineProperty(res, "req", { value: parsed }))
+        else {
+          nodeOverflow = guardNodeRequest(node.req, live, maxBodySize)
         }
-        input = Object.assign(new Request(source.url, {
-          method: source.method,
-          headers: source.headers,
-          signal: source.signal,
-          body,
-        }), {
-          _url: source._url,
-          runtime: { ...source.runtime, node: { ...node, req } },
-          context: source.context,
-          ip: source.ip,
-          waitUntil: source.waitUntil,
-        })
-        Object.defineProperty(input, "url", { get: () => source.url })
+      }
+      else if (request.body !== null) {
+        input = limitBody(request, maxBodySize)
       }
     }
-    const response: Response = await Reflect.apply(fetch, nitroApp, [input, ...rest])
+    let response: Response
+    try {
+      response = await Reflect.apply(fetch, nitroApp, [input, ...rest])
+    }
+    catch (error) {
+      if (maxBodySize !== undefined && (nodeOverflow?.() || isBodyTooLargeError(error)) && !live?.headersSent) {
+        return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
+      }
+      throw error
+    }
+    if (maxBodySize !== undefined && nodeOverflow?.() && !live?.headersSent && (response.status === 413 || response.status === 500)) {
+      return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
+    }
     if (headers.length === 0) return response
     if (live) {
       let hasLiveHeader = false

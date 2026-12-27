@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { forwardedRequestOrigin, isSecureOrigin, matchesPublicOrigin } from "../src/runtime/request-origin.ts"
+import { forwardedRequestOrigin, isSecureOrigin, matchesPublicOrigin, resolveForwardedOriginURL } from "../src/runtime/request-origin.ts"
 
 function origin(host: string) {
   return forwardedRequestOrigin(new Request("http://internal.local/resource", {
@@ -26,6 +26,26 @@ describe("forwarded host authority", () => {
     ["public.example, proxy.local", "https://public.example"],
   ])("accepts host %s", (host, expected) => {
     expect(origin(host)).toBe(expected)
+  })
+
+  it("reuses the parsed URL when forwarded headers are absent or match the request origin", () => {
+    const direct = new Request("https://public.example/docs")
+    const directUrl = new URL(direct.url)
+    expect(resolveForwardedOriginURL(direct, directUrl)).toBe(directUrl)
+
+    const matching = new Request("https://public.example/docs", {
+      headers: { "x-forwarded-proto": "https", "x-forwarded-host": "public.example" },
+    })
+    const matchingUrl = new URL(matching.url)
+    expect(resolveForwardedOriginURL(matching, matchingUrl)).toBe(matchingUrl)
+
+    const proxied = new Request("http://10.0.0.5:3000/docs", {
+      headers: { "x-forwarded-proto": "https", "x-forwarded-host": "public.example" },
+    })
+    const proxiedUrl = new URL(proxied.url)
+    const resolved = resolveForwardedOriginURL(proxied, proxiedUrl)
+    expect(resolved).not.toBe(proxiedUrl)
+    expect(resolved.origin).toBe("https://public.example")
   })
 })
 

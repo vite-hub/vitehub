@@ -274,19 +274,48 @@ describe.each([
     expect(runs).toEqual({ 1: 1, 2: 1 })
   })
 
-  it.each([false, true])("reads each tag record once on a warm hit (swr: %s)", async (swr) => {
+  it.each([false, true])("batches tag reads into one lookup on a warm hit (swr: %s)", async (swr) => {
     const getPost = defineCachedFunction(async (id: string) => `post ${id}`, { getKey: id => id, maxAge: 3600, name: "post-reads", swr, tags: id => ["posts", `post:${id}`], waitUntil })
 
     await getPost("1")
     await settle()
     tick()
 
-    const spy = vi.spyOn(root(), "getItem")
+    const getItemSpy = vi.spyOn(root(), "getItem")
+    const getItemsSpy = vi.spyOn(root(), "getItems")
     expect(await getPost("1")).toBe("post 1")
-    const tagReads = spy.mock.calls.filter(([key]) => String(key).includes("tags:")).length
-    spy.mockRestore()
+    const singleTagReads = getItemSpy.mock.calls.filter(([key]) => String(key).includes("tags:")).length
+    const batchTagReads = getItemsSpy.mock.calls.filter(([items]) => items.some(item => String(typeof item === "string" ? item : item.key).includes("tags:")))
+    getItemSpy.mockRestore()
+    getItemsSpy.mockRestore()
 
-    expect(tagReads).toBe(2)
+    expect(singleTagReads).toBe(0)
+    expect(batchTagReads).toHaveLength(1)
+    expect(batchTagReads[0]![0]).toHaveLength(2)
+  })
+
+  it("batches multi-tag handler lookups and avoids double-fetching unchanged tags", async () => {
+    const tags = Array.from({ length: 10 }, (_, index) => `tag-${index}`)
+    let runs = 0
+    const app = new H3().get("/page", defineCachedHandler(() => `page v${++runs}`, { maxAge: 3600, tags, waitUntil }))
+
+    const getItemSpy = vi.spyOn(root(), "getItem")
+    const getItemsSpy = vi.spyOn(root(), "getItems")
+
+    expect(await (await app.fetch(new Request("http://localhost/page"))).text()).toBe("page v1")
+    await settle()
+    expect(getItemSpy.mock.calls.filter(([key]) => String(key).includes("tags:"))).toHaveLength(0)
+    expect(getItemsSpy).toHaveBeenCalledTimes(1)
+
+    tick()
+    getItemSpy.mockClear()
+    getItemsSpy.mockClear()
+    expect(await (await app.fetch(new Request("http://localhost/page"))).text()).toBe("page v1")
+    expect(getItemSpy.mock.calls.filter(([key]) => String(key).includes("tags:"))).toHaveLength(0)
+    expect(getItemsSpy).toHaveBeenCalledTimes(1)
+
+    getItemSpy.mockRestore()
+    getItemsSpy.mockRestore()
   })
 
   it("rejects empty tags with a diagnostic", async () => {

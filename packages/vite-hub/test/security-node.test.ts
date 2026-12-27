@@ -163,4 +163,76 @@ describe("native Node security", () => {
       expect((await send("/own")).headers["x-frame-options"]).toBe("DENY")
     })
   })
+
+  it("streams chunks to a Node handler before the client finishes sending and does not buffer on early 401", async () => {
+    let firstChunkSeen = () => {}
+    const sawFirstChunk = new Promise<void>(resolve => (firstChunkSeen = resolve))
+    const app = {
+      fetch: async (request: ServerRequest) => {
+        const path = new URL(request.url).pathname
+        if (path === "/auth") return new Response("unauthorized", { status: 401 })
+        let total = 0
+        for await (const chunk of request.body!) {
+          total += chunk.byteLength
+          firstChunkSeen()
+        }
+        return Response.json({ total })
+      },
+    }
+    installSecurity(app, { headers: defaults, maxBodySize: 1024 })
+    const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1", silent: true })
+    await server.ready()
+    try {
+      const streamed = await new Promise<Answer>((resolve, reject) => {
+        const req = httpRequest(new URL("/stream", server.url), { method: "POST", headers: { "transfer-encoding": "chunked" } }, (res) => {
+          let text = ""
+          res.on("data", chunk => text += chunk)
+          res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body: text }))
+        })
+        req.on("error", reject)
+        req.write("hello-")
+        void sawFirstChunk.then(() => {
+          req.write("world")
+          req.end()
+        })
+      })
+      expect(streamed.status).toBe(200)
+      expect(JSON.parse(streamed.body)).toEqual({ total: 11 })
+
+      const early = await new Promise<Answer>((resolve, reject) => {
+        const req = httpRequest(new URL("/auth", server.url), { method: "POST", headers: { "transfer-encoding": "chunked" } }, (res) => {
+          let text = ""
+          res.on("data", chunk => text += chunk)
+          res.on("end", () => {
+            req.destroy()
+            resolve({ status: res.statusCode, headers: res.headers, body: text })
+          })
+        })
+        req.on("error", (err: NodeJS.ErrnoException) => {
+          if (err.code !== "ECONNRESET") reject(err)
+        })
+        req.write("part-1")
+      })
+      expect(early.status).toBe(401)
+      expect(early.headers["x-frame-options"]).toBe("SAMEORIGIN")
+    }
+    finally {
+      await server.close(true)
+    }
+  })
+
+  it("rejects an oversized chunked POST even when the handler reads the body after an async pause", async () => {
+    const delayed = toFetchHandler(async (req: IncomingMessage, res: ServerResponse) => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+      let size = 0
+      for await (const chunk of req) size += chunk.length
+      res.end(JSON.stringify({ size }))
+    })
+    await withServer(delayed, { headers: defaults, maxBodySize: 16 }, async (send) => {
+      const large = await send("/", { method: "POST", body: "x".repeat(64), length: false })
+      expect(large.status).toBe(413)
+      expect(large.headers["x-frame-options"]).toBe("SAMEORIGIN")
+      expect(JSON.parse(large.body)).toMatchObject({ data: { code: "VITE_HUB_REQUEST_BODY_TOO_LARGE" } })
+    })
+  })
 })
