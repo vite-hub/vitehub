@@ -1,4 +1,5 @@
-import { and, eq, inArray, isNotNull, isNull, like } from "drizzle-orm"
+import { and, eq, gte, inArray, is, isNotNull, isNull, lt, sql } from "drizzle-orm"
+import { PgTable } from "drizzle-orm/pg-core"
 
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
@@ -84,13 +85,18 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
   const { database } = input
   const logOptions = (thread?: string) => ({ ...(thread ? { thread } : {}), ...(input.waitUntil ? { waitUntil: input.waitUntil } : {}) })
   const links = input.table ?? commentForge
+  const postgres = is(links, PgTable)
+  const cleanupWhere = postgres
+    ? and(isNull(links.threadId), gte(sql`${links.id} collate "C"`, "cleanup:"), lt(sql`${links.id} collate "C"`, "cleanup;"))
+    : and(gte(links.id, "cleanup:"), lt(links.id, "cleanup;"))
   const store = {
     get: async (id: string) => await input.store.getById(id) ?? undefined,
-    threadOf: async (messageId: string) => (await input.store.getByMessage(messageId))?.id,
+    getMany: (ids: readonly string[]) => input.store.getByIds(ids),
   }
   const github = input.github ?? createGitHubClient({ ...(options.apiUrl ? { apiUrl: options.apiUrl } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) })
   const title = options.title ?? "Preview comments"
   const inOrder = serial()
+  const summarySlots = new Map<string, { active: Promise<void>, queued?: { promise: Promise<void>, extraIds: Set<string> } }>()
 
   async function rowsOfThread(threadId: string): Promise<LinkRow[]> {
     return await database.select().from(links).where(eq(links.threadId, threadId))
@@ -153,7 +159,7 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
 
   /** Cleanup rows are independent of thread membership, so even a deleted thread can retry its remote deletions. */
   async function retryCleanup(): Promise<void> {
-    const pending = await database.select().from(links).where(like(links.id, "cleanup:%"))
+    const pending = await database.select().from(links).where(cleanupWhere)
     for (const existing of pending) {
       try {
         await removeLink(existing, () => github.appToken(existing.repository))
@@ -234,6 +240,7 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
           await save(comment.id, { digest: hash, error: null })
         }
         else if (existing.error) await save(comment.id, { error: null })
+        else return
       }
       catch (error) {
         await save(comment.id, { error: message(error) })
@@ -281,12 +288,12 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
     }
   }
 
-  async function summaryBody(at: CommentsForgeTarget, extraId?: string): Promise<string | undefined> {
+  async function summaryBody(at: CommentsForgeTarget, extraIds?: ReadonlySet<string>): Promise<string | undefined> {
     const rows = await database.select().from(links)
       .where(and(eq(links.repository, at.repository), eq(links.pullRequest, at.pullRequest), isNotNull(links.threadId)))
     const ids = new Set(rows.map(item => item.threadId!))
-    if (extraId) ids.add(extraId)
-    const threads = (await Promise.all([...ids].map(threadId => store.get(threadId)))).filter(thread => thread !== undefined)
+    if (extraIds) for (const extraId of extraIds) ids.add(extraId)
+    const threads = await store.getMany([...ids])
     if (!threads.length) return
     const byId = new Map(rows.map(item => [item.id, item]))
     return renderSummary({
@@ -298,14 +305,14 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
     })
   }
 
-  async function syncSummary(at: CommentsForgeTarget, extra?: CommentThread): Promise<void> {
-    await inOrder(`summary:${at.repository}#${at.pullRequest}`, async () => {
-      const id = `summary:${at.repository}#${at.pullRequest}`
+  function syncSummary(at: CommentsForgeTarget, extra?: CommentThread): Promise<void> {
+    const id = `summary:${at.repository}#${at.pullRequest}`
+    const run = async (extraIds: ReadonlySet<string>): Promise<void> => {
       let appToken: string | undefined
       const token = async () => appToken ??= await github.appToken(at.repository)
       while (true) {
         const existing = await row(id)
-        const body = await summaryBody(at, extra?.id)
+        const body = await summaryBody(at, extraIds)
         if (body === undefined) {
           if (existing) await removeLink(existing, token)
           return
@@ -337,7 +344,40 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
           throw error
         }
       }
+    }
+
+    const slot = summarySlots.get(id)
+    if (!slot) {
+      const extraIds = new Set<string>(extra ? [extra.id] : [])
+      const active = Promise.resolve().then(() => run(extraIds))
+      summarySlots.set(id, { active })
+      void active.catch(() => {}).finally(() => {
+        const current = summarySlots.get(id)
+        if (current && current.active === active && !current.queued) summarySlots.delete(id)
+      })
+      return active
+    }
+    if (slot.queued) {
+      if (extra) slot.queued.extraIds.add(extra.id)
+      return slot.queued.promise
+    }
+    const extraIds = new Set<string>(extra ? [extra.id] : [])
+    const queued: { promise: Promise<void>, extraIds: Set<string> } = { extraIds, promise: Promise.resolve() }
+    const next = slot.active.catch(() => {}).then(() => {
+      const current = summarySlots.get(id)
+      if (current && current.queued === queued) {
+        current.active = next
+        current.queued = undefined
+      }
+      return run(extraIds)
     })
+    queued.promise = next
+    slot.queued = queued
+    void next.catch(() => {}).finally(() => {
+      const current = summarySlots.get(id)
+      if (current && current.active === next && !current.queued) summarySlots.delete(id)
+    })
+    return next
   }
 
   async function syncThread(threadId: string): Promise<void> {
@@ -371,13 +411,23 @@ export function createForgeSync(options: CommentsForgeOptions, input: { database
 
     thread = await store.get(threadId)
     const live = new Set(thread?.messages.map(comment => comment.id) ?? [])
-    for (const gone of rows.filter(item => !live.has(item.id))) {
+    const removed = rows.filter(item => !live.has(item.id))
+    for (const gone of removed) {
       await removeLink(gone, token)
     }
     if (thread) {
+      const rowById = new Map(rows.map(item => [item.id, item]))
+      let liveIds: Set<string> | undefined = removed.length ? undefined : live
       for (const comment of thread.messages) {
-        if (await store.threadOf(comment.id) !== threadId) continue
-        await syncComment(thread, comment, rows.find(item => item.id === comment.id), at, token)
+        const existing = rowById.get(comment.id)
+        if (existing?.remoteId && !existing.error && existing.digest === digest(renderComment(thread, comment, existing.postedAs ?? "app"))) continue
+        if (!liveIds) {
+          const current = await store.get(threadId)
+          liveIds = new Set(current?.messages.map(item => item.id) ?? [])
+        }
+        if (!liveIds.has(comment.id)) continue
+        await syncComment(thread, comment, existing, at, token)
+        liveIds = undefined
       }
       while (true) {
         const latest = await store.get(threadId)
