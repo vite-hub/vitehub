@@ -131,12 +131,12 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
     if (isRecord(progress) && isString(progress.cursor)) await deleteObjects([marker])
   }
 
-  async function advanceBackfill(excluding?: string, targetHash?: string): Promise<boolean> {
+  async function advanceBackfillAndShouldRecheck(excluding?: string, targetHash?: string): Promise<boolean> {
     const marker = hashPath("initialized")
     const progress = await readJson(marker, { fresh: true })
     if (isRecord(progress) && progress.initialized === true) {
       initialized = true
-      return false
+      return true
     }
     const cursor = isRecord(progress) && isString(progress.cursor) ? progress.cursor : null
     const page = await deps.listRecordBatch(cursor, legacyScanConcurrency).catch((error: unknown) => {
@@ -163,14 +163,15 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
     })
     await writeJson(marker, page.cursor ? { cursor: page.cursor } : { initialized: true })
     initialized = !page.cursor
-    return Boolean(targetHash && groups.has(targetHash))
+    return cursor !== null || Boolean(targetHash && groups.has(targetHash))
   }
 
   async function readHashIndex(hash: string, excluding?: string, advance = true) {
     const path = hashPath(hash)
+    const shouldAdvance = advance && !initialized
     const entry = parseHashIndex(await readJson(path, { fresh: true }))
-    if (entry || initialized || !advance) return entry
-    if (!await advanceBackfill(excluding, hash)) return undefined
+    if (entry || !shouldAdvance) return entry
+    if (!await advanceBackfillAndShouldRecheck(excluding, hash)) return undefined
     return parseHashIndex(await readJson(path, { fresh: true }))
   }
 
@@ -207,7 +208,7 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
 
   async function findUnindexedOwner(hash: string): Promise<MediaRecord | undefined> {
     while (!initialized) {
-      if (!await advanceBackfill(undefined, hash)) continue
+      if (!await advanceBackfillAndShouldRecheck(undefined, hash)) continue
       const owner = await findByHash(hash, false)
       if (owner) return owner
     }

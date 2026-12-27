@@ -417,13 +417,33 @@ describe("media O(1) hash and crop-replacement indexes", () => {
     expect(await driver.head(refPath)).toBeNull()
   })
 
-  it("skips the redundant second hash-index GET when backfill is initialized or misses the target hash", async () => {
+  it("deduplicates when a peer completes backfill after the initial hash miss", async () => {
+    const { driver, storage } = createTestStore()
+    const owner = ok(await storage.media.put("owner.txt", "same"))
+    const index = `${mediaHashesPrefix}${owner.hash}.json`
+    await driver.delete([index, `${mediaHashesPrefix}initialized.json`])
+    const peer = createBlobStorage(driver, "default", { images: false })
+    const reader = createBlobStorage({
+      ...driver,
+      async get(pathname, options) {
+        const result = await driver.get(pathname, options)
+        if (pathname === index && !result) {
+          ok(await peer.media.put("peer.txt", "same", { dedupe: true }))
+        }
+        return result
+      },
+    }, "default", { images: false })
+
+    expect(ok(await reader.media.put("probe.txt", "same", { dedupe: true })).pathname).toBe(owner.pathname)
+    expect(await driver.head("probe.txt")).toBeFalsy()
+  })
+
+  it("skips the second hash-index GET after local initialization or a first-page miss", async () => {
     const { driver, storage } = createTestStore()
     ok(await storage.media.put("seed.txt", "seed"))
 
-    const coldInitialized = createBlobStorage(driver, "default", { images: false })
     const initializedGetSpy = vi.spyOn(driver, "get")
-    const fresh = ok(await coldInitialized.media.put("fresh.txt", "unique-1"))
+    const fresh = ok(await storage.media.put("fresh.txt", "unique-1"))
     expect(initializedGetSpy.mock.calls.filter(([pathname]) => pathname === `${mediaHashesPrefix}${fresh.hash}.json`)).toHaveLength(1)
     initializedGetSpy.mockRestore()
 
