@@ -1,5 +1,6 @@
+import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
-import { admin } from "better-auth/plugins";
+import { admin, customSession } from "better-auth/plugins";
 import { describe, expect, it, vi } from "vitest";
 import { createAuthConsole, describeAuthConsoleFields } from "../src/console-runtime.ts";
 import { getAuthForDefinition } from "../src/internal/server.ts";
@@ -546,6 +547,31 @@ describe("Auth Console with real Better Auth plugins", () => {
       reason: "Your app session does not have this Better Auth permission.",
     });
     expect(sessionReads).toBeLessThanOrEqual(1);
+  });
+
+  it.each(["custom session", "dynamic host"])("checks the stored role with request headers for a %s", async (scenario) => {
+    const dynamic = scenario === "dynamic host";
+    const db = memoryTables();
+    const auth = betterAuth({
+      database: memoryAdapter(db),
+      secret: "vitehub-console-permissions-abcdefghijklmnopqrstuvwxyz",
+      baseURL: dynamic ? { allowedHosts: ["localhost:3000"], protocol: "http" } : "http://localhost:3000",
+      emailAndPassword: { enabled: true },
+      plugins: dynamic ? [admin()] : [admin(), customSession(async ({ session, user }) => ({ session, user: { ...user, role: "admin" } }))],
+    });
+    const origin = "http://localhost:3000";
+    const headers = new Headers({ host: "localhost:3000", origin });
+    const response = await auth.api.signUpEmail({
+      headers,
+      asResponse: true,
+      body: { name: "User", email: "user@example.com", password: "example-password" },
+    });
+    expect(response.status).toBe(200);
+    if (dynamic) db.user[0]!.role = "admin";
+    headers.set("cookie", cookieHeader(response));
+    const request = new Request(origin, { headers });
+    const description = await data(createAuthConsole(auth).describe(request));
+    expect(description.actions.ban.enabled).toBe(dynamic);
   });
 
   it("preserves adminUserIds permissions when the operator has no role string, and denies missing roles otherwise", async () => {

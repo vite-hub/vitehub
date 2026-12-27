@@ -400,7 +400,8 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     const run = endpoint("userHasPermission");
     if (!run) return { ok: false };
     try {
-      if (session) {
+      const needsHeaders = typeof ctx.options.baseURL === "object" || ctx.options.plugins?.some((plugin) => plugin.endpoints?.getSession);
+      if (session && !needsHeaders) {
         const admin = adminPlugin(ctx.options);
         const role = string(session.user.role);
         if (!admin.userIds.includes(string(session.user.id)) && role) {
