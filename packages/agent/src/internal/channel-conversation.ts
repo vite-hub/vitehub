@@ -220,26 +220,24 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
   }
   for (const [id, entry] of labeled) list.push(transcriptEntry(entry, id))
   if (unlabeled.length) {
-    const byRoleAndText = new Map<string, Entry[]>()
-    for (const other of list) {
-      if (other.time === undefined) continue
-      const key = `${other.message.role}\0${other.normalizedText}`
-      const group = byRoleAndText.get(key)
-      if (group) group.push(other)
-      else byRoleAndText.set(key, [other])
+    const unmatchedTimes = new Map<string, number[]>()
+    for (const { message, normalizedText, time } of list) {
+      if (time === undefined) continue
+      const id = `${message.role}:${normalizedText}`
+      const matches = unmatchedTimes.get(id)
+      if (matches) matches.push(time)
+      else unmatchedTimes.set(id, [time])
     }
-    const absorbed = new Set<Entry>()
     for (const entry of unlabeled) {
-      const body = normalized(entry.text)
-      const candidates = byRoleAndText.get(`${entry.role}\0${body}`)
-      const same = candidates?.find(other => !absorbed.has(other) && Math.abs(other.time! - entry.timestamp) <= unlabeledMatchMs)
-      if (same) {
-        absorbed.add(same)
-        continue
+      const matches = unmatchedTimes.get(`${entry.role}:${normalized(entry.text)}`)
+      if (matches) {
+        const index = matches.findIndex(time => Math.abs(time - entry.timestamp) <= unlabeledMatchMs)
+        if (index !== -1) {
+          matches.splice(index, 1)
+          continue
+        }
       }
-      const added = transcriptEntry(entry, `transcript:${entry.id}`)
-      absorbed.add(added)
-      list.push(added)
+      list.push(transcriptEntry(entry, `transcript:${entry.id}`))
     }
   }
   list.sort(compareEntries)

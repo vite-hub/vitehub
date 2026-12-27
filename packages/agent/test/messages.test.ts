@@ -42,7 +42,11 @@ describe("getToolInvocations", () => {
   })
 })
 
-describe("base64 attachments", () => {
+describe("string attachments", () => {
+  it.each(["100% ready", "π 😀 \uD800", "data:text/plain,%25😀"])("counts text bytes for %j", (value) => {
+    expect(attachmentStringByteLength(value, "text/plain")).toBe(attachmentStringBytes(value, "text/plain").byteLength)
+  })
+
   it.each([
     ["", []],
     ["AA==", [0]],

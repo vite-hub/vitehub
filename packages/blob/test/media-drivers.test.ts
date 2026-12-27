@@ -128,7 +128,7 @@ describe("media on Vercel Blob", () => {
     expect(listed.items.map(item => item.pathname)).toEqual(["a/one.jpg"])
     const moved = ok(await storage.media.move("a/one.jpg", "b/one.jpg"))
     expect(moved).toMatchObject({ etag: expect.any(String), pathname: "b/one.jpg", width: 20 })
-    expect([...vercel.objects.keys()].sort()).toEqual(["_vitehub/media/hashes/" + moved.hash + ".json", "_vitehub/media/records/b/one.jpg.json", "a/empty/.keep", "b/one.jpg"])
+    expect([...vercel.objects.keys()].sort()).toEqual(["_vitehub/media/hashes/" + moved.hash + ".json", "_vitehub/media/hashes/initialized.json", "_vitehub/media/records/b/one.jpg.json", "a/empty/.keep", "b/one.jpg"])
   })
 })
 
