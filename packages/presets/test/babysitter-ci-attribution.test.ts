@@ -54,6 +54,34 @@ describe("Babysitter CI attribution", () => {
     expect(parseJobFailure(log([line])).output?.lines).toEqual(new Set([line]));
   });
 
+  it.each([
+    "The runner has received a shutdown signal",
+    "Lost communication with the server",
+    "The hosted runner encountered an ERROR",
+    "An error occurred while provisioning resources",
+    "ERR_PNPM_META_FETCH_FAIL",
+    "ERR_PNPM_FETCH_429",
+    "npm ERR! code ECONNRESET",
+    "npm error code ETIMEDOUT",
+    "npm error code EAI_AGAIN",
+    "getaddrinfo EAI_AGAIN",
+    "fatal: unable to access 'https://github.com/acme/app': Could not resolve host",
+    "RPC failed; HTTP 502",
+    "toomanyrequests: You have reached your pull rate limit",
+    "net/http: TLS handshake timeout",
+    "##[error]Error: Unexpected HTTP response: 504",
+  ])("detects %s outside the failed step", error => {
+    const text = log(["lint: failure"]) + "\n2026-11-09T00:00:00Z " + error + "\r\n";
+    expect(parseJobFailure(text).facts).toEqual({ gate: true, infrastructure: error.replace(/^##\[error\]/, "") });
+  });
+
+  it("recognizes controls inside markers and errors and stops at the first failed step", () => {
+    const first = log(["FAIL first"]).replace("group", "gr\u001b[0moup").replace("exit", "ex\u009b0mit");
+    const result = parseJobFailure(["getaddrinfo EAI_\u001b[31mAGAIN", first, log(["FAIL second"]), "RPC failed; HTTP 503"].join("\n"));
+    expect(result.facts.infrastructure).toBe("getaddrinfo EAI_AGAIN");
+    expect(result.output?.lines).toEqual(new Set(["FAIL first"]));
+  });
+
   it("finds runner and network errors, and gate jobs that only report other jobs", () => {
     const jobFailureFacts = (text: string) => parseJobFailure(text).facts;
     expect(jobFailureFacts(log(["##[error]Error: Unexpected HTTP response: 504"]))).toEqual({ infrastructure: "Error: Unexpected HTTP response: 504", gate: false });
