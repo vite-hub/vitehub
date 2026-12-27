@@ -65,7 +65,13 @@ export default function viteHubConsoleHostedComments(nitroApp: unknown): void {
       const module = resolvedModule ?? await loadHostedComments()
       const prepared = module.prepareHostedCommentsRequest(request)
       if (!prepared) return Reflect.apply(fetch, perRequestFetchOwner, [request, ...rest])
-      const response: unknown = await Reflect.apply(fetch, perRequestFetchOwner, [prepared.request, ...rest])
+      let response: unknown
+      try {
+        response = await Reflect.apply(fetch, perRequestFetchOwner, [prepared.request, ...rest])
+      }
+      finally {
+        prepared.restore()
+      }
       if (!(response instanceof Response) || !isHtmlSuccessResponse(response)) return response
       return module.applyHostedComments(prepared.request, response, prepared.config, prepared.ifNoneMatch)
     }

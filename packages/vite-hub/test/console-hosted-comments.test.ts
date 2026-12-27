@@ -318,6 +318,33 @@ describe("the Hosted Comments pill of an app without Comments", () => {
     expect(immutable.headers.get("if-none-match")).toBe(etag)
   })
 
+  it("lets outer compression revalidate HTML without an upstream ETag", async () => {
+    let body = page.repeat(100)
+    const h3 = new H3()
+    h3.get("/", (event) => {
+      expect(event.req.headers.has("if-none-match")).toBe(false)
+      return html(body)
+    })
+    viteHubConsoleHostedComments({ h3 })
+    const compressor = createCompressor()
+    async function load(etag?: string) {
+      const request = new Request(`${app}/`, { headers: { accept: "text/html", "accept-encoding": "br, gzip" } })
+      if (etag) request.headers.set("if-none-match", etag)
+      return (await compressor.respondWithDecision(request, await h3.fetch(request))).response
+    }
+
+    const cold = await load()
+    const etag = cold.headers.get("etag")
+    expect(etag).toBeTruthy()
+    const hit = await load(etag!)
+    expect(hit.status).toBe(304)
+    expect(hit.body).toBeNull()
+    body = body.replace("Alioli", "Gazpacho")
+    const changed = await load(etag!)
+    expect(changed.status).toBe(200)
+    expect(changed.headers.get("etag")).not.toBe(etag)
+  })
+
   it("short-circuits 304 before @vite-hub/compress with zero compression or HTML transform work", async () => {
     const largePage = `<!doctype html><html><body>${"<p>Alioli</p>".repeat(500)}</body></html>`
     const h3 = new H3()

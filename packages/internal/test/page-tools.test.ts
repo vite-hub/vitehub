@@ -1256,6 +1256,19 @@ describe("injectViteHubPageScript ETag derivation and 304 revalidation", () => {
     }
   })
 
+  it("restores Fetch and Node conditions for outer middleware", () => {
+    const headers = { host: "site.test", "if-none-match": '"page"', "if-modified-since": "Mon, 02 Nov 2026 12:00:00 GMT" }
+    const original = { ...headers }
+    const request = new NodeRequest({ req: { method: "GET", url: "/", headers, rawHeaders: Object.entries(headers).flat() } as unknown as IncomingMessage })
+    const prepared = stripViteHubPageConditions(request)
+    expect(prepared.request).toBe(request)
+    expect(headers).toEqual({ host: "site.test" })
+    prepared.restore()
+    expect(headers).toEqual(original)
+    expect(request.headers.get("if-none-match")).toBe(original["if-none-match"])
+    expect(request.headers.get("if-modified-since")).toBe(original["if-modified-since"])
+  })
+
   it("strips conditional headers via stripViteHubPageConditions on mutable and immutable requests", () => {
     const mutable = new Request("https://site.test/", { headers: { "if-none-match": '"v1"', "if-modified-since": "Mon, 02 Nov 2026 12:00:00 GMT" } })
     const strippedMutable = stripViteHubPageConditions(mutable)

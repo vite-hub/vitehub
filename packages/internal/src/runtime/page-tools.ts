@@ -537,11 +537,22 @@ function withoutPageConditions(request: Request): Request {
 
 /**
  * Removes `If-None-Match` and `If-Modified-Since` from a conditional HTML request before forwarding it upstream,
- * returning the saved `If-None-Match` value so the caller can revalidate against a derived ETag after injection.
+ * returning the saved validator and a restore function to call in a finally block after the upstream fetch.
  */
-export function stripViteHubPageConditions(request: Request): { request: Request, ifNoneMatch: string | null } {
+export function stripViteHubPageConditions(request: Request): { request: Request, ifNoneMatch: string | null, restore: () => void } {
   const ifNoneMatch = request.headers.get("if-none-match")
-  return { request: withoutPageConditions(request), ifNoneMatch }
+  const ifModifiedSince = request.headers.get("if-modified-since")
+  const nodeHeaders = nodeRequestHeaders(request)
+  const saved = nodeHeaders && Object.fromEntries(pageConditions.filter(name => Object.hasOwn(nodeHeaders, name)).map(name => [name, nodeHeaders[name]]))
+  const stripped = withoutPageConditions(request)
+  function restore() {
+    if (stripped === request) {
+      if (ifNoneMatch !== null) request.headers.set("if-none-match", ifNoneMatch)
+      if (ifModifiedSince !== null) request.headers.set("if-modified-since", ifModifiedSince)
+    }
+    if (nodeHeaders && saved) Object.assign(nodeHeaders, saved)
+  }
+  return { request: stripped, ifNoneMatch, restore }
 }
 
 function htmlCharset(type: string): string | undefined {

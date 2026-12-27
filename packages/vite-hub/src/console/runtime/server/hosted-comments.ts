@@ -89,6 +89,7 @@ export interface PreparedHostedCommentsRequest {
   config: HostedCommentsConfig
   request: Request
   ifNoneMatch: string | null
+  restore: () => void
 }
 
 function resolveHostedCommentsConfig(request: Request): HostedCommentsConfig | undefined {
@@ -110,8 +111,7 @@ function resolveHostedCommentsConfig(request: Request): HostedCommentsConfig | u
 export function prepareHostedCommentsRequest(request: Request): PreparedHostedCommentsRequest | undefined {
   const config = resolveHostedCommentsConfig(request)
   if (!config) return undefined
-  const { request: stripped, ifNoneMatch } = stripViteHubPageConditions(request)
-  return { config, request: stripped, ifNoneMatch }
+  return { config, ...stripViteHubPageConditions(request) }
 }
 
 /**
