@@ -271,11 +271,19 @@ async function handleRelayConnection(
   const forwardInput = pipeRelayInput(socket, input, stdin, mapText, inputForwarding.signal)
   void forwardInput.catch(() => child.kill().catch(() => undefined))
   let stderrBytes = 0
-  let stderrTail = Buffer.alloc(0)
+  let stderrBuffer: Buffer | undefined
+  let stderrLength = 0
   const forward = (stream: ReadableStream<Uint8Array>, type: number) => forwardStream(stream, async (chunk) => {
     if (type === frameStderr) {
       stderrBytes += chunk.byteLength
-      stderrTail = Buffer.concat([stderrTail, chunk]).subarray(-stderrTailBytes)
+      stderrBuffer ??= Buffer.alloc(stderrTailBytes * 2)
+      const tail = chunk.byteLength > stderrTailBytes ? chunk.subarray(-stderrTailBytes) : chunk
+      if (stderrLength + tail.byteLength > stderrBuffer.length) {
+        stderrBuffer.copyWithin(0, stderrLength - stderrTailBytes, stderrLength)
+        stderrLength = stderrTailBytes
+      }
+      stderrBuffer.set(tail, stderrLength)
+      stderrLength += tail.byteLength
     }
     if (socket.destroyed || socket.write(frame(type, chunk))) return
     const draining = new AbortController()
@@ -299,12 +307,13 @@ async function handleRelayConnection(
   exited = true
   processes.delete(child)
   if (exit.code !== 0) {
+    const stderrTail = stderrBuffer?.subarray(Math.max(0, stderrLength - stderrTailBytes), stderrLength)
     const diagnostic: Record<string, unknown> = {
       exitCode: exit.code,
-      stderr: redact(stderrTail.toString("utf8")),
+      stderr: redact(stderrTail?.toString("utf8") ?? ""),
       stderrBytes,
     }
-    if (stderrBytes > stderrTail.byteLength) diagnostic.stderrTruncated = true
+    if (stderrBytes > stderrTailBytes) diagnostic.stderrTruncated = true
     await writeDiagnostic(options.diagnosticPath, diagnostic)
   }
   if (!socket.destroyed) socket.end(exitFrame(exit.code))
