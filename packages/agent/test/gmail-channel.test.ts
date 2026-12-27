@@ -3130,6 +3130,19 @@ describe("gmail({ connection })", () => {
             return await target.acquireLock(threadId, ttlMs)
           }
         }
+        if (property === "acquireLockWith") {
+          return async (
+            threadId: string,
+            ttlMs: number,
+            mutations: readonly AgentStateCacheMutation[],
+            keys: readonly string[],
+            onContentionMutations?: readonly AgentStateCacheMutation[],
+          ) => {
+            acquireCount += 1
+            if (acquireCount === 2) return { lock: null, values: [] }
+            return await target.acquireLockWith(threadId, ttlMs, mutations, keys, onContentionMutations)
+          }
+        }
         const value: unknown = Reflect.get(target, property, target)
         return typeof value === "function" ? value.bind(target) : value
       },
