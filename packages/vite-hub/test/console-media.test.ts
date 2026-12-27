@@ -424,10 +424,39 @@ describe("Console media library", () => {
       },
       status: 200,
     })
-    expect(headSpy.mock.calls.filter(([pathname]) => pathname.startsWith("gallery/"))).toEqual([["gallery/photo.txt"]])
+    expect(headSpy.mock.calls.filter(([pathname]) => pathname.startsWith("gallery/"))).toEqual([
+      ["gallery/photo.txt"],
+      ...[13, 14, 15, 16, 17].map(index => [`gallery/photo-${index}.txt`]),
+    ])
     expect(listSpy.mock.calls.filter(([options]) => options?.prefix?.startsWith("gallery/"))).toEqual([
       [{ folded: true, limit: 1_000, prefix: "gallery/photo-" }],
     ])
+  })
+
+  it("preserves a file moved into a free suffix after the batch listed the folder", async () => {
+    await storage.put("gallery/photo.txt", "original")
+    await storage.put("other.txt", "moved")
+    const put = storage.media.put.bind(storage.media)
+    vi.spyOn(storage.media, "put").mockImplementationOnce(async (...args) => {
+      const result = await put(...args)
+      const [error] = await storage.media.move("other.txt", "gallery/photo-3.txt")
+      expect(error).toBeUndefined()
+      return result
+    })
+
+    const response = await uploadMany([
+      { file: file("photo.txt", "first") },
+      { file: file("photo.txt", "second") },
+    ], "gallery")
+    const [, moved] = await storage.get("gallery/photo-3.txt")
+    expect(await moved?.text()).toBe("moved")
+    expect(response).toMatchObject({
+      body: { value: { uploads: [
+        { file: { pathname: "gallery/photo-2.txt" } },
+        { file: { pathname: "gallery/photo-4.txt" } },
+      ] } },
+      status: 200,
+    })
   })
 
   it("does not mark a deduplicated target pathname as occupied for later files in the same batch", async () => {

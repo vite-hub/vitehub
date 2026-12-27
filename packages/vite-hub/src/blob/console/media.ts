@@ -226,25 +226,13 @@ function focalPoint(value: unknown, name: string): MediaFocalPoint | null | unde
   return { x: value.x, y: value.y }
 }
 
-interface PrefixCacheEntry {
-  existing: Set<string>
-  truncated: boolean
-}
-
 interface UploadPathCache {
   occupied: Set<string>
-  prefixes: Map<string, PrefixCacheEntry>
+  prefixes: Set<string>
 }
 
 function createUploadPathCache(): UploadPathCache {
-  return { occupied: new Set(), prefixes: new Map() }
-}
-
-function markUploadedPath(cache: UploadPathCache, pathname: string): void {
-  cache.occupied.add(pathname)
-  for (const [prefix, entry] of cache.prefixes) {
-    if (pathname.startsWith(prefix)) entry.existing.add(pathname)
-  }
+  return { occupied: new Set(), prefixes: new Set() }
 }
 
 async function freePathname(storage: BlobStorage, folder: string, name: string, cache: UploadPathCache): Promise<string> {
@@ -257,22 +245,16 @@ async function freePathname(storage: BlobStorage, folder: string, name: string, 
   const stem = dot > 0 ? name.slice(0, dot) : name
   const extension = dot > 0 ? name.slice(dot) : ""
   const prefix = joinPath(folder, `${stem}-`)
-  let entry = cache.prefixes.get(prefix)
-  if (!entry) {
+  if (!cache.prefixes.has(prefix)) {
     const page = unwrap(await storage.list({ folded: true, limit: collisionListLimit, prefix }))
-    const existing = new Set<string>()
-    for (const item of page.items) existing.add(item.pathname)
-    for (const pathname of cache.occupied) {
-      if (pathname.startsWith(prefix)) existing.add(pathname)
-    }
-    entry = { existing, truncated: page.cursor !== null }
-    cache.prefixes.set(prefix, entry)
+    for (const item of page.items) cache.occupied.add(item.pathname)
+    cache.prefixes.add(prefix)
   }
   for (let attempt = 2; attempt < 1_000; attempt++) {
     const candidate = joinPath(folder, `${stem}-${attempt}${extension}`)
-    if (entry.existing.has(candidate)) continue
-    if (!entry.truncated || !unwrap(await storage.head(candidate))) return candidate
-    entry.existing.add(candidate)
+    if (cache.occupied.has(candidate)) continue
+    if (!unwrap(await storage.head(candidate))) return candidate
+    cache.occupied.add(candidate)
   }
   throw failure(409, "BLOB_CONFLICT", `Too many files named ${name} in this folder.`)
 }
@@ -625,7 +607,7 @@ export async function uploadConsoleMedia(input: ConsoleMediaUploadInput, access:
         ...(file.type ? { contentType: file.type } : {}),
         dedupe: true,
       }))
-      markUploadedPath(cache, record.pathname)
+      cache.occupied.add(record.pathname)
       uploads.push({ duplicate: record.pathname !== target, file: mediaFile(record) })
     }
     return { uploads }
