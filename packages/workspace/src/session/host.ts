@@ -6,7 +6,7 @@ import { workspaceConflict, workspaceError } from "../core/errors.ts"
 import { contentToBytes, decodeFile, isExcludedWorkspacePath, normalizeSafeWorkspacePath, normalizeWorkspacePath, sha256 } from "../core/path.ts"
 import { createWorkspaceGlobMatcher } from "../core/glob.ts"
 import { createSnapshotFromEntries, diffSnapshots } from "../storage/utils.ts"
-import { assertDiffInsideSessionPaths, assertPathInSessionScope, filterSessionDiff, leafDirectories, pathIntersectsSessionScope, scopedSearchQuery } from "./scope.ts"
+import { assertDiffInsideSessionPaths, assertPathInSessionScope, createSessionScope, filterSessionDiff, leafDirectories, pathInSessionScope, pathIntersectsSessionScope, scopedSearchQuery } from "./scope.ts"
 import { listSessionEntries } from "./entries.ts"
 import { withWorkspaceProgress, type WorkspaceProgressReporter } from "./progress.ts"
 import { createTarGz, type TarEntry } from "./tar.ts"
@@ -1035,7 +1035,7 @@ export async function createHostedWorkspaceSession(
     throw workspaceError("[vitehub] Workspace Session attach and disposableTarget cannot be combined.")
   }
   const root = normalizeTarget(options.target ?? host.workspaceTarget)
-  const sessionPaths = normalizeSessionPaths(options)
+  const sessionPaths = createSessionScope(normalizeSessionPaths(options))
   const excludedWriteBackPaths = [
     ...defaultExcludedSessionPaths,
     ...(options.writeBack && options.writeBack.exclude || []).map(path => normalizeSafeWorkspacePath(path, { allowReserved: true })),
@@ -1158,14 +1158,14 @@ export async function createHostedWorkspaceSession(
       const { searchText } = await import("../core/search.ts")
       const scoped = scopedSearchQuery(query, sessionPaths, normalizeSearchRoot)
       if (!scoped) return []
-      const searchRoots = [...new Set((scoped.paths?.length ? scoped.paths : [scoped.cwd || ""]).map(normalizeSearchRoot))]
+      const searchRoots = createSessionScope((scoped.paths?.length ? scoped.paths : [scoped.cwd || ""]).map(normalizeSearchRoot))
       const limit = scoped.limit ?? 100
       const hits: WorkspaceSearchHit[] = []
       if (limit <= 0) return hits
       const entries = await listHostEntries(host, root, {
         recursive: true,
         resolveExecutable: false,
-        include: entry => entry.type === "file" && searchRoots.some(path => !path || entry.path === path || entry.path.startsWith(`${path}/`)),
+        include: entry => entry.type === "file" && pathInSessionScope(entry.path, searchRoots),
       })
       const batchSize = resolveHostInspectionConcurrency(host)
       for (let offset = 0; offset < entries.length && hits.length < limit; offset += batchSize) {
