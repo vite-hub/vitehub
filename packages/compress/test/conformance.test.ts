@@ -866,7 +866,7 @@ describe("resilience, live flush gating, and observability", () => {
         controller.enqueue(new TextEncoder().encode("hello world"))
       },
     })
-    const out = await answer(createNodeCompressor({ maxBuffer: declared ? 1024 : 10 }),
+    const out = await answer(createCompressorInternal(createZlibCodecs(), { maxBuffer: declared ? 1024 : 10 }),
       { "accept-encoding": "br" }, body, declared ? { ...html, "content-length": "1048577" } : html)
     expect(out.headers.get("content-encoding")).toBe("br")
     const reader = out.body!.getReader()
