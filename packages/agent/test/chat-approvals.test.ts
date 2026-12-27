@@ -449,6 +449,40 @@ describe("Agent Chat approval custody", () => {
     expect(fixture.set.mock.calls.every((call) => call[2] === 86_400_000)).toBe(true)
   })
 
+  it("preserves bytes and approval order across one-byte SSE chunks and split UTF-8 characters", async () => {
+    const fixture = approvalState()
+    const ids = ["first🥐", "second"]
+    const delimiters = ["\r\n\r\n", "\n\n", "\r\n\n", "\n\r\n"]
+    const frames = ids.flatMap(id => approvalRequestEvents(id))
+    const bytes = new TextEncoder().encode(frames.map((event, index) => `data: ${JSON.stringify(event)}${delimiters[index]}`).join(""))
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte))
+        controller.close()
+      },
+    }), { headers: { "x-vercel-ai-ui-message-stream": "v1" } })
+
+    const observed = custody(fixture.state).observe(response)
+    expect(new Uint8Array(await observed.arrayBuffer())).toEqual(bytes)
+    expect([...fixture.values.values()]).toMatchObject(ids.map(id => ({ id, input: { path: "README.md" } })))
+  })
+
+  it("does not issue an approval when the connection drops inside its delimiter", async () => {
+    const fixture = approvalState()
+    const frames = approvalRequestEvents().map(event => `data: ${JSON.stringify(event)}`).join("\n\n")
+    const response = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(frames + "\r\n\r"))
+      },
+      pull(controller) {
+        controller.error(new Error("disconnected"))
+      },
+    }), { headers: { "x-vercel-ai-ui-message-stream": "v1" } })
+
+    await expect(custody(fixture.state).observe(response).text()).rejects.toThrow("disconnected")
+    expect(fixture.set).not.toHaveBeenCalled()
+  })
+
   it("surfaces source and persistence errors through the observed stream", async () => {
     const sourceError = new Error("source failed")
     const source = new ReadableStream({
