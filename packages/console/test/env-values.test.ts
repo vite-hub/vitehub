@@ -302,19 +302,18 @@ describe("Console env values", () => {
 
   it("rotates across many namespaces in batched chunks, skips already-rotated rows in 1 batch, and preserves concurrent writes", async () => {
     const { client, db, rows } = await openConsoleDatabase()
-    const envDb = db as unknown as Parameters<typeof rotateConsoleEnvValues>[0]
     const oldKey = new Uint8Array(32).fill(0x11)
     const newKey = new Uint8Array(32).fill(0x22)
 
-    expect(await rotateConsoleEnvValues(envDb, [newKey, oldKey])).toEqual({ namespaces: 0, rotated: 0, skipped: 0 })
+    expect(await rotateConsoleEnvValues(db, [newKey, oldKey])).toEqual({ namespaces: 0, rotated: 0, skipped: 0 })
 
     for (let project = 0; project < 13; project++) {
-      const store = consoleEnvValues(envDb, [oldKey], `proj-${project}`).stage("production")
+      const store = consoleEnvValues(db, [oldKey], `proj-${project}`).stage("production")
       for (let item = 0; item < 5; item++) {
         await store.secrets.replace({ expectedRevision: null, key: `VAR_${item}`, value: `val-${project}-${item}` })
       }
     }
-    await consoleEnvValues(envDb, [newKey], "proj-current").stage("production").secrets.replace({
+    await consoleEnvValues(db, [newKey], "proj-current").stage("production").secrets.replace({
       expectedRevision: null,
       key: "ALREADY_NEW",
       value: "fresh-val",
@@ -343,15 +342,15 @@ describe("Console env values", () => {
       return origBatch(stmts, mode)
     }
 
-    const rotated = await rotateConsoleEnvValues(envDb, [newKey, oldKey])
+    const rotated = await rotateConsoleEnvValues(db, [newKey, oldKey])
     expect(rotated).toEqual({ namespaces: 14, rotated: 64, skipped: 2 })
     expect(injectedConflict).toBe(true)
-    expect(executeCount).toBe(0)
+    expect(executeCount).toBe(1)
     expect(batchSizes).toEqual([2, 50, 15])
 
     const [conflicted] = await rows("select revision, payload from vitehub_env_secrets where namespace = 'proj-0:production' and key = 'VAR_0'")
     expect(conflicted).toMatchObject({ payload: "v2:0000000000000000:concurrent", revision: "concurrent-rev" })
-    await consoleEnvValues(envDb, [newKey], "proj-0").stage("production").secrets.replace({
+    await consoleEnvValues(db, [newKey], "proj-0").stage("production").secrets.replace({
       expectedRevision: "concurrent-rev",
       key: "VAR_0",
       value: "updated-val-0",
@@ -360,7 +359,7 @@ describe("Console env values", () => {
     executeCount = 0
     batchCount = 0
     batchSizes.length = 0
-    const steady = await rotateConsoleEnvValues(envDb, [newKey, oldKey])
+    const steady = await rotateConsoleEnvValues(db, [newKey, oldKey])
     expect(steady).toEqual({ namespaces: 14, rotated: 0, skipped: 66 })
     expect(executeCount).toBe(0)
     expect(batchCount).toBe(1)
@@ -369,7 +368,7 @@ describe("Console env values", () => {
     client.execute = origExecute
     client.batch = origBatch
 
-    const revealed = await consoleEnvValues(envDb, [newKey], "proj-12").reveal("production", { actor: { id: "u1", kind: "user" } })
+    const revealed = await consoleEnvValues(db, [newKey], "proj-12").reveal("production", { actor: { id: "u1", kind: "user" } })
     expect(revealed).toEqual({
       ok: true,
       values: {

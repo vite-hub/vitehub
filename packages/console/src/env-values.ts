@@ -418,74 +418,78 @@ export async function rotateConsoleEnvValues(db: EnvDatabase, keys: Uint8Array[]
   ])
   const current = keyring[0]!
   const prefix = `v2:${current.id}:`
+  const pendingQuery = (after?: { namespace: string, key: string }) => {
+    const cursor = after ? sql`AND (namespace, key) > (${after.namespace}, ${after.key})` : sql``
+    return sql`SELECT namespace, key, payload, revision FROM vitehub_env_secrets WHERE substr(payload, 1, 20) <> ${prefix} ${cursor} ORDER BY namespace, key LIMIT ${rotateBatchMaxStatements}`
+  }
   const [summaryRows, pendingRows] = await runner.batch([
     {
       kind: "all",
       query: sql`SELECT COUNT(DISTINCT namespace) AS namespaces, COUNT(*) AS total FROM vitehub_env_secrets`,
     },
-    {
-      kind: "all",
-      query: sql`SELECT namespace, key, payload, revision FROM vitehub_env_secrets WHERE substr(payload, 1, 20) <> ${prefix} ORDER BY namespace, key`,
-    },
+    { kind: "all", query: pendingQuery() },
   ])
   const summary = summaryRows?.[0]
   const namespaces = rowCount(summary, "namespaces")
   const total = rowCount(summary, "total")
-  const pending = (pendingRows ?? []).map((row) => {
-    const namespace = rowString(row, "namespace")
-    const key = rowString(row, "key")
-    const payload = rowString(row, "payload")
-    const revision = rowString(row, "revision")
-    if (namespace === undefined || key === undefined || payload === undefined || revision === undefined) {
-      throw new ViteHubError("SEAL_INVALID", "Invalid sealed value or key.")
-    }
-    return { key, namespace, payload, revision }
-  })
-  let skipped = Math.max(0, total - pending.length)
-  if (!pending.length) return { namespaces, rotated: 0, skipped }
-
-  const reencrypted = Array.from<{ payload: string, stored: (typeof pending)[number] }>({ length: pending.length })
-  let nextIndex = 0
-  const workerCount = Math.min(rotateCryptoConcurrency, pending.length)
-  await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (nextIndex < pending.length) {
-      const index = nextIndex++
-      const stored = pending[index]!
-      const plaintext = await unsealPayload(keyring, stored.namespace, stored.key, stored.revision, stored.payload)
-      const additionalData = encoder.encode(JSON.stringify([stored.namespace, stored.key, stored.revision]))
-      const payload = `${prefix}${await sealWithKey(current.key, additionalData, plaintext)}`
-      reencrypted[index] = { payload, stored }
-    }
-  }))
-
   let rotated = 0
-  let batchStatements: EnvSqlBatchStatement[] = []
-  let batchBytes = 0
-  const flushBatch = async () => {
-    if (!batchStatements.length) return
-    const results = await runner.batch(batchStatements)
-    for (const written of results) {
-      if (written.length) rotated++
-      else skipped++
-    }
-    batchStatements = []
-    batchBytes = 0
-  }
-  for (const item of reencrypted) {
-    const itemBytes = item.payload.length + item.stored.payload.length
-    if (
-      batchStatements.length >= rotateBatchMaxStatements
-      || (batchStatements.length > 0 && batchBytes + itemBytes > rotateBatchMaxBytes)
-    ) {
-      await flushBatch()
-    }
-    batchStatements.push({
-      kind: "all",
-      query: sql`UPDATE vitehub_env_secrets SET payload = ${item.payload} WHERE namespace = ${item.stored.namespace} AND key = ${item.stored.key} AND revision = ${item.stored.revision} AND payload = ${item.stored.payload} RETURNING key`,
+  let rows = pendingRows ?? []
+  while (rows.length) {
+    const pending = rows.map((row) => {
+      const namespace = rowString(row, "namespace")
+      const key = rowString(row, "key")
+      const payload = rowString(row, "payload")
+      const revision = rowString(row, "revision")
+      if (namespace === undefined || key === undefined || payload === undefined || revision === undefined) {
+        throw new ViteHubError("SEAL_INVALID", "Invalid sealed value or key.")
+      }
+      return { key, namespace, payload, revision }
     })
-    batchBytes += itemBytes
+    const reencrypted = Array.from<{ payload: string, stored: (typeof pending)[number] }>({ length: pending.length })
+    let nextIndex = 0
+    const workerCount = Math.min(rotateCryptoConcurrency, pending.length)
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (nextIndex < pending.length) {
+        const index = nextIndex++
+        const stored = pending[index]!
+        const plaintext = await unsealPayload(keyring, stored.namespace, stored.key, stored.revision, stored.payload)
+        const additionalData = encoder.encode(JSON.stringify([stored.namespace, stored.key, stored.revision]))
+        const payload = `${prefix}${await sealWithKey(current.key, additionalData, plaintext)}`
+        reencrypted[index] = { payload, stored }
+      }
+    }))
+
+    let batchStatements: EnvSqlBatchStatement[] = []
+    let batchBytes = 0
+    const flushBatch = async () => {
+      if (!batchStatements.length) return
+      const results = await runner.batch(batchStatements)
+      for (const written of results) {
+        if (written.length) rotated++
+      }
+      batchStatements = []
+      batchBytes = 0
+    }
+    for (const item of reencrypted) {
+      const itemBytes = item.payload.length + item.stored.payload.length
+      if (
+        batchStatements.length >= rotateBatchMaxStatements
+        || (batchStatements.length > 0 && batchBytes + itemBytes > rotateBatchMaxBytes)
+      ) {
+        await flushBatch()
+      }
+      batchStatements.push({
+        kind: "all",
+        query: sql`UPDATE vitehub_env_secrets SET payload = ${item.payload} WHERE namespace = ${item.stored.namespace} AND key = ${item.stored.key} AND revision = ${item.stored.revision} AND payload = ${item.stored.payload} RETURNING key`,
+      })
+      batchBytes += itemBytes
+    }
+    await flushBatch()
+    const last = pending.at(-1)
+    if (!last || pending.length < rotateBatchMaxStatements) break
+    rows = await runner.all(pendingQuery(last))
   }
-  await flushBatch()
+  const skipped = Math.max(0, total - rotated)
   return { namespaces, rotated, skipped }
 }
 
