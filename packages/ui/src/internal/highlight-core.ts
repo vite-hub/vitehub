@@ -9,7 +9,29 @@ export interface HighlightedToken {
 
 export type HighlightedLine = readonly HighlightedToken[];
 
-const ansiLanguage: LanguageRegistration = { name: "ansi", patterns: [], repository: {}, scopeName: "source.ansi" };
+const HIGHLIGHT_CACHE_LIMIT = 256;
+const HIGHLIGHT_CACHE_MAX_LENGTH = 32_768;
+const ansiStyle: Record<string, string> = Object.freeze({ "--shiki-dark": "#e6edf3", "--shiki-light": "#1f2328" });
+
+const highlightCache = new Map<string, HighlightedLine[]>();
+const loadingLanguages = new Map<string, Promise<void>>();
+
+function readHighlightCache(key: string): HighlightedLine[] | undefined {
+  const cached = highlightCache.get(key);
+  if (cached === undefined) return undefined;
+  highlightCache.delete(key);
+  highlightCache.set(key, cached);
+  return cached;
+}
+
+function writeHighlightCache(key: string, lines: HighlightedLine[]): void {
+  if (highlightCache.has(key)) highlightCache.delete(key);
+  else if (highlightCache.size >= HIGHLIGHT_CACHE_LIMIT) {
+    const oldest = highlightCache.keys().next().value;
+    if (oldest !== undefined) highlightCache.delete(oldest);
+  }
+  highlightCache.set(key, lines);
+}
 
 const languages = new Map<string, () => Promise<LanguageModule>>(Object.entries({
   bash: () => import("shiki/langs/bash.mjs"),
@@ -60,21 +82,50 @@ export function plainCodeLines(code: string, language: string): HighlightedLine[
   return text.replace(/\n$/, "").split("\n").map((line) => [{ content: line }]);
 }
 
+function ansiCodeLines(source: string): HighlightedLine[] {
+  return source.replace(/\n$/, "").split(/\r?\n/).map((line) => (line.length > 0 ? [{ content: line, style: ansiStyle }] : []));
+}
+
 /** Highlights `code` with Shiki. A language Shiki does not load here gives the plain lines. */
 export async function highlightCode(code: string, language: string): Promise<HighlightedLine[]> {
   const requested = language.toLowerCase();
   const lang = aliases.get(requested) ?? requested;
+  if (lang === "ansi") {
+    const source = stripAnsi(code);
+    if (source.length > HIGHLIGHT_CACHE_MAX_LENGTH) return ansiCodeLines(source);
+    const cacheKey = `ansi\0${source}`;
+    const cached = readHighlightCache(cacheKey);
+    if (cached !== undefined) return cached;
+    const lines = ansiCodeLines(source);
+    writeHighlightCache(cacheKey, lines);
+    return lines;
+  }
   const load = languages.get(lang);
-  if (lang !== "ansi" && !load) return plainCodeLines(code, lang);
+  if (!load) return plainCodeLines(code, lang);
+  const cacheKey = code.length <= HIGHLIGHT_CACHE_MAX_LENGTH ? `${lang}\0${code}` : undefined;
+  if (cacheKey !== undefined) {
+    const cached = readHighlightCache(cacheKey);
+    if (cached !== undefined) return cached;
+  }
   const instance = await loadHighlighter();
-  if (!instance.getLoadedLanguages().includes(lang)) await instance.loadLanguage(load ? (await load()).default : [ansiLanguage]);
-  const source = lang === "ansi" ? stripAnsi(code) : code;
-  const { tokens } = instance.codeToTokens(source.replace(/\n$/, ""), {
+  if (!instance.getLoadedLanguages().includes(lang)) {
+    let pending = loadingLanguages.get(lang);
+    if (!pending) {
+      pending = load().then((module) => instance.loadLanguage(module.default)).finally(() => {
+        loadingLanguages.delete(lang);
+      });
+      loadingLanguages.set(lang, pending);
+    }
+    await pending;
+  }
+  const { tokens } = instance.codeToTokens(code.replace(/\n$/, ""), {
     defaultColor: false,
     lang,
     themes: { dark: "github-dark-default", light: "github-light-default" },
   });
-  return tokens.map((line) => line.map((token) => ({ content: token.content, style: token.htmlStyle })));
+  const lines = tokens.map((line) => line.map((token) => ({ content: token.content, style: token.htmlStyle })));
+  if (cacheKey !== undefined) writeHighlightCache(cacheKey, lines);
+  return lines;
 }
 
 export interface CodeHighlight {
