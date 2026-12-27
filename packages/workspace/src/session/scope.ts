@@ -1,5 +1,6 @@
 import { posix } from "node:path"
 
+import { pathInWorkspaceRoots } from "../core/path.ts"
 import { workspaceError } from "../core/errors.ts"
 
 import type { WorkspaceDiff, WorkspaceEntry, WorkspaceSearchQuery } from "../core/types.ts"
@@ -28,11 +29,7 @@ export function createSessionScope(paths: string[] | undefined): SessionScope | 
 }
 
 export function pathInSessionScope(path: string, scope: SessionScope | undefined): boolean {
-  if (!scope || scope.roots.has(path)) return true
-  for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) {
-    if (scope.roots.has(path.slice(0, end))) return true
-  }
-  return false
+  return !scope || pathInWorkspaceRoots(path, scope.roots)
 }
 
 export function pathIntersectsSessionScope(path: string, scope: SessionScope | undefined): boolean {
