@@ -2,6 +2,7 @@ import { invariantError } from "@vite-hub/internal/invariant"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { utf8ByteLength } from "../internal/invocation-observation-bytes.ts"
+import { schemaIdentity } from "../internal/schema-identity.ts"
 import { applyAgentInvocationStoreUpdateWithBudget, serializedObservationsByteLength, terminalStatus } from "../invocations.ts"
 import { summaryUsageFields } from "../usage.ts"
 import { fetchByIds } from "./batch-ids.ts"
@@ -51,7 +52,7 @@ const maxCachedObservationBytes = 32 * 1024 * 1024
 
 interface CachedActiveInvocation {
   bytes: number
-  client: WeakRef<AgentInvocationPostgresClient>
+  client: WeakRef<object>
   maxPosition: number
   observationBytes: number
   revision: number
@@ -168,11 +169,14 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
   const observationTable = names.observations
   const stepTable = names.steps
   const { maxAgeMs, maxRecords } = d1AgentInvocationRetention(options)
-  const checked = new WeakMap<AgentInvocationPostgresClient, Promise<void>>()
-  const withSteps = new WeakSet<AgentInvocationPostgresClient>()
+  const checkedSchemas = new WeakSet<object>()
+  const checking = new WeakMap<AgentInvocationPostgresClient, Promise<void>>()
+  const withSteps = new WeakSet<object>()
   const client = async () => {
     const sql = await options.client()
-    let ready = checked.get(sql)
+    const key = schemaIdentity(sql)
+    if (checkedSchemas.has(key)) return sql
+    let ready = checking.get(sql)
     if (!ready) {
       ready = (async () => {
         const [row] = await sql.unsafe(`SELECT to_regclass($1) IS NOT NULL AS invocations, to_regclass($2) IS NOT NULL AS observations, to_regclass($3) IS NOT NULL AS steps,
@@ -183,12 +187,12 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           row?.observations === true ? undefined : observationTable,
         ].filter(name => name !== undefined)
         if (missing.length) throw agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: options.database ?? "default", tables: missing })
-        if (row?.steps === true) withSteps.add(sql)
-      })()
-      checked.set(sql, ready)
-      ready.catch(() => {
-        if (checked.get(sql) === ready) checked.delete(sql)
+        if (row?.steps === true) withSteps.add(key)
+        checkedSchemas.add(key)
+      })().finally(() => {
+        if (checking.get(sql) === ready) checking.delete(sql)
       })
+      checking.set(sql, ready)
     }
     await ready
     return sql
@@ -342,15 +346,15 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const selections = pruneSelections(true, pruneOptions.updatedBefore)
       if (!selections.length) return { dryRun, ids: [] }
       const sql = await client()
-      const ids: string[] = []
+      const ids = new Set<string>()
       for (const selection of selections) {
         const rows = dryRun
           ? await sql.unsafe(`SELECT id FROM ${table} WHERE ${selection.where} ORDER BY sequence`, selection.values)
           : await sql.unsafe(deleteSelection(selection), selection.values)
-        for (const row of rows) if (typeof row.id === "string" && !ids.includes(row.id)) ids.push(row.id)
+        for (const row of rows) if (typeof row.id === "string") ids.add(row.id)
       }
       if (!dryRun && pruneOptions.updatedBefore === undefined && maxAgeMs !== false) ageRetention.checked(Date.now())
-      return { dryRun, ids }
+      return { dryRun, ids: [...ids] }
     },
     async get(id, getOptions) {
       return await read(await client(), id, getOptions?.observationNames)
@@ -428,6 +432,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     },
     async update(id, input, claimId) {
       const sql = await client()
+      const sqlKey = schemaIdentity(sql)
       const count = countRetentionDue(maxRecords)
       const remembered: { agePrunedAt?: number, entry?: CachedActiveInvocation, sequence?: string } = {}
       const result = await sql.begin(async (transaction) => {
@@ -451,7 +456,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         const observationMaxPosition = Number(row.observation_max_position)
         const cached = activeObservations.get(sequence)
         const cacheHit = cached !== undefined
-          && cached.client.deref() === sql
+          && cached.client.deref() === sqlKey
           && cached.tableId === row.table_id
           && cached.id === id
           && cached.revision === revision
@@ -503,7 +508,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
         }
         const added = ended ? [] : changes ? changes.added : updated.observations
         const inserted = await insertObservations(transaction, sequence, added, serializedAdded)
-        if (ended && withSteps.has(sql)) await transaction.unsafe(`DELETE FROM ${stepTable} WHERE invocation_sequence = $1::bigint`, [sequence])
+        if (ended && withSteps.has(sqlKey)) await transaction.unsafe(`DELETE FROM ${stepTable} WHERE invocation_sequence = $1::bigint`, [sequence])
         if (ended) {
           const now = Date.now()
           const ageDue = ageRetention.due(now)
@@ -521,7 +526,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           }
           remembered.entry = {
             bytes: budgetState.bytes + utf8ByteLength(rawRecord),
-            client: new WeakRef(sql),
+            client: new WeakRef(sqlKey),
             id,
             maxPosition: nextRows.length ? nextRows.at(-1)!.position : 0,
             observationBytes: budgetState.bytes,
@@ -542,7 +547,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     },
     async putStep(id, claimId, step) {
       const sql = await client()
-      if (!withSteps.has(sql)) throw agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: options.database ?? "default", tables: [stepTable] })
+      if (!withSteps.has(schemaIdentity(sql))) throw agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: options.database ?? "default", tables: [stepTable] })
       const rows = await sql.unsafe(`INSERT INTO ${stepTable} (invocation_sequence, key, value)
         SELECT sequence, $3, $4 FROM ${table} WHERE id = $1 AND claim_id = $2 AND status NOT IN (${terminal}) FOR SHARE
         ON CONFLICT DO NOTHING RETURNING 1 AS put`, [id, claimId, step.key, step.value])
@@ -550,7 +555,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     },
     async getSteps(id) {
       const sql = await client()
-      if (!withSteps.has(sql)) return []
+      if (!withSteps.has(schemaIdentity(sql))) return []
       const rows = await sql.unsafe(`SELECT s.key, s.value FROM ${stepTable} s JOIN ${table} r ON r.sequence = s.invocation_sequence WHERE r.id = $1`, [id])
       return rows.flatMap(row => typeof row.key === "string" && typeof row.value === "string" ? [{ key: row.key, value: row.value }] : [])
     },

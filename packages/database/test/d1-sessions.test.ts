@@ -274,6 +274,20 @@ describe("D1 read replication", () => {
     expect(constraints.sort()).toEqual(["bookmark-a", "first-unconstrained"])
   })
 
+  it("returns the active request D1Session from db.$client.getBookmark() while reusing one Drizzle instance", async () => {
+    const { binding } = createReplicatedD1()
+    const db = createDb(true)
+    const bookmarks: Array<string | null> = []
+    for (let index = 0; index < 3; index++) {
+      await inRequest(binding, createEvent("GET"), async () => {
+        await db.select().from(schema.notes)
+        const client = (db as unknown as { $client: { getBookmark: () => string | null } }).$client
+        bookmarks.push(client.getBookmark())
+      })
+    }
+    expect(bookmarks).toEqual(["bookmark-1", "bookmark-2", "bookmark-3"])
+  })
+
   it("inherits the integration option and lets a Definition turn it off", () => {
     const defaults = cloudflareOptions({ driver: "cloudflare", databaseName: "app", readReplication: true })
     expect(defaults).toEqual({ databaseName: "app", readReplication: true })

@@ -320,6 +320,10 @@ function renderConfiguredEmailDefinitionModule(
   const remote = dev?.remote === true
   const checkProvider = definition.driver !== "log" && (!outbox || remote)
   const checkOptions = isDriverModulePath(definition.driver) ? "resolveOptions()" : "createProviderDriver()"
+  const reuseDriver = definition.driver === "smtp"
+  const resolvedExpression = cloudflareEmail
+    ? `{ ...${renderResolvedOptions(definition.options, "options")}, binding: vitehubEmailEnv.EMAIL }`
+    : renderResolvedOptions(definition.options, "options")
   const remoteDriver = remote && definition.driver !== "log"
     ? [
         "let remoteNoticeShown = false",
@@ -330,6 +334,43 @@ function renderConfiguredEmailDefinitionModule(
       ]
     : []
   const devDriver = remoteDriver.length ? "createRemoteDriver" : "createProviderDriver"
+  const providerDriverFactory = reuseDriver
+    ? [
+        "let cachedDriver",
+        "let cachedOptions",
+        "const sameOptions = (left, right) => {",
+        "  if (!left || !right) return false",
+        "  const keys = Object.keys(left)",
+        "  if (keys.length !== Object.keys(right).length) return false",
+        "  return keys.every(key => Object.hasOwn(right, key) && Object.is(left[key], right[key]))",
+        "}",
+        "const clearCachedDriver = () => {",
+        "  const current = cachedDriver",
+        "  cachedDriver = undefined",
+        "  cachedOptions = undefined",
+        "  current?.close?.()",
+        "}",
+        "const createProviderDriver = () => {",
+        "  let options",
+        "  try { options = resolveOptions() }",
+        `  catch (cause) { clearCachedDriver(); throw Object.assign(new Error(String(cause?.message ?? cause), { cause }), { code: "NOT_CONFIGURED", driver: ${JSON.stringify(definition.driver)}, name: "EmailProviderError" }) }`,
+        `  const resolved = ${resolvedExpression}`,
+        "  if (cachedDriver && sameOptions(cachedOptions, resolved)) return cachedDriver",
+        "  clearCachedDriver()",
+        "  const next = createDriver(resolved)",
+        "  cachedDriver = next",
+        "  cachedOptions = resolved",
+        "  return next",
+        "}",
+      ]
+    : [
+        "const createProviderDriver = () => {",
+        "  let options",
+        "  try { options = resolveOptions() }",
+        `  catch (cause) { throw Object.assign(new Error(String(cause?.message ?? cause), { cause }), { code: "NOT_CONFIGURED", driver: ${JSON.stringify(definition.driver)}, name: "EmailProviderError" }) }`,
+        `  return createDriver(${resolvedExpression})`,
+        "}",
+      ]
   return [
     `import createDriver from ${JSON.stringify(driverImport)}`,
     `import * as driverModule from ${JSON.stringify(driverImport)}`,
@@ -342,14 +383,7 @@ function renderConfiguredEmailDefinitionModule(
     "",
     `const registry = JSON.parse(${JSON.stringify(JSON.stringify(definition.options))})`,
     `const resolveOptions = () => ${cloudflare ? "runWithCloudflareEnv(vitehubEmailEnv, () => resolveServerEnv(registry))" : "resolveServerEnv(registry)"}`,
-    "const createProviderDriver = () => {",
-    "  let options",
-    "  try { options = resolveOptions() }",
-    `  catch (cause) { throw Object.assign(new Error(String(cause?.message ?? cause), { cause }), { code: "NOT_CONFIGURED", driver: ${JSON.stringify(definition.driver)}, name: "EmailProviderError" }) }`,
-    `  return createDriver(${cloudflareEmail
-      ? `{ ...${renderResolvedOptions(definition.options, "options")}, binding: vitehubEmailEnv.EMAIL }`
-      : renderResolvedOptions(definition.options, "options")})`,
-    "}",
+    ...providerDriverFactory,
     ...remoteDriver,
     `globalThis[Symbol.for(${JSON.stringify(emailCaptureKey)})] = ${dev ? outbox !== undefined : JSON.stringify("build")}`,
     `export const outboxRuntimeId = ${JSON.stringify(outbox?.runtimeId ?? "disabled")}`,

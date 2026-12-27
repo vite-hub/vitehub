@@ -27,18 +27,7 @@ function unescapeUnquoted(value: string): string {
 }
 
 function unescapeDoubleQuoted(value: string): string {
-  let result = ""
-  for (let index = 0; index < value.length; index++) {
-    const char = value[index]!
-    if (char === "\\" && index + 1 < value.length && /[\\$`"\n]/.test(value[index + 1]!)) {
-      const next = value[index + 1]!
-      if (next !== "\n") result += next
-      index += 1
-      continue
-    }
-    result += char
-  }
-  return result
+  return value.replace(/\\([\\$`"\n])/g, (_, next: string) => next === "\n" ? "" : next)
 }
 
 export async function parseShellCommand(command: string, mode: "execution" | "inspection" = "execution"): Promise<string[]> {

@@ -23,7 +23,7 @@
 import { isDurableAgentState } from "../internal/state-lock.ts"
 import type { Adapter, Attachment, Message as ChatSdkMessage, StateAdapter, TranscriptsConfig } from "chat"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { agentInvocationResultText, type AgentInvocationGetOptions, type AgentInvocationListOptions, type AgentInvocationRecord, type AgentInvocations } from "../invocations.ts"
+import { agentInvocationResultText, type AgentInvocationGetOptions, type AgentInvocationListOptions, type AgentInvocationRecord, type AgentInvocationSummary } from "../invocations.ts"
 import { attachmentStringByteLength, attachmentStringBytes, isAttachmentBlob, isUint8ArrayValue } from "../messages.ts"
 import type { ViteAgentRouteRuntimeContext } from "./route-runtime.ts"
 import type { AgentChannelHistory, AgentChannelHistoryQuery, AgentChatOptions, AgentHostIdentity, AgentInput } from "../types.ts"
@@ -307,19 +307,28 @@ const channelHistoryObservationNames = [
   "agent.invocation.finish",
 ] as const
 
-const channelHistoryGetFallbackConcurrency = 8
+const invocationReadBatchSize = 100
+const invocationGetFallbackConcurrency = 8
 
-async function loadChannelHistoryInvocations(
-  invocations: Pick<AgentInvocations, "get"> & Partial<Pick<AgentInvocations, "getMany">>,
+async function readInvocationRecords(
+  invocations: NonNullable<AgentInput<ViteAgentRouteRuntimeContext>["invocations"]>,
   ids: readonly string[],
   options?: AgentInvocationGetOptions,
 ): Promise<Map<string, AgentInvocationRecord>> {
   const records = new Map<string, AgentInvocationRecord>()
-  if (!ids.length) return records
-  const loaded = typeof invocations.getMany === "function"
-    ? await invocations.getMany(ids, options)
-    : (await mapWithLimit(ids, channelHistoryGetFallbackConcurrency, async id => await invocations.get(id, options))).filter((record): record is AgentInvocationRecord => record !== undefined)
-  for (const record of loaded) records.set(record.id, record)
+  const uniqueIds = [...new Set(ids)]
+  if (!uniqueIds.length) return records
+  if (typeof invocations.getMany === "function") {
+    for (let offset = 0; offset < uniqueIds.length; offset += invocationReadBatchSize) {
+      const loaded = await invocations.getMany(uniqueIds.slice(offset, offset + invocationReadBatchSize), options)
+      for (const record of loaded) records.set(record.id, record)
+    }
+    return records
+  }
+  const loaded = await mapWithLimit(uniqueIds, invocationGetFallbackConcurrency, async id => await invocations.get(id, options))
+  for (const record of loaded) {
+    if (record) records.set(record.id, record)
+  }
   return records
 }
 
@@ -335,7 +344,7 @@ async function channelHistoryInvocations(
   let cursor: string | undefined
   do {
     const page = await agent.invocations.list({ ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
-    const candidates: Array<{ annotatedKey: unknown, summary: (typeof page.invocations)[number] }> = []
+    const candidates: Array<{ annotatedKey: unknown, summary: AgentInvocationSummary }> = []
     const annotatedIds: string[] = []
     const fallbackIds: string[] = []
     for (const summary of page.invocations) {
@@ -348,8 +357,8 @@ async function channelHistoryInvocations(
     }
     if (candidates.length) {
       const [annotatedRecords, fallbackRecords] = await Promise.all([
-        loadChannelHistoryInvocations(agent.invocations, annotatedIds, { observationNames: channelHistoryObservationNames }),
-        loadChannelHistoryInvocations(agent.invocations, fallbackIds),
+        readInvocationRecords(agent.invocations, annotatedIds, { observationNames: channelHistoryObservationNames }),
+        readInvocationRecords(agent.invocations, fallbackIds),
       ])
       for (const { annotatedKey, summary } of candidates) {
         const record = annotatedKey !== undefined ? annotatedRecords.get(summary.id) : fallbackRecords.get(summary.id)
@@ -546,13 +555,11 @@ function channelInvocationPrompt(record: JournalObservations): string | undefine
 async function* channelJournalSummaries(agent: AgentInput<ViteAgentRouteRuntimeContext>, context: ViteAgentRouteRuntimeContext, conversation?: AgentInvocationListOptions["conversation"]) {
   if (!agent.invocations) return
   const agentName = routeAgentInvocationName(agent, context.agentIdentity)
-  let sawUnrelatedRecord = false
   let cursor: string | undefined
   do {
-    const page = await agent.invocations.list({ ...(sawUnrelatedRecord && conversation ? { conversation } : {}), ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
+    const page = await agent.invocations.list({ ...(conversation ? { conversation } : {}), ...(agentName ? { agentName } : {}), ...(cursor ? { cursor } : {}), limit: 1000 })
     for (const summary of page.invocations) {
       if (conversation && (summary.origin !== conversation.origin || summary.threadId !== conversation.threadId)) {
-        sawUnrelatedRecord = true
         continue
       }
       yield summary
@@ -574,8 +581,13 @@ export async function channelConversationInvocations(
   const invocations: ChannelConversationInvocation[] = []
   if (!agent.invocations) return { invocations, readable: true }
   try {
+    const summaries: AgentInvocationSummary[] = []
     for await (const summary of channelJournalSummaries(agent, context, { origin, threadId })) {
-      const record = await agent.invocations.get(summary.id)
+      summaries.push(summary)
+    }
+    const records = await readInvocationRecords(agent.invocations, summaries.map(summary => summary.id))
+    for (const summary of summaries) {
+      const record = records.get(summary.id)
       if (!record) continue
       const start = record.observations.find(observation => observation.name === "agent.invocation.start")
       const source = start?.attributes?.["channel.delivery.source.id"]
@@ -616,10 +628,17 @@ export async function channelJournalThreads(
   origin: string,
   withInvokers: boolean,
 ): Promise<AgentChannelThread[]> {
-  const threads = new Map<string, AgentChannelThread & { titleAt?: string }>()
+  const matched: AgentInvocationSummary[] = []
   for await (const summary of channelJournalSummaries(agent, context)) {
-    if (summary.origin !== origin || !summary.threadId) continue
-    const thread = threads.get(summary.threadId) ?? { invokerIds: [], invocationCount: 0, labels: [], lastActivity: summary.updatedAt, thread: summary.threadId }
+    if (summary.origin === origin && summary.threadId) matched.push(summary)
+  }
+  const records = withInvokers && agent.invocations
+    ? await readInvocationRecords(agent.invocations, matched.map(summary => summary.id))
+    : undefined
+  const threads = new Map<string, AgentChannelThread & { titleAt?: string }>()
+  for (const summary of matched) {
+    const threadId = summary.threadId!
+    const thread = threads.get(threadId) ?? { invokerIds: [], invocationCount: 0, labels: [], lastActivity: summary.updatedAt, thread: threadId }
     thread.invocationCount += 1
     if (summary.updatedAt > thread.lastActivity) thread.lastActivity = summary.updatedAt
     const label = summary.annotations?.triggeredBy
@@ -628,12 +647,12 @@ export async function channelJournalThreads(
       thread.title = summary.title
       thread.titleAt = summary.createdAt
     }
-    if (withInvokers) {
-      const record = await agent.invocations?.get(summary.id)
+    if (records) {
+      const record = records.get(summary.id)
       const invoker = record?.observations.find(observation => observation.name === "agent.invocation.start")?.attributes?.["agent.invoker.id"]
       if (typeof invoker === "string" && invoker && !thread.invokerIds.includes(invoker)) thread.invokerIds.push(invoker)
     }
-    threads.set(summary.threadId, thread)
+    threads.set(threadId, thread)
   }
   return [...threads.values()].map(({ titleAt: _titleAt, ...thread }) => thread)
 }

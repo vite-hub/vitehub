@@ -1,6 +1,6 @@
 import { defineErrors, isRuntimeDiagnostic } from "@vite-hub/runtime"
 
-import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { agentDiagnostics } from "./runtime-diagnostics.ts"
 
 import type { Result, ResultError } from "@vite-hub/runtime"
 import type { AgentRunInput, AgentRunMetadata } from "./types.ts"

@@ -11,6 +11,7 @@ import {
   encodeConsoleCaller,
   readConsolePublicKeys,
   readConsoleSigningKey,
+  signConsoleBytes,
   signConsoleRequest,
   verifyConsoleSignature,
 } from "../src/console-signature.ts"
@@ -172,6 +173,31 @@ describe("Console signatures", () => {
       const original = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_ROTATE: first.publicKey })
       if (!(original instanceof Map)) throw new Error(original.message)
       expect(original.get("ROTATE")).not.toEqual(replacement)
+      expect(importSpy).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      importSpy.mockRestore()
+    }
+  })
+
+  it("caches imported private signing keys per seed and still rejects malformed seeds", async () => {
+    const first = await createConsoleKeyPair()
+    const second = await createConsoleKeyPair()
+    const payload = new TextEncoder().encode("payload")
+    const importSpy = vi.spyOn(crypto.subtle, "importKey")
+    try {
+      for (let round = 0; round < 5; round++) {
+        await signConsoleBytes({ name: "SIGN_A", privateKey: first.privateKey }, payload)
+      }
+      expect(importSpy).toHaveBeenCalledTimes(1)
+
+      await signConsoleBytes({ name: "SIGN_B", privateKey: second.privateKey }, payload)
+      expect(importSpy).toHaveBeenCalledTimes(2)
+
+      await signConsoleBytes({ name: "SIGN_A", privateKey: ` ${first.privateKey} ` }, payload)
+      expect(importSpy).toHaveBeenCalledTimes(2)
+
+      await expect(signConsoleBytes({ name: "SIGN_BAD", privateKey: "not-a-valid-seed" }, payload)).rejects.toThrow()
       expect(importSpy).toHaveBeenCalledTimes(2)
     }
     finally {

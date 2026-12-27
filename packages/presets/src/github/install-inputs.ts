@@ -74,14 +74,63 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
 }
 
 export interface InstallLockfile {
-  parsed?: { source: string; values: unknown[]; withoutHook?: string };
+  parsed?: { sourceHash: string; withoutHook?: string };
+}
+
+type LockfileFsEffect =
+  | { readonly kind: "checkPath"; readonly value: string; readonly base: readonly string[]; readonly workspace?: boolean }
+  | { readonly kind: "localPackage"; readonly value: string; readonly base: readonly string[]; readonly copyContents: boolean }
+  | { readonly kind: "patch"; readonly value: string; readonly base: readonly string[]; readonly fromRoot?: boolean };
+
+interface CachedPnpmLockfile {
+  readonly effects: readonly LockfileFsEffect[];
+  readonly withoutHook?: string;
+}
+
+const maxPnpmLockfileCacheEntries = 16;
+const pnpmLockfileCache = new Map<string, CachedPnpmLockfile>();
+const inlineReadLimitBytes = 256 * 1024;
+const visitConcurrency = 16;
+
+function readCachedPnpmLockfile(key: string): CachedPnpmLockfile | undefined {
+  const cached = pnpmLockfileCache.get(key);
+  if (!cached) return undefined;
+  pnpmLockfileCache.delete(key);
+  pnpmLockfileCache.set(key, cached);
+  return cached;
+}
+
+function storeCachedPnpmLockfile(key: string, value: CachedPnpmLockfile): void {
+  if (pnpmLockfileCache.has(key)) pnpmLockfileCache.delete(key);
+  else if (pnpmLockfileCache.size >= maxPnpmLockfileCacheEntries) pnpmLockfileCache.delete(pnpmLockfileCache.keys().next().value!);
+  pnpmLockfileCache.set(key, value);
+}
+
+async function mapConcurrent<T, R>(items: readonly T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  if (items.length <= 1) return items.length === 1 ? [await worker(items[0]!)] : [];
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const runWorker = async () => {
+    for (;;) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, runWorker));
+  return results;
+}
+
+function resolveEffectBase(directory: string, segments: readonly string[]): string {
+  let current = directory;
+  for (const segment of segments) current = resolve(current, segment);
+  return current;
 }
 
 export async function validateWorkspaceInputs(target: string, prepareLinkedBins?: (paths: readonly string[]) => Promise<void>, inputs?: Record<string, string>, lockfile?: InstallLockfile): Promise<string> {
   const hash = createHash("sha256");
   const root = await realpath(target);
   const inside = (path: string) => { const part = relative(root, path); return part !== ".." && !part.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !isAbsolute(part); };
-  const packageRoots = new Set([root]);
   const pnpm = await stat(join(root, "pnpm-lock.yaml")).then(info => info.isFile(), () => false);
   const npm = !pnpm && (await stat(join(root, "package-lock.json")).then(info => info.isFile(), () => false)
     || await stat(join(root, "npm-shrinkwrap.json")).then(info => info.isFile(), () => false));
@@ -118,13 +167,13 @@ export async function validateWorkspaceInputs(target: string, prepareLinkedBins?
       }
     }
   }
-  async function selectLocalPackage(value: string, base: string, copyContents = true) {
+  async function selectLocalPackage(value: string, base: string, discoveredRoots: string[], copyContents = true) {
     await checkPath(value, base);
     const path = resolve(base, decodeURIComponent(value));
     const info = await stat(path).catch(() => undefined);
     if (info?.isDirectory()) {
       const canonical = await realpath(path);
-      packageRoots.add(canonical);
+      discoveredRoots.push(canonical);
       if (copyContents) dependencyDirectories.add(canonical);
       else linkedDirectories.add(canonical);
     }
@@ -140,10 +189,21 @@ export async function validateWorkspaceInputs(target: string, prepareLinkedBins?
     if (!info.isFile()) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATCH_NOT_FILE();
     dependencyFiles.add(path);
   }
-  async function inspectYarnPatch(value: string, base: string): Promise<boolean> {
+  async function replayLockfileEffects(effects: readonly LockfileFsEffect[], directory: string, discoveredRoots: string[]) {
+    for (const effect of effects) {
+      if (effect.kind === "checkPath") {
+        await checkPath(effect.value, resolveEffectBase(directory, effect.base), effect.workspace);
+      } else if (effect.kind === "localPackage") {
+        await selectLocalPackage(effect.value, resolveEffectBase(directory, effect.base), discoveredRoots, effect.copyContents);
+      } else {
+        await selectPatch(effect.value, effect.fromRoot ? root : resolveEffectBase(directory, effect.base));
+      }
+    }
+  }
+  async function inspectYarnPatch(value: string, base: string, discoveredRoots: string[], baseSegments: readonly string[], effects?: LockfileFsEffect[]): Promise<boolean> {
     const patch = value.match(/(?:^|@)patch:([^#]+)#(.+?)(?:::.*)?$/i);
     if (!patch) return false;
-    await inspect(decodeURIComponent(patch[1]!), base, true);
+    await inspect(decodeURIComponent(patch[1]!), base, discoveredRoots, true, "", false, baseSegments, effects);
     for (const source of patch[2]!.split("&")) {
       const path = decodeURIComponent(source).replace(/^optional!/, "");
       if (/^~?builtin<compat\/[a-z\d._/-]+>$/i.test(path)) continue;
@@ -151,134 +211,195 @@ export async function validateWorkspaceInputs(target: string, prepareLinkedBins?
         await checkPath(encodeURIComponent(path), base);
         throw presetsErrorDiagnostics.PRESETS_YARN_PATCH_SELECTOR_INVALID();
       }
-      await selectPatch(encodeURIComponent(path.slice(2)), root);
+      const patchValue = encodeURIComponent(path.slice(2));
+      effects?.push({ kind: "patch", value: patchValue, base: baseSegments, fromRoot: true });
+      await selectPatch(patchValue, root);
     }
     return true;
   }
-  async function inspectPnpmPatches(value: unknown, base: string, lockfile: boolean) {
+  async function inspectPnpmPatches(value: unknown, base: string, isLockfile: boolean, baseSegments: readonly string[], effects?: LockfileFsEffect[]) {
     if (!isRuntimeRecord(value)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATCHES_INVALID();
     for (const entry of Object.values(value)) {
-      if (lockfile && hasRuntimeType(entry, "string") && /^[a-f\d]{64}$/.test(entry)) continue;
+      if (isLockfile && hasRuntimeType(entry, "string") && /^[a-f\d]{64}$/.test(entry)) continue;
       const path = hasRuntimeType(entry, "string") ? entry : isRuntimeRecord(entry) ? entry.path : undefined;
       if (!hasRuntimeType(path, "string")) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATCH_PATH_INVALID();
+      effects?.push({ kind: "patch", value: path, base: baseSegments });
       await selectPatch(path, base);
     }
   }
-  async function inspect(value: unknown, base: string, dependency = false, field = "", npmPackageEntry = false): Promise<void> {
+  async function inspect(value: unknown, base: string, discoveredRoots: string[], dependency = false, field = "", npmPackageEntry = false, baseSegments: readonly string[] = [], effects?: LockfileFsEffect[]): Promise<void> {
     if (hasRuntimeType(value, "string")) {
       const source = unwrapYarnVirtualSource(value);
-      if (source !== value) return await inspect(source, base, dependency, field);
-      if (field === "workspaces") { await checkPath(value, base, true); return; }
-      if ((dependency || sourceFields.has(field)) && await inspectYarnPatch(value, base)) return;
+      if (source !== value) return await inspect(source, base, discoveredRoots, dependency, field, false, baseSegments, effects);
+      if (field === "workspaces") {
+        effects?.push({ kind: "checkPath", value, base: baseSegments, workspace: true });
+        await checkPath(value, base, true);
+        return;
+      }
+      if ((dependency || sourceFields.has(field)) && await inspectYarnPatch(value, base, discoveredRoots, baseSegments, effects)) return;
       if (dependency || sourceFields.has(field)) checkDownloadSource(value);
       if (/^git(?:\+file)?:/i.test(value) && !/^git:\/\//i.test(value)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_GIT_HOST_LOCAL();
       const local = value.match(/(?:^|@)(file|link|portal):(.+)/i);
-      if (local) await selectLocalPackage(local[2]!, base, local[1]!.toLowerCase() === "file");
-      else if ((dependency || ["resolved", "tarball", "directory", "workspaces"].includes(field)) && /^(?:\.{1,2}[/\\]|[/\\]|~(?:[^/\\]*[/\\]|$)|[a-z]:[/\\])/i.test(value)) await selectLocalPackage(value, base);
-
-      else if (field === "directory") await selectLocalPackage(value, base);
+      if (local) {
+        const copyContents = local[1]!.toLowerCase() === "file";
+        effects?.push({ kind: "localPackage", value: local[2]!, base: baseSegments, copyContents });
+        await selectLocalPackage(local[2]!, base, discoveredRoots, copyContents);
+      } else if ((dependency || ["resolved", "tarball", "directory", "workspaces"].includes(field)) && /^(?:\.{1,2}[/\\]|[/\\]|~(?:[^/\\]*[/\\]|$)|[a-z]:[/\\])/i.test(value)) {
+        effects?.push({ kind: "localPackage", value, base: baseSegments, copyContents: true });
+        await selectLocalPackage(value, base, discoveredRoots);
+      } else if (field === "directory") {
+        effects?.push({ kind: "localPackage", value, base: baseSegments, copyContents: true });
+        await selectLocalPackage(value, base, discoveredRoots);
+      }
       return;
     }
-    if (Array.isArray(value)) { for (const entry of value) await inspect(entry, base, dependency, field); return; }
+    if (Array.isArray(value)) { for (const entry of value) await inspect(entry, base, discoveredRoots, dependency, field, false, baseSegments, effects); return; }
     if (!isRuntimeRecord(value)) return;
     const npmLink = npmPackageEntry && value.link === true;
     if (npmLink) {
       if (!hasRuntimeType(value.resolved, "string") || /^[a-z][a-z\d+.-]*:/i.test(decodeURIComponent(value.resolved))) {
         throw presetsErrorDiagnostics.PRESETS_NPM_WORKSPACE_LINK_INVALID();
       }
-      await selectLocalPackage(value.resolved, root, false);
+      await selectLocalPackage(value.resolved, root, discoveredRoots, false);
     }
     for (const [key, entry] of Object.entries(value)) {
       if (npmLink && key === "resolved") continue;
       if (key === "workspaces" && pnpm) continue;
       if (key === "patchedDependencies") {
-        await inspectPnpmPatches(entry, base, field === "pnpm-lock.yaml");
+        await inspectPnpmPatches(entry, base, field === "pnpm-lock.yaml", baseSegments, effects);
       } else if (npm && ["package-lock.json", "npm-shrinkwrap.json"].includes(field) && key === "packages" && isRuntimeRecord(entry)) {
-        for (const [location, contents] of Object.entries(entry)) await inspect(contents, base, false, location, true);
+        for (const [location, contents] of Object.entries(entry)) await inspect(contents, base, discoveredRoots, false, location, true, baseSegments, effects);
       } else if (key === "importers" && isRuntimeRecord(entry)) {
         for (const [importer, contents] of Object.entries(entry)) {
+          effects?.push({ kind: "checkPath", value: importer, base: baseSegments });
           await checkPath(importer, base);
-          await inspect(contents, resolve(base, importer));
+          await inspect(contents, resolve(base, importer), discoveredRoots, false, "", false, [...baseSegments, importer], effects);
         }
       } else {
         if (dependency || ["yarn.lock", "packages", "snapshots"].includes(field)) {
           for (const descriptor of key.split(/,\s+/)) {
-            if (/(?:^|@)(?:file|link|portal):/i.test(descriptor)) await inspect(descriptor, base, true);
-            if (/(?:^|@)[a-z][a-z\d+.-]*:/i.test(decodeURIComponent(descriptor)) && !(await inspectYarnPatch(descriptor, base))) checkDownloadSource(descriptor);
+            if (/(?:^|@)(?:file|link|portal):/i.test(descriptor)) await inspect(descriptor, base, discoveredRoots, true, "", false, baseSegments, effects);
+            if (/(?:^|@)[a-z][a-z\d+.-]*:/i.test(decodeURIComponent(descriptor)) && !(await inspectYarnPatch(descriptor, base, discoveredRoots, baseSegments, effects))) checkDownloadSource(descriptor);
           }
         }
-        await inspect(entry, base, dependency || dependencyFields.has(key), key === "packages" && field === "workspaces" ? "workspaces" : key);
+        await inspect(entry, base, discoveredRoots, dependency || dependencyFields.has(key), key === "packages" && field === "workspaces" ? "workspaces" : key, false, baseSegments, effects);
       }
     }
   }
-  async function selectWorkspaces(patterns: unknown, directory: string): Promise<void> {
+  async function selectWorkspaces(patterns: unknown, directory: string, discoveredRoots: string[]): Promise<void> {
     if (!Array.isArray(patterns)) return;
     const values = patterns.filter(value => hasRuntimeType(value, "string"));
     for (const value of values) await checkPath(value, directory, true);
     const exclude = ["**/node_modules/**", "**/.git/**", ...values.filter(value => value.startsWith("!")).map(value => value.replace(/^!+/, ""))];
     for (const pattern of values.filter(value => !value.startsWith("!"))) {
-      for await (const match of glob(pattern, { cwd: directory, exclude })) {
+      const matchedPaths: string[] = [];
+      for await (const match of glob(pattern, { cwd: directory, exclude })) matchedPaths.push(match);
+      matchedPaths.sort();
+      const canonicals = await mapConcurrent(matchedPaths, visitConcurrency, async (match) => {
         const path = resolve(directory, match);
-        const canonical = await realpath(path);
+        const [canonical, isDir] = await Promise.all([
+          realpath(path),
+          stat(path).then(info => info.isDirectory(), () => false),
+        ]);
         if (!inside(canonical)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_SYMLINK_OUTSIDE();
-        if (await stat(path).then(info => info.isDirectory(), () => false)) packageRoots.add(canonical);
-      }
+        return isDir ? canonical : undefined;
+      });
+      for (const canonical of canonicals) if (canonical) discoveredRoots.push(canonical);
     }
   }
-  async function visit(directory: string): Promise<void> {
-    for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-      if ([".git", "node_modules"].includes(entry.name)) continue;
+  async function visitDirectory(directory: string): Promise<{ files: Array<{ relPath: string; source: string; sourceHash?: string }>; discoveredRoots: string[] }> {
+    const entries = (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+    const inputEntries: Array<{ name: string; path: string }> = [];
+    for (const entry of entries) {
+      if (entry.name === ".git" || entry.name === "node_modules") continue;
       if (npm && entry.name === ".npmrc" && directory !== root) continue;
-      const path = join(directory, entry.name);
       if (entry.isSymbolicLink()) {
         if (inputNames.has(entry.name)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_INPUT_SYMLINK();
-      } else if (entry.isDirectory()) continue;
-      else if (inputNames.has(entry.name)) {
-        const source = await readFile(path, "utf8");
-        if (/^<{7} /m.test(source)) throw presetsErrorDiagnostics.PRESETS_GITHUB_DEPENDENCY_CONFLICT({ file: relative(root, path) });
-        hash.update(relative(root, path)).update("\0").update(source).update("\0");
-        if (inputs) inputs[relative(root, path)] = createHash("sha256").update(source).digest("hex");
-        if (entry.name === ".npmrc") { validateNpmConfig(source); continue; }
-        if (entry.name === ".yarnrc.yml") continue;
-        if (entry.name === "pnpm-lock.yaml") {
-          const rootLockfile = directory === root ? lockfile : undefined;
-          if (rootLockfile?.parsed?.source === source) {
-            for (const value of rootLockfile.parsed.values) await inspect(value, directory, false, entry.name);
-            continue;
-          }
-          const documents = parseAllDocuments(source);
-          const values: unknown[] = [];
-          for (const document of documents) {
-            if (document.errors.length) throw document.errors[0];
-            const value: unknown = document.toJS();
-            await inspect(value, directory, false, entry.name);
-            if (rootLockfile) values.push(value);
-          }
-          if (rootLockfile && !rootLockfile.parsed) {
-            const changed = documents.map(document => document.delete("pnpmfileChecksum")).some(Boolean);
-            rootLockfile.parsed = { source, values, withoutHook: changed ? documents.map(String).join("") : undefined };
-          }
+      } else if (!entry.isDirectory() && inputNames.has(entry.name)) {
+        inputEntries.push({ name: entry.name, path: join(directory, entry.name) });
+      }
+    }
+    const sources = await Promise.all(inputEntries.map(entry => readFile(entry.path, "utf8")));
+    const files: Array<{ relPath: string; source: string; sourceHash?: string }> = [];
+    const discoveredRoots: string[] = [];
+    for (let index = 0; index < inputEntries.length; index++) {
+      const entry = inputEntries[index]!;
+      const source = sources[index]!;
+      const relPath = relative(root, entry.path);
+      if (/^<{7} /m.test(source)) throw presetsErrorDiagnostics.PRESETS_GITHUB_DEPENDENCY_CONFLICT({ file: relPath });
+      if (entry.name === ".npmrc") {
+        files.push({ relPath, source });
+        validateNpmConfig(source);
+        continue;
+      }
+      if (entry.name === ".yarnrc.yml") {
+        files.push({ relPath, source });
+        continue;
+      }
+      if (entry.name === "pnpm-lock.yaml") {
+        const sourceHash = createHash("sha256").update(source).digest("hex");
+        files.push({ relPath, source, sourceHash });
+        const rootLockfile = directory === root ? lockfile : undefined;
+        const cacheKey = `${sourceHash}:${pnpm ? "1" : "0"}`;
+        const cached = readCachedPnpmLockfile(cacheKey);
+        if (cached) {
+          await replayLockfileEffects(cached.effects, directory, discoveredRoots);
+          if (rootLockfile && !rootLockfile.parsed) rootLockfile.parsed = { sourceHash, withoutHook: cached.withoutHook };
           continue;
         }
-        let data: unknown;
-        if (entry.name === "yarn.lock") {
-          data = parseSyml(/^__metadata:/m.test(source) ? source : `# yarn lockfile v1\n${source}`);
-          if (!isRuntimeRecord(data) || Object.values(data).some(value => !isRuntimeRecord(value))) throw presetsErrorDiagnostics.PRESETS_YARN_LOCKFILE_INVALID();
-        } else data = entry.name.endsWith(".json") ? JSON.parse(source) : parse(source);
-        await inspect(data, directory, false, entry.name);
-        if (entry.name === "package.json" && !pnpm && isRuntimeRecord(data)) {
-          await selectWorkspaces(Array.isArray(data.workspaces) ? data.workspaces : isRuntimeRecord(data.workspaces) ? data.workspaces.packages : undefined, directory);
+        const documents = parseAllDocuments(source);
+        const effects: LockfileFsEffect[] = [];
+        for (const document of documents) {
+          if (document.errors.length) throw document.errors[0];
+          const value: unknown = document.toJS();
+          await inspect(value, directory, discoveredRoots, false, entry.name, false, [], effects);
         }
-        if (entry.name === "pnpm-workspace.yaml" && isRuntimeRecord(data)) {
-          for (const [key, value] of Object.entries(data)) {
-            if (!workspaceFields.has(key) && !supportedSetting(key, value)) throw presetsErrorDiagnostics.PRESETS_PNPM_CONFIG_UNSUPPORTED({ key });
-          }
-          if (pnpm) await selectWorkspaces(data.packages ?? ["**"], directory);
+        let withoutHook: string | undefined;
+        let changed = false;
+        for (const document of documents) if (document.delete("pnpmfileChecksum")) changed = true;
+        if (changed) withoutHook = documents.map(String).join("");
+        storeCachedPnpmLockfile(cacheKey, { effects, withoutHook });
+        if (rootLockfile && !rootLockfile.parsed) rootLockfile.parsed = { sourceHash, withoutHook };
+        continue;
+      }
+      files.push({ relPath, source });
+      let data: unknown;
+      if (entry.name === "yarn.lock") {
+        data = parseSyml(/^__metadata:/m.test(source) ? source : `# yarn lockfile v1\n${source}`);
+        if (!isRuntimeRecord(data) || Object.values(data).some(value => !isRuntimeRecord(value))) throw presetsErrorDiagnostics.PRESETS_YARN_LOCKFILE_INVALID();
+      } else data = entry.name.endsWith(".json") ? JSON.parse(source) : parse(source);
+      await inspect(data, directory, discoveredRoots, false, entry.name);
+      if (entry.name === "package.json" && !pnpm && isRuntimeRecord(data)) {
+        await selectWorkspaces(Array.isArray(data.workspaces) ? data.workspaces : isRuntimeRecord(data.workspaces) ? data.workspaces.packages : undefined, directory, discoveredRoots);
+      }
+      if (entry.name === "pnpm-workspace.yaml" && isRuntimeRecord(data)) {
+        for (const [key, value] of Object.entries(data)) {
+          if (!workspaceFields.has(key) && !supportedSetting(key, value)) throw presetsErrorDiagnostics.PRESETS_PNPM_CONFIG_UNSUPPORTED({ key });
+        }
+        if (pnpm) await selectWorkspaces(data.packages ?? ["**"], directory, discoveredRoots);
+      }
+    }
+    return { files, discoveredRoots };
+  }
+  const visitedRoots = new Set([root]);
+  let wave = [root];
+  while (wave.length) {
+    const waveResults = await mapConcurrent(wave, visitConcurrency, visitDirectory);
+    const nextWave: string[] = [];
+    for (const result of waveResults) {
+      for (const file of result.files) {
+        hash.update(file.relPath).update("\0").update(file.source).update("\0");
+        if (inputs) inputs[file.relPath] = file.sourceHash ?? createHash("sha256").update(file.source).digest("hex");
+      }
+      for (const dir of result.discoveredRoots) {
+        if (!visitedRoots.has(dir)) {
+          visitedRoots.add(dir);
+          nextWave.push(dir);
         }
       }
     }
+    wave = nextWave;
   }
-  for (const directory of packageRoots) await visit(directory);
   for (const directory of linkedDirectories) {
     const source = await readFile(join(directory, "package.json"), "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
@@ -303,35 +424,59 @@ export async function validateWorkspaceInputs(target: string, prepareLinkedBins?
   async function collectDependencyFiles(directory: string): Promise<void> {
     if (fingerprintedDirectories.has(directory)) return;
     fingerprintedDirectories.add(directory);
+    const subdirs: string[] = [];
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (entry.name === "node_modules" || entry.name === ".git") continue;
       const path = join(directory, entry.name);
-      if (entry.isDirectory()) await collectDependencyFiles(path);
+      if (entry.isDirectory()) subdirs.push(path);
       else if (entry.isFile()) dependencyFiles.add(path);
       else throw presetsErrorDiagnostics.PRESETS_LOCAL_DEPENDENCY_CONTENTS_INVALID();
     }
+    if (subdirs.length) await Promise.all(subdirs.map(collectDependencyFiles));
   }
-  for (const directory of dependencyDirectories) await collectDependencyFiles(directory);
-  for (const path of [...new Set([...dependencyFiles, ...linkedBinFiles])].sort()) {
-    hash.update(relative(root, path)).update("\0");
-    const info = linkedBinFiles.has(path) ? await lstat(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-      return undefined;
-    }) : await stat(path);
-    if (!info) {
-      hash.update("missing-bin\0");
-      if (inputs) inputs[relative(root, path)] = "missing";
-      continue;
+  await Promise.all([...dependencyDirectories].map(collectDependencyFiles));
+  const sortedFiles = [...new Set([...dependencyFiles, ...linkedBinFiles])].sort();
+  for (let start = 0; start < sortedFiles.length; start += visitConcurrency) {
+    const batch = sortedFiles.slice(start, start + visitConcurrency);
+    const inspected = await Promise.all(batch.map(async (path) => {
+      const isLinkedBin = linkedBinFiles.has(path);
+      const info = isLinkedBin ? await lstat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      }) : await stat(path);
+      if (!info) return { path, missing: true as const };
+      if (isLinkedBin && !info.isFile()) throw presetsErrorDiagnostics.PRESETS_LINKED_BIN_NOT_FILE();
+      const modeTag = info.mode & 0o111 ? "executable\0" : "regular\0";
+      if (info.size <= inlineReadLimitBytes) {
+        const buffer = await readFile(path);
+        const fileHash = inputs ? createHash("sha256").update(modeTag).update(buffer).digest("hex") : undefined;
+        return { path, missing: false as const, modeTag, buffer, fileHash };
+      }
+      return { path, missing: false as const, modeTag, buffer: undefined, fileHash: undefined };
+    }));
+    for (const entry of inspected) {
+      const relPath = relative(root, entry.path);
+      hash.update(relPath).update("\0");
+      if (entry.missing) {
+        hash.update("missing-bin\0");
+        if (inputs) inputs[relPath] = "missing";
+        continue;
+      }
+      hash.update(entry.modeTag);
+      if (entry.buffer !== undefined) {
+        hash.update(entry.buffer);
+        hash.update("\0");
+        if (inputs && entry.fileHash !== undefined) inputs[relPath] = entry.fileHash;
+        continue;
+      }
+      const file = inputs ? createHash("sha256").update(entry.modeTag) : undefined;
+      for await (const chunk of createReadStream(entry.path)) {
+        hash.update(chunk);
+        file?.update(chunk);
+      }
+      hash.update("\0");
+      if (inputs && file) inputs[relPath] = file.digest("hex");
     }
-    if (linkedBinFiles.has(path) && !info.isFile()) throw presetsErrorDiagnostics.PRESETS_LINKED_BIN_NOT_FILE();
-    hash.update(info.mode & 0o111 ? "executable\0" : "regular\0");
-    const file = createHash("sha256").update(info.mode & 0o111 ? "executable\0" : "regular\0");
-    for await (const chunk of createReadStream(path)) {
-      hash.update(chunk);
-      file.update(chunk);
-    }
-    hash.update("\0");
-    if (inputs) inputs[relative(root, path)] = file.digest("hex");
   }
   return hash.digest("hex");
 }

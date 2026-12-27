@@ -41,7 +41,7 @@ const vercel = vi.hoisted(() => {
         const pathname = toPathname(url)
         const object = objects.get(pathname)
         if (!object) throw missing()
-        const uncached = object.access === "private" ? options.useCache === false : new URL(url).searchParams.has("vitehubCacheBust")
+        const uncached = object.access === "private" ? options.useCache === false : url.startsWith("https://") && new URL(url).searchParams.has("vitehubCacheBust")
         const bytes = (uncached ? undefined : staleReads.get(pathname)) ?? object.body
         return { blob: describe(pathname), stream: new Blob([bytes]).stream() }
       },

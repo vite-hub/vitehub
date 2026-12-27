@@ -424,4 +424,48 @@ describe("postgresChatStreamSql caching", () => {
     }
     expect(catalogChecks).toBe(1)
   })
+
+  it("shares schema readiness across distinct per-request ChatStreamSql instances with the same [schemaDatabaseKey]", async () => {
+    const schemaDatabaseKey = Symbol.for("vitehub.database.schema-database")
+    const bindingA = { kind: "binding-a" }
+    const bindingB = { kind: "binding-b" }
+
+    const makeSql = (binding: object) => {
+      const queries: string[] = []
+      const sql = {
+        dialect: "sqlite" as const,
+        async query(text: string) {
+          queries.push(text)
+          return []
+        },
+      }
+      Object.defineProperty(sql, schemaDatabaseKey, { value: binding })
+      return { queries, sql }
+    }
+
+    const req1 = makeSql(bindingA)
+    const req2 = makeSql(bindingA)
+    const req3 = makeSql(bindingB)
+    let active = req1
+    const journal = {}
+    registerChatStreamSql(journal, async () => active.sql)
+    const shared = createSharedChatStreams({ journal: () => journal, ttlMs: 30_000 })
+
+    const s1 = await shared.session("chat-1")
+    await s1.stop("inv-1")
+    expect(req1.queries.filter(q => /^CREATE /i.test(q))).toHaveLength(5)
+    const req1After = req1.queries.length
+
+    active = req2
+    const s2 = await shared.session("chat-2")
+    await s2.stop("inv-2")
+    expect(req1.queries).toHaveLength(req1After)
+    expect(req2.queries.filter(q => /^CREATE /i.test(q))).toHaveLength(0)
+    expect(req2.queries.some(q => /^UPDATE vitehub_agent_chat_streams/i.test(q))).toBe(true)
+
+    active = req3
+    const s3 = await shared.session("chat-3")
+    await s3.stop("inv-3")
+    expect(req3.queries.filter(q => /^CREATE /i.test(q))).toHaveLength(5)
+  })
 })

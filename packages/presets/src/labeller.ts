@@ -392,10 +392,17 @@ export const labeller: LabellerAgent = defineAgent({
           if (selectedAction.archive && (!currentLabels || currentLabels.has("INBOX"))) removeLabels.push("INBOX")
           if (selectedAction.read && (!currentLabels || currentLabels.has("UNREAD"))) removeLabels.push("UNREAD")
           if (selectedAction.star && (!currentLabels || !currentLabels.has("STARRED"))) addLabels.push("STARRED")
+          const shouldTrash = Boolean(selectedAction.trash && trashEnabled)
+          if (shouldTrash && (addLabels.length || removeLabels.length)) {
+            if (!currentLabels || !currentLabels.has("TRASH")) addLabels.push("TRASH")
+            if ((!currentLabels || currentLabels.has("INBOX")) && !removeLabels.includes("INBOX")) removeLabels.push("INBOX")
+          }
           if (addLabels.length || removeLabels.length) {
             await message.modify({ addLabels, currentLabelIds, removeLabels })
           }
-          if (selectedAction.trash && trashEnabled) await message.trash()
+          else if (shouldTrash) {
+            await message.trash()
+          }
         },
       },
     })
@@ -425,6 +432,7 @@ export interface CleanupLabellerResult {
 }
 
 const cleanupLimit = 500
+const cleanupTrashConcurrency = 4
 const trashConcurrency = 5
 const trashBatchMinimum = 3
 const messageList = v.object({ messages: v.optional(v.array(v.object({ id: v.string() }))) })
@@ -475,9 +483,27 @@ export async function cleanupLabeller(agent: LabellerAgent, options: CleanupLabe
     return { messageIds: (page.messages ?? []).map(message => message.id), query, rule, trashedIds: [] }
   }))
   if (apply) {
-    for (const page of pages) {
-      if (page.messageIds.length) page.trashedIds = await trashMessages(client, page.messageIds)
-    }
+    const nonEmpty = pages.filter(page => page.messageIds.length > 0)
+    let nextIndex = 0
+    let firstError: unknown
+    let failed = false
+    const workerCount = Math.min(cleanupTrashConcurrency, nonEmpty.length)
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (!failed && nextIndex < nonEmpty.length) {
+        const page = nonEmpty[nextIndex++]!
+        try {
+          page.trashedIds = await trashMessages(client, page.messageIds)
+        }
+        catch (error) {
+          if (!failed) {
+            failed = true
+            firstError = error
+          }
+          return
+        }
+      }
+    }))
+    if (failed) throw firstError
   }
   return { applied: apply, rules: pages }
 }

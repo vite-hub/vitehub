@@ -44,6 +44,7 @@ export const consoleSiteGrants = sqliteTable("console_site_grants", {
   uniqueIndex("console_site_grants_secret_hash_uidx").on(table.secretHash),
   index("console_site_grants_project_idx").on(table.projectId),
   index("console_site_grants_link_idx").on(table.linkId),
+  index("console_site_grants_user_idx").on(table.userId),
 ])
 
 /**
@@ -68,6 +69,7 @@ export const consoleSiteLinks = sqliteTable("console_site_links", {
 }, table => [
   uniqueIndex("console_site_links_secret_hash_uidx").on(table.secretHash),
   index("console_site_links_project_idx").on(table.projectId),
+  index("console_site_links_user_idx").on(table.userId),
 ])
 
 /** The Site access tables, for `defineDatabase({ schema })` next to `consoleSchema`. */

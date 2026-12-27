@@ -1,5 +1,5 @@
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentDiagnostics } from "../runtime-diagnostics.ts"
 import { setAgentChannelDeliveryWorkflowOwnershipResolver, setAgentChannelDeliveryWorkflowResolver } from "../internal/channel-delivery.ts"
 import { startingChannelTaskQueue } from "../channel-tasks.ts"
 import { createDeclaredWebhookPathMatcher } from "./route-runtime.ts"

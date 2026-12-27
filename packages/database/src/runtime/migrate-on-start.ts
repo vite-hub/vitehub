@@ -8,6 +8,7 @@ import { quoteIdentifier, splitSqlStatements, withoutNewTableDataLoss } from "..
 import { createPostgresLedger, defaultLedgerSchema, findPostgresLedger, postgresLedgerTable, sqlString } from "../internal/postgres-ledger.ts"
 import { matchSqliteRecordedHistory, recordedLedgerTables, sqliteMigrationsTable as migrationsTable } from "../internal/sqlite-ledger.ts"
 import { protectSupabaseTables } from "../internal/supabase-tables.ts"
+import { isPostgresGroupUpToDate, tryReadSqliteFastPath } from "./migrate-fast-path.ts"
 import { isFileBackedWasmSqliteClient } from "./wasm-sqlite-files.ts"
 
 import type { D1Ledger } from "../internal/d1-ledger.ts"
@@ -122,6 +123,8 @@ function isLibsqlClient(value: unknown): value is LibsqlMigrationClient {
 }
 
 async function readLedger(client: LibsqlMigrationClient, databases: readonly LibsqlLedgerDatabase[]) {
+  const fast = await tryReadSqliteFastPath(client, databases)
+  if (fast) return fast
   const entries = databases.map(database => database.migrations.map(migration => ({ hash: migration.hash, tag: migration.name, when: migration.when })))
   const migrations = entries.flat()
   const tablesByDatabase = databases.map(database => recordedLedgerTables(database.sqliteHistory?.table))
@@ -1210,6 +1213,10 @@ export interface MigratePostgresOptions extends MigrateOnStartOptions {
 export async function migratePostgres(targets: PostgresTarget[], options: MigratePostgresOptions = {}): Promise<string[]> {
   const log = options.log ?? (message => console.info(message))
   const groups = await groupPostgresTargets(targets)
+  if (groups.length && (await Promise.all(groups.map(isPostgresGroupUpToDate))).every(Boolean)) {
+    await options.beforeApply?.()
+    return []
+  }
   const progress: { adopted: AdoptedEntry[], applied: PendingEntry[], running?: PendingEntry, session?: boolean } = { adopted: [], applied: [] }
   const logRecorded = () => {
     for (const { name, tag } of progress.adopted) log(`[vitehub] Database "${name}": recorded ${tag} as applied, as ${hubMigrationsTable} lists it.`)
