@@ -29,8 +29,16 @@ export const viteHubSecretMinimumLength = 32
 /** HKDF salt for every ViteHub-derived secret. A different salt than Nuxt's keeps both derivations apart for one shared root. */
 export const viteHubSecretSalt = "vitehub"
 
+const hexTable: readonly string[] = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"))
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = ""
+  for (let index = 0; index < bytes.length; index += 1) out += hexTable[bytes[index]!]!
+  return out
+}
+
 function hex(buffer: ArrayBuffer): string {
-  return [...new Uint8Array(buffer)].map(byte => byte.toString(16).padStart(2, "0")).join("")
+  return bytesToHex(new Uint8Array(buffer))
 }
 
 /** Reads the root app secret, `VITEHUB_SECRET`, from an env record. Returns `undefined` when it is not a non-empty string. */
@@ -85,11 +93,36 @@ export function decodeViteHubBase64Key(value: string): Uint8Array<ArrayBuffer> |
   return Uint8Array.from(binary, character => character.charCodeAt(0))
 }
 
+type HmacKeyPromise = ReturnType<typeof globalThis.crypto.subtle.importKey>
+
+const hmacKeyCache = new Map<string, HmacKeyPromise>()
+const hmacKeyCacheLimit = 64
+
+function importHmacKey(key: string | Uint8Array<ArrayBuffer>): HmacKeyPromise {
+  const cacheKey = typeof key === "string" ? `s:${key}` : `b:${bytesToHex(key)}`
+  const cached = hmacKeyCache.get(cacheKey)
+  if (cached) {
+    hmacKeyCache.delete(cacheKey)
+    hmacKeyCache.set(cacheKey, cached)
+    return cached
+  }
+  const raw = typeof key === "string" ? secretEncoder.encode(key) : key
+  const pending = globalThis.crypto.subtle.importKey("raw", raw, { hash: "SHA-256", name: "HMAC" }, false, ["sign"]).catch((error) => {
+    if (hmacKeyCache.get(cacheKey) === pending) hmacKeyCache.delete(cacheKey)
+    throw error
+  })
+  if (hmacKeyCache.size >= hmacKeyCacheLimit) {
+    const oldest = hmacKeyCache.keys().next().value
+    if (oldest !== undefined) hmacKeyCache.delete(oldest)
+  }
+  hmacKeyCache.set(cacheKey, pending)
+  return pending
+}
+
 /** The HMAC-SHA256 of `value`. It uses Web Crypto, so it also runs in Worker runtimes. */
 export async function viteHubHmacSha256(key: string | Uint8Array<ArrayBuffer>, value: string | ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
-  const raw = typeof key === "string" ? secretEncoder.encode(key) : key
   const data = typeof value === "string" ? secretEncoder.encode(value) : value
-  const cryptoKey = await globalThis.crypto.subtle.importKey("raw", raw, { hash: "SHA-256", name: "HMAC" }, false, ["sign"])
+  const cryptoKey = await importHmacKey(key)
   return new Uint8Array(await globalThis.crypto.subtle.sign("HMAC", cryptoKey, data))
 }
 
@@ -106,7 +139,7 @@ export async function verifyViteHubHmacSignature(
 ): Promise<boolean> {
   const prefix = format.prefix ?? ""
   if (!secret || !header || !header.startsWith(prefix)) return false
-  const key = format.secretEncoding === "base64" ? decodeViteHubBase64Key(secret) : secretEncoder.encode(secret)
+  const key = format.secretEncoding === "base64" ? decodeViteHubBase64Key(secret) : secret
   if (!key) return false
   const digest = await viteHubHmacSha256(key, body)
   const received = header.slice(prefix.length)
