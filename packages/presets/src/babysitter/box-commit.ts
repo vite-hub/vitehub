@@ -22,7 +22,6 @@ export async function importSandboxCommit(session: SandboxSession, checkout: str
   env.GIT_CONFIG_GLOBAL = "/dev/null";
   env.GIT_CONFIG_NOSYSTEM = "1";
   const localGit = async (args: string[], environment = env) => (await promisify(execFile)("git", ["-C", checkout, "-c", "core.hooksPath=/dev/null", ...args], { env: environment, signal })).stdout.trim();
-  // Probe only local objects. A new Sandbox commit must come from the bundle, even in a partial clone.
   const localOnly = { ...env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
   const common = await localGit(["merge-base", head, "HEAD"], localOnly).catch(() => undefined);
   signal.throwIfAborted();
