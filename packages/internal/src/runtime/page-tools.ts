@@ -396,7 +396,20 @@ const etagEncoder = new TextEncoder()
 const etagCache = new Map<string, { etag: string, opaque: string }>()
 const maxEtagCacheEntries = 512
 
-async function deriveBootstrapEtag(upstream: string, tag: string): Promise<{ etag: string, opaque: string }> {
+function computeBootstrapEtag(key: string, upstream: string, tag: string): Promise<{ etag: string, opaque: string }> {
+  return crypto.subtle.digest("SHA-256", etagEncoder.encode(JSON.stringify([upstream, tag]))).then((digest) => {
+    const opaque = `"vh-${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}"`
+    const derived = { etag: `W/${opaque}`, opaque }
+    if (etagCache.size >= maxEtagCacheEntries) {
+      const oldest = etagCache.keys().next().value
+      if (oldest !== undefined) etagCache.delete(oldest)
+    }
+    etagCache.set(key, derived)
+    return derived
+  })
+}
+
+function deriveBootstrapEtag(upstream: string, tag: string): { etag: string, opaque: string } | Promise<{ etag: string, opaque: string }> {
   const key = `${upstream}\0${tag}`
   const cached = etagCache.get(key)
   if (cached) {
@@ -404,24 +417,30 @@ async function deriveBootstrapEtag(upstream: string, tag: string): Promise<{ eta
     etagCache.set(key, cached)
     return cached
   }
-  const digest = await crypto.subtle.digest("SHA-256", etagEncoder.encode(JSON.stringify([upstream, tag])))
-  const opaque = `"vh-${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}"`
-  const derived = { etag: `W/${opaque}`, opaque }
-  if (etagCache.size >= maxEtagCacheEntries) {
-    const oldest = etagCache.keys().next().value
-    if (oldest !== undefined) etagCache.delete(oldest)
-  }
-  etagCache.set(key, derived)
-  return derived
+  return computeBootstrapEtag(key, upstream, tag)
 }
 
-async function injectPageToolsBootstrap(response: Response, request: Request, base: string, ifNoneMatch: string | null): Promise<Response> {
-  if (!rewritablePage(response)) return response
-  const tag = viteHubPageToolsInlineScript(base, scriptNonce(response.headers))
-  const upstream = /^(?:W\/)?("[\x21\x23-\x7e\x80-\xff]*")$/.exec(response.headers.get("etag") ?? "")?.[1]
+function isRevalidatablePage(response: Response, request: Request): boolean {
+  return request.method === "HEAD" ? rewritableHtmlHeaders(response) : rewritablePage(response)
+}
+
+async function injectPageScriptWithRevalidation(
+  response: Response,
+  request: Request,
+  script: () => string,
+  ifNoneMatch: string | null,
+): Promise<Response> {
+  if (!isRevalidatablePage(response, request)) return response
+  const head = request.method === "HEAD"
+  const tag = script()
+  const upstream = /^(?:W\/)?("[\x21\x23-\x7e\x80-\xff]*")$/.exec(response.headers.get("etag")?.trim() ?? "")?.[1]
   const control = response.headers.get("cache-control") ?? ""
-  if (request.method !== "GET" || request.headers.has("authorization") || request.headers.has("cookie")
+  if ((request.method !== "GET" && !head) || request.headers.has("authorization") || request.headers.has("cookie")
     || response.headers.has("set-cookie") || /(?:^|,)\s*(?:private|no-store)\s*(?:[=,]|$)/i.test(control) || !upstream) {
+    if (head) {
+      void response.body?.cancel().catch(() => undefined)
+      return new Response(null, { headers: transformedPageHeaders(response, false), status: response.status, statusText: response.statusText })
+    }
     return transformPage(response, () => tag, false)
   }
   const { etag, opaque } = await deriveBootstrapEtag(upstream, tag)
@@ -431,17 +450,51 @@ async function injectPageToolsBootstrap(response: Response, request: Request, ba
     void response.body?.cancel().catch(() => undefined)
     return new Response(null, { headers, status: 304 })
   }
+  if (head) {
+    void response.body?.cancel().catch(() => undefined)
+    return new Response(null, { headers: transformedPageHeaders(response, false, etag), status: response.status, statusText: response.statusText })
+  }
   return transformPage(response, () => tag, false, undefined, etag)
+}
+
+function injectPageToolsBootstrap(response: Response, request: Request, base: string, ifNoneMatch: string | null): Promise<Response> {
+  return injectPageScriptWithRevalidation(response, request, () => viteHubPageToolsInlineScript(base, scriptNonce(response.headers)), ifNoneMatch)
+}
+
+/** Options for deriving a revalidatable ETag and answering `304 Not Modified` when injecting a ViteHub page script. */
+export interface ViteHubPageScriptOptions {
+  /** The incoming request, used to check method and credential headers (`Cookie`, `Authorization`). */
+  request: Request
+  /** Saved `If-None-Match` header when the caller stripped conditional headers before upstream fetch. Defaults to `request.headers.get("if-none-match")`. */
+  ifNoneMatch?: string | null
+  /** Effective CSP headers when the host keeps them outside the Response. */
+  policyHeaders?: Headers
 }
 
 /**
  * Inserts another ViteHub script before `</body>` of an HTML page by the rules of the page tools bootstrap, such as the
  * Hosted Comments loader of an app without app Comments. `script` gets the nonce of the response policy. Its tag must
  * have the `data-vitehub-page-tools` attribute: a page that already has a page tools script gets no second one, and the
- * nonce of a meta policy goes before that attribute. The page keeps its cache policy.
+ * nonce of a meta policy goes before that attribute. The page keeps its cache policy. When `options` is passed, derives
+ * a cached weak ETag from the upstream ETag and injected script tag and short-circuits `304 Not Modified` without
+ * streaming when `If-None-Match` matches.
  */
-export function injectViteHubPageScript(response: Response, script: (nonce: string | undefined) => string, policyHeaders?: Headers): Response {
-  return transformPage(response, () => script(scriptNonce(policyHeaders ?? response.headers)), false)
+export function injectViteHubPageScript(response: Response, script: (nonce: string | undefined) => string, policyHeaders?: Headers): Response
+export function injectViteHubPageScript(response: Response, script: (nonce: string | undefined) => string, options: ViteHubPageScriptOptions): Promise<Response>
+export function injectViteHubPageScript(
+  response: Response,
+  script: (nonce: string | undefined) => string,
+  policyOrOptions?: Headers | ViteHubPageScriptOptions,
+): Response | Promise<Response> {
+  if (policyOrOptions && !(policyOrOptions instanceof Headers)) {
+    return injectPageScriptWithRevalidation(
+      response,
+      policyOrOptions.request,
+      () => script(scriptNonce(policyOrOptions.policyHeaders ?? response.headers)),
+      policyOrOptions.ifNoneMatch !== undefined ? policyOrOptions.ifNoneMatch : policyOrOptions.request.headers.get("if-none-match"),
+    )
+  }
+  return transformPage(response, () => script(scriptNonce(policyOrOptions ?? response.headers)), false)
 }
 
 const pageBodyHeaders = ["content-length", "etag", "last-modified"]
@@ -482,6 +535,15 @@ function withoutPageConditions(request: Request): Request {
   }
 }
 
+/**
+ * Removes `If-None-Match` and `If-Modified-Since` from a conditional HTML request before forwarding it upstream,
+ * returning the saved `If-None-Match` value so the caller can revalidate against a derived ETag after injection.
+ */
+export function stripViteHubPageConditions(request: Request): { request: Request, ifNoneMatch: string | null } {
+  const ifNoneMatch = request.headers.get("if-none-match")
+  return { request: withoutPageConditions(request), ifNoneMatch }
+}
+
 function htmlCharset(type: string): string | undefined {
   return /;\s*charset\s*=\s*"?([^";]*)/i.exec(type)?.[1]?.trim()
 }
@@ -490,12 +552,16 @@ function isHtmlPage(response: Response): boolean {
   return response.status === 200 && (response.headers.get("content-type") ?? "").toLowerCase().startsWith("text/html")
 }
 
-function rewritablePage(response: Response): boolean {
-  if (!isHtmlPage(response) || !response.body || response.headers.has("content-range")) return false
+function rewritableHtmlHeaders(response: Response): boolean {
+  if (!isHtmlPage(response) || response.headers.has("content-range")) return false
   const type = response.headers.get("content-type") ?? ""
   const encoding = response.headers.get("content-encoding")
   if (encoding && encoding.toLowerCase() !== "identity") return false
   return /^utf-?8$/i.test(htmlCharset(type) ?? "")
+}
+
+function rewritablePage(response: Response): boolean {
+  return Boolean(response.body) && rewritableHtmlHeaders(response)
 }
 
 function transformedPageHeaders(response: Response, personal: boolean, etag?: string): Headers {
@@ -578,7 +644,7 @@ export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageT
         return await Reflect.apply(fetch, owner, [inner])
       }, request, base) : undefined
       const revalidates = early && revalidatesPage(request)
-      const ifNoneMatch = revalidates ? request.headers.get("if-none-match") : null
+      const ifNoneMatch = request instanceof Request ? request.headers.get("if-none-match") : null
       if (revalidates) request = withoutPageConditions(request)
       if (request instanceof Request) state().apps.set(request, nitroApp)
       const response: unknown = await Reflect.apply(fetch, owner, [request, ...rest])
