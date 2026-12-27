@@ -270,6 +270,17 @@ describe("native Node security", () => {
         return
       }
       if (req.url === "/delayed") await new Promise(resolve => setTimeout(resolve, 20))
+      if (req.url === "/staged") {
+        res.setHeader("content-length", "2")
+        res.setHeader("content-encoding", "gzip")
+      }
+      if (req.url === "/alias" || req.url === "/async") {
+        req.on("error", async () => {
+          if (req.url === "/async") await Promise.resolve()
+          Reflect.apply(Reflect.get(res, req.url === "/alias" ? "writeHeader" : "writeHead"), res, [400])
+          res.end("bad request")
+        })
+      }
       if (req.url === "/respond") {
         req.on("error", () => {
           res.writeHead(400)
@@ -292,7 +303,7 @@ describe("native Node security", () => {
       expect(JSON.parse(small.body)).toEqual({ size: 8 })
       expect(small.headers["x-frame-options"]).toBe("SAMEORIGIN")
 
-      for (const path of ["/", "/delayed", "/resume", "/observe", "/respond"]) {
+      for (const path of ["/", "/delayed", "/resume", "/observe", "/respond", "/async", "/alias", "/staged"]) {
         const large = await send(path, { method: "POST", body: "x".repeat(64), length: false })
         expect(large.status, path).toBe(413)
         expect(large.headers["x-frame-options"], path).toBe("SAMEORIGIN")

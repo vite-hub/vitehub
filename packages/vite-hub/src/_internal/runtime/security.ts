@@ -116,6 +116,7 @@ function emptyNodeRequest(source: NodeServerRequest): NodeServerRequest {
 
 interface NodeBodyGuard {
   overflowed: () => boolean
+  answered: () => boolean
   abort: Promise<never>
   dispose: () => void
 }
@@ -124,6 +125,7 @@ function guardNodeRequest(req: NodeServerRequest, res: NodeServerResponse | unde
   let bytes = req.readableLength
   let overflow: HTTPError | undefined
   let emitted = false
+  let answered = false
   let readAttempted = false
   let rejectAbort: ((error: HTTPError) => void) | undefined
   const abort = new Promise<never>((_resolve, reject) => {
@@ -145,26 +147,34 @@ function guardNodeRequest(req: NodeServerRequest, res: NodeServerResponse | unde
   const deliver = () => {
     if (!overflow || emitted || !hasActiveReader()) return
     emitted = true
+    if (res && !res.headersSent && rejectAbort) {
+      const body = JSON.stringify(overflow.toJSON())
+      for (const name of res.getHeaderNames()) {
+        if (["content-length", "content-type", "content-encoding", "content-range", "content-disposition", "content-location", "content-digest", "transfer-encoding", "trailer", "etag", "last-modified", "location"].includes(name)) res.removeHeader(name)
+      }
+      if (req.httpVersion !== "2.0") res.setHeader("connection", "close")
+      res.setHeader("cache-control", "no-store")
+      res.setHeader("content-type", "application/json")
+      res.setHeader("content-length", Buffer.byteLength(body))
+      res.statusCode = 413
+      res.end(body)
+      answered = true
+      Object.assign(res, {
+        writeHead: () => res,
+        writeHeader: () => res,
+        write: () => true,
+        end: (callback?: unknown) => {
+          if (typeof callback === "function") queueMicrotask(() => callback())
+          return res
+        },
+        setHeader: () => res,
+        appendHeader: () => res,
+        removeHeader: () => {},
+        flushHeaders: () => {},
+      })
+    }
     rejectAbort?.(overflow)
-    if (req.listenerCount("error") === 0) return
-    if (!res || res.headersSent) {
-      req.emit("error", overflow)
-      return
-    }
-    const { writeHead, write, end, setHeader, flushHeaders } = res
-    Object.assign(res, {
-      writeHead: () => res,
-      write: () => true,
-      end: () => res,
-      setHeader: () => res,
-      flushHeaders: () => {},
-    })
-    try {
-      req.emit("error", overflow)
-    }
-    finally {
-      Object.assign(res, { writeHead, write, end, setHeader, flushHeaders })
-    }
+    if (req.listenerCount("error") > 0) req.emit("error", overflow)
   }
 
   const originalPush = req.push
@@ -230,6 +240,7 @@ function guardNodeRequest(req: NodeServerRequest, res: NodeServerResponse | unde
 
   return {
     overflowed: () => emitted,
+    answered: () => answered,
     abort,
     dispose: () => {
       rejectAbort = undefined
@@ -310,6 +321,7 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
       }
     }
     catch (error) {
+      if (nodeGuard?.answered()) return new Response(null, { status: 413 })
       if (maxBodySize !== undefined && (nodeGuard?.overflowed() || isBodyTooLargeError(error)) && !live?.headersSent) {
         return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
       }
@@ -318,6 +330,7 @@ export function installSecurity(nitroApp: NitroAppLike, policy: SecurityPolicy):
     finally {
       nodeGuard?.dispose()
     }
+    if (nodeGuard?.answered()) return new Response(null, { status: 413 })
     if (maxBodySize !== undefined && nodeGuard?.overflowed() && !live?.headersSent && (response.status === 413 || response.status === 500)) {
       return addSecurityHeaders(bodyTooLargeResponse(maxBodySize), headers)
     }
