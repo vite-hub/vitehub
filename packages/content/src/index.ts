@@ -24,7 +24,7 @@ import type { ContentHub } from "./content-hub.ts"
 import { checkContentDocuments, contentCheckResult, parseContentFiles } from "./check.ts"
 import { checkContentCollections } from "./check-collections.ts"
 import type { ContentCheckFinding, ContentCheckInput, ContentCheckOptions, ContentCheckResult } from "./check.ts"
-import { contentSource, contentSourceKeys, contentSourceKind, contentSourceNeedsExposureChoice, contentSourceRoute, contentSourceUrl, createContentInstance, createContentMarkdownParser, tenantContentCache } from "./content-source.ts"
+import { contentSource, contentSourceKeys, contentSourceKind, contentSourceNeedsExposureChoice, contentSourceRoute, contentSourceUrl, createContentInstance, createContentMarkdownParser, sourceFileIndex, tenantContentCache } from "./content-source.ts"
 import { createContentRouteIndex } from "./route-index.ts"
 import { withSourcePathRules } from "./source-paths.ts"
 import { contentBlockMarks } from "./block-marks.ts"
@@ -905,7 +905,7 @@ export function defineContent<
     const commits = sourceCommits.get(name)
     const revision = await commits?.revision()
     let content: unknown
-    if (commits && revision) content = (await commits.files(revision)).find(file => file.key === key || file.path === key)?.content
+    if (commits && revision) content = sourceFileIndex(await commits.files(revision)).get(key)?.content
     else {
       const source = from(name).getSource(name)
       if (source && "getItem" in source) content = await source.getItem(key)
