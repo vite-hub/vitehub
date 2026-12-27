@@ -8,6 +8,7 @@ import { parseDuration, toResultError } from "@vite-hub/runtime"
 import { sql } from "drizzle-orm"
 import { Diagnostic } from "nostics"
 
+import { databaseErrorDiagnostics } from "../error-diagnostics.ts"
 import { queryRows } from "./idempotency.ts"
 
 import type { Duration, ResultError } from "@vite-hub/runtime"
@@ -113,7 +114,7 @@ export function createDatabaseRateLimit(db: IdempotencyDatabase): DatabaseRateLi
           swept.set(db, now)
           try {
             const batched: unknown = await Reflect.apply(batch, db, [[db.all(upsert), db.all(sqliteSweep(now))]])
-            if (!Array.isArray(batched) || !Array.isArray(batched[0]) || !batched[0][0]) throw new Error("Missing rate limit count")
+            if (!Array.isArray(batched) || !Array.isArray(batched[0]) || !batched[0][0]) throw databaseErrorDiagnostics.DATABASE_D1_INVALID_RESPONSE()
             if (Array.isArray(batched[1]) && batched[1].length === sweepBatchSize) swept.set(db, 0)
             row = batched[0][0]
           }

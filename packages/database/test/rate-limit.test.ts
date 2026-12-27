@@ -143,3 +143,12 @@ it("indexes expires_at and batches table setup and due sweeps on SQLite/D1", asy
   expect(plan).toContainEqual(expect.objectContaining({ detail: expect.stringContaining("vitehub_rate_limit_expires_at") }))
   client.close()
 })
+
+it("reports a missing batch count without repeating the upsert", async () => {
+  const all = vi.fn(async () => [])
+  const db = { all, batch: async () => [[], []], run: async () => [] }
+  const check = createDatabaseRateLimit(db)
+  const [error] = await check(request, "forms", { key: "a", ...policy })
+  expect(error).toMatchObject({ code: "DATABASE_D1_INVALID_RESPONSE" })
+  expect(all).toHaveBeenCalledTimes(2)
+})
