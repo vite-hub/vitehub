@@ -292,9 +292,10 @@ export interface CommentsStore {
   createThread: (input: NewThread) => Promise<CommentThread>
   /**
    * Adds a message. A resolved thread takes it only with `allowResolved`; otherwise it fails with `COMMENTS_R0016`,
-   * checked in the same statement as the insert. A message id that is already stored fails with `COMMENTS_R0022`.
+   * checked in the same statement as the insert. With `scope`, a thread outside that scope is not found.
+   * A message id that is already stored fails with `COMMENTS_R0022`.
    */
-  addMessage: (threadId: string, input: NewMessage, options?: { allowResolved?: boolean }) => Promise<CommentThread>
+  addMessage: (threadId: string, input: NewMessage, options?: { allowResolved?: boolean, scope?: string }) => Promise<CommentThread>
   editMessage: (threadId: string, messageId: string, input: Pick<NewMessage, "body" | "mentions" | "mentionNames" | "now">) => Promise<CommentThread>
   deleteMessage: (threadId: string, messageId: string, now: number) => Promise<CommentThread>
   /** With `ownerId`, delete only if every message still belongs to that owner at mutation time. */
@@ -393,8 +394,8 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     return rows.map(row => threadOf(row, byThread.get(row.id) ?? []))
   }
 
-  async function find(id: string): Promise<CommentThread | null> {
-    return (await read(eq(threads.id, id), 1))[0] ?? null
+  async function find(id: string, scope?: string): Promise<CommentThread | null> {
+    return (await read(and(eq(threads.id, id), scope === undefined ? undefined : eq(threads.scope, scope)), 1))[0] ?? null
   }
 
   async function findMany(ids: readonly string[]): Promise<CommentThread[]> {
@@ -407,8 +408,8 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
     return found
   }
 
-  async function one(id: string): Promise<CommentThread> {
-    const found = await find(id)
+  async function one(id: string, scope?: string): Promise<CommentThread> {
+    const found = await find(id, scope)
     if (!found) throw commentsErrorDiagnostics.COMMENTS_R0002({ id })
     return found
   }
@@ -659,23 +660,30 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
       }
       throw commentsErrorDiagnostics.COMMENTS_R0011()
     },
-    async addMessage(threadId, input, { allowResolved = false } = {}) {
-      const before = await one(threadId)
-      if (before.messages.some(message => message.id === input.id)) throw commentsErrorDiagnostics.COMMENTS_R0022()
+    async addMessage(threadId, input, options) {
+      const { allowResolved = false, scope } = options ?? {}
+      const inScope = scope === undefined ? undefined : eq(threads.scope, scope)
+      const [before] = await db.select({ status: threads.status, messageId: messages.id }).from(threads)
+        .leftJoin(messages, and(eq(messages.id, input.id), eq(messages.threadId, threads.id)))
+        .where(and(eq(threads.id, threadId), inScope))
+      if (!before) throw commentsErrorDiagnostics.COMMENTS_R0002({ id: threadId })
+      if (before.messageId !== null) throw commentsErrorDiagnostics.COMMENTS_R0022()
       if (before.status === "resolved" && !allowResolved) throw commentsErrorDiagnostics.COMMENTS_R0016()
-      const [, inserted] = await together(target => [
-        touching(target, threadId, input.now, {}, allowResolved ? undefined : eq(threads.status, "open")),
+      const writable = and(inScope, allowResolved ? undefined : eq(threads.status, "open"))
+      const written = (results: unknown[]) => Array.isArray(results[1]) && results[1].length > 0
+      const results = await together(target => [
+        touching(target, threadId, input.now, {}, writable),
         target.insert(messages).select(sql`select
           ${input.id}, ${threadId}, ${input.body}, ${input.author.id}, ${input.author.name ?? null}, ${input.author.image ?? null},
           ${input.actor ? JSON.stringify(input.actor) : null}, ${encodeMentions(input)}, ${JSON.stringify(input.attachments)},
           ${threads.updatedAt}, null
-          from ${threads} where ${threads.id} = ${threadId}${allowResolved ? sql`` : sql` and ${threads.status} = 'open'`}`).returning({ id: messages.id }),
-      ], undefined, { thread: threadId, message: input.id, written: results => Array.isArray(results[1]) && results[1].length > 0 }).catch((error: unknown) => {
+          from ${threads} where ${and(eq(threads.id, threadId), writable)}`).returning({ id: messages.id }),
+      ], undefined, { thread: threadId, message: input.id, written }).catch((error: unknown) => {
         throw isUniqueViolation(error) ? commentsErrorDiagnostics.COMMENTS_R0022() : error
-      }) as [unknown, Array<{ id: string }>]
-      const after = await one(threadId)
+      })
+      const after = await one(threadId, scope)
       if (!after.messages.some(message => message.id === input.id)) throw commentsErrorDiagnostics.COMMENTS_R0016()
-      if (!inserted.length) throw commentsErrorDiagnostics.COMMENTS_R0022()
+      if (!written(results)) throw commentsErrorDiagnostics.COMMENTS_R0022()
       return after
     },
     async editMessage(threadId, messageId, input) {
