@@ -3,13 +3,14 @@ import { z } from "zod"
 
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
+import { collectionProbeOf } from "../src/collection-probe.ts"
 import { documents, reference } from "../src/collections.ts"
 import { createContentCollections } from "../src/collections-runtime.ts"
 import { contentMissingReferences, contentUsedIn, documentReferences } from "../src/reference.ts"
 import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 describe("10WH r7 content preload and reference fast paths", { timeout: 30_000 }, () => {
-  it("treats malformed and invalid published referenced documents as missing while using direct get()", async () => {
+  it("treats malformed and invalid published referenced documents as missing with direct ID probes", async () => {
     const workspace = await createHistoryWorkspace({ sessions: true })
     const files = openWorkspaceFiles(workspace as never, { mode: "write" })
     await files.history.commit({
@@ -49,7 +50,7 @@ describe("10WH r7 content preload and reference fast paths", { timeout: 30_000 }
     const authors = content.collection("authors")
     const posts = content.collection("posts")
     const listSpy = vi.spyOn(authors, "list")
-    const getSpy = vi.spyOn(authors, "get")
+    const existsSpy = vi.spyOn(collectionProbeOf(authors)!, "exists")
 
     const all = [authors, posts]
     const pubMalformedPost = (await posts.get("bad-malformed", { ref: "published" }))!
@@ -70,7 +71,12 @@ describe("10WH r7 content preload and reference fast paths", { timeout: 30_000 }
       { collection: "authors", field: "author", id: "invalid", missing: false },
     ])
     expect(listSpy).not.toHaveBeenCalled()
-    expect(getSpy).toHaveBeenCalled()
+    expect(existsSpy.mock.calls).toEqual([
+      ["malformed", { ref: "published" }],
+      ["invalid", { ref: "published" }],
+      ["malformed", { ref: "draft" }],
+      ["invalid", { ref: "draft" }],
+    ])
   })
 
   it("preloads once in comarkSource, preloads in seedDraft and withLocales, and skips history walks in usedIn/missingReferences", async () => {

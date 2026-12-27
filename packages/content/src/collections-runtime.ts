@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
+import { createMarkdownCache, createPreviewKey, createScopedMarkdownCache } from "./markdown-cache.ts"
 import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
 import { mapWithLimit } from "@vite-hub/internal/concurrency"
@@ -43,6 +44,8 @@ import { contentLeaseHeld, contentLeasesHeld, createContentSessions } from "./se
 import { publishBranchPrefix } from "./source-access.ts"
 import { markPublishedRenames } from "./renames.ts"
 import { createCollectionRevisions } from "./collection-revisions.ts"
+import { createCollectionListing, referenceSummary } from "./collection-listing.ts"
+import { createCollectionProbe, registerCollectionProbe } from "./collection-probe.ts"
 
 import type { ArrayCollectionQuery, Collection, CollectionFacets } from "@vite-hub/source"
 import type { WorkspaceRetainedHistory, WorkspaceRevision, WorkspaceRevisionView, WorkspaceWriteCommit, WorkspaceWriteInput } from "@vite-hub/workspace/internal/files"
@@ -71,8 +74,6 @@ export type ContentRef = "draft" | "published"
 
 const maxCommitAttempts = 8
 const maxUpdatedAtScan = 5_000
-const listDefaultLimit = 50
-const listMaxLimit = 1_000
 const lineageDigestPattern = /^sha256-[0-9a-f]{64}$/
 
 
@@ -596,16 +597,17 @@ export interface ContentCollectionsOptions {
   /** The base content that a tenant runtime reads in collections with `tenants: "override"`. */
   base?: ContentBaseReader
   /**
-   * Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. With `marked`, each block of
-   * the nodes has its source path.
+   * Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. Marked blocks include their source path.
    */
   parseMarkdown?: (collection: string, path: string, text: string, schema: JsonSchema, marked: boolean) => Promise<MarkdownDocument["nodes"]>
+  markdownDependencies?: "sources" | "collections" | false
+  assertMarkdownOpen?: () => void
 }
 
 export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime, "documentSchedules"> {
   readonly collections: ReadonlyMap<string, AnyContentCollection>
   collection(name: string): AnyContentCollection
-  draftDigest(collection: string, id: string): Promise<string | null>
+  draftDigest(collection: string, id: string, sourceState?: string): Promise<string | null>
   documentDraftDigest(collection: string, id: string): Promise<string | null>
   indexedDocuments(collection: string, ref: ContentRef): Promise<{ revision: string | null, items: readonly IndexedDocument[] }>
   publish(options?: ContentPublishOptions): Promise<ContentPublishResult>
@@ -666,6 +668,7 @@ function isolated<T>(value: T): T {
 export function createContentCollections(options: ContentCollectionsOptions): ContentCollectionsRuntime {
   const workspaceName = options.workspace
   const defaultRef = options.defaultRef ?? (() => "published" as const)
+  const previewKey = createPreviewKey(sha256, refState)
   const previewFrame = options.previewFrame ?? (() => undefined)
   const parseMarkdown = options.parseMarkdown
   const texts = new BoundedCache<string>(32 * 1024 * 1024, text => text.length * 2)
@@ -1288,7 +1291,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     warnUntypedFields(name, schema)
     const comarkSchema: JsonSchema = comarkJsonSchema(schema)
     const parsedTexts = new BoundedCache<Promise<ParsedText>>(10_000)
-    const parsedNodes = new BoundedCache<Promise<MarkdownDocument["nodes"]>>(256)
+    const parsedNodes = options.markdownDependencies === "sources" ? createScopedMarkdownCache() : createMarkdownCache()
     const sessionCollection: SessionCollection = {
       name,
       lease: definition.editing.lease,
@@ -1494,7 +1497,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         }
         if (posted) {
           const { document, text } = posted
-          return withNodes ? await addNodes(document, () => text, true) : document
+          return withNodes ? await addNodes(opened, document, () => text, true) : document
         }
       }
       const digest = opened.files.get(target.path)
@@ -1503,8 +1506,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const parsed = await parseEntry(opened, entry)
       if (!listable(opened, parsed)) return null
       const document = documentOf(target.id, entry, parsed, opened.revision, updatedAt, sourceLocale)
-      return withNodes ? await addNodes(document, () => readText(opened, entry.path), true) : document
+      return withNodes ? await addNodes(opened, document, () => readText(opened, entry.path), true) : document
     }
+
+    const { listing, referenceIndex, frameIndex } = createCollectionListing({ definition, fieldPath, index, searchFields, withUpdatedAt })
 
     async function list(options: ContentListOptions = {}): Promise<ContentPage> {
       const locale = localeOf(options.locale)
@@ -1525,17 +1530,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         ? [...stored.filter(item => item.id !== target.id), ...draftItem ? [draftItem] : []].sort((left, right) => left.id.localeCompare(right.id))
         : stored
       const digest = `${name}:${locale ? `${locale}:` : ""}${opened?.key ?? "empty"}${allDates ? ":dated" : ""}${target ? `:${target.id}@${draftItem?.digest ?? "none"}` : ""}`
-      const listed = defineCollection({
-        source: array(() => ({ digest, items }), {
-          defaultLimit: listDefaultLimit,
-          facets: options.facets?.map(fieldPath),
-          maxLimit: listMaxLimit,
-          search: searchFields,
-          sort: sort ? { direction: sort.direction, field: fieldPath(sort.field) } : undefined,
-        }),
-        route: false,
-        transform: ({ body: _body, ...summary }: IndexedDocument): ContentDocumentSummary => summary,
-      })
+      const listed = listing(items, digest, sort, undefined, options.facets)
       const page = await listed.page({ cursor: options.cursor, limit: options.limit, query, signal: options.signal })
       const facets = page.facets && Object.fromEntries(Object.entries(page.facets).map(([path, values]) => [path.replace(/^data\./, ""), values]))
       const dated = allDates || !opened ? page.items : await withUpdatedAt(opened, page.items, draftItem ?? undefined)
@@ -1566,16 +1561,22 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (!opened) return null
       const historical = options.revision === undefined ? id : await historicalId(opened, name, id, locale, sourceLocale, options.canReadDocument)
       if (historical === undefined) return null
-      if (opened.files.has(pathFor(historical, locale))) return await withLocales(await read(opened, historical, locale, nodes), opened)
+      const ref = options.revision === undefined ? options.ref ?? defaultRef() : "historical"
+      if (opened.files.has(pathFor(historical, locale))) return await withLocales(await read(opened, historical, locale, nodes, ref), opened)
       if (locale === sourceLocale) return null
-      const source = await read(opened, historical, sourceLocale, nodes)
+      const source = await read(opened, historical, sourceLocale, nodes, ref)
       return await withLocales(source && fallbackOf(source, locale), opened)
     }
 
-    async function addNodes(document: IndexedDocument, text: () => string | Promise<string>, marked = false): Promise<IndexedDocument> {
+    async function addNodes(opened: OpenedRevision, document: IndexedDocument, text: () => string | Promise<string>, marked: boolean, ref = "draft"): Promise<IndexedDocument> {
       if (!parseMarkdown || format !== "markdown") return document
+      options.assertMarkdownOpen?.()
       const { path, digest } = document
-      document.nodes = await memoize(parsedNodes, `${digest}:${path}${marked ? ":marked" : ""}`, async () => await parseMarkdown(name, path, await text(), comarkSchema, marked))
+      const parse = async () => await parseMarkdown(name, path, await text(), comarkSchema, marked)
+      const frame = previewFrame()
+      const frameKey = frame || options.markdownDependencies ? await previewKey(frame) : undefined
+      const key = JSON.stringify([opened.key, ref, defaultRef(), frameKey, path, digest, marked])
+      document.nodes = await parsedNodes(key, path, parse)
       return document
     }
 
@@ -1610,7 +1611,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return document
     }
 
-    async function read(opened: OpenedRevision, id: string, locale: string | undefined, nodes: boolean): Promise<IndexedDocument | null> {
+    async function read(opened: OpenedRevision, id: string, locale: string | undefined, nodes: boolean, ref: string): Promise<IndexedDocument | null> {
       const path = pathFor(id, locale)
       const digest = opened.files.get(path)
       if (digest === undefined) return null
@@ -1618,7 +1619,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const parsed = await parseEntry(opened, entry)
       if (parsed.malformed || (parsed.issues && opened.revision.ref === "published")) throw contentInvalid(name, id, path, parsed.issues)
       const document = documentOf(id, entry, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
-      return nodes ? await addNodes(document, () => readText(opened, path)) : document
+      return nodes ? await addNodes(opened, document, () => readText(opened, path), false, ref) : document
     }
 
     async function raw(id: string, options: ContentReadOptions = {}): Promise<ContentRawDocument | null> {
@@ -2132,16 +2133,12 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     registerReferenceDocumentReader(collection, async (readOptions) => {
       const opened = await openFor("list", readOptions)
       const items: ContentDocumentSummary[] = []
+      const target = framed(readOptions)
       for (const locale of locales ?? [undefined]) {
-        let stored = opened ? await index(opened, locale) : []
-        if (locale === sourceLocale) {
-          const target = framed(readOptions)
-          if (target) {
-            const draftItem = await frameDraft(target)
-            stored = [...stored.filter(item => item.id !== target.id), ...draftItem ? [draftItem] : []].sort((left, right) => left.id.localeCompare(right.id))
-          }
-        }
-        for (const { body: _body, ...summary } of stored) items.push(summary)
+        const stored = target && locale === sourceLocale
+          ? await frameIndex(opened, locale, target.id, await frameDraft(target))
+          : opened ? target ? await referenceIndex(opened, locale) : await index(opened, locale) : []
+        for (const item of stored) items.push(referenceSummary(item))
       }
       return items
     })
@@ -2201,6 +2198,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
     }
 
+    registerCollectionProbe(collection, createCollectionProbe({ index: referenceIndex, kind: definition.kind, locales, localeOf, pathFor, framed, frameDraft, openFor, parseEntry, listable, documentOf }))
     return { name, single, compiled, comarkSchema, collection, entries, idFor, index, locales, localeOf, parseBytes, parseEntry, parseText, pathFor, readShared, resolveFrame, routes: single ? undefined : routes, sessionCollection, overridable }
   }
 
@@ -2634,9 +2632,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     },
     collections: new Map([...collections].map(([name, runtime]) => [name, runtime.collection])),
     collection: name => requireCollection(name).collection,
-    async draftDigest(name, id) {
+    async draftDigest(name, id, sourceState) {
       const collection = requireCollection(name)
       const paths = (collection.locales ?? [undefined]).map(locale => collection.pathFor(id, locale))
+      if (options.markdownDependencies) return await sha256(JSON.stringify([name, id, await previewKey(), sourceState]))
       const digests = await draftDigests(paths)
       return digests.some(digest => digest !== null) ? digests.map(digest => digest ?? "none").join(".") : null
     },
