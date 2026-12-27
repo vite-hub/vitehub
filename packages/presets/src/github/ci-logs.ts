@@ -4,7 +4,10 @@ import { presetsErrorDiagnostics } from "../error-diagnostics.ts"
 const compactLimit = 4_000_000
 const maxRangeLines = 1000
 
-/** Strips color codes, raw or in the visible `^[` form, and fetch branch listings, then keeps the tail. */
+/**
+ * Strips color codes, raw or in the visible `^[` form, and fetch branch listings, then keeps the tail.
+ * Joining the prefix and tail lets V8 release the original log while the tail is cached.
+ */
 export function compactCiLog(log: string, limit: number = compactLimit): string {
   // eslint-disable-next-line no-control-regex -- color codes start with the ESC control character.
   const plain = log.replace(/(?:\x1b|\^\[)\[[0-9;?]*[ -/]*[@-~]/g, "")
@@ -17,7 +20,6 @@ export function compactCiLog(log: string, limit: number = compactLimit): string 
   let omitted = 0
   for (let n = compact.indexOf("\n"); n !== -1 && n < start; n = compact.indexOf("\n", n + 1)) omitted++
   const partial = compact[start - 1] !== "\n" && start < compact.length
-  // Join into a flat string so V8 can release the original log while the tail is cached.
   return [`[${omitted} earlier log lines omitted]\n${partial ? "…" : ""}`, compact.slice(start)].join("")
 }
 
