@@ -162,7 +162,6 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
         viewerConfig = config
       },
       async transform(source, id) {
-        // A new glob match is absent from both the old chunk and its file stamps.
         for (const match of source.matchAll(/import\.meta\.glob\s*\(\s*(?:["'`]([^"'`]+)["'`])?/g)) {
           const pattern = match[1]
           const base = dirname(id.split("?", 1)[0]!)
@@ -170,11 +169,9 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
           else if (pattern?.startsWith("/")) globs.add(resolve(root, pattern.slice(1)))
           else globs.add(resolve(root, "**/*"))
         }
-        // CSS imports are inlined before the chunk's module IDs are collected.
         if (!isCSSRequest(id)) return
         const css = /@(?:import|use|forward)\b/i.test(source) ? await preprocessCSS(source, id, viewerConfig) : { code: source, deps: undefined }
         for (const file of css.deps ?? []) styleDependencies.add(file)
-        // Library builds inline local url() assets without creating a JS module.
         for (const match of css.code.matchAll(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^\s)]+))\s*\)/gi)) {
           const url = (match[1] ?? match[2] ?? match[3]!).split(/[?#]/, 1)[0]
           if (!url || /^(?:[a-z]+:|\/\/)/i.test(url)) continue
@@ -201,7 +198,6 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
       },
     },
   }).catch((error: unknown) => {
-    // A missing or broken import may be fixed outside the previous module graph.
     failedViewerRoots.add(resolve(root))
     viewerCache.delete(cacheKey)
     throw error

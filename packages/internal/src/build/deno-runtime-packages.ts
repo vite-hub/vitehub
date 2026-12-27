@@ -781,7 +781,6 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
   const previous = context.stagedManifests.get(targetDir)
   if (previous === resolvedPackageJsonPath) return
   if (previous) {
-    // Replacing a peer removes its old nested installation before planning the new one.
     context.copyTasks.delete(targetDir)
     for (const child of context.stagedManifests.keys()) {
       if (!child.startsWith(targetDir + sep)) continue

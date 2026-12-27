@@ -461,7 +461,6 @@ const fallbackCloneSentinel: unique symbol = Symbol("fallback-clone")
 function tryClonePlainValue(value: unknown, seen: Set<object>, depth: number): unknown {
   if (value === null || typeof value !== "object") return value
   if (depth > 32 || seen.has(value)) return fallbackCloneSentinel
-  // Keep siblings in the set too. Expanding shared subgraphs can take exponential space.
   seen.add(value)
   if (Array.isArray(value)) {
     if (Object.keys(value).length !== value.length) return fallbackCloneSentinel
