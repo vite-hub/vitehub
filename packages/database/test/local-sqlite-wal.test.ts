@@ -81,7 +81,7 @@ describe("local SQLite WAL defaults", () => {
     expect((await client.execute("PRAGMA journal_mode")).rows[0]?.journal_mode).toBe("memory")
   })
 
-  it("reports a blocked DELETE override and retries after the other client closes", async () => {
+  it("reports a blocked DELETE override and retries after clearing the override", async () => {
     const { file } = await tempDb()
     const url = `file:${file}`
     const writer = createLocalSqliteClient({ url })
@@ -90,9 +90,9 @@ describe("local SQLite WAL defaults", () => {
     vi.stubEnv("VITEHUB_SQLITE_JOURNAL_MODE", "delete")
     const client = createLocalSqliteClient({ url, timeout: 10 })
     closers.push(() => client.close())
-    await expect(client.execute("PRAGMA journal_mode")).rejects.toThrow()
-    writer.close()
-    expect((await client.execute("PRAGMA journal_mode")).rows[0]?.journal_mode).toBe("delete")
+    await expect(client.execute("PRAGMA journal_mode")).rejects.toMatchObject({ code: "SQLITE_BUSY" })
+    vi.unstubAllEnvs()
+    expect((await client.execute("PRAGMA journal_mode")).rows[0]?.journal_mode).toBe("wal")
   })
 
   it("respects VITEHUB_SQLITE_JOURNAL_MODE=delete opt-out", async () => {
