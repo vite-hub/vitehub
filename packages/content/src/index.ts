@@ -1023,7 +1023,7 @@ export function defineContent<
     }
     const runtime = createCollections({
       ...collectionsOptions,
-      parseMarkdown: (...args) => activeParser().parse(...args),
+      parseMarkdown: (...args: Parameters<typeof parser.parse>) => activeParser().parse(...args),
       tenant,
       base: requireDocuments().base,
       defaultRef: () => previewing(tenant) && preview.active() ? "draft" : "published",

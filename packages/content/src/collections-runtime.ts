@@ -1565,7 +1565,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return await withLocales(source && fallbackOf(source, locale), opened)
     }
 
-    async function addNodes(opened: OpenedRevision, document: IndexedDocument, text: () => string | Promise<string>, marked = false, ref = "draft"): Promise<IndexedDocument> {
+    async function addNodes(opened: OpenedRevision, document: IndexedDocument, text: () => string | Promise<string>, marked: boolean, ref = "draft"): Promise<IndexedDocument> {
       if (!parseMarkdown || format !== "markdown") return document
       options.assertMarkdownOpen?.()
       const { path, digest } = document
