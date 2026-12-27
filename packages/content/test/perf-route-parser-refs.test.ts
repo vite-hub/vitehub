@@ -177,20 +177,21 @@ describe("reused parseMarkdown parser", { timeout: 30_000 }, () => {
   it.each(["cold", "cached", "concurrent"])("lets a parsed hook read another document (%s)", async (mode) => {
     let relatedParses = 0
     let readRelated: (() => Promise<void>) | undefined
+    const plugin: ContentPlugin = {
+      name: "related-post",
+      setup(instance) {
+        instance.hooks.hook("file:parsed", async ({ file }) => {
+          if (file?.meta.key.endsWith("/two.md")) relatedParses++
+          if (file?.meta.key.endsWith("/one.md")) await readRelated?.()
+        })
+      },
+    }
     const content = createContent({
       workspace: await createHistoryWorkspace(),
       collections: {
         posts: documents({ path: "posts/*.md", fields: { title: z.string() } }),
       },
-      plugins: [{
-        name: "related-post",
-        setup(instance) {
-          instance.hooks.hook("file:parsed", async ({ file }) => {
-            if (file?.meta.key.endsWith("/two.md")) relatedParses++
-            if (file?.meta.key.endsWith("/one.md")) await readRelated?.()
-          })
-        },
-      }],
+      plugins: [plugin],
     })
     const posts = content.collection("posts")
     await posts.save("one", { data: { title: "One" }, body: "First" })
