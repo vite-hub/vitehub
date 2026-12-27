@@ -114,6 +114,7 @@ const markerNamespace = "vitehub-event-keys"
 const markerTopic = `${markerNamespace}:key`
 const sentRetentionMs = 7 * 24 * 60 * 60 * 1000
 const failedRetentionMs = 30 * 24 * 60 * 60 * 1000
+const pruneIntervalMs = 60_000
 const defaultListenerTimeoutMs = 30_000
 const listenerName = /^[a-z0-9][a-z0-9-]*$/
 
@@ -244,6 +245,7 @@ async function listenerTimeout(work: unknown, ms: number, name: string): Promise
 type EventDatabase = IdempotencyDatabase & { batch?: unknown, transaction?: unknown }
 
 export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeoutMs = defaultListenerTimeoutMs, sources }: CreateEventsOptions = {}): Events {
+  let lastPrunedAt: number | undefined
   async function executeListener(entry: OutboxEntry): Promise<string | undefined> {
     const event = readEvent(entry)
     const name = entry.topic.slice(eventsNamespace.length + 1)
@@ -300,9 +302,14 @@ export function createEvents(db: EventDatabase, outbox: Outbox, { listenerTimeou
       if (entries.length < size) break
       remaining -= entries.length
     }
-    result.pruned = await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace })
-    result.pruned += await outbox.prune(now - failedRetentionMs, { namespace: eventsNamespace, state: "failed" })
-    await outbox.pruneGroups(markerTopic, eventsNamespace)
+    if (lastPrunedAt === undefined || now < lastPrunedAt || now - lastPrunedAt >= pruneIntervalMs) {
+      lastPrunedAt = now
+      result.pruned = outbox.pruneSweep
+        ? await outbox.pruneSweep({ namespace: eventsNamespace, sentBefore: now - sentRetentionMs, failedBefore: now - failedRetentionMs })
+        : (await outbox.prune(now - sentRetentionMs, { namespace: eventsNamespace }))
+          + (await outbox.prune(now - failedRetentionMs, { namespace: eventsNamespace, state: "failed" }))
+      if (result.pruned > 0) await outbox.pruneGroups(markerTopic, eventsNamespace)
+    }
     return result
   }
 

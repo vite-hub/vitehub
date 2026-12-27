@@ -141,6 +141,8 @@ export interface Outbox {
    * `state: "failed"`, deletes `failed` messages created before `before`. Returns how many.
    */
   prune: (before: number, options?: OutboxPruneOptions) => Promise<number>
+  /** Deletes expired `sent` and `failed` messages together, in one batch when the driver supports `db.batch()`. */
+  pruneSweep?: (options: { namespace?: string, sentBefore: number, failedBefore: number }) => Promise<number>
 }
 
 export const outboxTable = "vitehub_outbox"
@@ -168,6 +170,8 @@ function createStatements(db: IdempotencyDatabase): SQL[] {
     sql`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, payload TEXT NOT NULL, options TEXT, state TEXT NOT NULL, attempts INTEGER NOT NULL, next_attempt_at ${time} NOT NULL, claimed_until ${time}, last_error TEXT, created_at ${time} NOT NULL, sent_at ${time})`,
     sql`CREATE UNIQUE INDEX IF NOT EXISTS vitehub_outbox_topic_key ON ${table} (topic, idempotency_key)`,
     sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_due ON ${table} (state, next_attempt_at)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_sent_at ON ${table} (state, sent_at)`,
+    sql`CREATE INDEX IF NOT EXISTS vitehub_outbox_created_at ON ${table} (state, created_at)`,
   ]
 }
 
@@ -240,11 +244,14 @@ function dedupeDeadline(options: unknown): number | undefined {
   if (typeof until === "number" && Number.isFinite(until)) return until
 }
 
-function inNamespace(namespace: string | undefined, topic = sql.raw("topic")): SQL {
+function inNamespace(namespace: string | undefined, postgres: boolean, topic = sql.raw("topic")): SQL {
   if (namespace === undefined) return sql`${topic} NOT LIKE '%:%'`
   if (namespace.includes(":")) return sql`FALSE`
   const prefix = `${namespace}:`
-  return sql`substr(${topic}, 1, length(CAST(${prefix} AS TEXT))) = ${prefix}`
+  const upper = `${namespace};`
+  return postgres
+    ? sql`(${topic} COLLATE "C" >= ${prefix} AND ${topic} COLLATE "C" < ${upper})`
+    : sql`(${topic} >= ${prefix} AND ${topic} < ${upper})`
 }
 
 function backoff(attempts: number): number {
@@ -322,7 +329,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
     },
     async pruneGroups(markerTopic, deliveryNamespace) {
       const postgres = isPostgres(db)
-      const deliveries = inNamespace(deliveryNamespace, sql.raw("delivery.topic"))
+      const deliveries = inNamespace(deliveryNamespace, postgres, sql.raw("delivery.topic"))
       const colons = postgres ? sql`position(':' IN marker.id)` : sql`instr(marker.id, ':')`
       const group = postgres
         ? sql`split_part(delivery.idempotency_key, ':', 1)`
@@ -337,7 +344,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       ) RETURNING id`)
     },
     async claim({ id, limit = 50, namespace, now = Date.now(), dueBy = now }: OutboxClaimOptions = {}) {
-      const free = sql`state = 'pending' AND (claimed_until IS NULL OR claimed_until <= ${now}) AND ${inNamespace(namespace)}`
+      const free = sql`state = 'pending' AND (claimed_until IS NULL OR claimed_until <= ${now}) AND ${inNamespace(namespace, isPostgres(db))}`
       const pick = id === undefined
         ? sql`SELECT id FROM ${table} WHERE ${free} AND next_attempt_at <= ${dueBy} ORDER BY created_at, id LIMIT ${limit}`
         : sql`SELECT id FROM ${table} WHERE ${free} AND id = ${id}`
@@ -382,17 +389,24 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       return results
     },
     async list({ id, keyFamily, limit = 100, namespace, state, topic }: OutboxListFilter = {}) {
+      const postgres = isPostgres(db)
       if (!ready.has(schemaDatabase(db))) {
-        const exists = isPostgres(db)
+        const exists = postgres
           ? sql`SELECT 1 WHERE to_regclass(${outboxTable}) IS NOT NULL`
           : sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ${outboxTable}`
         if (!(await queryRows(db, exists)).length) return []
       }
       const family = keyFamily === undefined ? undefined : `${keyFamily}:`
+      const familyUpper = keyFamily === undefined ? undefined : `${keyFamily};`
+      const familyFilter = keyFamily === undefined || family === undefined || familyUpper === undefined
+        ? undefined
+        : postgres
+          ? sql`(idempotency_key = ${keyFamily} OR (idempotency_key COLLATE "C" >= ${family} AND idempotency_key COLLATE "C" < ${familyUpper}))`
+          : sql`(idempotency_key = ${keyFamily} OR (idempotency_key >= ${family} AND idempotency_key < ${familyUpper}))`
       const filters = [
-        inNamespace(namespace),
+        inNamespace(namespace, postgres),
         ...(id === undefined ? [] : [sql`id = ${id}`]),
-        ...(keyFamily === undefined || family === undefined ? [] : [sql`(idempotency_key = ${keyFamily} OR substr(idempotency_key, 1, ${family.length}) = ${family})`]),
+        ...(familyFilter === undefined ? [] : [familyFilter]),
         ...(state ? [sql`state = ${state}`] : []),
         ...(topic ? [sql`topic = ${topic}`] : []),
       ]
@@ -400,19 +414,21 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
     },
     async retry(id, { namespace }: OutboxNamespaceOption = {}) {
       const rows = await query(sql`UPDATE ${table} SET state = 'pending', attempts = 0, next_attempt_at = ${Date.now()}, claimed_until = NULL, last_error = NULL
-        WHERE id = ${id} AND state = 'failed' AND ${inNamespace(namespace)} RETURNING id`)
+        WHERE id = ${id} AND state = 'failed' AND ${inNamespace(namespace, isPostgres(db))} RETURNING id`)
       return rows.length > 0
     },
     async prune(before, { namespace, state = "sent" }: OutboxPruneOptions = {}) {
-      if (state === "failed") return (await query(sql`DELETE FROM ${table} WHERE state = 'failed' AND created_at < ${before} AND ${inNamespace(namespace)} RETURNING id`)).length
+      const postgres = isPostgres(db)
+      const ns = inNamespace(namespace, postgres)
+      if (state === "failed") return (await query(sql`DELETE FROM ${table} WHERE state = 'failed' AND created_at < ${before} AND ${ns} RETURNING id`)).length
       const holds = sql.raw(`options LIKE '%"${dedupeUntilKey}"%'`)
-      const sentBefore = sql`state = 'sent' AND sent_at < ${before} AND ${inNamespace(namespace)}`
+      const sentBefore = sql`state = 'sent' AND sent_at < ${before} AND ${ns}`
       const deletePlain = sql`DELETE FROM ${table} WHERE ${sentBefore} AND (options IS NULL OR NOT ${holds}) RETURNING id`
       const selectHeld = sql`SELECT id, options FROM ${table} WHERE ${sentBefore} AND ${holds}`
       let plain: Record<string, unknown>[]
       let held: Record<string, unknown>[]
-      const batch: unknown = !isPostgres(db) && ready.has(schemaDatabase(db)) ? Reflect.get(db, "batch") : undefined
-      if (typeof batch === "function" && !isPostgres(db)) {
+      const batch: unknown = !postgres && ready.has(schemaDatabase(db)) ? Reflect.get(db, "batch") : undefined
+      if (typeof batch === "function" && !postgres) {
         const batched: unknown = await Reflect.apply(batch, db, [[db.all(deletePlain), db.all(selectHeld)]])
         // SAFETY: `db.batch([db.all(...), db.all(...)])` resolves to one row array per statement.
         const [plainRows, heldRows] = batched as [Record<string, unknown>[], Record<string, unknown>[]]
@@ -430,6 +446,44 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
         expiredIds.push(String(row.id))
       }
       let pruned = plain.length
+      for (const chunk of chunkParameters(expiredIds)) {
+        const placeholders = sql.join(chunk.map(id => sql`${id}`), sql`, `)
+        pruned += (await query(sql`DELETE FROM ${table} WHERE id IN (${placeholders}) AND state = 'sent' RETURNING id`)).length
+      }
+      return pruned
+    },
+    async pruneSweep({ namespace, sentBefore, failedBefore }) {
+      const postgres = isPostgres(db)
+      const ns = inNamespace(namespace, postgres)
+      const holds = sql.raw(`options LIKE '%"${dedupeUntilKey}"%'`)
+      const sentFilter = sql`state = 'sent' AND sent_at < ${sentBefore} AND ${ns}`
+      const deletePlain = sql`DELETE FROM ${table} WHERE ${sentFilter} AND (options IS NULL OR NOT ${holds}) RETURNING id`
+      const selectHeld = sql`SELECT id, options FROM ${table} WHERE ${sentFilter} AND ${holds}`
+      const deleteFailed = sql`DELETE FROM ${table} WHERE state = 'failed' AND created_at < ${failedBefore} AND ${ns} RETURNING id`
+      let plain: Record<string, unknown>[]
+      let held: Record<string, unknown>[]
+      let failed: Record<string, unknown>[]
+      const batch: unknown = !postgres && ready.has(schemaDatabase(db)) ? Reflect.get(db, "batch") : undefined
+      if (typeof batch === "function" && !postgres) {
+        const batched: unknown = await Reflect.apply(batch, db, [[db.all(deletePlain), db.all(selectHeld), db.all(deleteFailed)]])
+        // SAFETY: `db.batch([db.all(...), db.all(...), db.all(...)])` resolves to one row array per statement.
+        const [plainRows, heldRows, failedRows] = batched as [Record<string, unknown>[], Record<string, unknown>[], Record<string, unknown>[]]
+        plain = plainRows
+        held = heldRows
+        failed = failedRows
+      }
+      else {
+        plain = await query(deletePlain)
+        held = await query(selectHeld)
+        failed = await query(deleteFailed)
+      }
+      const now = Date.now()
+      const expiredIds: string[] = []
+      for (const row of held) {
+        if ((dedupeDeadline(row.options) ?? -Infinity) > now) continue
+        expiredIds.push(String(row.id))
+      }
+      let pruned = plain.length + failed.length
       for (const chunk of chunkParameters(expiredIds)) {
         const placeholders = sql.join(chunk.map(id => sql`${id}`), sql`, `)
         pruned += (await query(sql`DELETE FROM ${table} WHERE id IN (${placeholders}) AND state = 'sent' RETURNING id`)).length

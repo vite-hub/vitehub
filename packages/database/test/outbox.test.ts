@@ -401,6 +401,17 @@ describe("outbox batch statement", () => {
     expect(await outbox.prune(now)).toBe(105)
     expect(roundTrips).toBe(3)
     expect(await outbox.list()).toMatchObject([{ idempotencyKey: "still-held", state: "sent" }])
+
+    const sentPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'sent' AND sent_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(sentPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_sent_at")
+    const failedPlan = await baseClient.execute({
+      sql: "EXPLAIN QUERY PLAN SELECT id FROM vitehub_outbox WHERE state = 'failed' AND created_at < ? AND topic >= ? AND topic < ?",
+      args: [now, "events:", "events;"],
+    })
+    expect(failedPlan.rows.map(row => String(row.detail)).join(" ")).toContain("vitehub_outbox_created_at")
     baseClient.close()
   })
 })

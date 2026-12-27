@@ -517,5 +517,20 @@ it("batches claims and settles in sweep() with ordering and partial-failure isol
   const deliveries = await events.deliveries()
   expect(deliveries.filter(item => item.state === "sent")).toHaveLength(11)
   expect(deliveries.filter(item => item.state === "pending")).toMatchObject([{ event: "evt_batch_5", attempts: 1, state: "pending" }])
+
+  let pruneGroupsCalls = 0
+  const originalPruneGroups = outbox.pruneGroups
+  outbox.pruneGroups = async (markerTopic, deliveryNamespace) => {
+    pruneGroupsCalls++
+    return await originalPruneGroups(markerTopic, deliveryNamespace)
+  }
+  roundTrips = 0
+  for (let index = 0; index < 5; index++) {
+    expect(await events.sweep({ now: now + 10_000 + index * 1000 })).toMatchObject({ pruned: 0 })
+  }
+  expect(pruneGroupsCalls).toBe(0)
+  expect(roundTrips).toBe(5)
+  expect(await events.sweep({ now: now + 8 * 86_400_000 })).toMatchObject({ pruned: 11 })
+  expect(pruneGroupsCalls).toBe(1)
   baseClient.close()
 })

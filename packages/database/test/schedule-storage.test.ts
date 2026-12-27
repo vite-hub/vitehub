@@ -24,6 +24,20 @@ it("uses the key index to list live Schedule history under a literal prefix", as
   const [query] = all.mock.calls[0]!
   const plan = await db.all(sql`EXPLAIN QUERY PLAN ${query}`)
   expect(plan).toContainEqual(expect.objectContaining({ detail: expect.stringContaining("SEARCH vitehub_schedule_kv") }))
+
+  await storage.setMany([
+    ["runs:daily:1", 1],
+    ["runs:daily:2", 2],
+    ["runs;other", 3],
+    ["schedule:daily", 4],
+    ["schedule;other", 5],
+  ])
+  all.mockClear()
+  await expect(storage.keys("runs:")).resolves.toEqual(["runs:daily:1", "runs:daily:2"])
+  const [runsQuery] = all.mock.calls[0]!
+  const runsPlan = await db.all(sql`EXPLAIN QUERY PLAN ${runsQuery}`)
+  expect(runsPlan).toContainEqual(expect.objectContaining({ detail: expect.stringContaining("SEARCH vitehub_schedule_kv") }))
+  await expect(storage.keys("schedule:")).resolves.toEqual(["schedule:daily"])
 })
 
 it("reads keys in input order with getMany, skips expired rows, and chunks over 99 keys", async () => {
