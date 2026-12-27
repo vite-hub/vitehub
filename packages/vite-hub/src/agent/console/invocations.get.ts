@@ -129,6 +129,7 @@ interface ConsoleInvocationListQuery {
   cursor?: string
   id?: readonly string[]
   limit?: number
+  status?: readonly AgentInvocationRecordStatus[]
   triggeredBy?: string
 }
 
@@ -140,7 +141,7 @@ export async function listConsoleInvocations(query: ConsoleInvocationListQuery):
   }
   if (ids.length > 0) {
     const invocations = getConsoleInvocations()
-    const summaries = await readSummaries(invocations, ids)
+    const summaries = (await readSummaries(invocations, ids)).filter(summary => !query.status || query.status.includes(summary.status))
     return {
       invocations: await summariesWithUsage(invocations, summaries),
     }
@@ -163,6 +164,15 @@ export async function listConsoleInvocations(query: ConsoleInvocationListQuery):
     throw consoleHttpError(400, viteHubErrorDiagnostics.VITE_HUB_R0062({ message: "Invalid invocation limit" }))
   }
   const pageLimit = Math.min(limit ?? defaultListLimit, maximumListLimit)
+  if (query.status) {
+    // Read pending and running together so a transition between pages cannot skip an active run.
+    if (query.cursor && !("history" in cursor)) throw invalidCursor()
+    const page = await listLifecyclePage(query.status, pageLimit, cursor.history, agentName, capabilityId, triggeredBy)
+    return {
+      invocations: await summariesWithUsage(getConsoleInvocations(), page.invocations),
+      ...(page.cursor === undefined ? {} : { cursor: encodeCursor({ history: page.cursor }) }),
+    }
+  }
   const emptyPage: AgentInvocationListResult = { invocations: [] }
   const initialPage = !("working" in cursor || "queued" in cursor || "done" in cursor || "history" in cursor)
   let remainingLimit = pageLimit
