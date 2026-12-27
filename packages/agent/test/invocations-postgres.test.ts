@@ -44,6 +44,16 @@ describe("Database Agent Invocation store on postgres.js", () => {
     useDatabase.mockReset()
   })
 
+  it("reports overlapping count and age selections once in first-seen order", async () => {
+    const unsafe = vi.fn()
+      .mockResolvedValueOnce([{ invocations: true, observations: true, fenced: true }])
+      .mockResolvedValueOnce([{ id: "b" }, { id: "a" }])
+      .mockResolvedValueOnce([{ id: "a" }, { id: "c" }])
+    const store = createPostgresAgentInvocationStore({ client: () => ({ begin: vi.fn(), unsafe }), maxAge: "1d", maxRecords: 3 })
+
+    await expect(store.prune({ dryRun: true })).resolves.toEqual({ dryRun: true, ids: ["b", "a", "c"] })
+  })
+
   it("uses the Postgres store, not the SQLite batch calls that postgres.js does not have", async () => {
     const client = postgres("postgres://vitehub@127.0.0.1:1/vitehub", { connect_timeout: 1, max: 1 })
     useDatabase.mockReturnValue({ db: drizzle({ client }) })

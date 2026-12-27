@@ -1,4 +1,4 @@
-import { forwardedRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { forwardedRequestOriginUrl } from "@vite-hub/internal/runtime/request-origin"
 
 /** The resolved `vitehub({ redirects })` options that the generated code passes. */
 export interface RedirectsPolicy {
@@ -47,7 +47,7 @@ export function trailingSlashPath(method: string, pathname: string, trailingSlas
  */
 export function canonicalRedirect(request: Pick<Request, "headers" | "method" | "url">, policy: RedirectsPolicy): Response | undefined {
   const url = new URL(request.url)
-  const origin = new URL(forwardedRequestOrigin(request))
+  const origin = forwardedRequestOriginUrl(request, url)
   let protocol = origin.protocol
   let host = origin.host
   if (!keepsOrigin(origin.hostname, policy.previewHosts)) {

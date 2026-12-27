@@ -95,10 +95,10 @@ export async function validateGitHubInstallInputs(target: string, prepareLinkedB
 }
 
 type PendingIoSpec =
-  | { kind: "path"; value: string; baseRel: string; workspace: boolean }
-  | { kind: "local"; value: string; baseRel: string; copyContents: boolean }
-  | { kind: "patch"; value: string; baseRel: string }
-  | { kind: "invalid-yarn-patch"; value: string; baseRel: string };
+  | { kind: "path"; value: string; base: readonly string[] | null; workspace: boolean }
+  | { kind: "local"; value: string; base: readonly string[] | null; copyContents: boolean }
+  | { kind: "patch"; value: string; base: readonly string[] | null }
+  | { kind: "invalid-yarn-patch"; value: string; base: readonly string[] | null };
 
 type ResolvedIoEffect =
   | { kind: "none" }
@@ -106,14 +106,43 @@ type ResolvedIoEffect =
   | { kind: "file"; path: string };
 
 export interface InstallLockfile {
-  parsed?: { source: string; values: unknown[]; withoutHook?: string; ioSpecs?: PendingIoSpec[] };
+  parsed?: { sourceHash: string; withoutHook?: string };
+}
+
+interface CachedPnpmLockfile {
+  readonly effects: readonly PendingIoSpec[];
+  readonly withoutHook?: string;
+}
+
+const maxPnpmLockfileCacheEntries = 16;
+const pnpmLockfileCache = new Map<string, CachedPnpmLockfile>();
+const inlineReadLimitBytes = 256 * 1024;
+const visitConcurrency = 16;
+
+function readCachedPnpmLockfile(key: string): CachedPnpmLockfile | undefined {
+  const cached = pnpmLockfileCache.get(key);
+  if (!cached) return undefined;
+  pnpmLockfileCache.delete(key);
+  pnpmLockfileCache.set(key, cached);
+  return cached;
+}
+
+function storeCachedPnpmLockfile(key: string, value: CachedPnpmLockfile): void {
+  if (pnpmLockfileCache.has(key)) pnpmLockfileCache.delete(key);
+  else if (pnpmLockfileCache.size >= maxPnpmLockfileCacheEntries) pnpmLockfileCache.delete(pnpmLockfileCache.keys().next().value!);
+  pnpmLockfileCache.set(key, value);
+}
+
+function resolveEffectBase(directory: string, segments: readonly string[]): string {
+  let current = directory;
+  for (const segment of segments) current = resolve(current, segment);
+  return current;
 }
 
 export async function validateWorkspaceInputs(target: string, prepareLinkedBins?: (paths: readonly string[]) => Promise<void>, inputs?: Record<string, string>, lockfile?: InstallLockfile): Promise<string> {
   const hash = createHash("sha256");
   const root = await realpath(target);
   const inside = (path: string) => { const part = relative(root, path); return part !== ".." && !part.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !isAbsolute(part); };
-  const packageRoots = new Set([root]);
   const pnpm = await stat(join(root, "pnpm-lock.yaml")).then(info => info.isFile(), () => false);
   const npm = !pnpm && (await stat(join(root, "package-lock.json")).then(info => info.isFile(), () => false)
     || await stat(join(root, "npm-shrinkwrap.json")).then(info => info.isFile(), () => false));
@@ -127,7 +156,6 @@ export async function validateWorkspaceInputs(target: string, prepareLinkedBins?
     let pending = canonicalCache.get(path);
     if (!pending) {
       pending = realpath(path);
-      pending.catch(() => {});
       canonicalCache.set(path, pending);
     }
     return pending;
@@ -192,12 +220,11 @@ export async function validateWorkspaceInputs(target: string, prepareLinkedBins?
     if (!info.isFile()) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATCH_NOT_FILE();
     return { kind: "file", path };
   }
-  const pendingIo: PendingIoSpec[] = [];
   const ioConcurrency = 32;
-  async function executeIoSpecs(specs: readonly PendingIoSpec[]): Promise<void> {
+  async function executeIoSpecs(specs: readonly PendingIoSpec[], directory: string, discoveredRoots: string[]): Promise<void> {
     if (!specs.length) return;
     const effects = await mapWithLimit(specs, ioConcurrency, async (spec): Promise<ResolvedIoEffect> => {
-      const base = spec.baseRel ? resolve(root, spec.baseRel) : root;
+      const base = spec.base ? resolveEffectBase(directory, spec.base) : root;
       if (spec.kind === "path") {
         await checkPath(spec.value, base, spec.workspace);
         return { kind: "none" };
@@ -209,7 +236,7 @@ export async function validateWorkspaceInputs(target: string, prepareLinkedBins?
     });
     for (const effect of effects) {
       if (effect.kind === "local-dir") {
-        packageRoots.add(effect.canonical);
+        discoveredRoots.push(effect.canonical);
         if (effect.copyContents) dependencyDirectories.add(effect.canonical);
         else linkedDirectories.add(effect.canonical);
       } else if (effect.kind === "file") {
@@ -217,203 +244,234 @@ export async function validateWorkspaceInputs(target: string, prepareLinkedBins?
       }
     }
   }
-  async function drainPendingIo(record?: PendingIoSpec[]): Promise<void> {
-    while (pendingIo.length) {
-      const specs = pendingIo.splice(0, pendingIo.length);
-      if (record) record.push(...specs);
-      await executeIoSpecs(specs);
-    }
-  }
-  const baseRelOf = (base: string) => base === root ? "" : relative(root, base);
-  function inspectYarnPatch(value: string, base: string): boolean {
-    if (!value.includes(":")) return false;
-    const patch = value.match(/(?:^|@)patch:([^#]+)#(.+?)(?:::.*)?$/i);
-    if (!patch) return false;
-    inspect(decodeURIComponent(patch[1]!), base, true);
-    const baseRel = baseRelOf(base);
-    for (const source of patch[2]!.split("&")) {
-      const path = decodeURIComponent(source).replace(/^optional!/, "");
-      if (/^~?builtin<compat\/[a-z\d._/-]+>$/i.test(path)) continue;
-      if (!path.startsWith("~/")) {
-        pendingIo.push({ kind: "invalid-yarn-patch", value: encodeURIComponent(path), baseRel });
-        continue;
+  function collectEffects(data: unknown, name: string, pendingIo: PendingIoSpec[]) {
+    function inspectYarnPatch(value: string, base: readonly string[]): boolean {
+      if (!value.includes(":")) return false;
+      const patch = value.match(/(?:^|@)patch:([^#]+)#(.+?)(?:::.*)?$/i);
+      if (!patch) return false;
+      inspect(decodeURIComponent(patch[1]!), base, true);
+      for (const source of patch[2]!.split("&")) {
+        const path = decodeURIComponent(source).replace(/^optional!/, "");
+        if (/^~?builtin<compat\/[a-z\d._/-]+>$/i.test(path)) continue;
+        if (!path.startsWith("~/")) {
+          pendingIo.push({ kind: "invalid-yarn-patch", value: encodeURIComponent(path), base });
+          continue;
+        }
+        pendingIo.push({ kind: "patch", value: encodeURIComponent(path.slice(2)), base: null });
       }
-      pendingIo.push({ kind: "patch", value: encodeURIComponent(path.slice(2)), baseRel: "" });
+      return true;
     }
-    return true;
-  }
-  function inspectPnpmPatches(value: unknown, base: string, isLockfile: boolean): void {
-    if (!isRuntimeRecord(value)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATCHES_INVALID();
-    const baseRel = baseRelOf(base);
-    for (const entry of Object.values(value)) {
-      if (isLockfile && hasRuntimeType(entry, "string") && /^[a-f\d]{64}$/.test(entry)) continue;
-      const path = hasRuntimeType(entry, "string") ? entry : isRuntimeRecord(entry) ? entry.path : undefined;
-      if (!hasRuntimeType(path, "string")) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATCH_PATH_INVALID();
-      pendingIo.push({ kind: "patch", value: path, baseRel });
+    function inspectPnpmPatches(value: unknown, base: readonly string[], isLockfile: boolean): void {
+      if (!isRuntimeRecord(value)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATCHES_INVALID();
+      for (const entry of Object.values(value)) {
+        if (isLockfile && hasRuntimeType(entry, "string") && /^[a-f\d]{64}$/.test(entry)) continue;
+        const path = hasRuntimeType(entry, "string") ? entry : isRuntimeRecord(entry) ? entry.path : undefined;
+        if (!hasRuntimeType(path, "string")) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_PATCH_PATH_INVALID();
+        pendingIo.push({ kind: "patch", value: path, base });
+      }
     }
-  }
-  function inspect(value: unknown, base: string, dependency = false, field = "", npmPackageEntry = false): void {
-    if (typeof value === "string") {
-      const hasColon = value.includes(":");
-      const isSource = dependency || sourceFields.has(field);
-      if (!hasColon) {
-        if (field === "workspaces") { pendingIo.push({ kind: "path", value, baseRel: baseRelOf(base), workspace: true }); return; }
-        if (!isSource) {
-          if (field === "directory") pendingIo.push({ kind: "local", value, baseRel: baseRelOf(base), copyContents: true });
+    function inspect(value: unknown, base: readonly string[], dependency = false, field = "", npmPackageEntry = false): void {
+      if (typeof value === "string") {
+        const hasColon = value.includes(":");
+        const isSource = dependency || sourceFields.has(field);
+        if (!hasColon) {
+          if (field === "workspaces") { pendingIo.push({ kind: "path", value, base, workspace: true }); return; }
+          if (!isSource) {
+            if (field === "directory") pendingIo.push({ kind: "local", value, base, copyContents: true });
+            return;
+          }
+          if (value.includes("%") || value.includes("/") || value.includes("@")) checkDownloadSource(value);
+          if (dependency || localPathFields.has(field)) {
+            const first = value.charCodeAt(0);
+            if ((first === 46 || first === 47 || first === 92 || first === 126) && localPathPrefix.test(value)) {
+              pendingIo.push({ kind: "local", value, base, copyContents: true });
+            } else if (field === "directory") {
+              pendingIo.push({ kind: "local", value, base, copyContents: true });
+            }
+          }
           return;
         }
-        if (value.includes("%") || value.includes("/") || value.includes("@")) checkDownloadSource(value);
-        if (dependency || localPathFields.has(field)) {
-          const first = value.charCodeAt(0);
-          if ((first === 46 || first === 47 || first === 92 || first === 126) && localPathPrefix.test(value)) {
-            pendingIo.push({ kind: "local", value, baseRel: baseRelOf(base), copyContents: true });
-          } else if (field === "directory") {
-            pendingIo.push({ kind: "local", value, baseRel: baseRelOf(base), copyContents: true });
-          }
+        const source = unwrapYarnVirtualSource(value);
+        if (source !== value) { inspect(source, base, dependency, field); return; }
+        if (field === "workspaces") { pendingIo.push({ kind: "path", value, base, workspace: true }); return; }
+        if (isSource && inspectYarnPatch(value, base)) return;
+        if (isSource) checkDownloadSource(value);
+        if (gitHostLocalPattern.test(value) && !gitProtocolPattern.test(value)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_GIT_HOST_LOCAL();
+        const local = value.match(localProtocolPattern);
+        if (local) {
+          pendingIo.push({ kind: "local", value: local[2]!, base, copyContents: local[1]!.toLowerCase() === "file" });
+        } else if ((dependency || localPathFields.has(field)) && localPathPrefix.test(value)) {
+          pendingIo.push({ kind: "local", value, base, copyContents: true });
+        } else if (field === "directory") {
+          pendingIo.push({ kind: "local", value, base, copyContents: true });
         }
         return;
       }
-      const source = unwrapYarnVirtualSource(value);
-      if (source !== value) { inspect(source, base, dependency, field); return; }
-      if (field === "workspaces") { pendingIo.push({ kind: "path", value, baseRel: baseRelOf(base), workspace: true }); return; }
-      if (isSource && inspectYarnPatch(value, base)) return;
-      if (isSource) checkDownloadSource(value);
-      if (gitHostLocalPattern.test(value) && !gitProtocolPattern.test(value)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_GIT_HOST_LOCAL();
-      const local = value.match(localProtocolPattern);
-      if (local) {
-        pendingIo.push({ kind: "local", value: local[2]!, baseRel: baseRelOf(base), copyContents: local[1]!.toLowerCase() === "file" });
-      } else if ((dependency || localPathFields.has(field)) && localPathPrefix.test(value)) {
-        pendingIo.push({ kind: "local", value, baseRel: baseRelOf(base), copyContents: true });
-      } else if (field === "directory") {
-        pendingIo.push({ kind: "local", value, baseRel: baseRelOf(base), copyContents: true });
+      if (Array.isArray(value)) {
+        for (let index = 0; index < value.length; index++) inspect(value[index], base, dependency, field);
+        return;
       }
-      return;
-    }
-    if (Array.isArray(value)) {
-      for (let index = 0; index < value.length; index++) inspect(value[index], base, dependency, field);
-      return;
-    }
-    if (!isRuntimeRecord(value)) return;
-    const npmLink = npmPackageEntry && value.link === true;
-    if (npmLink) {
-      if (!hasRuntimeType(value.resolved, "string") || npmLinkProtocolPattern.test(value.resolved.includes("%") ? decodeURIComponent(value.resolved) : value.resolved)) {
-        throw presetsErrorDiagnostics.PRESETS_NPM_WORKSPACE_LINK_INVALID();
+      if (!isRuntimeRecord(value)) return;
+      const npmLink = npmPackageEntry && value.link === true;
+      if (npmLink) {
+        if (!hasRuntimeType(value.resolved, "string") || npmLinkProtocolPattern.test(value.resolved.includes("%") ? decodeURIComponent(value.resolved) : value.resolved)) {
+          throw presetsErrorDiagnostics.PRESETS_NPM_WORKSPACE_LINK_INVALID();
+        }
+        pendingIo.push({ kind: "local", value: value.resolved, base: null, copyContents: false });
       }
-      pendingIo.push({ kind: "local", value: value.resolved, baseRel: "", copyContents: false });
-    }
-    const checkKeys = dependency || descriptorKeyFields.has(field);
-    const isNpmPackagesContainer = npm && (field === "package-lock.json" || field === "npm-shrinkwrap.json");
-    for (const key in value) {
-      if (!Object.hasOwn(value, key)) continue;
-      if (npmLink && key === "resolved") continue;
-      if (key === "workspaces" && pnpm) continue;
-      const entry = value[key];
-      if (key === "patchedDependencies") {
-        inspectPnpmPatches(entry, base, field === "pnpm-lock.yaml");
-      } else if (isNpmPackagesContainer && key === "packages" && isRuntimeRecord(entry)) {
-        for (const location in entry) {
-          if (Object.hasOwn(entry, location)) inspect(entry[location], base, false, location, true);
-        }
-      } else if (key === "importers" && isRuntimeRecord(entry)) {
-        const baseRel = baseRelOf(base);
-        for (const importer in entry) {
-          if (!Object.hasOwn(entry, importer)) continue;
-          pendingIo.push({ kind: "path", value: importer, baseRel, workspace: false });
-          inspect(entry[importer], resolve(base, importer));
-        }
-      } else {
-        if (checkKeys && (key.includes(":") || key.includes("%"))) {
-          const descriptors = key.includes(",") ? key.split(/,\s+/) : [key];
-          for (const descriptor of descriptors) {
-            if (descriptor.includes(":") && descriptorLocalPattern.test(descriptor)) inspect(descriptor, base, true);
-            const decodedDescriptor = descriptor.includes("%") ? decodeURIComponent(descriptor) : descriptor;
-            if (decodedDescriptor.includes(":") && descriptorProtocolPattern.test(decodedDescriptor) && !inspectYarnPatch(descriptor, base)) {
-              checkDownloadSource(descriptor);
+      const checkKeys = dependency || descriptorKeyFields.has(field);
+      const isNpmPackagesContainer = npm && (field === "package-lock.json" || field === "npm-shrinkwrap.json");
+      for (const key in value) {
+        if (!Object.hasOwn(value, key)) continue;
+        if (npmLink && key === "resolved") continue;
+        if (key === "workspaces" && pnpm) continue;
+        const entry = value[key];
+        if (key === "patchedDependencies") {
+          inspectPnpmPatches(entry, base, field === "pnpm-lock.yaml");
+        } else if (isNpmPackagesContainer && key === "packages" && isRuntimeRecord(entry)) {
+          for (const location in entry) {
+            if (Object.hasOwn(entry, location)) inspect(entry[location], base, false, location, true);
+          }
+        } else if (key === "importers" && isRuntimeRecord(entry)) {
+          for (const importer in entry) {
+            if (!Object.hasOwn(entry, importer)) continue;
+            pendingIo.push({ kind: "path", value: importer, base, workspace: false });
+            inspect(entry[importer], [...base, importer]);
+          }
+        } else {
+          if (checkKeys && (key.includes(":") || key.includes("%"))) {
+            const descriptors = key.includes(",") ? key.split(/,\s+/) : [key];
+            for (const descriptor of descriptors) {
+              if (descriptor.includes(":") && descriptorLocalPattern.test(descriptor)) inspect(descriptor, base, true);
+              const decodedDescriptor = descriptor.includes("%") ? decodeURIComponent(descriptor) : descriptor;
+              if (decodedDescriptor.includes(":") && descriptorProtocolPattern.test(decodedDescriptor) && !inspectYarnPatch(descriptor, base)) {
+                checkDownloadSource(descriptor);
+              }
             }
           }
+          inspect(entry, base, dependency || dependencyFields.has(key), key === "packages" && field === "workspaces" ? "workspaces" : key);
         }
-        inspect(entry, base, dependency || dependencyFields.has(key), key === "packages" && field === "workspaces" ? "workspaces" : key);
       }
     }
+    inspect(data, [], false, name);
   }
-  async function selectWorkspaces(patterns: unknown, directory: string): Promise<void> {
+  async function selectWorkspaces(patterns: unknown, directory: string, discoveredRoots: string[]): Promise<void> {
     if (!Array.isArray(patterns)) return;
     const values = patterns.filter(value => hasRuntimeType(value, "string"));
     for (const value of values) await checkPath(value, directory, true);
     const exclude = ["**/node_modules/**", "**/.git/**", ...values.filter(value => value.startsWith("!")).map(value => value.replace(/^!+/, ""))];
     for (const pattern of values.filter(value => !value.startsWith("!"))) {
-      for await (const match of glob(pattern, { cwd: directory, exclude })) {
+      const matchedPaths: string[] = [];
+      for await (const match of glob(pattern, { cwd: directory, exclude })) matchedPaths.push(match);
+      matchedPaths.sort();
+      const canonicals = await mapWithLimit(matchedPaths, visitConcurrency, async (match) => {
         const path = resolve(directory, match);
-        const canonical = await cachedRealpath(path);
+        const [canonical, isDir] = await Promise.all([
+          cachedRealpath(path),
+          cachedStat(path).then(info => info?.isDirectory()),
+        ]);
         if (!inside(canonical)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_SYMLINK_OUTSIDE();
-        if ((await cachedStat(path))?.isDirectory()) packageRoots.add(canonical);
-      }
+        return isDir ? canonical : undefined;
+      });
+      for (const canonical of canonicals) if (canonical) discoveredRoots.push(canonical);
     }
   }
-  async function visit(directory: string): Promise<void> {
-    for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-      if ([".git", "node_modules"].includes(entry.name)) continue;
+  async function visitDirectory(directory: string): Promise<{ files: Array<{ relPath: string; source: string; sourceHash?: string }>; discoveredRoots: string[] }> {
+    const entries = (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+    const inputEntries: Array<{ name: string; path: string }> = [];
+    for (const entry of entries) {
+      if (entry.name === ".git" || entry.name === "node_modules") continue;
       if (npm && entry.name === ".npmrc" && directory !== root) continue;
-      const path = join(directory, entry.name);
       if (entry.isSymbolicLink()) {
         if (inputNames.has(entry.name)) throw presetsErrorDiagnostics.PRESETS_DEPENDENCY_INPUT_SYMLINK();
-      } else if (entry.isDirectory()) continue;
-      else if (inputNames.has(entry.name)) {
-        const source = await readFile(path, "utf8");
-        if (/^<{7} /m.test(source)) throw presetsErrorDiagnostics.PRESETS_GITHUB_DEPENDENCY_CONFLICT({ file: relative(root, path) });
-        hash.update(relative(root, path)).update("\0").update(source).update("\0");
-        if (inputs) inputs[relative(root, path)] = createHash("sha256").update(source).digest("hex");
-        if (entry.name === ".npmrc") { validateNpmConfig(source); continue; }
-        if (entry.name === ".yarnrc.yml") continue;
-        if (entry.name === "pnpm-lock.yaml") {
-          const rootLockfile = directory === root ? lockfile : undefined;
-          if (rootLockfile?.parsed?.source === source) {
-            if (rootLockfile.parsed.ioSpecs) {
-              await executeIoSpecs(rootLockfile.parsed.ioSpecs);
-            } else {
-              for (const value of rootLockfile.parsed.values) {
-                inspect(value, directory, false, entry.name);
-                await drainPendingIo();
-              }
-            }
-            continue;
-          }
-          const documents = parseAllDocuments(source);
-          const values: unknown[] = [];
-          const ioSpecs: PendingIoSpec[] | undefined = rootLockfile ? [] : undefined;
-          for (const document of documents) {
-            if (document.errors.length) throw document.errors[0];
-            const value: unknown = document.toJS();
-            inspect(value, directory, false, entry.name);
-            await drainPendingIo(ioSpecs);
-            if (rootLockfile) values.push(value);
-          }
-          if (rootLockfile && !rootLockfile.parsed) {
-            const changed = documents.map(document => document.delete("pnpmfileChecksum")).some(Boolean);
-            rootLockfile.parsed = { source, values, withoutHook: changed ? documents.map(String).join("") : undefined, ioSpecs };
-          }
+      } else if (!entry.isDirectory() && inputNames.has(entry.name)) {
+        inputEntries.push({ name: entry.name, path: join(directory, entry.name) });
+      }
+    }
+    const sources = await Promise.all(inputEntries.map(entry => readFile(entry.path, "utf8")));
+    const files: Array<{ relPath: string; source: string; sourceHash?: string }> = [];
+    const discoveredRoots: string[] = [];
+    for (let index = 0; index < inputEntries.length; index++) {
+      const entry = inputEntries[index]!;
+      const source = sources[index]!;
+      const relPath = relative(root, entry.path);
+      if (/^<{7} /m.test(source)) throw presetsErrorDiagnostics.PRESETS_GITHUB_DEPENDENCY_CONFLICT({ file: relPath });
+      if (entry.name === ".npmrc") {
+        files.push({ relPath, source });
+        validateNpmConfig(source);
+        continue;
+      }
+      if (entry.name === ".yarnrc.yml") {
+        files.push({ relPath, source });
+        continue;
+      }
+      if (entry.name === "pnpm-lock.yaml") {
+        const sourceHash = createHash("sha256").update(source).digest("hex");
+        files.push({ relPath, source, sourceHash });
+        const rootLockfile = directory === root ? lockfile : undefined;
+        const cacheKey = `${sourceHash}:${pnpm ? "1" : "0"}`;
+        const cached = readCachedPnpmLockfile(cacheKey);
+        if (cached) {
+          await executeIoSpecs(cached.effects, directory, discoveredRoots);
+          if (rootLockfile && !rootLockfile.parsed) rootLockfile.parsed = { sourceHash, withoutHook: cached.withoutHook };
           continue;
         }
-        let data: unknown;
-        if (entry.name === "yarn.lock") {
-          data = parseSyml(/^__metadata:/m.test(source) ? source : `# yarn lockfile v1\n${source}`);
-          if (!isRuntimeRecord(data) || Object.values(data).some(value => !isRuntimeRecord(value))) throw presetsErrorDiagnostics.PRESETS_YARN_LOCKFILE_INVALID();
-        } else data = entry.name.endsWith(".json") ? JSON.parse(source) : parse(source);
-        inspect(data, directory, false, entry.name);
-        await drainPendingIo();
-        if (entry.name === "package.json" && !pnpm && isRuntimeRecord(data)) {
-          await selectWorkspaces(Array.isArray(data.workspaces) ? data.workspaces : isRuntimeRecord(data.workspaces) ? data.workspaces.packages : undefined, directory);
+        const documents = parseAllDocuments(source);
+        const effects: PendingIoSpec[] = [];
+        for (const document of documents) {
+          if (document.errors.length) throw document.errors[0];
+          const value: unknown = document.toJS();
+          collectEffects(value, entry.name, effects);
         }
-        if (entry.name === "pnpm-workspace.yaml" && isRuntimeRecord(data)) {
-          for (const [key, value] of Object.entries(data)) {
-            if (!workspaceFields.has(key) && !supportedSetting(key, value)) throw presetsErrorDiagnostics.PRESETS_PNPM_CONFIG_UNSUPPORTED({ key });
-          }
-          if (pnpm) await selectWorkspaces(data.packages ?? ["**"], directory);
+        await executeIoSpecs(effects, directory, discoveredRoots);
+        let withoutHook: string | undefined;
+        let changed = false;
+        for (const document of documents) if (document.delete("pnpmfileChecksum")) changed = true;
+        if (changed) withoutHook = documents.map(String).join("");
+        storeCachedPnpmLockfile(cacheKey, { effects, withoutHook });
+        if (rootLockfile && !rootLockfile.parsed) rootLockfile.parsed = { sourceHash, withoutHook };
+        continue;
+      }
+      files.push({ relPath, source });
+      let data: unknown;
+      if (entry.name === "yarn.lock") {
+        data = parseSyml(/^__metadata:/m.test(source) ? source : `# yarn lockfile v1\n${source}`);
+        if (!isRuntimeRecord(data) || Object.values(data).some(value => !isRuntimeRecord(value))) throw presetsErrorDiagnostics.PRESETS_YARN_LOCKFILE_INVALID();
+      } else data = entry.name.endsWith(".json") ? JSON.parse(source) : parse(source);
+      const effects: PendingIoSpec[] = [];
+      collectEffects(data, entry.name, effects);
+      await executeIoSpecs(effects, directory, discoveredRoots);
+      if (entry.name === "package.json" && !pnpm && isRuntimeRecord(data)) {
+        await selectWorkspaces(Array.isArray(data.workspaces) ? data.workspaces : isRuntimeRecord(data.workspaces) ? data.workspaces.packages : undefined, directory, discoveredRoots);
+      }
+      if (entry.name === "pnpm-workspace.yaml" && isRuntimeRecord(data)) {
+        for (const [key, value] of Object.entries(data)) {
+          if (!workspaceFields.has(key) && !supportedSetting(key, value)) throw presetsErrorDiagnostics.PRESETS_PNPM_CONFIG_UNSUPPORTED({ key });
+        }
+        if (pnpm) await selectWorkspaces(data.packages ?? ["**"], directory, discoveredRoots);
+      }
+    }
+    return { files, discoveredRoots };
+  }
+  const visitedRoots = new Set([root]);
+  let wave = [root];
+  while (wave.length) {
+    const waveResults = await mapWithLimit(wave, visitConcurrency, visitDirectory);
+    const nextWave: string[] = [];
+    for (const result of waveResults) {
+      for (const file of result.files) {
+        hash.update(file.relPath).update("\0").update(file.source).update("\0");
+        if (inputs) inputs[file.relPath] = file.sourceHash ?? createHash("sha256").update(file.source).digest("hex");
+      }
+      for (const dir of result.discoveredRoots) {
+        if (!visitedRoots.has(dir)) {
+          visitedRoots.add(dir);
+          nextWave.push(dir);
         }
       }
     }
+    wave = nextWave;
   }
-  for (const directory of packageRoots) await visit(directory);
   for (const directory of linkedDirectories) {
     const source = await readFile(join(directory, "package.json"), "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
@@ -438,35 +496,59 @@ export async function validateWorkspaceInputs(target: string, prepareLinkedBins?
   async function collectDependencyFiles(directory: string): Promise<void> {
     if (fingerprintedDirectories.has(directory)) return;
     fingerprintedDirectories.add(directory);
+    const subdirs: string[] = [];
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (entry.name === "node_modules" || entry.name === ".git") continue;
       const path = join(directory, entry.name);
-      if (entry.isDirectory()) await collectDependencyFiles(path);
+      if (entry.isDirectory()) subdirs.push(path);
       else if (entry.isFile()) dependencyFiles.add(path);
       else throw presetsErrorDiagnostics.PRESETS_LOCAL_DEPENDENCY_CONTENTS_INVALID();
     }
+    if (subdirs.length) await Promise.all(subdirs.map(collectDependencyFiles));
   }
-  for (const directory of dependencyDirectories) await collectDependencyFiles(directory);
-  for (const path of [...new Set([...dependencyFiles, ...linkedBinFiles])].sort()) {
-    hash.update(relative(root, path)).update("\0");
-    const info = linkedBinFiles.has(path) ? await lstat(path).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-      return undefined;
-    }) : await stat(path);
-    if (!info) {
-      hash.update("missing-bin\0");
-      if (inputs) inputs[relative(root, path)] = "missing";
-      continue;
+  await Promise.all([...dependencyDirectories].map(collectDependencyFiles));
+  const sortedFiles = [...new Set([...dependencyFiles, ...linkedBinFiles])].sort();
+  for (let start = 0; start < sortedFiles.length; start += visitConcurrency) {
+    const batch = sortedFiles.slice(start, start + visitConcurrency);
+    const inspected = await Promise.all(batch.map(async (path) => {
+      const isLinkedBin = linkedBinFiles.has(path);
+      const info = isLinkedBin ? await lstat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return undefined;
+      }) : await stat(path);
+      if (!info) return { path, missing: true as const };
+      if (isLinkedBin && !info.isFile()) throw presetsErrorDiagnostics.PRESETS_LINKED_BIN_NOT_FILE();
+      const modeTag = info.mode & 0o111 ? "executable\0" : "regular\0";
+      if (info.size <= inlineReadLimitBytes) {
+        const buffer = await readFile(path);
+        const fileHash = inputs ? createHash("sha256").update(modeTag).update(buffer).digest("hex") : undefined;
+        return { path, missing: false as const, modeTag, buffer, fileHash };
+      }
+      return { path, missing: false as const, modeTag, buffer: undefined, fileHash: undefined };
+    }));
+    for (const entry of inspected) {
+      const relPath = relative(root, entry.path);
+      hash.update(relPath).update("\0");
+      if (entry.missing) {
+        hash.update("missing-bin\0");
+        if (inputs) inputs[relPath] = "missing";
+        continue;
+      }
+      hash.update(entry.modeTag);
+      if (entry.buffer !== undefined) {
+        hash.update(entry.buffer);
+        hash.update("\0");
+        if (inputs && entry.fileHash !== undefined) inputs[relPath] = entry.fileHash;
+        continue;
+      }
+      const file = inputs ? createHash("sha256").update(entry.modeTag) : undefined;
+      for await (const chunk of createReadStream(entry.path)) {
+        hash.update(chunk);
+        file?.update(chunk);
+      }
+      hash.update("\0");
+      if (inputs && file) inputs[relPath] = file.digest("hex");
     }
-    if (linkedBinFiles.has(path) && !info.isFile()) throw presetsErrorDiagnostics.PRESETS_LINKED_BIN_NOT_FILE();
-    hash.update(info.mode & 0o111 ? "executable\0" : "regular\0");
-    const file = createHash("sha256").update(info.mode & 0o111 ? "executable\0" : "regular\0");
-    for await (const chunk of createReadStream(path)) {
-      hash.update(chunk);
-      file.update(chunk);
-    }
-    hash.update("\0");
-    if (inputs) inputs[relative(root, path)] = file.digest("hex");
   }
   return hash.digest("hex");
 }

@@ -11,6 +11,7 @@ import { build } from "vite"
 import { createEmail } from "../src/client.ts"
 import { renderEmailMarkdown } from "../src/markdown.ts"
 import { EMAIL_DEFINITION_ID, hubEmail, hubEmailOptionalPeerResolver, resolveEmailTemplateModulePath } from "../src/vite.ts"
+import { startFakeSmtpServer } from "./conformance/smtp-server.ts"
 import { createTempProject, stubEnv, stubGlobal, writeFiles } from "./support/env.ts"
 import {
   attachFakeDevServer,
@@ -311,6 +312,45 @@ describe("hubEmail", () => {
     expect(definition.canSend).toBe(false)
     stubEnv("SMTP_HOST", "smtp.example.com")
     expect(definition.canSend).toBe(true)
+  })
+
+  it("reuses one pooled smtp driver across generated client sends and recreates it when runtime options change", async () => {
+    const root = await emailProject()
+    await mkdir(join(root, "node_modules"), { recursive: true })
+    await symlink(fileURLToPath(new URL("../node_modules/nodemailer", import.meta.url)), join(root, "node_modules", "nodemailer"), "dir")
+    const firstServer = await startFakeSmtpServer()
+    const secondServer = await startFakeSmtpServer()
+    onTestFinished(async () => {
+      await firstServer.close()
+      await secondServer.close()
+    })
+    stubEnv("SMTP_PORT", String(firstServer.port))
+    stubEnv("VITEHUB_OPTIONS_PORT", undefined)
+    const plugin = hubEmail({
+      driver: "smtp",
+      options: {
+        host: "127.0.0.1",
+        port: env({ source: env.source("SMTP_PORT") }),
+      },
+    })
+    await buildConfigHook(plugin)({ root })
+    await resolvePlugin(plugin, root)
+
+    const { default: definition } = await importBuiltDefinition(plugin)
+    const client = createEmail(definition)
+    const message = { from: "app@example.com", subject: "Pooled", text: "Hello", to: "ada@example.com" }
+
+    for (let index = 0; index < 3; index++) {
+      await expect(client.send(message)).resolves.toMatchObject([undefined, { driver: "smtp" }])
+    }
+    expect(firstServer.accepted()).toBe(3)
+    expect(firstServer.connections()).toBe(1)
+
+    stubEnv("SMTP_PORT", String(secondServer.port))
+    await expect(client.send(message)).resolves.toMatchObject([undefined, { driver: "smtp" }])
+    await expect(client.send(message)).resolves.toMatchObject([undefined, { driver: "smtp" }])
+    expect(secondServer.accepted()).toBe(2)
+    expect(secondServer.connections()).toBe(1)
   })
 
   it("rejects the Cloudflare Email driver on non-Cloudflare hosts", async () => {

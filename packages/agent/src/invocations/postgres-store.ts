@@ -342,15 +342,15 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const selections = pruneSelections(true, pruneOptions.updatedBefore)
       if (!selections.length) return { dryRun, ids: [] }
       const sql = await client()
-      const ids: string[] = []
+      const ids = new Set<string>()
       for (const selection of selections) {
         const rows = dryRun
           ? await sql.unsafe(`SELECT id FROM ${table} WHERE ${selection.where} ORDER BY sequence`, selection.values)
           : await sql.unsafe(deleteSelection(selection), selection.values)
-        for (const row of rows) if (typeof row.id === "string" && !ids.includes(row.id)) ids.push(row.id)
+        for (const row of rows) if (typeof row.id === "string") ids.add(row.id)
       }
       if (!dryRun && pruneOptions.updatedBefore === undefined && maxAgeMs !== false) ageRetention.checked(Date.now())
-      return { dryRun, ids }
+      return { dryRun, ids: [...ids] }
     },
     async get(id, getOptions) {
       return await read(await client(), id, getOptions?.observationNames)

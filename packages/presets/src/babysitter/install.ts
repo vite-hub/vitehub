@@ -51,41 +51,37 @@ const installKeyIoConcurrency = 32;
 const treeCopyConcurrency = 6;
 const rootInstallFiles = ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", ".npmrc"] as const;
 
-function comparePathSegments(left: readonly string[], right: readonly string[]): number {
-  const length = Math.min(left.length, right.length);
-  for (let index = 0; index < length; index++) {
-    const order = left[index]!.localeCompare(right[index]!);
-    if (order !== 0) return order;
-  }
-  return left.length - right.length;
-}
-
 /** Scope isolated pnpm trees to a repository and its lockfile, workspace manifests, config, patches and Node. */
 export async function pnpmInstallKey(cwd: string, repository = cwd): Promise<string> {
   const hash = createHash("sha256").update("isolated-v2\0").update(repository).update("\0").update(process.version);
   const rootContentsPromise = Promise.all(rootInstallFiles.map(file => readFile(join(cwd, file)).catch(() => "")));
   const patchesPromise = readdir(join(cwd, "patches"), { recursive: true, withFileTypes: true }).catch(() => []);
-  const manifestPaths: string[] = [];
-  let frontier: string[] = [cwd];
+  const children = new Map<string, string[]>();
+  let frontier = [cwd];
   while (frontier.length) {
     const batches = await mapWithLimit(frontier, installKeyIoConcurrency, async (directory) => {
       const subdirs: string[] = [];
-      for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const paths: string[] = [];
+      const entries = await readdir(directory, { withFileTypes: true });
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         if (entry.name === ".git" || entry.name === "node_modules") continue;
         const path = join(directory, entry.name);
         if (entry.isDirectory()) subdirs.push(path);
-        else if (entry.name === "package.json" || entry.name === ".npmrc") manifestPaths.push(path);
+        else if (entry.name !== "package.json" && entry.name !== ".npmrc") continue;
+        paths.push(path);
       }
+      children.set(directory, paths);
       return subdirs;
     });
     frontier = batches.flat();
   }
-  const manifests = manifestPaths
-    .map(path => {
-      const rel = relative(cwd, path);
-      return { path, rel, segments: rel.split(sep) };
-    })
-    .sort((left, right) => comparePathSegments(left.segments, right.segments));
+  const manifests: Array<{ path: string; rel: string }> = [];
+  function collect(path: string) {
+    const entries = children.get(path);
+    if (entries) entries.forEach(collect);
+    else manifests.push({ path, rel: relative(cwd, path) });
+  }
+  collect(cwd);
   const [rootContents, manifestContents, patches] = await Promise.all([
     rootContentsPromise,
     mapWithLimit(manifests, installKeyIoConcurrency, entry => readFile(entry.path)),

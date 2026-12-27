@@ -11,6 +11,7 @@ const hourMs = hourMinutes * minuteMs
 const dayMinutes = 24 * hourMinutes
 const dayMs = dayMinutes * minuteMs
 const maxOccurrenceSearchMs = 8 * 366 * dayMs
+const maxDateMs = 8_640_000_000_000_000
 const segmentSpanMs = 14 * dayMs
 const minWorldOffsetMs = -12 * hourMs
 const maxWorldOffsetMs = 15 * hourMs
@@ -24,6 +25,7 @@ interface ParsedScheduleCron {
   allWeekdays: boolean
   dayMask: number
   days: readonly number[]
+  hasPossibleDate: boolean
   hourMask: number
   hours: readonly number[]
   minuteMask: Uint8Array
@@ -78,6 +80,7 @@ function buildParsedCron(expression: string): ParsedScheduleCron {
     allWeekdays: weekdays.length === 7,
     dayMask: toBitMask(days),
     days,
+    hasPossibleDate: weekdays.length < 7 || months.some(month => days.some(day => day <= daysInMonth(2000, month))),
     hourMask: toBitMask(hours),
     hours,
     minuteMask,
@@ -225,9 +228,10 @@ function nextMatchingDayInMonth(cron: ParsedScheduleCron, year: number, month: n
 
 function nextMatchingWallClock(cron: ParsedScheduleCron, fromLocalMs: number, maxLocalMs: number): number | undefined {
   if (fromLocalMs > maxLocalMs || !cron.months.length || !cron.days.length || !cron.weekdays.length || !cron.hours.length || !cron.minutes.length) return undefined
-  const maxDate = new Date(maxLocalMs)
+  const calendarShift = maxLocalMs > maxDateMs ? 146_097 * dayMs : 0
+  const maxDate = new Date(maxLocalMs - calendarShift)
   const maxYear = maxDate.getUTCFullYear()
-  const startDate = new Date(fromLocalMs)
+  const startDate = new Date(fromLocalMs - calendarShift)
   let year = startDate.getUTCFullYear()
   let month = startDate.getUTCMonth()
   let day = startDate.getUTCDate()
@@ -295,7 +299,7 @@ function nextMatchingWallClock(cron: ParsedScheduleCron, fromLocalMs: number, ma
       continue
     }
 
-    const candidate = civilToEpochMs(year, month, day, hour, nextMinute)
+    const candidate = civilToEpochMs(year, month, day, hour, nextMinute) + calendarShift
     return candidate <= maxLocalMs ? candidate : undefined
   }
   return undefined
@@ -347,12 +351,12 @@ function offsetMsAt(utcMs: number, timeZone: string): number {
   return localEpochMs(scheduleDateFields(new Date(utcMs), timeZone)) - utcMs
 }
 
-function findTransitionMinute(lowUtc: number, highUtc: number, lowOffset: number, timeZone: string): number {
+function findTransitionMinute(lowUtc: number, highUtc: number, lowOffset: number, getOffset: (utcMs: number) => number): number {
   let low = Math.floor(lowUtc / minuteMs)
   let high = Math.floor(highUtc / minuteMs)
   while (low + 1 < high) {
     const mid = Math.floor((low + high) / 2)
-    if (offsetMsAt(mid * minuteMs, timeZone) === lowOffset) low = mid
+    if (getOffset(mid * minuteMs) === lowOffset) low = mid
     else high = mid
   }
   return high * minuteMs
@@ -401,6 +405,10 @@ export function scheduleOccurrencesBetween(schedule: ScheduleCronRecord, startMs
   if (limit < 1 || startMs >= endMs) return []
   const cron = parseScheduleCron(schedule)
   const timeZone = schedule.timeZone
+  if (!cron.hasPossibleDate) {
+    if (timeZone && timeZone !== "UTC") timeZoneFormatter(timeZone)
+    return []
+  }
   const results: Date[] = []
 
   if (!timeZone || timeZone === "UTC") {
@@ -415,20 +423,28 @@ export function scheduleOccurrencesBetween(schedule: ScheduleCronRecord, startMs
     return results
   }
 
+  const offsets = new Map<number, number>()
+  const getOffset = (utcMs: number) => {
+    const cached = offsets.get(utcMs)
+    if (cached !== undefined) return cached
+    const offset = offsetMsAt(utcMs, timeZone)
+    offsets.set(utcMs, offset)
+    return offset
+  }
   let cursor = startMs
   while (results.length < limit && cursor < endMs) {
-    const offStart = offsetMsAt(cursor, timeZone)
-    const offPrev = offsetMsAt(cursor - dayMs, timeZone)
+    const offStart = getOffset(cursor)
+    const offPrev = getOffset(cursor - dayMs)
     const probeEnd = Math.min(cursor + segmentSpanMs, endMs - minuteMs)
-    const offEnd = probeEnd > cursor ? offsetMsAt(probeEnd, timeZone) : offStart
+    const offEnd = probeEnd > cursor ? getOffset(probeEnd) : offStart
     let segEnd = probeEnd
     if (offEnd !== offStart) {
-      segEnd = findTransitionMinute(cursor, probeEnd, offStart, timeZone) - minuteMs
+      segEnd = findTransitionMinute(cursor, probeEnd, offStart, getOffset) - minuteMs
     }
 
     let cleanStart = cursor
     if (offPrev !== offStart) {
-      const transition = findTransitionMinute(cursor - dayMs, cursor, offPrev, timeZone)
+      const transition = findTransitionMinute(cursor - dayMs, cursor, offPrev, getOffset)
       const delta = Math.abs(offStart - offPrev)
       const zoneEnd = Math.min(segEnd + minuteMs, transition + delta)
       if (cursor < zoneEnd) {
@@ -469,7 +485,7 @@ export function scheduleOccurrencesBetween(schedule: ScheduleCronRecord, startMs
 export function nextScheduleOccurrences(schedule: ScheduleCronRecord, from: Date, limit: number): Date[] {
   if (!Number.isInteger(limit) || limit < 1) return []
   const startMs = Math.floor(from.getTime() / minuteMs) * minuteMs + minuteMs
-  return scheduleOccurrencesBetween(schedule, startMs, startMs + maxOccurrenceSearchMs, limit)
+  return scheduleOccurrencesBetween(schedule, startMs, Math.min(startMs + maxOccurrenceSearchMs, maxDateMs + minuteMs), limit)
 }
 
 /**
@@ -477,10 +493,21 @@ export function nextScheduleOccurrences(schedule: ScheduleCronRecord, from: Date
  * This is an estimate for hosts without a scheduled timestamp, not an identity for delayed or retried deliveries.
  */
 export function latestCronMinute(cron: string, at: Date): Date {
-  const record: ScheduleCronRecord = { cron, id: cron }
+  const compiled = parseScheduleCron({ cron, id: cron })
   const latest = Math.floor(at.getTime() / minuteMs) * minuteMs
-  for (let time = latest; time > latest - dayMinutes * minuteMs; time -= minuteMs) {
-    if (isScheduleDue(record, new Date(time))) return new Date(time)
+  const earliest = latest - dayMinutes * minuteMs
+  if (!compiled.hasPossibleDate) return new Date(latest)
+  for (let dayMsCursor = Math.floor(latest / dayMs) * dayMs; dayMsCursor + dayMs > earliest; dayMsCursor -= dayMs) {
+    if (!matchesCronDate(compiled, scheduleDateFields(new Date(dayMsCursor), undefined))) continue
+    for (let h = compiled.hours.length - 1; h >= 0; h--) {
+      const hourStart = dayMsCursor + compiled.hours[h]! * hourMs
+      if (hourStart > latest) continue
+      if (hourStart + hourMs <= earliest) break
+      for (let m = compiled.minutes.length - 1; m >= 0; m--) {
+        const candidate = hourStart + compiled.minutes[m]! * minuteMs
+        if (candidate <= latest && candidate > earliest) return new Date(candidate)
+      }
+    }
   }
   return new Date(latest)
 }

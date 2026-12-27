@@ -85,26 +85,18 @@ function toShellContent(content: ShellContent, encoding?: WorkspaceFileEncoding)
     return bytes
   }
   if (encoding === "binary" || encoding === "latin1") {
-    const bytes = new Uint8Array(content.length)
-    for (let index = 0; index < content.length; index++) bytes[index] = content.charCodeAt(index)
-    return bytes
+    return Uint8Array.from(Buffer.from(content, "latin1"))
   }
   if (isUtf16Encoding(encoding)) {
-    const bytes = new Uint8Array(content.length * 2)
-    for (let index = 0; index < content.length; index++) {
-      const codeUnit = content.charCodeAt(index)
-      bytes[index * 2] = codeUnit & 0xFF
-      bytes[index * 2 + 1] = codeUnit >>> 8
-    }
-    return bytes
+    return Uint8Array.from(Buffer.from(content, "utf16le"))
   }
   return new TextEncoder().encode(content)
 }
 
 function decodeContent(content: Uint8Array, encoding?: WorkspaceFileEncoding | null) {
-  if (encoding === "base64") return Buffer.from(content).toString("base64")
-  if (encoding === "hex") return Buffer.from(content).toString("hex")
-  if (encoding === "latin1" || encoding === "binary") return Buffer.from(content).toString(encoding)
+  if (encoding === "base64" || encoding === "hex" || encoding === "latin1" || encoding === "binary") {
+    return Buffer.from(content).toString(encoding)
+  }
   if (isUtf16Encoding(encoding)) return Buffer.from(content).toString("utf16le")
   return new TextDecoder().decode(content)
 }

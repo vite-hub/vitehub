@@ -99,6 +99,7 @@ const usages = {
 }
 
 const expectedComment = "vitehub-i18n-expected: "
+const removeRecordConcurrency = 32
 
 function importBaseline(comments: string[] = []): string | null | undefined {
   const baselines = comments.filter(comment => comment.startsWith(expectedComment))
@@ -222,7 +223,10 @@ export function createI18nCliContributor(resolveConfig: I18nConfigResolver, work
           const status = await inspectI18n(config)
           const unused = Object.entries(status.records).flatMap(([locale, records]) =>
             Object.entries(records).filter(([id]) => !(id in status.messages)).map(([, record]) => ({ locale, hash: record.hash, source: record.source })))
-          if (flags.yes) await mapWithLimit(unused, 32, record => removeRecord(recordsRoot(config.rootDir), record.locale, record.hash))
+          if (flags.yes) {
+            const root = recordsRoot(config.rootDir)
+            await mapWithLimit(unused, removeRecordConcurrency, record => removeRecord(root, record.locale, record.hash))
+          }
           if (flags.json) context.stdout.write(`${JSON.stringify({ deleted: flags.yes, records: unused })}\n`)
           else if (!unused.length) context.stdout.write("Every record belongs to a message in the code.\n")
           else {
