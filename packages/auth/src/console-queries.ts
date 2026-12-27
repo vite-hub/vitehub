@@ -36,7 +36,6 @@ const date = (value: unknown): string => {
     : new Date(typeof value === "string" || typeof value === "number" ? value : NaN);
   return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : "";
 };
-const timestamp = (value: unknown): number => new Date(date(value)).getTime();
 
 export const userSummary = (user: ConsoleRow): ConsoleUserSummary => ({
   id: string(user.id),
@@ -77,23 +76,35 @@ export async function findManyByIds(
 export async function findUserSummaries(
   db: ConsoleAdapter,
   userIds: readonly unknown[],
+  knownUsers?: ReadonlyMap<string, ConsoleUserSummary>,
 ): Promise<Map<string, ConsoleUserSummary>> {
-  const rows = await findManyByIds(db, "user", "id", userIds.map(string), [
-    "id",
-    "name",
-    "email",
-    "image",
-  ]);
-  return new Map(rows.map((row) => [string(row.id), userSummary(row)]));
+  const ids = userIds.map(string);
+  const missing = knownUsers ? ids.filter((id) => id && !knownUsers.has(id)) : ids;
+  const rows = missing.length
+    ? await findManyByIds(db, "user", "id", missing, ["id", "name", "email", "image"])
+    : [];
+  const result = new Map(knownUsers);
+  for (const row of rows) result.set(string(row.id), userSummary(row));
+  return result;
+}
+
+export function providersFromAccounts(accounts: readonly ConsoleRow[]): Map<string, Set<string>> {
+  const providersByUser = new Map<string, Set<string>>();
+  for (const account of accounts) {
+    const userId = string(account.userId);
+    const set = providersByUser.get(userId) ?? new Set<string>();
+    set.add(string(account.providerId));
+    providersByUser.set(userId, set);
+  }
+  return providersByUser;
 }
 
 export async function findProvidersByUser(
   db: ConsoleAdapter,
   userIds: readonly string[],
 ): Promise<Map<string, Set<string>>> {
-  const providersByUser = new Map<string, Set<string>>();
   const unique = [...new Set(userIds.filter(Boolean))];
-  if (!unique.length) return providersByUser;
+  if (!unique.length) return new Map();
   const batches = await Promise.all(
     chunks(unique).map(async (batch) => {
       const all: ConsoleRow[] = [];
@@ -111,13 +122,7 @@ export async function findProvidersByUser(
       return all;
     }),
   );
-  for (const account of batches.flat()) {
-    const userId = string(account.userId);
-    const set = providersByUser.get(userId) ?? new Set<string>();
-    set.add(string(account.providerId));
-    providersByUser.set(userId, set);
-  }
-  return providersByUser;
+  return providersFromAccounts(batches.flat());
 }
 
 export async function findLastActiveByUser(
@@ -145,7 +150,7 @@ export async function findLastActiveByUser(
           const value = date(row.updatedAt);
           if (!value) continue;
           const current = lastActive.get(userId);
-          if (!current || timestamp(value) > timestamp(current)) lastActive.set(userId, value);
+          if (!current || value > current) lastActive.set(userId, value);
         }
         if (rows.length < batchRowLimit || seen.size === 0) break;
         remaining = remaining.filter((id) => !seen.has(id));
