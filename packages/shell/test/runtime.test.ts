@@ -970,6 +970,20 @@ describe("@vite-hub/shell just-bash runtime", () => {
     expect(fs.getAllPaths()).toEqual(["/workspace", "/workspace/first.md", "/workspace/second.md"])
   })
 
+  it("keeps removals during a copy when indexing incrementally", async () => {
+    const workspace = new MemoryWorkspace({ "src/file.txt": "copy" })
+    const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
+    await fs.writeFile("/workspace/warm.txt", "warm")
+    const write = workspace.writeFile.bind(workspace)
+    vi.spyOn(workspace, "writeFile").mockImplementationOnce(async (path, content) => {
+      await write(path, content)
+      await fs.rm(`/workspace/${path}`)
+    })
+    await fs.cp("/workspace/src", "/workspace/dest", { recursive: true })
+    expect(fs.getAllPaths()).not.toContain("/workspace/dest/file.txt")
+    expect(fs.getAllPaths()).toContain("/workspace/dest")
+  })
+
   it("updates the path index incrementally across rm, cp, and mv without full workspace rescans", async () => {
     const initial: Record<string, string> = {
       "nested/a/file-1.txt": "one",

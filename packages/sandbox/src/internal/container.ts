@@ -243,7 +243,7 @@ async function startContainer(
   };
 
   try {
-    await assertContainerDaemon(options, signal);
+    await assertContainerDaemon(options, signal, "startup");
     await sweepStaleSandboxes(options.docker, docker);
     await required(docker([
       "network", "create",
@@ -434,11 +434,11 @@ function invalidateDaemonCheck(docker: string) {
   }
 }
 
-async function assertContainerDaemon(options: NormalizedContainerOptions, signal?: AbortSignal) {
+async function assertContainerDaemon(options: NormalizedContainerOptions, signal?: AbortSignal, purpose: "startup" | "readiness" = "readiness") {
   signal?.throwIfAborted();
   const isolated = options.egress.policy !== "direct";
   const key = daemonCheckKey(options.docker);
-  if (!isolated && Date.now() < (directDaemonChecks.get(key) ?? 0)) return;
+  if (purpose === "startup" && !isolated && Date.now() < (directDaemonChecks.get(key) ?? 0)) return;
   try {
     const docker = (args: readonly string[]) => dockerCommand({ docker: options.docker, signal }, args);
     const version = await dockerReachable(docker(["version", "--format", "{{.Server.Version}}"]));

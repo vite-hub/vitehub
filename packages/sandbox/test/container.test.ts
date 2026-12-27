@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
 
+import { createContainerRuntime } from "../src/internal/container.ts";
 import { resolveSandbox } from "../src/internal/resolve.ts";
 import type { ContainerSandboxOptions } from "../src/drivers/container.ts";
 import { writeExecutable } from "./support/fs.ts";
@@ -230,6 +231,14 @@ esac`);
     await first.close();
     await selectDaemon("Docker Desktop");
     await expect(sandbox.open()).rejects.toThrow(/requires rootful Docker Engine on native Linux/);
+  });
+
+  it("probes Docker on each explicit readiness check", async () => {
+    const fake = await fakeDocker();
+    const runtime = createContainerRuntime({ docker: fake.docker, image: "node:24", networkPolicy: "allow-all" });
+    await runtime.check();
+    await runtime.check();
+    expect((await fake.calls()).filter(call => call.argv[0] === "version")).toHaveLength(2);
   });
 
   it("evicts the cached daemon check after a daemon error", async () => {

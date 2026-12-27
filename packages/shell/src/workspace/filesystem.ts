@@ -181,6 +181,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   readonly writeFs: boolean
   #pathSet = new Set<string>([workspaceMountPoint])
   #paths: string[] | undefined = [workspaceMountPoint]
+  #mutationVersion = 0
   #indexed = false
   #refreshPromise: Promise<void> | undefined
   #refreshAgain = false
@@ -295,6 +296,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
 
   async cp(src: string, dest: string, _options?: CpOptions): Promise<void> {
     const workspace = this.#requireWritable()
+    const version = this.#mutationVersion
     let copied: string[]
     try {
       copied = await copyWorkspacePath(workspace, this.#toRelativePath(src), this.#toRelativePath(dest), this.#missingDirectory(dest))
@@ -303,7 +305,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
       this.#indexed = false
       throw error
     }
-    await this.#recordCopiedPaths(copied)
+    await this.#recordCopiedPaths(version, copied)
   }
 
   async mv(src: string, dest: string): Promise<void> {
@@ -320,6 +322,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     if (!to || from.startsWith(`${to}/`)) {
       throw shellErrorDiagnostics.SHELL_R0022({ message: `[vitehub] Cannot move Workspace path "${src}" onto its ancestor "${dest}".` })
     }
+    const version = this.#mutationVersion
     let copied: string[]
     try {
       copied = await copyWorkspacePath(workspace, from, to, this.#missingDirectory(dest))
@@ -329,7 +332,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
       this.#indexed = false
       throw error
     }
-    await this.#recordCopiedPaths(copied, from)
+    await this.#recordCopiedPaths(version, copied, from)
   }
 
   resolvePath(base: string, path: string): string {
@@ -463,6 +466,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
 
   async #recordAddedPath(relativePath: string) {
     if (this.pathIndex === "none") return
+    this.#mutationVersion++
     if (this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
       await this.#refreshPaths()
       return
@@ -472,6 +476,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
 
   async #recordRemovedPath(relativePath: string) {
     if (this.pathIndex === "none") return
+    this.#mutationVersion++
     if (this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
       await this.#refreshPaths()
       return
@@ -479,9 +484,11 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     if (this.#removePath(relativePath)) this.#paths = undefined
   }
 
-  async #recordCopiedPaths(copied: readonly string[], movedFrom?: string) {
+  async #recordCopiedPaths(version: number, copied: readonly string[], movedFrom?: string) {
     if (this.pathIndex === "none") return
-    if (this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
+    const overlapping = version !== this.#mutationVersion
+    this.#mutationVersion++
+    if (overlapping || this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
       await this.#refreshPaths()
       return
     }
