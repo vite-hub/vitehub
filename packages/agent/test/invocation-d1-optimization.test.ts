@@ -92,6 +92,7 @@ function createSqliteD1(tablePrefix = "opt_", options: { onBatch?: (sqls: string
       async all<T>() {
         metrics.roundTrips++
         await delay()
+        options.onBatch?.([sql])
         return execSpec<T>({ sql, values })
       },
     }
@@ -178,10 +179,10 @@ describe("D1 journal and inline channel optimizations", () => {
       const firstMetrics = { byOp: new Map(d1.metrics.byOp), roundTrips: d1.metrics.roundTrips }
 
       expect(first).toMatchObject({ failed: 0, processed: 1, skipped: 0 })
-      expect(firstMetrics.roundTrips).toBeLessThanOrEqual(12)
+      expect(firstMetrics.roundTrips).toBeLessThanOrEqual(10)
       expect(firstMetrics.byOp.get("insert_create")).toBe(1)
-      expect(firstMetrics.byOp.get("update_claim")).toBe(1)
-      expect(firstMetrics.byOp.get("select_record")).toBe(1)
+      expect(firstMetrics.byOp.get("update_claim")).toBeUndefined()
+      expect(firstMetrics.byOp.get("select_record")).toBeUndefined()
       expect(firstMetrics.byOp.get("select_claim_token")).toBeUndefined()
       expect(firstMetrics.byOp.get("update_release")).toBeUndefined()
       expect(firstMetrics.byOp.get("update_record_release")).toBe(1)

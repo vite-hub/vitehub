@@ -1,14 +1,38 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 
-import { applyAgentInvocationStoreUpdateWithBudget, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength } from "../invocations.ts"
-import { summaryUsageFields } from "../usage.ts"
+import { applyAgentInvocationStoreUpdateWithBudget, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength } from "../invocations.ts"
 import { fetchByIds } from "./batch-ids.ts"
 import { countRetentionDue, createAgeRetentionCadence, createSizeRetentionCadence } from "./retention.ts"
 import { normalizeRetention } from "../internal/retention-policy.ts"
 import { searchableAgentInvocationText } from "./search.ts"
-import { inputTokensProjection, observationRecordProjection, peakInputTokens } from "./observation-projection.ts"
+import { inputTokensProjection, observationRecordProjection } from "./observation-projection.ts"
 import { observationRowChanges, parsedObservation } from "./observation-rows.ts"
+import {
+  agentNameRecord,
+  capabilityIdsProjection,
+  deserialize,
+  deserializeSummary,
+  escapeLike,
+  hasCurrentJournalSchema,
+  hasSqliteCode,
+  isolatedSqliteUpdateResult,
+  journalSchema,
+  numberValue,
+  observationRows,
+  retentionError,
+  schemaFingerprint,
+  searchVersion,
+  serialize,
+  serializedSummary,
+  statementTextLength,
+  stringify,
+  tableName,
+  terminalStatuses,
+  triggeredByProjection,
+  withObservationRows,
+} from "./sqlite-schema.ts"
 import { sqlTrimWhitespace } from "./sql-whitespace.ts"
+import { registerCreateAndClaimOwner } from "./store-capabilities.ts"
 import { storedRecord } from "./stored-record.ts"
 
 import type {
@@ -58,279 +82,6 @@ const backfillPageSize = 100
 const observationInsertChunkSize = 200
 const maxCachedActiveInvocations = 64
 const maxCachedObservationBytes = 32 * 1024 * 1024
-const searchVersion = 3
-const terminalStatuses = ["completed", "failed", "cancelled"] as const
-
-function tableName(prefix = "vitehub_agent_"): string {
-  const name = `${prefix}invocations`
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
-    throw agentDiagnostics.AGENT_R0628({ message: `[vitehub] Invalid SQLite Agent Invocation table name "${name}". Use an alphanumeric tablePrefix.` })
-  }
-  return name
-}
-
-function numberValue(value: unknown): number {
-  return typeof value === "bigint" ? Number(value) : Number(value)
-}
-
-function stringify(value: unknown): string {
-  try {
-    return JSON.stringify(value)
-  }
-  catch {
-    return JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? String(item) : item)
-  }
-}
-
-function serialize(record: Omit<AgentInvocationRecord, "cursor">): string {
-  return stringify(record)
-}
-
-function observationRows(rows: readonly Row[]): ObservationRow[] {
-  return rows.flatMap((row) => {
-    const observation = parsedObservation(row.observation)
-    return observation ? [{ observation, position: numberValue(row.position) }] : []
-  })
-}
-
-function withObservationRows(record: AgentInvocationRecord, rows: readonly Row[]): AgentInvocationRecord {
-  if (!rows.length) return record
-  return { ...record, observations: [...record.observations, ...observationRows(rows).map(row => row.observation)] }
-}
-
-function parsedRecord(value: unknown): Omit<AgentInvocationRecord, "cursor"> | undefined {
-  if (typeof value !== "string") return
-  const parsed: unknown = JSON.parse(value)
-  if (
-    parsed === null
-    || typeof parsed !== "object"
-    || !("id" in parsed)
-    || typeof parsed.id !== "string"
-    || !("status" in parsed)
-    || (parsed.status !== "pending" && parsed.status !== "running" && parsed.status !== "completed" && parsed.status !== "failed" && parsed.status !== "cancelled")
-    || !("traceId" in parsed)
-    || typeof parsed.traceId !== "string"
-    || !("createdAt" in parsed)
-    || typeof parsed.createdAt !== "string"
-    || !("updatedAt" in parsed)
-    || typeof parsed.updatedAt !== "string"
-  ) return
-  // SAFETY: SQLite values are written by serialize(), and required invocation identity/lifecycle fields were validated.
-  return parsed as Omit<AgentInvocationRecord, "cursor">
-}
-
-function deserialize(value: unknown, cursor: unknown): AgentInvocationRecord | undefined {
-  const record = parsedRecord(value)
-  if (!record || !("observations" in record) || !Array.isArray(record.observations)) return
-  return { ...record, cursor: String(cursor) }
-}
-
-function deserializeSummary(value: unknown, cursor: unknown): AgentInvocationSummary | undefined {
-  const record = parsedRecord(value)
-  if (!record) return
-  const { observations: _observations, ...summary } = record
-  return { ...summary, cursor: String(cursor) }
-}
-
-function capabilityIdsProjection(table: string) {
-  return `(SELECT json_group_array(capability_id) FROM (
-    SELECT trim(capability.value) AS capability_id
-      FROM json_each(CASE WHEN json_valid(record) THEN record ELSE '{}' END, '$.capabilityIds') AS capability
-      WHERE typeof(capability.value) = 'text' AND trim(capability.value) <> ''
-    UNION
-    SELECT trim(json_extract(observation.value, '$."attributes"."capability.id"')) AS capability_id
-      FROM json_each(CASE WHEN json_valid(record) THEN record ELSE '{}' END, '$.observations') AS observation
-      WHERE json_type(observation.value, '$."attributes"."capability.id"') = 'text'
-        AND trim(json_extract(observation.value, '$."attributes"."capability.id"')) <> ''
-    UNION
-    SELECT trim(json_extract(appended.observation, '$."attributes"."capability.id"')) AS capability_id
-      FROM ${table}_observations AS appended
-      WHERE appended.invocation_sequence = ${table}.sequence AND json_valid(appended.observation)
-        AND json_type(appended.observation, '$."attributes"."capability.id"') = 'text'
-        AND trim(json_extract(appended.observation, '$."attributes"."capability.id"')) <> ''
-  ))`
-}
-
-function triggeredByProjection() {
-  return `CASE WHEN json_type(summary, '$.annotations.triggeredBy') = 'text'
-    THEN json_extract(summary, '$.annotations.triggeredBy') END`
-}
-
-function journalSchema(table: string) {
-  const claimsTable = `${table}_claims`
-  const supersededTable = `${table}_superseded_claims`
-  const observationTable = `${table}_observations`
-  const stepsTable = `${table}_steps`
-  return {
-    tables: [
-      `CREATE TABLE IF NOT EXISTS ${table} (
-        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-        id TEXT NOT NULL UNIQUE,
-        status TEXT NOT NULL,
-        agent_name TEXT NOT NULL DEFAULT '',
-        search TEXT,
-        search_version INTEGER NOT NULL DEFAULT 0,
-        summary TEXT,
-        capability_ids TEXT,
-        updated_at TEXT NOT NULL DEFAULT '',
-        record TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS ${claimsTable} (
-        id TEXT PRIMARY KEY,
-        claim_id TEXT NOT NULL,
-        claimed_at INTEGER NOT NULL DEFAULT 0,
-        claim_token TEXT NOT NULL DEFAULT '',
-        expires_at INTEGER NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS ${observationTable} (
-        position INTEGER PRIMARY KEY AUTOINCREMENT,
-        invocation_sequence INTEGER NOT NULL,
-        observation TEXT NOT NULL
-      )`,
-      `CREATE TABLE IF NOT EXISTS ${supersededTable} (
-        id TEXT NOT NULL,
-        claim_id TEXT NOT NULL,
-        PRIMARY KEY (id, claim_id)
-      )`,
-      `CREATE TABLE IF NOT EXISTS ${stepsTable} (
-        id TEXT NOT NULL,
-        key TEXT NOT NULL,
-        value TEXT NOT NULL,
-        PRIMARY KEY (id, key)
-      )`,
-      `CREATE TABLE IF NOT EXISTS ${table}_schema (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL)`,
-    ],
-    triggers: [
-      `CREATE TRIGGER IF NOT EXISTS ${table}_capability_ids_update_v2
-        AFTER UPDATE OF record ON ${table}
-        WHEN NEW.capability_ids IS NOT NULL
-        BEGIN
-          UPDATE ${table} SET capability_ids = NULL WHERE sequence = NEW.sequence;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${table}_stale_search_update
-        AFTER UPDATE OF search, record ON ${table}
-        WHEN NEW.search_version = OLD.search_version AND NEW.search_version <> 0
-        BEGIN
-          UPDATE ${table} SET search_version = 0 WHERE sequence = NEW.sequence;
-        END`,
-    ],
-    indexes: [
-      `CREATE INDEX IF NOT EXISTS ${table}_status_sequence ON ${table} (status, sequence DESC)`,
-      `CREATE INDEX IF NOT EXISTS ${table}_status_updated_at ON ${table} (status, updated_at)`,
-      `CREATE INDEX IF NOT EXISTS ${table}_agent_name_sequence ON ${table} (agent_name, sequence DESC)`,
-      `CREATE INDEX IF NOT EXISTS ${table}_conversation ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), agent_name, sequence DESC) WHERE json_extract(summary, '$.threadId') IS NOT NULL`,
-      `CREATE INDEX IF NOT EXISTS ${table}_stale_search_v${searchVersion}
-        ON ${table} (sequence) WHERE search IS NULL OR search_version < ${searchVersion}`,
-      `CREATE INDEX IF NOT EXISTS ${table}_agent_name_capability_ids
-        ON ${table} (agent_name, capability_ids) WHERE capability_ids IS NOT NULL`,
-      `CREATE INDEX IF NOT EXISTS ${table}_sequence_capability_ids
-        ON ${table} (sequence DESC, capability_ids, status, agent_name, updated_at)`,
-      `CREATE INDEX IF NOT EXISTS ${table}_triggered_by_agent_name
-        ON ${table} (${triggeredByProjection()}, agent_name)`,
-      `CREATE INDEX IF NOT EXISTS ${table}_conversation_sequence
-        ON ${table} (json_extract(summary, '$.origin'), json_extract(summary, '$.threadId'), sequence DESC)
-        WHERE json_extract(summary, '$.origin') IS NOT NULL AND json_extract(summary, '$.threadId') IS NOT NULL`,
-      `CREATE INDEX IF NOT EXISTS ${table}_auth_user_id
-        ON ${table} (json_extract(summary, '$.authUserId'))
-        WHERE json_extract(summary, '$.authUserId') IS NOT NULL`,
-      `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation
-        ON ${observationTable} (invocation_sequence, position)`,
-      `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation_name
-        ON ${observationTable} (invocation_sequence, json_extract(observation, '$.name'), position)`,
-      `CREATE INDEX IF NOT EXISTS ${observationTable}_invocation_sequence
-        ON ${observationTable} (invocation_sequence, json_extract(observation, '$.sequence'))`,
-      `CREATE TRIGGER IF NOT EXISTS ${observationTable}_delete
-        AFTER DELETE ON ${table}
-        BEGIN
-          DELETE FROM ${observationTable} WHERE invocation_sequence = OLD.sequence;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${claimsTable}_delete
-        AFTER DELETE ON ${table}
-        BEGIN
-          DELETE FROM ${claimsTable} WHERE id = OLD.id;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${claimsTable}_supersede
-        AFTER UPDATE OF claim_id ON ${claimsTable}
-        WHEN OLD.claim_id <> NEW.claim_id
-        BEGIN
-          INSERT OR IGNORE INTO ${supersededTable} (id, claim_id) VALUES (OLD.id, OLD.claim_id);
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${supersededTable}_delete
-        AFTER DELETE ON ${table}
-        BEGIN
-          DELETE FROM ${supersededTable} WHERE id = OLD.id;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${stepsTable}_delete
-        AFTER DELETE ON ${table}
-        BEGIN
-          DELETE FROM ${stepsTable} WHERE id = OLD.id;
-        END`,
-      `CREATE TRIGGER IF NOT EXISTS ${stepsTable}_terminal
-        AFTER UPDATE OF status ON ${table}
-        WHEN NEW.status IN ('completed', 'failed', 'cancelled')
-        BEGIN
-          DELETE FROM ${stepsTable} WHERE id = NEW.id;
-        END`,
-    ],
-    columns: {
-      [table]: ["search", "agent_name", "search_version", "summary", "capability_ids", "updated_at"],
-      [claimsTable]: ["claimed_at", "claim_token"],
-    },
-  }
-}
-
-async function hasCurrentJournalSchema(client: Client, table: string): Promise<boolean> {
-  const schema = journalSchema(table)
-  const [objects, ...columns] = await client.batch([
-    `SELECT type, lower(name) AS name FROM sqlite_master
-      WHERE tbl_name COLLATE NOCASE IN ('${table}', '${table}_claims', '${table}_superseded_claims', '${table}_observations', '${table}_steps')`,
-    ...Object.keys(schema.columns).map(name => `PRAGMA table_info(${name})`),
-  ], "read")
-  const names = new Set(objects!.rows.map(row => `${row.type}:${row.name}`))
-  return [...schema.tables, ...schema.triggers, ...schema.indexes].every((sql) => {
-    const object = /^CREATE (TABLE|INDEX|TRIGGER) IF NOT EXISTS (\w+)/.exec(sql)
-    if (object?.[2] === `${table}_conversation_sequence` || object?.[2] === `${table}_auth_user_id`) return true
-    return !object || object[2] === `${table}_schema` || names.has(`${object[1]}:${object[2]}`.toLowerCase())
-  })
-    && Object.values(schema.columns).every((expected, index) => expected.every(name => columns[index]!.rows.some(row => row.name === name)))
-}
-
-async function schemaFingerprint(schema: ReturnType<typeof journalSchema>): Promise<string> {
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(schema)))
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
-}
-
-function serializedSummary(record: Omit<AgentInvocationRecord, "cursor">): string {
-  const { observations: _observations, ...summary } = record
-  return stringify({ ...summary, inputTokens: peakInputTokens(_observations), ...summaryUsageFields(record) })
-}
-
-function agentNameRecord(record: Omit<AgentInvocationRecord, "cursor">): string {
-  return record.agentName || ""
-}
-
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, match => `\\${match}`)
-}
-
-function statementTextLength(statement: InStatement): number {
-  if (typeof statement === "string" || !Array.isArray(statement.args)) return 0
-  return statement.args.reduce<number>((length, value) => length + (typeof value === "string" ? value.length : 0), 0)
-}
-
-function retentionError(message: string): Error {
-  return agentDiagnostics.AGENT_R0632({ message: `[vitehub] ${message}` })
-}
-
-function hasSqliteCode(error: unknown, code: string): boolean {
-  let current = error
-  while (current instanceof Error) {
-    // SAFETY: libSQL errors extend Error with the conventional SQLite error code.
-    if ((current as Error & { code?: unknown }).code === code) return true
-    current = current.cause
-  }
-  return false
-}
 
 interface PendingUpdate {
   input: AgentInvocationStoreUpdateInput
@@ -338,24 +89,12 @@ interface PendingUpdate {
   resolve: (record: AgentInvocationRecord | undefined) => void
 }
 
-function isolatedUpdateResult(record: AgentInvocationRecord): AgentInvocationRecord {
-  let observations: AgentInvocationRecord["observations"] | undefined
-  return {
-    ...record,
-    get observations() {
-      return observations ??= structuredClone(record.observations)
-    },
-    set observations(value) {
-      observations = value
-    },
-  }
-}
-
 interface CachedActiveInvocation {
   maxPosition: number
   observationBytes: number
   rawRecord: string
   rows: ObservationRow[]
+  stored: AgentInvocationRecord
   id: string
 }
 
@@ -466,6 +205,28 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     if (!synchronousNormal) return await (await getClient()).execute(statement)
     return (await batchWrite([statement]))[0]!
   }
+  const runClaimStatement = async (
+    id: string,
+    claimId: string,
+    leaseMs: number,
+    claimOptions?: Parameters<AgentInvocationStore["claim"]>[3],
+  ): Promise<boolean> => {
+    const claimToken = globalThis.crypto.randomUUID()
+    const expectedClaimIds = claimOptions?.expectedClaimIds === undefined ? null : JSON.stringify(claimOptions.expectedClaimIds)
+    const expectedTraceId = claimOptions?.expectedTraceId ?? null
+    const expectedCursor = claimOptions?.expectedCursor === undefined ? null : Number(claimOptions.expectedCursor)
+    const result = await executeWrite({
+      args: [id, claimId, claimToken, leaseMs, id, expectedCursor, expectedCursor, expectedTraceId, expectedTraceId, id, claimId, expectedClaimIds, expectedClaimIds, expectedClaimIds, claimOptions?.replaceExisting ? 1 : 0, claimOptions?.replaceClaimToken ?? null, claimOptions?.replaceClaimToken ?? null],
+      sql: `INSERT INTO ${table}_claims (id, claim_id, claim_token, claimed_at, expires_at)
+        SELECT ?, ?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER) + ? WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND (? IS NULL OR sequence = ?) AND (? IS NULL OR json_extract(record, '$.traceId') = ?))
+          AND NOT EXISTS (SELECT 1 FROM ${table}_superseded_claims WHERE id = ? AND claim_id = ?)
+        ON CONFLICT(id) DO UPDATE SET claim_id = excluded.claim_id, claim_token = excluded.claim_token, claimed_at = excluded.claimed_at, expires_at = excluded.expires_at
+        WHERE (? IS NOT NULL AND ${table}_claims.claim_id IN (SELECT value FROM json_each(?)))
+          OR (? IS NULL AND (? = 1 OR (? IS NOT NULL AND ${table}_claims.claim_token = ?) OR ${table}_claims.claim_id = excluded.claim_id
+            OR ${table}_claims.expires_at <= CAST(unixepoch('subsec') * 1000 AS INTEGER)))`,
+    })
+    return result.rowsAffected > 0
+  }
   let searchBackfill: Promise<void> | undefined
   let writes = Promise.resolve()
   const write = <T>(operation: () => Promise<T>): Promise<T> => {
@@ -530,7 +291,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           && cached.rawRecord === rawRecord
           && cached.rows.length === obsCount
           && cached.maxPosition === obsMaxPosition
-        const stored = deserialize(row.record, row.sequence)
+        const stored = cacheHit ? cached.stored : deserialize(row.record, row.sequence)
         if (!stored) {
           await transaction.commit()
           return inputs.map(() => undefined)
@@ -605,6 +366,12 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             }
           }
         }
+        if (terminal && claimId !== undefined && inputs.some(input => input.releaseClaim === true)) {
+          await transaction.execute({
+            args: [id, claimId],
+            sql: `DELETE FROM ${table}_claims WHERE id = ? AND claim_id = ?`,
+          })
+        }
         const retentionNow = terminal ? Date.now() : 0
         const ageDue = terminal && ageRetention.due(retentionNow)
         if (terminal) {
@@ -625,6 +392,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             observationBytes: budgetState.bytes!,
             rawRecord: serializedRow,
             rows: nextRows,
+            stored: { ...recordRow, cursor: String(sequence) },
             id,
           })
         }
@@ -982,26 +750,12 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     }
     return result
   }
-  return {
+  const store: Required<AgentInvocationStore> = {
     async open() { await initialize() },
     async claim(id, claimId, leaseMs, options) {
       return write(async () => {
         await initialize()
-        const claimToken = globalThis.crypto.randomUUID()
-        const expectedClaimIds = options?.expectedClaimIds === undefined ? null : JSON.stringify(options.expectedClaimIds)
-        const expectedTraceId = options?.expectedTraceId ?? null
-        const expectedCursor = options?.expectedCursor === undefined ? null : Number(options.expectedCursor)
-        const result = await executeWrite({
-          args: [id, claimId, claimToken, leaseMs, id, expectedCursor, expectedCursor, expectedTraceId, expectedTraceId, id, claimId, expectedClaimIds, expectedClaimIds, expectedClaimIds, options?.replaceExisting ? 1 : 0, options?.replaceClaimToken ?? null, options?.replaceClaimToken ?? null],
-          sql: `INSERT INTO ${table}_claims (id, claim_id, claim_token, claimed_at, expires_at)
-            SELECT ?, ?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER) + ? WHERE EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND (? IS NULL OR sequence = ?) AND (? IS NULL OR json_extract(record, '$.traceId') = ?))
-              AND NOT EXISTS (SELECT 1 FROM ${table}_superseded_claims WHERE id = ? AND claim_id = ?)
-            ON CONFLICT(id) DO UPDATE SET claim_id = excluded.claim_id, claim_token = excluded.claim_token, claimed_at = excluded.claimed_at, expires_at = excluded.expires_at
-            WHERE (? IS NOT NULL AND ${table}_claims.claim_id IN (SELECT value FROM json_each(?)))
-              OR (? IS NULL AND (? = 1 OR (? IS NOT NULL AND ${table}_claims.claim_token = ?) OR ${table}_claims.claim_id = excluded.claim_id
-                OR ${table}_claims.expires_at <= CAST(unixepoch('subsec') * 1000 AS INTEGER)))`,
-        })
-        return result.rowsAffected > 0
+        return await runClaimStatement(id, claimId, leaseMs, options)
       })
     },
     async create(input: AgentInvocationStoreCreateInput) {
@@ -1038,6 +792,94 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           }
           if (outcome.created) recordWrite(serializedInput.length, true)
           return outcome
+        })
+      })
+    },
+    async createAndClaim(input, claimId, leaseMs, claimOptions) {
+      if (
+        claimOptions?.expectedCursor !== undefined
+        || (claimOptions?.expectedTraceId !== undefined && claimOptions.expectedTraceId !== input.traceId)
+      ) {
+        const created = await store.create(input)
+        const claimed = await store.claim(created.record.id, claimId, leaseMs, claimOptions)
+        return { ...created, claimed }
+      }
+      return write(async () => {
+        const client = await initialize()
+        return await retrySqliteBusy(async () => {
+          const retentionNow = Date.now()
+          const serializedInput = serialize(input)
+          const count = countRetentionDue(maxRecords)
+          const ended = input.status === "completed" || input.status === "failed" || input.status === "cancelled"
+          const runCreateAndClaim = async (ageDue: boolean) => {
+            const prePrune = pruneStatements(count, retentionNow, ageDue)
+            const insertIndex = prePrune.length
+            const claimToken = globalThis.crypto.randomUUID()
+            const statements: InStatement[] = [
+              ...prePrune,
+              {
+                args: [input.id, input.status, agentNameRecord(input), searchableAgentInvocationText(input), searchVersion, serializedSummary(input), input.updatedAt, serializedInput],
+                sql: `INSERT OR IGNORE INTO ${table} (id, status, agent_name, search, search_version, summary, updated_at, record) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING sequence`,
+              },
+              {
+                args: [input.id, claimId, claimToken, leaseMs],
+                sql: `INSERT OR IGNORE INTO ${table}_claims (id, claim_id, claim_token, claimed_at, expires_at)
+                  SELECT ?, ?, ?, CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER) + ? WHERE changes() > 0`,
+              },
+            ]
+            const postPrune = ended ? pruneStatements(count, retentionNow, ageDue) : []
+            if (postPrune.length) {
+              statements.push(...postPrune, { args: [input.id], sql: `SELECT sequence FROM ${table} WHERE id = ? LIMIT 1` })
+            }
+            const results = await batchWrite(statements)
+            if (ageDue) ageRetention.checked(retentionNow)
+            const insertedRow = results[insertIndex]?.rows[0]
+            if (insertedRow) {
+              if (postPrune.length && !results.at(-1)?.rows[0]) {
+                throw agentDiagnostics.AGENT_R0634({ message: `[vitehub] SQLite Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
+              }
+              const sequence = numberValue(insertedRow.sequence)
+              const createdRecord: AgentInvocationRecord = input.error !== undefined
+                ? (deserialize(serializedInput, sequence) ?? { ...input, cursor: String(sequence) })
+                : { ...input, cursor: String(sequence) }
+              if (!ended) {
+                const observationBytes = serializedObservationsByteLength(createdRecord.observations)
+                if (observationBytes !== undefined) {
+                  rememberActiveInvocation(sequence, {
+                    id: input.id,
+                    maxPosition: 0,
+                    observationBytes,
+                    rawRecord: serializedInput,
+                    rows: [],
+                    stored: createdRecord,
+                  })
+                }
+              }
+              return { claimed: true, created: true, record: ended ? createdRecord : isolatedSqliteUpdateResult(createdRecord) }
+            }
+            const [selected, rows] = await client.batch([
+              { args: [input.id], sql: `SELECT sequence, record FROM ${table} WHERE id = ? LIMIT 1` },
+              observationRowsStatement(input.id),
+            ], "read")
+            const row = selected!.rows[0]
+            const stored = row ? deserialize(row.record, row.sequence) : undefined
+            const existing = stored && withObservationRows(stored, rows!.rows)
+            if (!existing) {
+              throw agentDiagnostics.AGENT_R0634({ message: `[vitehub] SQLite Agent Invocation ${JSON.stringify(input.id)} was removed by retention.` })
+            }
+            return { claimed: false, created: false, record: existing }
+          }
+          const initialAgeDue = ageRetention.due(retentionNow) || ageRetention.expired(input.status, input.updatedAt, retentionNow)
+          let outcome = await runCreateAndClaim(initialAgeDue)
+          if (!outcome.created && !initialAgeDue && ageRetention.expired(outcome.record.status, outcome.record.updatedAt, retentionNow)) {
+            outcome = await runCreateAndClaim(true)
+          }
+          if (outcome.created) {
+            recordWrite(serializedInput.length, true)
+            return outcome
+          }
+          const claimed = await runClaimStatement(input.id, claimId, leaseMs, claimOptions)
+          return { ...outcome, claimed }
         })
       })
     },
@@ -1280,7 +1122,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             items.forEach((item, index) => {
               const result = results[index]
               if (result instanceof Error) item.reject(result)
-              else item.resolve(result && isolatedUpdateResult(result))
+              else item.resolve(result && isolatedSqliteUpdateResult(result))
             })
           }
           catch (error) {
@@ -1294,4 +1136,5 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       })
     },
   }
+  return markAtomicTerminalReleaseStore(markBatchObservationUpdatesStore(registerCreateAndClaimOwner(store)))
 }
