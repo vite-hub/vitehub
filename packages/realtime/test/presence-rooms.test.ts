@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import * as Y from "yjs"
 
 import type { RealtimeAuthorizeContext, RealtimeDocumentDefinition, RealtimePresenceDefinition } from "../src/types.ts"
-import { createRoomTargets, durableDocumentTag, durableRoomTag } from "../src/internal/room-targets.ts"
+import { createRoomTargets, durableDocumentTag, durableRoomTag, pendingDurableSocketTags } from "../src/internal/room-targets.ts"
 import { localNotifiers } from "../src/request.ts"
 import { useRealtime } from "../src/server.ts"
 import { FakeSql, appendParagraph, createClientAwareness, createMemoryAdapter, createMemoryBusNetwork, createStubEditor, createTestServer, paragraphs, presence, settle } from "./harness.ts"
@@ -272,6 +272,33 @@ describe("rooms of a definition without a document", () => {
     ada.close()
     await settle()
     expect(await useRealtime("docs").room("counted", { user: "ada" }).connections()).toEqual([undefined, 1])
+  })
+
+  it.each([true, false])("rescans only after an untagged CrossWS open (tagged: %s)", async (tagged) => {
+    const getWebSockets = vi.fn((_tag?: string) => [] as ReturnType<typeof hibernatedSocket>[])
+    const durable = createDurableServer({ ...presenceDefinition(), scope: "user", awareness: false }, {
+      context: { getWebSockets, getTags: () => [] },
+    })
+    const count = () => durable.run(() => useRealtime("docs").room("page", { user: "ada" }).connections())
+    await count()
+    expect(getWebSockets).toHaveBeenCalledWith()
+    getWebSockets.mockClear()
+
+    const request = new Request("https://example.com/_vitehub/realtime/docs/page", { headers: { upgrade: "websocket" } })
+    const resolve = async () => (await durable.inside(request) as Response & {
+      crossws: { upgrade(request: Request): void, open(peer: object): void }
+    }).crossws
+    const pending = pendingDurableSocketTags()
+    const hooks = await resolve()
+    hooks.upgrade(request)
+    expect(pending.has(request)).toBe(true)
+    if (tagged) pending.delete(request)
+    const opened = await resolve()
+    expect(pending.has(request)).toBe(!tagged)
+    opened.open({ request, id: "live", subscribe: vi.fn(), send: vi.fn(), close: vi.fn() })
+    expect(pending.has(request)).toBe(false)
+    await count()
+    expect(getWebSockets.mock.calls.some(args => args.length === 0)).toBe(!tagged)
   })
 
   it("counts the sockets that stayed open while the Durable Object hibernated", async () => {

@@ -1984,10 +1984,6 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         ? getDocumentRoom(request.definitionName, request.documentId, request.resolved, resolveRealtimeRoomSql(event))
         : getEventsRoom(realtimeRoomKey(request.definitionName, request.documentId, request.scope), false, resolveRealtimeRoomSql(event)))
     if (room.peers.size === 0 && memoryRoomKeys.has(room.key)) inactiveMemoryRoomKeys.add(room.key)
-    pendingDurableSocketTags().set(
-      event.req,
-      durableTagsForRoom(room.key, request.scope !== undefined ? { definitionName: request.definitionName, documentId: request.documentId } : undefined),
-    )
     const fields = request.fields
 
     function publishClaim(client: number) {
@@ -2119,6 +2115,12 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     }
 
     return {
+      upgrade(upgradeRequest) {
+        pendingDurableSocketTags().set(
+          upgradeRequest,
+          durableTagsForRoom(room.key, request.scope !== undefined ? { definitionName: request.definitionName, documentId: request.documentId } : undefined),
+        )
+      },
       open(peer) {
         if (openRooms.get(room.key) !== room) {
           peer.close(1013, "The realtime room closed. Connect again.")
@@ -2137,7 +2139,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         inactiveMemoryRoomKeys.delete(room.key)
         peerSeen.set(peer.id, Date.now())
         peer.subscribe(room.channel)
-        if (pendingDurableSocketTags().delete(event.req)) invalidateSocketScan()
+        if (pendingDurableSocketTags().delete(peer.request)) invalidateSocketScan()
         if (awarenessClient !== undefined && room.awarenessOwners.claim(room.awareness, peer, awarenessClient, identity)) {
           publishClaim(awarenessClient)
         }
