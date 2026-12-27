@@ -970,6 +970,20 @@ describe("@vite-hub/shell just-bash runtime", () => {
     expect(fs.getAllPaths()).toEqual(["/workspace", "/workspace/first.md", "/workspace/second.md"])
   })
 
+  it("keeps files recreated during removal when indexing incrementally", async () => {
+    const workspace = new MemoryWorkspace({})
+    const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
+    await fs.writeFile("/workspace/file.txt", "old")
+    const remove = workspace.rm.bind(workspace)
+    vi.spyOn(workspace, "rm").mockImplementationOnce(async path => {
+      await remove(path)
+      await fs.writeFile("/workspace/file.txt", "new")
+    })
+    await fs.rm("/workspace/file.txt")
+    expect(fs.getAllPaths()).toContain("/workspace/file.txt")
+    expect(await fs.readFile("/workspace/file.txt")).toBe("new")
+  })
+
   it("keeps removals during a copy when indexing incrementally", async () => {
     const workspace = new MemoryWorkspace({ "src/file.txt": "copy" })
     const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })

@@ -210,8 +210,9 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     const workspace = this.#requireWritable()
     const relativePath = this.#toRelativePath(path)
     const encoding = typeof options === "string" ? options : options?.encoding
+    const version = this.#mutationVersion
     await workspace.writeFile(relativePath, encoding ? toShellContent(content, encoding) : content)
-    await this.#recordAddedPath(relativePath)
+    await this.#recordPaths(version, [relativePath])
   }
 
   async appendFile(path: string, content: FileContent, options?: WriteFileOptions | WorkspaceFileEncoding): Promise<void> {
@@ -227,8 +228,9 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     const merged = new Uint8Array(current.byteLength + next.byteLength)
     merged.set(current, 0)
     merged.set(next, current.byteLength)
+    const version = this.#mutationVersion
     await workspace.writeFile(relativePath, merged)
-    await this.#recordAddedPath(relativePath)
+    await this.#recordPaths(version, [relativePath])
   }
 
   async exists(path: string): Promise<boolean> {
@@ -264,8 +266,9 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
       if (options?.recursive) return
       throw shellErrorDiagnostics.SHELL_R0023({ message: `[vitehub] Workspace directory already exists: "${path}".` })
     }
+    const version = this.#mutationVersion
     await workspace.mkdir(relativePath, { recursive: options?.recursive })
-    await this.#recordAddedPath(relativePath)
+    await this.#recordPaths(version, [relativePath])
   }
 
   async readdir(path: string): Promise<string[]> {
@@ -290,8 +293,9 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
   async rm(path: string, options?: RmOptions): Promise<void> {
     const workspace = this.#requireWritable()
     const relativePath = this.#toRelativePath(path)
+    const version = this.#mutationVersion
     await workspace.rm(relativePath, { force: options?.force, recursive: options?.recursive })
-    await this.#recordRemovedPath(relativePath)
+    await this.#recordPaths(version, [], relativePath)
   }
 
   async cp(src: string, dest: string, _options?: CpOptions): Promise<void> {
@@ -305,7 +309,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
       this.#indexed = false
       throw error
     }
-    await this.#recordCopiedPaths(version, copied)
+    await this.#recordPaths(version, copied)
   }
 
   async mv(src: string, dest: string): Promise<void> {
@@ -332,7 +336,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
       this.#indexed = false
       throw error
     }
-    await this.#recordCopiedPaths(version, copied, from)
+    await this.#recordPaths(version, copied, from)
   }
 
   resolvePath(base: string, path: string): string {
@@ -464,27 +468,7 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
     return changed
   }
 
-  async #recordAddedPath(relativePath: string) {
-    if (this.pathIndex === "none") return
-    this.#mutationVersion++
-    if (this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
-      await this.#refreshPaths()
-      return
-    }
-    if (this.#addPath(relativePath)) this.#paths = undefined
-  }
-
-  async #recordRemovedPath(relativePath: string) {
-    if (this.pathIndex === "none") return
-    this.#mutationVersion++
-    if (this.pathIndex !== "incremental" || !this.#indexed || this.#refreshPromise) {
-      await this.#refreshPaths()
-      return
-    }
-    if (this.#removePath(relativePath)) this.#paths = undefined
-  }
-
-  async #recordCopiedPaths(version: number, copied: readonly string[], movedFrom?: string) {
+  async #recordPaths(version: number, added: readonly string[], removed?: string) {
     if (this.pathIndex === "none") return
     const overlapping = version !== this.#mutationVersion
     this.#mutationVersion++
@@ -493,10 +477,10 @@ class WorkspaceFileSystem implements WorkspaceShellFileSystem {
       return
     }
     let changed = false
-    for (const path of copied) {
+    for (const path of added) {
       if (this.#addPath(path)) changed = true
     }
-    if (movedFrom && this.#removePath(movedFrom)) changed = true
+    if (removed !== undefined && this.#removePath(removed)) changed = true
     if (changed) this.#paths = undefined
   }
 
