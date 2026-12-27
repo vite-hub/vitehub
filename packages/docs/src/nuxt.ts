@@ -39,7 +39,7 @@ import { docsAppPath, docsIndexedPages, docsManifestPages, docsPageIcon, docsPag
 import { docsContentSource, docsReportDetails, docsReportUrl } from "./agent-copy.ts"
 import { docsMount, replacesDocsPage } from "./page.ts"
 import { docsRedirectError, docsRedirectProblems, docsRedirects, docsServerRoutes, type DocsRouteRule, type DocsServerRoute } from "./redirects.ts"
-import { comarkStylesheets, extractDocsContentClasses, kitStylesheet } from "./docs-styles.ts"
+import { comarkStylesheets, createDocsContentClassesExtractor, kitStylesheet } from "./docs-styles.ts"
 import { stylesheet } from "./package-stylesheet.ts"
 import { publicImageSizes } from "./public-image-sizes.ts"
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -709,7 +709,8 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       if (resolve(nuxt.options.srcDir, path).startsWith(`${examplesDir}${sep}`)) await updateTemplates({ filter: template => template.filename.startsWith("docs/example") })
     })
 
-    const contentClassesSource = async () => `${(await extractDocsContentClasses(docsManifestPages(manifest).map(readPage))).join("\n")}\n`
+    const extractContentClasses = createDocsContentClassesExtractor()
+    const contentClassesSource = async () => `${(await extractContentClasses(docsManifestPages(manifest).map(page => [`${page.source ?? "docs"}\0${page.file}`, readPage(page)] as const))).join("\n")}\n`
     const contentClasses = addTemplate({ filename: "docs/content-classes.txt", write: true, getContents: () => afterContentRead(contentClassesSource) }).dst
 
     if (nuxt.options.dev) {
