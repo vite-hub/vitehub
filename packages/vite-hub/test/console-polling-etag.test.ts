@@ -234,8 +234,26 @@ describe("Console client ETag cache", () => {
     expect(seenStatuses.at(-1)).toBe(200)
   })
 
+  it("preserves an own __proto__ property on a 304 cache hit", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        changed: "no", durationMs: 0, ok: true, operation: "sections.list",
+        output: { sections: [], ["__proto__"]: { x: 1 } },
+      }, { headers: { etag: '"own-key"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+    vi.stubGlobal("fetch", fetch)
+    await requestConsole("/_vitehub/api/sections", { force: true })
+    const cached = await requestConsole("/_vitehub/api/sections")
+    expect(cached).toStrictEqual({ sections: [], ["__proto__"]: { x: 1 } })
+  })
+
   it("skips response.clone() on 200 OK and isolates nested mutations across 304 cache hits", async () => {
     installConsoleSections("/client-clone-test", ["logs", "kv"])
+    async function readSections() {
+      const result = await requestConsole("/_vitehub/api/sections")
+      if (!result || typeof result !== "object" || !("sections" in result) || !Array.isArray(result.sections)) throw new Error("Missing sections")
+      return { sections: result.sections }
+    }
     let cloneCalls = 0
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const request = new Request(new URL(String(url), callURL), init)
@@ -248,16 +266,16 @@ describe("Console client ETag cache", () => {
       return response
     }))
 
-    const first = await requestConsole("/_vitehub/api/sections") as { sections: string[] }
+    const first = await readSections()
     expect(cloneCalls).toBe(0)
     first.sections.push("mutated-first")
 
-    const second = await requestConsole("/_vitehub/api/sections") as { sections: string[] }
+    const second = await readSections()
     expect(second.sections).toEqual(["logs", "kv"])
     second.sections.push("mutated-second")
     expect(cloneCalls).toBe(0)
 
-    const third = await requestConsole("/_vitehub/api/sections") as { sections: string[] }
+    const third = await readSections()
     expect(third.sections).toEqual(["logs", "kv"])
     expect(cloneCalls).toBe(0)
   })

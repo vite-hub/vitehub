@@ -329,7 +329,10 @@ export function consoleEnvValues(db: EnvDatabase, keys: Uint8Array[], projectId:
       const [secretChunks, keyring] = await Promise.all([
         runner.batch(keySelectStatements(namespace, reveals.map(item => item.key), sql`key, payload, revision`)),
         importedKeyring(fingerprint, keys),
-      ])
+      ]).catch(async (error: unknown) => {
+        await finish(reveals.map(() => "failed"))
+        throw error
+      })
       const storedByKey = new Map<string, { payload: string, revision: string }>()
       for (const rows of secretChunks) {
         for (const row of rows) {

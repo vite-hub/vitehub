@@ -342,6 +342,7 @@ function rpcCacheKey(targetUrl: string, operation: string, input: Record<string,
 function cloneCachedOutput(value: unknown): unknown {
   if (value === null || typeof value !== "object") return value
   if (Array.isArray(value)) return value.map(cloneCachedOutput)
+  if (Object.hasOwn(value, "__proto__")) return structuredClone(value)
   const prototype: unknown = Object.getPrototypeOf(value)
   if (prototype !== null && Object.getPrototypeOf(prototype) !== null) return structuredClone(value)
   const copy: Record<string, unknown> = {}
