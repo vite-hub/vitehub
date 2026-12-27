@@ -184,7 +184,7 @@ export function createCompressorInternal(
       }
       let transform: ReturnType<Codec["stream"]>
       try {
-        transform = selected.codec.stream(level[selected.encoding], { flush: settled.kind === "live" })
+        transform = selected.codec.stream(level[selected.encoding])
       }
       catch {
         if (mustEncode) return notAcceptable(settled.stream)

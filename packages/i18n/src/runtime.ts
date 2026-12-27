@@ -26,8 +26,6 @@ interface I18nState {
   scope?: () => I18n | undefined
   appScope?: () => I18n | undefined
   selections?: WeakMap<I18n, symbol>
-  shared?: WeakMap<I18n, () => I18n>
-  forkShared?: (target: I18n) => I18n | undefined
   track?: () => void
 }
 
@@ -221,15 +219,12 @@ export async function setLocaleFor(target: I18n, locale: string): Promise<Result
   const locales = config?.locales ?? []
   const match = locales.find(entry => entry.toLowerCase() === locale.toLowerCase())
   if (!config || !match) return [i18nErrorDiagnostics.I18N_UNKNOWN_LOCALE({ locale, locales }), undefined]
-  const shared = current.shared
-  const factory = shared?.get(target)
-  const owned = factory ? (current.forkShared?.(target) ?? factory()) : target
   const selections = current.selections ||= new WeakMap<I18n, symbol>()
   const selection = Symbol()
-  selections.set(owned, selection)
+  selections.set(target, selection)
   const messages = await loadMessages(config, match)
-  if (selections.get(owned) !== selection) return [i18nErrorDiagnostics.I18N_LOCALE_SUPERSEDED({ locale: match }), undefined]
-  owned.loadAndActivate({ locale: match, messages })
+  if (selections.get(target) !== selection) return [i18nErrorDiagnostics.I18N_LOCALE_SUPERSEDED({ locale: match }), undefined]
+  target.loadAndActivate({ locale: match, messages })
   const page = browserDocument()
   if (page) {
     page.cookie = `${config.cookie}=${encodeURIComponent(match)}; Path=/; Max-Age=31536000; SameSite=Lax`

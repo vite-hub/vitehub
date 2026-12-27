@@ -24,34 +24,12 @@ interface VueI18nContext {
   proxy?: I18n
 }
 
-const runtimeStateKey = Symbol.for("vite-hub.i18n.state")
 const localeKey: InjectionKey<LocaleState> = Symbol("vite-hub.i18n.locale")
 const instanceKey: InjectionKey<VueI18nContext> = Symbol.for("vite-hub.i18n.instance")
 
 const activeLocale = shallowRef<string>()
 const unboundProxies = new WeakMap<I18n, I18n>()
 const boundMethods = new WeakMap<I18n, Map<PropertyKey, unknown>>()
-
-interface RuntimePoolHost {
-  shared?: WeakMap<I18n, () => I18n>
-  forkShared?: (target: I18n) => I18n | undefined
-}
-
-function runtimePoolHost(): RuntimePoolHost | undefined {
-  // SAFETY: globalThis stores the process-wide i18n runtime state under Symbol.for("vite-hub.i18n.state").
-  return (globalThis as typeof globalThis & { [runtimeStateKey]?: RuntimePoolHost })[runtimeStateKey]
-}
-
-function isSharedI18n(instance: I18n): boolean {
-  return runtimePoolHost()?.shared?.has(instance) === true
-}
-
-function forkSharedI18n(target: I18n): I18n | undefined {
-  const host = runtimePoolHost()
-  const factory = host?.shared?.get(target)
-  if (!factory) return undefined
-  return host?.forkShared?.(target) ?? factory()
-}
 
 function readCachedProperty(target: I18n, key: PropertyKey): unknown {
   const value: unknown = Reflect.get(target, key, target)
@@ -125,13 +103,10 @@ export function i18nPlugin(options: { i18n?: I18n } = {}): Plugin {
       const locale = shallowRef(initial.locale)
       const context: VueI18nContext = { i18n: initial, locale }
       app.provide(instanceKey, context)
-      const subscribe = (instance: I18n) => {
-        instance.on("change", () => {
-          locale.value = instance.locale
-          activeLocale.value = instance.locale
-        })
-      }
-      if (!isSharedI18n(initial)) subscribe(initial)
+      initial.on("change", () => {
+        locale.value = initial.locale
+        activeLocale.value = initial.locale
+      })
       app.use(createLingui({ i18n: initial }))
       app.component("Trans", Trans)
       // SAFETY: the build compiles each ``t`...` `` call in a template to `t(descriptor)`, so the runtime receives a descriptor.
@@ -142,16 +117,7 @@ export function i18nPlugin(options: { i18n?: I18n } = {}): Plugin {
       app.provide(localeKey, {
         locale: readonly(locale),
         locales: getLocales(),
-        setLocale: (nextLocale) => {
-          if (isSharedI18n(context.i18n)) {
-            const forked = forkSharedI18n(context.i18n)
-            if (forked) {
-              context.i18n = forked
-              subscribe(forked)
-            }
-          }
-          return setLocaleFor(context.i18n, nextLocale)
-        },
+        setLocale: nextLocale => setLocaleFor(initial, nextLocale),
       })
     },
   }

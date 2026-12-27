@@ -553,12 +553,12 @@ export async function attachCDPPage(client: CDPClient, options: BrowserPageOptio
     })
   }
 
-  const evaluatePage = async (expression: string, operation: string, timeoutMs?: number) => {
+  const evaluatePage = async (expression: string, operation: string) => {
     const result = await runQueued(operation, () => send<EvaluateResponse>("Runtime.evaluate", {
       awaitPromise: true,
       expression,
       returnByValue: true,
-    }), timeoutMs)
+    }))
     if (result.exceptionDetails) {
       const { exception, text } = result.exceptionDetails
       const detail = exception?.description ?? text ?? "the page threw"

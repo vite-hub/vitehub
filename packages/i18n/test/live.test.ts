@@ -1068,7 +1068,16 @@ describe("live catalog runtime status", () => {
     expect(live.status()).toMatchObject({ source: "workspace", revision: first.id, lastErrorCode: null })
   })
 
-  it("isolates setLocale() copy-on-write across concurrent SSR requests sharing pooled instances", async () => {
+  it("isolates direct catalog changes across requests", async () => {
+    const { request } = setup()
+    await request(() => {
+      getI18n().load("es", { [deploy.id]: "Private" })
+      getI18n().loadAndActivate({ locale: "es", messages: { [deploy.id]: "Other" } })
+    })
+    expect(await request(() => translate(deploy))).toBe("Despliega tu agente")
+  })
+
+  it("isolates setLocale() across concurrent SSR requests", async () => {
     const { request } = setup()
     const started = deferred()
     const release = deferred()
@@ -1081,7 +1090,7 @@ describe("live catalog runtime status", () => {
       const [error, next] = await setLocale("es")
       expect(error).toBeUndefined()
       expect(next).toBe("es")
-      expect(getI18n()).not.toBe(before)
+      expect(getI18n()).toBe(before)
       return translate(deploy)
     }, "en")
 

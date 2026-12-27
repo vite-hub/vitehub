@@ -96,29 +96,7 @@ interface RequestI18nState {
 
 const eventKey = "vitehubI18n"
 const stateKey = Symbol.for("vite-hub.i18n.server")
-const runtimeStateKey = Symbol.for("vite-hub.i18n.state")
 const requestStates = new WeakMap<object, RequestI18nState>()
-
-interface RuntimePoolHost {
-  shared?: WeakMap<I18n, () => I18n>
-  forkShared?: (target: I18n) => I18n | undefined
-}
-
-function runtimePoolHost(): RuntimePoolHost {
-  // SAFETY: globalThis holds the process-wide i18n runtime state object under Symbol.for("vite-hub.i18n.state").
-  const scope = globalThis as typeof globalThis & { [runtimeStateKey]?: RuntimePoolHost }
-  return scope[runtimeStateKey] ??= {}
-}
-
-function isSharedServerI18n(instance: I18n): boolean {
-  return runtimePoolHost().shared?.has(instance) === true
-}
-
-function markSharedServerI18n(instance: I18n, factory: () => I18n): void {
-  const host = runtimePoolHost()
-  host.shared ??= new WeakMap()
-  host.shared.set(instance, factory)
-}
 
 function isI18nInstance(value: unknown): value is I18n {
   return typeof value === "object"
@@ -219,7 +197,7 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
       })
     : undefined
   Reflect.set(globalThis, stateKey, { options, live, catalogs: new Map(), missingCache: new Map() } satisfies ServerState)
-  const messagesOf = (locale: string): Messages => live ? live.messages(locale) : options.messages[locale] ?? {}
+  const messagesOf = (locale: string): Messages => ({ ...(live ? live.messages(locale) : options.messages[locale]) })
 
   const catalogs = Object.fromEntries(options.config.locales.map(locale => [locale, async () => ({ messages: messagesOf(locale) })]))
   configureI18n({ ...options.config, catalogs })
@@ -234,42 +212,10 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
     instance.setMessagesCompiler(compile)
     return instance
   }
-  const noopUnsubscribe = () => {}
-  const noopOn = () => noopUnsubscribe
-  const noopRemoveListener = () => {}
-  let poolRevision = live ? live.revision : "build"
-  const sharedInstances = new Map<string, I18n>()
-  const getShared = (locale: string): I18n => {
-    const rev = live ? live.revision : "build"
-    if (rev !== poolRevision) {
-      sharedInstances.clear()
-      poolRevision = rev
-    }
-    let instance = sharedInstances.get(locale)
-    if (!instance) {
-      instance = create(locale)
-      instance.on = noopOn
-      instance.removeListener = noopRemoveListener
-      markSharedServerI18n(instance, () => create(locale))
-      sharedInstances.set(locale, instance)
-    }
-    return instance
-  }
-
-  runtimePoolHost().forkShared = (target) => {
-    const current = options.current()
-    const reqState = current && typeof current === "object" ? requestStates.get(current) : undefined
-    const forked = create(reqState?.locale ?? target.locale)
-    if (reqState && reqState.instance === target) {
-      reqState.instance = forked
-      if (reqState.context) reqState.context[eventKey] = forked
-    }
-    return forked
-  }
 
   nitroApp.hooks.hook("request", (event) => {
     const locale = resolveRequestLocale(requestHeaders(event), options.config)
-    const state: RequestI18nState = { context: event.context, create: getShared, locale, used: false }
+    const state: RequestI18nState = { context: event.context, create, locale, used: false }
     const originalReq = event.req
     setLocaleHeader(event, locale)
     if (originalReq && typeof originalReq === "object") requestStates.set(originalReq, state)
@@ -279,13 +225,7 @@ export function installI18nServer(nitroApp: NitroAppLike, options: I18nServerOpt
     const revision = live.revision
     return live.refresh().then(() => {
       if (live.revision !== revision && state.instance) {
-        if (isSharedServerI18n(state.instance)) {
-          state.instance = getShared(state.instance.locale)
-          if (state.context) state.context[eventKey] = state.instance
-        }
-        else {
-          state.instance.loadAndActivate({ locale: state.instance.locale, messages: messagesOf(state.instance.locale) })
-        }
+        state.instance.loadAndActivate({ locale: state.instance.locale, messages: messagesOf(state.instance.locale) })
       }
     })
   })

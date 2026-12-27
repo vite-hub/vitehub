@@ -109,18 +109,24 @@ export function leaseManagedPage(
   const attachments = new Set<string>()
   let browserAutoAttached = false
   let released = false
+  const track = (stop: () => void) => {
+    subscriptions.add(stop)
+    return () => {
+      if (subscriptions.delete(stop)) stop()
+    }
+  }
   return {
     client: {
-      ...(onNetworkBlocked ? { onNetworkBlocked } : {}),
+      ...(onNetworkBlocked ? {
+        onNetworkBlocked(listener: Parameters<NonNullable<CDPClient["onNetworkBlocked"]>>[0]) {
+          if (released) throw browserProviderError(provider, "subscribe after release")
+          return track(onNetworkBlocked(listener))
+        },
+      } : {}),
       preferredTargetId,
       on(method, listener) {
         if (released) throw browserProviderError(provider, "subscribe after release")
-        const stop = client.on(method, listener)
-        subscriptions.add(stop)
-        return () => {
-          subscriptions.delete(stop)
-          stop()
-        }
+        return track(client.on(method, listener))
       },
       async send<TResult>(method: string, params?: Parameters<CDPClient["send"]>[1], sessionId?: string) {
         if (released) throw browserProviderError(provider, "send a command after release")
