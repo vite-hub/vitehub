@@ -185,8 +185,8 @@ async function createTable(db: IdempotencyDatabase): Promise<void> {
   ready.add(identity)
 }
 
-async function createTableInTransaction(tx: IdempotencyDatabase, root: object): Promise<void> {
-  const identity = schemaDatabase(root)
+async function createTableInTransaction(tx: IdempotencyDatabase, db: IdempotencyDatabase): Promise<void> {
+  const identity = schemaDatabase(db)
   if (ready.has(identity)) return
   if (isPostgres(tx)) await queryRows(tx, sql`SELECT pg_advisory_xact_lock(hashtext(${outboxTable}))`)
   for (const statement of createStatements(tx)) await queryRows(tx, statement)
@@ -293,7 +293,7 @@ export function createOutbox(db: IdempotencyDatabase): Outbox {
       const root = openTransactionRoot(tx)
       if (root !== transactionDatabase(db)) throw databaseErrorDiagnostics.DATABASE_AFTER_COMMIT_WRONG_DATABASE()
       const executor = asDatabase(tx)
-      await createTableInTransaction(executor, root)
+      await createTableInTransaction(executor, db)
       const insert = async () => (await queryRows(executor, sql`${insertStatement(id, message, createdAt, requires)} RETURNING id`)).length > 0
       if (!await insert()) {
         const [existing] = await queryRows(executor, sql`SELECT id, options, state FROM ${table} WHERE topic = ${message.topic} AND idempotency_key = ${message.idempotencyKey ?? id}`)
