@@ -53,6 +53,7 @@ function initialize(db: SealUsesDatabase): Promise<Query> {
       }
       await define(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, uses BIGINT NOT NULL, expires_at BIGINT)`)
       await define(`CREATE INDEX IF NOT EXISTS ${table}_expires ON ${table} (expires_at) WHERE expires_at IS NOT NULL`)
+      await define(`DROP INDEX IF EXISTS ${table}_expires_at`)
       return query
     })()
     promise.catch(() => ready.delete(db))
@@ -71,7 +72,8 @@ async function sweepExpired(db: SealUsesDatabase, query: Query, now: number): Pr
     const statement = "execute" in db
       ? `DELETE FROM ${table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} ORDER BY expires_at LIMIT ${sweepBatchSize} FOR UPDATE SKIP LOCKED))`
       : `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE expires_at IS NOT NULL AND expires_at <= ${now} ORDER BY expires_at LIMIT ${sweepBatchSize})`
-    await query(statement)
+    const deleted = await query(`${statement} RETURNING 1 AS swept`)
+    if (deleted.length === sweepBatchSize) sweptAt.delete(db)
   }
   catch (error) {
     if (sweptAt.get(db) === now) {

@@ -280,7 +280,8 @@ export function createSqlLeaseStore(client: LeaseSqlClient): LeaseStore {
         const previous = sweptAt
         sweptAt = sweepNow
         try {
-          await run(() => query(sweepQuery, []))
+          const deleted = await run(() => query(`${sweepQuery} returning 1 as swept`, []))
+          if (deleted.length === sweepBatchSize && sweptAt === sweepNow) sweptAt = 0
         }
         catch (error) {
           if (sweptAt === sweepNow) sweptAt = previous

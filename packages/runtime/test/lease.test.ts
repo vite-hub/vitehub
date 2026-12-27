@@ -408,6 +408,10 @@ describe("SQL lease store", () => {
     const remainingLive = (db.prepare(`select count(*) as count from ${leaseTable} where "key" like 'live-%'`).get() as { count: number }).count
     expect(remainingExpired).toBe(100)
     expect(remainingLive).toBe(6)
+    ok(await sweeper.acquire("next", { ttl: "5m" }))
+    expect(db.prepare(`select count(*) as count from ${leaseTable} where "key" like 'expired-%'`).get()).toMatchObject({ count: 0 })
+    ok(await sweeper.acquire("throttled", { ttl: "5m" }))
+    expect(statements.filter(sql => sql.startsWith("delete"))).toHaveLength(2)
     expect(ok(await sweeper.get("live-0"))).toMatchObject({ key: "live-0", id: "lid-0", owner: "active" })
   })
 

@@ -66,6 +66,19 @@ describe("seal with uses", () => {
     expect((await client.execute("SELECT * FROM vitehub_env_seal_uses")).rows).toEqual([])
   })
 
+  it("reports expiry and deletes the row when validation crosses the deadline", async () => {
+    useFakeTimers({ toFake: ["Date"] })
+    const { client, db } = (await sharedDatabase())()
+    const link = await seal("app:share", "hello", { uses: 2, ttl: "1m", db })
+    const schema = v.pipe(v.string(), v.transform(value => {
+      vi.setSystemTime(Date.now() + 61_000)
+      return value
+    }))
+    const [error] = await unseal("app:share", link, { db, schema })
+    expect(error?.code).toBe("ENV_SEAL_EXPIRED")
+    expect((await client.execute("SELECT * FROM vitehub_env_seal_uses")).rows).toEqual([])
+  })
+
   it("keeps only an id, the uses, and the expiry in the database", async () => {
     const { client, db } = (await sharedDatabase())()
     await seal("app:share", { token: "sk_live_secret_value" }, { uses: 2, ttl: "1m", db })
@@ -169,8 +182,11 @@ describe("seal with uses", () => {
       },
     }
 
+    await client.execute("CREATE TABLE vitehub_env_seal_uses (id TEXT PRIMARY KEY, uses BIGINT NOT NULL, expires_at BIGINT)")
+    await client.execute("CREATE INDEX vitehub_env_seal_uses_expires_at ON vitehub_env_seal_uses (expires_at)")
     await seal("app:share", "init", { uses: 1, ttl: "10m", db: recordingDb })
     const indexRows = (await client.execute("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'vitehub_env_seal_uses'")).rows
+    expect(indexRows.map(row => row.name)).not.toContain("vitehub_env_seal_uses_expires_at")
     expect(indexRows).toContainEqual(expect.objectContaining({
       name: "vitehub_env_seal_uses_expires",
       sql: expect.stringMatching(/WHERE expires_at IS NOT NULL/i),
@@ -197,12 +213,10 @@ describe("seal with uses", () => {
     const remainingExpired = Number((await client.execute(`SELECT COUNT(*) AS count FROM vitehub_env_seal_uses WHERE expires_at = ${expiredAt}`)).rows[0]!.count)
     expect(remainingExpired).toBe(100)
 
-    await seal("app:share", "still-throttled", { uses: 1, ttl: "10m", db: recordingDb })
-    expect(Number((await client.execute(`SELECT COUNT(*) AS count FROM vitehub_env_seal_uses WHERE expires_at = ${expiredAt}`)).rows[0]!.count)).toBe(100)
-
-    vi.setSystemTime(Date.now() + 60_000)
     await seal("app:share", "second-sweep", { uses: 1, ttl: "10m", db: recordingDb })
     expect(Number((await client.execute(`SELECT COUNT(*) AS count FROM vitehub_env_seal_uses WHERE expires_at = ${expiredAt}`)).rows[0]!.count)).toBe(0)
+    await seal("app:share", "throttled-again", { uses: 1, ttl: "10m", db: recordingDb })
+    expect(queries.filter(q => /^DELETE\b/i.test(q))).toHaveLength(2)
   })
 
   it("refuses to take a use from an expired row even before a sweep deletes it", async () => {
