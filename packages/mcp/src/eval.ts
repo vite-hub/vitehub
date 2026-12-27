@@ -697,10 +697,9 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
       let hitBudget = false
       const stopWhen: StopCondition<ToolSet> = ({ steps }) => {
         if (steps.length === stepLimit) return true
-        const tokens = spent + steps.reduce((total, step) => total + (step.usage.inputTokens ?? 0) + (step.usage.outputTokens ?? 0), 0)
-        if (!overBudget(tokens)) return false
+        if (!overBudget(spent)) return false
         hitBudget = true
-        stopForBudget(tokens)
+        stopForBudget(spent)
         return true
       }
       try {
@@ -716,7 +715,9 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
               args: call.input,
               ...(results.get(call.toolCallId) ?? { executed: false }),
             }))
-            row.steps.push({ calls, usage: toUsage(step.usage) })
+            const usage = toUsage(step.usage)
+            spent += usage.input + usage.output
+            row.steps.push({ calls, usage })
             row.calls.push(...calls)
           },
         })
@@ -730,7 +731,6 @@ async function executeEval<MODELS extends Record<string, LanguageModel>>(
       row.ms = Math.round(performance.now() - started)
       row.mcpMs = coveredMs(intervals)
       row.usage = sumUsage(row.steps.map(step => step.usage))
-      spent += row.usage.input + row.usage.output
       return { hitBudget, row }
     }
 

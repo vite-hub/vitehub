@@ -595,6 +595,18 @@ describe("runMcpEval", () => {
     expect(parReport.run?.resultsHash).toBe(createHash("sha256").update(parText).digest("hex"))
   })
 
+  it("charges completed steps across active samples before launching follow-ups", async () => {
+    const model = docsModel()
+    const report = await runMcpEval({
+      server: { url: "https://docs.example.com/mcp" },
+      cases: [cases[0]!, { ...cases[0]!, id: "another" }],
+      models: { mock: model },
+      argv: ["--out", out, "--samples", "1", "--concurrency", "2", "--max-tokens", "150", "--quiet"],
+    })
+    expect(model.doGenerateCalls.length).toBeLessThanOrEqual(3)
+    expect(report.exitCode).toBe(1)
+  })
+
   it("enforces --max-tokens launch gating under --concurrency and rejects invalid --concurrency", async () => {
     const manyCases: McpEvalCase[] = Array.from({ length: 6 }, (_, index) => ({
       id: `budget-${index}`,

@@ -250,26 +250,39 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
           }
           if (single.length > 0) {
             const limit = driverSingleBatchConcurrency.get(driver.name) ?? defaultSingleBatchConcurrency
+            const groups: number[][] = []
+            const keyed = new Map<string, number[]>()
+            for (const index of single) {
+              const key = messages[index]!.idempotencyKey
+              const group = key === undefined ? undefined : keyed.get(key)
+              if (group) group.push(index)
+              else {
+                const indices = [index]
+                groups.push(indices)
+                if (key !== undefined) keyed.set(key, indices)
+              }
+            }
             let next = 0
             let abortedError: unknown
             const worker = async () => {
-              while (!abortedError && next < single.length) {
-                const index = single[next++]!
-                try {
-                  checkDeadline()
-                  delivering = true
-                  outcomes[index] = toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal))
-                }
-                catch (error) {
-                  if (signal?.aborted) {
-                    abortedError ??= error
-                    return
+              while (!abortedError && next < groups.length) {
+                for (const index of groups[next++]!) {
+                  try {
+                    checkDeadline()
+                    delivering = true
+                    outcomes[index] = toOutcome(driver.name, await deliver(driver, native, messages[index]!, signal))
                   }
-                  outcomes[index] = [sendError(error, driver.name), undefined]
+                  catch (error) {
+                    if (signal?.aborted) {
+                      abortedError ??= error
+                      return
+                    }
+                    outcomes[index] = [sendError(error, driver.name), undefined]
+                  }
                 }
               }
             }
-            await Promise.all(Array.from({ length: Math.min(limit, single.length) }, worker))
+            await Promise.all(Array.from({ length: Math.min(limit, groups.length) }, worker))
             if (abortedError) throw abortedError
           }
         })

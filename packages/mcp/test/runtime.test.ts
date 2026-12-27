@@ -268,6 +268,13 @@ describe("app MCP prompts, resources, and server info", () => {
     expect((await rpc({}, "prompts/list")).body.error?.code).toBe(-32601)
   })
 
+  it("rejects foreign origins before consuming the body", async () => {
+    const handler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { add } })
+    const incoming = event({ id: 1, jsonrpc: "2.0", method: "tools/list" }, { origin: "https://other.example.com" })
+    expect((await handler(incoming)).status).toBe(403)
+    expect(incoming.req.bodyUsed).toBe(false)
+  })
+
   it("preserves the configured browser origin when forwarding a POST behind a proxy", async () => {
     const handler = createMcpHandler({ name: "fixture", route: "/mcp", tools: { add } })
     const origin = "https://app.example.com"

@@ -1,6 +1,6 @@
 import { bytesToBase64 } from "@vite-hub/internal/base64"
 import { matchMcpUriTemplate, mcpArgumentsInvalid, mcpElicitationMissing, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
-import { applicationRequestOrigin, setApplicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { standardIssueText, standardJsonSchema } from "@vite-hub/internal/standard-schema"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
@@ -135,68 +135,11 @@ const unlistedToolHandler: McpTool["handler"] = async () => toolError("Listed MC
 const unlistedPromptGet: McpPrompt["get"] = async () => ({ messages: [] })
 const unlistedResourceRead: McpResource["read"] = async () => undefined
 const emptyResourceSentinel: readonly McpResource[] = [{ name: "", read: unlistedResourceRead }]
-const maxPeekBytes = 2 * 1_024 * 1_024
 
 let formsModule: Promise<typeof import("@vite-hub/forms")> | undefined
 
 function loadForms(): Promise<typeof import("@vite-hub/forms")> {
   return formsModule ??= import("@vite-hub/forms")
-}
-
-interface PeekedRpc {
-  method: string
-  params: Record<string, unknown> | undefined
-}
-
-async function peekRpcRequest(request: Request): Promise<{ forward: Request, rpc: PeekedRpc | undefined }> {
-  if (request.method !== "POST" || !request.body) return { forward: request, rpc: undefined }
-  const contentLength = Number(request.headers.get("content-length"))
-  if (Number.isFinite(contentLength) && contentLength > maxPeekBytes) return { forward: request, rpc: undefined }
-  const reader = request.body.getReader()
-  const decoder = new TextDecoder()
-  let text = ""
-  let bytes = 0
-  try {
-    while (true) {
-      const chunk = await reader.read()
-      if (chunk.done) {
-        text += decoder.decode()
-        break
-      }
-      bytes += chunk.value.byteLength
-      if (bytes > maxPeekBytes) {
-        await reader.cancel().catch(() => undefined)
-        return {
-          forward: new Request(request.url, { body: new Uint8Array(maxPeekBytes + 1), headers: request.headers, method: "POST", signal: request.signal }),
-          rpc: undefined,
-        }
-      }
-      text += decoder.decode(chunk.value, { stream: true })
-    }
-  }
-  catch {
-    return {
-      forward: new Request(request.url, { body: "", headers: request.headers, method: "POST", signal: request.signal }),
-      rpc: undefined,
-    }
-  }
-  finally {
-    reader.releaseLock()
-  }
-  let rpc: PeekedRpc | undefined
-  try {
-    const parsed: unknown = JSON.parse(text)
-    if (isRecord(parsed) && typeof parsed.method === "string") {
-      rpc = { method: parsed.method, params: isRecord(parsed.params) ? parsed.params : undefined }
-    }
-  }
-  catch {
-    rpc = undefined
-  }
-  return {
-    forward: new Request(request.url, { body: text, headers: request.headers, method: "POST", signal: request.signal }),
-    rpc,
-  }
 }
 
 function toolJsonSchema(schema: McpToolInput, direction: "input" | "output"): Record<string, unknown> {
@@ -633,9 +576,6 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
         }
       }
     }
-    const { forward, rpc } = await peekRpcRequest(request)
-    if (forward !== request) setApplicationRequestOrigin(forward, applicationRequestOrigin(request))
-    const calledToolName = rpc?.method === "tools/call" && typeof rpc.params?.name === "string" ? rpc.params.name : undefined
     const signedIn = caller
     let context: Promise<McpToolContext> | undefined
     let resolved: { caller: McpToolContext["caller"] } | undefined
@@ -653,110 +593,108 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
     }
     const onlyPublic = anonymous || publicOnly
     const filterPublicTools = publicOnly || Boolean(inProcess && anonymous)
-    const requestTools: McpToolsResolver = resolveTools
-      ? async (method) => {
-          try {
-            const { caller: resolved } = await scope.context()
-            const definitions = await resolveTools({ caller: resolved, event, method, tools: options.tools })
-            if (method === "tools/call" && calledToolName !== undefined) {
-              if (!Object.hasOwn(definitions, calledToolName)) return []
-              const definition = definitions[calledToolName]!
-              if (filterPublicTools && definition.access !== "public") return []
-              return [toCallableTool(calledToolName, definition, scope)]
-            }
-            const result: McpTool[] = []
-            for (const [name, definition] of Object.entries(definitions)) {
-              if (filterPublicTools && definition.access !== "public") continue
-              result.push(method === "tools/list" ? cachedListedTool(name, definition) : toCallableTool(name, definition, scope))
-            }
-            return result
-          }
-          catch (error) {
-            throw isClientError(error) ? mcpArgumentsInvalid(error.message, error) : error
-          }
-        }
-      : async (method) => {
-          if (method === "tools/call" && calledToolName !== undefined) {
-            const definition = staticToolMap.get(calledToolName)
-            if (!definition || (filterPublicTools && definition.access !== "public")) return []
-            return [toCallableTool(calledToolName, definition, scope)]
-          }
-          const selected = filterPublicTools ? staticTools.filter(isPublic) : staticTools
-          return method === "tools/list"
-            ? selected.map(({ name, definition }) => cachedListedTool(name, definition))
-            : selected.map(({ name, definition }) => toCallableTool(name, definition, scope))
-        }
-    let requestPrompts: readonly McpPrompt[] | undefined
-    if (allPrompts.length) {
-      if (rpc?.method === "prompts/get") {
-        const promptName = typeof rpc.params?.name === "string" ? rpc.params.name : undefined
-        const candidate = promptName !== undefined ? allPromptsMap.get(promptName) : undefined
-        const match = candidate && (!onlyPublic || candidate.definition.access === "public") ? candidate : undefined
-        if (match) {
-          requestPrompts = [toMcpPrompt(match.listed, match.definition, scope)]
-        }
-        else if (!onlyPublic || allPrompts.some(isPublic)) {
-          requestPrompts = [{ get: unlistedPromptGet, name: `${promptName ?? ""}\0` }]
-        }
-      }
-      else if (rpc) {
-        const listed = onlyPublic ? allListedPrompts.filter((_, index) => allPrompts[index]!.definition.access === "public") : allListedPrompts
-        if (listed.length) requestPrompts = listed
-      }
-      else {
-        const visible = onlyPublic ? allPrompts.filter(isPublic) : allPrompts
-        if (visible.length) requestPrompts = visible.map(prompt => toMcpPrompt(prompt.listed, prompt.definition, scope))
-      }
-    }
-    let requestResources: readonly McpResource[] | undefined
-    if (allResources.length) {
-      if (rpc?.method === "resources/read") {
-        const uri = typeof rpc.params?.uri === "string" ? rpc.params.uri : undefined
-        const fixedCandidates = uri !== undefined ? fixedResources.get(uri) : undefined
-        let match = fixedCandidates?.find(entry => !onlyPublic || entry.definition.access === "public")
-        if (!match && uri !== undefined) {
-          match = templateResources.find(entry => (!onlyPublic || entry.definition.access === "public") && matchMcpUriTemplate(entry.definition.uriTemplate!, uri) !== undefined)
-        }
-        if (match) {
-          requestResources = [toMcpResource(match.name, match.definition, scope)]
-        }
-        else if (!onlyPublic || allResources.some(isPublic)) {
-          requestResources = emptyResourceSentinel
-        }
-      }
-      else if (rpc?.method === "resources/list") {
-        if (!onlyPublic && !hasDynamicResourceList) {
-          requestResources = allListedResources
-        }
-        else {
-          const listed: McpResource[] = []
-          for (let index = 0; index < allResources.length; index += 1) {
-            const entry = allResources[index]!
-            if (onlyPublic && entry.definition.access !== "public") continue
-            listed.push(entry.definition.list ? toMcpResource(entry.name, entry.definition, scope) : allListedResources[index]!)
-          }
-          if (listed.length) requestResources = listed
-        }
-      }
-      else if (rpc) {
-        const listed = onlyPublic ? allListedResources.filter((_, index) => allResources[index]!.definition.access === "public") : allListedResources
-        if (listed.length) requestResources = listed
-      }
-      else {
-        const visible = onlyPublic ? allResources.filter(isPublic) : allResources
-        if (visible.length) requestResources = visible.map(({ name, definition }) => toMcpResource(name, definition, scope))
-      }
-    }
-    return serveMcp(forward, {
+    return serveMcp(request, {
       instructions,
       ...(options.allowedOrigins ? { allowedOrigins: options.allowedOrigins } : {}),
       ...(onRequest ? { observe: (observed: McpObservedRequest) => onRequest({ ...observed, event, caller: hooks?.resolveCaller ? resolved?.caller : caller }) } : {}),
       serverInfo: resolveServerInfo(serverInfo, request),
       ...(cache ? { cache } : {}),
-      tools: requestTools,
       ...(caller ? { principal: JSON.stringify([caller.user.id, caller.clientId]) } : {}),
-      ...(requestPrompts ? { prompts: requestPrompts } : {}),
-      ...(requestResources ? { resources: requestResources } : {}),
+      tools: [],
+      resolveCatalog(rpc) {
+        const calledToolName = rpc.method === "tools/call" && typeof rpc.params.name === "string" ? rpc.params.name : undefined
+        const requestTools: McpToolsResolver = resolveTools
+          ? async (method) => {
+              try {
+                const { caller: resolved } = await scope.context()
+                const definitions = await resolveTools({ caller: resolved, event, method, tools: options.tools })
+                if (method === "tools/call" && calledToolName !== undefined) {
+                  if (!Object.hasOwn(definitions, calledToolName)) return []
+                  const definition = definitions[calledToolName]!
+                  if (filterPublicTools && definition.access !== "public") return []
+                  return [toCallableTool(calledToolName, definition, scope)]
+                }
+                const result: McpTool[] = []
+                for (const [name, definition] of Object.entries(definitions)) {
+                  if (filterPublicTools && definition.access !== "public") continue
+                  result.push(method === "tools/list" ? cachedListedTool(name, definition) : toCallableTool(name, definition, scope))
+                }
+                return result
+              }
+              catch (error) {
+                throw isClientError(error) ? mcpArgumentsInvalid(error.message, error) : error
+              }
+            }
+          : async (method) => {
+              if (method === "tools/call" && calledToolName !== undefined) {
+                const definition = staticToolMap.get(calledToolName)
+                if (!definition || (filterPublicTools && definition.access !== "public")) return []
+                return [toCallableTool(calledToolName, definition, scope)]
+              }
+              const selected = filterPublicTools ? staticTools.filter(isPublic) : staticTools
+              return method === "tools/list"
+                ? selected.map(({ name, definition }) => cachedListedTool(name, definition))
+                : selected.map(({ name, definition }) => toCallableTool(name, definition, scope))
+            }
+        let requestPrompts: readonly McpPrompt[] | undefined
+        if (allPrompts.length) {
+          if (rpc.method === "prompts/get") {
+            const promptName = typeof rpc.params.name === "string" ? rpc.params.name : undefined
+            const candidate = promptName !== undefined ? allPromptsMap.get(promptName) : undefined
+            const match = candidate && (!onlyPublic || candidate.definition.access === "public") ? candidate : undefined
+            if (match) {
+              requestPrompts = [toMcpPrompt(match.listed, match.definition, scope)]
+            }
+            else if (!onlyPublic || allPrompts.some(isPublic)) {
+              requestPrompts = [{ get: unlistedPromptGet, name: `${promptName ?? ""}\0` }]
+            }
+          }
+          else {
+            const listed = onlyPublic ? allListedPrompts.filter((_, index) => allPrompts[index]!.definition.access === "public") : allListedPrompts
+            if (listed.length) requestPrompts = listed
+          }
+        }
+        let requestResources: readonly McpResource[] | undefined
+        if (allResources.length) {
+          if (rpc.method === "resources/read") {
+            const uri = typeof rpc.params.uri === "string" ? rpc.params.uri : undefined
+            const fixedCandidates = uri !== undefined ? fixedResources.get(uri) : undefined
+            let match = fixedCandidates?.find(entry => !onlyPublic || entry.definition.access === "public")
+            if (!match && uri !== undefined) {
+              match = templateResources.find(entry => (!onlyPublic || entry.definition.access === "public") && matchMcpUriTemplate(entry.definition.uriTemplate!, uri) !== undefined)
+            }
+            if (match) {
+              requestResources = [toMcpResource(match.name, match.definition, scope)]
+            }
+            else if (!onlyPublic || allResources.some(isPublic)) {
+              requestResources = emptyResourceSentinel
+            }
+          }
+          else if (rpc.method === "resources/list") {
+            if (!onlyPublic && !hasDynamicResourceList) {
+              requestResources = allListedResources
+            }
+            else {
+              const listed: McpResource[] = []
+              for (let index = 0; index < allResources.length; index += 1) {
+                const entry = allResources[index]!
+                if (onlyPublic && entry.definition.access !== "public") continue
+                listed.push(entry.definition.list ? toMcpResource(entry.name, entry.definition, scope) : allListedResources[index]!)
+              }
+              if (listed.length) requestResources = listed
+            }
+          }
+          else {
+            const listed = onlyPublic ? allListedResources.filter((_, index) => allResources[index]!.definition.access === "public") : allListedResources
+            if (listed.length) requestResources = listed
+          }
+        }
+        return {
+          tools: requestTools,
+          ...(requestPrompts ? { prompts: requestPrompts } : {}),
+          ...(requestResources ? { resources: requestResources } : {}),
+        }
+      },
       ...(hooks?.skills ? { skills: hooks.skills } : {}),
       ...(caller && !optional && !inProcess ? { scopes: caller.scopes, challenge: async (missing: readonly string[]) => scopeChallenge(request, options.route, `Sign in again and approve ${missing.join(" ")}.`, missing) } : {}),
     })
