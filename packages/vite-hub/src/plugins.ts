@@ -1883,11 +1883,12 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
  */
 export function viteHubPlugins(options: ViteHubOptions, reportVersionError = true, layerAliases?: Readonly<Record<string, string>>): PluginOption[] {
   assertViteHubOptions(options, "`vitehub()`")
-  const create = (resolved: ViteHubOptions, discoverAuth = false) => withCmsStorePlugins(
-    withWebPush(withAnalytics(withComments(resolved))),
-    variant => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases)),
-    { auth: discoverAuth, onPlugins: guardFrameworkPlugins },
-  )
+  const plain = (variant: ViteHubOptions) => withPrintedDiagnostics(createViteHubPlugins(variant, reportVersionError, layerAliases))
+  const create = (resolved: ViteHubOptions, discoverAuth = false) => {
+    const configured = withWebPush(withAnalytics(withComments(resolved)))
+    if (featureOptionsResolved(resolved)) return plain(configured)
+    return withCmsStorePlugins(configured, plain, { auth: discoverAuth, onPlugins: guardFrameworkPlugins })
+  }
   if (featureOptionsResolved(options)) return create(options)
   const project = { projectRoot: resolveViteHubProjectRoot(process.cwd()), viteRoot: process.cwd() }
   const earlyOptions = { ...options, database: false as const }

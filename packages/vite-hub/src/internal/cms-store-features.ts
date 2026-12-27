@@ -17,9 +17,10 @@ import { mergeConfig, parseAst } from "vite"
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 import { withPrintedDiagnostics } from "../hook-errors.ts"
 import { isNitroOrderPlugin } from "../nitro-order.ts"
-import { checkDefinitionPackages, findAuthActivationFile } from "./definition-features.ts"
+import { checkDefinitionPackages, findAuthActivationFile, resolveDefinitionFeatures } from "./definition-features.ts"
 import { ownerModules } from "./owner-modules.ts"
 
+import type { ViteHubOptions } from "../plugins.ts"
 import type { ConfigEnv, Plugin, PluginOption, UserConfig } from "vite"
 
 interface CmsStoreFeatureOptions {
@@ -301,6 +302,14 @@ function discoverDeferredFeatures<T extends CmsStoreFeatureOptions>(
   }
 
   return { changed, missingChecks, resolved }
+}
+
+/** Resolve features before a host reads plugin contributions without running Vite config hooks. */
+export function resolveProjectFeatures(options: ViteHubOptions, config: CmsStoreConfig, env: ConfigEnv) {
+  const definitions = resolveDefinitionFeatures(options, discoveryFor(config, env).project)
+  const { missingChecks, resolved } = discoverDeferredFeatures(definitions, config, env, false)
+  if (missingChecks.size) checkDefinitionPackages(missingChecks)
+  return markCmsStoreFeaturesResolved({ ...resolved })
 }
 
 function guardBase(option: PluginOption, select: SelectVariant, disabled: Set<Plugin>, token: symbol): PluginOption {
