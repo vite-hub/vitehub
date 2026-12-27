@@ -40,4 +40,72 @@ describe('sandbox task execution file paths', () => {
     expect(writes).toContain('/tmp/bundle/src/definition.mjs')
     expect(resolveSandboxTaskModulePath('/tmp/bundle', bundle.entry)).toBe('/tmp/bundle/src/definition.mjs')
   })
+
+  it('deduplicates parent mkdir calls, bounds write concurrency, and batches chmod by mode', async () => {
+    const mkdirs: string[] = []
+    const chmods: Array<readonly string[]> = []
+    let activeWrites = 0
+    let maxConcurrentWrites = 0
+    const pause = () => new Promise<void>(resolve => setTimeout(resolve, 2))
+    const sandbox = {
+      executionAuthority: {} as never,
+      id: 'test',
+      provider: 'vercel',
+      tempDir: '/tmp',
+      reused: false,
+      close: async () => {},
+      exec: async (command: string, args: readonly string[] = []) => {
+        if (command === 'chmod') chmods.push(args)
+        return { code: 0, ok: true, stderr: '', stdout: '' }
+      },
+      exists: async () => false,
+      mkdir: async () => {},
+      readFile: async () => '',
+      writeFile: async () => {},
+      fs: {
+        exists: async () => false,
+        list: async () => [],
+        mkdir: async (path: string) => { mkdirs.push(path) },
+        readFile: async () => null,
+        rm: async () => {},
+        writeFile: async () => {
+          activeWrites += 1
+          maxConcurrentWrites = Math.max(maxConcurrentWrites, activeWrites)
+          await pause()
+          activeWrites -= 1
+        },
+      },
+    } as unknown as TaskSandbox
+
+    const projectFiles: Record<string, { contents: string, encoding: 'base64', mode?: number }> = {}
+    const payload = Buffer.from('export const ok = true\n').toString('base64')
+    for (let index = 0; index < 50; index++) {
+      projectFiles[`dir-${index % 10}/file-${index}.js`] = {
+        contents: payload,
+        encoding: 'base64',
+        mode: index % 2 === 0 ? 0o755 : 0o644,
+      }
+    }
+
+    await writeSandboxTaskDefinitionBundle(sandbox, '/tmp/bundle', {
+      entry: 'dir-0/file-0.js',
+      modules: {},
+      project: {
+        digest: 'batch-test',
+        files: projectFiles,
+        install: { args: ['install'], command: 'npm', cwd: '.' },
+        packagePath: '.',
+      },
+    })
+
+    expect(mkdirs).toHaveLength(11)
+    expect(new Set(mkdirs).size).toBe(11)
+    expect(maxConcurrentWrites).toBeGreaterThan(1)
+    expect(maxConcurrentWrites).toBeLessThanOrEqual(16)
+    expect(chmods).toHaveLength(2)
+    expect(chmods.find(args => args[0] === '755')).toHaveLength(27)
+    expect(chmods.find(args => args[0] === '755')?.[1]).toBe('--')
+    expect(chmods.find(args => args[0] === '644')).toHaveLength(27)
+    expect(chmods.find(args => args[0] === '644')?.[1]).toBe('--')
+  })
 })

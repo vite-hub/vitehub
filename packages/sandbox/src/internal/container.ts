@@ -307,6 +307,7 @@ async function startContainer(
       await startSandboxContainer(options, docker, name, network, [label, owner], signal);
     }
   } catch (error) {
+    invalidateDaemonCheck(options.docker);
     try {
       await cleanup();
     } catch (cleanupError) {
@@ -418,30 +419,60 @@ interface CommandResult {
   stdout: string;
 }
 
-async function assertContainerDaemon(options: NormalizedContainerOptions, signal?: AbortSignal) {
-  const docker = (args: readonly string[]) => dockerCommand({ docker: options.docker, signal }, args);
-  const version = await dockerReachable(docker(["version", "--format", "{{.Server.Version}}"]));
-  const major = /^v?(\d+)\./.exec(version.stdout.trim());
-  if (!major || Number(major[1]) < 28)
-    throw invalid("Container Sandbox requires Docker Engine 28 or newer for isolated bridge gateway mode.");
-  if (options.egress.policy === "direct") return;
+const daemonCheckTtlMs = 30_000;
+const daemonChecks = new Map<string, number>();
 
-  const details = await required(docker(["info", "--format", "{{json .}}"]), "check the Docker daemon platform");
-  const unsupportedPlatform = () => invalid("Container Sandbox with a networkPolicy other than \"allow-all\", or with credentials, requires rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported because their host routes bypass isolated bridge gateway mode. networkPolicy \"allow-all\" allows unrestricted access, including to the Docker host, and does not use isolated bridge gateway mode.");
-  let platform: { OSType?: unknown; OperatingSystem?: unknown; KernelVersion?: unknown; SecurityOptions?: unknown };
-  try {
-    platform = JSON.parse(details.stdout);
-  } catch {
-    throw unsupportedPlatform();
+function daemonCheckKey(docker: string, isolated: boolean) {
+  const path = docker.includes("/") || docker.includes("\\") ? "" : process.env.PATH ?? "";
+  return `${docker}\0${isolated ? "isolated" : "direct"}\0${path}\0${process.env.DOCKER_HOST ?? ""}\0${process.env.DOCKER_CONTEXT ?? ""}\0${process.env.DOCKER_CONFIG ?? ""}`;
+}
+
+function invalidateDaemonCheck(docker: string) {
+  const prefix = `${docker}\0`;
+  for (const key of daemonChecks.keys()) {
+    if (key.startsWith(prefix)) daemonChecks.delete(key);
   }
-  if (!platform || platform.OSType !== "linux"
-    || typeof platform.OperatingSystem !== "string" || !platform.OperatingSystem.trim()
-    || typeof platform.KernelVersion !== "string" || !platform.KernelVersion.trim()
-    || /docker desktop|orbstack|rancher desktop|colima|linuxkit/i.test(`${platform.OperatingSystem} ${platform.KernelVersion}`)
-    || /microsoft|wsl/i.test(platform.KernelVersion)
-    || !Array.isArray(platform.SecurityOptions)
-    || platform.SecurityOptions.some(option => typeof option !== "string" || /rootless/i.test(option)))
-    throw unsupportedPlatform();
+}
+
+async function assertContainerDaemon(options: NormalizedContainerOptions, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const isolated = options.egress.policy !== "direct";
+  const key = daemonCheckKey(options.docker, isolated);
+  const now = Date.now();
+  const cachedUntil = daemonChecks.get(key) ?? (!isolated ? daemonChecks.get(daemonCheckKey(options.docker, true)) : undefined);
+  if (cachedUntil !== undefined && now < cachedUntil) return;
+  try {
+    const docker = (args: readonly string[]) => dockerCommand({ docker: options.docker, signal }, args);
+    const version = await dockerReachable(docker(["version", "--format", "{{.Server.Version}}"]));
+    const major = /^v?(\d+)\./.exec(version.stdout.trim());
+    if (!major || Number(major[1]) < 28)
+      throw invalid("Container Sandbox requires Docker Engine 28 or newer for isolated bridge gateway mode.");
+    if (!isolated) {
+      daemonChecks.set(key, Date.now() + daemonCheckTtlMs);
+      return;
+    }
+
+    const details = await required(docker(["info", "--format", "{{json .}}"]), "check the Docker daemon platform");
+    const unsupportedPlatform = () => invalid("Container Sandbox with a networkPolicy other than \"allow-all\", or with credentials, requires rootful Docker Engine on native Linux. Docker Desktop, OrbStack, WSL, and rootless Docker are not supported because their host routes bypass isolated bridge gateway mode. networkPolicy \"allow-all\" allows unrestricted access, including to the Docker host, and does not use isolated bridge gateway mode.");
+    let platform: { OSType?: unknown; OperatingSystem?: unknown; KernelVersion?: unknown; SecurityOptions?: unknown };
+    try {
+      platform = JSON.parse(details.stdout);
+    } catch {
+      throw unsupportedPlatform();
+    }
+    if (!platform || platform.OSType !== "linux"
+      || typeof platform.OperatingSystem !== "string" || !platform.OperatingSystem.trim()
+      || typeof platform.KernelVersion !== "string" || !platform.KernelVersion.trim()
+      || /docker desktop|orbstack|rancher desktop|colima|linuxkit/i.test(`${platform.OperatingSystem} ${platform.KernelVersion}`)
+      || /microsoft|wsl/i.test(platform.KernelVersion)
+      || !Array.isArray(platform.SecurityOptions)
+      || platform.SecurityOptions.some(option => typeof option !== "string" || /rootless/i.test(option)))
+      throw unsupportedPlatform();
+    daemonChecks.set(key, Date.now() + daemonCheckTtlMs);
+  } catch (error) {
+    invalidateDaemonCheck(options.docker);
+    throw error;
+  }
 }
 
 async function dockerReachable(result: Promise<CommandResult>) {

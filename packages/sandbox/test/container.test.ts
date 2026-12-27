@@ -210,10 +210,47 @@ describe("container Sandbox runtime", () => {
     }
     const calls = (await fake.calls()).map(call => call.argv);
     expect(calls.filter(argv => argv[0] === "ps")).toHaveLength(1);
+    expect(calls.filter(argv => argv[0] === "version")).toHaveLength(1);
+    expect(calls.filter(argv => argv[0] === "info")).toHaveLength(1);
     expect(calls).toContainEqual(["rm", "-f", "vitehub-sandbox-a", "vitehub-sandbox-a-broker"]);
     expect(calls).toContainEqual(["network", "rm", "vitehub-sandbox-a-net"]);
     const run = calls.find(argv => argv[0] === "run" && argv.includes("node:24"))!;
     expect(run).toEqual(expect.arrayContaining(["--label", `dev.vitehub.sandbox.owner=${host}:${process.pid}:${Math.round(performance.timeOrigin)}`]));
+  });
+
+  it("evicts the cached daemon check after a daemon error", async () => {
+    const root = await tempRoot("vitehub-container-evict-");
+    const log = join(root, "calls.jsonl");
+    const state = join(root, "fail-next");
+    const docker = await writeExecutable(root, "docker", `#!/usr/bin/env node
+const { appendFileSync, existsSync, unlinkSync, writeSync } = require("node:fs")
+const argv = process.argv.slice(2)
+appendFileSync(${JSON.stringify(log)}, JSON.stringify(argv) + "\\n")
+if (argv[0] === "version") { writeSync(1, "29.1.3"); process.exit(0) }
+if (argv[0] === "info") { writeSync(1, JSON.stringify({ KernelVersion: "6.8.0-51-generic", OSType: "linux", OperatingSystem: "Ubuntu 24.04.1 LTS", SecurityOptions: ["name=apparmor"] })); process.exit(0) }
+if (argv[0] === "network" && argv[1] === "create" && existsSync(${JSON.stringify(state)})) {
+  unlinkSync(${JSON.stringify(state)})
+  writeSync(2, "daemon restarted")
+  process.exit(1)
+}
+process.exit(0)
+`);
+    const sandbox = await resolveSandbox({ runtime: { docker, image: "node:24", kind: "container" } }, {});
+    const first = await sandbox.open();
+    await first.close();
+    const second = await sandbox.open();
+    await second.close();
+
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(state, "1");
+    await expect(sandbox.open()).rejects.toThrow(/daemon restarted/);
+
+    const third = await sandbox.open();
+    await third.close();
+
+    const calls = (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[]);
+    expect(calls.filter(argv => argv[0] === "version")).toHaveLength(2);
+    expect(calls.filter(argv => argv[0] === "info")).toHaveLength(2);
   });
 
   it("keeps credential values off the Docker command line and out of the Sandbox", async () => {

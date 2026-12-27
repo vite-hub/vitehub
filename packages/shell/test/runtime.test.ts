@@ -963,11 +963,50 @@ describe("@vite-hub/shell just-bash runtime", () => {
   it("rebuilds the incremental index after a failed refresh", async () => {
     const workspace = new MemoryWorkspace({ "old.md": "old" })
     const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
-    await fs.writeFile("/workspace/first.md", "first")
     vi.spyOn(workspace, "list").mockRejectedValueOnce(new Error("listing failed"))
     await expect(fs.rm("/workspace/old.md")).rejects.toThrow("listing failed")
+    await fs.writeFile("/workspace/first.md", "first")
     await fs.writeFile("/workspace/second.md", "second")
     expect(fs.getAllPaths()).toEqual(["/workspace", "/workspace/first.md", "/workspace/second.md"])
+  })
+
+  it("updates the path index incrementally across rm, cp, and mv without full workspace rescans", async () => {
+    const initial: Record<string, string> = {
+      "nested/a/file-1.txt": "one",
+      "nested/a/sub/file-2.txt": "two",
+      "nested-keep/stay.txt": "stay",
+    }
+    for (let index = 0; index < 200; index++) {
+      initial[`bulk/dir-${index % 10}/item-${index}.txt`] = `item-${index}`
+    }
+    const workspace = new MemoryWorkspace(initial)
+    const listSpy = vi.spyOn(workspace, "list")
+    const fs = createWritableWorkspaceFs(workspace, { incrementalPathIndex: true })
+
+    await fs.writeFile("/workspace/warm.txt", "warm")
+    listSpy.mockClear()
+
+    await fs.cp("/workspace/nested/a/file-1.txt", "/workspace/copied-single.txt")
+    await fs.mv("/workspace/copied-single.txt", "/workspace/moved/single.txt")
+    await fs.rm("/workspace/moved/single.txt")
+    expect(listSpy).not.toHaveBeenCalled()
+
+    await fs.cp("/workspace/nested", "/workspace/copied-tree", { recursive: true })
+    await fs.mv("/workspace/copied-tree", "/workspace/moved-tree")
+    await fs.rm("/workspace/nested", { recursive: true })
+    const fullScans = listSpy.mock.calls.filter(([path, options]) => path === "" && options?.recursive === true)
+    expect(fullScans).toHaveLength(0)
+
+    const expectedEntries = await workspace.list("", { recursive: true })
+    const expectedPaths = [
+      "/workspace",
+      ...expectedEntries.map(entry => `/workspace/${entry.path}`).sort((left, right) => left.localeCompare(right)),
+    ]
+    expect(fs.getAllPaths()).toEqual(expectedPaths)
+    expect(fs.getAllPaths()).toContain("/workspace/nested-keep/stay.txt")
+    expect(fs.getAllPaths()).toContain("/workspace/moved-tree/a/sub/file-2.txt")
+    expect(fs.getAllPaths()).not.toContain("/workspace/nested")
+    expect(fs.getAllPaths()).not.toContain("/workspace/nested/a/file-1.txt")
   })
 
   it("updates the path index incrementally across serial writes and appends without re-listing", async () => {
