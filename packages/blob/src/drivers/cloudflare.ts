@@ -14,7 +14,7 @@ const s3PeerInstall = getFilesSdkPeerInstall("cloudflare")
 
 type R2AdapterFactory = (resolved: ResolvedCloudflareR2BlobStoreConfig) => Adapter | Promise<Adapter>
 
-function resolveHttpOptions(options: ResolvedCloudflareR2BlobStoreConfig): ResolvedCloudflareR2BlobStoreConfig {
+function resolveHttpOptions(options: ResolvedCloudflareR2BlobStoreConfig) {
   const bucketName = r2BucketName(options)
   if (!bucketName) {
     throw blobErrorDiagnostics.BLOB_R2_BUCKET_NAME_MISSING({ message: "Missing runtime environment variable `BLOB_BUCKET_NAME`, `CLOUDFLARE_R2_BUCKET_NAME`, or `R2_BUCKET_NAME` for Cloudflare R2 Blob." })
@@ -28,11 +28,11 @@ function resolveHttpOptions(options: ResolvedCloudflareR2BlobStoreConfig): Resol
   }
 }
 
-function createHttpDriver(options: ResolvedCloudflareR2BlobStoreConfig, createAdapter?: R2AdapterFactory) {
+function createHttpDriver(options: ReturnType<typeof resolveHttpOptions>, createAdapter?: R2AdapterFactory) {
   return createFilesSdkDriver(options, createAdapter ?? (async resolved => (await importOptionalPeer(() => import("files-sdk/r2"), "files-sdk/r2", resolved.driver, s3PeerInstall)).r2({
     accountId: resolved.accountId,
     accessKeyId: resolved.accessKeyId,
-    bucket: resolved.bucketName,
+    bucket: options.bucketName,
     defaultUrlExpiresIn: resolved.defaultUrlExpiresIn,
     ...(resolved.jurisdiction && resolved.accountId ? { endpoint: r2S3Endpoint(resolved.accountId, resolved.jurisdiction) } : {}),
     publicBaseUrl: resolved.publicBaseUrl,
