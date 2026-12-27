@@ -92,7 +92,7 @@ function postgresSchema(tables: AgentStateTables): string[] {
     `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_key ON ${tables.webhookQueue}(concurrency_key, status, lease_expires_at) WHERE concurrency_key IS NOT NULL`,
     `DROP INDEX IF EXISTS idx_${tables.webhookQueue}_active_scope`,
     unsettledWebhookIndex(tables.webhookQueue),
-    `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_debounce ON ${tables.webhookQueue}(scope, (value::jsonb ->> 'debounceKey'), id) WHERE status != 'completed' AND (value::jsonb ->> 'debounceKey') IS NOT NULL`,
+    `CREATE INDEX IF NOT EXISTS idx_${tables.webhookQueue}_debounce ON ${tables.webhookQueue}(scope, md5((value::jsonb ->> 'debounceKey')), id) WHERE status != 'completed' AND (value::jsonb ->> 'debounceKey') IS NOT NULL`,
   ]
 }
 

@@ -23,6 +23,8 @@ import {
   numberValue,
   rows,
   sqliteAgentStateDialect,
+  debounceArgs,
+  debounceMatch,
   tableName,
   type AgentStateSqlDialect,
   type AgentStateTables,
@@ -283,7 +285,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
               SELECT 1 FROM ${this.tables.webhookQueue} AS newer
               WHERE newer.scope = candidate.scope AND newer.status != 'completed'
                 AND ${this.dialect.json("newer.value", "debounceKey")} IS NOT NULL
-                AND ${this.dialect.json("newer.value", "debounceKey")} = ${this.dialect.json("candidate.value", "debounceKey")}
+                AND ${debounceMatch(this.dialect, "newer.value", "candidate.value")}
                 AND newer.id > candidate.id
             )`,
         [scope],
@@ -299,7 +301,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
               SELECT 1 FROM ${this.tables.webhookQueue} AS newer
               WHERE newer.scope = candidate.scope AND newer.status != 'completed'
                 AND ${this.dialect.json("newer.value", "debounceKey")} IS NOT NULL
-                AND ${this.dialect.json("newer.value", "debounceKey")} = ${this.dialect.json("candidate.value", "debounceKey")}
+                AND ${debounceMatch(this.dialect, "newer.value", "candidate.value")}
                 AND newer.id > candidate.id
             ))
             AND (
@@ -560,8 +562,8 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
           `SELECT value FROM ${this.tables.webhookQueue}
             WHERE scope = ? AND status = 'queued' AND status != 'completed'
               AND ${this.dialect.json("value", "debounceKey")} IS NOT NULL
-              AND ${this.dialect.json("value", "debounceKey")} = ?`,
-          [scope, this.dialect.encodeWebhookKey(debounceKey)],
+              AND ${debounceMatch(this.dialect)}`,
+          [scope, ...debounceArgs(this.dialect, debounceKey)],
         )
         await this.sql(
           tx,
@@ -569,8 +571,8 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
             SET status = 'completed', value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
             WHERE scope = ? AND status = 'queued' AND status != 'completed'
               AND ${this.dialect.json("value", "debounceKey")} IS NOT NULL
-              AND ${this.dialect.json("value", "debounceKey")} = ?`,
-          [scope, this.dialect.encodeWebhookKey(debounceKey)],
+              AND ${debounceMatch(this.dialect)}`,
+          [scope, ...debounceArgs(this.dialect, debounceKey)],
         )
         return cancelled.flatMap(row => typeof row.value === "string" ? [this.parseWebhook(row.value)] : [])
       }, "webhook")
@@ -610,9 +612,9 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
           SET status = 'completed', value = ${this.dialect.supersededValue}, lease_token = NULL, lease_expires_at = NULL
           WHERE scope = ? AND delivery_id != ? AND status != 'completed'
             AND ${this.dialect.json("value", "debounceKey")} IS NOT NULL
-            AND ${this.dialect.json("value", "debounceKey")} = ?
+            AND ${debounceMatch(this.dialect)}
             AND (status = 'queued' OR (status IN ('running', 'steering', 'notifying') AND lease_expires_at <= ${this.dialect.now}))`,
-        [delivery.scope, delivery.deliveryId, this.dialect.encodeWebhookKey(delivery.debounceKey)],
+        [delivery.scope, delivery.deliveryId, ...debounceArgs(this.dialect, delivery.debounceKey)],
       )
     }
     return true

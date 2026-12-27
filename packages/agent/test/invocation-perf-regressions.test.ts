@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { createClient } from "@libsql/client"
@@ -118,7 +119,10 @@ describe("batch observation updates, atomic terminal release, and deferredDataba
 
       await store.create(makeInvocation("non-term"))
       expect(await store.claim("non-term", "owner-1", 60_000)).toBe(true)
-      await store.update("non-term", { annotations: { step: 1 }, releaseClaim: true, timestamp: ts }, "owner-1")
+      await Promise.all([
+        store.update("non-term", { annotations: { step: 1 }, releaseClaim: true, timestamp: ts }, "owner-1"),
+        store.update("non-term", { status: "completed", timestamp: ts }, "owner-1"),
+      ])
       expect(await store.getClaimToken("non-term")).toBeDefined()
       await store.update("non-term", { releaseClaim: true, status: "completed", timestamp: ts }, "owner-1")
       expect(await store.getClaimToken("non-term")).toBeUndefined()
@@ -381,10 +385,14 @@ describe("Postgres incremental search/capabilityIds and SQL-side observation pro
       expect(nulRes?.observations).toMatchObject([{ attributes: { "message.content": "done\u0000ok" }, name: "agent.invocation.finish", sequence: 2 }])
 
       const plan = (await pglite.query(
-        `EXPLAIN SELECT string_agg(o.observation, ',' ORDER BY o.position) FROM proj_invocations_observations o WHERE o.invocation_sequence = 2 AND o.name = $1`,
+        `EXPLAIN SELECT string_agg(o.observation, ',' ORDER BY o.position) FROM proj_invocations_observations o WHERE o.invocation_sequence = 2 AND md5(o.name) = md5($1) AND o.name = $1`,
         ["agent.invocation.finish"],
       )).rows.map(r => String(r["QUERY PLAN"])).join("\n")
       expect(plan).toContain("proj_invocations_observations_name")
+
+      const name = randomBytes(4000).toString("base64")
+      await store.update("live", { observation: { name, sequence: 501, timestamp: ts, type: "run" }, timestamp: ts })
+      expect((await store.get("live", { observationNames: [name] }))?.observations.map(o => o.sequence)).toEqual([501])
     }
     finally {
       await pglite.close()
@@ -596,6 +604,11 @@ describe("webhook_queue debounceKey partial expression index (schema v6 -> v7)",
       await first.disconnect()
 
       await pglite.exec("DROP INDEX idx_whp_webhook_queue_debounce; DELETE FROM whp_schema_version; INSERT INTO whp_schema_version (version) VALUES (6);")
+      await pglite.query(
+        `INSERT INTO whp_webhook_queue (scope, delivery_id, value, concurrency_group, concurrency_limit, lease_ttl_ms, status, enqueued_at, available_at)
+          VALUES ('legacy', 'long', $1, 'review', 2, 1000, 'queued', 0, 0)`,
+        [JSON.stringify({ debounceKey: JSON.stringify(randomBytes(4000).toString("base64")) })],
+      )
       const upgraded = createPostgresAgentState({ client: pglite, durable: false, tablePrefix: "whp_" })
       await upgraded.connect()
       expect((await pglite.query("SELECT MAX(version) AS version FROM whp_schema_version")).rows[0]?.version).toBe(7)
@@ -615,15 +628,15 @@ describe("webhook_queue debounceKey partial expression index (schema v6 -> v7)",
 
       const plans = await Promise.all([
         pglite.query(
-          `EXPLAIN SELECT candidate.delivery_id FROM whp_webhook_queue AS candidate WHERE candidate.scope = $1 AND candidate.status != 'completed' AND candidate.available_at <= ${now + 10000} AND (candidate.status = 'queued' OR (candidate.status IN ('running','steering','notifying') AND COALESCE(candidate.lease_expires_at,0) <= ${now + 10000})) AND ((candidate.value::jsonb ->> 'debounceKey') IS NULL OR NOT EXISTS (SELECT 1 FROM whp_webhook_queue AS newer WHERE newer.scope = candidate.scope AND newer.status != 'completed' AND (newer.value::jsonb ->> 'debounceKey') IS NOT NULL AND (newer.value::jsonb ->> 'debounceKey') = (candidate.value::jsonb ->> 'debounceKey') AND newer.id > candidate.id)) ORDER BY candidate.id ASC LIMIT 1`,
+          `EXPLAIN SELECT candidate.delivery_id FROM whp_webhook_queue AS candidate WHERE candidate.scope = $1 AND candidate.status != 'completed' AND candidate.available_at <= ${now + 10000} AND (candidate.status = 'queued' OR (candidate.status IN ('running','steering','notifying') AND COALESCE(candidate.lease_expires_at,0) <= ${now + 10000})) AND ((candidate.value::jsonb ->> 'debounceKey') IS NULL OR NOT EXISTS (SELECT 1 FROM whp_webhook_queue AS newer WHERE newer.scope = candidate.scope AND newer.status != 'completed' AND (newer.value::jsonb ->> 'debounceKey') IS NOT NULL AND md5((newer.value::jsonb ->> 'debounceKey')) = md5((candidate.value::jsonb ->> 'debounceKey')) AND (newer.value::jsonb ->> 'debounceKey') = (candidate.value::jsonb ->> 'debounceKey') AND newer.id > candidate.id)) ORDER BY candidate.id ASC LIMIT 1`,
           [scope],
         ),
         pglite.query(
-          `EXPLAIN SELECT value FROM whp_webhook_queue WHERE scope = $1 AND status = 'queued' AND status != 'completed' AND (value::jsonb ->> 'debounceKey') IS NOT NULL AND (value::jsonb ->> 'debounceKey') = $2`,
+          `EXPLAIN SELECT value FROM whp_webhook_queue WHERE scope = $1 AND status = 'queued' AND status != 'completed' AND (value::jsonb ->> 'debounceKey') IS NOT NULL AND md5((value::jsonb ->> 'debounceKey')) = md5($2) AND (value::jsonb ->> 'debounceKey') = $2`,
           [scope, JSON.stringify("dk-60")],
         ),
         pglite.query(
-          `EXPLAIN UPDATE whp_webhook_queue SET status = 'completed', value = '{}' WHERE scope = $1 AND delivery_id != $2 AND status != 'completed' AND (value::jsonb ->> 'debounceKey') IS NOT NULL AND (value::jsonb ->> 'debounceKey') = $3 AND (status = 'queued' OR (status IN ('running','steering','notifying') AND lease_expires_at <= ${now + 10000}))`,
+          `EXPLAIN UPDATE whp_webhook_queue SET status = 'completed', value = '{}' WHERE scope = $1 AND delivery_id != $2 AND status != 'completed' AND (value::jsonb ->> 'debounceKey') IS NOT NULL AND md5((value::jsonb ->> 'debounceKey')) = md5($3) AND (value::jsonb ->> 'debounceKey') = $3 AND (status = 'queued' OR (status IN ('running','steering','notifying') AND lease_expires_at <= ${now + 10000}))`,
           [scope, "new-1", JSON.stringify("dk-50")],
         ),
       ])

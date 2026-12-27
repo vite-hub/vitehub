@@ -244,3 +244,15 @@ export const sqliteAgentStateDialect: AgentStateSqlDialect = {
   placeholders: statement => statement,
   migrate: migrateSqliteTables,
 }
+
+export function debounceMatch(dialect: AgentStateSqlDialect, column = "value", otherColumn?: string): string {
+  const key = dialect.json(column, "debounceKey")
+  const other = otherColumn ? dialect.json(otherColumn, "debounceKey") : "?"
+  const match = `${key} = ${other}`
+  return dialect.name === "postgresql" ? `md5(${key}) = md5(${other}) AND ${match}` : match
+}
+
+export function debounceArgs(dialect: AgentStateSqlDialect, value: string) {
+  const key = dialect.encodeWebhookKey(value)
+  return dialect.name === "postgresql" ? [key, key] : [key]
+}

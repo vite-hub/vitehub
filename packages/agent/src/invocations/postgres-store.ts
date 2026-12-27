@@ -135,7 +135,7 @@ function summaryText(record: Omit<AgentInvocationRecord, "cursor">): string {
   return serializeInvocation({ ...summary, ...summaryUsageFields(record) })
 }
 
-function recordValues(record: Omit<AgentInvocationRecord, "cursor">, recordRow: Omit<AgentInvocationRecord, "cursor"> = record): PostgresValue[] {
+function recordValues(record: Omit<AgentInvocationRecord, "cursor">): PostgresValue[] {
   return [
     record.status,
     plainText(record.agentName || ""),
@@ -145,7 +145,7 @@ function recordValues(record: Omit<AgentInvocationRecord, "cursor">, recordRow: 
     JSON.stringify(capabilityIds(record)),
     triggeredBy(record),
     record.updatedAt,
-    serializeInvocation(recordRow),
+    serializeInvocation(record),
   ]
 }
 
@@ -212,17 +212,18 @@ function observationProjectionClauses(
     if (observationNames.length === 1) {
       const nameParam = addParam(observationNames[0]!)
       elemConditions.push(`obs.elem ->> 'name' = ${nameParam}`)
-      obsConditions.push(` AND o.name = ${nameParam}`)
+      obsConditions.push(` AND md5(o.name) = md5(${nameParam}) AND o.name = ${nameParam}`)
     }
     else if (observationNames.length <= inlineObservationNameParamLimit) {
-      const nameParams = observationNames.map(name => addParam(name)).join(", ")
+      const placeholders = observationNames.map(name => addParam(name))
+      const nameParams = placeholders.join(", ")
       elemConditions.push(`obs.elem ->> 'name' IN (${nameParams})`)
-      obsConditions.push(` AND o.name IN (${nameParams})`)
+      obsConditions.push(` AND md5(o.name) IN (${placeholders.map(param => `md5(${param})`).join(", ")}) AND o.name IN (${nameParams})`)
     }
     else {
       const namesParam = addParam(JSON.stringify(observationNames))
       elemConditions.push(`obs.elem ->> 'name' = ANY(ARRAY(SELECT jsonb_array_elements_text(${namesParam}::text::jsonb)))`)
-      obsConditions.push(` AND o.name = ANY(ARRAY(SELECT jsonb_array_elements_text(${namesParam}::text::jsonb)))`)
+      obsConditions.push(` AND md5(o.name) = ANY(ARRAY(SELECT md5(value) FROM jsonb_array_elements_text(${namesParam}::text::jsonb))) AND o.name = ANY(ARRAY(SELECT jsonb_array_elements_text(${namesParam}::text::jsonb)))`)
     }
   }
   if (afterSequence !== undefined) {

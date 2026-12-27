@@ -74,7 +74,7 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
     observation: text("observation").notNull(),
   }, table => [
     index(`${names.observations}_invocation`).on(table.invocationSequence, table.position),
-    index(`${names.observations}_name`).on(table.invocationSequence, table.name, table.position),
+    index(`${names.observations}_name`).on(table.invocationSequence, sql.raw("md5(name)"), table.position),
     foreignKey({ name: `${names.observations}_invocation_fk`, columns: [table.invocationSequence], foreignColumns: [invocations.sequence] }).onDelete("cascade"),
   ])
   const steps = pgTable(names.steps, {

@@ -1,6 +1,6 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 
-import { applyAgentInvocationStoreUpdateWithBudget, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength } from "../invocations.ts"
+import { applyAgentInvocationStoreUpdateWithBudget, markAtomicTerminalReleaseStore, markBatchObservationUpdatesStore, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength, terminalStatus } from "../invocations.ts"
 import { summaryUsageFields } from "../usage.ts"
 import { fetchByIds } from "./batch-ids.ts"
 import { countRetentionDue, createAgeRetentionCadence, createSizeRetentionCadence } from "./retention.ts"
@@ -395,9 +395,9 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             return error instanceof Error ? error : new Error(String(error))
           }
         })
-        const releaseClaim = claimId !== undefined && inputs.some(input => input.releaseClaim)
+        const releaseClaim = claimId !== undefined && results.some((result, index) => !(result instanceof Error) && inputs[index]!.releaseClaim && terminalStatus(result.status))
         if (updated === record) {
-          if (releaseClaim && (record.status === "completed" || record.status === "failed" || record.status === "cancelled")) {
+          if (releaseClaim) {
             await transaction.execute({
               args: [id, claimId],
               sql: `DELETE FROM ${table}_claims WHERE id = ? AND claim_id = ?`,
