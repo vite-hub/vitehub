@@ -1,6 +1,7 @@
 import { join } from "node:path"
 import { createClient } from "@libsql/client"
 import { expect, it, vi } from "vitest"
+import { applyAgentInvocationStoreUpdate, applyAgentInvocationStoreUpdateWithBudget, observationLimits, type AgentInvocationRecord } from "../src/invocations.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { tempDir } from "./support/temp-dir-g.ts"
 
@@ -48,5 +49,41 @@ it("rereads rows that another process changed instead of trusting the cache", as
   }
   finally {
     clients.forEach(client => client.close())
+  }
+})
+
+it("measures a cold terminal batch without serializing every growing prefix", async () => {
+  const { clients, stores } = await openStores(1)
+  const observations = Array.from({ length: 64 }, (_, index) => event(index + 1))
+  const stringify = vi.spyOn(JSON, "stringify")
+  try {
+    await stores[0]!.update("run", { observations, status: "completed", timestamp }, "owner")
+    const prefixes = stringify.mock.calls.filter(([value]) => Array.isArray(value) && value[0]?.name === "journal.event" && value.length < observations.length)
+    expect(prefixes).toHaveLength(0)
+    expect((await stores[0]!.get("run"))?.observations).toEqual(observations)
+  }
+  finally {
+    stringify.mockRestore()
+    clients.forEach(client => client.close())
+  }
+})
+
+it("keeps the same UTF-8 byte and count boundaries as individual writes", () => {
+  const first = event(1)
+  const second = { ...event(2), attributes: { "vitehub.observation.id": "two", text: "🌊" } }
+  const observations = [second, second, { ...event(2), name: "run.finish" }]
+  const exact = Buffer.byteLength(JSON.stringify([first, second, { ...event(3), name: "run.finish", attributes: { index: 2 } }]))
+  for (const limits of [{ maxBytes: exact }, { maxBytes: exact - 1 }, { maxCount: 2 }]) {
+    const record: AgentInvocationRecord = {
+      createdAt: timestamp, cursor: "1", id: "run", observationLimits: observationLimits(limits), observations: [first],
+      status: "running", traceId: "trace", updatedAt: timestamp,
+    }
+    const expected = observations.reduce((previous, observation, index) => applyAgentInvocationStoreUpdate(previous, {
+      observation, timestamp, ...(index === observations.length - 1 ? { status: "completed" as const } : {}),
+    }), record)
+    const input = { observations, status: "completed" as const, timestamp }
+    expect(applyAgentInvocationStoreUpdate(record, input)).toEqual(expected)
+    expect(applyAgentInvocationStoreUpdateWithBudget(record, input, {})).toEqual(expected)
+    expect(Boolean(expected.observationsTruncated)).toBe(limits.maxBytes !== exact)
   }
 })
