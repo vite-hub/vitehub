@@ -109,7 +109,7 @@ import {
   routeAgentInvocationName,
 } from "./route-support.ts"
 import { channelDeliveryError, handledResponseReason, recordChannelDeliveryEvidence, settleChannelDeliveryInvocation, withDeliveryInvocationIds } from "./channel-delivery-evidence.ts"
-import { chatRegistrationOrigin, findAgentWebhookRegistration, getAgentChatOptions, getChannelChatOptions, resolveChatState, stateResolverOwnsScope, webhookRegistrationPathMatches } from "./chat-state.ts"
+import { chatRegistrationOrigin, findAgentWebhookRegistration, findAgentWebhookRegistrationMatch, getAgentChatOptions, getChannelChatOptions, resolveChatState, stateResolverOwnsScope, webhookRegistrationPathMatches } from "./chat-state.ts"
 import {
   cloneWebhookResponse,
   createAgentWebhookTriggerInput,
@@ -673,7 +673,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     )
     recoverOnWebhook?.(context.waitUntil)
     return await runWithRuntimeCloudflareEnv(context, async () => {
-      const match = await findAgentWebhookRegistration(agent, context, request, webhookId)
+      const match = findAgentWebhookRegistrationMatch(agent, request, webhookId)
       if (!match) {
         return createJsonErrorResponse(404, "Unknown ViteHub agent webhook.")
       }
@@ -722,15 +722,16 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         }
       }
       const webhookDeliveryState = await resolveAgentWebhookState(context, registration, handlerOptions)
-      const chatOptions = getChannelChatOptions(agent, registration.channelId, getAgentChatOptions(agent))
       const workflowCustody = await hasActiveWorkflowRuntime(agent, context)
-      const chatDeliveryState =
-        trigger.id === "chat.message" || workflowCustody || !webhookDeliveryState
-          ? {
-              ...(await resolveChatState(chatOptions, context, registration, handlerOptions)),
-              workflowCustodySupported: stateResolverSupportsWorkflowCustody(chatOptions?.state ?? handlerOptions.state),
-            }
-          : undefined
+      const needsChatDeliveryState = trigger.id === "chat.message" || workflowCustody || !webhookDeliveryState
+      const baseChatOptions = needsChatDeliveryState ? getAgentChatOptions(agent) : undefined
+      const chatOptions = needsChatDeliveryState ? getChannelChatOptions(agent, registration.channelId, baseChatOptions) : undefined
+      const chatDeliveryState = needsChatDeliveryState
+        ? {
+            ...(await resolveChatState(chatOptions, context, registration, handlerOptions)),
+            workflowCustodySupported: stateResolverSupportsWorkflowCustody(chatOptions?.state ?? handlerOptions.state),
+          }
+        : undefined
       const deliveryState =
         (trigger.id === "chat.message" ? undefined : workflowCustody ? undefined : webhookDeliveryState) ||
         (chatDeliveryState ? { keyPrefix: chatDeliveryState.titleKeyPrefix, state: chatDeliveryState.state } : undefined)
@@ -743,7 +744,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       if (!untracked) await deliveryState.state.connect()
       const webhookPayload = untracked ? undefined : parseWebhookPayload(rawBody)
       const messageIdentity = untracked ? undefined : agentChannelDeliveryMessageIdentity(registration.provider, webhookPayload)
-      const payloadFingerprints = untracked ? [] : await agentChannelDeliveryPayloadFingerprints(webhookPayload)
+      const payloadFingerprints = untracked || trigger.id !== "chat.message" ? [] : await agentChannelDeliveryPayloadFingerprints(webhookPayload)
       let channelDeliveryPromise: Promise<AgentChannelDeliveryTracker> | undefined
       const resolveChannelDelivery = async () => {
         channelDeliveryPromise ??= (async () => {
@@ -765,9 +766,11 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
               messageIdentity.messageId,
             ).catch((error) => logChannelDeliveryAliasFailure(delivery, "message", error))
           }
-          await bindAgentChannelDeliveryPayload(deliveryState.state, delivery, chatRegistrationOrigin(registration), payloadFingerprints).catch((error) =>
-            logChannelDeliveryAliasFailure(delivery, "payload", error),
-          )
+          if (payloadFingerprints.length) {
+            await bindAgentChannelDeliveryPayload(deliveryState.state, delivery, chatRegistrationOrigin(registration), payloadFingerprints).catch((error) =>
+              logChannelDeliveryAliasFailure(delivery, "payload", error),
+            )
+          }
           return delivery
         })()
         return await channelDeliveryPromise
@@ -793,7 +796,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         const stateCommit = registration.channelId ? createAgentChannelStateCommit(channelState.state) : undefined
         let stateCommitDeferred = false
         try {
-          const input = createAgentWebhookTriggerInput(request, registration, rawBody)
+          const input = createAgentWebhookTriggerInput(request, registration, rawBody, untracked ? undefined : { value: webhookPayload })
           Object.defineProperty(input, agentWebhookRouteStartedAt, { value: routeStartedAt })
           const invocation = await resolveAgentTriggerInvocationWithResolvedContext(
             // SAFETY: Webhook trigger invocation resolution erases the route agent generic boundary.
@@ -1206,7 +1209,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       const chatRoutes = await loadAgentChatRoutes()
       return await chatRoutes.handleChatWebhookRequest({
         agent,
+        baseChatOptions,
         chatDeliveryState,
+        chatOptions,
         context,
         handlerOptions,
         pendingWaitUntil: pending ? waitUntil : undefined,

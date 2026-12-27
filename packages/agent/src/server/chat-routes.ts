@@ -505,7 +505,9 @@ async function createChatWebhookHandler(
 
 export async function handleChatWebhookRequest(params: {
   agent: AgentInput<ViteAgentRouteRuntimeContext>
+  baseChatOptions: AgentChatOptions | undefined
   chatDeliveryState?: { state: StateAdapter; titleKeyPrefix: string; workflowCustodySupported?: boolean }
+  chatOptions: AgentChatOptions | undefined
   context: ViteAgentRouteRuntimeContext
   handlerOptions: AgentChannelWebhookRouteOptions
   pendingWaitUntil?: AgentWaitUntil
@@ -517,7 +519,9 @@ export async function handleChatWebhookRequest(params: {
 }): Promise<Response> {
   const {
     agent,
+    baseChatOptions,
     chatDeliveryState,
+    chatOptions,
     context,
     handlerOptions,
     pendingWaitUntil,
@@ -531,7 +535,6 @@ export async function handleChatWebhookRequest(params: {
     context.runtime === "cloudflare-agents" && handlerOptions.waitUntil ? webhookStartedAt + cloudflareChatInvocationTimeoutMs : undefined
   const webhookDeadlineAbort = maximumInvocationDeadline === undefined ? undefined : new AbortController()
   const chatWebhookTask = (async () => {
-    const baseChatOptions = getAgentChatOptions(agent)
     const adapters = await resolveChatAdapters(baseChatOptions, context)
     webhookDeadlineAbort?.signal.throwIfAborted()
     const adapterName = resolveChatAdapterName(adapters, registration)
@@ -544,7 +547,6 @@ export async function handleChatWebhookRequest(params: {
     }
 
     try {
-      const chatOptions = getChannelChatOptions(agent, registration.channelId, baseChatOptions)
       const burst = chatSteerBurst(chatOptions) !== undefined
       const queued = ["serial", "queue"].includes(chatOptions?.concurrency ?? "")
       const storeQueuedDelivery = adapter.name === "telegram"
