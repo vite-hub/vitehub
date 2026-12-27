@@ -159,6 +159,14 @@ describe.each([
       expect(strongBinary.status).toBe(304)
       expect(strongBinary.headers.get("etag")).toBe('"png-v1"')
       expect(strongBinary.headers.get("vary")).toBeNull()
+
+      const oversizedBinary = new Response(new ReadableStream({ start() {} }), {
+        headers: { "content-type": "image/jpeg", "content-length": String(2 * 1024 * 1024) },
+      })
+      const untouched = await respond(request(all), oversizedBinary)
+      expect(untouched).toBe(oversizedBinary)
+      expect(untouched.headers.get("etag")).toBeNull()
+      expect(untouched.headers.get("vary")).toBeNull()
     })
   })
 
@@ -850,6 +858,27 @@ describe("resilience, live flush gating, and observability", () => {
     expect(response.headers.get("etag")).toBe('"strong"')
     expect(response.headers.get("accept-ranges")).toBe("bytes")
     expect(await response.text()).toBe("hello world")
+  })
+
+  it("passes flush: false for oversized streams and flush: true for live streams", async () => {
+    const streamSpy = vi.fn(() => new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array>())
+    const internal = createCompressorInternal({
+      gzip: {
+        canFlush: true,
+        encode: async bytes => bytes,
+        stream: streamSpy,
+      },
+    }, { maxBuffer: 100 })
+
+    const oversized = await answer(internal, gzip, text, { ...html, "content-length": String(text.length) })
+    expect(oversized.headers.get("content-encoding")).toBe("gzip")
+    await oversized.arrayBuffer()
+    expect(streamSpy).toHaveBeenLastCalledWith(undefined, { flush: false })
+
+    const liveRes = await answer(internal, gzip, live("chunk-1", "chunk-2"))
+    expect(liveRes.headers.get("content-encoding")).toBe("gzip")
+    await liveRes.arrayBuffer()
+    expect(streamSpy).toHaveBeenLastCalledWith(undefined, { flush: true })
   })
 
   it("never calls stream() for live bodies on codecs with canFlush: false and forwards chunks immediately", async () => {
