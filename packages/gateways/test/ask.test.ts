@@ -296,6 +296,20 @@ describe("gateway.ask()", () => {
     expect(sentPrompts).toEqual(["Is it urgent?", "Is it spam?"])
   })
 
+  it("leaves caller metadata mutable and reads frozen accessors afresh", () => {
+    const metadata = { count: 0 }
+    const category = { ...ask.choice("Which?", { a: "First", b: "Second" }), metadata }
+    prepareJevQuestions({ category })
+    expect(Object.isFrozen(metadata)).toBe(false)
+
+    let prompt = "First?"
+    const check = Object.freeze({ ...ask.if(prompt), get instructions() { return prompt } })
+    const questions = Object.freeze({ check })
+    prepareJevQuestions(questions)
+    prompt = "Second?"
+    expect(prepareJevQuestions(questions)[0]!.advocaat.instructions).toBe(prompt)
+  })
+
   it("refreshes prepared question and choice order after reinsertion", () => {
     const criteria = { groceries: "Food shops.", rent: "Housing." }
     const category = ask.choice("Which category fits?", criteria)

@@ -365,10 +365,10 @@ function toAdvocaatQuestion(name: string, question: AskQuestion): AdvocaatQuesti
       return { criteria: question.criteria ? Object.fromEntries(Object.entries(question.criteria).map(([key, value]) => [key, toEntry(value)])) : undefined, instructions, type: "noul" }
     case "choice":
     case "switch":
-      return { ...question, instructions, criteria: Object.fromEntries(Object.entries(question.criteria).map(([key, value]) => [key, toEntry(value)])) }
+      return { type: question.type, instructions, criteria: Object.fromEntries(Object.entries(question.criteria).map(([key, value]) => [key, toEntry(value)])) }
     case "score": {
       const [first, second, ...rest] = question.criteria
-      return { ...question, instructions, criteria: [toEntry(first), toEntry(second), ...rest.map(toEntry)] }
+      return { type: question.type, instructions, criteria: [toEntry(first), toEntry(second), ...rest.map(toEntry)] }
     }
     case "if":
       return { instructions: question.instructions, threshold: question.threshold, type: "if" }
@@ -413,9 +413,13 @@ interface CachedPreparedQuestions {
 
 const preparedQuestionsCache = new WeakMap<AskQuestions, CachedPreparedQuestions>()
 
+function hasOnlyDataProperties(value: object): boolean {
+  return Object.values(Object.getOwnPropertyDescriptors(value)).every(descriptor => "value" in descriptor)
+}
+
 function isImmutableValue(value: unknown, depth = 0): boolean {
   if (typeof value !== "object" || value === null) return true
-  if (depth > 8 || !Object.isFrozen(value)) return false
+  if (depth > 8 || !Object.isFrozen(value) || !hasOnlyDataProperties(value)) return false
   if (Array.isArray(value)) return value.every(item => isImmutableValue(item, depth + 1))
   for (const key in value) {
     if (Object.hasOwn(value, key) && !isImmutableValue(Reflect.get(value, key), depth + 1)) return false
@@ -546,7 +550,7 @@ export function prepareJevQuestions(questions: AskQuestions): readonly PreparedQ
   if (cached && matchesPreparedCache(questions, cached)) return cached.prepared
   const prepared: PreparedQuestion[] = []
   const snapshots: CachedQuestionSnapshot[] = []
-  let cacheable = true
+  let cacheable = hasOnlyDataProperties(questions)
   let frozen = Object.isFrozen(questions)
   for (const [name, question] of Object.entries(questions)) {
     if (!isObject(question)) throw invalidQuestion(name)
@@ -561,7 +565,8 @@ export function prepareJevQuestions(questions: AskQuestions): readonly PreparedQ
     }))
     if (cacheable) {
       const inspected = snapshotQuestion(name, question)
-      cacheable = inspected.cacheable
+      cacheable = inspected.cacheable && hasOnlyDataProperties(question)
+        && (question.type === "if" || !question.criteria || hasOnlyDataProperties(question.criteria))
       frozen &&= inspected.frozen
       if (cacheable) snapshots.push(inspected.snapshot)
     }
