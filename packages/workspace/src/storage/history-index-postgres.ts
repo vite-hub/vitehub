@@ -218,8 +218,11 @@ export function postgresHistoryIndex(db: PostgresHistoryDatabase): HistoryIndex 
 
     async objectKeys(workspace, digests) {
       if (!digests.length) return []
-      const rows = await db.select({ key: objects.digest }).from(objects)
-        .where(and(eq(objects.workspace, workspace), gte(objects.size, 0), sql`${digestOf} in ${textValues(digests)}`))
+      const rows: Array<{ key: string }> = []
+      for (let offset = 0; offset < digests.length; offset += 500) {
+        rows.push(...await db.select({ key: objects.digest }).from(objects)
+          .where(and(eq(objects.workspace, workspace), gte(objects.size, 0), inArray(digestOf, digests.slice(offset, offset + 500)))))
+      }
       return rows.map(row => [row.key.slice(0, 64), row.key])
     },
 

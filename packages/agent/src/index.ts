@@ -46,7 +46,7 @@ import { installAgentRunners, type RunAgentInlineOptions } from "./internal/agen
 import { agentRunError, type AgentErrorCode } from "./run-errors.ts"
 import type { Result } from "@vite-hub/runtime"
 import type { UIMessage, UIMessageStreamOnEndCallback } from "ai"
-import { agentTelemetryWorkspaceSources, getAgentTelemetryConfiguration, observeAgentWorkspaceRevision, safeAgentTelemetryMetadata, setAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
+import { buildAgentTelemetryConfiguration, getAgentTelemetryConfiguration, markAgentTelemetryConfiguration, setAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent-workflow"
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
@@ -96,7 +96,6 @@ import { isResponse } from "./internal/response.ts"
 import { isNonAssistantText } from "./internal/output-content.ts"
 import { asUIMessageStreamMethod, cancellableAsyncIterableSource, isReadableStreamWithReader, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
 import { prepareAgentTools } from "./tool-runtime.ts"
-import { inspectAgentTools } from "./tool-inspection.ts"
 import { withAgentToolJsonSchema } from "./tool-schema.ts"
 import {
   agentInvocationJournalContentTraceLogSymbol,
@@ -138,7 +137,6 @@ import type {
   AgentDriver,
   AgentDriverKind,
   AgentInput,
-  AgentInspectionValue,
   AgentInvocationContextValues,
   AgentHookObserverHooks,
   AgentInvoker,
@@ -150,6 +148,7 @@ import type {
   AgentRuntimeContext,
   AgentRuntimeContextInput,
   AgentSettings,
+  AgentTelemetryConfiguration,
   AgentToolDefinition,
   AgentToolSchema,
   AgentToolSet,
@@ -1935,6 +1934,8 @@ async function createAgentInvocationContext<
   let runtimeContext: ResolvedAgentRuntimeContext<TRuntimeConfig> & { runEvents?: AgentRunEventPublisher } = tracedRuntimeContext
   let invoker = createFallbackAgentInvoker(context.run)
   let capabilityPreparationPending = true
+  let initialTelemetryConfiguration: AgentTelemetryConfiguration | undefined
+  let telemetryConfigurationCommitted = false
   let failureTelemetry = initialTelemetry
   let failureActivity: TraceActivityContext = { owner: "vitehub", phase: "setup" }
   let failureTraced = false
@@ -2111,15 +2112,18 @@ async function createAgentInvocationContext<
     if (!telemetryContentTraceLogWrapped && runtimeContext.traceLog && failureTelemetry.some(({ registration }) => agentTelemetryUsesContent(registration))) {
       runtimeContext = { ...runtimeContext, traceLog: agentContentTraceLog(runtimeContext.traceLog, telemetryInvocationId, context.run?.runId, runtimeContext.trace) }
     }
-    if (failureTelemetry.length || invocationJournal) await setAgentTelemetryConfiguration(invocationContext, {
-      agent: definition?.name ? { name: definition.name } : {},
-      capabilities: resolvedCapabilityDefinitions.map(capability => ({
-        id: capability.id,
-        ...(capability.inspection ? { inspection: capability.inspection } : {}),
-      })),
-      driver: { kind: driverKind },
-      runtime: { name: runtimeContext.runtime },
-    })
+    if (failureTelemetry.length || invocationJournal) {
+      initialTelemetryConfiguration = {
+        agent: definition?.name ? { name: definition.name } : {},
+        capabilities: resolvedCapabilityDefinitions.map(capability => ({
+          id: capability.id,
+          ...(capability.inspection ? { inspection: capability.inspection } : {}),
+        })),
+        driver: { kind: driverKind },
+        runtime: { name: runtimeContext.runtime },
+      }
+      markAgentTelemetryConfiguration(invocationContext)
+    }
     if (invocationJournal) {
       const journalTraceLog = invocationJournal.context.traceLog
       const journalKeepsInspection = invocationJournal.configuration === "content" || Boolean(journalTraceLog
@@ -2319,69 +2323,29 @@ async function createAgentInvocationContext<
       : undefined
 
     if (capabilities.registries.telemetry.length || invocationJournal) {
-      const capabilityTelemetryMetadata = new Map<string, Record<string, AgentInspectionValue>>()
-      const addCapabilityTelemetryMetadata = (id: string, metadata: unknown) => {
-        if (!capabilityTelemetryMetadata.has(id)) capabilityTelemetryMetadata.set(id, {})
-        const safeMetadata = safeAgentTelemetryMetadata(metadata)
-        if (!safeMetadata) return
-        capabilityTelemetryMetadata.set(id, { ...capabilityTelemetryMetadata.get(id), ...safeMetadata })
-      }
-      for (const capability of resolvedCapabilityDefinitions) {
-        addCapabilityTelemetryMetadata(capability.id, capability.metadata)
-      }
-      for (const contribution of capabilities.registries.telemetryMetadata) {
-        addCapabilityTelemetryMetadata(contribution.capabilityId, contribution.metadata)
-      }
       const settings = asAgentSettingsCarrier(definition)?.__vitehubAgentSettings
       const configuredDriver = settings ? normalizeAgentDriver(settings) : undefined
-      const toolOwners = new Map(capabilities.driverContributions
-        .filter(contribution => contribution.kind === "Capability tools")
-        .flatMap(contribution => (contribution.names || []).map(name => [name, contribution.capabilityId] as const)))
-      const inspectedTools = inspectAgentTools(tools)?.map(tool => ({
-        ...tool,
-        ...(toolOwners.has(transformed.originalNames.get(tool.name) ?? tool.name) ? { capabilityId: toolOwners.get(transformed.originalNames.get(tool.name) ?? tool.name) } : {}),
+      telemetryConfigurationCommitted = true
+      await setAgentTelemetryConfiguration(invocationContext, await buildAgentTelemetryConfiguration({
+        activeWorkspace,
+        activeWorkspaceDefinition,
+        agent: definition,
+        capabilities: resolvedCapabilityDefinitions,
+        channels: definition?.channels,
+        configuredDriverProvider: configuredDriver?.kind === "provider" ? configuredDriver.provider : undefined,
+        driverContributions: capabilities.driverContributions,
+        driverKind,
+        instructions,
+        runtimeName: runtimeContext.runtime,
+        telemetryMetadata: capabilities.registries.telemetryMetadata,
+        toolOriginalNames: transformed.originalNames,
+        tools,
+        workspaceMode,
       }))
-      const workspaceRevision = activeWorkspace && driverKind !== "provider"
-        ? await observeAgentWorkspaceRevision(activeWorkspace)
-        : undefined
-      await setAgentTelemetryConfiguration(invocationContext, {
-        agent: {
-          ...(definition?.name ? { name: definition.name } : {}),
-          ...(definition?.version ? { version: definition.version } : {}),
-        },
-        capabilities: [...capabilityTelemetryMetadata.entries()]
-          .map(([id, metadata]) => {
-            const inspection = resolvedCapabilityDefinitions.find(capability => capability.id === id)?.inspection
-            return { id, ...(inspection ? { inspection } : {}), ...(Object.keys(metadata).length ? { metadata } : {}) }
-          })
-          .sort((left, right) => left.id.localeCompare(right.id)),
-        ...(definition?.channels
-          ? {
-              channels: Object.entries(definition.channels)
-                .map(([id, channel]) => ({ id, kind: channel.kind }))
-                .sort((left, right) => left.id.localeCompare(right.id)),
-            }
-          : {}),
-        driver: {
-          kind: driverKind,
-          ...(configuredDriver?.kind === "provider" ? { provider: configuredDriver.provider } : {}),
-        },
-        ...(instructions ? { instructions: [instructions] } : {}),
-        runtime: {
-          name: runtimeContext.runtime,
-        },
-        ...(inspectedTools ? { tools: inspectedTools } : {}),
-        ...(activeWorkspaceDefinition
-          ? {
-              workspace: {
-                mode: workspaceMode,
-                ...(activeWorkspaceDefinition.name ? { name: activeWorkspaceDefinition.name } : {}),
-                ...(workspaceRevision ? { ref: workspaceRevision.ref, revision: workspaceRevision.id } : {}),
-                ...(activeWorkspaceDefinition.sources ? { sources: agentTelemetryWorkspaceSources(activeWorkspaceDefinition.sources) } : {}),
-              },
-            }
-          : {}),
-      })
+    }
+    else if (initialTelemetryConfiguration) {
+      telemetryConfigurationCommitted = true
+      await setAgentTelemetryConfiguration(invocationContext, initialTelemetryConfiguration)
     }
 
     telemetryScheduler = createAgentTelemetryScheduler(
@@ -2476,6 +2440,10 @@ async function createAgentInvocationContext<
     return invocation
   }
   catch (error) {
+    if (initialTelemetryConfiguration && !telemetryConfigurationCommitted) {
+      telemetryConfigurationCommitted = true
+      await setAgentTelemetryConfiguration(invocationContext, initialTelemetryConfiguration)
+    }
     capabilityPreparationPending = false
     await invocationContext.get(agentInvocationConfigurationUpdatedContextKey)?.()
     if (!failureTraced) {
