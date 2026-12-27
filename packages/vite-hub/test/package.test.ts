@@ -726,7 +726,7 @@ describe("framework package contract", () => {
     expect(consoleSearch).toContain('label: "Go to"');
     expect(consoleSearch).toContain("kbds: [...shortcut]");
     expect(consoleSearch).toContain(
-      'label: debouncedSearchTerm.value ? "Sessions" : "Recent sessions"',
+      'get label() { return debouncedSearchTerm.value ? "Sessions" : "Recent sessions" }',
     );
     expect(consoleSearch).not.toContain("prefix: debouncedSearchTerm.value");
     expect(consoleSearch).not.toContain("watch(debouncedSearchTerm");
