@@ -175,7 +175,7 @@ function ownerPackageImportSpecifier(name: string): string {
   return `${name}/${subpath.slice(2)}`
 }
 
-const pluginContext = {} as never
+const pluginContext = { resolve: (id: string) => id } as never
 const pluginResolveOptions = {} as never
 
 function pluginNames(plugins: PluginOption[]): string[] {
@@ -254,7 +254,7 @@ function providerAliasesFromCall(call: readonly unknown[] | undefined, index = 0
 }
 
 function resolveFacade(plugin: Plugin, id: string, importer = "/app/server.ts"): string | undefined {
-  const result = callHook(plugin.resolveId, [id, importer, pluginResolveOptions])
+  const result = filteredResolveId(plugin).call(pluginContext, id, importer, pluginResolveOptions)
   return typeof result === "string" ? result : undefined
 }
 

@@ -999,6 +999,19 @@ describe("pageToolsHtmlTransform streaming batching and chunk-boundary parity", 
     return { chunks: chunks.length, output }
   }
 
+  it("preserves partial UTF-8 across empty chunks after the body", async () => {
+    const bytes = new TextEncoder().encode("<body></body>🐸")
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, -3))
+        controller.enqueue(new Uint8Array())
+        controller.enqueue(bytes.subarray(-3))
+        controller.close()
+      },
+    })
+    await expect(new Response(stream.pipeThrough(pageToolsHtmlTransform(loaderTag))).text()).resolves.toBe(`<body>${loaderTag}</body>🐸`)
+  })
+
   it("emits at most one output chunk per input chunk on multi-tag HTML instead of per tag", async () => {
     const body = Array.from({ length: 120 }, (_, index) => `<article class="card" data-id="${index}"><h2>Item ${index}</h2><p>Copy <strong>bold</strong> and <a href="/p/${index}">link</a></p></article>`).join("")
     const html = `<!doctype html><html><head><title>Catalog</title></head><body><main>${body}</main></body></html>`

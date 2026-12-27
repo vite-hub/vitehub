@@ -399,8 +399,11 @@ describe("files and CLI", () => {
       expect(readEnvironmentReports(dir).map(report => report.environment).sort()).toEqual(["client", "nitro"])
       expect(readFileSync(join(bundleDir, "note.json"), "utf8")).toBe('{"keep":true}\n')
 
+      writeFileSync(join(dir, "package.json"), "{}")
+      writeFileSync(join(bundleDir, ".build"), "build-1\n../../package.json\nnote.json\n")
       const [client2] = nuxtBuild("build-2")
       writeEnvironmentReport(dir, client2!)
+      expect(readFileSync(join(dir, "package.json"), "utf8")).toBe("{}")
       expect(readEnvironmentReports(dir).map(report => `${report.build}:${report.environment}`)).toEqual(["build-2:client"])
       expect(readFileSync(join(bundleDir, "note.json"), "utf8")).toBe('{"keep":true}\n')
     }

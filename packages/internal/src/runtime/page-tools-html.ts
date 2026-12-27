@@ -166,8 +166,9 @@ export function pageToolsHtmlTransform(loader: string, late?: (nonce: string | u
 
   return new TransformStream({
     transform(chunk, controller) {
+      if (!chunk.byteLength) return
       if (done && !pending && !decoderPending) {
-        if (chunk.byteLength) controller.enqueue(chunk)
+        controller.enqueue(chunk)
         return
       }
       const decoded = decoder.decode(chunk, { stream: true })

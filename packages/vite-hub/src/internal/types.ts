@@ -142,6 +142,13 @@ export function viteHubTypesPlugin(options: ViteHubTypesPluginOptions = {}): Plu
   let sourcesPreparedInPass = false
   let expectedEnvironments = 0
   const completedEnvironments = new Set<string>()
+  function resetPass() {
+    buildStartRun = undefined
+    buildEndRun = undefined
+    sourcesPreparedInPass = false
+    completedEnvironments.clear()
+  }
+
   const prepareTypes: typeof writeViteHubTypes = async (typesOptions) => {
     await Promise.all((options.disabledTypeFiles ?? []).map(file => rm(resolve(typesOptions.projectRoot, ".vitehub", file), { force: true })))
     await writeViteHubTypes({ serverDirs, ...typesOptions })
@@ -170,13 +177,11 @@ export function viteHubTypesPlugin(options: ViteHubTypesPluginOptions = {}): Plu
       additionalProjectRoots = options.additionalProjectRoots?.map(root => resolve(config.root, root))
       // SAFETY: Vite's resolved config retains the ViteHub symbols added during the config hook.
       serverDirs = (config as ViteHubPluginConfig)[VITEHUB_SERVER_DIRS]
-      buildStartRun = undefined
-      buildEndRun = undefined
-      sourcesPreparedInPass = false
-      completedEnvironments.clear()
+      resetPass()
       expectedEnvironments = config.command === "build" && config.environments ? Object.keys(config.environments).length : 0
       await prepareTypes({ additionalProjectRoots, projectRoot })
     },
+    watchChange: resetPass,
     async buildStart() {
       if (!projectRoot) return
       if (buildStartRun) return await buildStartRun

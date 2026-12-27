@@ -313,7 +313,7 @@ export function frameworkDependencyResolver(
         if (providerFacade) return providerFacade
         if (id.startsWith("vite-hub/")) {
           const facade = getActiveAliases().get(id)
-          if (facade) return facade
+          if (facade) return this.resolve(facade, importer, { ...resolveOptions, skipSelf: true })
         }
         if (!isGeneratedImporter(importer)) return
         const nitroFallbackImporter = getNitroFallbackImporter(id)
