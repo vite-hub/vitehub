@@ -57,7 +57,7 @@ export function toRunFailedError(error: unknown): RunFailedError {
     code = undefined
   }
   return {
-    message: message.length > maxMessageLength ? `${message.slice(0, maxMessageLength)}…` : message,
+    message: message.length > maxMessageLength ? `${structuredClone(message.slice(0, maxMessageLength))}…` : message,
     ...(typeof code === "string" && code ? { code } : {}),
   }
 }
