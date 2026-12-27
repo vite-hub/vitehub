@@ -519,6 +519,25 @@ describe("Auth request instances", () => {
       await diffDb.$context
       expect(diffDb).not.toBe(first)
       expect(provider.betterAuth).toHaveBeenCalledTimes(4)
+
+      class PrivateEnv {
+        [key: string]: unknown
+        APP_URL = "https://app.example"
+        #secret: string
+        constructor(secret: string) { this.#secret = secret }
+        get SECRET() { return this.#secret }
+      }
+      const resolve = (env: Record<string, unknown>) => {
+        const req = request("https://app.example/private")
+        return authForRequest(req, requestEvent(req, env), definition)
+      }
+      const hidden = (secret: string) => Object.defineProperty({ APP_URL: "https://app.example" }, "SECRET", { value: secret })
+      for (const wrap of [(secret: string) => new PrivateEnv(secret), hidden]) {
+        const previous = resolve(wrap(secretA))
+        await previous.$context
+        expect(resolve(wrap(secretB))).not.toBe(previous)
+        expect(provider.betterAuth).toHaveBeenLastCalledWith(expect.objectContaining({ secret: secretB }))
+      }
     }
     finally {
       setAuthRuntimeEnvResolver(undefined, definition)
@@ -550,5 +569,17 @@ describe("Auth request instances", () => {
     const cfReq = request("https://one.example/f")
     await guard(requestEvent(cfReq, { VITEHUB_ADMINS: "github:3" }))
     expect(provider.betterAuth).toHaveBeenCalledTimes(4)
+
+    const direct = (secret: string) => {
+      const req = request("https://one.example/direct")
+      return authForRequest(req, requestEvent(req, { BETTER_AUTH_SECRET: secret }), definition)
+    }
+    const firstSecret = "first-cloudflare-secret-at-least-32-chars"
+    const secondSecret = "second-cloudflare-secret-at-least-32-chars"
+    const first = direct(firstSecret)
+    await first.$context
+    expect(direct(firstSecret)).toBe(first)
+    expect(direct(secondSecret)).not.toBe(first)
+    expect(provider.betterAuth).toHaveBeenLastCalledWith(expect.objectContaining({ secret: secondSecret }))
   })
 })

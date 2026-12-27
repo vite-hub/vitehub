@@ -291,15 +291,7 @@ interface StaticDeclaredKeyInfo {
 }
 
 const staticDeclaredKeyCache = new WeakMap<object, StaticDeclaredKeyInfo>()
-const staticBaseKeyIds = new Map<string, number>()
 let nextStaticBaseKeyId = 0
-
-function internStaticBaseKey(baseKey: string | undefined): number | undefined {
-  if (baseKey === undefined) return undefined
-  let id = staticBaseKeyIds.get(baseKey)
-  if (id === undefined) staticBaseKeyIds.set(baseKey, id = nextStaticBaseKeyId++)
-  return id
-}
 
 function getStaticDeclaredKeyInfo(declared: AuthRuntimeOptions & Record<string, unknown>): StaticDeclaredKeyInfo {
   let info = staticDeclaredKeyCache.get(declared)
@@ -332,7 +324,7 @@ function getStaticDeclaredKeyInfo(declared: AuthRuntimeOptions & Record<string, 
     const keyed = database === undefined ? declared : { ...declared, database: undefined }
     info = {
       cacheable: true,
-      baseKeyId: internStaticBaseKey(optionsKey([keyed, database ?? null])),
+      baseKeyId: optionsKey([keyed, database ?? null]) === undefined ? undefined : nextStaticBaseKeyId++,
       hasExplicitSecret: Boolean(declared.secret),
       hasExplicitSecrets: Boolean(declared.secrets),
       hasOwnSecretOrSecrets: Object.hasOwn(declared, "secret") || Object.hasOwn(declared, "secrets"),

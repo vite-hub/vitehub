@@ -75,18 +75,13 @@ export function optionsKey(value: unknown): string | undefined {
  */
 export function envRecordKey(record: Record<string, unknown> | undefined): string | undefined {
   if (record === undefined || record === null) return "null"
-  const symbols = Object.getOwnPropertySymbols(record)
-  for (let index = 0; index < symbols.length; index++) {
-    if (Object.prototype.propertyIsEnumerable.call(record, symbols[index]!)) return identityKey(record)
-  }
-  const plain = isPlainData(record)
-  let keys: string[]
-  if (plain) {
-    keys = Object.keys(record)
-  }
-  else {
-    keys = []
-    for (const key in record) keys.push(key)
+  if (Object.getOwnPropertySymbols(record).length > 0) return undefined
+  const keys = Object.keys(record)
+  if (Object.getOwnPropertyNames(record).length !== keys.length) return undefined
+  if (!isPlainData(record)) {
+    for (let proto = Reflect.getPrototypeOf(record); proto && proto !== Object.prototype; proto = Reflect.getPrototypeOf(proto)) {
+      if (Reflect.ownKeys(proto).some(key => key !== "constructor")) return undefined
+    }
     if (keys.length === 0) return identityKey(record)
   }
   if (keys.length > 1) keys.sort()

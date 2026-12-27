@@ -136,10 +136,14 @@ export function authForRequest(
   event?: ViteHubContext,
   definition: AuthDefinition = resolveDefaultDefinition(),
 ): RegisteredAuth {
-  if (!hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl() && getBaseURL()) {
+  const configuredURL = !hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl() && getBaseURL()
+  if (configuredURL) {
+    const resolved = resolveAuthOptions(definition, { event })
+    const key = resolved.providerKey
+    // SAFETY: The configured URL branch uses the registered Definition without request origin overrides.
     return requestProvider(definition, {
-      providerKey: "static",
-      get providerOptions() { return createBetterAuthOptions(definition) },
+      providerKey: key === undefined ? undefined : JSON.stringify([configuredURL, key]),
+      get providerOptions() { return resolved.providerOptions },
     }, request) as RegisteredAuth
   }
   // SAFETY: resolveRequestAuthOptions uses the same registered Definition that supplies the provider type.
