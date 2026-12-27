@@ -342,19 +342,17 @@ export async function replayWebhookInbox(
     const entries = [...indexedAttempts.entries()]
     const keys = entries.map(([id]) => webhookInboxKey(keyPrefix, id))
     const storedValues = await getManyInboxValues(state, keys)
-    const candidates: { indexed: number, key: string, stored: StoredWebhookInboxEntry }[] = []
+    const candidates: { indexed: number, key: string }[] = []
     for (let index = 0; index < entries.length; index++) {
       const stored = storedValues[index]
       if (!isStoredWebhookInboxEntry(stored)) continue
-      candidates.push({ indexed: entries[index]![1], key: keys[index]!, stored })
+      candidates.push({ indexed: entries[index]![1], key: keys[index]! })
     }
-    const owners = candidates.length ? await getManyInboxValues(state, candidates.map(candidate => `${candidate.key}:owner`)) : []
-    for (let index = 0; index < candidates.length; index++) {
-      const { indexed, key, stored } = candidates[index]!
+    for (const { indexed, key } of candidates) {
+      const [stored, owner] = await getManyInboxValues(state, [key, `${key}:owner`])
+      if (!isStoredWebhookInboxEntry(stored) || (isRecord(owner) && owner.settled === true)) continue
       const attempts = Math.max(stored.attempts, indexed)
       const fields = { attempts, deliveryScope: keyPrefix, inboxId: stored.id }
-      const owner = owners[index]
-      if (isRecord(owner) && owner.settled === true) continue
       if (attempts >= webhookInboxMaxAttempts) {
         logWebhookInbox("inbox.dropped", fields)
         await state.delete(key)

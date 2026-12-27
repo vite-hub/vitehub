@@ -201,11 +201,11 @@ function gmailChannel({ bodyLimit, connection, labels, options }: GmailChannelCo
           return { id, invocationId: await agentInvocationId(stableId, bound.agentName) }
         }))
         const uniqueInvocationIds = [...new Set(pairs.map(pair => pair.invocationId))]
-        const summaries = typeof bound.invocations.getSummaries === "function"
-          ? await bound.invocations.getSummaries(uniqueInvocationIds)
-          : (await Promise.all(uniqueInvocationIds.map(invocationId => bound.invocations.getSummary(invocationId)))).filter(
-            (summary): summary is AgentInvocationSummary => summary !== undefined,
-          )
+        const batch = typeof bound.invocations.getSummaries === "function"
+          ? await Promise.resolve().then(() => bound.invocations.getSummaries(uniqueInvocationIds)).catch(() => undefined)
+          : undefined
+        const summaries = batch ?? (await Promise.allSettled(uniqueInvocationIds.map(async id => await bound.invocations.getSummary(id))))
+          .flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : [])
         const byInvocationId = new Map(summaries.map(summary => [summary.id, summary]))
         const handled = new Set<string>()
         for (const pair of pairs) {

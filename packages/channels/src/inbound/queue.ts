@@ -324,6 +324,7 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
         if (!delivery) {
           if ((knownPending || !resuming) && ![...active.values()].some(item => item.queueId === id)) {
             const remaining = await registration.state.webhookDeliveries(registration.scope)
+            clearScopeGroups(id)
             if (remaining.length > 0) {
               const now = Date.now()
               let earliestAvailableAt: number | undefined
@@ -442,6 +443,10 @@ export function createWebhookQueue<Options, TState extends WebhookStateAdapter =
   const discoverTrackedScopes = async (defaultScopePrefix?: string) => {
     for (const [state, tracked] of trackedStates) {
       const persisted = new Set(await state.webhookDeliveryScopes())
+      for (const id of scopeConcurrencyGroups.keys()) {
+        const registration = registrations.get(id)
+        if (registration?.state === state && !persisted.has(registration.scope) && !draining.has(id) && ![...active.values()].some(item => item.queueId === id)) clearScopeGroups(id)
+      }
       if (!persisted.size) continue
       const drainedScopes = new Set<string>()
       if (tracked.scopes) {
