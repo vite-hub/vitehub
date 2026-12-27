@@ -294,6 +294,21 @@ describe.each([
     expect(batchTagReads[0]![0]).toHaveLength(2)
   })
 
+  it("rechecks shared tags when serializing a response spans milliseconds", async () => {
+    const app = new H3().get("/stream", defineCachedHandler(() => new Response(new ReadableStream({
+      pull(controller) {
+        tick()
+        controller.enqueue(new TextEncoder().encode("page"))
+        controller.close()
+      },
+    }, { highWaterMark: 0 })), { maxAge: 3600, tags: ["posts", "pages"], waitUntil }))
+    const reads = vi.spyOn(root(), "getItems")
+    expect(await (await app.fetch(new Request("http://localhost/stream"))).text()).toBe("page")
+    await settle()
+    expect(reads).toHaveBeenCalledTimes(2)
+    reads.mockRestore()
+  })
+
   it("batches multi-tag handler lookups and avoids double-fetching unchanged tags", async () => {
     const tags = Array.from({ length: 10 }, (_, index) => `tag-${index}`)
     let runs = 0

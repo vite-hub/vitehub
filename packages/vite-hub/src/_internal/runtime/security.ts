@@ -146,7 +146,25 @@ function guardNodeRequest(req: NodeServerRequest, res: NodeServerResponse | unde
     if (!overflow || emitted || !hasActiveReader()) return
     emitted = true
     rejectAbort?.(overflow)
-    if (req.listenerCount("error") > 0) req.emit("error", overflow)
+    if (req.listenerCount("error") === 0) return
+    if (!res || res.headersSent) {
+      req.emit("error", overflow)
+      return
+    }
+    const { writeHead, write, end, setHeader, flushHeaders } = res
+    Object.assign(res, {
+      writeHead: () => res,
+      write: () => true,
+      end: () => res,
+      setHeader: () => res,
+      flushHeaders: () => {},
+    })
+    try {
+      req.emit("error", overflow)
+    }
+    finally {
+      Object.assign(res, { writeHead, write, end, setHeader, flushHeaders })
+    }
   }
 
   const originalPush = req.push

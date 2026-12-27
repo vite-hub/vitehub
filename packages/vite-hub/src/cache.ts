@@ -206,7 +206,7 @@ export function defineCachedHandler(handler: EventHandler, opts: CachedHandlerOp
         const pendingWrite = takePendingWrite(rawHeader)
         const stamp = readTagHeader(rawHeader)
         if (!stamp) return true
-        if (sameTags(stamp.tags, state.tags) && state.checkedSeq === invalidationSeq && (!pendingWrite || pendingWrite.instant)) {
+        if (sameTags(stamp.tags, state.tags) && state.checkedSeq === invalidationSeq && (!pendingWrite || (pendingWrite.instant && Date.now() === state.checkedAt))) {
           return isNewer(state.times, stamp.start)
         }
         return await isNewerThanTags(stamp.tags, stamp.start)

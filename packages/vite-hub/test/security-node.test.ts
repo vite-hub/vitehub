@@ -270,6 +270,12 @@ describe("native Node security", () => {
         return
       }
       if (req.url === "/delayed") await new Promise(resolve => setTimeout(resolve, 20))
+      if (req.url === "/respond") {
+        req.on("error", () => {
+          res.writeHead(400)
+          res.end("bad request")
+        })
+      }
       if (req.url === "/observe") req.on("error", () => {})
       if (req.url === "/resume") {
         req.on("end", () => res.end("drained"))
@@ -286,7 +292,7 @@ describe("native Node security", () => {
       expect(JSON.parse(small.body)).toEqual({ size: 8 })
       expect(small.headers["x-frame-options"]).toBe("SAMEORIGIN")
 
-      for (const path of ["/", "/delayed", "/resume", "/observe"]) {
+      for (const path of ["/", "/delayed", "/resume", "/observe", "/respond"]) {
         const large = await send(path, { method: "POST", body: "x".repeat(64), length: false })
         expect(large.status, path).toBe(413)
         expect(large.headers["x-frame-options"], path).toBe("SAMEORIGIN")
