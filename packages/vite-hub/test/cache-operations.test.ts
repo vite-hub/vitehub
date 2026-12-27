@@ -145,6 +145,27 @@ describe("cache operations", () => {
     expect((await call("cache.delete", { prefix: ":" })).body).toMatchObject({ code: "CACHE_INVALID_INPUT", ok: false })
   })
 
+  it("lists entries at most 16 at a time", async () => {
+    const items = Array.from({ length: 50 }, (_, index) => [`group:page:${String(index).padStart(2, "0")}.json`, { value: index }] as const)
+    const map = new Map<string, unknown>(items)
+    let running = 0
+    let peak = 0
+    mount.storage = {
+      ...cacheMount(),
+      getKeys: async () => [...map.keys()],
+      getItem: async (key) => {
+        peak = Math.max(peak, ++running)
+        await setImmediate()
+        running--
+        return map.get(key)
+      },
+    }
+    const response = (await call("cache.list", { limit: 50 })).body as { ok: boolean, value: { entries: unknown[] } }
+    expect(response.ok).toBe(true)
+    expect(response.value.entries).toHaveLength(50)
+    expect(peak).toBe(16)
+  })
+
   it("removes the entries under a prefix 16 at a time", async () => {
     const items = new Set(Array.from({ length: 100 }, (_, index) => `group:page:${index}.json`))
     let running = 0

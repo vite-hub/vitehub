@@ -59,7 +59,7 @@ import { insertConsoleSection, resolveConsoleSectionIds, type ConsoleSectionId }
 import { consoleContributedSections, consoleDocumentEditorSectionIds, discoverConsoleEntrySections, isConsoleContributedSectionId } from "./console/contributions.ts"
 import { addConsoleRpcHandler } from "./console/nitro.ts"
 import { resolveConsoleHostedComments, resolveConsoleSiteAccess } from "./console/site-access.ts"
-import { serializeConsoleRefresh } from "./console/refresh.ts"
+import { serializeConsoleRefresh, shouldRefreshConsoleForPath } from "./console/refresh.ts"
 import { filterPluginOptions, flattenPlugins, pluginOptionHasName } from "./nuxt-plugin-options.ts"
 import { nuxtConsolePluginDiscovery } from "./console/nuxt-plugin-discovery.ts"
 import { assertConsoleAccess, assertConsoleProductionAuth, resolveConsoleOptions, resolveConsoleUrl, consoleInvocationRootPlugin, consoleAppModuleId, consoleOperationContributions, resolveConsoleAccessBuild, resolveGeneratedConsoleApp, reloadGeneratedServerModule, type ConsoleInvocationRootState } from "./console/vite.ts"
@@ -469,7 +469,8 @@ async function installConsole({
   if (writeGeneratedApp) await refreshAgentDefinitions()
   if (nuxt.options.dev && writeGeneratedApp) {
     (nuxt.options.watch ??= []).push(join(projectRoot, "console").replaceAll("\\", "/"))
-    onNuxtBuilderWatch(nuxt, async (_event, _path) => {
+    onNuxtBuilderWatch(nuxt, async (_event, path) => {
+      if (!shouldRefreshConsoleForPath(path, { discoveryRoot, extraRoots: [discovery.databaseDiscoveryRoot, discovery.queueDiscoveryRoot, discovery.rateLimitDiscoveryRoot, discovery.scheduleDiscoveryRoot, discovery.workflowDiscoveryRoot, discovery.workspaceDiscoveryRoot], projectRoot, scanDirs: [...(discovery.rateLimitScanDirs ?? []), ...(discovery.rateLimitServerDirs ?? [])], serverDirs })) return
       await (refreshResolvedApp() ?? refreshAgentDefinitions())
     })
   }

@@ -456,6 +456,50 @@ export async function emitTraceEvent<TContext extends RuntimeHostContext<any>>(
   })
 }
 
+const fallbackCloneSentinel: unique symbol = Symbol("fallback-clone")
+
+function tryClonePlainValue(value: unknown, seen: Set<object>, depth: number): unknown {
+  if (value === null || typeof value !== "object") return value
+  if (depth > 32 || seen.has(value)) return fallbackCloneSentinel
+  if (Array.isArray(value)) {
+    seen.add(value)
+    const out = Array.from({ length: value.length })
+    for (let index = 0; index < value.length; index += 1) {
+      if (index in value) {
+        const cloned = tryClonePlainValue(value[index], seen, depth + 1)
+        if (cloned === fallbackCloneSentinel) {
+          seen.delete(value)
+          return fallbackCloneSentinel
+        }
+        out[index] = cloned
+      }
+    }
+    seen.delete(value)
+    return out
+  }
+  const proto: unknown = Object.getPrototypeOf(value)
+  if (proto !== null && Object.getPrototypeOf(proto) !== null) return fallbackCloneSentinel
+  seen.add(value)
+  const out: Record<string, unknown> = proto === null ? Object.create(null) : {}
+  for (const [key, item] of Object.entries(value)) {
+    const cloned = tryClonePlainValue(item, seen, depth + 1)
+    if (cloned === fallbackCloneSentinel) {
+      seen.delete(value)
+      return fallbackCloneSentinel
+    }
+    if (key === "__proto__") Object.defineProperty(out, key, { configurable: true, enumerable: true, value: cloned, writable: true })
+    else out[key] = cloned
+  }
+  seen.delete(value)
+  return out
+}
+
+function clonePublicPayloadValue(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value
+  const fast = tryClonePlainValue(value, new Set(), 0)
+  return fast === fallbackCloneSentinel ? structuredClone(value) : fast
+}
+
 export function createTraceEventLog(options: TraceEventLogOptions = {}): TraceEventLog {
   const content = options.content || "metadata"
   const entries: TraceEventLogEntry[] = []
@@ -466,7 +510,7 @@ export function createTraceEventLog(options: TraceEventLogOptions = {}): TraceEv
     if (entry.attributes) copy.attributes = { ...entry.attributes }
     if (entry.payload) {
       copy.payload = entry.payload.visibility === "public"
-        ? { value: structuredClone(entry.payload.value), visibility: "public" }
+        ? { value: clonePublicPayloadValue(entry.payload.value), visibility: "public" }
         : { ...entry.payload }
       if (copy.payload.visibility === "public" && copy.attributes) {
         copy.attributes["vitehub.payload.value"] = copy.payload.value
@@ -478,7 +522,7 @@ export function createTraceEventLog(options: TraceEventLogOptions = {}): TraceEv
     async append(event) {
       const entry = normalizeTraceEvent(event, entries.length + 1, content)
       entries.push(entry)
-      await options.onEntry?.(cloneEntry(entry))
+      if (options.onEntry) await options.onEntry(cloneEntry(entry))
       return cloneEntry(entry)
     },
     entries() {
@@ -543,18 +587,25 @@ function isTraceRunFailureEvidence(event: TraceEventLogEntry): boolean {
 }
 
 export function deriveTraceRuns(events: Iterable<TraceEventLogEntry>): TraceRunView[] {
-  const groups = new Map<string, TraceEventLogEntry[]>()
+  const groups = new Map<string, { entries: TraceEventLogEntry[], lastSequence: number, sorted: boolean }>()
   for (const event of events) {
     const id = runId(event)
     const group = groups.get(id)
-    if (group) group.push(event)
-    else groups.set(id, [event])
+    if (group) {
+      if (event.sequence < group.lastSequence) group.sorted = false
+      group.lastSequence = event.sequence
+      group.entries.push(event)
+    }
+    else {
+      groups.set(id, { entries: [event], lastSequence: event.sequence, sorted: true })
+    }
   }
 
   return [...groups.entries()].map(([id, group]) => {
-    const sorted = group.sort((a, b) => a.sequence - b.sequence)
+    const sorted = group.sorted ? group.entries : group.entries.sort((a, b) => a.sequence - b.sequence)
     const first = sorted[0]!
     const steps = new Map<string, TraceStepView>()
+    const stepStartMs = new Map<string, number>()
     for (const event of sorted) {
       const id = stepId(event)
       if (!id) continue
@@ -574,21 +625,42 @@ export function deriveTraceRuns(events: Iterable<TraceEventLogEntry>): TraceRunV
         continue
       }
       existing.events.push(event)
-      const attributes = { ...existing.attributes }
-      if (event.attributes?.["vitehub.payload.visibility"] !== undefined) {
-        delete attributes["vitehub.payload.summary"]
-        delete attributes["vitehub.payload.value"]
-        delete attributes["vitehub.payload.visibility"]
+      const eventAttributes = event.attributes
+      if (eventAttributes) {
+        let attributes = existing.attributes
+        if (attributes && eventAttributes["vitehub.payload.visibility"] !== undefined) {
+          delete attributes["vitehub.payload.summary"]
+          delete attributes["vitehub.payload.value"]
+          delete attributes["vitehub.payload.visibility"]
+        }
+        for (const key in eventAttributes) {
+          if (!Object.hasOwn(eventAttributes, key) || key === "vitehub.activity.owner" || key === "vitehub.activity.phase") continue
+          attributes ??= {}
+          attributes[key] = eventAttributes[key]
+        }
+        let hasKeys = false
+        if (attributes) {
+          for (const _key in attributes) {
+            hasKeys = true
+            break
+          }
+        }
+        existing.attributes = hasKeys ? attributes : undefined
       }
-      existing.attributes = stepTraceAttributes({ ...attributes, ...event.attributes })
       if (status !== "running") {
         existing.endTime = event.timestamp
         existing.status = status
-        existing.durationMs = durationMs(existing.startTime, existing.endTime)
+        let startMs = stepStartMs.get(id)
+        if (startMs === undefined) {
+          startMs = millis(existing.startTime)
+          stepStartMs.set(id, startMs)
+        }
+        const diff = millis(existing.endTime) - startMs
+        existing.durationMs = Number.isFinite(diff) && diff >= 0 ? diff : undefined
       }
     }
 
-    const terminal = sorted.slice().reverse().find(isTraceRunTerminal)
+    const terminal = sorted.findLast(isTraceRunTerminal)
     const failed = sorted.some(isTraceRunFailureEvidence)
     const status: TraceRunStatus = failed || (terminal && isTraceRunError(terminal))
       ? "failed"
@@ -610,16 +682,32 @@ export function deriveTraceRuns(events: Iterable<TraceEventLogEntry>): TraceRunV
   })
 }
 
-function traceRunTraceId(run: TraceRunView): string {
-  return firstString(...run.events.map(event => event.trace?.id), run.id) || run.id
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined
 }
 
-function traceRunParentId(run: TraceRunView): string | undefined {
-  return firstString(...run.events.map(event => event.trace?.parentId))
+function isExcludedAggregateAttributeKey(key: string): boolean {
+  return key === "vitehub.activity.owner"
+    || key === "vitehub.activity.phase"
+    || key === "vitehub.payload.summary"
+    || key === "vitehub.payload.value"
+    || key === "vitehub.payload.visibility"
+}
+
+function traceRunTraceId(run: TraceRunView): string {
+  for (const event of run.events) {
+    const id = nonEmptyString(event.trace?.id)
+    if (id) return id
+  }
+  return run.id
 }
 
 function traceRunSpanId(run: TraceRunView): string {
-  return firstString(...run.events.map(event => event.attributes?.["agent.invocation.id"]), run.id) || run.id
+  for (const event of run.events) {
+    const id = nonEmptyString(event.attributes?.["agent.invocation.id"])
+    if (id) return id
+  }
+  return run.id
 }
 
 function stepSpanId(runSpanId: string, stepId: string): string {
@@ -733,30 +821,63 @@ export function traceEventsToOpenTelemetrySpans(events: Iterable<TraceEventLogEn
     attributes: traceEventAttributes(entry, options.content === "metadata" ? "metadata" : "content"),
   }))
   return deriveTraceRuns(entries).flatMap((run) => {
-    const rawParentSpanId = firstString(...run.events.map(event => event.attributes?.["agent.invocation.parent.invocation.id"])) ?? traceRunParentId(run)
-    const rawTraceId = traceRunTraceId(run)
-    const parentToolId = firstString(...run.events.map(event => event.attributes?.["agent.invocation.parent.tool.id"]))
+    let rawParentInvocationId: string | undefined
+    let rawTraceParentId: string | undefined
+    let rawTraceId: string | undefined
+    let parentToolId: string | undefined
+    let rawRunSpanId: string | undefined
+    let errorMessage: string | undefined
+    let runAttrs: Record<string, unknown> | undefined
+    const runSpanEvents: OpenTelemetrySpanEventView[] = []
+
+    for (const event of run.events) {
+      const attrs = event.attributes
+      if (rawParentInvocationId === undefined && attrs) rawParentInvocationId = nonEmptyString(attrs["agent.invocation.parent.invocation.id"])
+      if (rawTraceParentId === undefined) rawTraceParentId = nonEmptyString(event.trace?.parentId)
+      if (rawTraceId === undefined) rawTraceId = nonEmptyString(event.trace?.id)
+      if (parentToolId === undefined && attrs) parentToolId = nonEmptyString(attrs["agent.invocation.parent.tool.id"])
+      if (rawRunSpanId === undefined && attrs) rawRunSpanId = nonEmptyString(attrs["agent.invocation.id"])
+      if (attrs) {
+        const message = nonEmptyString(attrs["error.message"])
+        if (message !== undefined) errorMessage = message
+      }
+      if (!stepId(event)) {
+        if (attrs) {
+          for (const key in attrs) {
+            if (!Object.hasOwn(attrs, key) || isExcludedAggregateAttributeKey(key)) continue
+            runAttrs ??= {}
+            runAttrs[key] = attrs[key]
+          }
+        }
+        runSpanEvents.push({
+          ...(attrs ? { attributes: attrs } : {}),
+          name: event.name,
+          time: event.timestamp,
+        })
+      }
+    }
+
+    const rawParentSpanId = rawParentInvocationId ?? rawTraceParentId
+    const resolvedTraceId = rawTraceId ?? run.id
     const parentRunSpanId = rawParentSpanId ? openTelemetryId(rawParentSpanId, 16) : undefined
     const parentSpanId = parentRunSpanId && parentToolId ? stepSpanId(parentRunSpanId, parentToolId) : parentRunSpanId
-    const spanId = openTelemetryId(traceRunSpanId(run), 16)
-    const traceId = openTelemetryId(rawTraceId, 32)
-    const attributes = aggregateTraceAttributes(Object.assign({}, ...run.events.filter(event => !stepId(event)).map(event => event.attributes || {})))
-    const spanEvents = (events: TraceEventLogEntry[]): OpenTelemetrySpanEventView[] => events.map(event => ({
+    const spanId = openTelemetryId(rawRunSpanId ?? run.id, 16)
+    const traceId = openTelemetryId(resolvedTraceId, 32)
+    const spanEvents = (stepEvents: TraceEventLogEntry[]): OpenTelemetrySpanEventView[] => stepEvents.map(event => ({
       ...(event.attributes ? { attributes: event.attributes } : {}),
       name: event.name,
       time: event.timestamp,
     }))
-    const errorMessage = firstString(...run.events.slice().reverse().map(event => event.attributes?.["error.message"]))
     return [
       {
         attributes: {
-          ...attributes,
+          ...runAttrs,
           "vitehub.run.id": run.id,
           ...(rawParentSpanId ? { "vitehub.trace.parentId": rawParentSpanId } : {}),
-          "vitehub.trace.id": rawTraceId,
+          "vitehub.trace.id": resolvedTraceId,
         },
         endTime: run.endTime,
-        events: spanEvents(run.events.filter(event => !stepId(event))),
+        events: runSpanEvents,
         name: "vitehub.run",
         ...(parentSpanId ? { parentSpanId } : {}),
         spanId,

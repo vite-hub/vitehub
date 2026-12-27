@@ -127,13 +127,15 @@ interface RuntimePackageSelection {
 async function copyNodeRuntimePackageGroups(outputNodeModules: string, rootDir: string, groups: NodeRuntimePackage[][]): Promise<void> {
   const selected = new Map<string, RuntimePackageSelection>()
   const requested = new Map<string, string>()
+  const manifests = new Map<string, RuntimePackageManifest>()
+  const realpaths = new Map<string, string>()
   for (const packages of groups) {
     const visited = new Set<string>()
     const expanded = new Set<string>()
     for (const runtimePackage of packages) {
       const resolveFrom = runtimePackage.resolveFrom ?? join(rootDir, "package.json")
       const resolver = createRequire(resolveFrom)
-      const packageJsonPath = await selectRuntimePackage(runtimePackage.name, resolver, dirname(resolveFrom), selected, visited, expanded, runtimePackage)
+      const packageJsonPath = await selectRuntimePackage(runtimePackage.name, resolver, dirname(resolveFrom), selected, visited, expanded, manifests, realpaths, runtimePackage)
       if (!packageJsonPath) continue
       const previous = requested.get(runtimePackage.name)
       if (previous && previous !== packageJsonPath) {
@@ -142,13 +144,28 @@ async function copyNodeRuntimePackageGroups(outputNodeModules: string, rootDir: 
       requested.set(runtimePackage.name, packageJsonPath)
     }
   }
-  for (const [name, { packageJson, packageJsonPath, resolver }] of selected) {
+  const nftCache: Record<string, unknown> = {}
+  await runBounded(selected.entries(), 8, async ([name, { packageJson, packageJsonPath, resolver }]) => {
     const packageDir = dirname(packageJsonPath)
     const targetDir = join(outputNodeModules, ...name.split("/"))
     await rm(targetDir, { force: true, recursive: true })
-    const copiedTrace = await copyTracedPackageFiles(name, resolver, packageDir, packageJsonPath, packageJson, targetDir)
+    const copiedTrace = await copyTracedPackageFiles(name, resolver, packageDir, packageJsonPath, packageJson, targetDir, nftCache)
     if (!copiedTrace) await copyRuntimePackageFiles(packageDir, targetDir)
+  })
+}
+
+async function readRuntimeManifest(
+  resolvedPackageJsonPath: string,
+  manifests: Map<string, RuntimePackageManifest>,
+): Promise<RuntimePackageManifest> {
+  let manifest = manifests.get(resolvedPackageJsonPath)
+  if (!manifest) {
+    const parsedPackageJson: unknown = JSON.parse(await readFile(resolvedPackageJsonPath, "utf8"))
+    // SAFETY: parsePackageJson establishes the object boundary; package metadata fields are optional and consumed defensively below.
+    manifest = parsePackageJson(parsedPackageJson, resolvedPackageJsonPath) as RuntimePackageManifest
+    manifests.set(resolvedPackageJsonPath, manifest)
   }
+  return manifest
 }
 
 async function selectRuntimePackage(
@@ -158,6 +175,8 @@ async function selectRuntimePackage(
   selected: Map<string, RuntimePackageSelection>,
   visited: Set<string>,
   expanded: Set<string>,
+  manifests: Map<string, RuntimePackageManifest>,
+  realpaths: Map<string, string>,
   options: NodeRuntimePackage = { name },
 ): Promise<string | undefined> {
   const packageJsonPath = await resolvePackageJson(name, resolver, fromDir)
@@ -166,18 +185,22 @@ async function selectRuntimePackage(
     throw buildDiagnostics.INTERNAL_B0046({ message: `Could not resolve package.json for ${name}.` })
   }
 
-  const resolvedPackageJsonPath = await realpath(packageJsonPath)
+  let resolvedPackageJsonPath = realpaths.get(packageJsonPath)
+  if (!resolvedPackageJsonPath) {
+    resolvedPackageJsonPath = await realpath(packageJsonPath)
+    realpaths.set(packageJsonPath, resolvedPackageJsonPath)
+  }
   const packageDir = dirname(resolvedPackageJsonPath)
-  const parsedPackageJson: unknown = JSON.parse(await readFile(resolvedPackageJsonPath, "utf8"))
-  // SAFETY: parsePackageJson establishes the object boundary; package metadata fields are optional and consumed defensively below.
-  const packageJson = parsePackageJson(parsedPackageJson, resolvedPackageJsonPath) as RuntimePackageManifest
   const packageKey = `${name}\0${resolvedPackageJsonPath}`
+  const expansionKey = `${packageKey}\0${options.includePeerDependencies ? "peers" : "dependencies"}`
+  if (visited.has(packageKey) && expanded.has(expansionKey)) return resolvedPackageJsonPath
+
+  const packageJson = await readRuntimeManifest(resolvedPackageJsonPath, manifests)
   if (!visited.has(packageKey)) {
     visited.add(packageKey)
     selected.set(name, { packageJson, packageJsonPath: resolvedPackageJsonPath, resolver })
   }
 
-  const expansionKey = `${packageKey}\0${options.includePeerDependencies ? "peers" : "dependencies"}`
   if (expanded.has(expansionKey)) return resolvedPackageJsonPath
   expanded.add(expansionKey)
 
@@ -196,7 +219,7 @@ async function selectRuntimePackage(
   }
 
   for (const dependencyName of dependencyNames) {
-    await selectRuntimePackage(dependencyName, packageRequire, packageDir, selected, visited, expanded, {
+    await selectRuntimePackage(dependencyName, packageRequire, packageDir, selected, visited, expanded, manifests, realpaths, {
       includePeerDependencies: options.includePeerDependencies,
       name: dependencyName,
       optional: optionalDependencyNames.has(dependencyName) && !requiredPeerDependencyNames.has(dependencyName),
@@ -212,6 +235,7 @@ async function copyTracedPackageFiles(
   packageJsonPath: string,
   packageJson: { exports?: unknown, main?: string, module?: string },
   targetDir: string,
+  cache: Record<string, unknown>,
 ): Promise<boolean> {
   const entries = await resolvePackageTraceEntries(name, resolver, packageDir, packageJson)
   if (!entries) return false
@@ -219,6 +243,7 @@ async function copyTracedPackageFiles(
   const nodeFileTrace = await loadNodeFileTrace()
   const { fileList } = await nodeFileTrace([...entries], {
     base: packageDir,
+    cache,
     conditions: ["node"],
     exportsOnly: true,
     processCwd: packageDir,

@@ -11,7 +11,7 @@ import type { Rolldown } from "vite"
 import type { ViteAlias } from "./bundle-options.ts"
 import { bundleEsmEntry } from "./rolldown.ts"
 import { publishProviderSourcesToDeploymentOutputs } from "./provider-output-sources.ts"
-import { copyRuntimePackageFiles } from "./runtime-package-files.ts"
+import { copyRuntimePackageFiles, runBounded } from "./runtime-package-files.ts"
 import { scanModule, walk } from "./scan-module.ts"
 import type { CallExpression, Expression, NewExpression, Node, ScannedModule } from "./scan-module.ts"
 import { buildDiagnostics } from "../build-diagnostics.ts"
@@ -662,20 +662,40 @@ function parseRuntimePackageJson(source: string): RuntimePackageJson {
   }
 }
 
-async function loadSemver() {
-  const [{ default: satisfies }, { default: validRange }] = await Promise.all([
-    import("semver/functions/satisfies.js"),
-    import("semver/ranges/valid.js"),
-  ])
-  return { satisfies, validRange }
-}
+let semverPromise: Promise<{ satisfies: (version: string, range: string) => boolean, validRange: (range: string) => string | null }> | undefined
+const loadSemver = () => semverPromise ??= Promise.all([
+  import("semver/functions/satisfies.js"),
+  import("semver/ranges/valid.js"),
+]).then(([{ default: satisfies }, { default: validRange }]) => ({ satisfies, validRange }))
 
 function normalizePeerRange(range: string, validRange: (range: string) => string | null): string | null {
   if (validRange(range)) return range
   if (range === "workspace:" || range === "workspace:*") return "*"
   const workspaceRange = range.startsWith("workspace:") ? range.slice("workspace:".length) : undefined
-  if (workspaceRange && validRange(workspaceRange)) return workspaceRange
-  return null
+  return workspaceRange && validRange(workspaceRange) ? workspaceRange : null
+}
+
+interface DenoCopyContext {
+  copyTasks: Map<string, string>
+  manifests: Map<string, RuntimePackageJson>
+  realpaths: Map<string, string>
+  stagedManifests: Map<string, string>
+}
+
+async function resolveRealpath(path: string, cache: Map<string, string>): Promise<string> {
+  const cached = cache.get(path)
+  if (cached) return cached
+  const resolved = await realpath(path)
+  cache.set(path, resolved)
+  return resolved
+}
+
+async function readCachedRuntimePackageJson(resolvedPath: string, cache: Map<string, RuntimePackageJson>): Promise<RuntimePackageJson> {
+  const cached = cache.get(resolvedPath)
+  if (cached) return cached
+  const manifest = parseRuntimePackageJson(await readFile(resolvedPath, "utf8"))
+  cache.set(resolvedPath, manifest)
+  return manifest
 }
 
 async function copyRuntimePackagesToNodeModules(options: { outputNodeModules: string, packages: RuntimePackage[], rootDir: string }): Promise<void> {
@@ -684,35 +704,41 @@ async function copyRuntimePackagesToNodeModules(options: { outputNodeModules: st
   const stagedTargets = new Set<string>()
   const ownedTargets = new Set<string>()
   const rootPackagePaths = new Map<string, { hoistedPeer: boolean, path: string, peerRanges: (string | null)[], version?: string }>()
+  const context: DenoCopyContext = { copyTasks: new Map(), manifests: new Map(), realpaths: new Map(), stagedManifests: new Map() }
   const resolver = createRequire(join(options.rootDir, "package.json"))
   const packages = options.packages.toSorted((a, b) => Number(Boolean(b.packageJsonPath)) - Number(Boolean(a.packageJsonPath)))
   for (const runtimePackage of packages) {
     if (!runtimePackage.packageJsonPath) continue
-    const packageJsonPath = await realpath(runtimePackage.packageJsonPath)
-    const packageJson = parseRuntimePackageJson(await readFile(packageJsonPath, "utf8"))
-    rootPackagePaths.set(runtimePackage.name, {
-      hoistedPeer: false,
-      path: packageJsonPath,
-      peerRanges: [],
-      version: packageJson.version,
-    })
+    const packageJsonPath = await resolveRealpath(runtimePackage.packageJsonPath, context.realpaths)
+    const packageJson = await readCachedRuntimePackageJson(packageJsonPath, context.manifests)
+    rootPackagePaths.set(runtimePackage.name, { hoistedPeer: false, path: packageJsonPath, peerRanges: [], version: packageJson.version })
   }
   for (const runtimePackage of packages) {
     const targetDir = join(options.outputNodeModules, ...runtimePackage.name.split("/"))
     let selectedPackage = runtimePackage
     if (!runtimePackage.packageJsonPath && stagedTargets.has(targetDir)) {
-      const stagedPackageJsonPath = await resolvePackageJson(
-        runtimePackage.name,
-        createRequire(join(options.outputNodeModules, "package.json")),
-        options.outputNodeModules,
-      )
+      const stagedPackageJsonPath = context.stagedManifests.get(targetDir) ?? await resolvePackageJson(runtimePackage.name, createRequire(join(options.outputNodeModules, "package.json")), options.outputNodeModules)
       if (stagedPackageJsonPath) selectedPackage = { ...runtimePackage, packageJsonPath: stagedPackageJsonPath }
     }
-    await copyPackageToNodeModules(runtimePackage.name, resolver, options.rootDir, options.outputNodeModules, options.outputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, selectedPackage)
+    await copyPackageToNodeModules(runtimePackage.name, resolver, options.rootDir, options.outputNodeModules, options.outputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, context, selectedPackage)
+  }
+  const byDepth = new Map<number, Array<[string, string]>>()
+  const marker = `${sep}node_modules${sep}`
+  for (const entry of context.copyTasks) {
+    const depth = entry[0].slice(options.outputNodeModules.length).split(marker).length - 1
+    const level = byDepth.get(depth) ?? []
+    level.push(entry)
+    byDepth.set(depth, level)
+  }
+  for (const depth of [...byDepth.keys()].sort((a, b) => a - b)) {
+    await runBounded(byDepth.get(depth)!, 8, async ([targetDir, packageDir]) => {
+      await rm(targetDir, { force: true, recursive: true })
+      await copyRuntimePackageFiles(packageDir, targetDir)
+    })
   }
 }
 
-async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, fromDir: string, outputNodeModules: string, rootOutputNodeModules: string, copied: Set<string>, staged: Set<string>, stagedTargets: Set<string>, ownedTargets: Set<string>, rootPackagePaths: Map<string, { hoistedPeer: boolean, path: string, peerRanges: (string | null)[], version?: string }>, options: RuntimePackage): Promise<void> {
+async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, fromDir: string, outputNodeModules: string, rootOutputNodeModules: string, copied: Set<string>, staged: Set<string>, stagedTargets: Set<string>, ownedTargets: Set<string>, rootPackagePaths: Map<string, { hoistedPeer: boolean, path: string, peerRanges: (string | null)[], version?: string }>, context: DenoCopyContext, options: RuntimePackage): Promise<void> {
   let packageJsonPath = options.packageJsonPath
   if (packageJsonPath) {
     try {
@@ -723,14 +749,15 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
       packageJsonPath = undefined
     }
   }
+  const targetDir = join(outputNodeModules, ...name.split("/"))
   packageJsonPath ??= await resolvePackageJson(name, resolver, fromDir)
-  packageJsonPath ??= await resolvePackageJson(name, createRequire(join(outputNodeModules, "package.json")), outputNodeModules)
+  packageJsonPath ??= context.stagedManifests.get(targetDir) ?? await resolvePackageJson(name, createRequire(join(outputNodeModules, "package.json")), outputNodeModules)
   if (!packageJsonPath) {
     if (options.optional) return
     throw buildDiagnostics.INTERNAL_B0021({ message: "Could not resolve package.json for " + name + "." })
   }
-  let resolvedPackageJsonPath = await realpath(packageJsonPath)
-  let packageJson = parseRuntimePackageJson(await readFile(resolvedPackageJsonPath, "utf8"))
+  let resolvedPackageJsonPath = await resolveRealpath(packageJsonPath, context.realpaths)
+  let packageJson = await readCachedRuntimePackageJson(resolvedPackageJsonPath, context.manifests)
   if (outputNodeModules === rootOutputNodeModules) {
     const { satisfies, validRange } = await loadSemver()
     const existingPath = rootPackagePaths.get(name)
@@ -739,7 +766,7 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
     if (existingPath && existingPath.path !== resolvedPackageJsonPath && (existingPath.hoistedPeer || options.hoistedPeer)) {
       if (existingPath.version && satisfiesPeerRanges(existingPath.version)) {
         resolvedPackageJsonPath = existingPath.path
-        packageJson = parseRuntimePackageJson(await readFile(resolvedPackageJsonPath, "utf8"))
+        packageJson = await readCachedRuntimePackageJson(resolvedPackageJsonPath, context.manifests)
       } else if (!existingPath.hoistedPeer || !packageJson.version || !satisfiesPeerRanges(packageJson.version)) {
         throw buildDiagnostics.INTERNAL_B0022({ message: `Conflicting runtime package installations for ${name}: ${existingPath.path} and ${resolvedPackageJsonPath}.` })
       }
@@ -754,18 +781,17 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
   const packageDir = dirname(resolvedPackageJsonPath)
   const packageKey = name + "\0" + resolvedPackageJsonPath
   if (copied.has(packageKey)) return
-  const targetDir = join(outputNodeModules, ...name.split("/"))
   if (!options.ownsTarget && ownedTargets.has(targetDir)) return
   if (options.ownsTarget) ownedTargets.add(targetDir)
   const stagedKey = packageKey + "\0" + targetDir
   if (staged.has(stagedKey)) return
   copied.add(packageKey)
   if (resolve(packageDir) !== resolve(targetDir)) {
-    await rm(targetDir, { force: true, recursive: true })
-    await copyRuntimePackageFiles(packageDir, targetDir)
+    context.copyTasks.set(targetDir, packageDir)
   }
   staged.add(stagedKey)
   stagedTargets.add(targetDir)
+  context.stagedManifests.set(targetDir, resolvedPackageJsonPath)
   const packageRequire = createRequire(resolvedPackageJsonPath)
   const optionalDependencyNames = new Set(Object.keys(packageJson.optionalDependencies || {}))
   const dependencyNames = new Set(
@@ -775,7 +801,7 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
     for (const dependencyName of Object.keys(packageJson.optionalDependencies || {})) {
       const dependencyPackageJsonPath = await resolvePackageJson(dependencyName, packageRequire, packageDir)
       if (!dependencyPackageJsonPath) continue
-      const dependencyPackageJson = parseRuntimePackageJson(await readFile(dependencyPackageJsonPath, "utf8"))
+      const dependencyPackageJson = await readCachedRuntimePackageJson(await resolveRealpath(dependencyPackageJsonPath, context.realpaths), context.manifests)
       if (supportsDenoRuntime(dependencyPackageJson)) dependencyNames.add(dependencyName)
     }
   }
@@ -785,7 +811,7 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
     const dependencyNodeModules = hoistOptionalDependency
       ? outputNodeModules
       : join(targetDir, "node_modules")
-    await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, dependencyNodeModules, rootOutputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, {
+    await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, dependencyNodeModules, rootOutputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, context, {
       hoistOptionalDependencies: hoistOptionalDependency,
       includeOptionalDependencies: options.includeOptionalDependencies,
       includePeerDependencies: options.includePeerDependencies,
@@ -797,7 +823,7 @@ async function copyPackageToNodeModules(name: string, resolver: NodeJS.Require, 
   if (options.includePeerDependencies) {
     for (const dependencyName of Object.keys(packageJson.peerDependencies || {})) {
       if (packageJson.peerDependenciesMeta?.[dependencyName]?.optional) continue
-      await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, rootOutputNodeModules, rootOutputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, {
+      await copyPackageToNodeModules(dependencyName, packageRequire, packageDir, rootOutputNodeModules, rootOutputNodeModules, copied, staged, stagedTargets, ownedTargets, rootPackagePaths, context, {
         hoistedPeer: true,
         includeOptionalDependencies: options.includeOptionalDependencies,
         includePeerDependencies: true,

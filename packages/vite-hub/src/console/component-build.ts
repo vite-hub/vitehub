@@ -2,7 +2,8 @@
  * Compile a plugin browser export or a local Vue page without running the app's Vite plugins a second time.
  * The ESM factory takes the Console's Vue namespace. Only local pages need Vue in the app to compile their SFCs.
  */
-import { resolve } from "node:path"
+import { readFile, stat } from "node:fs/promises"
+import { isAbsolute, resolve } from "node:path"
 import { findPluginVuePackage, importPackage } from "@vite-hub/internal/host-packages"
 import { build, normalizePath } from "vite"
 
@@ -10,6 +11,85 @@ import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 import { consoleViewerMaxBytes, type ConsoleViewerBundle } from "./runtime/definitions.ts"
 
 import type { Plugin } from "vite"
+
+interface FileStamp {
+  file: string
+  mtimeMs: number
+  size: number
+  source?: string
+}
+
+interface CachedViewerEntry {
+  bundle: ConsoleViewerBundle
+  deps: readonly FileStamp[]
+  primary?: FileStamp
+}
+
+const viewerRacyWindowMs = 2_000
+const maxViewerCacheEntries = 128
+const viewerCache = new Map<string, CachedViewerEntry>()
+
+async function statFile(file: string): Promise<{ mtimeMs: number, size: number } | undefined> {
+  try {
+    const info = await stat(file)
+    return info.isFile() ? { mtimeMs: info.mtimeMs, size: info.size } : undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
+async function createStamp(file: string): Promise<FileStamp | undefined> {
+  const info = await statFile(file)
+  if (!info) return undefined
+  const racy = Date.now() - info.mtimeMs < viewerRacyWindowMs
+  const source = racy ? await readFile(file, "utf8").catch(() => undefined) : undefined
+  return { file, mtimeMs: info.mtimeMs, size: info.size, ...(source !== undefined ? { source } : {}) }
+}
+
+async function isStampCurrent(stamp: FileStamp): Promise<boolean> {
+  const info = await statFile(stamp.file)
+  if (!info || info.mtimeMs !== stamp.mtimeMs || info.size !== stamp.size) return false
+  if (Date.now() - info.mtimeMs < viewerRacyWindowMs) {
+    if (stamp.source === undefined) return false
+    const currentSource = await readFile(stamp.file, "utf8").catch(() => undefined)
+    if (currentSource !== stamp.source) return false
+  }
+  return true
+}
+
+function setCachedViewer(key: string, entry: CachedViewerEntry): void {
+  viewerCache.delete(key)
+  if (viewerCache.size >= maxViewerCacheEntries) {
+    const oldest = viewerCache.keys().next().value
+    if (oldest !== undefined) viewerCache.delete(oldest)
+  }
+  viewerCache.set(key, entry)
+}
+
+async function getCachedViewer(key: string): Promise<ConsoleViewerBundle | undefined> {
+  const cached = viewerCache.get(key)
+  if (!cached) return undefined
+  if (cached.primary && !(await isStampCurrent(cached.primary))) return undefined
+  for (const dep of cached.deps) {
+    if (!(await isStampCurrent(dep))) return undefined
+  }
+  viewerCache.delete(key)
+  viewerCache.set(key, cached)
+  return { ...cached.bundle }
+}
+
+function collectLocalModulePaths(moduleIds: readonly string[], input: string, primaryFile?: string): string[] {
+  const paths = new Set<string>()
+  for (const rawId of moduleIds) {
+    if (!rawId || rawId.startsWith("\0")) continue
+    const clean = rawId.split("?", 1)[0]!
+    if (!isAbsolute(clean) || clean === input || clean === primaryFile) continue
+    if (clean.includes("/node_modules/") || clean.includes("\\node_modules\\")) continue
+    paths.add(clean)
+  }
+  return [...paths]
+}
 
 async function hostVuePlugin(root: string, page: string): Promise<Plugin> {
   const packageJson = await findPluginVuePackage(root)
@@ -20,6 +100,12 @@ async function hostVuePlugin(root: string, page: string): Promise<Plugin> {
 }
 
 export async function buildConsoleViewer(root: string, section: string, entry: string, page?: string): Promise<ConsoleViewerBundle> {
+  const primaryFile = page ? resolve(root, page) : isAbsolute(entry) ? entry : undefined
+  const cacheKey = `${root}\0${section}\0${entry}\0${primaryFile ?? ""}`
+  const hit = await getCachedViewer(cacheKey)
+  if (hit) return hit
+
+  const primaryStamp = primaryFile ? await createStamp(primaryFile) : undefined
   const input = normalizePath(resolve(root, ".vitehub-console-viewer.js"))
   const result = await build({
     root,
@@ -58,5 +144,11 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
   if (Buffer.byteLength(code) + Buffer.byteLength(css) > consoleViewerMaxBytes) {
     throw viteHubErrorDiagnostics.VITE_HUB_CONSOLE_COMPONENTS_INVALID({ entry })
   }
-  return { section, entry, code, css }
+  const bundle: ConsoleViewerBundle = { section, entry, code, css }
+  const depPaths = collectLocalModulePaths(script.moduleIds ?? [], input, primaryFile)
+  const deps = (await Promise.all(depPaths.map(createStamp))).filter((stamp): stamp is FileStamp => stamp !== undefined)
+  if (primaryStamp || deps.length > 0) {
+    setCachedViewer(cacheKey, { bundle, deps, ...(primaryStamp ? { primary: primaryStamp } : {}) })
+  }
+  return { ...bundle }
 }

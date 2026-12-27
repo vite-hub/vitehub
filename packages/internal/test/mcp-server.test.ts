@@ -167,4 +167,57 @@ describe("serveMcp response compression", () => {
       result: { content: [{ type: "text", text: largeText }], isError: false },
     })
   })
+
+  it("isolates concurrent stateless tool calls sharing a cached compiled catalog", async () => {
+    const shared = server()
+    shared.tools = [
+      {
+        name: "echo",
+        description: "Echo input with delay",
+        inputSchema: { type: "object", properties: { tag: { type: "string" }, fail: { type: "boolean" } } },
+        async handler(input) {
+          const tag = String(input.tag)
+          await new Promise(resolve => setTimeout(resolve, tag === "slow" ? 20 : 1))
+          return {
+            content: [{ type: "text", text: tag }],
+            isError: input.fail === true,
+            _meta: { tag },
+          }
+        },
+      },
+    ]
+    const makeStateless = (id: number, tag: string, fail: boolean) => new Request("http://site.test/mcp", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "mcp-protocol-version": "2026-07-28",
+        "mcp-method": "tools/call",
+        "mcp-name": "echo",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        method: "tools/call",
+        params: {
+          name: "echo",
+          arguments: { tag, fail },
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      }),
+    })
+
+    const [slow, fast] = await Promise.all([
+      serveMcp(makeStateless(1, "slow", true), shared),
+      serveMcp(makeStateless(2, "fast", false), shared),
+    ])
+    const slowBody = await slow.json()
+    const fastBody = await fast.json()
+    expect(slowBody.result).toMatchObject({ content: [{ type: "text", text: "slow" }], isError: true })
+    expect(slowBody.result._meta).toMatchObject({ tag: "slow" })
+    expect(fastBody.result).toMatchObject({ content: [{ type: "text", text: "fast" }], isError: false })
+    expect(fastBody.result._meta).toMatchObject({ tag: "fast" })
+  })
 })

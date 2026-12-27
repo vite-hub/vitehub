@@ -1825,4 +1825,51 @@ describe("@vite-hub/runtime", () => {
       status: { code: "OK" },
     })))
   })
+
+  it("isolates log entries from caller, onEntry, and return value mutations and preserves input attributes in deriveTraceRuns", async () => {
+    const received: unknown[] = []
+    const log = createTraceEventLog({
+      content: "content",
+      onEntry(entry) {
+        received.push(entry)
+        if (entry.payload?.visibility === "public" && entry.payload.value && typeof entry.payload.value === "object") {
+          const obj = entry.payload.value as { nested: { count: number }, list: number[] }
+          obj.nested.count = 999
+          obj.list.push(999)
+        }
+        if (entry.attributes) entry.attributes.mutated = true
+      },
+    })
+    const inputPayload = { nested: { count: 1 }, list: [1, 2], created: new Date("2026-01-01T00:00:00.000Z") }
+    const appended = await log.append({
+      attributes: { "step.id": "s1", keep: "yes" },
+      name: "tool.start",
+      payload: { value: inputPayload, visibility: "public" },
+      type: "capability",
+    })
+    inputPayload.nested.count = 777
+    if (appended.payload?.visibility === "public") {
+      const value = appended.payload.value as { nested: { count: number }, list: number[] }
+      value.nested.count = 888
+      value.list.push(888)
+    }
+
+    const stored = log.entries()
+    expect(received).toHaveLength(1)
+    expect(stored[0]?.attributes?.mutated).toBeUndefined()
+    expect(stored[0]?.payload).toEqual({
+      value: { nested: { count: 1 }, list: [1, 2], created: new Date("2026-01-01T00:00:00.000Z") },
+      visibility: "public",
+    })
+
+    const firstAttrs = { "step.id": "s1", a: 1 }
+    const secondAttrs = { "step.id": "s1", b: 2 }
+    const runs = deriveTraceRuns([
+      { attributes: firstAttrs, name: "tool.start", sequence: 1, timestamp: "2026-01-01T00:00:00.000Z", type: "capability" },
+      { attributes: secondAttrs, name: "tool.finish", sequence: 2, timestamp: "2026-01-01T00:00:01.000Z", type: "capability" },
+    ])
+    expect(runs[0]?.steps[0]?.attributes).toEqual({ "step.id": "s1", a: 1, b: 2 })
+    expect(firstAttrs).toEqual({ "step.id": "s1", a: 1 })
+    expect(secondAttrs).toEqual({ "step.id": "s1", b: 2 })
+  })
 })

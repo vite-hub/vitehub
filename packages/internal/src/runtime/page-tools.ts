@@ -192,9 +192,10 @@ export function hasViteHubPageToolsHint(request: Request, base = ""): boolean {
   return isPagePath(url, viteHubBasePath(base)) && viteHubPageToolsWanted(url.search, request.headers.get("cookie") ?? "")
 }
 
-function pageAddition(nitroApp: object, request: Request, base: string): "loader" | "bootstrap" | undefined {
-  const url = new URL(request.url)
-  if ((state().tools.get(nitroApp)?.size ?? 0) === 0 || !isPagePath(url, base)) return undefined
+function pageAddition(nitroApp: Record<string, unknown>, request: Request, base: string, parsedUrl?: URL): "loader" | "bootstrap" | undefined {
+  if ((state().tools.get(nitroApp)?.size ?? 0) === 0) return undefined
+  const url = parsedUrl ?? new URL(request.url)
+  if (!isPagePath(url, base)) return undefined
   if (!request.headers.has("x-nitro-prerender") && !servesOrigin(nitroApp, request)) return undefined
   return viteHubPageToolsWanted(url.search, request.headers.get("cookie") ?? "") ? "loader" : "bootstrap"
 }
@@ -339,8 +340,7 @@ function mayHandOffSession(request: Request): boolean {
     && (request.headers.has("cookie") || request.headers.has("authorization"))
 }
 
-function sessionRequestFor(request: Request, base: string): Request | undefined {
-  const url = new URL(request.url)
+function sessionRequestFor(request: Request, base: string, url: URL): { inner: Request, open: string | null, page: string } | undefined {
   const forwarded = request.headers.get("x-forwarded-proto")?.split(",", 1)[0]?.trim().toLowerCase()
   if (forwarded && `${forwarded}:` !== url.protocol) return undefined
   const target = new URL(`${base}${viteHubPageSessionPath}`, url)
@@ -368,21 +368,20 @@ function sessionRequestFor(request: Request, base: string): Request | undefined 
     if (Reflect.get(inner, field) !== value) return undefined
   }
   setApplicationRequestOrigin(inner, applicationRequestOrigin(request))
-  return inner
+  return { inner, open: activation, page: url.pathname }
 }
 
-function startHandoff(send: (request: Request) => Promise<unknown>, request: Request, base: string): PendingHandoff | undefined {
-  const inner = sessionRequestFor(request, base)
-  if (!inner) return undefined
+function startHandoff(send: (request: Request) => Promise<unknown>, request: Request, base: string, url: URL): PendingHandoff | undefined {
+  const prepared = sessionRequestFor(request, base, url)
+  if (!prepared) return undefined
+  const { inner, open, page } = prepared
   const pending: PendingHandoff = {}
   const route = `${base}${viteHubPageSessionPath}`
-  const page = new URL(request.url).pathname
   void (async () => {
     try {
       const response = await send(inner)
       if (!(response instanceof Response) || response.status !== 200 || response.headers.get(sessionCompleteHeader) !== "complete") return
       const session = readViteHubPageSession(await response.json())
-      const open = new URL(inner.url).searchParams.get("open")
       if (session.tools.length > 0) pending.current = { route, page, ...(open ? { open } : {}), session }
     }
     catch {
@@ -392,16 +391,71 @@ function startHandoff(send: (request: Request) => Promise<unknown>, request: Req
   return pending
 }
 
+interface ReverseEtagEntry {
+  base: string
+  etag: string
+  rawUpstream: string
+  tag: string
+  upstream: string
+}
+
 const etagEncoder = new TextEncoder()
 const etagCache = new Map<string, { etag: string, opaque: string }>()
+const etagReverseCache = new Map<string, ReverseEtagEntry>()
+const bootstrapTagCache = new Map<string, string>()
 const maxEtagCacheEntries = 512
 
-async function deriveBootstrapEtag(upstream: string, tag: string): Promise<{ etag: string, opaque: string }> {
+function bootstrapTagFor(base: string): string {
+  let tag = bootstrapTagCache.get(base)
+  if (tag === undefined) {
+    tag = viteHubPageToolsInlineScript(base)
+    if (bootstrapTagCache.size >= 64) {
+      const oldest = bootstrapTagCache.keys().next().value
+      if (oldest !== undefined) bootstrapTagCache.delete(oldest)
+    }
+    bootstrapTagCache.set(base, tag)
+  }
+  return tag
+}
+
+function rememberReverseEtag(opaque: string, entry: ReverseEtagEntry): void {
+  etagReverseCache.delete(opaque)
+  if (etagReverseCache.size >= maxEtagCacheEntries) {
+    const oldest = etagReverseCache.keys().next().value
+    if (oldest !== undefined) etagReverseCache.delete(oldest)
+  }
+  etagReverseCache.set(opaque, entry)
+}
+
+function matchReverseEtags(ifNoneMatch: string, base: string): ReverseEtagEntry[] | undefined {
+  const candidate = ifNoneMatch.trim()
+  if (!candidate || candidate === "*") return undefined
+  const tokens = candidate.match(/(?:W\/)?"[^"]*"/g)
+  if (!tokens?.length) return undefined
+  const expectedTag = bootstrapTagFor(base)
+  const matches: ReverseEtagEntry[] = []
+  for (const token of tokens) {
+    const opaque = token.startsWith("W/") ? token.slice(2) : token
+    const entry = etagReverseCache.get(opaque)
+    if (!entry || entry.base !== base || entry.tag !== expectedTag) continue
+    etagReverseCache.delete(opaque)
+    etagReverseCache.set(opaque, entry)
+    matches.push(entry)
+  }
+  return matches.length > 0 ? matches : undefined
+}
+
+async function deriveBootstrapEtag(
+  upstream: string,
+  tag: string,
+  reverse?: { base: string, rawUpstream: string },
+): Promise<{ etag: string, opaque: string }> {
   const key = `${upstream}\0${tag}`
   const cached = etagCache.get(key)
   if (cached) {
     etagCache.delete(key)
     etagCache.set(key, cached)
+    if (reverse) rememberReverseEtag(cached.opaque, { base: reverse.base, etag: cached.etag, rawUpstream: reverse.rawUpstream, tag, upstream })
     return cached
   }
   const digest = await crypto.subtle.digest("SHA-256", etagEncoder.encode(JSON.stringify([upstream, tag])))
@@ -412,19 +466,22 @@ async function deriveBootstrapEtag(upstream: string, tag: string): Promise<{ eta
     if (oldest !== undefined) etagCache.delete(oldest)
   }
   etagCache.set(key, derived)
+  if (reverse) rememberReverseEtag(opaque, { base: reverse.base, etag: derived.etag, rawUpstream: reverse.rawUpstream, tag, upstream })
   return derived
 }
 
 async function injectPageToolsBootstrap(response: Response, request: Request, base: string, ifNoneMatch: string | null): Promise<Response> {
   if (!rewritablePage(response)) return response
-  const tag = viteHubPageToolsInlineScript(base, scriptNonce(response.headers))
-  const upstream = /^(?:W\/)?("[\x21\x23-\x7e\x80-\xff]*")$/.exec(response.headers.get("etag") ?? "")?.[1]
+  const nonce = scriptNonce(response.headers)
+  const tag = nonce ? viteHubPageToolsInlineScript(base, nonce) : bootstrapTagFor(base)
+  const rawUpstream = response.headers.get("etag")?.trim() ?? ""
+  const upstream = /^(?:W\/)?("[\x21\x23-\x7e\x80-\xff]*")$/.exec(rawUpstream)?.[1]
   const control = response.headers.get("cache-control") ?? ""
   if (request.method !== "GET" || request.headers.has("authorization") || request.headers.has("cookie")
     || response.headers.has("set-cookie") || /(?:^|,)\s*(?:private|no-store)\s*(?:[=,]|$)/i.test(control) || !upstream) {
     return transformPage(response, () => tag, false)
   }
-  const { etag, opaque } = await deriveBootstrapEtag(upstream, tag)
+  const { etag, opaque } = await deriveBootstrapEtag(upstream, tag, nonce === undefined ? { base, rawUpstream } : undefined)
   const candidate = ifNoneMatch?.trim()
   if (candidate === "*" || candidate?.match(/(?:W\/)?"[^"]*"/g)?.some(value => value === opaque || value === etag)) {
     const headers = transformedPageHeaders(response, false, etag)
@@ -478,6 +535,25 @@ function withoutPageConditions(request: Request): Request {
   catch {
     const headers = new Headers(request.headers)
     for (const name of pageConditions) headers.delete(name)
+    return new Request(request, { headers })
+  }
+}
+
+function withUpstreamIfNoneMatch(request: Request, upstreamIfNoneMatch: string): Request {
+  try {
+    request.headers.set("if-none-match", upstreamIfNoneMatch)
+    request.headers.delete("if-modified-since")
+    const nodeHeaders = nodeRequestHeaders(request)
+    if (nodeHeaders) {
+      nodeHeaders["if-none-match"] = upstreamIfNoneMatch
+      delete nodeHeaders["if-modified-since"]
+    }
+    return request
+  }
+  catch {
+    const headers = new Headers(request.headers)
+    headers.set("if-none-match", upstreamIfNoneMatch)
+    headers.delete("if-modified-since")
     return new Request(request, { headers })
   }
 }
@@ -570,20 +646,51 @@ export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageT
   if (fetch instanceof Function) {
     Reflect.set(owner, "fetch", async (request: Request, ...rest: unknown[]) => {
       const base = state().bases.get(nitroApp) ?? ""
-      const conditional = request instanceof Request && hasPageConditions(request)
-      const handing = state().sessionHandoffs?.has(nitroApp) === true && request instanceof Request && mayHandOffSession(request)
-      const early = conditional || handing ? pageAddition(nitroApp, request, base) : undefined
+      const isRequest = request instanceof Request
+      const conditional = isRequest && hasPageConditions(request)
+      const handing = isRequest && state().sessionHandoffs?.has(nitroApp) === true && mayHandOffSession(request)
+      let parsedUrl: URL | undefined
+      const requestUrl = (): URL => parsedUrl ??= new URL(request.url)
+      const early = conditional || handing ? pageAddition(nitroApp, request, base, requestUrl()) : undefined
       const pending = handing && early === "loader" ? startHandoff(async (inner: Request): Promise<unknown> => {
         state().apps.set(inner, nitroApp)
         return await Reflect.apply(fetch, owner, [inner])
-      }, request, base) : undefined
+      }, request, base, requestUrl()) : undefined
       const revalidates = early && revalidatesPage(request)
       const ifNoneMatch = revalidates ? request.headers.get("if-none-match") : null
-      if (revalidates) request = withoutPageConditions(request)
+      const reverseMatches = revalidates
+        && early === "bootstrap"
+        && ifNoneMatch
+        && request.method === "GET"
+        && !request.headers.has("authorization")
+        && !request.headers.has("cookie")
+        ? matchReverseEtags(ifNoneMatch, base)
+        : undefined
+      if (revalidates) {
+        request = reverseMatches
+          ? withUpstreamIfNoneMatch(request, reverseMatches.map(entry => entry.rawUpstream).join(", "))
+          : withoutPageConditions(request)
+      }
       if (request instanceof Request) state().apps.set(request, nitroApp)
-      const response: unknown = await Reflect.apply(fetch, owner, [request, ...rest])
+      let response: unknown = await Reflect.apply(fetch, owner, [request, ...rest])
+      if (reverseMatches && response instanceof Response && response.status === 304) {
+        const control = response.headers.get("cache-control") ?? ""
+        const responseUpstream = /^(?:W\/)?("[\x21\x23-\x7e\x80-\xff]*")$/.exec(response.headers.get("etag") ?? "")?.[1]
+        const matched = responseUpstream
+          ? reverseMatches.find(entry => entry.upstream === responseUpstream)
+          : reverseMatches.length === 1 ? reverseMatches[0] : undefined
+        if (matched
+          && scriptNonce(response.headers) === undefined
+          && !response.headers.has("set-cookie")
+          && !/(?:^|,)\s*(?:private|no-store)\s*(?:[=,]|$)/i.test(control)) {
+          return new Response(null, { headers: transformedPageHeaders(response, false, matched.etag), status: 304, statusText: response.statusText })
+        }
+        request = withoutPageConditions(request)
+        state().apps.set(request, nitroApp)
+        response = await Reflect.apply(fetch, owner, [request, ...rest])
+      }
       if (!(response instanceof Response) || !(request instanceof Request) || !isHtmlPage(response)) return response
-      const addition = conditional || handing ? early : pageAddition(nitroApp, request, base)
+      const addition = conditional || handing ? early : pageAddition(nitroApp, request, base, requestUrl())
       if (addition === "loader") {
         const handoff = pending && !sharedCacheMayStore(request, response) ? pending : undefined
         const late = handoff && ((nonce: string | undefined) => handoff.current ? handoffMarkup(handoff.current, nonce) : "")
