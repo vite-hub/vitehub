@@ -286,6 +286,24 @@ it('reads only the due wait across status recovery and wait evaluation on a norm
   expect((await inbox.get(first, 1))?.status).toBe('ready')
 })
 
+it('reads snapshots only for projections and preceding heads when claiming statuses', async () => {
+  const { inbox, statements } = await recorded(() => 1_000_000)
+  for (const [index, extra] of [{}, { projection: true }, { precedingHead: 'older' }].entries()) {
+    const number = index + 1
+    await inbox.seed(first, pr(number))
+    await inbox.setMeta(`status-outbox:v1:${first}#${number}`, {
+      repository: first, number, version: '1', contentKey: 'saved', head: 'head', generation: 1,
+      text: 'waiting', attempts: 1, nextAt: 0, ...extra,
+      activity: { runId: 'saved', status: 'waiting', updatedAt: 'now', links: [], tasks: [], summary: 'waiting' },
+    })
+    statements.length = 0
+    expect((await inbox.claimStatusDeliveries()).map(item => item.number)).toEqual([number])
+    const reads = statements.filter(([sql]) => sql.includes('FROM vitehub_agent_state_babysitter_pull_requests'))
+    expect(reads).toHaveLength(index === 0 ? 0 : 1)
+  }
+  await inbox.close()
+})
+
 it('bounds status claims and metadata updates by scope and key', async () => {
   const { inbox, statements, execute } = await recorded(() => 1_000_000)
   const keys = ['item%_', 'item%_😀', 'item%`', 'itemXX', '末\uffff:1']

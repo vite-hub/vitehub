@@ -633,7 +633,7 @@ export class PullRequestInbox {
       }).sort((a, b) => a.nextAt - b.nextAt || a.repository.localeCompare(b.repository) || a.number - b.number)
       const claimed: StatusDelivery[] = []
       for (const pending of candidates) {
-        const snapshot = await this.getIn(tx, pending.repository, pending.number)
+        const snapshot = pending.projection || pending.precedingHead ? await this.getIn(tx, pending.repository, pending.number) : undefined
         if (pending.projection && snapshot?.lease && snapshot.status !== 'terminal' && pending.workerLease !== snapshot.lease) {
           await this.enqueueStatusProjectionIn(tx, snapshot)
           continue
