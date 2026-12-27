@@ -239,7 +239,13 @@ describe("D1 journal and inline channel optimizations", () => {
       expect(updated?.observations).toEqual([])
       updated!.annotations!.source = "mutated-again"
 
+      const active = await store.update("iso-1", {
+        observation: { attributes: { body: "original" }, name: "agent.tool.call", sequence: 1, timestamp, type: "run" },
+        timestamp,
+      }, "owner-1")
       const final = await store.update("iso-1", { releaseClaim: true, status: "completed", timestamp }, "owner-1")
+      final!.observations[0]!.attributes!.body = "changed"
+      expect(active?.observations[0]?.attributes?.body).toBe("original")
       expect(final?.annotations).toEqual({ source: "gmail" })
       expect(await store.getClaimToken("iso-1")).toBeUndefined()
     }

@@ -451,6 +451,13 @@ Always cite docs.
       .rejects.toThrow("else-if block cannot follow else")
   })
 
+  it("replaces custom instructions after the prepared document leaves the cache", async () => {
+    const template = "Note: {{{ context.customInstructions }}}"
+    await composeInstructionDocument(template, { context: { customInstructions: "First" } })
+    for (let index = 0; index < 64; index++) await composeInstructionDocument(`Other document ${index}`)
+    expect(await composeInstructionDocument(template, { context: { customInstructions: "Second" } })).toBe("Note: Second")
+  })
+
   it("reuses warm instruction cache across calls while preserving coverage, fresh customInstructions, code fences, and literals", async () => {
     const template = [
       "::capability{key=\"openapi\"}",

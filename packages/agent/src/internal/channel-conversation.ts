@@ -363,6 +363,13 @@ export function stitchChannelConversation(input: ChannelConversationInput): Chan
     }
   }
   const unmatchedAssistantByInvocation = new Map<string, string[]>()
+  for (const entry of list) {
+    const { invocationId, role } = entry.message
+    if (role !== "assistant" || !invocationId || matchedEntries.has(entry)) continue
+    const held = unmatchedAssistantByInvocation.get(invocationId)
+    if (held) held.push(entry.normalizedText)
+    else unmatchedAssistantByInvocation.set(invocationId, [entry.normalizedText])
+  }
   const synthesizedReplies: Entry[] = []
   for (const { created, invocation, triggerEntry, updated } of pending) {
     const window: Entry[] = []

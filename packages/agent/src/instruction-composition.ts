@@ -61,6 +61,7 @@ interface PreparedInstructionDocument {
 }
 
 interface CachedRenderedInstruction {
+  customPlaceholderPattern: RegExp | undefined
   capabilities: readonly string[]
   skills: readonly string[]
   sources: readonly string[]
@@ -243,12 +244,12 @@ function applyCoverageSnapshot(target: InstructionCoverage | undefined, snapshot
 
 function finalizeInstructionDocument(
   prepared: PreparedInstructionDocument,
-  stripped: string,
+  { customPlaceholderPattern, stripped }: CachedRenderedInstruction,
   customInstructions: string | undefined,
   literal: string | undefined,
 ): string {
-  const composed = prepared.customPlaceholderPattern
-    ? stripped.replace(prepared.customPlaceholderPattern, (_match, index: string) =>
+  const composed = customPlaceholderPattern
+    ? stripped.replace(customPlaceholderPattern, (_match, index: string) =>
         prepared.customInCode.has(Number(index)) ? prepared.customMatches[Number(index)]! : customInstructions || "")
     : stripped
   return literal ? [composed, literal].filter(Boolean).join("\n\n") : composed
@@ -276,7 +277,7 @@ export async function composeInstructionDocument(content: string, options: Compo
       const hit = lruGet(staticRenderCache, content)
       if (hit) {
         applyCoverageSnapshot(options.coverage, hit)
-        return finalizeInstructionDocument(prepared, hit.stripped, customInstructions, options.literal)
+        return finalizeInstructionDocument(prepared, hit, customInstructions, options.literal)
       }
     }
     else {
@@ -286,7 +287,7 @@ export async function composeInstructionDocument(content: string, options: Compo
         const hit = lruGet(dynamicRenderCache, dynamicCacheKey)
         if (hit) {
           applyCoverageSnapshot(options.coverage, hit)
-          return finalizeInstructionDocument(prepared, hit.stripped, customInstructions, options.literal)
+          return finalizeInstructionDocument(prepared, hit, customInstructions, options.literal)
         }
       }
     }
@@ -313,6 +314,7 @@ export async function composeInstructionDocument(content: string, options: Compo
     }
     const snapshot: CachedRenderedInstruction = {
       capabilities: [...recorded.capabilities],
+      customPlaceholderPattern: prepared.customPlaceholderPattern,
       skills: [...recorded.skills],
       sources: [...recorded.sources],
       stripped,
@@ -322,7 +324,7 @@ export async function composeInstructionDocument(content: string, options: Compo
       else if (dynamicCacheKey !== undefined) lruSet(dynamicRenderCache, dynamicCacheKey, snapshot, maxRenderedCacheEntries)
     }
     applyCoverageSnapshot(options.coverage, snapshot)
-    return finalizeInstructionDocument(prepared, stripped, customInstructions, options.literal)
+    return finalizeInstructionDocument(prepared, snapshot, customInstructions, options.literal)
   }
   catch (error) {
     rethrowInstructionCompositionError(error)

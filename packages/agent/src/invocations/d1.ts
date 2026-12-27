@@ -467,7 +467,7 @@ export function createD1AgentInvocationStore(options: D1AgentInvocationStoreOpti
         const nextRecord: AgentInvocationRecord = { ...fitted.stored, cursor: String(nextRow.sequence) }
         if (ended) {
           forget(db, id)
-          return { record: nextRecord }
+          return { record: isolatedUpdateResult(nextRecord) }
         }
         remember(db, id, {
           bytes: fitted.recordBytes,
