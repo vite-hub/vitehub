@@ -493,22 +493,38 @@ export async function loadConsoleKVPages(
   store: string,
   signal: AbortSignal,
   initial?: Record<string, unknown>,
-  options: { limit?: number; maxPages?: number; prefix?: string } = {},
+  options: { limit?: number; maxKeys?: number; maxPages?: number; prefix?: string } = {},
 ): Promise<{ pages: Record<string, unknown>[]; truncated: boolean }> {
   const pages: Record<string, unknown>[] = []
   const cursors = new Set<string>()
+  const maxPages = options.maxPages ?? Number.POSITIVE_INFINITY
+  const maxKeys = options.maxKeys ?? Number.POSITIVE_INFINITY
+  let totalKeys = 0
   let page = initial
   let hasMore = true
-  while (hasMore && pages.length < (options.maxPages ?? Number.POSITIVE_INFINITY)) {
+  const pageLimit = () => {
+    const remaining = Number.isFinite(maxKeys) ? maxKeys - totalKeys : undefined
+    if (options.limit !== undefined && remaining !== undefined) return Math.min(options.limit, remaining)
+    return options.limit ?? remaining
+  }
+  while (hasMore && pages.length < maxPages && totalKeys < maxKeys) {
     page ??= record(
       await requestConsole(base, {
-        query: { limit: options.limit, prefix: options.prefix, store },
+        query: { limit: pageLimit(), prefix: options.prefix, store },
         signal,
       }),
     )
     if (!page) break
     assertConsolePage(page)
+    const keys = Array.isArray(page.keys) ? page.keys : undefined
+    if (keys && Number.isFinite(maxKeys) && totalKeys + keys.length > maxKeys) {
+      pages.push({ ...page, keys: keys.slice(0, Math.max(0, maxKeys - totalKeys)) })
+      totalKeys = maxKeys
+      hasMore = true
+      break
+    }
     pages.push(page)
+    if (keys) totalKeys += keys.length
     const cursor = typeof page.cursor === "string" ? page.cursor : undefined
     if (cursor === undefined) {
       hasMore = false
@@ -516,10 +532,10 @@ export async function loadConsoleKVPages(
     }
     if (cursors.has(cursor)) break
     cursors.add(cursor)
-    if (pages.length >= (options.maxPages ?? Number.POSITIVE_INFINITY)) break
+    if (pages.length >= maxPages || totalKeys >= maxKeys) break
     page = record(
       await requestConsole(base, {
-        query: { cursor, limit: options.limit, prefix: options.prefix, store },
+        query: { cursor, limit: pageLimit(), prefix: options.prefix, store },
         signal,
       }),
     )

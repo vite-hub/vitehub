@@ -3,7 +3,7 @@ import { flushPromises, mount, shallowMount } from "@vue/test-utils"
 import { defineComponent, h, ref } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createConsoleDocumentsClient } from "../src/console/runtime/client/documents"
+import { createConsoleDocumentsClient, stableConsoleJSON } from "../src/console/runtime/client/documents"
 import { consoleExportItem } from "../src/console/runtime/client/download"
 import { readConsoleLocalDraft, writeConsoleLocalDraft } from "../src/console/runtime/client/preview"
 import { setConsoleProject } from "../src/console/runtime/client/project"
@@ -1003,5 +1003,144 @@ describe.each(["subtitle", "constructor", "toString", "valueOf"])("Field errors 
     finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe("Document editor dirty and localChanged parity across modes", () => {
+  const markdownCollection: ConsoleDocumentCollection = {
+    ...collection,
+    format: "markdown",
+    locales: ["en", "es"],
+    path: "posts/*.md",
+  }
+
+  it("tracks dirty cleanly in creating, untranslated, base, and local modes as body and fields change and revert", async () => {
+    const postMessage = vi.fn()
+    const parent = vi.spyOn(window, "parent", "get").mockReturnValue({ postMessage })
+    const origin: string = Reflect.get(Reflect.get(globalThis, "location"), "origin")
+    const lastDirty = () => (postMessage.mock.calls.at(-1)?.[0] as { dirty?: boolean } | undefined)?.dirty
+    try {
+      const creatingClient = createConsoleDocumentsClient("", "content")
+      const creatingWrapper = shallowMount(ConsoleDocumentEditor, {
+        props: { changes: 0, client: creatingClient, collection: markdownCollection },
+        global: { stubs: { ...stubs, ConsoleMarkdownEditor: false } },
+      })
+      wrappers.push(creatingWrapper)
+      await flushPromises()
+      expect(lastDirty()).toBe(false)
+      const creatingBody = creatingWrapper.getComponent({ name: "ConsoleMarkdownEditor" })
+      creatingBody.vm.$emit("update:modelValue", "New body")
+      await flushPromises()
+      expect(lastDirty()).toBe(true)
+      creatingBody.vm.$emit("update:modelValue", "")
+      await flushPromises()
+      expect(lastDirty()).toBe(false)
+      await creatingWrapper.get("textarea").setValue("Draft title")
+      await flushPromises()
+      expect(lastDirty()).toBe(true)
+      creatingWrapper.unmount()
+
+      const untranslatedDoc: ConsoleDocument = {
+        ...draft,
+        body: "English source body",
+        conflict: undefined,
+        data: { title: "English title" },
+        fallback: true,
+        locale: "en",
+        path: "posts/hello.md",
+        source: { digest: "src-1", path: "posts/hello.md" },
+      }
+      const untranslatedClient = {
+        ...createConsoleDocumentsClient("", "content"),
+        get: vi.fn(async () => structuredClone(untranslatedDoc)),
+      }
+      const untranslatedWrapper = shallowMount(ConsoleDocumentEditor, {
+        props: { changes: 0, client: untranslatedClient, collection: markdownCollection, documentId: "hello", locale: "es" },
+        global: { stubs: { ...stubs, ConsoleMarkdownEditor: false } },
+      })
+      wrappers.push(untranslatedWrapper)
+      await flushPromises()
+      expect(lastDirty()).toBe(false)
+      const untranslatedBody = untranslatedWrapper.getComponent({ name: "ConsoleMarkdownEditor" })
+      untranslatedBody.vm.$emit("update:modelValue", "Cuerpo traducido")
+      await flushPromises()
+      expect(lastDirty()).toBe(true)
+      untranslatedBody.vm.$emit("update:modelValue", "English source body")
+      await flushPromises()
+      expect(lastDirty()).toBe(false)
+      await untranslatedWrapper.get("textarea").setValue("Titulo traducido")
+      await flushPromises()
+      expect(lastDirty()).toBe(true)
+      untranslatedWrapper.unmount()
+
+      const baseDoc: ConsoleDocument = {
+        ...site,
+        body: "Saved body",
+        data: { title: "Saved title" },
+        path: "posts/hello.md",
+      }
+      const baseClient = {
+        ...createConsoleDocumentsClient("", "content"),
+        get: vi.fn(async () => structuredClone(baseDoc)),
+      }
+      const baseWrapper = shallowMount(ConsoleDocumentEditor, {
+        props: { changes: 0, client: baseClient, collection: markdownCollection, documentId: "hello" },
+        global: { stubs: { ...stubs, ConsoleMarkdownEditor: false } },
+      })
+      wrappers.push(baseWrapper)
+      await flushPromises()
+      expect(lastDirty()).toBe(false)
+      const baseBody = baseWrapper.getComponent({ name: "ConsoleMarkdownEditor" })
+      baseBody.vm.$emit("update:modelValue", "Edited body")
+      await flushPromises()
+      expect(lastDirty()).toBe(true)
+      baseBody.vm.$emit("update:modelValue", "Saved body")
+      await flushPromises()
+      expect(lastDirty()).toBe(false)
+      await baseWrapper.get("textarea").setValue("Edited title")
+      await flushPromises()
+      expect(lastDirty()).toBe(true)
+      await baseWrapper.get("textarea").setValue("Saved title")
+      await flushPromises()
+      expect(lastDirty()).toBe(false)
+      baseWrapper.unmount()
+
+      const start = { body: "Local start body", data: { title: "Local start title" } }
+      writeConsoleLocalDraft(sessionStorage, "posts", "hello", { base: baseDoc.digest, start, version: structuredClone(start) })
+      const localWrapper = shallowMount(ConsoleDocumentEditor, {
+        props: { changes: 0, client: baseClient, collection: markdownCollection, documentId: "hello" },
+        global: { stubs: { ...stubs, ConsoleMarkdownEditor: false } },
+      })
+      wrappers.push(localWrapper)
+      await flushPromises()
+      expect(lastDirty()).toBe(false)
+      expect(postMessage).toHaveBeenLastCalledWith({ type: "vitehub:dirty", dirty: false }, origin)
+      const localBody = localWrapper.getComponent({ name: "ConsoleMarkdownEditor" })
+      localBody.vm.$emit("update:modelValue", "Local edited body")
+      await flushPromises()
+      expect(lastDirty()).toBe(true)
+      localBody.vm.$emit("update:modelValue", "Local start body")
+      await flushPromises()
+      expect(lastDirty()).toBe(false)
+      await localWrapper.get("textarea").setValue("Local edited title")
+      await flushPromises()
+      expect(lastDirty()).toBe(true)
+      await localWrapper.get("textarea").setValue("Local start title")
+      await flushPromises()
+      expect(lastDirty()).toBe(false)
+    }
+    finally {
+      parent.mockRestore()
+    }
+  })
+
+  it("serializes unsorted, already-sorted, null-prototype, and __proto__ objects deterministically", () => {
+    const nullProto = Object.assign(Object.create(null) as Record<string, unknown>, { z: 1, a: 2 })
+    const withProto = JSON.parse('{"z":1,"__proto__":{"b":2,"a":1},"a":0}')
+    expect(stableConsoleJSON({ b: 1, a: [{ y: 2, x: 1 }, null] })).toBe('{"a":[{"x":1,"y":2},null],"b":1}')
+    expect(stableConsoleJSON({ a: 1, b: 2 })).toBe('{"a":1,"b":2}')
+    expect(stableConsoleJSON({ only: 1 })).toBe('{"only":1}')
+    expect(stableConsoleJSON(nullProto)).toBe('{"a":2,"z":1}')
+    expect(stableConsoleJSON(withProto)).toBe('{"__proto__":{"a":1,"b":2},"a":0,"z":1}')
   })
 })

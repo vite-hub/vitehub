@@ -617,7 +617,7 @@ async function loadDefinitions(installed: ConsoleSectionId[], signal: AbortSigna
 
 async function loadKeys(installed: ConsoleSectionId[], signal: AbortSignal): Promise<void> {
   if (!installed.includes("kv")) return
-  const query = { limit: 50 }
+  const query = { limit: 500 }
   const first = record(await requestConsole(props.kvBase, { query, signal }))
   const firstStore = typeof first?.store === "string" ? first.store : "default"
   const stores = strings(first?.stores)
@@ -626,6 +626,7 @@ async function loadKeys(installed: ConsoleSectionId[], signal: AbortSignal): Pro
   const results = await Promise.all(storesWithFirstPage.map((store, index) =>
     loadConsoleKVPages(props.kvBase, store, signal, index === 0 ? first : undefined, {
       limit: query.limit,
+      maxKeys: 500,
       maxPages: 10,
     }),
   ))

@@ -298,5 +298,37 @@ describe("blob operations", () => {
   it("reports a disabled Blob runtime", async () => {
     setBlobRuntimeConfig(false)
     await expect(run({ operation: "list" })).resolves.toMatchObject({ body: { error: { code: "BLOB_DISABLED", fix: expect.stringContaining("`vitehub()`") } }, status: 409 })
+    await expect(run({ operation: "delete", pathnames: ["a.txt"] })).resolves.toMatchObject({ body: { error: { code: "BLOB_DISABLED" } }, status: 409 })
+  })
+
+  it("deletes multiple blobs in one batch and validates input, reserved paths, and store scope", async () => {
+    await run({ data: b64("a"), operation: "put", pathname: "batch/a.txt", store: "media" })
+    await run({ data: b64("b"), operation: "put", pathname: "batch/b.txt", store: "media" })
+    await run({ data: b64("c"), operation: "put", pathname: "batch/c.txt", store: "default" })
+    await blob.put("_vitehub/internal.json", "{}")
+
+    await expect(run({ operation: "delete" })).resolves.toMatchObject({ body: { error: { code: "WHOCALLS_INVALID_INPUT" } }, status: 400 })
+    await expect(run({ operation: "delete", pathname: "batch/a.txt", pathnames: ["batch/b.txt"] })).resolves.toMatchObject({ body: { error: { code: "WHOCALLS_INVALID_INPUT" } }, status: 400 })
+    await expect(run({ operation: "delete", pathnames: [] })).resolves.toMatchObject({ body: { error: { code: "WHOCALLS_INVALID_INPUT" } }, status: 400 })
+    await expect(run({ operation: "delete", pathnames: Array.from({ length: 101 }, (_, index) => `f-${index}.txt`) })).resolves.toMatchObject({ body: { error: { code: "WHOCALLS_INVALID_INPUT" } }, status: 400 })
+    await expect(run({ operation: "delete", pathnames: ["batch/a.txt", "_vitehub/internal.json"], store: "media" })).resolves.toMatchObject({ body: { error: { code: "BLOB_RESERVED_PATH" } }, status: 403 })
+    await expect(run({ operation: "delete", pathnames: ["batch/a.txt"], store: "nope" })).resolves.toMatchObject({ body: { error: { code: "BLOB_STORE_NOT_FOUND" } }, status: 404 })
+
+    const mediaEditor = { access: { mode: "auth", sections: ["blob:media"] }, user: null } as const
+    expect(await registry.call("blob.delete", { pathnames: ["batch/c.txt"], store: "default" }, { app: mediaEditor, caller: "ui" })).toMatchObject({
+      failure: { code: "WHOCALLS_NOT_ALLOWED" },
+      ok: false,
+    })
+
+    const del = vi.spyOn(blob, "store")
+    const batch = await run({ operation: "delete", pathnames: ["batch/a.txt", "batch/b.txt"], store: "media" })
+    expect(batch).toEqual({
+      body: { deleted: 2, pathnames: ["batch/a.txt", "batch/b.txt"], store: "media" },
+      status: 200,
+    })
+    expect(del).toHaveBeenCalledWith("media")
+    expect((await run({ operation: "list", store: "media" })).body.items).toEqual([])
+    expect((await run({ operation: "get", pathname: "batch/c.txt", store: "default" })).status).toBe(200)
+    expect((await blob.head("_vitehub/internal.json"))[1]).not.toBeNull()
   })
 })

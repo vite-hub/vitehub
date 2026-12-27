@@ -1,15 +1,84 @@
+import { isVitehubOwnedPath } from "@vite-hub/internal/owned-paths"
+import { redactInspectionText } from "@vite-hub/internal/inspect"
 import { defineOperation, operationAccessAllows, operationSection } from "@vite-hub/internal/operations"
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 import * as v from "valibot"
 
+import { blobErrorDiagnostics, blobErrors } from "./error-diagnostics.ts"
 import { blobDevMaximumListLimit, blobPutRequestBytes } from "./results.ts"
 
 import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { BlobDevDeleteResult, BlobDevGetResult, BlobDevHeadResult, BlobDevListResult, BlobDevMediaResult, BlobDevPutResult, BlobDevVariantsResult } from "./runtime/operations.ts"
 
 const runtime = () => import("./runtime/operations.ts")
+const blobDeleteBatchLimit = 100
+const maximumPathnameLength = 1_024
+
+const batchDeleteStatus = new Map<string, number>([
+  ["BLOB_DISABLED", 409],
+  ["BLOB_INVALID_INPUT", 400],
+  ["BLOB_OPERATION_FAILED", 502],
+  ["BLOB_PATHNAME_TOO_LONG", 400],
+  ["BLOB_RESERVED_PATH", 403],
+  ["BLOB_STORE_ACCESS_MISMATCH", 502],
+  ["BLOB_STORE_NOT_FOUND", 404],
+])
+
+export interface BlobDevBatchDeleteResult {
+  deleted: number
+  pathnames: string[]
+  store: string
+}
+
+function attachBlobStatus(error: unknown): unknown {
+  const code: unknown = Reflect.get(Object(error), "code")
+  const status = typeof code === "string" ? batchDeleteStatus.get(code) : undefined
+  if (!status || !isNativeError(error)) return error
+  const cause = isNativeError(error.cause) ? ` ${error.cause.message}` : ""
+  Object.defineProperty(error, "status", { configurable: true, enumerable: true, value: status, writable: true })
+  return Object.assign(error, { statusMessage: redactInspectionText(`${error.message}${cause}`) })
+}
+
+async function runBatchBlobDelete(pathnames: readonly string[], storeName?: string): Promise<BlobDevBatchDeleteResult> {
+  try {
+    const [{ blob }, { listBlobDevStores }] = await Promise.all([
+      import("@vite-hub/blob"),
+      runtime(),
+    ])
+    const available = await listBlobDevStores()
+    if (available.length === 0) throw blobErrorDiagnostics.BLOB_DISABLED()
+    const resolvedStore = storeName ?? "default"
+    if (!available.some(entry => entry.name === resolvedStore)) {
+      throw blobErrorDiagnostics.BLOB_STORE_NOT_FOUND({ name: resolvedStore, stores: available.map(entry => entry.name).join(", ") })
+    }
+    for (const entry of pathnames) {
+      if (entry.length > maximumPathnameLength) {
+        throw blobErrorDiagnostics.BLOB_INVALID_INPUT({ problem: "pathname-length" })
+      }
+      let decoded = entry
+      try {
+        decoded = decodeURIComponent(entry)
+      }
+      catch {
+        // Storage keeps the original pathname when decoding fails.
+      }
+      if (isVitehubOwnedPath(decoded)) {
+        throw blobErrors.BLOB_RESERVED_PATH({ operation: "delete", pathname: decoded })
+      }
+    }
+    const storage = resolvedStore === "default" ? blob : blob.store(resolvedStore)
+    const [error] = await storage.delete([...pathnames])
+    if (error) throw error
+    return { deleted: pathnames.length, pathnames: [...pathnames], store: resolvedStore }
+  }
+  catch (error) {
+    throw attachBlobStatus(error)
+  }
+}
 
 const store = v.optional(v.pipe(v.string(), v.check(name => name.trim() !== "", "Name a store.")))
 const pathname = v.pipe(v.string(), v.nonEmpty("Give the pathname of a blob."))
+const pathnames = v.pipe(v.array(pathname), v.minLength(1, "Give at least one pathname."), v.maxLength(blobDeleteBatchLimit, `Delete at most ${blobDeleteBatchLimit} blobs at a time.`))
 
 const storeAccess = { scope: (input: { store?: string }) => input.store ?? "default", section: "blob" }
 
@@ -68,15 +137,32 @@ const put = defineBlobOperation<{ contentType?: string, data: string, overwrite?
   report: (output, input) => output.created ? `Uploaded ${input.pathname}.` : `Replaced ${input.pathname}.`,
 })
 
-const deleteBlob = defineBlobOperation<{ pathname: string, store?: string }, BlobDevDeleteResult>({
+const deleteInput = v.pipe(
+  v.object({ pathname: v.optional(pathname), pathnames: v.optional(pathnames), store }),
+  v.check(
+    input => (input.pathname !== undefined) !== (input.pathnames !== undefined),
+    "Give either `pathname` or `pathnames`.",
+  ),
+)
+
+const deleteBlob = defineBlobOperation<{ pathname?: string, pathnames?: string[], store?: string }, BlobDevDeleteResult | BlobDevBatchDeleteResult>({
   cli: { positional: ["pathname"] },
-  description: "Delete one blob.",
-  input: v.object({ pathname, store }),
+  description: "Delete one blob, or up to 100 blobs with `pathnames`.",
+  input: deleteInput,
   kind: "destructive",
   mcp: { catalog: true },
   name: "blob.delete",
-  run: async input => await (await runtime()).runBlobOperation("delete", input) as BlobDevDeleteResult,
-  report: output => output.deleted ? `Deleted ${output.pathname}.` : `${output.pathname} did not exist.`,
+  run: async (input) => {
+    if (input.pathnames !== undefined) return await runBatchBlobDelete(input.pathnames, input.store)
+    // SAFETY: `runBlobOperation("delete", ...)` always returns a `BlobDevDeleteResult` on success.
+    return await (await runtime()).runBlobOperation("delete", {
+      pathname: input.pathname,
+      ...(input.store !== undefined ? { store: input.store } : {}),
+    }) as BlobDevDeleteResult
+  },
+  report: (output) => "pathnames" in output
+    ? `Deleted ${output.pathnames.length} ${output.pathnames.length === 1 ? "blob" : "blobs"}.`
+    : output.deleted ? `Deleted ${output.pathname}.` : `${output.pathname} did not exist.`,
 })
 
 const media = defineBlobOperation<{ pathname: string, store?: string }, BlobDevMediaResult>({
