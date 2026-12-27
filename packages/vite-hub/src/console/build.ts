@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises"
+
 import { describeViteHubConsoleSection, readViteHubConsoleSection } from "@vite-hub/internal/console"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { collectOperationContributions, createOperationRegistry } from "@vite-hub/internal/operations"
@@ -6,6 +8,7 @@ import { assertConsoleSectionOperations, collectOperationConsoleSections } from 
 
 import { requireOptionalOwner } from "../internal/optional-owners.ts"
 import { ownerModules } from "../internal/owner-modules.ts"
+import { builtinConsoleOperationStubs } from "./builtin-operations-manifest.ts"
 import { consoleContributedSections, consoleDocumentEditorSectionIds, discoverConsoleEntrySections } from "./contributions.ts"
 import { buildConsoleApps } from "./local-apps.ts"
 import { buildConsoleViewer } from "./component-build.ts"
@@ -80,25 +83,70 @@ export function withConsoleDocumentEditorSections(sections: readonly ConsoleSect
   return result
 }
 
+type LoadedOperationSources = {
+  namespacesByIndex: Map<number, readonly string[]>
+  sources: Array<{ operations: readonly import("@vite-hub/internal/operations").AnyOperation[], plugin: string, runtime: boolean }>
+  unresolved: Set<string>
+}
+
+const maxOperationSourceCacheEntries = 16
+const operationSourceCache = new Map<string, LoadedOperationSources>()
+
+function isBuiltinConsoleContribution(contribution: CollectedOperationContribution): boolean {
+  return (contribution.plugin === "vite-hub/console" || contribution.plugin === "vite-hub/console-operations") && contribution.runtime === false
+}
+
+async function operationSourcesCacheKey(
+  contributions: readonly CollectedOperationContribution[],
+  resolution?: OperationModuleResolution,
+): Promise<string | undefined> {
+  const external = contributions.filter(contribution => !isBuiltinConsoleContribution(contribution))
+  if (external.some(contribution => contribution.load !== undefined)) return undefined
+  const mtimes = await Promise.all(external.map(async (contribution) => {
+    const info = await stat(contribution.module).catch(() => undefined)
+    return [contribution.module, contribution.export, contribution.path ?? "", contribution.plugin, contribution.runtime !== false, info ? `${info.mtimeMs}:${info.size}` : ""]
+  }))
+  const aliasKey = resolution?.alias === undefined ? null : Array.isArray(resolution.alias) ? resolution.alias.length : Object.keys(resolution.alias).length
+  return JSON.stringify([mtimes, resolution ? [resolution.root ?? "", resolution.tsconfigPaths ?? false, aliasKey] : null])
+}
+
 /**
  * Fails the build when two operations share a name or a CLI command. With `resolution`, Vite loads the modules that Node
  * cannot, as the CLI does. A contribution that still fails to load is skipped here and checked again when the app starts.
  */
 export async function assertUniqueOperationNames(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution): Promise<void> {
-  if (contributions.length) await loadOperationSources(contributions, resolution)
+  if (contributions.some(contribution => !isBuiltinConsoleContribution(contribution))) {
+    await loadOperationSources(contributions, resolution)
+  }
 }
 
-async function loadOperationSources(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution) {
-  const { loadConsoleOperations } = await import("./operation-modules.ts")
-  const loaded = await loadOperationContributions(contributions, resolution)
+async function loadOperationSources(contributions: readonly CollectedOperationContribution[], resolution?: OperationModuleResolution): Promise<LoadedOperationSources> {
+  const cacheKey = await operationSourcesCacheKey(contributions, resolution)
+  if (cacheKey !== undefined) {
+    const cached = operationSourceCache.get(cacheKey)
+    if (cached) {
+      operationSourceCache.delete(cacheKey)
+      operationSourceCache.set(cacheKey, cached)
+      return cached
+    }
+  }
+  const externalIndices: number[] = []
+  const externalContributions: CollectedOperationContribution[] = []
+  for (let index = 0; index < contributions.length; index++) {
+    const contribution = contributions[index]!
+    if (isBuiltinConsoleContribution(contribution)) continue
+    externalIndices.push(index)
+    externalContributions.push(contribution)
+  }
+  const loaded = externalContributions.length ? await loadOperationContributions(externalContributions, resolution) : []
   const unresolved = new Set<string>()
   const namespacesByIndex = new Map<number, readonly string[]>()
   const sources = [
-    { operations: await loadConsoleOperations(), plugin: "vite-hub", runtime: true },
-    ...contributions.flatMap((contribution, index) => {
-      const result = loaded[index]!
+    { operations: builtinConsoleOperationStubs(), plugin: "vite-hub", runtime: true },
+    ...externalContributions.flatMap((contribution, loadedIndex) => {
+      const result = loaded[loadedIndex]!
       if (result.status === "fulfilled") {
-        namespacesByIndex.set(index, [...new Set(result.value.map((operation) => {
+        namespacesByIndex.set(externalIndices[loadedIndex]!, [...new Set(result.value.map((operation) => {
           const dot = operation.name.indexOf(".")
           return dot === -1 ? operation.name : operation.name.slice(0, dot)
         }))].sort())
@@ -109,7 +157,12 @@ async function loadOperationSources(contributions: readonly CollectedOperationCo
     }),
   ]
   createOperationRegistry(sources)
-  return { namespacesByIndex, sources: sources.filter(source => source.runtime), unresolved }
+  const outcome: LoadedOperationSources = { namespacesByIndex, sources: sources.filter(source => source.runtime), unresolved }
+  if (cacheKey !== undefined && unresolved.size === 0) {
+    if (operationSourceCache.size >= maxOperationSourceCacheEntries) operationSourceCache.delete(operationSourceCache.keys().next().value!)
+    operationSourceCache.set(cacheKey, outcome)
+  }
+  return outcome
 }
 
 /**

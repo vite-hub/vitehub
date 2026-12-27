@@ -155,6 +155,50 @@ describe("the Durable Object counter", () => {
     expect(statusCalls).toBe(16)
     expect(await counter.holds("run-0")).toBe(false)
   })
+
+  it("keeps concurrent acquire linearizable under slow status RPCs and rehydrates after DO eviction", async () => {
+    const storage = new Map<string, unknown>()
+    const makeState = (): CounterState => ({
+      blockConcurrencyWhile: async callback => await callback(),
+      storage: {
+        get: async key => storage.get(key),
+        put: async (key, value) => { storage.set(key, value) },
+      },
+    })
+    const statuses = new Map<string, string>([["r0", "running"]])
+    let rpcCalls = 0
+    const env = {
+      [instanceBinding]: {
+        get: async (id: string) => ({
+          status: async () => {
+            rpcCalls++
+            await new Promise(resolve => setTimeout(resolve, 40))
+            return { status: statuses.get(id) ?? "complete" }
+          },
+        }),
+      },
+    }
+    const counter = createCloudflareConcurrencyCounter(makeState(), env)
+    expect(await counter.acquire("r0", 1, instanceBinding)).toBe(true)
+
+    statuses.set("r0", "complete")
+    const contenders = Array.from({ length: 8 }, (_, index) => {
+      const id = `c-${index}`
+      statuses.set(id, "running")
+      return counter.acquire(id, 1, instanceBinding)
+    })
+    const results = await Promise.all(contenders)
+    expect(results.filter(Boolean)).toHaveLength(1)
+    expect(rpcCalls).toBeLessThan(8)
+    const winner = `c-${results.indexOf(true)}`
+
+    const rehydrated = createCloudflareConcurrencyCounter(makeState(), env)
+    expect(await rehydrated.holds(winner)).toBe(true)
+    expect(await rehydrated.acquire("after-eviction", 1, instanceBinding)).toBe(false)
+    await rehydrated.release(winner)
+    expect(await rehydrated.holds(winner)).toBe(true)
+    expect(await rehydrated.acquire("after-eviction", 1, instanceBinding)).toBe(true)
+  })
 })
 
 describe("Cloudflare runs", () => {

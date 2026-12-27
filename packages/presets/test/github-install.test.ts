@@ -38,8 +38,9 @@ it("validates pnpm 12 package-manager and project lockfile documents", async () 
   await expect(assertGitHubDependenciesCurrent(root)).resolves.toBeUndefined();
 });
 
-it("decodes an unchanged pnpm lockfile once per install, including after cancellation", async () => {
+it("decodes an unchanged pnpm lockfile once across installs, including after cancellation", async () => {
   const root = await fixture();
+  await writeFile(join(root, "pnpm-lock.yaml"), "# decode-once-lru\nlockfileVersion: '9.0'\n");
   const controller = new AbortController();
   using decode = vi.spyOn(Document.prototype, "toJS");
   await expect(installGitHubPullRequestWorkspace(root, controller.signal, async ({ cwd }) => {
@@ -48,7 +49,7 @@ it("decodes an unchanged pnpm lockfile once per install, including after cancell
   })).rejects.toMatchObject({ name: "AbortError" });
   expect(decode).toHaveBeenCalledTimes(1);
   await installGitHubPullRequestWorkspace(root);
-  expect(decode).toHaveBeenCalledTimes(2);
+  expect(decode).toHaveBeenCalledTimes(1);
 });
 
 it("rejects a malformed checkout lockfile before publishing the installation", async () => {
@@ -1054,4 +1055,39 @@ it("reports the dependency inputs that changed since the last install", async ()
   const status = await readGitHubDependencyStatus(root);
   expect(status).toMatchObject({ current: false, changedInputs: ["pnpm-workspace.yaml"] });
   expect(status.reason).toMatch(/Call refreshDependencies before validation/);
+});
+
+it("replays symlink escape and missing patch checks fresh on warm pnpm-lock.yaml cache hits", async () => {
+  const root = await fixture();
+  const outside = await mkdtemp(join(tmpdir(), "vitehub-outside-patch-"));
+  roots.push(outside);
+  await writeFile(join(outside, "escaped.patch"), "escape\n");
+  const lockfile = "# warm-cache-bad-conditions\nlockfileVersion: '9.0'\npatchedDependencies:\n  demo@1.0.0:\n    path: patches/demo.patch\n";
+  await mkdir(join(root, "patches"), { recursive: true });
+  await writeFile(join(root, "patches", "demo.patch"), "good patch\n");
+  await writeFile(join(root, "pnpm-lock.yaml"), lockfile);
+
+  const first = await validateGitHubInstallInputs(root);
+  expect(first).toHaveLength(64);
+
+  await rm(join(root, "patches", "demo.patch"));
+  await expect(validateGitHubInstallInputs(root)).rejects.toMatchObject({ code: "PRESETS_DEPENDENCY_PATCH_MISSING" });
+
+  await symlink(join(outside, "escaped.patch"), join(root, "patches", "demo.patch"));
+  await expect(validateGitHubInstallInputs(root)).rejects.toMatchObject({ code: "PRESETS_DEPENDENCY_SYMLINK_OUTSIDE" });
+});
+
+it("strips pnpmfileChecksum in multi-document YAML on both cold and warm cache hits", async () => {
+  const firstRoot = await fixture();
+  const secondRoot = await fixture();
+  const lockfile = "---\n# multi-doc-cache-test\nlockfileVersion: '9.0'\nimporters: {}\n---\nlockfileVersion: '9.0'\npnpmfileChecksum: sha256-multidoc\nimporters: {}\n";
+  for (const root of [firstRoot, secondRoot]) {
+    await writeFile(join(root, "pnpm-lock.yaml"), lockfile);
+    let installed = "";
+    await installGitHubPullRequestWorkspace(root, undefined, async ({ cwd }) => {
+      installed = await readFile(join(cwd, "pnpm-lock.yaml"), "utf8");
+      await mkdir(join(cwd, "node_modules"));
+    });
+    expect(installed).not.toContain("sha256-multidoc");
+  }
 });
