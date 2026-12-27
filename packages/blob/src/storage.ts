@@ -13,6 +13,7 @@ export { blobStoreMode, readonlyBlobStorage } from "./readonly.ts"
 
 import { parseDuration } from "@vite-hub/runtime"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { byteRangeBounds } from "./internal/byte-range.ts"
 import type { Result } from "@vite-hub/runtime"
 
@@ -31,7 +32,7 @@ import { withHostPathnameLimits } from "./internal/host-limits.ts"
 import { emitBlobUpload } from "./internal/upload-event.ts"
 import { assertValidPathname, checkBlobPath, checkPathname, decodePathname, isInternalPath, isReservedPath, pathnameIssue, resolvedParts } from "./internal/pathname.ts"
 import { blobSizeToBytes } from "./internal/size.ts"
-import { createBlobMedia, type MediaVariantPlan } from "./media/records.ts"
+import { createBlobMedia, type BlobPrepareDerivedInput, type MediaVariantPlan } from "./media/records.ts"
 import { resolveBlobImages } from "./media/transformers.ts"
 
 const maxPartNumber = 10_000
@@ -318,6 +319,53 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
       }
     })
   }
+  async function sourceMatches(pathname: string, meta: BlobObject, version: string | undefined) {
+    const current = await driver.head(pathname, { fresh: true })
+    if (!current || current.contentType !== meta.contentType) return false
+    if (meta.etag) return current.etag === meta.etag
+    const body = await driver.get(pathname, { fresh: true })
+    return Boolean(body && await hashBlob(body) === version)
+  }
+  async function writeDerivative(pathname: string, key: string, hadCached: boolean, fingerprint: string, transformKey: string, derived: Blob) {
+    if (hadCached) await driver.delete([key])
+    await driver.put(key, new Blob([
+      JSON.stringify({ fingerprint, key: transformKey, type: derived.type }), "\n", derived,
+    ]), {
+      contentType: "application/octet-stream",
+    })
+    if (!await driver.head(pathname, { fresh: true })) await driver.delete([key])
+  }
+  async function prepareDerived({ body, fresh, meta, pathname, sourceHash, transform }: BlobPrepareDerivedInput): Promise<void> {
+    const sourcePath = canonical(pathname)
+    const sourceVersion = meta.etag ?? await hashBlob(body)
+    if (!meta.etag && sourceHash && sourceVersion !== sourceHash) return
+    const fingerprint = await hashCacheKey([sourcePath, sourceVersion, meta.contentType, transform.key])
+    const etag = `"${fingerprint}"`
+    const cachePath = `${await derivedCachePrefix(sourcePath)}${await hashCacheKey(transform.key)}`
+    let hadCached = false
+    if (!fresh) {
+      if (driver.getStream && fitsDerivedStreamHeader(transform.key, etag)) {
+        const read = await driver.getStream(cachePath)
+        if (read) {
+          hadCached = true
+          const cached = await readDerivedStream(read, etag)
+          if (cached) {
+            await cached.body.cancel()
+            return
+          }
+        }
+      }
+      else {
+        const cached = await driver.get(cachePath)
+        hadCached = Boolean(cached)
+        if (await readDerived(cached, etag)) return
+      }
+    }
+    const derived = await transform.run(body)
+    if (await sourceMatches(pathname, meta, sourceVersion)) {
+      await writeDerivative(pathname, cachePath, hadCached, etag, transform.key, derived)
+    }
+  }
   const resolvedImages = resolveBlobImages(options.images)
   const media = createBlobMedia({
     clearDerived,
@@ -325,6 +373,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     driver,
     images: resolvedImages,
     normalizePathname: pathname => normalizePathname(pathname, { prefix: true }),
+    prepareDerived,
     storage: {
       serve: (request, path, options) => storage.serve(request, path, options),
       copy: (from, to, copyOptions) => storage.copy(from, to, copyOptions),
@@ -732,35 +781,68 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
           const pendingKey = `${key}:${etag}`
           let pending = pendingTransforms.get(pendingKey)
           if (!pending) {
+            const waitUntil = getStandardContext(request).waitUntil
+            let persistence: Promise<void> | undefined
+            const release = () => { pendingTransforms.delete(pendingKey) }
             pending = (async () => {
-              const original = originalBody ?? await driver.get(normalizedPath)
-              if (!original) return
-              const snapshot = await driver.head(normalizedPath)
-              if (!snapshot) return
-              if (snapshot.etag !== meta.etag || snapshot.contentType !== meta.contentType) return false as const
+              let original: Blob | null | undefined = originalBody
+              if (original) {
+                if (!planned?.sourceBody) {
+                  const snapshot = await driver.head(normalizedPath)
+                  if (!snapshot) return
+                  if (snapshot.etag !== meta.etag || snapshot.contentType !== meta.contentType) return false as const
+                }
+              }
+              else if (driver.getStream && meta.etag) {
+                const read = await driver.getStream(normalizedPath, { etag: meta.etag })
+                if (read === false) return false as const
+                if (!read) return
+                if (read.object.etag !== meta.etag || read.object.contentType !== meta.contentType) {
+                  await read.body.cancel()
+                  return false as const
+                }
+                original = new Blob([await new Response(read.body).arrayBuffer()], { type: read.object.contentType || "" })
+              }
+              else {
+                original = await driver.get(normalizedPath)
+                if (!original) return
+                const snapshot = await driver.head(normalizedPath)
+                if (!snapshot) return
+                if (snapshot.etag !== meta.etag || snapshot.contentType !== meta.contentType) return false as const
+              }
               const derived = await transform.run(original)
-              const current = await driver.head(normalizedPath)
-              const currentBody = current && !meta.etag ? await driver.get(normalizedPath) : null
-              const sameVersion = meta.etag
-                ? current?.etag === meta.etag
-                : currentBody && await hashBlob(currentBody) === sourceVersion
-              if (planned?.sourceBody && (!sameVersion || current?.contentType !== meta.contentType)) return false as const
-              if (current && current.contentType === meta.contentType && sameVersion) {
+              const writeDerived = async () => {
                 try {
-                  if (hadCached) await driver.delete([key])
-                  await driver.put(key, new Blob([
-                    JSON.stringify({ fingerprint: etag, key: transform.key, type: derived.type }), "\n", derived,
-                  ]), {
-                    contentType: "application/octet-stream",
-                  })
-                  if (!await driver.head(normalizedPath)) await driver.delete([key])
+                  await writeDerivative(normalizedPath, key, hadCached, etag!, transform.key, derived)
                 }
                 catch (error) {
                   logCacheFailure("transform-cache-write", "Blob transform cache write failed", error, () => console.error("[vitehub/blob] Transform cache write failed", error), request)
                 }
               }
+              const checkCurrentVersion = () => sourceMatches(normalizedPath, meta, sourceVersion)
+              if (waitUntil && !planned?.sourceBody) {
+                persistence = (async () => {
+                  if (await checkCurrentVersion()) await writeDerived()
+                })().catch((error) => {
+                  logCacheFailure("transform-cache-write", "Blob transform cache write failed", error, () => console.error("[vitehub/blob] Transform cache write failed", error), request)
+                })
+                waitUntil(persistence)
+                return derived
+              }
+              const matches = await checkCurrentVersion()
+              if (planned?.sourceBody && !matches) return false as const
+              if (matches) {
+                if (waitUntil) {
+                  persistence = writeDerived()
+                  waitUntil(persistence)
+                }
+                else await writeDerived()
+              }
               return derived
-            })().finally(() => pendingTransforms.delete(pendingKey))
+            })().finally(() => {
+              if (persistence) void persistence.then(release, release)
+              else release()
+            })
             pendingTransforms.set(pendingKey, pending)
           }
           const transformed = await pending

@@ -167,8 +167,9 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
 
   async function readHashIndex(hash: string, excluding?: string, advance = true) {
     const path = hashPath(hash)
+    const shouldAdvance = advance && !initialized
     const entry = parseHashIndex(await readJson(path, { fresh: true }))
-    if (entry || initialized || !advance) return entry
+    if (entry || !shouldAdvance) return entry
     await advanceBackfill(excluding)
     return parseHashIndex(await readJson(path, { fresh: true }))
   }
@@ -241,12 +242,12 @@ export function createMediaIndexes(deps: MediaIndexDeps) {
     await writeJson(hashPath(hash), { pathname: nextPrimary, pathnames: nextPathnames })
   }
 
-  async function removeHashReference(hash: string, pathname: string): Promise<void> {
+  async function removeHashReference(hash: string, pathname: string, repairLegacy = true): Promise<void> {
     const entry = parseHashIndex(await readJson(hashPath(hash), { fresh: true }))
     if (!entry) return
     const target = canonical(pathname)
     if (entry.legacy) {
-      if (canonical(entry.pathname) === target) await repairHashIndex(hash, pathname)
+      if (repairLegacy && canonical(entry.pathname) === target) await repairHashIndex(hash, pathname)
       return
     }
     const remaining = entry.pathnames.filter(item => canonical(item) !== target)
