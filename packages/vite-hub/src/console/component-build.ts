@@ -3,7 +3,7 @@
  * The ESM factory takes the Console's Vue namespace. Only local pages need Vue in the app to compile their SFCs.
  */
 import { readFile, stat } from "node:fs/promises"
-import { dirname, isAbsolute, resolve } from "node:path"
+import { dirname, isAbsolute, matchesGlob, resolve } from "node:path"
 import { findPluginVuePackage, importPackage } from "@vite-hub/internal/host-packages"
 import { build, isCSSRequest, normalizePath, preprocessCSS } from "vite"
 
@@ -21,11 +21,14 @@ interface FileStamp {
 
 interface CachedViewerEntry {
   bundle: ConsoleViewerBundle
-  depFiles: ReadonlySet<string>
   deps: readonly FileStamp[]
-  entry: string
-  reusable: boolean
   primary?: FileStamp
+}
+
+interface ViewerWatch {
+  depFiles: ReadonlySet<string>
+  entry: string
+  globs: readonly string[]
   root: string
   section: string
 }
@@ -33,6 +36,7 @@ interface CachedViewerEntry {
 const viewerRacyWindowMs = 2_000
 const maxViewerCacheEntries = 128
 const failedViewerRoots = new Set<string>()
+const viewerWatches = new Map<string, ViewerWatch>()
 const viewerCache = new Map<string, CachedViewerEntry>()
 
 async function statFile(file: string): Promise<{ mtimeMs: number, size: number } | undefined> {
@@ -75,7 +79,7 @@ function setCachedViewer(key: string, entry: CachedViewerEntry): void {
 
 async function getCachedViewer(key: string): Promise<ConsoleViewerBundle | undefined> {
   const cached = viewerCache.get(key)
-  if (!cached?.reusable) return undefined
+  if (!cached) return undefined
   if (cached.primary && !(await isStampCurrent(cached.primary))) return undefined
   for (const dep of cached.deps) {
     if (!(await isStampCurrent(dep))) return undefined
@@ -105,8 +109,9 @@ export function isConsoleViewerDependency(projectRoot: string, file: string): bo
   const resolvedRoot = resolve(projectRoot)
   if (failedViewerRoots.has(resolvedRoot)) return true
   const resolvedFile = resolve(file)
-  for (const cached of viewerCache.values()) {
-    if (cached.root === resolvedRoot && cached.depFiles.has(resolvedFile)) return true
+  for (const watch of viewerWatches.values()) {
+    if (watch.root !== resolvedRoot) continue
+    if (watch.depFiles.has(resolvedFile) || watch.globs.some(pattern => matchesGlob(resolvedFile, pattern))) return true
   }
   return false
 }
@@ -116,8 +121,9 @@ export function pruneConsoleViewers(projectRoot: string, active: readonly Pick<C
   const resolvedRoot = resolve(projectRoot)
   failedViewerRoots.delete(resolvedRoot)
   const activeIds = new Set(active.map(viewer => `${viewer.section}\0${viewer.entry}`))
-  for (const [key, cached] of viewerCache) {
+  for (const [key, cached] of viewerWatches) {
     if (cached.root === resolvedRoot && !activeIds.has(`${cached.section}\0${cached.entry}`)) {
+      viewerWatches.delete(key)
       viewerCache.delete(key)
     }
   }
@@ -140,6 +146,7 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
   const started = Date.now()
   const primaryStamp = primaryFile ? await createStamp(primaryFile) : undefined
   const input = normalizePath(resolve(root, ".vitehub-console-viewer.js"))
+  const globs = new Set<string>()
   const styleDependencies = new Set<string>()
   let viewerConfig: ResolvedConfig
   const result = await build({
@@ -149,12 +156,20 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
     publicDir: false,
     logLevel: "error",
     plugins: [page ? await hostVuePlugin(root, page) : undefined, {
-      name: "vitehub-console-viewer-styles",
+      name: "vitehub-console-viewer-dependencies",
       enforce: "pre",
       configResolved(config) {
         viewerConfig = config
       },
       async transform(source, id) {
+        // A new glob match is absent from both the old chunk and its file stamps.
+        for (const match of source.matchAll(/import\.meta\.glob\s*\(\s*(?:["'`]([^"'`]+)["'`])?/g)) {
+          const pattern = match[1]
+          const base = dirname(id.split("?", 1)[0]!)
+          if (pattern?.startsWith(".")) globs.add(resolve(base, pattern))
+          else if (pattern?.startsWith("/")) globs.add(resolve(root, pattern.slice(1)))
+          else globs.add(resolve(root, "**/*"))
+        }
         // CSS imports are inlined before the chunk's module IDs are collected.
         if (!isCSSRequest(id)) return
         const css = /@(?:import|use|forward)\b/i.test(source) ? await preprocessCSS(source, id, viewerConfig) : { code: source, deps: undefined }
@@ -206,21 +221,20 @@ export async function buildConsoleViewer(root: string, section: string, entry: s
   const bundle: ConsoleViewerBundle = { section, entry, code, css }
   const depPaths = collectLocalModulePaths([...(script.moduleIds ?? []), ...styleDependencies], input, primaryFile)
   const deps = (await Promise.all(depPaths.map(createStamp))).filter((stamp): stamp is FileStamp => stamp !== undefined)
-  if (primaryStamp || deps.length > 0) {
+  if (primaryStamp || depPaths.length || globs.size) {
     const depFiles = new Set(depPaths)
     if (primaryFile && !primaryFile.includes("/node_modules/") && !primaryFile.includes("\\node_modules\\")) {
       depFiles.add(resolve(primaryFile))
     }
-    setCachedViewer(cacheKey, {
-      bundle,
-      depFiles,
-      deps,
-      entry,
-      reusable: deps.length === depPaths.length && deps.every(dep => dep.mtimeMs < started),
-      root: resolve(root),
-      section,
-      ...(primaryStamp ? { primary: primaryStamp } : {}),
-    })
+    viewerWatches.set(cacheKey, { depFiles, entry, globs: [...globs], root: resolve(root), section })
+    if (!globs.size && deps.length === depPaths.length && deps.every(dep => dep.mtimeMs < started)) {
+      setCachedViewer(cacheKey, {
+        bundle,
+        deps,
+        ...(primaryStamp ? { primary: primaryStamp } : {}),
+      })
+    }
+    else viewerCache.delete(cacheKey)
   }
   return { ...bundle }
 }

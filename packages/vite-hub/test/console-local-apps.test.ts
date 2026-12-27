@@ -7,6 +7,7 @@ import { expect, it, onTestFinished, vi } from "vitest"
 import { vitehub } from "../src/index.ts"
 import viteHubNuxt from "../src/nuxt.ts"
 import { consoleVitePlugin } from "../src/console/vite.ts"
+import { buildConsoleViewer, isConsoleViewerDependency } from "../src/console/component-build.ts"
 import { createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
 import { buildConsoleApps } from "../src/console/local-apps.ts"
 import { discoverConsoleBuildCatalog } from "../src/console/build.ts"
@@ -208,4 +209,18 @@ it("refreshes the generated Console viewer on both Nuxt and Vite hosts when a he
   await vi.waitFor(async () => {
     expect(await readFile(generatedPath, "utf8")).toContain("recovered-order")
   })
+})
+
+it("rebuilds a viewer when a new external file matches its glob", async () => {
+  const root = await tempDir("console-glob-", {
+    "console/viewer.js": 'export default import.meta.glob("../widgets/*.ts", { eager: true })',
+    "widgets/first.ts": 'export default "firstWidget"',
+  })
+  const build = () => buildConsoleViewer(root, "orders", join(root, "console/viewer.js"))
+  expect((await build()).code).toContain("firstWidget")
+  const added = join(root, "widgets/second.ts")
+  expect(isConsoleViewerDependency(root, added)).toBe(true)
+  expect(isConsoleViewerDependency(root, join(root, "unrelated.ts"))).toBe(false)
+  await writeFile(added, 'export default "secondWidget"')
+  expect((await build()).code).toContain("secondWidget")
 })
