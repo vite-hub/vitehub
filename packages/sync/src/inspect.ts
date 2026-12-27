@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, lt, max, ne, sql } from "drizzle-orm"
+import { and, asc, count, desc, eq, lt, max, sql } from "drizzle-orm"
 
 import { syncTriggerNames } from "./capture.ts"
 import { syncChanges, syncColumns, syncState } from "./database.ts"
@@ -54,7 +54,7 @@ export async function summarizeSync(installed: InstalledSync): Promise<SyncSumma
     const [rows, changes, exits, state, triggers, columns] = await db.batch([
       db.select({ count: count() }).from(table.table),
       db.select({ count: count(), last: max(syncChanges.seq) }).from(syncChanges).where(eq(syncChanges.tableName, table.name)),
-      db.select({ count: count() }).from(syncChanges).where(and(eq(syncChanges.tableName, table.name), ne(syncChanges.op, "put"))),
+      db.select({ count: count() }).from(syncChanges).where(and(eq(syncChanges.tableName, table.name), sql`${syncChanges.op} <> 'put'`)),
       db.select({ floor: syncState.floor }).from(syncState).where(eq(syncState.tableName, table.name)),
       db.all<{ count: number }>(sql`SELECT count(*) AS count FROM sqlite_master WHERE type = 'trigger' AND name IN (${sql.join(syncTriggerNames(table.name).map(trigger => sql`${trigger}`), sql`, `)})`),
       db.select({ column: syncColumns.column }).from(syncColumns).where(eq(syncColumns.tableName, table.name)).orderBy(asc(syncColumns.column)),
