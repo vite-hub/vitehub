@@ -448,7 +448,7 @@ export class PullRequestInbox {
     const head = s.pr?.head?.sha
     const waitUntil = s.wait && !s.wait.wake && !(s.pr && nonDefaultBase(s.pr)) ? s.wait.retryAt ?? Number.MAX_SAFE_INTEGER : undefined
     const failedChecks = s.wait && !s.wait.wake && s.generation === s.handled ? Object.values(s.checks).some(failed) : undefined
-    const workerBlocked = s.wait?.kind === 'external' ? isWorkerBlocker(s) : undefined
+    const workerBlocked = s.wait ? isWorkerBlocker(s) : undefined
     const value = JSON.stringify(s), summary = JSON.stringify({ ...summaryOf(s), waitUntil, failedChecks, [workerBlockerKey]: workerBlocked })
     const stored = this.stored.get(s)
     if (stored?.value !== value || stored.summary !== summary) {

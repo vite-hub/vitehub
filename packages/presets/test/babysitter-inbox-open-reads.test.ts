@@ -166,6 +166,7 @@ it('loads only changed, due and independently probed waits on a scheduler tick',
   }
   await execute(`UPDATE vitehub_agent_state_babysitter_pull_requests SET summary=json_remove(summary, '$.waitUntil') WHERE number=5`)
   const due = async (time: number) => (await inbox.dueWaits(time)).map(s => s.number)
+  expect(await inbox.workerBlockerCandidates('current')).toEqual([])
   expect((await inbox.waitsToEvaluate(true, true)).map(s => s.number)).toEqual([1, 2, 3, 4, 5])
   expect(await due(now)).toEqual([3, 4, 5])
   expect(await due(now + 60_000)).toEqual([2, 3, 4, 5])
