@@ -207,6 +207,22 @@ export interface HubMigrationsMatch {
  * again.
  */
 export function matchHubMigrations(history: ReadonlyMap<string, readonly string[]>, files: readonly (NamedMigration & { database: string })[], applied: ReadonlySet<string>, dialect: "postgresql" | "sqlite", wranglerTable = false, identities?: ReadonlyMap<string, string>): HubMigrationsMatch | { problem: string } {
+  if (!history.size) return { adopted: [], unmatched: [] }
+  type MigrationFile = typeof files[number]
+  const byTag = new Map<string, MigrationFile[]>()
+  const byName = new Map<string, MigrationFile[]>()
+  const byStem = new Map<string, MigrationFile[]>()
+  function index(map: Map<string, MigrationFile[]>, key: string, file: MigrationFile) {
+    const group = map.get(key)
+    if (group) group.push(file)
+    else map.set(key, [file])
+  }
+  for (const file of files) {
+    index(byTag, file.tag, file)
+    index(byName, file.name, file)
+    const kept = folderTag.exec(file.tag)?.[1]
+    if (kept !== undefined) index(byStem, nuxtHubMigrationName(kept, dialect), file)
+  }
   const adopted = new Set<string>()
   const unmatched: string[] = []
   const listed = (name: string) => {
@@ -215,21 +231,16 @@ export function matchHubMigrations(history: ReadonlyMap<string, readonly string[
   }
   for (const [name, tag] of identities ?? []) {
     if (!history.has(name)) continue
-    const reused = wranglerTable && files.find(file => file.name === name && file.tag !== tag)
+    const reused = wranglerTable && byName.get(name)?.find(file => file.tag !== tag)
     if (reused) return { problem: `${listed(name)} for ${tag}, but Wrangler now uses that name for ${reused.tag}. Give ${reused.tag} a distinct name in d1-migrations.json before retrying.` }
-    if (!applied.has(tag) && files.some(file => file.tag === tag)) adopted.add(tag)
+    if (!applied.has(tag) && byTag.has(tag)) adopted.add(tag)
   }
   const known = new Set([...applied, ...adopted])
   for (const name of history.keys()) {
     if (identities?.has(name)) continue
     const stem = nuxtHubMigrationName(name, dialect)
-    const exact = files.filter(({ tag }) => tag === name.replace(/\.sql$/, ""))
-    const preserved = exact.length ? exact : files.filter(({ tag }) => {
-      const kept = folderTag.exec(tag)?.[1]
-      return kept !== undefined && nuxtHubMigrationName(kept, dialect) === stem
-    })
-    const nuxtHub = preserved.length ? preserved : files.filter(file => file.name === `${stem}.sql`)
-    const wrangler = wranglerTable && name.endsWith(".sql") ? files.filter(file => file.name === name) : []
+    const nuxtHub = byTag.get(name.replace(/\.sql$/, "")) ?? byStem.get(stem) ?? byName.get(`${stem}.sql`) ?? []
+    const wrangler = wranglerTable && name.endsWith(".sql") ? byName.get(name) ?? [] : []
     const candidates = [...new Set([...nuxtHub, ...wrangler])]
     if (!candidates.length) {
       unmatched.push(name)
