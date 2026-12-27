@@ -107,7 +107,7 @@ export const authSchemaSpecifiers = ["@vite-hub/auth/schema", "vite-hub/auth/sch
 
 /** The generated module of the Auth tables, which `authSchemaSpecifiers` resolve to when the Definition uses `authDatabase()`. */
 export function authSchemaModule(config: Pick<ResolvedAuthViteConfig, "projectRoot">): string {
-  return resolve(config.projectRoot, generatedAuthSchema)
+  return resolve(config.projectRoot, ".vitehub/auth/public-schema.ts")
 }
 
 const columnAccess = (name: string): string => /^[A-Za-z_$][\w$]*$/.test(name) ? `.${name}` : `[${JSON.stringify(name)}]`
@@ -122,10 +122,11 @@ function renderAuthRelations(schema: AuthSchemaOptions): string {
   return `r => ({\n${Object.entries(relations).map(([model, entries]) => `  ${model}: {\n${entries.join("\n")}\n  },`).join("\n")}\n})`
 }
 
-function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, snapshot: AuthExistingSnapshot | undefined, dialect: "postgresql" | "sqlite"): string {
+function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, snapshot: AuthExistingSnapshot | undefined, dialect: "postgresql" | "sqlite", publicEntry = false): string {
   const options = JSON.stringify(schema)
   const relations = renderAuthRelations(schema)
-  const isPostgres = dialect === "postgresql"
+  const isPostgres = publicEntry ? dialect === "sqlite" : dialect === "postgresql"
+  const pure = publicEntry ? "/* @__PURE__ */ " : ""
   const moduleName = isPostgres ? "schema-postgres" : "schema-sqlite"
   const factoryName = isPostgres ? "createAuthPostgresSchema" : "createAuthSqliteSchema"
   const schemaExport = isPostgres ? "authPostgresSchema" : "authSqliteSchema"
@@ -138,9 +139,9 @@ function renderAuthSchemaModule(file: string, schema: AuthSchemaOptions, snapsho
     "import { defineRelationsPart } from \"drizzle-orm\"",
     `import { ${factoryName} } from ${packageModule}`,
     "",
-    `export * from ${packageModule}`,
-    `export const ${schemaExport} = ${factoryName}(${options}${snapshotArgs})`,
-    `export const ${relationsExport} = defineRelationsPart(${schemaExport}, ${relations})`,
+    ...(publicEntry ? ['export * from "./schema.ts"', `export { ${factoryName} }`] : [`export * from ${packageModule}`]),
+    `export const ${schemaExport} = ${pure}${factoryName}(${options}${snapshotArgs})`,
+    `export const ${relationsExport} = ${pure}defineRelationsPart(${schemaExport}, ${relations})`,
     "",
   ].join("\n")
 }
@@ -509,11 +510,13 @@ export function hubAuth(options?: AuthOptions, internalOptions: InternalAuthModu
         })
         if (!config?.tables) return []
         const { database, schema, manualModels } = config.tables
-        const schemaModule = authSchemaModule(config)
+        const schemaModule = resolve(config.projectRoot, generatedAuthSchema)
         const { dialect, migrationsDir } = await readTargetDatabase(context, database)
         const tables = schema ? Object.fromEntries(Object.keys(resolveAuthTableSpecs(schema)).map(model => [model, authSqlName(model)])) : authTableNames
         const snapshot = dialect === "sqlite" ? readAuthExistingSnapshot(migrationsDir, Object.values(tables)) : undefined
         await writeFileIfChanged(schemaModule, renderAuthSchemaModule(schemaModule, schema ?? {}, snapshot, dialect))
+        const publicModule = authSchemaModule(config)
+        await writeFileIfChanged(publicModule, renderAuthSchemaModule(publicModule, schema ?? {}, undefined, dialect, true))
         return [{
           name: "auth",
           database,

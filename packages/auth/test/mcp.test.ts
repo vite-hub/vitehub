@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite"
 import { oauthProvider } from "@better-auth/oauth-provider"
 import { admin, bearer, jwt } from "better-auth/plugins"
 import { createRequestLogger, initLogger } from "evlog"
+import { CompactSign, decodeJwt } from "jose"
 import { HTTPError } from "nitro/h3"
 import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -724,6 +725,19 @@ describe("MCP verification caching and parallel DB checks", () => {
     const [thirdError] = await verifyMcpRequest(mcpRequest(accessToken), { auth: rotatingAuth })
     expect(thirdError).toBeUndefined()
     expect(getJwks).toHaveBeenCalledTimes(2)
+  })
+
+  it("rejects a signed access token with a nonnumeric issued-at claim", async () => {
+    const auth = await setup()
+    const { accessToken } = await signInAgent(auth)
+    const { privateKey, publicKey } = generateKeyPairSync("ed25519")
+    const key = { ...publicKey.export({ format: "jwk" }), alg: "EdDSA", kid: "test", use: "sig" }
+    const verifier: McpOAuthAuth = { ...auth.auth, api: { ...auth.auth.api, getJwks: async () => ({ keys: [key] }) } }
+    const claims = decodeJwt(accessToken)
+    const issue = (iat: unknown) => new CompactSign(Buffer.from(JSON.stringify({ ...claims, iat })))
+      .setProtectedHeader({ alg: key.alg, kid: key.kid }).sign(privateKey)
+    expect((await verifyMcpRequest(mcpRequest(await issue(claims.iat)), { auth: verifier }))[0]).toBeUndefined()
+    expect((await verifyMcpRequest(mcpRequest(await issue("invalid")), { auth: verifier }))[0]).toMatchObject({ data: { reason: "malformed" } })
   })
 
   it("caches imported CryptoKeys across verifications and re-imports after kid rotation", async () => {

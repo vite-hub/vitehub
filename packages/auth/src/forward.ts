@@ -1,7 +1,7 @@
 import { APIError } from "better-auth"
 import { createAuthMiddleware } from "better-auth/api"
 import { applySetCookies, deleteSessionCookie, setSessionCookie } from "better-auth/cookies"
-import { handleOAuthUserInfo, setTokenUtil } from "better-auth/oauth2"
+import { decryptOAuthToken, handleOAuthUserInfo, setTokenUtil } from "better-auth/oauth2"
 
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { forwardSignIns } from "./forward-sign-ins.ts"
@@ -93,7 +93,6 @@ interface CachedForwardSession {
   token: string
   userId: string
   expiresAt: number
-  accessToken: string | undefined
 }
 
 /**
@@ -149,17 +148,11 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
             return stored && new Date(stored.session.expiresAt).getTime() > Date.now() ? stored : null
           }
 
-          const refreshToken = async (userId: string, existingAccount?: Awaited<ReturnType<typeof findAccount>>, cachedAccessToken?: string) => {
+          const refreshToken = async (userId: string, existingAccount?: Awaited<ReturnType<typeof findAccount>>) => {
             if (!identity.accessToken || ctx.context.options.account?.updateAccountOnSignIn === false) return
-            if (existingAccount) {
-              if (existingAccount.accessToken === identity.accessToken) return
-              if (ctx.context.options.account?.encryptOAuthTokens === true && cachedAccessToken === identity.accessToken) return
-              await internalAdapter.updateAccount(existingAccount.id, { accessToken: await setTokenUtil(identity.accessToken, ctx.context) })
-              return
-            }
-            if (cachedAccessToken === identity.accessToken) return
-            const account = await findAccount(userId)
-            if (!account || account.accessToken === identity.accessToken) return
+            const account = existingAccount ?? await findAccount(userId)
+            if (!account) return
+            if (account.accessToken && await decryptOAuthToken(account.accessToken, ctx.context) === identity.accessToken) return
             await internalAdapter.updateAccount(account.id, { accessToken: await setTokenUtil(identity.accessToken, ctx.context) })
           }
 
@@ -169,14 +162,11 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
             if (current) {
               const account = await findAccount(current.session.userId)
               if (account) {
-                const cached = sessions.get(key)
-                const cachedToken = cached?.userId === current.session.userId ? cached.accessToken : undefined
-                await refreshToken(current.session.userId, account, cachedToken)
+                await refreshToken(current.session.userId, account)
                 rememberSession(key, {
                   token: cookieToken,
                   userId: current.session.userId,
                   expiresAt: new Date(current.session.expiresAt).getTime(),
-                  accessToken: identity.accessToken ?? cachedToken,
                 })
                 return
               }
@@ -191,7 +181,6 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
           try {
             const reusable = sessions.get(key)
             let session = reusable ? await live(reusable.token) : null
-            let writtenAccessToken = identity.accessToken
             if (!session || session.session.userId !== reusable?.userId) {
               sessions.delete(key)
               const signIn = () => handleOAuthUserInfo(ctx, {
@@ -228,15 +217,13 @@ export function forwardAuth(options: ForwardAuthOptions): BetterAuthPlugin {
               session = data
             }
             else {
-              await refreshToken(session.session.userId, undefined, reusable.accessToken)
-              writtenAccessToken = identity.accessToken ?? reusable.accessToken
+              await refreshToken(session.session.userId)
             }
 
             rememberSession(key, {
               token: session.session.token,
               userId: session.session.userId,
               expiresAt: new Date(session.session.expiresAt).getTime(),
-              accessToken: writtenAccessToken,
             })
             await setSessionCookie(ctx, session)
             applySetCookies(headers, ctx.responseHeaders?.getSetCookie() ?? [])

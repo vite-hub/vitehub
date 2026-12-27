@@ -1,5 +1,5 @@
 import { defineErrors } from "@vite-hub/runtime"
-import { verifyJwsAccessToken } from "better-auth/oauth2"
+import { createLocalJWKSet, decodeProtectedHeader, jwtVerify } from "jose"
 
 import { findAccessPolicyPlugin } from "./access-policy.ts"
 import { authForRequest } from "./auth-instance.ts"
@@ -175,39 +175,8 @@ const mcpCleanupConcurrency = 10
 const d1InChunkSize = 90
 const usageBatchLimit = 1000
 
-const base64UrlPattern = /^[A-Za-z0-9_-]+$/
-const textDecoder = new TextDecoder()
-const textEncoder = new TextEncoder()
-
-type SubtleCryptoKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>
-
-interface PublicJwk {
-  alg?: string
-  crv?: string
-  e?: string
-  ext?: boolean
-  key_ops?: string[]
-  kty?: string
-  n?: string
-  use?: string
-  x?: string
-  y?: string
-}
-
-interface CachedJwk {
-  alg: string | undefined
-  crv: string | undefined
-  jwk: PublicJwk
-  keyOps: readonly string[] | undefined
-  kid: string | undefined
-  kty: string | undefined
-  use: string | undefined
-  cryptoKey: SubtleCryptoKey | undefined
-}
-
 interface CachedJwks {
-  jwks: { keys: Array<Record<string, string>> }
-  keys: CachedJwk[]
+  resolveKey: ReturnType<typeof createLocalJWKSet>
   algorithms: string[]
   kids: Set<string>
   fetchedAt: number
@@ -217,28 +186,9 @@ interface CachedJwks {
 const jwksCache = new WeakMap<McpOAuthAuth, CachedJwks>()
 const jwksInFlight = new WeakMap<McpOAuthAuth, Promise<CachedJwks | undefined>>()
 
-function decodeBase64Url(segment: string): Uint8Array<ArrayBuffer> | undefined {
-  if (!segment || !base64UrlPattern.test(segment)) return undefined
-  const padded = segment.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(segment.length / 4) * 4, "=")
-  try {
-    const binary = atob(padded)
-    const bytes = new Uint8Array(binary.length)
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-    return bytes
-  }
-  catch {
-    return undefined
-  }
-}
-
 function jwtHeaderKid(token: string): string | undefined {
-  const dot = token.indexOf(".")
-  if (dot <= 0) return undefined
-  const bytes = decodeBase64Url(token.slice(0, dot))
-  if (!bytes) return undefined
   try {
-    const parsed: unknown = JSON.parse(textDecoder.decode(bytes))
-    return isRecord(parsed) && typeof parsed.kid === "string" ? parsed.kid : undefined
+    return decodeProtectedHeader(token).kid
   }
   catch {
     return undefined
@@ -246,187 +196,17 @@ function jwtHeaderKid(token: string): string | undefined {
 }
 
 function parseJwks(jwks: unknown, now: number): CachedJwks | undefined {
-  const rawKeys = isRecord(jwks) && Array.isArray(jwks.keys) ? jwks.keys.filter(isRecord) : []
-  const algorithms = [...new Set(rawKeys.flatMap(key => typeof key.alg === "string" ? [key.alg] : []))]
+  const keys = isRecord(jwks) && Array.isArray(jwks.keys) ? jwks.keys.filter(isRecord) : []
+  const algorithms = [...new Set(keys.flatMap(key => typeof key.alg === "string" ? [key.alg] : []))]
   if (!algorithms.length) return undefined
-  const kids = new Set(rawKeys.flatMap(key => typeof key.kid === "string" ? [key.kid] : []))
-  const keys: CachedJwk[] = rawKeys.map(key => ({
-    alg: typeof key.alg === "string" ? key.alg : undefined,
-    crv: typeof key.crv === "string" ? key.crv : undefined,
-    // SAFETY: Each entry in `jwks.keys` is a JSON Web Key object validated by `isRecord`.
-    jwk: key as PublicJwk,
-    keyOps: Array.isArray(key.key_ops) ? key.key_ops.filter((op): op is string => typeof op === "string") : undefined,
-    kid: typeof key.kid === "string" ? key.kid : undefined,
-    kty: typeof key.kty === "string" ? key.kty : undefined,
-    use: typeof key.use === "string" ? key.use : undefined,
-    cryptoKey: undefined,
-  }))
+  const kids = new Set(keys.flatMap(key => typeof key.kid === "string" ? [key.kid] : []))
   return {
-    // SAFETY: The value has a `keys` array of JSON Web Keys, which is a JSON Web Key Set.
-    jwks: jwks as { keys: Array<Record<string, string>> },
-    keys,
+    resolveKey: createLocalJWKSet({ keys }),
     algorithms,
     kids,
     fetchedAt: now,
     expiresAt: now + jwksCacheTtlMs,
   }
-}
-
-type SubtleImportParams =
-  | { name: "Ed25519" | "Ed448" }
-  | { name: "ECDSA", namedCurve: "P-256" | "P-384" | "P-521" }
-  | { name: "RSASSA-PKCS1-v1_5" | "RSA-PSS", hash: "SHA-256" | "SHA-384" | "SHA-512" }
-
-type SubtleVerifyParams =
-  | { name: "Ed25519" | "Ed448" | "RSASSA-PKCS1-v1_5" }
-  | { name: "ECDSA", hash: "SHA-256" | "SHA-384" | "SHA-512" }
-  | { name: "RSA-PSS", saltLength: 32 | 48 | 64 }
-
-interface SubtleAlgSpec {
-  importParams: SubtleImportParams
-  verifyParams: SubtleVerifyParams
-  kty: string
-  crv?: string
-}
-
-function subtleAlgorithm(alg: string, crv: string | undefined): SubtleAlgSpec | undefined {
-  switch (alg) {
-    case "EdDSA":
-      return crv === "Ed25519" || crv === "Ed448"
-        ? { importParams: { name: crv }, verifyParams: { name: crv }, kty: "OKP", crv }
-        : undefined
-    case "ES256":
-      return { importParams: { name: "ECDSA", namedCurve: "P-256" }, verifyParams: { name: "ECDSA", hash: "SHA-256" }, kty: "EC", crv: "P-256" }
-    case "ES384":
-      return { importParams: { name: "ECDSA", namedCurve: "P-384" }, verifyParams: { name: "ECDSA", hash: "SHA-384" }, kty: "EC", crv: "P-384" }
-    case "ES512":
-      return { importParams: { name: "ECDSA", namedCurve: "P-521" }, verifyParams: { name: "ECDSA", hash: "SHA-512" }, kty: "EC", crv: "P-521" }
-    case "RS256":
-      return { importParams: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, verifyParams: { name: "RSASSA-PKCS1-v1_5" }, kty: "RSA" }
-    case "RS384":
-      return { importParams: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-384" }, verifyParams: { name: "RSASSA-PKCS1-v1_5" }, kty: "RSA" }
-    case "RS512":
-      return { importParams: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-512" }, verifyParams: { name: "RSASSA-PKCS1-v1_5" }, kty: "RSA" }
-    case "PS256":
-      return { importParams: { name: "RSA-PSS", hash: "SHA-256" }, verifyParams: { name: "RSA-PSS", saltLength: 32 }, kty: "RSA" }
-    case "PS384":
-      return { importParams: { name: "RSA-PSS", hash: "SHA-384" }, verifyParams: { name: "RSA-PSS", saltLength: 48 }, kty: "RSA" }
-    case "PS512":
-      return { importParams: { name: "RSA-PSS", hash: "SHA-512" }, verifyParams: { name: "RSA-PSS", saltLength: 64 }, kty: "RSA" }
-    default:
-      return undefined
-  }
-}
-
-type LocalVerifyResult =
-  | { kind: "ok", payload: Record<string, unknown> }
-  | { kind: "fallback" }
-  | { kind: "error", reason: McpTokenInvalidReason, detail: string, refreshable: boolean }
-
-async function verifyWithCachedJwks(
-  token: string,
-  entry: CachedJwks,
-  issuer: string,
-  audience: string | string[],
-): Promise<LocalVerifyResult> {
-  const firstDot = token.indexOf(".")
-  const secondDot = firstDot > 0 ? token.indexOf(".", firstDot + 1) : -1
-  if (firstDot <= 0 || secondDot <= firstDot + 1 || secondDot === token.length - 1 || token.indexOf(".", secondDot + 1) !== -1) {
-    return { kind: "error", reason: "malformed", detail: "Invalid Compact JWS", refreshable: false }
-  }
-  const headerBytes = decodeBase64Url(token.slice(0, firstDot))
-  if (!headerBytes) return { kind: "error", reason: "malformed", detail: "Invalid JWS header", refreshable: false }
-  let header: unknown
-  try {
-    header = JSON.parse(textDecoder.decode(headerBytes))
-  }
-  catch {
-    return { kind: "error", reason: "malformed", detail: "Invalid JWS header", refreshable: false }
-  }
-  if (!isRecord(header) || typeof header.alg !== "string" || header.b64 === false) {
-    return { kind: "error", reason: "malformed", detail: "Invalid JWS header", refreshable: false }
-  }
-  if (header.crit !== undefined) return { kind: "fallback" }
-  if (!entry.algorithms.includes(header.alg)) {
-    return { kind: "error", reason: "malformed", detail: "JWS algorithm is not allowed", refreshable: false }
-  }
-  const payloadBytes = decodeBase64Url(token.slice(firstDot + 1, secondDot))
-  const signatureBytes = decodeBase64Url(token.slice(secondDot + 1))
-  if (!payloadBytes || !signatureBytes) {
-    return { kind: "error", reason: "malformed", detail: "Invalid Compact JWS", refreshable: false }
-  }
-
-  const headerKid = typeof header.kid === "string" ? header.kid : undefined
-  const candidates: Array<{ key: CachedJwk, spec: SubtleAlgSpec }> = []
-  let hasUnsupportedKey = false
-  for (const key of entry.keys) {
-    if (headerKid !== undefined && key.kid !== headerKid) continue
-    if (key.alg !== undefined && key.alg !== header.alg) continue
-    if (key.use !== undefined && key.use !== "sig") continue
-    if (key.keyOps !== undefined && !key.keyOps.includes("verify")) continue
-    const spec = subtleAlgorithm(header.alg, key.crv)
-    if (!spec) {
-      hasUnsupportedKey = true
-      continue
-    }
-    if (key.kty !== spec.kty || (spec.crv !== undefined && key.crv !== spec.crv)) continue
-    candidates.push({ key, spec })
-  }
-  if (!candidates.length) {
-    if (hasUnsupportedKey) return { kind: "fallback" }
-    return { kind: "error", reason: "malformed", detail: "no applicable key found in the JSON Web Key Set", refreshable: true }
-  }
-
-  const signingInput = textEncoder.encode(token.slice(0, secondDot))
-  let verified = false
-  for (const { key, spec } of candidates) {
-    let cryptoKey = key.cryptoKey
-    if (!cryptoKey) {
-      try {
-        cryptoKey = await crypto.subtle.importKey("jwk", key.jwk, spec.importParams, false, ["verify"])
-        key.cryptoKey = cryptoKey
-      }
-      catch {
-        continue
-      }
-    }
-    try {
-      if (await crypto.subtle.verify(spec.verifyParams, cryptoKey, signatureBytes, signingInput)) {
-        verified = true
-        break
-      }
-    }
-    catch {
-      continue
-    }
-  }
-  if (!verified) {
-    return { kind: "error", reason: "malformed", detail: "signature verification failed", refreshable: true }
-  }
-
-  let payload: unknown
-  try {
-    payload = JSON.parse(textDecoder.decode(payloadBytes))
-  }
-  catch {
-    return { kind: "error", reason: "malformed", detail: "Invalid JWT payload", refreshable: false }
-  }
-  if (!isRecord(payload)) return { kind: "error", reason: "malformed", detail: "Invalid JWT payload", refreshable: false }
-
-  const now = Math.floor(Date.now() / 1000)
-  if (typeof payload.exp !== "number") return { kind: "error", reason: "malformed", detail: 'missing required "exp" claim', refreshable: false }
-  if (payload.exp <= now - clockToleranceSeconds) return { kind: "error", reason: "expired", detail: '"exp" claim timestamp check failed', refreshable: false }
-  if (payload.nbf !== undefined && (typeof payload.nbf !== "number" || payload.nbf > now + clockToleranceSeconds)) {
-    return { kind: "error", reason: "malformed", detail: '"nbf" claim timestamp check failed', refreshable: false }
-  }
-  if (typeof payload.sub !== "string" || !payload.sub) return { kind: "error", reason: "malformed", detail: 'missing required "sub" claim', refreshable: false }
-  if (payload.iss !== issuer) return { kind: "error", reason: "malformed", detail: 'unexpected "iss" claim value', refreshable: false }
-  const expectedAud = typeof audience === "string" ? [audience] : audience
-  const actualAud = typeof payload.aud === "string" ? [payload.aud] : Array.isArray(payload.aud) ? payload.aud : []
-  if (!actualAud.some(item => typeof item === "string" && expectedAud.includes(item))) {
-    return { kind: "error", reason: "wrong_resource", detail: 'unexpected "aud" claim value', refreshable: false }
-  }
-  return { kind: "ok", payload }
 }
 
 async function fetchJwks(auth: McpOAuthAuth): Promise<CachedJwks | undefined> {
@@ -526,35 +306,31 @@ async function verifyToken(token: string, auth: McpOAuthAuth, state: McpOAuthSta
     [mcpErrors.AUTH_MCP_TOKEN_INVALID({ cause, clientId, detail, reason }), undefined]
   if (!resource?.length) return refuse("wrong_resource", `${path} is not a resource of \`mcpOAuth()\`.`)
   const audience = typeof resource === "string" ? resource : [...resource]
-  const verifyFallback = async (entry: CachedJwks): Promise<{ ok: true, payload: Record<string, unknown> } | { ok: false, reason: McpTokenInvalidReason, detail: string, refreshable: boolean, cause: unknown }> => {
-    try {
-      const payload = await verifyJwsAccessToken(token, {
-        jwksFetch: async () => entry.jwks,
-        verifyOptions: { algorithms: entry.algorithms, audience, clockTolerance: clockToleranceSeconds, issuer: state.issuer, requiredClaims: ["exp", "sub"] },
-      })
-      return { ok: true, payload }
-    }
-    catch (error) {
-      return { ok: false, reason: verifyFailure(error), detail: error instanceof Error ? error.message : "the signature or a claim does not match.", refreshable: shouldRefreshJwksOnError(error), cause: error }
-    }
-  }
-  const verifyWith = async (entry: CachedJwks): Promise<{ ok: true, payload: Record<string, unknown> } | { ok: false, reason: McpTokenInvalidReason, detail: string, refreshable: boolean, cause?: unknown }> => {
-    const local = await verifyWithCachedJwks(token, entry, state.issuer, audience)
-    if (local.kind === "ok") return { ok: true, payload: local.payload }
-    if (local.kind === "fallback") return await verifyFallback(entry)
-    return { ok: false, reason: local.reason, detail: local.detail, refreshable: local.refreshable }
-  }
+  const verifyWith = async (entry: CachedJwks) => (await jwtVerify(token, entry.resolveKey, {
+    algorithms: entry.algorithms, audience, clockTolerance: clockToleranceSeconds, issuer: state.issuer, requiredClaims: ["exp", "sub"],
+  })).payload
   const { entry, fromCache } = await resolveJwks(auth, jwtHeaderKid(token))
   if (!entry) return refuse("no_keys", "the Auth has no signing keys.")
-  let verified = await verifyWith(entry)
-  if (!verified.ok && fromCache && verified.refreshable) {
-    jwksCache.delete(auth)
-    const fresh = await fetchJwks(auth)
-    if (!fresh) return refuse("no_keys", "the Auth has no signing keys.")
-    verified = await verifyWith(fresh)
+  let payload: Record<string, unknown>
+  try {
+    payload = await verifyWith(entry)
   }
-  if (!verified.ok) return refuse(verified.reason, verified.detail, undefined, verified.cause)
-  const payload = verified.payload
+  catch (error) {
+    if (fromCache && shouldRefreshJwksOnError(error)) {
+      jwksCache.delete(auth)
+      const fresh = await fetchJwks(auth)
+      if (!fresh) return refuse("no_keys", "the Auth has no signing keys.")
+      try {
+        payload = await verifyWith(fresh)
+      }
+      catch (retryError) {
+        return refuse(verifyFailure(retryError), retryError instanceof Error ? retryError.message : "the signature or a claim does not match.", undefined, retryError)
+      }
+    }
+    else {
+      return refuse(verifyFailure(error), error instanceof Error ? error.message : "the signature or a claim does not match.", undefined, error)
+    }
+  }
   const clientId = typeof payload.azp === "string" ? payload.azp : typeof payload.client_id === "string" ? payload.client_id : undefined
   if (payload.cnf !== undefined) return refuse("sender_constrained", "sender-constrained access tokens are not supported; use a bearer token.", clientId)
 

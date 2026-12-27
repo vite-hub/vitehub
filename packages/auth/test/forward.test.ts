@@ -289,6 +289,21 @@ describe("forwardAuth()", () => {
     expect(response.status).toBe(500)
   })
 
+  it("refreshes an externally rotated encrypted token even on a local cache hit", async () => {
+    const { db, definition } = createForwardAuth(({ value }) => ({ ...ada, accessToken: value }), { account: { encryptOAuthTokens: true } })
+    const cookie = cookiePairs(await getSession(definition, { [header]: "first" }))
+    const first = db.account![0]!.accessToken
+    await getSession(definition, { [header]: "second", cookie })
+    expect(db.account![0]!.accessToken).not.toBe(first)
+    db.account![0]!.accessToken = first
+    expect((await getSession(definition, { [header]: "second", cookie })).status).toBe(200)
+    expect(db.account![0]!.accessToken).not.toBe(first)
+    const refreshed = db.account![0]!.accessToken
+    expect(refreshed).not.toBe("second")
+    await getSession(definition, { [header]: "second", cookie })
+    expect(db.account![0]!.accessToken).toBe(refreshed)
+  })
+
   it("skips redundant account DB writes when the forwarded accessToken is unchanged, and writes when it rotates", async () => {
     const tables = memoryTables({ openSignUps: true })
     const baseFactory = memoryAdapter(tables)
@@ -330,7 +345,7 @@ describe("forwardAuth()", () => {
     for (let i = 0; i < 10; i++) {
       expect((await getSession(definition, { [header]: "tok_v1" })).status).toBe(200)
     }
-    expect(accountReads).toBe(0)
+    expect(accountReads).toBe(10)
     expect(accountWrites).toBe(0)
 
     expect((await getSession(definition, { [header]: "tok_v2", cookie })).status).toBe(200)
@@ -339,7 +354,7 @@ describe("forwardAuth()", () => {
 
     tables.account![0]!.accessToken = "tok_external"
     accountWrites = 0
-    expect((await getSession(definition, { [header]: "tok_v2", cookie })).status).toBe(200)
+    expect((await getSession(definition, { [header]: "tok_v2" })).status).toBe(200)
     expect(accountWrites).toBe(1)
     expect(tables.account![0]!.accessToken).toBe("tok_v2")
   })

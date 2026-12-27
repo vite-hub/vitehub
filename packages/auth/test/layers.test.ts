@@ -546,7 +546,7 @@ describe("Auth client options of Nuxt layers", () => {
     write("server/auth.ts", withAdmin)
     const resolved = await resolveConfig({ ...nuxt.options.vite, configFile: false, root: rootDir }, "build")
     const schemaModule = join(rootDir, ".vitehub/auth/schema.ts")
-    expect(resolved.resolve.alias).toContainEqual({ find: "vite-hub/auth/schema", replacement: schemaModule })
+    expect(resolved.resolve.alias).toContainEqual({ find: "vite-hub/auth/schema", replacement: join(rootDir, ".vitehub/auth/public-schema.ts") })
     await expect(plugin.vitehub.databases({ root: rootDir, rootDir, projectRoot: rootDir, serverDirs: [serverDir, layerServerDir] })).resolves.toMatchObject([
       { definition: { module: schemaModule, export: "authSqliteSchema" } },
     ])
@@ -557,7 +557,7 @@ describe("Auth client options of Nuxt layers", () => {
     })
     const types = readFileSync(join(rootDir, ".vitehub/types/auth.d.ts"), "utf8")
     expect(types).toContain("ExtendedAuthDefinition<")
-    expect(types).toContain('schema: typeof import("../auth/schema.js")')
+    expect(types).toContain('schema: typeof import("../auth/public-schema.js")')
     expect(types).toContain("frontend/auth.client.extend.js")
     expect(types).toContain("layers/accounts/ui/auth.client.extend.js")
     const appClient = write("frontend/auth.client.ts", ["export default {}"])
