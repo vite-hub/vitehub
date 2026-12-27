@@ -284,3 +284,67 @@ describe("postgres dedupe expiry index and bounded prune", () => {
     }
   })
 })
+
+describe("postgres dead-job partial indexes and retryDead 23505 race", () => {
+  it("creates dead-job partial indexes on new and pre-existing tables", async () => {
+    const table = `jobs_${++tables}`
+    engine = createPostgresQueueEngine({
+      connection: { client: new PGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    await engine.status()
+
+    const indexes = await pglite.query<{ indexname: string }>(`select indexname from pg_indexes where tablename = '${table}'`)
+    expect(indexes.rows.map(row => row.indexname)).toEqual(expect.arrayContaining([`${table}_dead`, `${table}_dead_key`]))
+
+    await pglite.query(`drop index "${table}_dead", "${table}_dead_key"`)
+    await engine.close()
+    engine = createPostgresQueueEngine({
+      connection: { client: new PGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    await engine.status()
+    const recreated = await pglite.query<{ indexname: string }>(`select indexname from pg_indexes where tablename = '${table}'`)
+    expect(recreated.rows.map(row => row.indexname)).toEqual(expect.arrayContaining([`${table}_dead`, `${table}_dead_key`]))
+  })
+
+  it("recovers from a concurrent 23505 duplicate-key race during retryDead", async () => {
+    const table = `jobs_${++tables}`
+    let raceInjected = false
+    class RacingPGlitePool extends PGlitePool {
+      override async query(text: string, params?: unknown[]) {
+        if (!raceInjected && text.includes("set status = 'pending'") && text.includes("where job.id = any(")) {
+          raceInjected = true
+          await pglite.query(`insert into "${table}" (id, message_id, queue, payload, status, idempotency_key)
+            values (gen_random_uuid(), 'live-race', 'emails', '{}'::jsonb, 'pending', 'key-1')`)
+          throw Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505" })
+        }
+        return await super.query(text, params)
+      }
+    }
+
+    engine = createPostgresQueueEngine({
+      connection: { client: new RacingPGlitePool({ pglite }) },
+      load: async () => ({ run: () => {} }),
+      missing: queue => new Error(`No Queue Definition ${queue}`),
+      queues: () => [],
+      table,
+    })
+    await engine.status()
+    await pglite.query(`insert into "${table}" (id, message_id, queue, payload, status, attempts, idempotency_key, failed_at) values
+      (gen_random_uuid(), 'dead-1', 'emails', '{}'::jsonb, 'dead', 3, 'key-1', now() - interval '1 minute'),
+      (gen_random_uuid(), 'dead-2', 'emails', '{}'::jsonb, 'dead', 3, 'key-2', now() - interval '1 minute'),
+      (gen_random_uuid(), 'dead-3', 'emails', '{}'::jsonb, 'dead', 3, 'key-3', now() - interval '1 minute')`)
+
+    const result = await engine.retryDead("emails")
+    expect(raceInjected).toBe(true)
+    expect(result.retried).toBe(2)
+    expect(result.skipped).toEqual(["dead-1"])
+  })
+})
