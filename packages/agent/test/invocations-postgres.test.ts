@@ -114,7 +114,7 @@ describe.skipIf(!url)("Postgres Agent Invocation store", () => {
   })
 
   it("reads a journal without indexes on a read-only postgres.js connection", async () => {
-    await first.unsafe(`DROP INDEX ${tablePrefix}invocations_conversation_sequence, ${tablePrefix}invocations_auth_user_id`)
+    await first.unsafe(`DROP INDEX ${tablePrefix}invocations_conversation_agent, ${tablePrefix}invocations_conversation_sequence, ${tablePrefix}invocations_auth_user_id`)
     const reader = postgres(url!, { connection: { default_transaction_read_only: true, search_path: schema }, max: 1 })
     try {
       await expect(store(reader).list({})).resolves.toMatchObject({ invocations: [] })
